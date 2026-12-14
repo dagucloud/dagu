@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package skill
@@ -108,6 +108,40 @@ func (s *Store) ReadContext(ctx context.Context, name string) (*Skill, error) {
 		return nil, ErrNotFound
 	}
 	return ReadContext(ctx, s.Dir(name))
+}
+
+// ReadVersion reads the skill name and checks that it is valid and has the
+// version hash. A skill that is gone, refused or changed is an error that
+// names the skill and no folder. The end of ctx stops the read.
+func (s *Store) ReadVersion(ctx context.Context, name, hash string) (*Skill, error) {
+	sk, err := s.ReadContext(ctx, name)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil, fmt.Errorf("skill %q no longer exists in the skills directory", name)
+	case err != nil:
+		if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+			err = pathErr.Err
+		}
+		return nil, fmt.Errorf("skill %q: %w", name, err)
+	}
+	// The issues are named by their rules: a message can quote the content of
+	// a file, which can hold a secret of the run.
+	if issues := sk.Errors(); len(issues) > 0 {
+		rules := make([]string, len(issues))
+		for i, issue := range issues {
+			rules[i] = issue.Rule
+		}
+		return nil, fmt.Errorf("skill %q is refused because it no longer follows the Agent Skills format: rules %s",
+			name, strings.Join(rules, ", "))
+	}
+	if hash == "" {
+		return nil, fmt.Errorf("the run names no version of the skill %q", name)
+	}
+	if sk.Hash != hash {
+		return nil, fmt.Errorf("skill %q changed after the run took version %s; start a new run to use the skill as it is now",
+			name, hash)
+	}
+	return sk, nil
 }
 
 // MaxListedSkills is the number of folders that one listing reads at most.

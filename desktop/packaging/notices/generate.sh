@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copyright (C) 2026 Yota Hamada
+# Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Writes the third-party notices that the bundles of Dagu Desktop carry and

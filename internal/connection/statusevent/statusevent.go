@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package statusevent records the status changes of connections and their
@@ -152,6 +152,7 @@ func (r *Recorder) eventChange(ctx context.Context, change broker.StatusChange, 
 	}
 	if app, err := store.GetApp(ctx, change.App); err == nil {
 		result.AppName = app.Name
+		result.SharedKey = app.Provider.HoldsModelKey()
 	} else {
 		logger.Warn(ctx, "Failed to read the app of a status change", tag.Error(err))
 	}

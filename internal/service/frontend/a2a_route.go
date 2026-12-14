@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -14,6 +14,7 @@ import (
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/go-chi/chi/v5"
@@ -36,8 +37,22 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
 		return srv.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
+	// The registry reads within one DAG lookup scope, so the lookups of a
+	// request share one walk of the DAG directory. It keeps each identity
+	// while the path that the reference finds stays unchanged.
+	identify := func(ctx context.Context, name string) (string, string, string, error) {
+		entry, err := srv.dagRepository.Locate(ctx, name)
+		if err != nil {
+			return "", "", "", err
+		}
+		dag, err := srv.dagRepository.GetMetadata(ctx, name)
+		if err != nil {
+			return entry, "", "", err
+		}
+		return entry, dag.Location, filedagrun.DAGDirName(srv.config.Paths.DAGRunsDir, dag.Name), nil
+	}
 	agents := &a2ainbound.Server{
-		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load)),
+		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load), identify),
 		Backend:  srv.apiV1.A2ABackend(),
 		MaxWait:  srv.config.Server.A2A.MaxWait,
 		// The public URL already includes the base path.

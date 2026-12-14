@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -183,70 +183,98 @@ export function opSetStepField(
 ): EditResult {
   return editDocument(
     text,
+    guarded((doc) => setField(doc, op.step, op.path, op.value))
+  );
+}
+
+/**
+ * Sets or removes several fields of a step entry, as `opSetStepField` does
+ * each, in one edit: a field that fails leaves the text as it was. A
+ * removed field that the step lacks is skipped.
+ */
+export function opSetStepFields(
+  text: string,
+  op: Extract<DagEditOp, { kind: 'setStepFields' }>
+): EditResult {
+  return editDocument(
+    text,
     guarded((doc) => {
-      const step = requireStep(doc, op.step);
-      const { path, value } = op;
-      const last = path[path.length - 1];
-      if (last === undefined) {
-        throw new OpError('unsupportedForm', 'The field path is empty.');
-      }
-      const removing = value === undefined;
-      const root = entryMap(step, !removing);
-      if (!root)
-        return { ok: false, code: 'noop', message: 'The field is absent.' };
-
-      const trail: Container[] = [root];
-      let container: Container = root;
-      for (let i = 0; i < path.length - 1; i++) {
-        const key = path[i] as string | number;
-        const child = childOf(container, key);
-        if (isMap(child) || isSeq(child)) {
-          container = child;
-        } else if (isAlias(child)) {
-          throw new OpError(
-            'invalidYaml',
-            `The path crosses an alias at "${key}".`
-          );
-        } else if (isNullScalar(child)) {
-          if (removing) {
-            return { ok: false, code: 'noop', message: 'The field is absent.' };
-          }
-          const next = path[i + 1];
-          const created: Container =
-            typeof next === 'number' ? new YAMLSeq() : new YAMLMap();
-          putChild(container, key, created);
-          container = created;
-        } else {
-          throw new OpError(
-            'invalidYaml',
-            `Cannot reach "${path.join('.')}": "${key}" is a scalar.`
-          );
+      for (const { path, value } of op.fields) {
+        const outcome = setField(doc, op.step, path, value);
+        if (outcome && !outcome.ok && outcome.code !== 'noop') {
+          return outcome;
         }
-        trail.push(container);
       }
-
-      if (removing) {
-        const deleted = isMap(container)
-          ? container.delete(last as string)
-          : container.delete(last as number);
-        if (!deleted)
-          return { ok: false, code: 'noop', message: 'The field is absent.' };
-        // Remove maps that the removal left empty. The step entry stays, and
-        // so does a list item: removing it would shift the items after it.
-        for (let i = trail.length - 1; i > 0; i--) {
-          const parent = trail[i - 1] as Container;
-          const current = trail[i] as Container;
-          if (!isMap(current) || current.items.length > 0 || !isMap(parent)) {
-            break;
-          }
-          parent.delete(path[i - 1] as string);
-        }
-        return;
-      }
-
-      writeValue(doc, container, last, value);
     })
   );
+}
+
+function setField(
+  doc: Document,
+  stepKey: StepKey,
+  path: (string | number)[],
+  value: unknown
+): MutateOutcome {
+  const step = requireStep(doc, stepKey);
+  const last = path[path.length - 1];
+  if (last === undefined) {
+    throw new OpError('unsupportedForm', 'The field path is empty.');
+  }
+  const removing = value === undefined;
+  const root = entryMap(step, !removing);
+  if (!root)
+    return { ok: false, code: 'noop', message: 'The field is absent.' };
+
+  const trail: Container[] = [root];
+  let container: Container = root;
+  for (let i = 0; i < path.length - 1; i++) {
+    const key = path[i] as string | number;
+    const child = childOf(container, key);
+    if (isMap(child) || isSeq(child)) {
+      container = child;
+    } else if (isAlias(child)) {
+      throw new OpError(
+        'invalidYaml',
+        `The path crosses an alias at "${key}".`
+      );
+    } else if (isNullScalar(child)) {
+      if (removing) {
+        return { ok: false, code: 'noop', message: 'The field is absent.' };
+      }
+      const next = path[i + 1];
+      const created: Container =
+        typeof next === 'number' ? new YAMLSeq() : new YAMLMap();
+      putChild(container, key, created);
+      container = created;
+    } else {
+      throw new OpError(
+        'invalidYaml',
+        `Cannot reach "${path.join('.')}": "${key}" is a scalar.`
+      );
+    }
+    trail.push(container);
+  }
+
+  if (removing) {
+    const deleted = isMap(container)
+      ? container.delete(last as string)
+      : container.delete(last as number);
+    if (!deleted)
+      return { ok: false, code: 'noop', message: 'The field is absent.' };
+    // Remove maps that the removal left empty. The step entry stays, and
+    // so does a list item: removing it would shift the items after it.
+    for (let i = trail.length - 1; i > 0; i--) {
+      const parent = trail[i - 1] as Container;
+      const current = trail[i] as Container;
+      if (!isMap(current) || current.items.length > 0 || !isMap(parent)) {
+        break;
+      }
+      parent.delete(path[i - 1] as string);
+    }
+    return;
+  }
+
+  writeValue(doc, container, last, value);
 }
 
 /** Sets a value; a string that replaces a string keeps its style. */

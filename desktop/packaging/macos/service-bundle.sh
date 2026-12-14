@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copyright (C) 2026 Yota Hamada
+# Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Builds Dagu Desktop Service.app, the bundle whose copy launchd starts at

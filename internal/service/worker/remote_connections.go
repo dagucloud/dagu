@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -55,7 +56,10 @@ type remoteConnections struct {
 	// claimToken is the claim token of the run's task, which proves to the
 	// coordinator that the attempt was dispatched to this worker.
 	claimToken string
-	now        func() time.Time
+	// inParentProcess marks the run of a child DAG in the process of its
+	// parent, whose steps cannot use the MCP gateway.
+	inParentProcess bool
+	now             func() time.Time
 
 	mu    sync.Mutex
 	gates map[tokenKey]*oauthrefresh.Gate
@@ -81,6 +85,10 @@ const coordinatorTTLMargin = 2 * time.Second
 // errNoModelRelay fails a model connection whose binding comes from a
 // coordinator that does not relay the model requests of workers, so the step
 // fails before any request and uses no other credential.
+// errChildMCPServers fails a step with mcp_servers in a child DAG that runs
+// in the process of its parent on a worker (Spec 095 "On a Worker").
+var errChildMCPServers = errors.New("connection_forbidden: a step with mcp_servers cannot run in a child DAG that runs in the process of its parent on a worker; dispatch the child DAG to a worker of its own, such as with worker_selector")
+
 var errNoModelRelay = aigateway.Fail(aigateway.ReasonRelayUnavailable,
 	"the coordinator does not relay the model requests of workers; upgrade the coordinator")
 
@@ -88,6 +96,7 @@ var (
 	_ runtime.Connections        = (*remoteConnections)(nil)
 	_ rtagent.ConnectionChecker  = (*remoteConnections)(nil)
 	_ rtagent.ModelGatewaySource = (*remoteConnections)(nil)
+	_ rtagent.MCPGatewaySource   = (*remoteConnections)(nil)
 )
 
 func newRemoteConnections(client coordinator.ConnectionTokenClient, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) *remoteConnections {
@@ -128,6 +137,22 @@ func (c *remoteConnections) Connection(ctx context.Context, name string) (*conne
 	return conn, nil
 }
 
+// InheritedConnection returns the binding of the DAG's llm.connection that
+// harness.run attempts naming no connection can take, which the coordinator
+// answers without admitting the DAG's other uses of it. The binding is not
+// kept, so it never stands for one that admission passed.
+func (c *remoteConnections) InheritedConnection(ctx context.Context, name string) (*connection.Connection, error) {
+	resp, err := c.send(ctx, &coordinatorv1.ResolveConnectionTokenRequest{Connection: name, CheckOnly: true, Inherited: true})
+	if err != nil {
+		return nil, err
+	}
+	conn := bindingConnection(name, resp.GetBinding())
+	if conn.Provider.HoldsModelKey() && conn.Model == nil {
+		return nil, fmt.Errorf("connection %q: %w", name, errNoModelRelay)
+	}
+	return conn, nil
+}
+
 // ModelGateway returns the gateway of the run's model requests: the
 // coordinator, which each request reaches over its own relay stream (Spec
 // 094 "Where the Gateway Runs"). It is nil when the coordinator client has
@@ -138,6 +163,43 @@ func (c *remoteConnections) ModelGateway(_, dagName string) runtime.ModelGateway
 		return nil
 	}
 	return relayGateway{relay: coordinator.NewModelRelay(client, c.owner, c.run, c.claimToken), run: c.run, dagName: dagName}
+}
+
+// MCPGateway returns the MCP gateway of the run: none for the run of a
+// dispatched attempt, as no worker serves the gateway yet, and for a child
+// DAG in the process of its parent one that refuses every step with
+// connection_forbidden.
+func (c *remoteConnections) MCPGateway() runtime.MCPGateway {
+	if c.inParentProcess {
+		return childMCPGateway{}
+	}
+	return nil
+}
+
+// childMCPGateway is the MCP gateway of a child DAG that runs in the
+// process of its parent, and of each of its attempts.
+type childMCPGateway struct{}
+
+func (childMCPGateway) Admit(context.Context) error { return errChildMCPServers }
+
+func (g childMCPGateway) Attempt() runtime.MCPAttempt { return g }
+
+func (childMCPGateway) End() {}
+
+func (childMCPGateway) Tools(context.Context, *connection.Connection) (*connection.Catalog, error) {
+	return nil, errChildMCPServers
+}
+
+func (childMCPGateway) Account(context.Context, *connection.Connection, int64) (string, error) {
+	return "", errChildMCPServers
+}
+
+func (childMCPGateway) Check(context.Context, *connection.Connection, int64) error {
+	return errChildMCPServers
+}
+
+func (childMCPGateway) Call(context.Context, *connection.Connection, int64, string, json.RawMessage) (*runtime.MCPResult, error) {
+	return nil, errChildMCPServers
 }
 
 // relayGateway is the model gateway of a run on a worker.
@@ -253,11 +315,9 @@ func (c *remoteConnections) gate(key tokenKey) *oauthrefresh.Gate {
 }
 
 func (c *remoteConnections) call(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
-	req.WorkerId, req.AttemptKey, req.AttemptId, req.DagName = c.run.WorkerID, c.run.AttemptKey, c.run.AttemptID, c.run.DAGName
-	req.ClaimToken = c.claimToken
-	resp, err := c.client.ResolveConnectionToken(ctx, c.owner, req)
+	resp, err := c.send(ctx, req)
 	if err != nil {
-		return nil, connectionTokenError(req.GetConnection(), err)
+		return nil, err
 	}
 	if binding := resp.GetBinding(); binding != nil {
 		c.mu.Lock()
@@ -267,6 +327,17 @@ func (c *remoteConnections) call(ctx context.Context, req *coordinatorv1.Resolve
 			c.accounts[req.GetConnection()] = account
 		}
 		c.mu.Unlock()
+	}
+	return resp, nil
+}
+
+// send sends req for the run's attempt.
+func (c *remoteConnections) send(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+	req.WorkerId, req.AttemptKey, req.AttemptId, req.DagName = c.run.WorkerID, c.run.AttemptKey, c.run.AttemptID, c.run.DAGName
+	req.ClaimToken = c.claimToken
+	resp, err := c.client.ResolveConnectionToken(ctx, c.owner, req)
+	if err != nil {
+		return nil, connectionTokenError(req.GetConnection(), err)
 	}
 	return resp, nil
 }

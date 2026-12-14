@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { defineMessages } from '@/features/workflow-workspace/messages/define';
@@ -346,6 +346,98 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'The sign-in was denied.',
     'The code expired before anyone entered it. Try again for a new code.':
       'The code expired before anyone entered it. Try again for a new code.',
+    Preset: 'Preset',
+    'Pick a provider': 'Pick a provider',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.',
+    Protocols: 'Protocols',
+    Protocol: 'Protocol',
+    'Base URL of {protocol}': 'Base URL of {protocol}',
+    'Auth of {protocol}': 'Auth of {protocol}',
+    'Models URL': 'Models URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.',
+    'Protocol of the models URL': 'Protocol of the models URL',
+    'Own key': 'Own key',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu keeps the key encrypted and never shows it again.',
+    'No key': 'No key',
+    'For a local model that takes no key.':
+      'For a local model that takes no key.',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.',
+    'No key set': 'No key set',
+    'Key set {time}': 'Key set {time}',
+    'Key set': 'Key set',
+    'Could not read the models.': 'Could not read the models.',
+    'Model API': 'Model API',
+    'Allowed models': 'Allowed models',
+    'Every model': 'Every model',
+    'Works with': 'Works with',
+    Models: 'Models',
+    'No models URL, so Dagu reads no model list.':
+      'No models URL, so Dagu reads no model list.',
+    'Could not read the model list.': 'Could not read the model list.',
+    '{count} model, read {time}': '{count} model, read {time}',
+    '{count} models, read {time}': '{count} models, read {time}',
+    'Not read yet.': 'Not read yet.',
+    'The provider lists more than Dagu keeps.':
+      'The provider lists more than Dagu keeps.',
+    'The last read failed {time}. {error}':
+      'The last read failed {time}. {error}',
+    'Could not rotate the key.': 'Could not rotate the key.',
+    'Rotate the key of {name}': 'Rotate the key of {name}',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      'The new key replaces the stored one, and the next request of each step sends it.',
+    'Rotate key': 'Rotate key',
+    'Connect a model API': 'Connect a model API',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic, OpenAI, a local model, and more, by API key.',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
+    'Key rejected': 'Key rejected',
+    'Works with {consumers}': 'Works with {consumers}',
+    'Pick the protocol that reads the models URL.':
+      'Pick the protocol that reads the models URL.',
+    'Shared key': 'Shared key',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      'One key that several projects or workspaces use: each one you share it with gets a connection of this name.',
+    'Shared key {name}': 'Shared key {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.',
+    'Could not share the key.': 'Could not share the key.',
+    'Share with': 'Share with',
+    'All projects, and each project created later':
+      'All projects, and each project created later',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.',
+    'Shared keys': 'Shared keys',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      'Model API keys of this server that an admin shares. Only admins see them.',
+    'Could not delete the shared key.': 'Could not delete the shared key.',
+    'Every connection of this name that Share created uses this key.':
+      'Every connection of this name that Share created uses this key.',
+    'Shared with': 'Shared with',
+    'Could not read where the key is shared.':
+      'Could not read where the key is shared.',
+    'Not shared yet.': 'Not shared yet.',
+    Share: 'Share',
+    'Delete shared key': 'Delete shared key',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.',
+    'Could not create the shared key.': 'Could not create the shared key.',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.',
+    'Create and share': 'Create and share',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      'A project already has a connection on this key, so Share picks projects one by one.',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.',
+    'Each project created later': 'Each project created later',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -676,6 +768,95 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': '登录被拒绝。',
     'The code expired before anyone entered it. Try again for a new code.':
       '代码在输入前已过期。请重试以获取新代码。',
+    Preset: '预设',
+    'Pick a provider': '选择提供商',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      '预设会填入协议、基础 URL 和认证方式。custom 适用于任何提供商。',
+    Protocols: '协议',
+    Protocol: '协议',
+    'Base URL of {protocol}': '{protocol} 的基础 URL',
+    'Auth of {protocol}': '{protocol} 的认证方式',
+    'Models URL': '模型列表 URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      '可选。Dagu 使用所选协议的密钥和认证方式从此处读取模型列表。不填写时，该连接没有模型列表。',
+    'Protocol of the models URL': '模型列表 URL 的协议',
+    'Own key': '自有密钥',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu 加密保存密钥，之后不再显示。',
+    'No key': '无密钥',
+    'For a local model that takes no key.': '用于不需要密钥的本地模型。',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      '有 URL 使用 http，密钥会以未加密形式经过网络。仅在可信网络中使用 http。',
+    'No key set': '未设置密钥',
+    'Key set {time}': '密钥设置于 {time}',
+    'Key set': '已设置密钥',
+    'Could not read the models.': '无法读取模型。',
+    'Model API': '模型 API',
+    'Allowed models': '允许的模型',
+    'Every model': '所有模型',
+    'Works with': '可用于',
+    Models: '模型',
+    'No models URL, so Dagu reads no model list.':
+      '没有模型列表 URL，因此 Dagu 不读取模型列表。',
+    'Could not read the model list.': '无法读取模型列表。',
+    '{count} model, read {time}': '{count} 个模型，读取于 {time}',
+    '{count} models, read {time}': '{count} 个模型，读取于 {time}',
+    'Not read yet.': '尚未读取。',
+    'The provider lists more than Dagu keeps.':
+      '提供商列出的模型多于 Dagu 保存的数量。',
+    'The last read failed {time}. {error}': '上次读取于 {time} 失败。{error}',
+    'Could not rotate the key.': '无法轮换密钥。',
+    'Rotate the key of {name}': '轮换 {name} 的密钥',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      '新密钥会替换已保存的密钥，每个步骤的下一个请求将发送它。',
+    'Rotate key': '轮换密钥',
+    'Connect a model API': '连接模型 API',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic、OpenAI、本地模型等，通过 API 密钥连接。',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      '移除 {name}？其密钥和模型列表将被删除，引用它的 DAG 将在启动时失败。',
+    'Key rejected': '密钥被拒绝',
+    'Works with {consumers}': '可用于 {consumers}',
+    'Pick the protocol that reads the models URL.':
+      '请选择读取模型列表 URL 的协议。',
+    'Shared key': '共享密钥',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      '供多个项目或工作区使用的一个密钥：共享到的每一处都会获得一个同名连接。',
+    'Shared key {name}': '共享密钥 {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      '移除 {name}？引用它的 DAG 将在启动时失败。共享密钥 {key} 及其其他连接保持不变。',
+    'Could not share the key.': '无法共享该密钥。',
+    'Share with': '共享给',
+    'All projects, and each project created later':
+      '所有项目，以及之后创建的每个项目',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      '每个项目都会获得一个与密钥同名的连接。已有同名连接的项目会拒绝共享。',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      '每个工作区都会获得一个与密钥同名的连接。已有同名连接的工作区会拒绝共享。',
+    'Shared keys': '共享密钥',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      '管理员共享的本服务器模型 API 密钥。仅管理员可见。',
+    'Could not delete the shared key.': '无法删除共享密钥。',
+    'Every connection of this name that Share created uses this key.':
+      'Share 创建的每个同名连接都使用此密钥。',
+    'Shared with': '已共享给',
+    'Could not read where the key is shared.': '无法读取该密钥的共享范围。',
+    'Not shared yet.': '尚未共享。',
+    Share: '共享',
+    'Delete shared key': '删除共享密钥',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      '删除 {name}？只要有项目中的连接使用它，Dagu 就会拒绝；请先移除这些连接。',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      '删除 {name}？只要有工作区中的连接使用它，Dagu 就会拒绝；请先移除这些连接。',
+    'Could not create the shared key.': '无法创建共享密钥。',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu 已创建共享密钥 {name}。请选择共享范围，或关闭后从“共享密钥”中再共享。',
+    'Create and share': '创建并共享',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      '已有项目在此密钥上有连接，因此只能逐个选择项目共享。',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      '含大写字母的工作区不能拥有连接，因为 DAG 的工作区标签会转为小写。',
+    'Each project created later': '之后创建的每个项目',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1022,6 +1203,98 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'サインインが拒否されました。',
     'The code expired before anyone entered it. Try again for a new code.':
       'コードは入力される前に期限切れになりました。再試行して新しいコードを取得してください。',
+    Preset: 'プリセット',
+    'Pick a provider': 'プロバイダーを選択',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'プリセットがプロトコル、ベース URL、認証方式を入力します。custom は任意のプロバイダーに使えます。',
+    Protocols: 'プロトコル',
+    Protocol: 'プロトコル',
+    'Base URL of {protocol}': '{protocol} のベース URL',
+    'Auth of {protocol}': '{protocol} の認証方式',
+    'Models URL': 'モデル一覧 URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      '任意。Dagu は選んだプロトコルのキーと認証方式でここからモデル一覧を読み取ります。指定しない場合、接続にモデル一覧はありません。',
+    'Protocol of the models URL': 'モデル一覧 URL のプロトコル',
+    'Own key': '自分のキー',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu はキーを暗号化して保存し、二度と表示しません。',
+    'No key': 'キーなし',
+    'For a local model that takes no key.':
+      'キーを使わないローカルモデル向けです。',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'http の URL があるため、キーは暗号化されずにネットワークを通ります。http は信頼できるネットワークでのみ使ってください。',
+    'No key set': 'キー未設定',
+    'Key set {time}': 'キー設定日時 {time}',
+    'Key set': 'キー設定済み',
+    'Could not read the models.': 'モデルを読み取れませんでした。',
+    'Model API': 'モデル API',
+    'Allowed models': '許可するモデル',
+    'Every model': 'すべてのモデル',
+    'Works with': '対応',
+    Models: 'モデル',
+    'No models URL, so Dagu reads no model list.':
+      'モデル一覧 URL がないため、Dagu はモデル一覧を読み取りません。',
+    'Could not read the model list.': 'モデル一覧を読み取れませんでした。',
+    '{count} model, read {time}': '{count} 個のモデル、{time} に読み取り',
+    '{count} models, read {time}': '{count} 個のモデル、{time} に読み取り',
+    'Not read yet.': 'まだ読み取っていません。',
+    'The provider lists more than Dagu keeps.':
+      'プロバイダーの一覧は Dagu が保持する数を超えています。',
+    'The last read failed {time}. {error}':
+      '{time} の前回の読み取りに失敗しました。{error}',
+    'Could not rotate the key.': 'キーをローテーションできませんでした。',
+    'Rotate the key of {name}': '{name} のキーをローテーション',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      '新しいキーは保存済みのキーを置き換え、各ステップの次のリクエストから送信されます。',
+    'Rotate key': 'キーをローテーション',
+    'Connect a model API': 'モデル API に接続',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic、OpenAI、ローカルモデルなどを API キーで接続します。',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      '{name} を削除しますか？キーとモデル一覧が削除され、この接続を指定する DAG は開始時に失敗します。',
+    'Key rejected': 'キーが拒否されました',
+    'Works with {consumers}': '{consumers} で使用可能',
+    'Pick the protocol that reads the models URL.':
+      'モデル一覧 URL を読み取るプロトコルを選んでください。',
+    'Shared key': '共有キー',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      '複数のプロジェクトやワークスペースで使う 1 つのキーです。共有先ごとに同じ名前の接続ができます。',
+    'Shared key {name}': '共有キー {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      '{name} を削除しますか？この接続を指定する DAG は開始時に失敗します。共有キー {key} とその他の接続は残ります。',
+    'Could not share the key.': 'キーを共有できませんでした。',
+    'Share with': '共有先',
+    'All projects, and each project created later':
+      'すべてのプロジェクト（今後作成されるものを含む）',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      '各プロジェクトにキーと同じ名前の接続ができます。その名前の接続を持つプロジェクトは共有を拒否します。',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      '各ワークスペースにキーと同じ名前の接続ができます。その名前の接続を持つワークスペースは共有を拒否します。',
+    'Shared keys': '共有キー',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      '管理者が共有する、このサーバーのモデル API キーです。管理者にのみ表示されます。',
+    'Could not delete the shared key.': '共有キーを削除できませんでした。',
+    'Every connection of this name that Share created uses this key.':
+      'Share が作成したこの名前の接続はすべてこのキーを使います。',
+    'Shared with': '共有先',
+    'Could not read where the key is shared.':
+      'キーの共有先を読み取れませんでした。',
+    'Not shared yet.': 'まだ共有されていません。',
+    Share: '共有',
+    'Delete shared key': '共有キーを削除',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      '{name} を削除しますか？プロジェクトにこのキーの接続がある間は拒否されます。先にそれらの接続を削除してください。',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      '{name} を削除しますか？ワークスペースにこのキーの接続がある間は拒否されます。先にそれらの接続を削除してください。',
+    'Could not create the shared key.': '共有キーを作成できませんでした。',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      '共有キー {name} を作成しました。共有先を選ぶか、閉じて後で「共有キー」から共有してください。',
+    'Create and share': '作成して共有',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      'このキーの接続を持つプロジェクトがあるため、共有先はプロジェクトを個別に選びます。',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      '大文字を含むワークスペースは接続を持てません。DAG のワークスペースラベルは小文字になるためです。',
+    'Each project created later': '今後作成される各プロジェクト',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1374,6 +1647,101 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'Die Anmeldung wurde abgelehnt.',
     'The code expired before anyone entered it. Try again for a new code.':
       'Der Code ist abgelaufen, bevor ihn jemand eingegeben hat. Versuchen Sie es erneut, um einen neuen Code zu erhalten.',
+    Preset: 'Vorlage',
+    'Pick a provider': 'Anbieter wählen',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'Die Vorlage füllt Protokolle, Basis-URLs und Authentifizierungsarten aus. custom passt zu jedem Anbieter.',
+    Protocols: 'Protokolle',
+    Protocol: 'Protokoll',
+    'Base URL of {protocol}': 'Basis-URL von {protocol}',
+    'Auth of {protocol}': 'Authentifizierung von {protocol}',
+    'Models URL': 'Modell-URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      'Optional. Dagu liest hier die Modellliste mit dem Schlüssel und der Authentifizierung des gewählten Protokolls. Ohne URL hat die Verbindung keine Modellliste.',
+    'Protocol of the models URL': 'Protokoll der Modell-URL',
+    'Own key': 'Eigener Schlüssel',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu speichert den Schlüssel verschlüsselt und zeigt ihn nie wieder an.',
+    'No key': 'Kein Schlüssel',
+    'For a local model that takes no key.':
+      'Für ein lokales Modell, das keinen Schlüssel braucht.',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'Eine URL verwendet http, daher läuft der Schlüssel unverschlüsselt durch das Netzwerk. Verwenden Sie http nur in einem vertrauenswürdigen Netzwerk.',
+    'No key set': 'Kein Schlüssel gesetzt',
+    'Key set {time}': 'Schlüssel gesetzt am {time}',
+    'Key set': 'Schlüssel gesetzt',
+    'Could not read the models.': 'Die Modelle konnten nicht gelesen werden.',
+    'Model API': 'Modell-API',
+    'Allowed models': 'Erlaubte Modelle',
+    'Every model': 'Alle Modelle',
+    'Works with': 'Funktioniert mit',
+    Models: 'Modelle',
+    'No models URL, so Dagu reads no model list.':
+      'Keine Modell-URL, daher liest Dagu keine Modellliste.',
+    'Could not read the model list.':
+      'Die Modellliste konnte nicht gelesen werden.',
+    '{count} model, read {time}': '{count} Modell, gelesen am {time}',
+    '{count} models, read {time}': '{count} Modelle, gelesen am {time}',
+    'Not read yet.': 'Noch nicht gelesen.',
+    'The provider lists more than Dagu keeps.':
+      'Der Anbieter listet mehr, als Dagu speichert.',
+    'The last read failed {time}. {error}':
+      'Das letzte Lesen am {time} ist fehlgeschlagen. {error}',
+    'Could not rotate the key.': 'Der Schlüssel konnte nicht rotiert werden.',
+    'Rotate the key of {name}': 'Schlüssel von {name} rotieren',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      'Der neue Schlüssel ersetzt den gespeicherten, und die nächste Anfrage jedes Schritts sendet ihn.',
+    'Rotate key': 'Schlüssel rotieren',
+    'Connect a model API': 'Modell-API verbinden',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic, OpenAI, ein lokales Modell und mehr, per API-Schlüssel.',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      '{name} entfernen? Schlüssel und Modellliste werden gelöscht, und DAGs, die die Verbindung nennen, schlagen beim Start fehl.',
+    'Key rejected': 'Schlüssel abgelehnt',
+    'Works with {consumers}': 'Funktioniert mit {consumers}',
+    'Pick the protocol that reads the models URL.':
+      'Wählen Sie das Protokoll, das die Modell-URL liest.',
+    'Shared key': 'Geteilter Schlüssel',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      'Ein Schlüssel für mehrere Projekte oder Arbeitsbereiche: Jeder, mit dem Sie ihn teilen, erhält eine Verbindung dieses Namens.',
+    'Shared key {name}': 'Geteilter Schlüssel {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      '{name} entfernen? DAGs, die die Verbindung nennen, schlagen beim Start fehl. Der geteilte Schlüssel {key} und seine anderen Verbindungen bleiben.',
+    'Could not share the key.': 'Der Schlüssel konnte nicht geteilt werden.',
+    'Share with': 'Teilen mit',
+    'All projects, and each project created later':
+      'Alle Projekte, auch später erstellte',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      'Jedes Projekt erhält eine Verbindung mit dem Namen des Schlüssels. Ein Projekt, das bereits eine Verbindung dieses Namens hat, lehnt das Teilen ab.',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      'Jeder Arbeitsbereich erhält eine Verbindung mit dem Namen des Schlüssels. Ein Arbeitsbereich, der bereits eine Verbindung dieses Namens hat, lehnt das Teilen ab.',
+    'Shared keys': 'Geteilte Schlüssel',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      'Modell-API-Schlüssel dieses Servers, die ein Admin teilt. Nur Admins sehen sie.',
+    'Could not delete the shared key.':
+      'Der geteilte Schlüssel konnte nicht gelöscht werden.',
+    'Every connection of this name that Share created uses this key.':
+      'Jede Verbindung dieses Namens, die Teilen erstellt hat, nutzt diesen Schlüssel.',
+    'Shared with': 'Geteilt mit',
+    'Could not read where the key is shared.':
+      'Es konnte nicht gelesen werden, mit wem der Schlüssel geteilt ist.',
+    'Not shared yet.': 'Noch nicht geteilt.',
+    Share: 'Teilen',
+    'Delete shared key': 'Geteilten Schlüssel löschen',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      '{name} löschen? Dagu lehnt ab, solange ein Projekt eine Verbindung darauf hat; entfernen Sie diese Verbindungen zuerst.',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      '{name} löschen? Dagu lehnt ab, solange ein Arbeitsbereich eine Verbindung darauf hat; entfernen Sie diese Verbindungen zuerst.',
+    'Could not create the shared key.':
+      'Der geteilte Schlüssel konnte nicht erstellt werden.',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu hat den geteilten Schlüssel {name} erstellt. Wählen Sie, mit wem Sie ihn teilen, oder schließen Sie und teilen Sie ihn später unter Geteilte Schlüssel.',
+    'Create and share': 'Erstellen und teilen',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      'Ein Projekt hat bereits eine Verbindung auf diesem Schlüssel, daher wählt Teilen Projekte einzeln.',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      'Ein Arbeitsbereich mit Großbuchstaben kann keine Verbindungen haben, da DAG-Arbeitsbereichslabels kleingeschrieben werden.',
+    'Each project created later': 'Jedes später erstellte Projekt',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1728,5 +2096,99 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'La connexion a été refusée.',
     'The code expired before anyone entered it. Try again for a new code.':
       'Le code a expiré avant d’être saisi. Réessayez pour obtenir un nouveau code.',
+    Preset: 'Préréglage',
+    'Pick a provider': 'Choisir un fournisseur',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'Le préréglage remplit les protocoles, les URL de base et les modes d’authentification. custom convient à tout fournisseur.',
+    Protocols: 'Protocoles',
+    Protocol: 'Protocole',
+    'Base URL of {protocol}': 'URL de base de {protocol}',
+    'Auth of {protocol}': 'Authentification de {protocol}',
+    'Models URL': 'URL des modèles',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      'Facultatif. Dagu lit ici la liste des modèles avec la clé et l’authentification du protocole choisi. Sans URL, la connexion n’a pas de liste de modèles.',
+    'Protocol of the models URL': 'Protocole de l’URL des modèles',
+    'Own key': 'Clé propre',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu conserve la clé chiffrée et ne l’affiche plus jamais.',
+    'No key': 'Aucune clé',
+    'For a local model that takes no key.':
+      'Pour un modèle local qui ne demande pas de clé.',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'Une URL utilise http, donc la clé traverse le réseau sans chiffrement. N’utilisez http que sur un réseau de confiance.',
+    'No key set': 'Aucune clé définie',
+    'Key set {time}': 'Clé définie le {time}',
+    'Key set': 'Clé définie',
+    'Could not read the models.': 'Impossible de lire les modèles.',
+    'Model API': 'API de modèle',
+    'Allowed models': 'Modèles autorisés',
+    'Every model': 'Tous les modèles',
+    'Works with': 'Fonctionne avec',
+    Models: 'Modèles',
+    'No models URL, so Dagu reads no model list.':
+      'Aucune URL des modèles, donc Dagu ne lit pas de liste de modèles.',
+    'Could not read the model list.':
+      'Impossible de lire la liste des modèles.',
+    '{count} model, read {time}': '{count} modèle, lu le {time}',
+    '{count} models, read {time}': '{count} modèles, lus le {time}',
+    'Not read yet.': 'Pas encore lu.',
+    'The provider lists more than Dagu keeps.':
+      'Le fournisseur en liste plus que Dagu n’en garde.',
+    'The last read failed {time}. {error}':
+      'La dernière lecture a échoué le {time}. {error}',
+    'Could not rotate the key.': 'Impossible de renouveler la clé.',
+    'Rotate the key of {name}': 'Renouveler la clé de {name}',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      'La nouvelle clé remplace celle enregistrée, et la prochaine requête de chaque étape l’envoie.',
+    'Rotate key': 'Renouveler la clé',
+    'Connect a model API': 'Connecter une API de modèle',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic, OpenAI, un modèle local et plus encore, par clé d’API.',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      'Supprimer {name}\u00a0? Sa clé et sa liste de modèles sont supprimées, et les DAG qui la nomment échouent au démarrage.',
+    'Key rejected': 'Clé refusée',
+    'Works with {consumers}': 'Fonctionne avec {consumers}',
+    'Pick the protocol that reads the models URL.':
+      'Choisissez le protocole qui lit l’URL des modèles.',
+    'Shared key': 'Clé partagée',
+    'One key that several projects or workspaces use: each one you share it with gets a connection of this name.':
+      'Une clé pour plusieurs projets ou espaces de travail\u00a0: chacun avec qui vous la partagez reçoit une connexion de ce nom.',
+    'Shared key {name}': 'Clé partagée {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      'Supprimer {name}\u00a0? Les DAG qui la nomment échouent au démarrage. La clé partagée {key} et ses autres connexions restent.',
+    'Could not share the key.': 'Impossible de partager la clé.',
+    'Share with': 'Partager avec',
+    'All projects, and each project created later':
+      'Tous les projets, y compris ceux créés plus tard',
+    'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.':
+      'Chaque projet reçoit une connexion du nom de la clé. Un projet qui a déjà une connexion de ce nom refuse le partage.',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      'Chaque espace de travail reçoit une connexion du nom de la clé. Un espace de travail qui a déjà une connexion de ce nom refuse le partage.',
+    'Shared keys': 'Clés partagées',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      'Clés d’API de modèle de ce serveur qu’un administrateur partage. Seuls les administrateurs les voient.',
+    'Could not delete the shared key.':
+      'Impossible de supprimer la clé partagée.',
+    'Every connection of this name that Share created uses this key.':
+      'Chaque connexion de ce nom créée par le partage utilise cette clé.',
+    'Shared with': 'Partagée avec',
+    'Could not read where the key is shared.':
+      'Impossible de lire avec qui la clé est partagée.',
+    'Not shared yet.': 'Pas encore partagée.',
+    Share: 'Partager',
+    'Delete shared key': 'Supprimer la clé partagée',
+    'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.':
+      'Supprimer {name}\u00a0? Dagu refuse tant qu’un projet a une connexion dessus\u00a0; supprimez d’abord ces connexions.',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      'Supprimer {name}\u00a0? Dagu refuse tant qu’un espace de travail a une connexion dessus\u00a0; supprimez d’abord ces connexions.',
+    'Could not create the shared key.': 'Impossible de créer la clé partagée.',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu a créé la clé partagée {name}. Choisissez avec qui la partager, ou fermez et partagez-la plus tard depuis Clés partagées.',
+    'Create and share': 'Créer et partager',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      'Un projet a déjà une connexion sur cette clé, le partage choisit donc les projets un par un.',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      'Un espace de travail avec des majuscules ne peut pas avoir de connexions, car les libellés d’espace de travail des DAG sont en minuscules.',
+    'Each project created later': 'Chaque projet créé plus tard',
   },
 });

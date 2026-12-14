@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -49,7 +49,7 @@ func (a *API) createStaticConnection(ctx context.Context, ws string, body *api.C
 	case body.App != nil || body.Client != nil:
 		return nil, badConnectionRequest("A static mcp connection holds its own credential and takes no app or client")
 	case hasModelFields(body):
-		return nil, badConnectionRequest("preset, protocols, allowedModels, and key are taken only with provider model")
+		return nil, badConnectionRequest("preset, protocols, modelsUrl, allowedModels, and key are taken only with provider model")
 	case body.Resource == nil:
 		return nil, badConnectionRequest("A static mcp connection needs resource, the URL of its MCP server")
 	}
@@ -96,7 +96,7 @@ func (a *API) createStaticConnection(ctx context.Context, ws string, body *api.C
 // never a value or the resource past its host.
 func (a *API) updateStaticConnection(ctx context.Context, conn *connection.Connection, body *api.UpdateConnectionRequest) (api.Connection, error) {
 	if body.Services != nil || body.Scopes != nil || body.BoundHosts != nil || body.AllowTokenExport != nil ||
-		body.Protocols != nil || body.AllowedModels != nil || body.Key != nil {
+		body.Protocols != nil || body.ModelsUrl != nil || body.AllowedModels != nil || body.Key != nil {
 		return api.Connection{}, badConnectionRequest("A static mcp connection takes only resource, token, and headers")
 	}
 	var u connect.StaticUpdate

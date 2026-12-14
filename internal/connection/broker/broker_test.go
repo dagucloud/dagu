@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package broker_test
@@ -423,6 +423,59 @@ func TestModelKeyRejectedAfterRotation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sk-ant-new", got.Credential.Key)
 	assert.Empty(t, changes.all())
+}
+
+// A connection on a shared key gets the key's own key and generation, and
+// a rotation of the key reaches it without a change of the connection.
+func TestSharedModelKey(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	app, conn := f.sharedKeyConnection(t, "sk-ant-old")
+	b := f.process(t)
+
+	got, err := b.ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, broker.ModelKey{Credential: connection.ModelCredential{Key: "sk-ant-old", Endpoints: anthropicEndpoints}, Generation: app.Generation}, got)
+
+	rotated, err := f.store.UpdateApp(context.Background(), app.ID, func(a *connection.App) error {
+		a.ModelCredential.Key = "sk-ant-new"
+		return nil
+	})
+	require.NoError(t, err)
+	got, err = b.ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, broker.ModelKey{Credential: connection.ModelCredential{Key: "sk-ant-new", Endpoints: anthropicEndpoints}, Generation: rotated.Generation}, got)
+}
+
+// A 401 to a shared key sets the key invalid, once, in place of the
+// connection's status: every connection on the key then gets no key. A
+// rejection of a key that a rotation replaced changes nothing.
+func TestSharedModelKeyRejected(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	app, conn := f.sharedKeyConnection(t, "sk-ant-key")
+	changes := newStatusChanges(f)
+
+	require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, app.Generation-1))
+	assert.Empty(t, changes.all(), "a rejection of an earlier key changes nothing")
+	for range 2 {
+		require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, app.Generation))
+	}
+	stored, err := f.store.GetApp(context.Background(), app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, connection.AppStatusInvalid, stored.Status)
+	assert.Equal(t, []broker.StatusChange{{
+		Connection: conn.Key(), ConnectionID: conn.ID, App: app.ID,
+		AppFrom: connection.AppStatusOK, AppTo: connection.AppStatusInvalid,
+		Reason: "the provider rejected the key (401)", KeyRejected: true,
+	}}, changes.all())
+	state, err := f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.NotEqual(t, connection.TokenStatusNeedsReconnect, state.Status)
+
+	_, err = f.process(t).ModelKey(f.ctx(t), conn)
+	assert.ErrorIs(t, err, broker.ErrNeedsAttention)
+	assert.NotContains(t, err.Error(), "sk-ant-key")
 }
 
 // A connection of the none grant holds no key, so a 401 never changes its
@@ -1143,6 +1196,24 @@ func (f *fixture) modelConnection(t *testing.T, grant connection.Grant, key stri
 	})
 	require.NoError(t, err)
 	return conn
+}
+
+// sharedKeyConnection adds a shared key with key on the anthropic preset,
+// and a connection on it in ops.
+func (f *fixture) sharedKeyConnection(t *testing.T, key string) (*connection.App, *connection.Connection) {
+	t.Helper()
+	ctx := context.Background()
+	app, err := f.store.CreateApp(ctx, &connection.App{
+		Name: "anthropic-team", Provider: connection.ProviderModel,
+		Model:           &connection.ModelSettings{Preset: "anthropic", Protocols: connection.ModelProtocols(anthropicEndpoints)},
+		ModelCredential: &connection.ModelCredential{Key: key, Endpoints: anthropicEndpoints},
+	})
+	require.NoError(t, err)
+	conn := &connection.Connection{Workspace: "ops", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+	conn.UseSharedKey(app)
+	conn, err = f.store.Create(ctx, conn)
+	require.NoError(t, err)
+	return app, conn
 }
 
 // process returns a broker as another process on the host has it, with

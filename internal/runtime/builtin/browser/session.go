@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -493,7 +493,10 @@ func (s *Sessions) Open(ctx context.Context, opts SessionOptions) (OpenResult, e
 	view, pageURL := s.view(ctx, eng, masker, opts.OutlineChars, &warnings)
 	refused := pageRefusal(ctx, op, sessionPage{}, pageURL)
 	state.Page = sessionPage{URL: pageURL, Title: view.Title, Refused: refused}
-	deadline := now.Add(idle)
+	// The idle time starts once the start page has loaded, which can take
+	// as long as a bot check is waited out.
+	state.LastUsedAt = s.now()
+	deadline := state.LastUsedAt.Add(idle)
 	if err := s.park(ctx, eng, store, &record, state, deadline); err != nil {
 		return OpenResult{}, err
 	}

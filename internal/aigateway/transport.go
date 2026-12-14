@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway
@@ -37,6 +37,21 @@ type Doer interface {
 }
 
 var _ Doer = (*Gateway)(nil)
+
+// admitKey is the key of the context value that holds the Admit of a
+// request.
+type admitKey struct{}
+
+// withAdmit returns ctx with admit as the Admit of the request it carries.
+func withAdmit(ctx context.Context, admit func(body []byte) *Failure) context.Context {
+	return context.WithValue(ctx, admitKey{}, admit)
+}
+
+// admitOf returns the Admit that ctx carries, or nil.
+func admitOf(ctx context.Context) func(body []byte) *Failure {
+	admit, _ := ctx.Value(admitKey{}).(func(body []byte) *Failure)
+	return admit
+}
 
 // Local is the gateway of a local run (Spec 094, "Local Mode"): the process
 // of the run is the gateway, and its steps send their requests to it with no
@@ -124,6 +139,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			Subject: t.subject, Connection: t.conn, Protocol: t.protocol,
 			Method: req.Method, Path: req.URL.Path, RawQuery: req.URL.RawQuery,
 			Header: req.Header, ContentLength: contentLength, Body: body,
+			Admit: admitOf(req.Context()),
 		}, sink)
 		t.record(req, answer, failure)
 		close(recorded)

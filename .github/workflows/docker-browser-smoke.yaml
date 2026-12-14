@@ -16,6 +16,7 @@ on:
       - entrypoint.sh
       - deploy/docker/smoke/**
       - deploy/docker/browser/**
+      - deploy/docker/sandbox/**
       - internal/runtime/builtin/browser/**
       - internal/browserhost/**
       - internal/cmd/signal.go
@@ -32,6 +33,7 @@ on:
       - entrypoint.sh
       - deploy/docker/smoke/**
       - deploy/docker/browser/**
+      - deploy/docker/sandbox/**
       - internal/runtime/builtin/browser/**
       - internal/browserhost/**
       - internal/cmd/signal.go
@@ -109,6 +111,18 @@ jobs:
         run: |
           docker compose run --rm -v "$GITHUB_WORKSPACE/deploy/docker/smoke:/smoke:ro" \
             dagu dagu start /smoke/browser.yaml
+
+      # The worker of the sandbox example passes the checks of its range with
+      # the security settings of its Compose service, and its DAG is valid.
+      - name: Check the sandbox worker of Docker Compose
+        working-directory: deploy/docker/sandbox
+        env:
+          DAGU_IMAGE: dagu-ci:dev
+          DAGU_WORKER_IMAGE: dagu-ci:dev
+        run: |
+          docker compose run --rm --no-deps worker dagu sandbox check
+          docker compose run --rm --no-deps -v "$PWD/dags:/dags:ro" \
+            worker dagu validate /dags/agent-sandbox.yaml
 
       - name: Run a browser step with the sandbox off
         run: |

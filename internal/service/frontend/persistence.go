@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -12,6 +12,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -67,7 +68,7 @@ type Stores struct {
 	Projects project.Registry
 	// Connections keeps OAuth apps and connections. It is nil without
 	// encrypted storage or while connections are off, as Connect,
-	// ToolCatalog, and ConnectEvents are.
+	// ToolCatalog, StaticMCP, ModelCatalog, and ConnectEvents are.
 	Connections connection.Store
 	// StoredConnections opens the connections that an earlier run stored,
 	// or returns nil when there are none. It is set while connections are
@@ -78,6 +79,12 @@ type Stores struct {
 	// ToolCatalog reads the tool catalogs of connections. It is the
 	// process's one reader, which Connect's probes also save through.
 	ToolCatalog *toolcatalog.Reader
+	// StaticMCP lists the tools of static mcp connections for ToolCatalog,
+	// and opens their Try it calls.
+	StaticMCP *toolcatalog.StaticMCPLister
+	// ModelCatalog reads the model catalogs of model connections. It is
+	// the process's one reader, so its reads of a catalog join.
+	ModelCatalog *modelcatalog.Reader
 	// ConnectEvents receives what Connect and Connections report.
 	ConnectEvents *ConnectEvents
 	// NotificationConnections hands out the notification connection and

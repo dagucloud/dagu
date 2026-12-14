@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -37,6 +37,7 @@ const (
 func (a *API) DAGRunsChanged(changes []*eventstore.DAGRunStatusSnapshot) {
 	a.activities.changed(changes, time.Now())
 	a.runChanges.record(changes)
+	a.runNotices.record(changes)
 }
 
 // ForgetRunEvents tells the API that its DAG-run events are no longer read,

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -1143,6 +1143,34 @@ func harnessWorkingDirWarnings(dag *ir.DAG) []string {
 	return warnings
 }
 
+// harnessMCPServersKey is the RFC 026 key of the MCP gateway, which this
+// version does not have.
+const harnessMCPServersKey = "mcp_servers"
+
+// validateHarnessMCPServers refuses mcp_servers in any attempt of a harness
+// step or handler that the DAG keeps, with the harness defaults merged in.
+// The errors carry no value.
+func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	walkSteps(dag, func(step ir.Step, path string) {
+		if step.ExecutorConfig.Type != "harness" {
+			return
+		}
+		for i, attempt := range ir.HarnessAttempts(step.ExecutorConfig.Config) {
+			if _, exists := attempt[harnessMCPServersKey]; !exists {
+				continue
+			}
+			field := path + ".with." + harnessMCPServersKey
+			if i > 0 {
+				field = fmt.Sprintf("%s.with.fallback[%d].%s", path, i-1, harnessMCPServersKey)
+			}
+			errs = append(errs, ir.NewValidationError(field, nil,
+				fmt.Errorf("key %q of harness.run is not supported by this version of Dagu yet", harnessMCPServersKey)))
+		}
+	})
+	return errs
+}
+
 // harnessRunsRemotely reports whether every provider attempt of a harness step
 // connects to a remote ACP agent, which has no local workspace.
 func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool {
@@ -1326,6 +1354,8 @@ func (s *dagBuildState) validateResult() {
 			if err := inferHarnessSkillTools(s.result); err != nil {
 				s.errs = append(s.errs, err)
 			}
+			s.errs = append(s.errs, validateHarnessMCPServers(s.result)...)
+			s.errs = append(s.errs, validateAgentRunConnections(s.result)...)
 		}
 		if err := ValidateSteps(s.result); err != nil {
 			s.errs = append(s.errs, err)
@@ -3307,9 +3337,9 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
 	}
-	// The connection is the default of chat.completion steps and of the
-	// untrusted CLI steps, beside the provider that other steps and the
-	// agent loop use (Spec 093 "Keys").
+	// The connection is the default of chat.completion steps and of agent.run
+	// steps, beside the provider that other steps and the agent loop use
+	// (Spec 093 "Keys").
 	if cfg.Connection != "" {
 		if err := validateLiteralName(cfg.Connection); err != nil {
 			return nil, ir.NewValidationError("llm.connection", cfg.Connection, err)
@@ -3374,6 +3404,9 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if cfg.MaxFileChars != nil {
 		return nil, ir.NewValidationError("llm.max_file_chars", *cfg.MaxFileChars,
 			fmt.Errorf("max_file_chars is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
+	}
+	if cfg.MCPServers != nil {
+		return nil, ir.NewValidationError("llm.mcp_servers", nil, errMCPServersChatOnly)
 	}
 
 	thinking, err := buildThinkingConfig(cfg.Thinking)

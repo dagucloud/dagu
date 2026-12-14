@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -116,6 +116,14 @@ describe('getBreadcrumbItems', () => {
     ).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'API Keys', to: '/api-keys' },
+    ]);
+  });
+
+  it('places a service account under the service accounts list', () => {
+    expect(getBreadcrumbItems('/service-accounts/sa-1')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Service Accounts', to: '/service-accounts' },
     ]);
   });
 

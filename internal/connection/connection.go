@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -42,8 +42,9 @@ type Connection struct {
 	Workspace string
 	Name      string
 	Provider  Provider
-	// App is the ID of the App that holds the client. It is empty for a
-	// model connection and a static mcp connection.
+	// App is the ID of the App that holds the client, or the shared key of a
+	// model connection. It is empty for a model connection with its own key
+	// or none, and for a static mcp connection.
 	App      string
 	Grant    Grant
 	Services []Service
@@ -77,7 +78,8 @@ const (
 	GrantAuthorizationCode Grant = "authorization_code"
 	GrantDeviceCode        Grant = "device_code"
 	GrantClientCredentials Grant = "client_credentials"
-	// GrantAPIKey is a model connection with its own key.
+	// GrantAPIKey is a model connection with its own key, or on a shared
+	// key.
 	GrantAPIKey Grant = "api_key"
 	// GrantNone is a model connection of a local model, with no key.
 	GrantNone Grant = "none"

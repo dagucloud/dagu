@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The Dagu profile that Dagu Desktop takes on: as `dagu desktop report`
@@ -16,6 +16,7 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::i18n::{t, tf};
 use crate::service::{self, settings};
 
 /// The `paths.*` settings that the app reads.
@@ -96,7 +97,7 @@ pub(super) enum Verdict {
 /// Windows of the registry.
 pub(super) fn login_profile() -> Result<Report, String> {
     let env = service::environment::login_environment()
-        .map_err(|err| format!("Cannot read the environment of your login shell: {err}"))?;
+        .map_err(|err| tf("import.cannotReadShell", &[("err", &err)]))?;
     report(&service::bundled_dagu()?, &env, None)
 }
 
@@ -104,8 +105,12 @@ pub(super) fn login_profile() -> Result<Report, String> {
 /// takes no `DAGU_*` setting from the environment.
 pub(super) fn separate_profile(desktop: &Path) -> Result<Report, String> {
     let home = desktop.join(SEPARATE_PROFILE);
-    service::create_private_dir(&home)
-        .map_err(|err| format!("Cannot create {}: {err}", home.display()))?;
+    service::create_private_dir(&home).map_err(|err| {
+        tf(
+            "import.cannotCreate",
+            &[("path", &home.display()), ("err", &err)],
+        )
+    })?;
     let env: Vec<_> = std::env::vars_os()
         .filter(|(name, _)| !service::is_dagu_variable(name))
         .collect();
@@ -119,8 +124,12 @@ pub(super) fn separate_profile(desktop: &Path) -> Result<Report, String> {
 pub(super) fn record(desktop: &Path, report: &Report) -> Result<(), String> {
     if let Some(legacy) = &report.legacy_suspend_flags_dir {
         let flags = report.suspend_flags_dir()?;
-        copy_suspend_flags(Path::new(legacy), &flags)
-            .map_err(|err| format!("Cannot copy the suspend flags of {legacy}: {err}"))?;
+        copy_suspend_flags(Path::new(legacy), &flags).map_err(|err| {
+            tf(
+                "import.cannotCopyFlags",
+                &[("path", &legacy), ("err", &err)],
+            )
+        })?;
     }
     let profile = json!({
         "id": report.profile_id,
@@ -198,7 +207,7 @@ impl Report {
         self.paths
             .get(DATA_DIR)
             .map(|data| Path::new(data).join(SUSPEND_FOLDER))
-            .ok_or_else(|| "The Dagu profile has no data folder.".to_owned())
+            .ok_or_else(|| t("import.noDataFolder").to_owned())
     }
 }
 
@@ -227,13 +236,16 @@ fn report(
         use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = command
-        .output()
-        .map_err(|err| format!("Cannot run {}: {err}", dagu.display()))?;
+    let output = command.output().map_err(|err| {
+        tf(
+            "import.cannotRun",
+            &[("path", &dagu.display()), ("err", &err)],
+        )
+    })?;
     if !output.status.success() {
-        return Err(format!(
-            "Cannot read your Dagu profile: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+        return Err(tf(
+            "import.cannotReadProfile",
+            &[("err", &String::from_utf8_lossy(&output.stderr).trim())],
         ));
     }
     let mut report: Report = serde_json::from_slice(&output.stdout)

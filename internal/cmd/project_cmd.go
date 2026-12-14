@@ -1,16 +1,22 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"slices"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
@@ -90,15 +96,57 @@ needed without a terminal.`,
 		if err != nil {
 			return err
 		}
-		deleted, err := lifecycle.Delete(ctx, args[0], nil)
+		deleted, accounts, err := lifecycle.Delete(ctx, args[0], nil)
+		// An account stays deleted when a later step of the delete fails.
+		auditErr := auditServiceAccountDeletes(ctx, accounts)
+		if auditErr != nil {
+			auditErr = fmt.Errorf("record the deleted service accounts in the audit log: %w", auditErr)
+		}
 		if err != nil {
-			return fmt.Errorf("delete project %s: %w", args[0], err)
+			return errors.Join(fmt.Errorf("delete project %s: %w", args[0], err), auditErr)
+		}
+		if auditErr != nil {
+			return fmt.Errorf("deleted project %s, but %w", deleted.Name, auditErr)
 		}
 		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Deleted project %s.\n", deleted.Name)
 		return err
 	})
 	registerFlag(cmd, projectDeleteYesFlag)
 	return cmd
+}
+
+// serviceAccountDeleteAuditAction is the audit action for an account that a
+// project delete deletes, as the API records it.
+const serviceAccountDeleteAuditAction = "service_account_delete"
+
+// auditServiceAccountDeletes records each account deletion under the OS
+// user who ran the command. It records nothing when audit logging is
+// disabled.
+func auditServiceAccountDeletes(ctx *Context, accounts []auth.ServiceAccount) error {
+	if len(accounts) == 0 || !ctx.Config.Server.Audit.Enabled {
+		return nil
+	}
+	auditStore, err := ctx.serverStores.AuditStore(0, fileaudit.WithMasker(audit.NewMasker(ctx.settings.SecretStore(ctx))))
+	if err != nil {
+		return err
+	}
+	username, userID := localOSSubject(user.Current)
+	var errs []error
+	for _, account := range accounts {
+		details, err := json.Marshal(map[string]string{
+			"service_account_id":   account.ID,
+			"service_account_name": account.Name,
+		})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		entry := audit.NewEntry(audit.CategoryAPIKey, serviceAccountDeleteAuditAction, userID, username).
+			WithDetails(string(details))
+		entry.Source = "cli"
+		errs = append(errs, auditStore.Append(ctx, entry))
+	}
+	return errors.Join(errs...)
 }
 
 // confirmProjectDelete asks whether to delete the project called name, and

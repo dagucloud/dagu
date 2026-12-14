@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ChevronDown, ChevronUp, Maximize2, X } from 'lucide-react';
@@ -94,6 +94,12 @@ import { I18nText } from '@/i18n/I18nText';
 
 const AdministrationPage = React.lazy(() => import('./pages/administration'));
 const APIKeysPage = React.lazy(() => import('./pages/api-keys'));
+const ServiceAccountsPage = React.lazy(
+  () => import('./pages/service-accounts')
+);
+const ServiceAccountPage = React.lazy(
+  () => import('./pages/service-accounts/ServiceAccountPage')
+);
 const APIDocsPage = React.lazy(() => import('./pages/api-docs'));
 const ArtifactsPage = React.lazy(() => import('./pages/artifacts'));
 const AuditLogsPage = React.lazy(() => import('./pages/audit-logs'));
@@ -182,6 +188,7 @@ const STATIC_PAGE_TITLES = new Set([
   'Queues',
   'Remote Nodes',
   'Search',
+  'Service Accounts',
   'System Status',
   'Terminal',
   'Timeline',
@@ -361,8 +368,9 @@ function RemoteNodeNames(): null {
 }
 
 /**
- * Guards the API keys page: admins, and while projects are on, managers of
- * a project, who manage the keys limited to the projects they manage.
+ * Guards the API keys and service accounts pages: admins, and while projects
+ * are on, managers of a project, who manage the keys and accounts limited to
+ * the projects they manage.
  */
 function APIKeysElement({
   children,
@@ -1352,6 +1360,22 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             element={
                                               <APIKeysElement>
                                                 <APIKeysPage />
+                                              </APIKeysElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/service-accounts"
+                                            element={
+                                              <APIKeysElement>
+                                                <ServiceAccountsPage />
+                                              </APIKeysElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/service-accounts/:serviceAccountId"
+                                            element={
+                                              <APIKeysElement>
+                                                <ServiceAccountPage />
                                               </APIKeysElement>
                                             }
                                           />

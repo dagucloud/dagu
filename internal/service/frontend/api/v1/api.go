@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -126,6 +127,8 @@ type API struct {
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
+	staticMCP            *toolcatalog.StaticMCPLister // opens Try it calls of static mcp connections
+	modelCatalog         *modelcatalog.Reader
 	toolCalls            toolCalls // Try it calls in flight
 	connectionStatus     func(context.Context, broker.StatusChange)
 	attention            attentionCounts
@@ -178,6 +181,7 @@ type API struct {
 	activities           activityCache
 	activityReads        singleflight.Group
 	runChanges           runChanges
+	runNotices           runNotices
 	restartBackoffStore  schedulerstate.RestartBackoffStore
 	periodStore          schedulerstate.PeriodStore
 	process              serverProcess // What health reports of the server process
@@ -283,6 +287,7 @@ type AuthService interface {
 	CreateServiceAccount(ctx context.Context, input authservice.CreateServiceAccountInput, creatorID string) (*auth.ServiceAccount, error)
 	UpdateServiceAccount(ctx context.Context, id string, input authservice.UpdateServiceAccountInput) (*auth.ServiceAccount, error)
 	DeleteServiceAccount(ctx context.Context, id string) error
+	CreateServiceAccountKey(ctx context.Context, accountID string, input authservice.CreateServiceAccountKeyInput, creatorID string) (*authservice.CreateAPIKeyResult, error)
 	// Webhook management
 	CreateWebhook(ctx context.Context, dagName, creatorID string) (*authservice.CreateWebhookResult, error)
 	GetWebhookByDAGName(ctx context.Context, dagName string) (*auth.Webhook, error)
@@ -397,13 +402,23 @@ func WithSecretStore(store secretpkg.Store) APIOption {
 }
 
 // WithConnections returns an APIOption that sets the store of OAuth apps
-// and connections, the engine that connects and removes them, and the
-// reader of their tool catalogs.
-func WithConnections(store connection.Store, engine *connect.Engine, catalog *toolcatalog.Reader) APIOption {
+// and connections, the engine that connects and removes them, the reader
+// of their tool catalogs, and the opener of Try it calls through static
+// mcp connections.
+func WithConnections(store connection.Store, engine *connect.Engine, catalog *toolcatalog.Reader, static *toolcatalog.StaticMCPLister) APIOption {
 	return func(a *API) {
 		a.connectionStore = store
 		a.connectEngine = engine
 		a.toolCatalog = catalog
+		a.staticMCP = static
+	}
+}
+
+// WithModelCatalog returns an APIOption that sets the reader of the model
+// catalogs of model connections.
+func WithModelCatalog(catalog *modelcatalog.Reader) APIOption {
+	return func(a *API) {
+		a.modelCatalog = catalog
 	}
 }
 
@@ -816,7 +831,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		if a.projectAPIs != nil {
 			r.Use(refuseRemoteLibrary)
 		}
-		r.Use(WithRemoteNode(a.remoteNodeResolver, mountedAPIPath))
+		r.Use(withRemoteNode(a.remoteNodeResolver, mountedAPIPath, a.redactRemoteResponse))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))
@@ -847,16 +862,27 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 	return nil
 }
 
-// TODO: Remove this workaround with the deprecated ExecuteDAGSync API.
+// syncOperations wait for work that can pass the server's write deadline:
+// ExecuteDAGSync, and the reads of a model catalog, which
+// ai.models_timeout_sec may let run up to 300 seconds.
+// TODO: Remove ExecuteDAGSync with the deprecated API.
+var syncOperations = []string{"ExecuteDAGSync", "ReloadConnectionModels", "TestConnection"}
+
+// resetSyncWriteDeadline lifts the write deadline of each operation of
+// syncOperations while its handler runs, since over HTTP/2 a passed deadline
+// resets the stream, and gives its answer a deadline that starts when the
+// handler returns.
 func resetSyncWriteDeadline(timeout time.Duration) api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
-		if operationID != "ExecuteDAGSync" {
+		if !slices.Contains(syncOperations, operationID) {
 			return next
 		}
 
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+			rc := http.NewResponseController(w)
+			_ = rc.SetWriteDeadline(time.Time{})
 			response, err := next(ctx, w, r, request)
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
+			_ = rc.SetWriteDeadline(time.Now().Add(timeout))
 			return response, err
 		}
 	}
@@ -1586,7 +1612,11 @@ func mergeAuditSourceDetails(details map[string]any, source *audit.SourceContext
 	put("credential_type", source.CredentialType)
 	put("attribution_class", source.AttributionClass)
 	put("credential_owner_id", source.CredentialOwnerID)
-	put("service_account_id", source.ServiceAccountID)
+	// An entry about a service account names it; the caller's account stays
+	// in subject_id.
+	if _, named := details["service_account_id"]; !named {
+		put("service_account_id", source.ServiceAccountID)
+	}
 	put("requested_workspace", source.RequestedWorkspace)
 	put("resolved_workspace", source.ResolvedWorkspace)
 	put("subject_type", source.SubjectType)

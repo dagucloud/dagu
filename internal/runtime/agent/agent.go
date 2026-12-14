@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,8 +58,8 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/secret/providers"
@@ -160,6 +162,11 @@ type Agent struct {
 
 	// skillsDir is the skills directory of the run's project.
 	skillsDir string
+	// skillFiles gives the files of the run's skills in place of skillsDir.
+	skillFiles runtime.SkillFiles
+	// agentRunOnWorker reports that the coordinator of a run on a worker
+	// runs agent.run there.
+	agentRunOnWorker bool
 
 	// dagRunLogDir is the base log directory for newly persisted child DAG runs.
 	dagRunLogDir string
@@ -335,6 +342,11 @@ type Agent struct {
 	secretMasker *masking.Masker
 	// secretValues, when non-nil, replaces the providers of DAG secrets.
 	secretValues map[string]string
+	// parentSecrets are the values of the secrets of the parent run.
+	parentSecrets []string
+	// agentStart records the start of an agent CLI of the run, in this
+	// attempt or an earlier one. The status persists it (Spec 103).
+	agentStart *runctx.AgentStart
 	// redirectRoot is where the run writes step redirect files.
 	redirectRoot runtime.RedirectRoot
 	// runSecrets holds the registry secrets that a step fetches when it
@@ -434,7 +446,7 @@ type Options struct {
 	WorkDir string
 	// PrivateDir is the private folder of the run with WorkDir: the folder
 	// directly above WorkDir, of the user of the process, which holds files
-	// of the run only. An isolated untrusted step fails without it (Spec
+	// of the run only. A sandboxed agent step fails without it (Spec
 	// 103).
 	PrivateDir string
 	// WorkspaceSeed carries the workspace into inline child workflows.
@@ -491,6 +503,10 @@ type Options struct {
 	// the run before any step starts. Values are masked as resolved secrets
 	// are.
 	SecretValues map[string]string
+	// ParentSecrets holds the values of the secrets of the parent run that
+	// reach a child run, such as in its params. The child masks each, and
+	// its agent.run steps never get one (Spec 103).
+	ParentSecrets []string
 	// RedirectRoot moves step redirect files under a directory. The zero
 	// value writes them at their configured paths.
 	RedirectRoot runtime.RedirectRoot
@@ -548,6 +564,12 @@ type Options struct {
 	// SkillsDir is the skills directory of the run's project, from which an
 	// agent.run step mounts its skills. When empty, such a step fails.
 	SkillsDir string
+	// SkillFiles gives the files of the skills of an agent.run step in place
+	// of SkillsDir, such as from the coordinator on a worker.
+	SkillFiles runtime.SkillFiles
+	// AgentRunOnWorker reports that the coordinator of a run on a worker runs
+	// agent.run there (Spec 092).
+	AgentRunOnWorker bool
 	// DAGRunLogDir is the base log directory used for child DAG runs created by executors.
 	DAGRunLogDir string
 	// DAGRunArtifactDir is the base artifact directory used for child DAG runs created by executors.
@@ -618,6 +640,8 @@ func New(
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
 		skillsDir:                opts.SkillsDir,
+		skillFiles:               opts.SkillFiles,
+		agentRunOnWorker:         opts.AgentRunOnWorker,
 		artifactFinalizer:        opts.ArtifactFinalizer,
 		dagRunMgr:                drm,
 		dagLoader:                dagLoader,
@@ -628,6 +652,8 @@ func New(
 		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
 		connectionChecker:        opts.ConnectionChecker,
 		secretValues:             opts.SecretValues,
+		parentSecrets:            slices.Clone(opts.ParentSecrets),
+		agentStart:               runctx.NewAgentStart(opts.RetryTarget != nil && opts.RetryTarget.AgentStepRan),
 		redirectRoot:             opts.RedirectRoot,
 		profileStore:             opts.ProfileStore,
 		profileResolver:          opts.ProfileResolver,
@@ -811,6 +837,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	secretEnvs, secretErr := startup.secrets, startup.secretErr
 	credentials := startup.credentials
 	masks := credentialMasks(credentials)
+	maps.Copy(masks, parentSecretMasks(a.parentSecrets))
 	deferredSecrets := startup.deferredSecrets
 	profileValues, profileErr := startup.profileValues, startup.profileErr
 	a.lock.Lock()
@@ -1036,6 +1063,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			contextOpts = append(contextOpts, runtime.WithModelGateway(gateway))
 		}
 	}
+	// A step with an empty mcp_servers needs the gateway too, in a run that
+	// declares no connection.
+	if gateway := a.newMCPGateway(); gateway != nil {
+		contextOpts = append(contextOpts, runtime.WithMCPGateway(gateway))
+	}
 
 	if a.workDir != "" {
 		contextOpts = append(contextOpts, runtime.WithWorkDir(a.workDir))
@@ -1048,6 +1080,12 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if a.skillsDir != "" {
 		contextOpts = append(contextOpts, runtime.WithSkillsDir(a.skillsDir))
+	}
+	if a.skillFiles != nil {
+		contextOpts = append(contextOpts, runtime.WithSkillFiles(a.skillFiles))
+	}
+	if a.agentRunOnWorker {
+		contextOpts = append(contextOpts, runtime.WithAgentRunOnWorker(true))
 	}
 	if a.stateStore != nil {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
@@ -1076,6 +1114,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if a.secretValues != nil {
 		contextOpts = append(contextOpts, runtime.WithSecretValues(a.secretValues))
 	}
+	contextOpts = append(contextOpts, runtime.WithAgentStart(a.agentStart))
 	if a.dagRunLogDir != "" {
 		contextOpts = append(contextOpts, runtime.WithDAGRunLogDir(a.dagRunLogDir))
 	}
@@ -2004,6 +2043,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 		}
 		status := ir.NewStatusBuilder(a.dag).
 			Create(a.dagRunID, runStatus, os.Getpid(), time.Time{}, statusOpts...)
+		status.AgentStepRan = a.agentStart.Ran()
 		a.maskStatusSecrets(&status)
 		return status
 	}
@@ -2079,6 +2119,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			a.plan.StartAt(),
 			opts...,
 		)
+	status.AgentStepRan = a.agentStart.Ran()
 	a.maskStatusSecrets(&status)
 	return status
 }
@@ -2274,7 +2315,7 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 	// The private folder gets a random name, so that no other user can make
 	// it first in the shared temp folder.
 	pattern := fmt.Sprintf("dagu_%s_%s-", fileutil.SafeKey(a.dag.Name), a.dagRunID)
-	private, removePrivate, err := untrusted.MakeRunTempDir(config.GetConfig(ctx).Sandbox, pattern, fileutil.RemoveAll)
+	private, removePrivate, err := sandbox.MakeRunTempDir(config.GetConfig(ctx).Sandbox, pattern, fileutil.RemoveAll)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create work directory: %w", err)
 	}
@@ -2876,6 +2917,22 @@ func (a *Agent) resolveCredentialRefs(ctx context.Context, binding *nodeBinding)
 // ":", so a label never splits a value and never collides with a variable.
 const credentialMaskPrefix = "ssh-credential:" //nolint:gosec // A mask label prefix, not a credential.
 
+// parentSecretMaskPrefix starts the label of each value of a secret of the
+// parent run in the masked set.
+const parentSecretMaskPrefix = "parent-secret:" //nolint:gosec // A mask label prefix, not a credential.
+
+// parentSecretMasks labels each value of a secret of the parent run, for
+// masking.
+func parentSecretMasks(values []string) map[string]string {
+	masks := make(map[string]string, len(values))
+	for i, value := range values {
+		if value != "" {
+			masks[parentSecretMaskPrefix+strconv.Itoa(i)] = value
+		}
+	}
+	return masks
+}
+
 // credentialMasks labels each resolved credential value by its ref, for
 // masking.
 func credentialMasks(values map[string]string) map[string]string {
@@ -2988,11 +3045,12 @@ func evalDAGSSHConfig(ctx context.Context, cfg sshconn.Config) (sshconn.Config, 
 }
 
 // sharedValueContext returns ctx for a DAG-level value that reaches every
-// step, such as the DAG container: in a DAG with step scope the value
-// resolves with no secret (Spec 103, "Step scope").
+// step, such as the DAG container or working_dir: in a DAG with step scope or
+// with an agent.run step the value resolves with no secret (Spec 103, "Step
+// scope").
 func sharedValueContext(ctx context.Context) context.Context {
 	rCtx := runtime.GetDAGContext(ctx)
-	if !rCtx.DAG.HasSecretStepScope() {
+	if !rCtx.DAG.SharedValuesReadNoSecret() {
 		return ctx
 	}
 	ctx = runtime.WithDAGContext(ctx, rCtx.SharedContext())

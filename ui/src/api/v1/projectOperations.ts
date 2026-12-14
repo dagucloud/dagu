@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { paths } from './schema';
@@ -48,6 +48,8 @@ const operations = [
   'POST /connections/{name}/authorization/confirm',
   'POST /connections/{name}/calls/{call}/confirmation',
   'POST /connections/{name}/import',
+  'GET /connections/{name}/models',
+  'POST /connections/{name}/models/reload',
   'POST /connections/{name}/test',
   'POST /connections/{name}/token',
   'GET /connections/{name}/tools',
@@ -55,6 +57,7 @@ const operations = [
   'GET /dag-list-activity',
   'GET /dag-run-activity',
   'GET /dag-run-changes',
+  'GET /dag-run-notices',
   'GET /dag-runs',
   'POST /dag-runs',
   'POST /dag-runs/enqueue',
@@ -196,6 +199,7 @@ const operations = [
   'DELETE /inventories/{inventoryId}/nodes/{nodeName}',
   'PUT /inventories/{inventoryId}/nodes/{nodeName}',
   'POST /inventory-imports',
+  'GET /model-choices',
   'POST /node-connection-tests',
   'POST /node-host-keys',
   'GET /node-labels',

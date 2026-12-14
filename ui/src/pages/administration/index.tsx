@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Title from '@/components/ui/title';
@@ -84,6 +84,11 @@ export default function AdministrationPage(): React.ReactElement {
                 to: '/api-keys',
                 label: t('navigation.apiKeys'),
                 description: t('administration.apiKeysDescription'),
+              },
+              {
+                to: '/service-accounts',
+                label: t('navigation.serviceAccounts'),
+                description: t('administration.serviceAccountsDescription'),
               },
             ]
           : []),

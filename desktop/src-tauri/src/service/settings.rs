@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The settings file in the Desktop folder, which the app writes and the
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 const DESIRED_STATE: &str = "desiredState";
+const STARTUP: &str = "startup";
 const PORT: &str = "port";
 const STORE_KEYS: &str = "storeKeys";
 const COORDINATOR: &str = "coordinator";
@@ -26,6 +27,9 @@ const PROFILE: &str = "profile";
 const PROFILE_ID: &str = "id";
 const PROFILE_CREDENTIALS: &str = "credentials";
 const DESKTOP_USER: &str = "desktopUser";
+const NOTIFICATIONS: &str = "notifications";
+const LOCALE: &str = "locale";
+const MUTED: &str = "muted";
 
 /// Orders the updates of this process, which share a temporary file name.
 static UPDATES: Mutex<()> = Mutex::new(());
@@ -38,6 +42,8 @@ static UPDATES: Mutex<()> = Mutex::new(());
 pub(crate) struct Settings {
     #[serde(default)]
     pub(super) desired_state: DesiredState,
+    #[serde(default)]
+    pub(crate) startup: Startup,
     /// The port of the service, which its first start records.
     pub(crate) port: Option<u16>,
     #[serde(default)]
@@ -45,6 +51,37 @@ pub(crate) struct Settings {
     pub(crate) profile: Option<Profile>,
     /// The desktop user, which only the app reads here.
     pub(crate) desktop_user: Option<DesktopUser>,
+    #[serde(default)]
+    pub(crate) notifications: Notifications,
+    /// The language that the user chose in the web UI of the window, for
+    /// the app's own text.
+    pub(crate) locale: Option<String>,
+}
+
+/// The notifications that the user turned off, by the key of the status of
+/// the run that they tell of. A status that the app tells of later starts
+/// on.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Notifications {
+    pub(crate) muted: Vec<String>,
+}
+
+/// Login preferences affect the window and tray only.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Startup {
+    pub(crate) launch_at_login: bool,
+    pub(crate) start_minimized: bool,
+}
+
+impl Default for Startup {
+    fn default() -> Self {
+        Self {
+            launch_at_login: true,
+            start_minimized: true,
+        }
+    }
 }
 
 /// Whether the app wants the service running. Stop lasts across logins.
@@ -156,9 +193,45 @@ pub(super) fn set_desired_state(settings: &mut Map<String, Value>, state: Desire
     settings.insert(DESIRED_STATE.to_owned(), serde_json::json!(state));
 }
 
+/// Saves future startup choices without changing the running service.
+pub(crate) fn set_startup(settings: &mut Map<String, Value>, startup: Startup) {
+    settings.insert(STARTUP.to_owned(), serde_json::json!(startup));
+}
+
 /// Records port as the port of the service.
 pub(crate) fn set_port(settings: &mut Map<String, Value>, port: u16) {
     settings.insert(PORT.to_owned(), port.into());
+}
+
+/// Records locale as the language of the app's own text.
+pub(crate) fn set_locale(settings: &mut Map<String, Value>, locale: &str) {
+    settings.insert(LOCALE.to_owned(), locale.into());
+}
+
+/// Turns the notifications of the status with key on or off.
+pub(crate) fn set_notified(settings: &mut Map<String, Value>, key: &str, on: bool) {
+    let notifications = settings
+        .entry(NOTIFICATIONS)
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !notifications.is_object() {
+        *notifications = Value::Object(Map::new());
+    }
+    let Some(notifications) = notifications.as_object_mut() else {
+        return;
+    };
+    let mut muted: Vec<String> = notifications
+        .get(MUTED)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|muted| *muted != key)
+        .map(str::to_owned)
+        .collect();
+    if !on {
+        muted.push(key.to_owned());
+    }
+    notifications.insert(MUTED.to_owned(), muted.into());
 }
 
 /// Records whether the service runs the coordinator.
@@ -174,8 +247,7 @@ pub(crate) fn set_coordinator(settings: &mut Map<String, Value>, enabled: bool) 
     }
 }
 
-/// Stops the service until the next start of the app, as Quit does, unless
-/// it is stopped already, which then lasts until Start.
+/// Stops the service until the next start of the app, as Quit does.
 pub(crate) fn stop_for_quit(settings: &mut Map<String, Value>) {
     if settings.get(DESIRED_STATE) == Some(&serde_json::json!(DesiredState::Stopped)) {
         return;
@@ -184,10 +256,16 @@ pub(crate) fn stop_for_quit(settings: &mut Map<String, Value>) {
     settings.insert(STOPPED_BY_QUIT.to_owned(), true.into());
 }
 
-/// Wants the service running again when Quit stopped it, and clears that
-/// record. It reports whether Quit stopped it.
+/// Wants the service running again when Quit, or the Stop of an earlier
+/// version, stopped it, and clears the record of Quit. It reports whether
+/// the service was meant to stay stopped.
 pub(crate) fn start_after_quit(settings: &mut Map<String, Value>) -> bool {
-    if settings.remove(STOPPED_BY_QUIT) != Some(Value::Bool(true)) {
+    let quit = settings.remove(STOPPED_BY_QUIT) == Some(Value::Bool(true));
+    let stopped = settings
+        .get(DESIRED_STATE)
+        .and_then(|state| serde_json::from_value(state.clone()).ok())
+        == Some(DesiredState::Stopped);
+    if !quit && !stopped {
         return false;
     }
     set_desired_state(settings, DesiredState::Running);
@@ -288,6 +366,50 @@ mod tests {
     use crate::service::testing::TestDir;
 
     #[test]
+    fn startup_preserves_manual_stop_and_login_defaults() {
+        let dir = TestDir::new();
+        let path = dir.0.join("settings.json");
+        fs::write(&path, r#"{"port":8080,"desiredState":"stopped"}"#).unwrap();
+        let previous = read(&path).unwrap();
+        assert!(previous.startup.launch_at_login);
+        assert!(previous.startup.start_minimized);
+        assert_eq!(previous.desired_state, DesiredState::Stopped);
+
+        let mut startup = previous.startup;
+        startup.launch_at_login = false;
+        update(&path, |settings| {
+            set_startup(settings, startup);
+            true
+        })
+        .unwrap();
+        let saved = read(&path).unwrap();
+        assert!(!saved.startup.launch_at_login);
+        assert!(saved.startup.start_minimized);
+        assert_eq!(saved.desired_state, DesiredState::Stopped);
+        assert_eq!(saved.port, Some(8080));
+    }
+
+    #[test]
+    fn notifications_turn_off_and_on_by_status() {
+        let dir = TestDir::new();
+        let path = dir.0.join("settings.json");
+        assert!(read(&path).unwrap().notifications.muted.is_empty());
+
+        for (key, on) in [
+            ("succeeded", false),
+            ("aborted", false),
+            ("succeeded", true),
+        ] {
+            update(&path, |settings| {
+                set_notified(settings, key, on);
+                true
+            })
+            .unwrap();
+        }
+        assert_eq!(read(&path).unwrap().notifications.muted, ["aborted"]);
+    }
+
+    #[test]
     fn update_keeps_other_members() {
         let dir = TestDir::new();
         let path = dir.0.join("settings.json");
@@ -335,17 +457,17 @@ mod tests {
         }
     }
 
-    // Quit stops the service until the app starts again; Stop lasts.
+    // The service runs whenever the app does: a start of the app undoes
+    // Quit, and the Stop of an earlier version too.
     #[test]
-    fn start_after_quit_undoes_only_quit() {
+    fn start_after_quit_undoes_every_stop() {
         let mut settings = Map::new();
         set_desired_state(&mut settings, DesiredState::Stopped);
-        stop_for_quit(&mut settings);
 
+        assert!(start_after_quit(&mut settings));
+        assert_eq!(settings[DESIRED_STATE], "running");
         assert!(!start_after_quit(&mut settings));
-        assert_eq!(settings[DESIRED_STATE], "stopped");
 
-        set_desired_state(&mut settings, DesiredState::Running);
         stop_for_quit(&mut settings);
 
         assert_eq!(settings[DESIRED_STATE], "stopped");

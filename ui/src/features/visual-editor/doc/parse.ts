@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -15,6 +15,7 @@ import type {
   ApiDAGDetails,
   ApiStep,
   DagDocModel,
+  ModelDefaults,
   DagType,
   StepKey,
   StepNameMap,
@@ -149,8 +150,51 @@ function buildModel(
     steps: steps.map((s) => stepView(s, doc, ctx)),
     handlers: handlers.map((s) => stepView(s, doc, ctx)),
   };
+  const defaults = modelDefaultsOf(doc);
+  if (defaults) model.modelDefaults = defaults;
   if (original) model.sanitizedText = text;
   return model;
+}
+
+function isNullValue(node: unknown): boolean {
+  return node === null || (isScalar(node) && node.value === null);
+}
+
+function stringAt(map: unknown, key: string): string | undefined {
+  if (!isMap(map)) return undefined;
+  const value = map.get(key);
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** The DAG-level keys that model steps inherit, or none. */
+function modelDefaultsOf(doc: Document): ModelDefaults | undefined {
+  if (!isMap(doc.contents)) return undefined;
+  const defaults: ModelDefaults = {};
+  const llm = doc.contents.get('llm');
+  if (isMap(llm)) {
+    defaults.llm = {
+      connection: stringAt(llm, 'connection'),
+      model: stringAt(llm, 'model'),
+      replacesConnection: llm.has('provider') || isSeq(llm.get('model')),
+    };
+  }
+  const harness = doc.contents.get('harness');
+  if (isMap(harness)) {
+    defaults.harness = {
+      provider: stringAt(harness, 'provider'),
+      connection: stringAt(harness, 'connection'),
+      model: stringAt(harness, 'model'),
+    };
+  }
+  const harnesses = doc.contents.get('harnesses');
+  if (isMap(harnesses)) {
+    defaults.harnesses = harnesses.items.flatMap((pair) =>
+      isScalar(pair.key) && !isNullValue(pair.value)
+        ? [String(pair.key.value)]
+        : []
+    );
+  }
+  return Object.keys(defaults).length > 0 ? defaults : undefined;
 }
 
 function modelWithoutSteps(

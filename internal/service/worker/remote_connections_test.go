@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
@@ -286,6 +286,27 @@ func TestRemoteConnectionsModelBinding(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, connection.ProtocolAnthropicMessages, protocol)
 	assert.Len(t, conn.Model.Protocols, 2)
+}
+
+// The binding of llm.connection for CLIs that name no connection is asked
+// apart from admission and is not kept, so a later read of the connection
+// still asks for the admitted one.
+func TestRemoteConnectionsInherited(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	coord := modelBinding("anthropic-messages")
+	conns, _ := newTestConnections(coord)
+
+	conn, err := conns.InheritedConnection(ctx, "anthropic-main")
+	require.NoError(t, err)
+	_, err = conn.ProtocolFor(connection.ConsumerClaude)
+	require.NoError(t, err)
+	_, err = conns.Connection(ctx, "anthropic-main")
+	require.NoError(t, err)
+	require.Equal(t, 2, coord.calls())
+	assert.True(t, coord.requests[0].GetCheckOnly())
+	assert.True(t, coord.requests[0].GetInherited())
+	assert.False(t, coord.requests[1].GetInherited())
 }
 
 // A coordinator that names no protocol of a model connection does not relay

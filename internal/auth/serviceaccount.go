@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -16,6 +16,9 @@ const MaxServiceAccountNameLength = 64
 // MaxServiceAccountDescriptionLength is the most characters a service
 // account description has.
 const MaxServiceAccountDescriptionLength = 500
+
+// MaxServiceAccountKeys is the most keys a service account holds.
+const MaxServiceAccountKeys = 10
 
 // NumberedServiceAccountName returns the nth name tried for an account named
 // from name: name itself for n below 2, and name followed by "-n" after that.

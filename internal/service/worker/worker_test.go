@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker_test
@@ -21,7 +21,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
@@ -462,42 +462,53 @@ func TestWorkerRejectsInvalidLabels(t *testing.T) {
 	}
 }
 
-// A worker reports its sandbox mode with its polls and heartbeats.
+// A worker reports its sandbox mode with its polls and heartbeats: user on a
+// host with a sandbox, and empty on a host without one. The case user needs a
+// process that can change to the restricted user.
 func TestWorkerReportsSandboxMode(t *testing.T) {
 	t.Parallel()
 
-	polled := make(chan string, 1)
-	beat := make(chan string, 1)
-	cli := newMockCoordinatorCli()
-	cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
-		select {
-		case polled <- req.SandboxMode:
-		default:
-		}
-		<-ctx.Done()
-		return nil, ctx.Err()
-	})
-	cli.SetHeartbeatFunc(func(_ context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
-		select {
-		case beat <- req.SandboxMode:
-		default:
-		}
-		return &coordinatorv1.HeartbeatResponse{}, nil
-	})
-	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeOff}}
-	w := worker.NewWorker("sandbox-off", 1, cli, nil, cfg, nil)
-	w.SetHandler(&mockHandler{})
-	go func() { _ = w.Start(context.Background()) }()
+	user := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}}
+	for name, cfg := range map[string]*config.Config{"none": {}, "user": user} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := sandbox.CheckSandbox(cfg); err != nil {
+				t.Skip("the process cannot change to the restricted user")
+			}
 
-	for _, reported := range []chan string{polled, beat} {
-		select {
-		case mode := <-reported:
-			assert.Equal(t, string(config.SandboxModeOff), mode)
-		case <-time.After(5 * time.Second):
-			t.Fatal("worker did not report its sandbox mode")
-		}
+			polled := make(chan string, 1)
+			beat := make(chan string, 1)
+			cli := newMockCoordinatorCli()
+			cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+				select {
+				case polled <- req.SandboxMode:
+				default:
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			cli.SetHeartbeatFunc(func(_ context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+				select {
+				case beat <- req.SandboxMode:
+				default:
+				}
+				return &coordinatorv1.HeartbeatResponse{}, nil
+			})
+			w := worker.NewWorker("sandbox-"+name, 1, cli, nil, cfg, nil)
+			w.SetHandler(&mockHandler{})
+			go func() { _ = w.Start(context.Background()) }()
+
+			for _, reported := range []chan string{polled, beat} {
+				select {
+				case mode := <-reported:
+					assert.Equal(t, string(cfg.Sandbox.Mode), mode)
+				case <-time.After(5 * time.Second):
+					t.Fatal("worker did not report its sandbox mode")
+				}
+			}
+			require.NoError(t, w.Stop(context.Background()))
+		})
 	}
-	require.NoError(t, w.Stop(context.Background()))
 }
 
 // A worker with sandbox.mode: user that cannot change to the restricted user
@@ -505,14 +516,47 @@ func TestWorkerReportsSandboxMode(t *testing.T) {
 func TestWorkerRefusesUnusableSandbox(t *testing.T) {
 	t.Parallel()
 
-	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}}
-	if untrusted.CheckSandbox(cfg.Sandbox, 1) == nil {
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}}
+	if _, err := sandbox.CheckSandbox(cfg); err == nil {
 		t.Skip("the process can change to the restricted user")
 	}
 	w := worker.NewWorker("sandbox-user", 1, newMockCoordinatorCli(), nil, cfg, nil)
 	w.SetHandler(&mockHandler{})
 
-	require.ErrorContains(t, w.Start(context.Background()), `sandbox.mode is "user", but an untrusted step cannot run as the restricted user`)
+	require.ErrorContains(t, w.Start(context.Background()), `sandbox.mode is "user", but a sandboxed agent step cannot run as the restricted user`)
+}
+
+// A worker runs each task with the configuration it checked, also when the
+// context of its caller carries none, as an embedded worker's does: without
+// it, a sandboxed agent step would see no sandbox.
+func TestWorkerRunsTasksWithItsConfig(t *testing.T) {
+	t.Parallel()
+
+	cli := newMockCoordinatorCli()
+	var polls atomic.Int32
+	cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, _ *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+		if polls.Add(1) == 1 {
+			return &coordinatorv1.Task{DagRunId: "run-1", Target: "test.yaml"}, nil
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	cfg := &config.Config{}
+	w := worker.NewWorker("own-config", 1, cli, nil, cfg, nil)
+	got := make(chan *config.Config, 1)
+	w.SetHandler(&mockHandler{ExecuteFunc: func(ctx context.Context, _ *coordinatorv1.Task) error {
+		got <- config.GetConfig(ctx)
+		return nil
+	}})
+	go func() { _ = w.Start(context.Background()) }()
+
+	select {
+	case seen := <-got:
+		assert.Same(t, cfg, seen)
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not run the task")
+	}
+	require.NoError(t, w.Stop(context.Background()))
 }
 
 func TestWorkerHeartbeat(t *testing.T) {

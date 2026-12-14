@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -51,12 +51,12 @@ function worker(
   };
 }
 
-function renderSummary(workers: Worker[]) {
+function renderSummary(workers: Worker[], isLoading = false) {
   return render(
     <ConfigContext.Provider value={{ version: '2.28.0' } as Config}>
       <UserPreferencesProvider>
         <I18nProvider>
-          <WorkersSummary workers={workers} isLoading={false} />
+          <WorkersSummary workers={workers} isLoading={isLoading} />
         </I18nProvider>
       </UserPreferencesProvider>
     </ConfigContext.Provider>
@@ -130,6 +130,14 @@ describe('WorkersSummary', () => {
     renderSummary([worker({})]);
 
     expect(screen.queryByText(/on an older version/)).not.toBeInTheDocument();
+  });
+
+  // Zero counts before the first read would pass for measured ones.
+  it('leaves the counts out until the list is read', () => {
+    renderSummary([], true);
+
+    expect(screen.getByText('Loading workers...')).toBeInTheDocument();
+    expect(screen.queryByText('pollers')).not.toBeInTheDocument();
   });
 
   it('shows how each worker connects', () => {

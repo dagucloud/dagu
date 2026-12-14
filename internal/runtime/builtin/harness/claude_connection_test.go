@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -36,20 +38,51 @@ const (
 )
 
 // fakeCLI is a CLI that writes its arguments, a copy of the file of
-// --mcp-config, the listing of the config directory that $CONFIG_ENV names,
-// and its environment to $OUT, prints $OUT/init when there is one, then
-// waits until $OUT/exit holds its exit code. It prints $OUT/stream, when
-// there is one, before it exits.
+// --mcp-config, its working directory, its stdin, the listing of the config directory that
+// $CONFIG_ENV names, and its environment to $OUT, prints $OUT/init when
+// there is one and then writes $OUT/init.done, then waits until $OUT/exit
+// holds its exit code. It prints $OUT/stream, when there is one, before it
+// exits.
 const fakeCLI = `#!/bin/sh
 printf '%s\n' "$@" > "$OUT/args"
+pwd > "$OUT/pwd"
+cat > "$OUT/stdin"
 prev=; for arg; do [ "$prev" = --mcp-config ] && cp "$arg" "$OUT/mcp.json"; prev=$arg; done
 eval "ls -A \"\$$CONFIG_ENV\"" > "$OUT/config"
 env > "$OUT/env.tmp" && mv "$OUT/env.tmp" "$OUT/env"
-if [ -f "$OUT/init" ]; then cat "$OUT/init"; fi
+if [ -f "$OUT/init" ]; then cat "$OUT/init"; : > "$OUT/init.done"; fi
 while [ ! -f "$OUT/exit" ]; do sleep 0.05; done
 if [ -f "$OUT/stream" ]; then cat "$OUT/stream"; fi
 exit "$(cat "$OUT/exit")"
 `
+
+// fakeCLIDirs holds, for each CLI of testCLIs, a folder with only its fake
+// CLI. TestMain writes them before any test starts: a child that another
+// test forks while a test writes an executable can hold the file open for
+// writing, and then starting it fails with "text file busy".
+var fakeCLIDirs = map[string]string{}
+
+func TestMain(m *testing.M) {
+	root, err := os.MkdirTemp("", "harness-fake-cli-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	for name := range testCLIs {
+		dir := filepath.Join(root, name)
+		if err = os.Mkdir(dir, 0o750); err == nil {
+			err = os.WriteFile(filepath.Join(dir, name), []byte(fakeCLI), 0o755)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fakeCLIDirs[name] = dir
+	}
+	code := m.Run()
+	_ = os.RemoveAll(root)
+	os.Exit(code)
+}
 
 // testCLI is what a test of a CLI's adapter needs: the protocol and auth of
 // its connection, and the variable of its config directory.
@@ -101,17 +134,21 @@ func (l *lockedBuilder) String() string {
 	return l.b.String()
 }
 
-// modelConnections hands out the one model connection of a run.
+// modelConnections hands out the one model connection of a run, and the mcp
+// connection docs of the MCP gateway.
 type modelConnections struct {
 	runtime.Connections
 	conn *connection.Connection
 }
 
 func (c modelConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
-	if name != c.conn.Name {
-		return nil, connection.ErrNotFound
+	switch name {
+	case c.conn.Name:
+		return c.conn, nil
+	case gatewayConnection:
+		return &connection.Connection{Workspace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
 	}
-	return c.conn, nil
+	return nil, connection.ErrNotFound
 }
 
 // modelKeys holds the key of anthropic-main and its endpoint for the
@@ -160,6 +197,12 @@ func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []
 // setUpStep is setUpCLI for step.
 func setUpStep(t *testing.T, name string, step ir.Step, allowedModels []string, opts ...runtime.ContextOption) (*cliRun, error) {
 	t.Helper()
+	return setUpStepIn(t, context.Background(), name, step, allowedModels, opts...)
+}
+
+// setUpStepIn is setUpStep in a run whose context derives from base.
+func setUpStepIn(t *testing.T, base context.Context, name string, step ir.Step, allowedModels []string, opts ...runtime.ContextOption) (*cliRun, error) {
+	t.Helper()
 	if goruntime.GOOS == "windows" {
 		t.Skip("the fake CLI is a shell script")
 	}
@@ -188,11 +231,10 @@ func setUpStep(t *testing.T, name string, step ir.Step, allowedModels []string, 
 			cli.protocol: {Origin: provider.URL, Auth: cli.auth},
 		}},
 	}
-	binDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(fakeCLI), 0o755))
+	binDir := fakeCLIDirs[name]
 
 	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), LLM: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}}
-	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", append([]runtime.ContextOption{
+	ctx := runtime.NewContext(base, dag, "run-1", "", append([]runtime.ContextOption{
 		runtime.WithEnvVars(
 			"PATH="+binDir+":/usr/bin:/bin", "OUT="+run.out, "CONFIG_ENV="+cli.configEnv,
 			"ANTHROPIC_API_KEY="+environmentKey, "ANTHROPIC_AUTH_TOKEN=token", "ANTHROPIC_BASE_URL=https://proxy.example",
@@ -397,6 +439,63 @@ func TestClaudeConnectionModelID(t *testing.T) {
 	run.exit(t, "0")
 	require.NoError(t, <-done)
 	assert.Contains(t, run.file(t, "args"), "--model\nfalse\n")
+}
+
+// An alias passes to the CLI unchanged. The CLI resolves it and sends the
+// model ID, which allowed_models checks: the gateway accepts the listed ID
+// and refuses the alias itself (Spec 093 "CLIs" and "Model Traffic").
+func TestClaudeConnectionAlias(t *testing.T) {
+	t.Parallel()
+	run := newClaudeRun(t, map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "sonnet"}, "claude-sonnet-4-6")
+	env, done := run.start(t, run.ctx)
+	assert.Contains(t, run.file(t, "args"), "--model\nsonnet\n")
+
+	resp := message(t, env, "claude-sonnet-4-6")
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "the resolved ID is in allowed_models")
+	assert.Equal(t, connectionKey, <-run.keys)
+
+	resp = message(t, env, "sonnet")
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, run.stderr.String(), `model request POST /v1/messages: model_not_allowed: model "sonnet" is not in allowed_models`)
+	assert.Empty(t, run.keys, "the provider got no request for the alias")
+
+	run.exit(t, "0")
+	require.NoError(t, <-done)
+}
+
+// With ai.require_connections, an attempt of claude that names no
+// connection takes llm.connection and llm.model of the DAG, and runs
+// through the relay of its attempt with the connection's key. Without the
+// policy, it keeps the CLI's own sign-in (Spec 093 "Keys").
+func TestClaudeTakesLLMConnectionUnderPolicy(t *testing.T) {
+	t.Parallel()
+	step := ir.Step{
+		Name:           "review",
+		Commands:       []ir.CommandEntry{{Command: "Review."}},
+		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}},
+	}
+	required := config.WithConfig(context.Background(), &config.Config{AI: config.AIConfig{RequireConnections: true}})
+	run, err := setUpStepIn(t, required, "claude", step, nil)
+	require.NoError(t, err)
+	env, done := run.start(t, run.ctx)
+	assert.True(t, strings.HasPrefix(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), env["ANTHROPIC_BASE_URL"])
+	assert.Equal(t, "-p\nReview.\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", run.file(t, "args"))
+	resp := message(t, env, "claude-sonnet-4-6")
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, connectionKey, <-run.keys, "the provider gets the connection's key")
+	run.exit(t, "0")
+	require.NoError(t, <-done)
+
+	run, err = setUpStep(t, "claude", step, nil)
+	require.NoError(t, err)
+	env, done = run.start(t, run.ctx)
+	assert.Equal(t, environmentKey, env["ANTHROPIC_API_KEY"], "the CLI keeps its own sign-in")
+	assert.Equal(t, "https://proxy.example", env["ANTHROPIC_BASE_URL"])
+	run.exit(t, "0")
+	require.NoError(t, <-done)
 }
 
 // The environment of the deployment can carry a model route of the egress proxy

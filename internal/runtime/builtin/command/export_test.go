@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package command
@@ -43,5 +43,5 @@ func ResolveShebangExecutableForTest(ctx context.Context, command string) (strin
 }
 
 func SetupScriptForExecutionForTest(workDir, script, command string, shell []string, userSpecifiedShell bool) (string, error) {
-	return setupScriptForExecution("", workDir, script, command, shell, userSpecifiedShell)
+	return setupScriptForExecution(workDir, script, command, shell, userSpecifiedShell)
 }

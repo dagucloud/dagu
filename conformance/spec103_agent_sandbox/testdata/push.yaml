@@ -1,0 +1,3 @@
+steps:
+  - id: push
+    run: echo push:done

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -304,6 +304,11 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 		} else {
 			problems = append(ir.ErrorList{vErr}, problems...)
 		}
+	}
+	// ai.require_connections refuses a model step with no model
+	// connection (Spec 093 "Policy").
+	if ctx.Config.AI.RequireConnections {
+		problems = append(problems, spec.MissingModelConnections(dag)...)
 	}
 	if len(problems) > 0 {
 		return children, newValidationFailure(file, problems)

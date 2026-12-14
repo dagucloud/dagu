@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -66,8 +66,9 @@ func hideConnectionRoutes(mountedAPIPath string) func(http.Handler) http.Handler
 }
 
 // isConnectionPath reports whether path, under mountedAPIPath, is that of
-// a connection endpoint: its first segment is oauth-apps or connections,
-// or starts with connection-, or it is the notification connection's.
+// a connection endpoint: its first segment is oauth-apps, connections, or
+// model-choices, or starts with connection-, or it is the notification
+// connection's.
 func isConnectionPath(path, mountedAPIPath string) bool {
 	relative, ok := strings.CutPrefix(path, strings.TrimSuffix(mountedAPIPath, "/"))
 	if !ok {
@@ -78,7 +79,7 @@ func isConnectionPath(path, mountedAPIPath string) bool {
 		return true
 	}
 	root, _, _ := strings.Cut(relative, "/")
-	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
+	return root == "oauth-apps" || root == "connections" || root == "model-choices" || strings.HasPrefix(root, "connection-")
 }
 
 // ConnectionsEnabled reports whether the experimental_connections switch
@@ -145,7 +146,7 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 		return a.createModel(ctx, ws, body)
 	}
 	if hasModelFields(body) {
-		return nil, badConnectionRequest("preset, protocols, allowedModels, and key are taken only with provider model")
+		return nil, badConnectionRequest("preset, protocols, modelsUrl, allowedModels, and key are taken only with provider model")
 	}
 	grant := connection.GrantAuthorizationCode
 	if body.Grant != nil {
@@ -329,6 +330,9 @@ func (a *API) connectionApp(ctx context.Context, body *api.CreateConnectionReque
 	if app.Provider == connection.ProviderMCP {
 		return nil, badConnectionRequest("An mcp connection needs resource, the URL of its MCP server")
 	}
+	if app.Provider.HoldsModelKey() {
+		return nil, errSharedKeyConnection
+	}
 	if err := connectableApp(app, grant); err != nil {
 		return nil, err
 	}
@@ -378,8 +382,8 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 		}
 		return api.UpdateConnection200JSONResponse(resp), nil
 	}
-	if body.Protocols != nil || body.AllowedModels != nil || body.Key != nil {
-		return nil, badConnectionRequest("protocols, allowedModels, and key are taken only for a model connection")
+	if body.Protocols != nil || body.ModelsUrl != nil || body.AllowedModels != nil || body.Key != nil {
+		return nil, badConnectionRequest("protocols, modelsUrl, allowedModels, and key are taken only for a model connection")
 	}
 	// Both checks run against the record the update replaces, so a change
 	// that lands first, or a connection created again under the name, is
@@ -709,6 +713,12 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 		for i, svc := range conn.Services {
 			resp.Services[i].MissingScopes = nonNil(conn.MissingScopes(svc, state.GrantedScopes))
 		}
+	}
+	// A rejected shared key stands for the status of each connection on it.
+	if sharedKeyRejected(conn) {
+		shared := conn.Model.SharedKey
+		resp.Status = api.ConnectionStatusNeedsReconnect
+		resp.StatusReason = new(fmt.Sprintf("shared key %q: %s", shared.Name, shared.StatusReason))
 	}
 	return resp
 }

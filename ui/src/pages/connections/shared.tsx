@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -242,17 +242,29 @@ export function useCanReadOAuthApps(): boolean {
   );
 }
 
+/**
+ * The status of a connection. A model connection's key that its provider
+ * refused shows as Key rejected, since a rotation, not a reconnect, fixes
+ * it.
+ */
 export function ConnectionStatusBadge({
   status,
+  provider,
 }: {
   status: ConnectionStatus;
+  provider?: ConnectionProviderName;
 }): React.ReactElement {
   const { ts } = useI18n();
   const badge: (typeof STATUS_BADGES)[ConnectionStatus] | undefined =
     STATUS_BADGES[status];
   // A status that a newer server adds shows as it is named.
   if (!badge) return <Badge>{status}</Badge>;
-  return <Badge variant={badge.variant}>{ts(badge.label)}</Badge>;
+  const label =
+    provider === ConnectionProviderName.model &&
+    status === ConnectionStatus.needs_reconnect
+      ? 'Key rejected'
+      : badge.label;
+  return <Badge variant={badge.variant}>{ts(label)}</Badge>;
 }
 
 /** A value to register or hand to an admin, with a copy button. */

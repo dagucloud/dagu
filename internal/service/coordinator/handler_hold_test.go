@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -6,6 +6,7 @@ package coordinator
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -70,12 +71,22 @@ func newHoldFixture(t *testing.T, wait time.Duration) *holdFixture {
 	return f
 }
 
-// heartbeat records a heartbeat of a worker with no sandbox mode, as this
-// coordinator records it.
+// heartbeat records a heartbeat of a worker of this release with no sandbox
+// mode, as this coordinator records it.
 func (f *holdFixture) heartbeat(t *testing.T, workerID string, labels map[string]string) {
 	t.Helper()
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
 		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new(""),
+		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	}))
+}
+
+// heartbeatOlder records a heartbeat of a worker of a release that reports
+// neither connection consumers nor a sandbox mode.
+func (f *holdFixture) heartbeatOlder(t *testing.T, workerID string, labels map[string]string) {
+	t.Helper()
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(),
 	}))
 }
 
@@ -403,6 +414,8 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 	f := newHoldFixture(t, time.Hour)
 	ctx := t.Context()
 	gpu := map[string]string{"type": "gpu"}
+	// worker-gpu runs an older release, which reports no connection consumer.
+	f.heartbeatOlder(t, "worker-gpu", gpu)
 	connectionTask := func() *coordinatorv1.Task {
 		task := cpuTask("run-connection")
 		task.WorkerSelector = gpu
@@ -434,6 +447,7 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 	assert.Equal(t, "run-connection", polled.Task.DagRunId)
 
 	refused := newHoldFixture(t, 0)
+	refused.heartbeatOlder(t, "worker-gpu", gpu)
 	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: connectionTask()})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 	assert.ErrorContains(t, err, "the DAG declares connections, which no matching worker supports; upgrade the matching workers")
@@ -446,8 +460,33 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 	assert.ErrorContains(t, err, `worker node "worker-gpu": no workers match the required selector: the DAG declares connections`)
 }
 
-// A run with an untrusted step goes only to a worker that reports a sandbox
-// mode, user or off. While no matching worker reports one, the run waits
+// sandboxDefinition is a definition whose agent.run step needs a sandbox.
+const sandboxDefinition = "steps:\n  - name: verify\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, sandbox: true}\n"
+
+// A run whose agent.run step does not set sandbox: true needs no sandbox: a
+// worker without a sandbox mode takes it, and the dispatch is not refused
+// (Spec 092, "Match").
+func TestDispatchUnsandboxedAgentTaskGoesToAnyWorker(t *testing.T) {
+	t.Parallel()
+
+	gpu := map[string]string{"type": "gpu"}
+	f := newHoldFixture(t, 0)
+	task := cpuTask("run-agent")
+	task.WorkerSelector = gpu
+	task.Definition = "steps:\n  - name: verify\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, sandbox: false}\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	polled, err := f.h.Poll(t.Context(), &coordinatorv1.PollRequest{
+		WorkerId: "worker-gpu", PollerId: "p1", Labels: gpu, ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-agent", polled.Task.DagRunId)
+}
+
+// A run with an agent.run step with sandbox: true goes only to a worker that
+// reports the sandbox mode user. While no matching worker reports it, the run waits
 // under the sandbox conditions, or is refused with the hold off, and a
 // worker without a mode, as an older worker, never takes it.
 func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
@@ -457,7 +496,7 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 	sandboxTask := func(runID string) *coordinatorv1.Task {
 		task := cpuTask(runID)
 		task.WorkerSelector = gpu
-		task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+		task.Definition = sandboxDefinition
 		return task
 	}
 
@@ -473,7 +512,8 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 	f.pollNone(t, "worker-gpu", gpu)
 
 	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
-		WorkerId: "worker-off", PollerId: "p1", Labels: gpu, SandboxMode: string(config.SandboxModeOff),
+		WorkerId: "worker-sandbox", PollerId: "p1", Labels: gpu, SandboxMode: string(config.SandboxModeUser),
+		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, polled.Task)
@@ -482,11 +522,11 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 	refused := newHoldFixture(t, 0)
 	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: sandboxTask("run-refused")})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", status.Convert(err).Message())
+	assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", status.Convert(err).Message())
 
 	require.NoError(t, refused.heartbeats.Upsert(ctx, dispatch.WorkerHeartbeatRecord{
 		WorkerID: "worker-user", Labels: gpu, LastHeartbeatAt: time.Now().UnixMilli(),
-		SandboxMode: new(string(config.SandboxModeUser)),
+		SandboxMode: new(string(config.SandboxModeUser)), ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}))
 	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: sandboxTask("run-user")})
 	require.NoError(t, err)
@@ -498,14 +538,128 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 	bound.TargetWorkerId, bound.BoundNode = "worker-gpu", "worker-gpu"
 	_, err = f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: bound})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	assert.Equal(t, `worker node "worker-gpu": no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container`, status.Convert(err).Message())
+	assert.Equal(t, `worker node "worker-gpu": no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container`, status.Convert(err).Message())
 
 	polled, err = refused.h.Poll(ctx, &coordinatorv1.PollRequest{
 		WorkerId: "worker-user", PollerId: "p2", Labels: gpu, SandboxMode: string(config.SandboxModeUser),
+		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, polled.Task)
 	assert.Equal(t, "run-user", polled.Task.DagRunId)
+}
+
+// agentRunDefinition is a definition with an agent.run step.
+const agentRunDefinition = "steps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n"
+
+// olderConsumers are the connection consumers that a worker of the release
+// before agent.run on a worker reports.
+func olderConsumers() []string {
+	return slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerAgentRun
+	})
+}
+
+// heartbeatWithoutAgentRun records a heartbeat of a worker that runs every
+// connection consumer but agent.run.
+func (f *holdFixture) heartbeatWithoutAgentRun(t *testing.T, workerID string, labels map[string]string) {
+	t.Helper()
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new(""),
+		ConnectionTokens: true, ConnectionConsumers: olderConsumers(),
+	}))
+}
+
+// A run with an agent.run step goes only to a worker that runs agent.run.
+// While the matching workers run every other consumer of the run but not
+// agent.run, as workers of an older release do, the run waits under the
+// agent.run conditions, or is refused with the hold off, and a run bound to
+// such a worker node fails at once.
+// The task that a worker gets states that the coordinator runs agent.run on
+// a worker (Spec 092).
+func TestDispatchAgentRunTaskWaitsForAgentRunWorker(t *testing.T) {
+	t.Parallel()
+
+	gpu := map[string]string{"type": "gpu"}
+	agentTask := func(runID string) *coordinatorv1.Task {
+		task := cpuTask(runID)
+		task.WorkerSelector = gpu
+		task.Definition = agentRunDefinition
+		return task
+	}
+
+	f := newHoldFixture(t, time.Hour)
+	ctx := t.Context()
+	f.heartbeatWithoutAgentRun(t, "worker-gpu", gpu)
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: agentTask("run-agent")})
+	require.NoError(t, err)
+	held := f.status(t, "run-agent")
+	assert.Equal(t, ir.Queued, held.Status)
+	workerReady, ok := conditionOf(held.Conditions, ir.DAGRunConditionWorkerReady)
+	require.True(t, ok)
+	assert.Equal(t, ir.NoAgentRunWorkerReadyMessage, workerReady.Message)
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{
+		WorkerId: "worker-gpu", PollerId: "p-old", Labels: gpu, ConnectionTokens: true, ConnectionConsumers: olderConsumers(),
+	})
+
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-new", PollerId: "p1", Labels: gpu, ConnectionTokens: true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-agent", polled.Task.DagRunId)
+	assert.True(t, polled.Task.AgentRun, "the coordinator states that it runs agent.run on a worker")
+
+	refused := newHoldFixture(t, 0)
+	refused.heartbeatWithoutAgentRun(t, "worker-gpu", gpu)
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: agentTask("run-refused")})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Equal(t, "no worker runs agent.run: upgrade the matching workers", status.Convert(err).Message())
+
+	bound := agentTask("run-bound")
+	bound.WorkerSelector = nil
+	bound.TargetWorkerId, bound.BoundNode = "worker-gpu", "worker-gpu"
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: bound})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Equal(t, `worker node "worker-gpu": no worker runs agent.run: upgrade the matching workers`, status.Convert(err).Message())
+}
+
+// A command step with nodes of a DAG that also has an agent.run step goes to
+// its bound worker node though that worker does not run agent.run: the
+// worker runs the step alone.
+func TestDispatchNodeStepOfAgentRunDAGToOlderWorker(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	f.heartbeatWithoutAgentRun(t, "tokyo-gw", nil)
+	task := boundTask("run-deploy")
+	task.RootDagRunName, task.RootDagRunId = "rollout", "run-parent"
+	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
+	task.Target, task.NodeStep = "rollout", "deploy"
+	task.Definition = "name: rollout\nsteps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n" +
+		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+}
+
+// A held run with an agent.run step fails, once its wait passes, with the
+// agent.run error while its matching workers still lack only agent.run.
+func TestHeldAgentRunDispatchFailsWithSpecError(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	cpu := map[string]string{"type": "cpu"}
+	task := cpuTask("run-agent")
+	task.Definition = agentRunDefinition
+	f.heartbeatWithoutAgentRun(t, "worker-cpu", cpu)
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
+	runStatus := f.status(t, "run-agent")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, "no worker runs agent.run: upgrade the matching workers", runStatus.Error)
 }
 
 // A heartbeat record that a coordinator predating connection consumers
@@ -574,7 +728,7 @@ func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 
 	f := newHoldFixture(t, holdWait)
 	task := cpuTask("run-sandbox")
-	task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+	task.Definition = sandboxDefinition
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 	unmatched := cpuTask("run-unmatched")
@@ -595,8 +749,9 @@ func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
 	runStatus := f.status(t, "run-sandbox")
 	assert.Equal(t, ir.Failed, runStatus.Status)
-	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", runStatus.Error)
-	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s", f.status(t, "run-unmatched").Error)
+	assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", runStatus.Error)
+	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s; the DAG declares connections, so the matching workers must support them: upgrade older ones",
+		f.status(t, "run-unmatched").Error)
 }
 
 // The sandbox is diagnosed over the workers that pass every other criterion
@@ -611,24 +766,25 @@ func TestSandboxShortfallAmongProjectWorkers(t *testing.T) {
 		f := newHoldFixture(t, wait)
 		f.h.projects = stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: f.runs.repository}}
 		for _, record := range []dispatch.WorkerHeartbeatRecord{
-			{WorkerID: "worker-off", Labels: cpu, SandboxMode: new("off")},
+			{WorkerID: "worker-sandbox", Labels: cpu, SandboxMode: new("user")},
 			{WorkerID: "worker-project", Labels: cpu, SandboxMode: new(""), Projects: true},
 		} {
 			record.LastHeartbeatAt = time.Now().UnixMilli()
+			record.ConnectionTokens, record.ConnectionConsumers = true, spec.SupportedConnectionConsumers()
 			require.NoError(t, f.heartbeats.Upsert(t.Context(), record))
 		}
 		task := cpuTask("run-project")
 		task.Project = convert.ProjectScopeToProto(weather)
-		task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+		task.Definition = sandboxDefinition
 
 		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 		if wait == 0 {
-			assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", status.Convert(err).Message())
+			assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", status.Convert(err).Message())
 			continue
 		}
 		require.NoError(t, err)
 		ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
-		assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", f.status(t, "run-project").Error)
+		assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", f.status(t, "run-project").Error)
 	}
 }
 
@@ -668,19 +824,19 @@ func TestDispatchRetryKeepsQueueForSandboxRefusal(t *testing.T) {
 	task.WorkerSelector = map[string]string{"type": "gpu"}
 	task.AttemptId, task.QueueName = "attempt-1", "agents"
 	task.Definition = "params:\n  - name: other\n    default: x\nqueue: ${params.lane}\n" +
-		"steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+		sandboxDefinition
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", status.Convert(err).Message())
+	assert.Equal(t, "no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container", status.Convert(err).Message())
 }
 
-// A worker that reports a mode other than user or off counts, and is
-// recorded, as one without a mode.
+// A worker that reports a mode other than user counts, and is recorded, as
+// one without a mode.
 func TestHeartbeatRecordsOnlyKnownSandboxModes(t *testing.T) {
 	t.Parallel()
 
 	f := newHoldFixture(t, 0)
-	for mode, want := range map[string]string{"user": "user", "off": "off", "sandboxed-by-a-very-long-name": ""} {
+	for mode, want := range map[string]string{"user": "user", "off": "", "sandboxed-by-a-very-long-name": ""} {
 		_, err := f.h.Heartbeat(t.Context(), &coordinatorv1.HeartbeatRequest{WorkerId: "worker-" + want, SandboxMode: mode})
 		require.NoError(t, err)
 		record, err := f.heartbeats.Get(t.Context(), "worker-"+want)
@@ -979,10 +1135,11 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 
 	f := newHoldFixture(t, holdWait)
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new("off"),
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new("user"),
+		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}))
 	task := boundTask("run-bound")
-	task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+	task.Definition = sandboxDefinition
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 
@@ -1002,7 +1159,7 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 
 	runStatus := f.status(t, "run-bound")
 	assert.Equal(t, ir.Failed, runStatus.Status)
-	assert.Equal(t, `worker node "tokyo-gw": no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container`, runStatus.Error)
+	assert.Equal(t, `worker node "tokyo-gw": no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container`, runStatus.Error)
 }
 
 // A run is not failed before its task has waited the grace, however long ago

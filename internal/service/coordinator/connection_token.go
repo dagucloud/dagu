@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"time"
 
@@ -101,16 +102,22 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	if err != nil {
 		return nil, err
 	}
-	ref, ok := declaredConnection(dag, req.GetConnection())
-	// A harness.run step whose provider is a reference declares the model
-	// connection that it takes from llm only once the reference resolves,
-	// and then checks it against its CLI, so it asks only for the binding.
-	byReference := !ok && req.GetCheckOnly() && spec.ReferenceModelConnection(dag, req.GetConnection())
-	if !ok && !byReference {
-		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
+	if req.GetInherited() {
+		return h.inheritedConnectionBinding(ctx, dag, req)
 	}
-	if byReference {
-		ref = ir.ConnectionRef{Name: req.GetConnection()}
+	ref, ok := declaredConnection(dag, req.GetConnection())
+	// A connection that the DAG names only in mcp_servers serves the MCP
+	// gateway alone: a check answers it, and no token request does (Spec
+	// 107 "Workers").
+	gatewayOnly := false
+	if !ok && req.GetCheckOnly() {
+		ref, gatewayOnly = gatewayConnection(dag, req.GetConnection())
+	}
+	if !ok && !gatewayOnly {
+		if req.GetCheckOnly() && inheritsConnection(dag, req.GetConnection()) {
+			return h.inheritedConnectionBinding(ctx, dag, req)
+		}
+		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
 	owner, ok := h.connectionOwner(ctx)
 	if !ok {
@@ -118,20 +125,20 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	}
 	key := connection.Key{Workspace: owner, Name: ref.Name}
 
-	if req.GetCheckOnly() && !byReference {
+	if req.GetCheckOnly() {
 		if err := h.admitConnection(ctx, owner, ref); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
 	}
 	conn, err := h.connectionStore.Get(ctx, key)
-	// The exception covers model connections alone, so for any other name the
-	// answer is the denial of an undeclared connection, which tells a missing
-	// connection from none of another provider.
-	if byReference && (errors.Is(err, connection.ErrNotFound) || (err == nil && !conn.Provider.HoldsModelKey())) {
-		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
-	}
 	if err != nil {
 		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", ref.Name, err), codes.Internal)
+	}
+	if gatewayOnly {
+		if err := conn.AdmitOnWorker(); err != nil {
+			return nil, connectionRPCError(err, codes.InvalidArgument)
+		}
+		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: gatewayBinding(conn)}, nil
 	}
 	// A model connection's key stays with the coordinator, so no worker
 	// gets a token or a binding of one. A check that admission passed, for
@@ -178,6 +185,34 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	// state (Spec 107 §Admission Checks).
 	resp.Binding.Account = h.connectionAccount(ctx, conn)
 	return resp, nil
+}
+
+// inheritedConnectionBinding answers a check of the llm.connection of dag,
+// the DAG that req acts for, that harness.run attempts naming no connection
+// can take: the provider and the protocols of a model connection, from
+// which the worker checks the attempts' CLIs under its own
+// ai.require_connections (Spec 093 "Keys"). It admits none of the DAG's
+// other uses of the connection, and answers no token.
+func (h *Handler) inheritedConnectionBinding(ctx context.Context, dag *ir.DAG, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+	if !req.GetCheckOnly() || !inheritsConnection(dag, req.GetConnection()) {
+		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
+	}
+	owner, ok := h.connectionOwner(ctx)
+	if !ok {
+		return nil, status.Errorf(codes.InvalidArgument, "connection %q: the DAG's workspace labels name no single valid workspace", req.GetConnection())
+	}
+	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: owner, Name: req.GetConnection()})
+	if err != nil {
+		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", req.GetConnection(), err), codes.Internal)
+	}
+	binding := &coordinatorv1.ConnectionBinding{Provider: string(conn.Provider)}
+	if conn.Provider.HoldsModelKey() {
+		if err := conn.AdmitOnWorker(); err != nil {
+			return nil, connectionRPCError(err, codes.InvalidArgument)
+		}
+		binding.ModelProtocols = modelProtocols(conn)
+	}
+	return &coordinatorv1.ResolveConnectionTokenResponse{Binding: binding}, nil
 }
 
 // connectionOwner returns the owner of the connections of a run in the
@@ -298,6 +333,34 @@ func declaredConnection(dag *ir.DAG, name string) (ir.ConnectionRef, bool) {
 		}
 	}
 	return ir.ConnectionRef{}, false
+}
+
+// gatewayConnection returns the connection named name that dag declares
+// only in mcp_servers.
+func gatewayConnection(dag *ir.DAG, name string) (ir.ConnectionRef, bool) {
+	for _, ref := range dag.MCPConnections {
+		if ref.Name == name {
+			return ref, true
+		}
+	}
+	return ir.ConnectionRef{}, false
+}
+
+// inheritsConnection reports whether harness.run attempts of dag that name no
+// connection can take the connection named name as llm.connection.
+func inheritsConnection(dag *ir.DAG, name string) bool {
+	return slices.ContainsFunc(dag.InheritedConnections, func(ref ir.ConnectionRef) bool { return ref.Name == name })
+}
+
+// gatewayBinding returns the binding that a check of a connection named only
+// in mcp_servers answers: its provider, its grant, and the host of its
+// resource, since the path and query of the resource can hold a secret.
+func gatewayBinding(conn *connection.Connection) *coordinatorv1.ConnectionBinding {
+	binding := &coordinatorv1.ConnectionBinding{Provider: string(conn.Provider), Grant: string(conn.Grant)}
+	if u, err := url.Parse(conn.Resource); err == nil && u.Host != "" {
+		binding.BoundHosts = []string{u.Host}
+	}
+	return binding
 }
 
 func connectionBinding(conn *connection.Connection) *coordinatorv1.ConnectionBinding {

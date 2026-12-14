@@ -41,7 +41,7 @@ goal progress intact.
 
 - `002-yaml-schema.md` — root fields
 - `031-human-task.md` — the waiting checkpoint an action may open
-- `103-untrusted-steps.md` — the step key `secrets` and step scope
+- `103-agent-sandbox.md` — the step key `secrets` and step scope
 
 ## DAG shape
 
@@ -351,7 +351,7 @@ in scope.
 ## Secrets
 
 A step of an agent DAG MAY have the key `secrets` of
-[Spec 103](103-untrusted-steps.md#step-secrets). Such a key gives the DAG step
+[Spec 103](103-agent-sandbox.md#step-secrets). Such a key gives the DAG step
 scope:
 
 - Each action gets only the secrets that its list names, as variables of its
@@ -377,8 +377,6 @@ without secrets. The error names the field and the secret:
 ```text
 field 'llm.system': the model reads this text, so in an agent DAG with step scope it cannot refer to the secret "GIT_TOKEN"; refer to the secret in an action that lists it
 ```
-
-`dagu validate` rejects the key `untrusted` in an agent DAG for now.
 
 ## Terminal status
 

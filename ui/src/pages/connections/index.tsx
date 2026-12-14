@@ -1,7 +1,7 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ConnectionStatus } from '@/api/v1/schema';
+import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
@@ -21,13 +21,16 @@ import {
 } from '@/components/ui/table';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useIsAdmin } from '@/contexts/AuthContext';
 import { useProjects } from '@/contexts/ProjectContext';
 import { useQuery } from '@/hooks/api';
+import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus } from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  type Connection,
   type ConnectionPageState,
   ConnectionStatusBadge,
   GLOBAL_WORKSPACE,
@@ -41,7 +44,10 @@ import {
   useConnectionWorkspace,
   workspaceForSelection,
 } from './shared';
+import { KeyState } from './ModelSettings';
 import { NewConnectionDialog } from './NewConnectionDialog';
+import { SharedKeyList } from './SharedKeys';
+import { worksWith } from './model';
 
 const COLUMN_COUNT = 4;
 
@@ -81,6 +87,19 @@ function ConnectionList(): React.ReactElement {
   const connections = data?.connections ?? [];
   const { canManage } = useConnectionAccess(workspace);
   const [adding, setAdding] = useState(false);
+  // Shared keys are apps of the server, which only an admin manages.
+  const isAdmin = useIsAdmin();
+  const {
+    data: appList,
+    error: appsError,
+    mutate: reloadApps,
+  } = useQuery(
+    '/oauth-apps',
+    whenEnabled(isAdmin, { params: { query: { remoteNode: LOCAL_NODE } } })
+  );
+  const sharedKeys = (appList?.apps ?? []).filter(
+    (app) => app.provider === ConnectionProviderName.model
+  );
 
   function message(text: string): React.ReactElement {
     return (
@@ -145,7 +164,11 @@ function ConnectionList(): React.ReactElement {
           workspace={workspace}
           existing={connections.map((connection) => connection.name)}
           open={adding}
-          onClose={() => setAdding(false)}
+          onClose={() => {
+            setAdding(false);
+            // The dialog may have created a shared key, shared or not.
+            if (isAdmin) void reloadApps();
+          }}
           // A new connection's page opens, signing in at once when it needs
           // to.
           onCreated={(created) =>
@@ -155,6 +178,10 @@ function ConnectionList(): React.ReactElement {
               } as ConnectionPageState,
             })
           }
+          onShared={(shared) => {
+            if (shared.here) navigate(connectionPath(shared.name, workspace));
+            else void mutate();
+          }}
         />
       )}
 
@@ -197,14 +224,31 @@ function ConnectionList(): React.ReactElement {
                       {connection.name}
                     </Link>
                   </TableCell>
-                  <TableCell>{PROVIDER_LABELS[connection.provider]}</TableCell>
+                  <TableCell>
+                    {PROVIDER_LABELS[connection.provider]}
+                    {connection.preset && (
+                      <span className="text-muted-foreground">
+                        {' · '}
+                        {connection.preset}
+                      </span>
+                    )}
+                  </TableCell>
                   <TableCell className="whitespace-normal break-words">
-                    {connection.account || (
-                      <span className="text-muted-foreground">—</span>
+                    {connection.provider === ConnectionProviderName.model ? (
+                      // A model connection has no account: its row shows
+                      // when its key was set and what can use it.
+                      <ModelSummary connection={connection} />
+                    ) : (
+                      connection.account || (
+                        <span className="text-muted-foreground">—</span>
+                      )
                     )}
                   </TableCell>
                   <TableCell>
-                    <ConnectionStatusBadge status={connection.status} />
+                    <ConnectionStatusBadge
+                      status={connection.status}
+                      provider={connection.provider}
+                    />
                     {/* As on the badge, only a connected sign-in counts
                         down; another status already says what to do. */}
                     {connection.status === ConnectionStatus.connected &&
@@ -221,6 +265,37 @@ function ConnectionList(): React.ReactElement {
           </TableBody>
         </Table>
       </div>
+      {isAdmin && (
+        <SharedKeyList
+          apps={sharedKeys}
+          loadError={appList ? undefined : appsError}
+          onRetry={() => void reloadApps()}
+          onChanged={() => {
+            void reloadApps();
+            void mutate();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function ModelSummary({
+  connection,
+}: {
+  connection: Connection;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const consumers = worksWith(connection);
+  return (
+    <>
+      <KeyState connection={connection} />
+      {consumers.length > 0 && (
+        <span className="text-muted-foreground">
+          {' · '}
+          {ts('Works with {consumers}', { consumers: consumers.join(', ') })}
+        </span>
+      )}
+    </>
   );
 }

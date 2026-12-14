@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -16,6 +16,7 @@ import (
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,6 +60,31 @@ func TestStreamCallerAuthenticatesAgain(t *testing.T) {
 	caller.mu.Unlock()
 	_, err = caller.current(t.Context())
 	assert.ErrorIs(t, err, errStreamCallerGone)
+}
+
+// A remote dag topic follows a role change of the stream's caller once the
+// stream authenticates the caller again, as a local dag topic does.
+func TestRemoteStreamRedactionRefreshesCaller(t *testing.T) {
+	t.Parallel()
+	var role atomic.Value
+	role.Store(authmodel.RoleDeveloper)
+	caller, opened := openStreamCaller(t, func() *authmodel.User {
+		return &authmodel.User{ID: "u1", Role: role.Load().(authmodel.Role), AuthProvider: authmodel.AuthProviderCloud}
+	})
+	srv := &Server{apiV1: &apiv1.API{}}
+	payload := []byte(`{"dag":{"env":["TOKEN=secret"]}}`)
+
+	got, err := srv.redactRemoteStreamDAG(opened, payload)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "TOKEN=secret")
+
+	role.Store(authmodel.RoleViewer)
+	caller.mu.Lock()
+	caller.checkedAt = time.Now().Add(-streamCallerRecheck)
+	caller.mu.Unlock()
+	got, err = srv.redactRemoteStreamDAG(opened, payload)
+	require.NoError(t, err)
+	assert.NotContains(t, string(got), "secret")
 }
 
 // A stream reads only as the user that opened it: credentials that come to

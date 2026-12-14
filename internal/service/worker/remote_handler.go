@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -874,11 +875,14 @@ func (h *remoteTaskHandler) executeDAGRun(
 			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project,
 		})
 	}
-	connections := func(current *ir.DAG) rtagent.ConnectionChecker {
+	// child marks a child DAG that runs in this process, not dispatched on
+	// its own.
+	connections := func(current *ir.DAG, child bool) rtagent.ConnectionChecker {
 		return h.connectionChecker(current, run.owner, coordinator.WorkerAttempt{
 			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
-		}, task.ClaimToken)
+		}, task.ClaimToken, child)
 	}
+	childConnections := func(current *ir.DAG) rtagent.ConnectionChecker { return connections(current, true) }
 	// Each run reads the nodes of its own DAG, so a child run gets its own.
 	nodes := func(current *ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys) {
 		nodeRun := coordinator.WorkerAttempt{WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project}
@@ -889,7 +893,11 @@ func (h *remoteTaskHandler) executeDAGRun(
 	}
 	nodeSelector, hostKeys := nodes(dag)
 
-	toolEnvs, err := h.prepareDAGTools(ctx, dag)
+	var toolEnvs []string
+	err = checkAgentRunCoordinator(dag, task)
+	if err == nil {
+		toolEnvs, err = h.prepareDAGTools(ctx, dag)
+	}
 	if err != nil {
 		if schedulerFinalizer != nil && statusPusher != nil {
 			target := dagRunID
@@ -917,11 +925,18 @@ func (h *remoteTaskHandler) executeDAGRun(
 		if dagYAML == "" {
 			return nil, nil
 		}
-		dag, loadErr := spec.LoadYAML(ctx, []byte(dagYAML), spec.WithName(name), spec.DeferQueue())
+		loadOpts := []spec.LoadOption{spec.WithName(name), spec.DeferQueue()}
+		// The child runs with the base config of its caller, without its
+		// handlers, which can give it the model connection of its agent.run
+		// steps.
+		if dag != nil && len(dag.BaseConfigData) > 0 {
+			loadOpts = append(loadOpts, spec.WithBaseConfigContent(dag.BaseConfigData), spec.WithSkipBaseHandlers())
+		}
+		child, loadErr := spec.LoadYAML(ctx, []byte(dagYAML), loadOpts...)
 		if loadErr != nil {
 			return nil, fmt.Errorf("failed to parse DAG from remote: %w", loadErr)
 		}
-		return dag, nil
+		return child, nil
 	})
 
 	subWorkflowRunnerFactory := coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
@@ -931,7 +946,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		StateStore:         h.stateStore,
 		SecretStore:        runtimeStores.SecretStore,
 		SecretResolver:     secretResolver,
-		ConnectionChecker:  connections,
+		ConnectionChecker:  childConnections,
 		Nodes:              nodes,
 		ProfileStore:       runtimeStores.ProfileStore,
 		ProfileResolver:    profileResolver,
@@ -949,6 +964,15 @@ func (h *remoteTaskHandler) executeDAGRun(
 		EnqueueStoresFor:   refuseWorkerEnqueue,
 	})
 
+	skillFiles, removeSkillFiles := h.skillFiles(run.owner, coordinator.WorkerAttempt{
+		WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
+	}, task.ClaimToken)
+	defer func() {
+		if err := removeSkillFiles(); err != nil {
+			logger.Warn(ctx, "Failed to remove the skill files of the attempt", tag.Error(err))
+		}
+	}()
+
 	// Build agent options
 	opts := rtagent.Options{
 		ParentDAGRun:             run.parent,
@@ -962,7 +986,9 @@ func (h *remoteTaskHandler) executeDAGRun(
 		StateStore:               h.stateStore,
 		SecretStore:              runtimeStores.SecretStore,
 		SecretReferenceResolver:  secretResolver(dag),
-		ConnectionChecker:        connections(dag),
+		ConnectionChecker:        connections(dag, false),
+		SkillFiles:               skillFiles,
+		AgentRunOnWorker:         task.AgentRun,
 		NodeSelector:             nodeSelector,
 		HostKeys:                 hostKeys,
 		TargetNodes:              run.targetNodes(),
@@ -973,6 +999,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		TriggerActor:             task.TriggerActor,
 		TriggerType:              run.triggerType(),
 		ParallelItem:             task.ParallelItem,
+		ParentSecrets:            task.ParentSecrets,
 		BoundNode:                task.BoundNode,
 		ServiceRegistry:          h.serviceRegistry,
 		SubWorkflowRunnerFactory: subWorkflowRunnerFactory,
@@ -1044,8 +1071,9 @@ func (h *remoteTaskHandler) secretReferenceResolver(dag *ir.DAG, owner servicere
 
 // connectionChecker returns the checker of the connections that dag
 // declares, or nil when the coordinator client cannot ask for them.
-// claimToken is the claim token of the run's task.
-func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) rtagent.ConnectionChecker {
+// claimToken is the claim token of the run's task, and child marks a child
+// DAG that runs in the process of its parent.
+func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string, child bool) rtagent.ConnectionChecker {
 	client, ok := h.coordinatorClient.(coordinator.ConnectionTokenClient)
 	if !ok {
 		return nil
@@ -1053,7 +1081,21 @@ func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry
 	if dag != nil {
 		run.DAGName = dag.Name
 	}
-	return newRemoteConnections(client, owner, run, claimToken)
+	c := newRemoteConnections(client, owner, run, claimToken)
+	c.inParentProcess = child
+	return c
+}
+
+// skillFiles returns the source of the files of the attempt's skills, or
+// nil when the coordinator client cannot fetch them, and the func that
+// removes the files it keeps. claimToken is the claim token of the run's
+// task.
+func (h *remoteTaskHandler) skillFiles(owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) (runtime.SkillFiles, func() error) {
+	client, ok := h.coordinatorClient.(coordinator.SkillFilesClient)
+	if !ok {
+		return nil, func() error { return nil }
+	}
+	return coordinator.NewSkillFiles(client, owner, run, claimToken)
 }
 
 func (h *remoteTaskHandler) profileResolver(
@@ -1073,6 +1115,19 @@ func (h *remoteTaskHandler) profileResolver(
 		return fallback
 	}
 	return coordinator.NewRuntimeProfileResolver(client, owner, run, fallback)
+}
+
+// checkAgentRunCoordinator fails a run whose DAG or a local DAG of it has an
+// agent.run step before any step runs, when the coordinator that sent task
+// does not state that it runs agent.run on a worker (Spec 092).
+func checkAgentRunCoordinator(dag *ir.DAG, task *coordinatorv1.Task) error {
+	if dag == nil || task.AgentRun {
+		return nil
+	}
+	if dag.HasAgentRunStep() || slices.ContainsFunc(slices.Collect(maps.Values(dag.LocalDAGs)), (*ir.DAG).HasAgentRunStep) {
+		return runtime.ErrAgentRunWithoutCoordinator
+	}
+	return nil
 }
 
 func (h *remoteTaskHandler) prepareDAGTools(ctx context.Context, dag *ir.DAG) ([]string, error) {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -65,6 +65,10 @@ type StreamConfig struct {
 	// the stream. Any other error closes the stream's topics: each gets a
 	// topic error carrying it.
 	RecheckStream func(ctx context.Context) error
+	// RedactRemoteDAG, when set, rewrites the payload of each dag topic
+	// event that a remote node streams, with the context of the stream's
+	// request, before the event is forwarded. An error ends the stream.
+	RedactRemoteDAG func(ctx context.Context, payload []byte) ([]byte, error)
 }
 
 // TopicAuthorizer validates whether the current request may subscribe to a topic.
@@ -186,7 +190,8 @@ type Multiplexer struct {
 	scopeMu      sync.Mutex
 	scopeWatches map[string]*scopeWatch
 
-	recheckStream func(ctx context.Context) error
+	recheckStream   func(ctx context.Context) error
+	redactRemoteDAG func(ctx context.Context, payload []byte) ([]byte, error)
 }
 
 // NewMultiplexer creates a multiplexed SSE manager.
@@ -235,6 +240,7 @@ func NewMultiplexer(cfg StreamConfig, metrics *Metrics) *Multiplexer {
 		scopeTopics:         make(map[string]int),
 		scopeWatches:        make(map[string]*scopeWatch),
 		recheckStream:       cfg.RecheckStream,
+		redactRemoteDAG:     cfg.RedactRemoteDAG,
 	}
 }
 

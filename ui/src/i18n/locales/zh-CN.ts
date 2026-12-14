@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
@@ -1509,15 +1509,38 @@ export const baseChinese = {
   'Open the connection to fix it': '打开连接以修复',
   'Open connection': '打开连接',
   'Open connection {name}': '打开连接 {name}',
-  '{name} was added but is not listed yet.': '已添加 {name}，但尚未出现在列表中。',
+  '{name} was added but is not listed yet.':
+    '已添加 {name}，但尚未出现在列表中。',
   '{name} was added but is not connected yet.': '已添加 {name}，但尚未连接。',
   'Only a manager of this workspace adds or reconnects connections.':
     '只有此工作区的管理者可以添加或重新连接连接。',
   'Only a manager of this project adds or reconnects connections.':
     '只有此项目的管理者可以添加或重新连接连接。',
-  'Add a model connection with {command}.': '使用 {command} 添加模型连接。',
   "Couldn't load the connections.": '无法加载连接。',
   'Edit the other fields in YAML': '请在 YAML 中编辑其他字段',
+  'Project default ({name})': '项目默认值 ({name})',
+  "The CLI's own sign-in": 'CLI 自己的登录',
+  "No connection: the step's provider settings": '无连接：步骤自己的提供商设置',
+  'Project default model ({model})': '项目默认模型 ({model})',
+  'Choose a model': '选择模型',
+  'Search models': '搜索模型',
+  'No matching models': '没有匹配的模型',
+  'Clear the model': '清除模型',
+  'Loading models…': '正在加载模型…',
+  '{connection} does not allow the model {model}.':
+    '{connection} 不允许模型 {model}。',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} 不是 {connection} 的模型。您是指 {closest} 吗？',
+  '{model} has no effort level {effort} on {connection}.':
+    '{connection} 上的 {model} 没有推理强度 {effort}。',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    '提供商拒绝了 {connection} 的密钥。管理员可以在“连接”页面轮换密钥。',
+  'Agent CLI': '智能体 CLI',
+  Model: '模型',
+  Effort: '推理强度',
+  "Couldn't load the model choices.": '无法加载模型选项。',
+  'Each entry of the model list names its own connection.':
+    '模型列表的每个条目各自指定连接。',
   Routes: '路由',
   'Add entry': '添加条目',
   Targets: '目标',
@@ -1902,7 +1925,6 @@ export const baseChinese = {
   'Select an action to inspect its configuration.': '选择操作以检查其配置。',
   'Select an artifact': '选择产物',
   'Select at least one event before saving.': '保存前请至少选择一个事件。',
-  'Select attribution': '选择归属',
   'Select channel': '选择频道',
   'Select connection': '选择连接',
   'Select one workspace in the sidebar.': '请在侧边栏中选择一个工作区。',
@@ -1922,7 +1944,10 @@ export const baseChinese = {
   'Server Status': '服务器状态',
   Service: '服务',
   'Service account': '服务账号',
-  'Service Account Name': '服务账户名称',
+  Owner: '所有者',
+  'Select a service account': '选择服务账号',
+  'New service account': '新建服务账号',
+  "The key uses the account's access:": '密钥使用该账号的权限：',
   Services: '服务',
   Session: '会话',
   'Session scope:': '会话范围:',
@@ -3389,6 +3414,53 @@ export const baseChinese = {
   "Couldn't load inventories.": '无法加载清单。',
   "Couldn't load node labels.": '无法加载节点标签。',
   'Dagu restarted. Reload to continue.': 'Dagu 已重新启动。请重新加载以继续。',
+  'The service account or key no longer exists, or you no longer manage it.':
+    '服务账号或密钥已不存在，或你已无法管理它。',
+  'A service account with this name already exists.': '已存在同名的服务账号。',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    '一个服务账号最多有 10 个密钥。请先删除一个密钥再创建新的。',
+  'An API key with this name already exists.': '已存在同名的 API 密钥。',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    '只有管理员可以为服务账号授予全局角色、工作区权限或你不管理的项目的权限。',
+  'The request failed.': '请求失败。',
+  'Edit service account': '编辑服务账号',
+  'Create service account': '创建服务账号',
+  'Create account': '创建账号',
+  'Service Accounts': '服务账号',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    '用于自动化的身份。账号持有权限，其密钥证明调用方就是该账号。',
+  'Loading service accounts...': '正在加载服务账号...',
+  'No service accounts found. Create one to get started.':
+    '没有服务账号。创建一个即可开始。',
+  'Failed to load service accounts': '无法加载服务账号',
+  'Failed to load the service account': '无法加载该服务账号',
+  'This account has no keys.': '此账号没有密钥。',
+  'Disable service account': '停用服务账号',
+  'Delete service account': '删除服务账号',
+  'Delete API key': '删除 API 密钥',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    '停用“{name}”？在重新启用该账号之前，它的密钥都无法使用。',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    '删除“{name}”及其密钥？使用这些密钥的程序将立即失去访问权限。',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    '删除密钥“{name}”？使用它的程序将立即失去访问权限。账号及其其他密钥保留。',
+  'Select at least one accepted surface': '请至少选择一个允许的接口',
+  'Select at least one workspace': '请至少选择一个工作区',
+  'Rotate API Key': '轮换 API 密钥',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    '创建一个与“{name}”接口相同的密钥：{surfaces}。在旧密钥到期前，两个密钥都可使用。',
+  'Old key expires': '旧密钥到期时间',
+  'Pick a time in the future for the old key to expire.':
+    '请为旧密钥选择一个将来的到期时间。',
+  'The old key cannot expire later than it already does.':
+    '旧密钥的到期时间不能晚于当前的到期时间。',
+  'The old key has expired. Create a new key instead.':
+    '旧密钥已过期。请改为创建新密钥。',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    '未能为旧密钥设置到期时间，它保留原来的到期设置。新密钥投入使用后，请删除旧密钥。',
+  'No expiry': '永不过期',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    '设置旧密钥过期时间时没有收到响应，因此无法确定它是否会过期。请检查旧密钥，并在新密钥投入使用后将其删除。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

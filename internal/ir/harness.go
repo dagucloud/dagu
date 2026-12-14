@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -223,13 +223,47 @@ func HasAgentBuiltinTool(provider, name string) bool {
 	return slices.Contains(agentProviderBuiltinTools[provider], name)
 }
 
+// agentProviderReservedTools lists, for an agent provider, the tools of its
+// CLI that its stream reports under the server of the tool bridge, as it
+// reports a tool of the bridge: the MCP resource tools of codex (Spec 091
+// "Tool bridge of codex").
+var agentProviderReservedTools = map[string][]string{
+	"codex": {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"},
+}
+
+// IsAgentReservedToolName reports whether the tool name is reserved for a
+// tool of the CLI of the agent provider, so no tool of the bridge takes it.
+func IsAgentReservedToolName(provider, name string) bool {
+	return slices.Contains(agentProviderReservedTools[provider], name)
+}
+
+// agentSkillToolProviders lists the agent providers whose skills reach the
+// agent through the tools load_skill and read_skill_file of the tool bridge,
+// and not through files that the CLI reads (Spec 091 "The provider codex").
+var agentSkillToolProviders = []string{"codex"}
+
+// HasAgentSkillTools reports whether the tool bridge of the agent provider
+// serves the skills of a step through tools.
+func HasAgentSkillTools(provider string) bool {
+	return slices.Contains(agentSkillToolProviders, provider)
+}
+
+// agentMCPGatewayProviders lists the agent providers whose CLI this version
+// connects to the MCP gateway of Spec 095.
+var agentMCPGatewayProviders = []string{"claude"}
+
+// HasAgentMCPGateway reports whether an agent.run step of the agent provider
+// takes mcp_servers in this version.
+func HasAgentMCPGateway(provider string) bool {
+	return slices.Contains(agentMCPGatewayProviders, provider)
+}
+
 // HarnessModelConnection is the model connection that one attempt of a
 // harness.run step uses.
 type HarnessModelConnection struct {
 	// Attempt is 0 for the step's own provider and i+1 for its fallback[i].
 	Attempt int
-	// Provider is the CLI of the attempt, which consumes the connection. It
-	// is empty while the provider is a reference.
+	// Provider is the CLI of the attempt, which consumes the connection.
 	Provider string
 	// Name is the connection's name.
 	Name string
@@ -237,44 +271,47 @@ type HarnessModelConnection struct {
 	// has no model key and llm.connection names the same connection. It is
 	// empty when neither applies or the attempt's model is not a string.
 	Model string
-	// Inherited reports that the connection is llm.connection of the DAG.
+	// Inherited reports that the attempt names no connection and takes
+	// llm.connection of the DAG, step 2 of the CLI order, which applies
+	// only under ai.require_connections and only when the CLI accepts a
+	// protocol of the connection.
 	Inherited bool
 }
 
 // HarnessModelConnections returns the model connections that step uses when
 // it is a harness.run step, an agent.run step included, one for each attempt
-// that uses one (Spec 093 "Keys"). An attempt whose provider has an adapter,
-// or is a reference, uses its own connection, or on an untrusted step, which
-// never uses the CLI's own sign-in, the connection of dagLLM, the DAG-level
-// llm block. A custom harness and a built-in CLI with no adapter use none.
-func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConfig) []HarnessModelConnection {
+// that uses one (Spec 093 "Keys"). An attempt whose provider has an adapter
+// uses its own connection, or else, when inherit is set, llm.connection of
+// dagLLM, the DAG-level block. A custom harness, a built-in CLI with no
+// adapter, and a provider that is a reference use none.
+//
+// inherit is set by a caller that runs the step under ai.require_connections,
+// and by one that declares or authorizes every connection that the step can
+// use, whatever the policy of the process that runs it.
+func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConfig, inherit bool) []HarnessModelConnection {
 	if step.ExecutorConfig.Type != "harness" {
 		return nil
 	}
+	inherit = inherit && dagLLM != nil && dagLLM.Connection != ""
 	var uses []HarnessModelConnection
 	for i, attempt := range HarnessAttempts(step.ExecutorConfig.Config) {
 		provider, _ := attempt["provider"].(string)
 		provider = strings.TrimSpace(provider)
-		reference := strings.Contains(provider, "${")
-		if !reference && !HasHarnessAdapter(provider, defs) {
+		if strings.Contains(provider, "${") || !HasHarnessAdapter(provider, defs) {
 			continue
-		}
-		use := HarnessModelConnection{Attempt: i}
-		if !reference {
-			use.Provider = provider
 		}
 		raw, own := attempt[HarnessConnectionKey]
-		switch {
-		case own:
-			// A value of another type is a load error; it still counts here,
-			// so that no attempt runs beside it.
-			if raw != nil {
-				use.Name = fmt.Sprint(raw)
-			}
-		case step.Untrusted && dagLLM != nil && dagLLM.Connection != "":
-			use.Name, use.Inherited = dagLLM.Connection, true
-		default:
+		if !own && !inherit {
 			continue
+		}
+		use := HarnessModelConnection{Attempt: i, Provider: provider, Inherited: !own}
+		switch {
+		case !own:
+			use.Name = dagLLM.Connection
+		// A value of another type is a load error; it still counts here, so
+		// that no attempt runs beside it.
+		case raw != nil:
+			use.Name = fmt.Sprint(raw)
 		}
 		rawModel, ownModel := attempt["model"]
 		use.Model, _ = rawModel.(string)
@@ -387,9 +424,11 @@ func canonicalBuiltinHarnessFlagKey(key string) string {
 	return strings.ReplaceAll(key, "_", "-")
 }
 
+// isBuiltinHarnessReservedKey reports keys that Dagu reads itself, so their
+// spelling is kept: mcp_servers stays distinct from a raw mcp-servers flag.
 func isBuiltinHarnessReservedKey(key string) bool {
 	switch key {
-	case "provider", "fallback", "acp_permission":
+	case "provider", "fallback", "acp_permission", "mcp_servers":
 		return true
 	default:
 		return false

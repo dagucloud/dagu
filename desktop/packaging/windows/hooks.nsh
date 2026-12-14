@@ -1,4 +1,4 @@
-; Copyright (C) 2026 Yota Hamada
+; Copyright The Dagu Authors
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
 ; Hooks of the per-user installer of Dagu Desktop for Windows (RFC 033),
@@ -19,6 +19,26 @@
 
 Var DaguPathCheckbox
 Var DaguExitCode
+Var DaguText
+Var DaguTitle
+
+; Sets DaguText to the text in the language of the installer, which NSIS
+; takes from Windows, of those of Dagu Desktop, else in English. The hooks come
+; before the installer loads its languages, so they pick their texts at
+; run time rather than with LangString.
+!macro DaguText en ja zh de fr
+  ${If} $LANGUAGE = 1041
+    StrCpy $DaguText "${ja}"
+  ${ElseIf} $LANGUAGE = 2052
+    StrCpy $DaguText "${zh}"
+  ${ElseIf} $LANGUAGE = 1031
+    StrCpy $DaguText "${de}"
+  ${ElseIf} $LANGUAGE = 1036
+    StrCpy $DaguText "${fr}"
+  ${Else}
+    StrCpy $DaguText "${en}"
+  ${EndIf}
+!macroend
 
 !define MUI_CUSTOMFUNCTION_GUIINIT DaguMarkReplacing
 
@@ -37,6 +57,10 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; The uninstaller asks for its language unless the installer stored one,
+  ; which Modern UI does only when its pages run, not in a silent install.
+  ; A passive replacing install would then wait on that dialog.
+  WriteRegStr HKCU "${MANUPRODUCTKEY}" "Installer Language" $LANGUAGE
   SetOutPath "${DAGU_CLI}"
   File "/oname=dagu.exe" "$%DAGU_BINARY%"
   ; Spec 110: this dagu follows the desktop profile, and Dagu Desktop
@@ -66,9 +90,19 @@ FunctionEnd
   ${AndIf} $0 != "1"
     !insertmacro DaguRun "--uninstall-service"
     ${If} $DaguExitCode != 0
-      MessageBox MB_ICONEXCLAMATION "Dagu Desktop could not remove its background service completely. Dagu may keep running in the background." /SD IDOK
+      !insertmacro DaguText \
+        "Dagu Desktop could not remove its background service completely. Dagu may keep running in the background." \
+        "Dagu Desktop はバックグラウンドサービスを完全には削除できませんでした。Dagu がバックグラウンドで動き続ける場合があります。" \
+        "Dagu Desktop 未能完全移除其后台服务。Dagu 可能仍在后台运行。" \
+        "Dagu Desktop konnte seinen Hintergrunddienst nicht vollständig entfernen. Dagu läuft möglicherweise im Hintergrund weiter." \
+        "Dagu Desktop n’a pas pu supprimer entièrement son service d’arrière-plan. Dagu peut continuer à s’exécuter en arrière-plan."
+      MessageBox MB_ICONEXCLAMATION "$DaguText" /SD IDOK
     ${EndIf}
     !insertmacro DaguRun "--remove-from-path"
+    ; The app registers its ID for its notifications when it starts
+    ; (src-tauri/src/notify/windows.rs).
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\${BUNDLEID}"
+    Delete "$INSTDIR\notification-icon.png"
   ${EndIf}
   Delete "${DAGU_CLI}\dagu.exe"
   Delete "${DAGU_CLI}\desktop-profile"
@@ -93,12 +127,27 @@ FunctionEnd
     ${OrIf} $UpdateMode = 1
       Abort
     ${EndIf}
-    !insertmacro MUI_HEADER_TEXT "Command Line Tool" "Run dagu in any terminal."
+    !insertmacro DaguText "Command Line Tool" "コマンドラインツール" "命令行工具" "Befehlszeilenwerkzeug" "Outil en ligne de commande"
+    StrCpy $DaguTitle $DaguText
+    !insertmacro DaguText \
+      "Run dagu in any terminal." \
+      "どのターミナルからでも dagu を実行できます。" \
+      "在任意终端中运行 dagu。" \
+      "Führe dagu in jedem Terminal aus." \
+      "Exécutez dagu dans n’importe quel terminal."
+    !insertmacro MUI_HEADER_TEXT "$DaguTitle" "$DaguText"
     nsDialogs::Create 1018
     Pop $0
-    ${NSD_CreateLabel} 0 0 100% 24u "Dagu Desktop includes dagu, the command line tool, which uses the same workflows and data as the app."
+    !insertmacro DaguText \
+      "Dagu Desktop includes dagu, the command line tool, which uses the same workflows and data as the app." \
+      "Dagu Desktop にはコマンドラインツール dagu が含まれます。dagu はアプリと同じワークフローとデータを使います。" \
+      "Dagu Desktop 包含命令行工具 dagu，它与应用使用相同的工作流和数据。" \
+      "Dagu Desktop enthält dagu, das Befehlszeilenwerkzeug, das dieselben Abläufe und Daten wie die App verwendet." \
+      "Dagu Desktop inclut dagu, l’outil en ligne de commande, qui utilise les mêmes workflows et données que l’application."
+    ${NSD_CreateLabel} 0 0 100% 24u "$DaguText"
     Pop $0
-    ${NSD_CreateCheckbox} 0 32u 100% 12u "Add dagu to PATH"
+    !insertmacro DaguText "Add dagu to PATH" "dagu を PATH に追加" "将 dagu 添加到 PATH" "dagu zum PATH hinzufügen" "Ajouter dagu au PATH"
+    ${NSD_CreateCheckbox} 0 32u 100% 12u "$DaguText"
     Pop $DaguPathCheckbox
     ${NSD_Check} $DaguPathCheckbox
     nsDialogs::Show
@@ -112,7 +161,13 @@ FunctionEnd
       !insertmacro DaguRun "--remove-from-path"
     ${EndIf}
     ${If} $DaguExitCode != 0
-      MessageBox MB_ICONEXCLAMATION "Dagu Desktop could not change PATH."
+      !insertmacro DaguText \
+        "Dagu Desktop could not change PATH." \
+        "Dagu Desktop は PATH を変更できませんでした。" \
+        "Dagu Desktop 无法更改 PATH。" \
+        "Dagu Desktop konnte PATH nicht ändern." \
+        "Dagu Desktop n’a pas pu modifier le PATH."
+      MessageBox MB_ICONEXCLAMATION "$DaguText"
     ${EndIf}
   FunctionEnd
 !macroend

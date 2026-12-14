@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -89,6 +89,9 @@ const (
 	// scopeValidatedWorkflow is the workflow a validation names in its body,
 	// or the project when it names none.
 	scopeValidatedWorkflow
+	// scopeModelChoicesWorkflow is the workflow whose model choices a
+	// request reads, named by its dag query parameter.
+	scopeModelChoicesWorkflow
 )
 
 // externalCheck is one action the PDP must allow on the resource of scope.
@@ -190,6 +193,10 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 	case scopeValidatedWorkflow:
 		if req, ok := request.(api.ValidateDAGSpecRequestObject); ok && req.Body != nil && valueOf(req.Body.Name) != "" {
 			return externalWorkflow(ctx, *req.Body.Name, ""), true
+		}
+	case scopeModelChoicesWorkflow:
+		if req, ok := request.(api.ListModelChoicesRequestObject); ok {
+			return externalWorkflow(ctx, req.Params.Dag, ""), true
 		}
 	}
 	// A body that names no workflow is asked on its project, which only a

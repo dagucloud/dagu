@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -317,6 +317,18 @@ steps:
       prompt: Review.
       fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
 `, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex}},
+		// A DAG with an agent.run step, also in a local DAG, goes only to a
+		// worker that runs agent.run (Spec 092).
+		{name: "AgentRunInLocalDAG", yaml: `
+steps:
+  - action: dag.run
+    with: {dag: child}
+---
+name: child
+steps:
+  - action: agent.run
+    with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review.}
+`, want: []string{spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -394,8 +406,8 @@ steps:
 // A step name names the connection when each step of that name, in the
 // steps, the foreach bodies, and the handlers, uses it, and the consumers
 // are those of the steps' uses: chat.completion, or the CLI of each
-// harness.run attempt, own, of a fallback entry, or taken from llm, with ""
-// for a provider that is a reference (Spec 094 "Identity Checks"). The
+// harness.run attempt, own or of a fallback entry (Spec 094 "Identity
+// Checks"). The
 // coordinator reads the DAG of the run's snapshot, which keeps no harness
 // definitions, so a custom harness named like a CLI with an adapter, which
 // passes connection as a flag, does not use the connection there either.
@@ -429,14 +441,6 @@ steps:
       model: claude-sonnet-4-6
       prompt: Review.
       fallback: [{provider: pi, connection: openai-team, model: gpt-5}]
-  - id: inherited
-    action: harness.run
-    untrusted: true
-    with: {provider: claude, prompt: Review.}
-  - id: reference
-    action: harness.run
-    untrusted: true
-    with: {provider: "${CLI}", prompt: Review.}
   - id: signed_in
     action: harness.run
     with: {provider: claude, prompt: Review.}
@@ -465,10 +469,9 @@ handler_on:
 		{step: "missing", conn: "anthropic-main"},
 		{step: "review", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
 		{step: "review", conn: "openai-team", found: true, consumers: []string{connection.ConsumerPi}},
-		{step: "inherited", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
-		{step: "reference", conn: "anthropic-main", found: true, consumers: []string{""}},
-		// A trusted step uses the CLI's own sign-in, not llm.connection.
-		{step: "signed_in", conn: "anthropic-main", found: true},
+		// A step with no connection of its own can take llm.connection, as
+		// a run does under ai.require_connections.
+		{step: "signed_in", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
 		{step: "custom", conn: "anthropic-main", found: true},
 	} {
 		found, steps := spec.ModelConnectionStep(dag, tt.step, tt.conn)
@@ -721,8 +724,7 @@ steps:
 
 // Each form of Spec 093 "Keys" by which a harness.run attempt uses a model
 // connection declares it with the attempt's CLI as the consumer, and gives
-// the attempt the connection and model it uses. An untrusted step never
-// uses the CLI's own sign-in, so it takes llm.connection of the DAG.
+// the attempt the connection and model it uses.
 func TestHarnessConnections(t *testing.T) {
 	t.Parallel()
 
@@ -756,13 +758,6 @@ steps:
   - action: harness.run
     with: {prompt: Review.}
 `, want: ir.HarnessModelConnection{Provider: "opencode", Name: "openai-team", Model: "gpt-5"}},
-		{name: "Untrusted", yaml: `
-llm: {connection: openai-team, model: gpt-5}
-steps:
-  - action: harness.run
-    untrusted: true
-    with: {provider: codex, prompt: Review.}
-`, want: ir.HarnessModelConnection{Provider: "codex", Name: "openai-team", Model: "gpt-5", Inherited: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -785,46 +780,22 @@ steps:
 			}
 			assert.Equal(t, consumers, spec.ConnectionConsumers(dag))
 			assert.Equal(t, []ir.HarnessModelConnection{tt.want},
-				ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM))
+				ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, true))
 		})
 	}
 }
 
-// A harness.run step whose provider is a reference takes llm.connection
-// only when the provider resolves to a CLI with an adapter, so its load
-// declares no connection, while the DAG still needs the worker consumer
-// model (Spec 094 "Open Items").
-func TestHarnessConnectionProviderReference(t *testing.T) {
-	t.Parallel()
-
-	dag, err := spec.LoadYAML(context.Background(), []byte(`
-llm: {connection: openai-team, model: gpt-5}
-steps:
-  - action: harness.run
-    untrusted: true
-    with: {provider: "${CLI}", prompt: Review.}
-`))
-	require.NoError(t, err)
-	assert.Empty(t, dag.Connections)
-	assert.Equal(t, []string{spec.ConnectionConsumerModel}, spec.ConnectionConsumers(dag))
-	assert.Equal(t, []ir.HarnessModelConnection{{Name: "openai-team", Model: "gpt-5", Inherited: true}},
-		ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM))
-	assert.True(t, spec.ReferenceModelConnection(dag, "openai-team"))
-	assert.False(t, spec.ReferenceModelConnection(dag, "anthropic-main"))
-}
-
-// A trusted step uses the CLI's own sign-in without its own connection, a
-// custom harness passes connection to its CLI as a flag, and a CLI with no
-// adapter never takes llm.connection (Spec 093 "Keys", "Policy").
+// A CLI with no adapter never takes llm.connection, and a custom harness
+// passes connection to its CLI as a flag (Spec 093 "Keys", "Policy").
 func TestHarnessConnectionUnused(t *testing.T) {
 	t.Parallel()
 
 	for name, yaml := range map[string]string{
-		"Trusted": `
+		"NoAdapter": `
 llm: {connection: openai-team, model: gpt-5}
 steps:
   - action: harness.run
-    with: {provider: claude, prompt: Review.}
+    with: {provider: gemini, prompt: Review.}
 `,
 		"CustomHarness": `
 harnesses:
@@ -839,13 +810,6 @@ harnesses:
 steps:
   - action: harness.run
     with: {provider: claude, connection: "${PROFILE}", effort: extreme, settings: ./s.json, prompt: Review.}
-`,
-		"UntrustedNoAdapter": `
-llm: {connection: openai-team, model: gpt-5}
-steps:
-  - action: harness.run
-    untrusted: true
-    with: {provider: copilot, prompt: Review.}
 `,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -905,22 +869,6 @@ steps:
   - action: harness.run
     with: {provider: codex, connection: openai-team, prompt: Review.}
 `, wantErr: noModel},
-		{name: "UntrustedNoModel", yaml: `
-llm: {connection: openai-team}
-steps:
-  - action: harness.run
-    untrusted: true
-    with: {provider: codex, prompt: Review.}
-`, wantErr: noModel},
-		{name: "InheritedList", yaml: `
-llm:
-  connection: openai-team
-  model: [{provider: openai, name: gpt-5}]
-steps:
-  - action: harness.run
-    untrusted: true
-    with: {provider: codex, prompt: Review.}
-`, wantErr: `connection "openai-team" cannot be combined with a model list`},
 		{name: "Effort", yaml: `
 steps:
   - action: harness.run

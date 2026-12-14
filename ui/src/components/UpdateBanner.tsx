@@ -12,6 +12,7 @@ import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSelfUpgrade, type SelfUpgradeStatus } from '@/hooks/useSelfUpgrade';
+import { desktopBridge } from '@/lib/desktopSession';
 import { cn } from '@/lib/utils';
 
 const UPDATE_DISMISSED_KEY = 'update-banner-dismissed';
@@ -98,6 +99,9 @@ export function UpdateBanner() {
     );
   }
 
+  // The Dagu Desktop window updates the app as its menu does.
+  const updateApp =
+    config.installMethod === 'desktop' ? desktopBridge()?.updateApp : undefined;
   const ownerNotice = OWNER_UPDATE_NOTICES[config.installMethod];
   const values = {
     current: config.version,
@@ -118,7 +122,15 @@ export function UpdateBanner() {
       {/* The owner's instruction needs no terminal, so it shows on a phone
           too. Other instructions are for a terminal, and a phone has one
           line for the notice. */}
-      {ownerNotice ? (
+      {updateApp ? (
+        <I18nTemplate
+          text="Update available: v{current} → {latest} {guideLink} · {updateNow}"
+          values={{
+            ...values,
+            updateNow: <UpdateAppButton update={updateApp} />,
+          }}
+        />
+      ) : ownerNotice ? (
         <I18nTemplate text={ownerNotice} values={values} />
       ) : phone ? (
         <I18nTemplate
@@ -169,6 +181,21 @@ export function UpdateBanner() {
 function minorSeries(version: string): string {
   const match = /^v?(\d+)\.(\d+)\./.exec(version);
   return match ? `v${match[1]}.${match[2]}` : version;
+}
+
+// UpdateAppButton has Dagu Desktop update itself, which restarts the app
+// with the update or tells the user in a dialog what it found.
+function UpdateAppButton({ update }: { update: () => Promise<void> }) {
+  return (
+    <Button
+      size="xs"
+      variant="primary"
+      className="-my-1"
+      onClick={() => void update().catch(() => {})}
+    >
+      <I18nText text="Update now" />
+    </Button>
+  );
 }
 
 // UpdateNowButton asks before it starts the update from the web UI.
