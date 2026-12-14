@@ -43,7 +43,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
 - `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
-- `provider`, `fallback`, and `skills` are harness control keys. They are not passed as CLI flags.
+- `provider`, `fallback`, `skills`, and `mcp_servers` are harness control keys, and so is `connection` on `claude`, `codex`, `opencode`, and `pi`. They are not passed as CLI flags.
 
 ### Managed OpenCode Sessions
 
@@ -90,7 +90,7 @@ For CLI provider adapters and local ACP startup, non-reserved `with` keys are pa
 - Arrays repeat the flag once per item
 - Built-in provider adapters also normalize `snake_case` keys to kebab-case flags, so `max_turns` becomes `--max-turns`
 
-Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, and `managed`.
+Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, `managed`, `skills`, and `mcp_servers`, and `connection` for a provider with a model adapter (`claude`, `codex`, `opencode`, `pi`).
 
 ## Custom Harness Registry
 
@@ -236,6 +236,54 @@ Merge rules:
 - New DAGs should use `action: harness.run`. Legacy step-level `type: harness` remains loadable for backward compatibility.
 - A top-level `harness:` config only supplies defaults. It does not set the type of a step that does not name one, so shell `run:` steps can sit alongside harness steps in the same DAG.
 - A step that named its prompt with a bare `command:`, relying on the removed inference, is rejected while loading. Port it to `action: harness.run` with `with.prompt`, and `with.stdin` where it used `script:`.
+
+## Model Connections
+
+`connection` names a model connection of the server, so the CLI uses a key that Dagu holds instead of its own sign-in. It works on `claude`, `codex`, `opencode`, and `pi`, on the step and on each `fallback` entry.
+
+```yaml
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      effort: high
+      prompt: Review the change and list the risks.
+      fallback:
+        - provider: codex
+          connection: openai-team
+          model: gpt-5
+```
+
+- With `connection`, Dagu passes `model` and `effort` (`low` to `max`; `pi` to `xhigh`) to the CLI itself, points the CLI at a relay of the attempt, and removes the CLI's stored login and provider variables, so the CLI never holds the key.
+- Another built-in provider fails validation with `adapter_missing`; a custom `harnesses:` provider gets `connection` as a CLI flag. A step whose `provider` is a reference cannot set `connection`.
+- A step on a connection cannot run in a container or set an option that changes the CLI's provider, endpoint, or credential, such as `cloud: true` for `codex` or `managed: true` and `attach` for `opencode` (`option_conflict`). An `opencode` step on a connection runs the one-shot CLI, not a managed session.
+- A harness step takes the DAG's `llm.connection` only when the server sets `ai.require_connections: true`; that setting also refuses an attempt on a CLI's own sign-in.
+
+See the AI Steps section of `references/steptypes.md` for protocols, errors, and `llm.connection`. For a coding agent limited to the tools the step names, use `agent.run` instead.
+
+## MCP Servers
+
+`with.mcp_servers` gives a `claude` step the MCP servers of `mcp` connections, through Dagu's MCP gateway, in a local run and on a worker:
+
+```yaml
+steps:
+  - id: answer
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Answer the question from the docs.
+      mcp_servers:
+        - connection: docs
+          tools: [search, read_page]
+          unattended: [search, read_page]
+```
+
+- Declare it on the step, not in `harness:` defaults or in `fallback`. Every attempt, `fallback` entries included, must be `claude`, outside a container.
+- List in `unattended` each tool the agent should call; the gateway refuses any other tool.
+- Do not also set the CLI's own MCP or permission flags, such as `mcp_config`, `strict_mcp_config`, `allowed_tools`, or `disallowed_tools`.
 
 ## Agent Skills
 
