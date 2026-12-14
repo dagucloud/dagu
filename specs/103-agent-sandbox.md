@@ -116,7 +116,8 @@ that masking knows.
   `HOME`, `TMPDIR`, `PATH`, `DAGU_OUTPUT_FILE`, or one that Dagu sets for the CLI, as the sandbox
   sets them.
 - The step fails before the CLI starts when its `prompt`, `system`, model, shell patterns,
-  `output_schema` or working directory holds a secret value. The error names the field.
+  `output_schema`, working directory, or the name, description or input schema of a tool of its
+  tool bridge holds a secret value. The error names the field.
 
 Matching has no length floor. A short or common secret value, such as `1`, also drops an unrelated
 variable or fails a field with ordinary text.
