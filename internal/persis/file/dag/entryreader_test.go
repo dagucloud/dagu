@@ -563,7 +563,21 @@ func TestEntryReaderWatchesMixedCaseYAML(t *testing.T) {
 // each hears only of the DAGs in its own directory.
 func TestEntryReadersShareOneWatcher(t *testing.T) {
 	projectsDir := t.TempDir()
-	shared := filenotify.NewShared(func() filenotify.FileWatcher { return filenotify.New(time.Minute) })
+	// The shared watcher closes its underlying one in the background once
+	// the last reader stops. Windows removes no directory that a watch
+	// still holds, so the test waits for that close before the temp
+	// directory goes.
+	baseClosed := make(chan struct{})
+	shared := filenotify.NewShared(func() filenotify.FileWatcher {
+		return &closeSignal{FileWatcher: filenotify.New(time.Minute), closed: baseClosed}
+	})
+	t.Cleanup(func() {
+		select {
+		case <-baseClosed:
+		case <-time.After(5 * time.Second):
+			t.Error("the shared watcher did not close its underlying watcher")
+		}
+	})
 	start := func(name string) chan persis.DAGChangeEvent {
 		dir := filepath.Join(projectsDir, name)
 		require.NoError(t, os.Mkdir(dir, 0o750))
@@ -600,6 +614,17 @@ func TestEntryReadersShareOneWatcher(t *testing.T) {
 			assert.Equal(t, want, event.DAG.Name)
 		}
 	}
+}
+
+// closeSignal is a watcher that closes closed once it is closed.
+type closeSignal struct {
+	filenotify.FileWatcher
+	closed chan struct{}
+}
+
+func (w *closeSignal) Close() error {
+	defer close(w.closed)
+	return w.FileWatcher.Close()
 }
 
 // After the watcher drops events, which may have removed a directory made
