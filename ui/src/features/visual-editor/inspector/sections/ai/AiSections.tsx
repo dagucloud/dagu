@@ -13,6 +13,7 @@ import {
   ParametersSection,
   type ParametersSectionProps,
 } from '../Parameters';
+import { SkillsSection } from '../skills/SkillsSection';
 import { OutputSection } from './OutputSection';
 import {
   aiSectionIssues,
@@ -30,8 +31,9 @@ export interface AiSectionsProps extends Omit<ParametersSectionProps, 'keys'> {
 
 /**
  * The form of an AI step in the sections of its action (`aiSections`).
- * Each section edits its keys of `with` with a form of its own, and Output
- * edits the step key `output_schema`. The keys of `with` that the schema
+ * Each section edits its keys of `with` with a form of its own, Skills
+ * picks the skills of the project, and Output edits the step key
+ * `output_schema`. The keys of `with` that the schema
  * lacks follow the sections, read-only. Without a schema of the action,
  * the form is one Parameters section.
  */
@@ -82,6 +84,8 @@ export function AiSections({
           >
             {section.id === 'output' ? (
               <OutputSection {...props} fieldIssues={own} />
+            ) : section.id === 'skills' ? (
+              <SkillsSection {...props} fieldIssues={own} />
             ) : (
               // The issues of `with` itself are the Prompt's, so its box
               // takes their focus.

@@ -28,47 +28,60 @@ const MaxBodyBytes = 1 << 20
 const writeSlack = 15 * time.Second
 
 // Server serves the endpoints of the published agents. The caller
-// authenticates each request first and puts the subject in its context.
+// authenticates each request first and puts the subject in its context. A
+// route names the agent with the URL parameter id, and its project with
+// project, or no project for the default one.
 type Server struct {
-	Registry *a2apub.Registry
-	Backend  Backend
-	// AgentURL returns the absolute JSON-RPC URL of an agent.
-	AgentURL func(id string) string
+	Projects Projects
+	// AgentURL returns the absolute JSON-RPC URL of an agent of a project,
+	// project being "" while projects are off.
+	AgentURL func(project, id string) string
 	MaxWait  time.Duration
 
-	mu       sync.Mutex
-	reported map[string]struct{}
+	mu sync.Mutex
+	// reported holds the problems already logged, by publishing folder.
+	reported map[string]map[string]struct{}
 }
 
-// entry finds the agent of the request, or answers 404.
-func (s *Server) entry(w http.ResponseWriter, r *http.Request) (a2apub.Entry, bool) {
-	entry, err := s.Registry.Get(r.Context(), chi.URLParam(r, "id"))
+// entry finds the agent of the request and its project, or answers 404.
+func (s *Server) entry(w http.ResponseWriter, r *http.Request) (Project, a2apub.Entry, bool) {
+	project, err := s.Projects.Get(r.Context(), chi.URLParam(r, "project"))
+	switch {
+	case errors.Is(err, ErrAgentNotFound):
+		http.NotFound(w, r)
+		return Project{}, a2apub.Entry{}, false
+	case err != nil:
+		logger.Warn(r.Context(), "Failed to open the A2A agents of a project", tag.Error(err))
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return Project{}, a2apub.Entry{}, false
+	}
+	entry, err := project.Registry.Get(r.Context(), chi.URLParam(r, "id"))
 	switch {
 	case err == nil:
-		return entry, true
+		return project, entry, true
 	case errors.Is(err, a2apub.ErrNotFound), errors.Is(err, a2apub.ErrInvalid):
 		http.NotFound(w, r)
 	default:
 		logger.Error(r.Context(), "Failed to read A2A publishing files", tag.Error(err))
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
-	return a2apub.Entry{}, false
+	return Project{}, a2apub.Entry{}, false
 }
 
 // Card serves the Agent Card. A retired agent, or one the caller may not run,
 // has none.
 func (s *Server) Card(w http.ResponseWriter, r *http.Request) {
-	entry, ok := s.entry(w, r)
+	project, entry, ok := s.entry(w, r)
 	if !ok {
 		return
 	}
-	if entry.Retired || !s.Backend.MayRun(r.Context(), entry) {
+	if entry.Retired || !project.Backend.MayRun(r.Context(), entry) {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
-	if err := json.NewEncoder(w).Encode(BuildCard(entry, s.AgentURL(entry.ID), s.MaxWait)); err != nil {
+	if err := json.NewEncoder(w).Encode(BuildCard(entry, s.AgentURL(project.Name, entry.ID), s.MaxWait)); err != nil {
 		logger.Warn(r.Context(), "Failed to write A2A Agent Card", tag.Error(err))
 	}
 }
@@ -76,7 +89,7 @@ func (s *Server) Card(w http.ResponseWriter, r *http.Request) {
 // Message serves the JSON-RPC endpoint. A message to an agent the caller may
 // not run answers 404, as if the agent did not exist.
 func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
-	entry, ok := s.entry(w, r)
+	project, entry, ok := s.entry(w, r)
 	if !ok {
 		return
 	}
@@ -85,7 +98,7 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			// A caller who may not run the agent learns nothing of it, not even
 			// from the size limit.
-			if !s.Backend.MayRun(r.Context(), entry) {
+			if !project.Backend.MayRun(r.Context(), entry) {
 				http.NotFound(w, r)
 				return
 			}
@@ -101,7 +114,7 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	var call rpcRequest
 	valid := json.Unmarshal(body, &call) == nil && call.valid()
 	known := valid && (call.Method == "GetTask" || call.Method == "CancelTask")
-	if !known && !s.Backend.MayRun(r.Context(), entry) {
+	if !known && !project.Backend.MayRun(r.Context(), entry) {
 		http.NotFound(w, r)
 		return
 	}
@@ -128,7 +141,7 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	// The wait limit, not the server's write timeout, bounds a blocking call.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.MaxWait + writeSlack))
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	a2asrv.NewJSONRPCHandler(NewHandler(entry, s.Backend, s.MaxWait)).ServeHTTP(w, r)
+	a2asrv.NewJSONRPCHandler(NewHandler(entry, project.Backend, s.MaxWait)).ServeHTTP(w, r)
 }
 
 // unsupportedMethods are the A2A methods every agent answers with

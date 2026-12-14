@@ -92,7 +92,7 @@ Implemented so far:
   the limits of a request of [Limits](#limits) and `tool_not_offered`.
   The check at start of Spec 091
   [Stream of claude](091-agent-node.md#stream-of-claude) applies, and the
-  node status has the same record. No worker runs such a DAG yet.
+  node status has the same record.
 - The [Step Forms](#step-forms) of `chat.completion`, `agent.run`, and
   `harness.run`. The MCP servers of a `chat.completion` step, and of an
   `agent.run` step of `claude`, list the project's `mcp` connections, and
@@ -108,7 +108,7 @@ Implemented so far:
   across the step's `fallback` attempts. An attempt that exits with 0
   before the gateway accepted a request with its secret fails the step
   with `gateway_unavailable`. The node status has the same record, of the
-  final attempt. No worker runs such a DAG yet.
+  final attempt.
 - `mcp_servers` on `chat.completion` on a worker, as [On a
   Worker](#on-a-worker) states: the worker applies the policy of the
   step, and the coordinator lists the tools in pages of at most 4 MiB
@@ -135,9 +135,20 @@ Implemented so far:
   one for each call as in a local run.
 - The [Connections Page](#connections-page), but for the DAGs that name
   a connection on its row.
+- `mcp_servers` on `agent.run` and `harness.run` of `claude` on a worker,
+  as [On a Worker](#on-a-worker) states: the worker serves the
+  [Loopback Listener](#loopback-listener) of each attempt and applies the
+  policy of the step, and the coordinator lists the tools and sends each
+  call as for `chat.completion`. The checks at start and at the end of an
+  attempt, the masking of the secret, and the records are those of a
+  local run. A worker reports the consumer `mcp_servers.claude`, and a DAG
+  with such a step goes only to a worker that reports it. Under a
+  coordinator that does not serve the gateway, the step fails before its
+  CLI starts with `gateway_unavailable`, and a `harness.run` step starts
+  no `fallback` attempt.
 
-`mcp_servers` on `codex` and on ACP agents, the CLIs on a worker, and the
-DAGs on a row of the Connections Page come later. Until then
+`mcp_servers` on `codex` and on ACP agents, and the DAGs on a row of the
+Connections Page come later. Until then
 `dagu validate` refuses `mcp_servers` on `codex` `agent.run` steps, and on
 `harness.run` steps with an attempt of a provider other than `claude`.
 
@@ -158,7 +169,8 @@ The gateway comes in this order, each step working on its own:
 5. `harness.run` of `claude` in a local run, and the user interface. The
    step forms, and `harness.run` of `claude` in a local run, are
    implemented.
-6. `harness.run` of `claude` on a worker, and `codex`.
+6. `agent.run` and `harness.run` of `claude` on a worker, and `codex`.
+   `claude` on a worker is implemented.
 
 A Google preset, the inline entry of Spec 090, and ACP agents come after
 these.
@@ -907,7 +919,11 @@ steps:
   step log, and no file of the run holds the stored value. In
   `TestWorkerChatMCPServers` the step runs on a worker: the coordinator
   lists the tools and sends the call, and no file of the worker, of the
-  coordinator, or of the run holds the stored value.
+  coordinator, or of the run holds the stored value. In
+  `TestWorkerClaudeMCPServers` an `agent.run` step and a `harness.run`
+  step of `claude` run on a worker: each CLI calls a tool through the
+  listener of its attempt, the coordinator sends the call, and no file of
+  the worker, of the coordinator, or of the run holds the stored value.
 - `conformance/spec091_agent_node/gateway_test.go`: an `agent.run` step
   of `claude` in a local run gets the server `dagu_gateway` with a new
   secret for each attempt and the allow rule of each offered tool, an

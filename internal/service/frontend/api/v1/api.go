@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/backfill"
@@ -156,6 +157,9 @@ type API struct {
 	projectDAGs          func(project.Project) (*persis.DAGRepository, bool)
 	routesOnce           sync.Once // Builds routes, which serve the requests dispatched to the API
 	routes               http.Handler
+	a2aOnce              sync.Once        // Builds a2aAgents on first use
+	a2aAgents            *a2apub.Registry // The A2A publishing files of the API's project
+	a2aErr               error            // Why a2aAgents could not be built
 	leaseStaleThreshold  time.Duration
 	runSortDAGLimit      int
 	activityPageLimit    int       // Runs on an activity page; zero is activityPageSize

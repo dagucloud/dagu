@@ -7,6 +7,7 @@ package intg_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -69,10 +71,10 @@ type a2aKey struct {
 	account string
 }
 
-func newA2AEnv(t *testing.T, enabled bool, mutators ...func(*config.Config)) *a2aEnv {
+func newA2AEnv(t *testing.T, enabled bool, opts ...test.HelperOption) *a2aEnv {
 	t.Helper()
 	admission := new(intake.Gate)
-	server := test.SetupServer(t,
+	server := test.SetupServer(t, append([]test.HelperOption{
 		test.WithConfigMutator(func(cfg *config.Config) {
 			cfg.Server.Auth.Mode = config.AuthModeBuiltin
 			cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
@@ -81,15 +83,12 @@ func newA2AEnv(t *testing.T, enabled bool, mutators ...func(*config.Config)) *a2
 			cfg.Server.PublicURL = "http://dagu.example.test"
 			cfg.Server.A2A = config.A2AConfig{Enabled: enabled, MaxWait: 2 * time.Second}
 			cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
-			for _, mutate := range mutators {
-				mutate(cfg)
-			}
 		}),
 		test.WithServerOptions(
 			frontend.WithLicenseManager(license.NewTestManager(license.FeatureRBAC, license.FeatureAudit)),
 			frontend.WithAPIOption(apiv1.WithAdmission(admission)),
 		),
-	)
+	}, opts...)...)
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{Username: "admin", Password: "adminpass"}).
 		ExpectStatus(http.StatusOK).Send(t)
 	resp := server.Client().Post("/api/v1/auth/login", api.LoginRequest{Username: "admin", Password: "adminpass"}).
@@ -105,14 +104,48 @@ func newA2AEnv(t *testing.T, enabled bool, mutators ...func(*config.Config)) *a2
 	return env
 }
 
+// newA2AProjectsEnv is newA2AEnv with the named projects registered before
+// the server starts. Each project has the default project's DAGs and its
+// agent hello in its own folders.
+func newA2AProjectsEnv(t *testing.T, projects ...string) *a2aEnv {
+	t.Helper()
+	env := newA2AEnv(t, true,
+		test.WithBeforeServe(func(h test.Helper) {
+			registry := projectregistry.New(h.Config.Paths.DataDir)
+			for _, name := range projects {
+				require.NoError(t, os.MkdirAll(filepath.Join(h.Config.Paths.ProjectsDir, name, "a2a"), 0o750))
+				_, err := registry.Create(context.Background(), project.CreateInput{Name: name})
+				require.NoError(t, err)
+			}
+		}))
+	for _, name := range projects {
+		dir := filepath.Join(env.server.Config.Paths.ProjectsDir, name)
+		env.writeDAGTo(t, dir, "hello", a2aDAGSpec)
+		env.publishTo(t, filepath.Join(dir, "a2a"), "hello", "dag: hello\ntext_param: PROMPT\n")
+	}
+	return env
+}
+
 func (e *a2aEnv) writeDAG(t *testing.T, name, spec string) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(e.server.Config.Paths.DAGsDir, name+".yaml"), []byte(spec), 0o600))
+	e.writeDAGTo(t, e.server.Config.Paths.DAGsDir, name, spec)
+}
+
+// writeDAGTo writes the DAG file of name in the DAG directory dir.
+func (e *a2aEnv) writeDAGTo(t *testing.T, dir, name, spec string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(spec), 0o600))
 }
 
 func (e *a2aEnv) publish(t *testing.T, id, body string) {
 	t.Helper()
-	path := filepath.Join(e.dir, id+".yaml")
+	e.publishTo(t, e.dir, id, body)
+}
+
+// publishTo writes the publishing file of id in the publishing folder dir.
+func (e *a2aEnv) publishTo(t *testing.T, dir, id, body string) {
+	t.Helper()
+	path := filepath.Join(dir, id+".yaml")
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 	// Distinguish the edit from the cached parse of the previous content.
 	old := time.Now().Add(-time.Minute)
@@ -442,6 +475,106 @@ func TestA2AAuditNamesProject(t *testing.T) {
 		"a2a_cancel_task":  project.DefaultName,
 		"dag_dequeue":      project.DefaultName,
 	}, projects)
+}
+
+// projectKey creates an a2a key of a new service account whose only roles
+// are operator grants on the named projects.
+func (e *a2aEnv) projectKey(t *testing.T, name string, projects ...string) a2aKey {
+	t.Helper()
+	grants := make([]api.ProjectGrant, 0, len(projects))
+	for _, p := range projects {
+		grants = append(grants, api.ProjectGrant{Project: p, Role: api.UserRoleOperator})
+	}
+	req := api.CreateAPIKeyRequest{
+		Name: name, Role: api.UserRoleViewer, AllowedSurfaces: []api.CreateAPIKeyRequestAllowedSurfaces{api.CreateAPIKeyRequestAllowedSurfacesA2a},
+		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount, ServiceAccountName: &name,
+		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
+		ProjectGrants:   &grants,
+	}
+	resp := e.server.Client().Post("/api/v1/api-keys", req).WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
+	var body api.CreateAPIKeyResponse
+	resp.Unmarshal(t, &body)
+	return a2aKey{secret: body.Key, id: body.ApiKey.Id, account: deref(body.ApiKey.ServiceAccountId)}
+}
+
+// cardURL returns the JSON-RPC URL that the Agent Card at path names.
+func (e *a2aEnv) cardURL(t *testing.T, path, token string) string {
+	t.Helper()
+	var card struct {
+		SupportedInterfaces []struct {
+			URL string `json:"url"`
+		} `json:"supportedInterfaces"`
+	}
+	e.get(t, path, token, http.StatusOK).Unmarshal(t, &card)
+	require.Len(t, card.SupportedInterfaces, 1)
+	return card.SupportedInterfaces[0].URL
+}
+
+// An agent published in a project's own folder is served at the project's
+// URLs, and the run it starts belongs to that project.
+func TestA2AProjectAgentRunsInItsProject(t *testing.T) {
+	env := newA2AProjectsEnv(t, "billing")
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+
+	assert.Equal(t, "http://dagu.example.test/a2a/agents/billing/hello",
+		env.cardURL(t, "/a2a/agents/billing/hello/.well-known/agent-card.json", alice.secret))
+	task := taskFrom(t, env.rpc(t, "billing/hello", alice.secret, "SendMessage", a2aMessage("b1", map[string]any{"PROMPT": "x"}, nil)))
+
+	var run api.GetDAGRunDetails200JSONResponse
+	env.get(t, "/api/v1/dag-runs/hello/"+task.ID+"?project=billing", env.admin, http.StatusOK).Unmarshal(t, &run)
+	require.NotNil(t, run.DagRunDetails.TriggerType)
+	assert.Equal(t, api.TriggerTypeA2a, *run.DagRunDetails.TriggerType)
+	env.get(t, "/api/v1/dag-runs/hello/"+task.ID, env.admin, http.StatusNotFound)
+	got := taskFrom(t, env.rpc(t, "Billing/hello", alice.secret, "GetTask", map[string]any{"id": task.ID}))
+	assert.Equal(t, task.ID, got.ID)
+}
+
+// One agent ID in two projects names two agents. The same message to each
+// starts a run in each project, and each task is found only through its own
+// project's agent. The path that names no project reaches the default
+// project's agent, whose card names the default project.
+func TestA2ASameAgentIDInTwoProjects(t *testing.T) {
+	env := newA2AProjectsEnv(t, "billing")
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	assert.Equal(t, "http://dagu.example.test/a2a/agents/default/hello",
+		env.cardURL(t, "/a2a/agents/hello/.well-known/agent-card.json", alice.secret))
+
+	message := a2aMessage("same", map[string]any{"PROMPT": "x"}, nil)
+	inDefault := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", message))
+	inBilling := taskFrom(t, env.rpc(t, "billing/hello", alice.secret, "SendMessage", message))
+	// The run ID derives from the subject and the message, so each project
+	// holds a run of that ID.
+	require.Equal(t, inDefault.ID, inBilling.ID)
+	env.get(t, "/api/v1/dag-runs/hello/"+inDefault.ID, env.admin, http.StatusOK)
+	env.get(t, "/api/v1/dag-runs/hello/"+inBilling.ID+"?project=billing", env.admin, http.StatusOK)
+
+	canceled := taskFrom(t, env.rpc(t, "billing/hello", alice.secret, "CancelTask", map[string]any{"id": inBilling.ID}))
+	assert.Equal(t, "TASK_STATE_CANCELED", canceled.Status.State)
+	kept := taskFrom(t, env.rpc(t, "default/hello", alice.secret, "GetTask", map[string]any{"id": inDefault.ID}))
+	assert.Equal(t, "TASK_STATE_SUBMITTED", kept.Status.State, "the default project's task is another task")
+}
+
+// A caller reaches only the agents of the projects it can see. A project it
+// cannot see answers 404 on every path, as an unknown agent does, and the AI
+// Catalog lists the agents of the projects it can see, by project.
+func TestA2AProjectAccess(t *testing.T) {
+	env := newA2AProjectsEnv(t, "billing")
+	operator := env.key(t, "op", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	billing := env.projectKey(t, "billing-runner", "billing")
+	card := func(project string) string {
+		return "http://dagu.example.test/a2a/agents/" + project + "/hello/.well-known/agent-card.json"
+	}
+
+	assert.Equal(t, []string{card("billing"), card("default")}, catalogURLs(t, env, operator.secret))
+	assert.Equal(t, []string{card("billing")}, catalogURLs(t, env, billing.secret))
+
+	task := taskFrom(t, env.rpc(t, "hello", operator.secret, "SendMessage", a2aMessage("h1", map[string]any{"PROMPT": "x"}, nil)))
+	for _, path := range []string{"/a2a/agents/hello", "/a2a/agents/default/hello", "/a2a/agents/nowhere/hello"} {
+		env.get(t, path+"/.well-known/agent-card.json", billing.secret, http.StatusNotFound)
+		env.server.Client().Post(path, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": map[string]any{"id": task.ID}}).
+			WithBearerToken(billing.secret).ExpectStatus(http.StatusNotFound).Send(t)
+	}
+	taskFrom(t, env.rpc(t, "billing/hello", billing.secret, "SendMessage", a2aMessage("h2", map[string]any{"PROMPT": "x"}, nil)))
 }
 
 func TestA2ACancelQueuedRunStaysReadable(t *testing.T) {
