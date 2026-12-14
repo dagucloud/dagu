@@ -57,7 +57,7 @@ func TestBuiltinProviderInvocations(t *testing.T) {
 		{"kiro", map[string]any{"provider": "kiro"}, "kiro-cli", []string{"chat", "--no-interactive", "hello"}, "context"},
 		{"droid", map[string]any{"provider": "droid"}, "droid", []string{"exec", "hello\n\ncontext"}, ""},
 		{"amp", map[string]any{"provider": "amp"}, "amp", []string{"-x", "hello"}, "context"},
-		{"deepseek", map[string]any{"provider": "deepseek", "patch": "overlay.yml"}, "dsh", []string{"--profile", "headless", "--patch", "overlay.yml", "hello\n\ncontext"}, ""},
+		{"deepseek", map[string]any{"provider": "deepseek", "patch": "overlay.yml", "json": true}, "dsh", []string{"--profile", "headless", "--patch", "overlay.yml", "--json", "--", "hello\n\ncontext"}, ""},
 		{"kilo", map[string]any{"provider": "kilo"}, "kilo", []string{"run", "hello", "--auto"}, "context"},
 	}
 

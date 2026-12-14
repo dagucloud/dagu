@@ -23,6 +23,7 @@ func init() {
 		Name: "deepseek",
 		Harness: Invocation{
 			Binary: "dsh", PrefixArgs: deepseekProfile, FoldScript: true,
+			LeadingKeys: deepseekLauncherKeys,
 			// The prompt follows "--", so a prompt that starts with "-" is
 			// never an option.
 			Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "--", Position: ir.HarnessPromptPositionAfterFlags},
@@ -60,6 +61,10 @@ func init() {
 // deepseekProfile selects the headless profile of dsh, which runs one
 // prompt without a terminal.
 var deepseekProfile = []string{"--profile", "headless"}
+
+// deepseekLauncherKeys are the keys of the options of the launcher of dsh,
+// which stops reading its options at the first one of the app.
+var deepseekLauncherKeys = []string{deepseekPatchFlag, "from_default_profile", "dump_config", "dump_config_schema", "dump_default_config"}
 
 // The deepseek adapter of Spec 093 "Adapters": an attempt of dsh on a model
 // connection has the config directory of the attempt as its DSH_HOME, which

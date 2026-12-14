@@ -30,6 +30,10 @@ type Invocation struct {
 	// CLI, or is empty. With skills, it may name only the working directory
 	// of the step, where the skills are installed.
 	WorkDirOption string
+	// LeadingKeys are keys whose flags come before those of every other key,
+	// in this order, for a CLI that stops reading some of its options at
+	// the first option it does not know.
+	LeadingKeys []string
 	// flag returns the flag of a key. Nil spells a key --key, with each "_"
 	// as "-".
 	flag func(key string) string
@@ -105,20 +109,28 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, io.Reade
 	return args, strings.NewReader(script), nil
 }
 
-// Flags returns the options as arguments of the CLI, in the order of their
-// keys. A key that Dagu reads itself passes nothing. Each value becomes:
+// Flags returns the options as arguments of the CLI: those of LeadingKeys
+// first, then the others in the order of their keys. A key that Dagu reads
+// itself passes nothing. Each value becomes:
 //   - true: the flag alone; false: nothing
 //   - a string: the flag and the string; "": nothing
 //   - a number: the flag and the number
 //   - a list: the flag and each item, once for each item
 func (inv Invocation) Flags(options map[string]any) []string {
-	keys := make([]string, 0, len(options))
+	var rest []string
 	for key := range options {
-		if !IsReservedKey(key) {
+		if !IsReservedKey(key) && !slices.Contains(inv.LeadingKeys, key) {
+			rest = append(rest, key)
+		}
+	}
+	sort.Strings(rest)
+	var keys []string
+	for _, key := range inv.LeadingKeys {
+		if _, ok := options[key]; ok {
 			keys = append(keys, key)
 		}
 	}
-	sort.Strings(keys)
+	keys = append(keys, rest...)
 
 	var args []string
 	for _, key := range keys {
