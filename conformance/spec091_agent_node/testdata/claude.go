@@ -113,6 +113,11 @@ func play(scenario string, n int, config mcpConfig) {
 		waitForStop()
 	case "bridge":
 		bridge(config.MCPServers["dagu"])
+	case "arguments":
+		server := config.MCPServers["dagu"]
+		fmt.Println(initDagu)
+		callBridge(server.URL, server.Headers, argumentCalls, func(int, string) {}, func(int, bridgeCall) {})
+		fmt.Println(done)
 	case "unreached":
 		fmt.Println(initNoDag)
 		waitForStop()
@@ -155,6 +160,13 @@ func bridge(server mcpServer) {
 		fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__%s"}]}}`+"\n", call.Name)
 	})
 	fmt.Println(done)
+}
+
+// argumentCalls are the calls of the arguments scenario, in order: one with
+// an argument and one without.
+var argumentCalls = []bridgeCall{
+	{Name: "lookup", Args: map[string]any{"TICKET": "t-1"}},
+	{Name: "lookup"},
 }
 
 // gatewayCalls are the calls of the gateway scenario, in order.
