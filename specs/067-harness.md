@@ -360,8 +360,8 @@ binary, unlike a remote action's schema. It checks:
   with with.skills`.
 - `with.mcp_servers` that breaks a rule of
   [MCP servers](#mcp-servers), on a provider without an MCP adapter for
-  example: `harness provider "pi" cannot use mcp_servers: Dagu has no MCP
-  adapter for pi; remove mcp_servers, or use claude`.
+  example: `harness provider "amp" cannot use mcp_servers: Dagu has no MCP
+  adapter for amp; remove mcp_servers, or use claude`.
 - Skills with an unsupported provider: `harness skills are not supported
   for provider "<name>"`; with managed OpenCode: `harness skills do not
   support managed OpenCode`; on a containerized step: `skills require
