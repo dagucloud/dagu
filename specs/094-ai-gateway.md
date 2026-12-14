@@ -24,10 +24,10 @@ Implemented so far:
   and writes the [Audit](#audit) line. A refusal, and an answer that
   gives a reason, write one line to the step's stderr, and the step's
   error names the connection and the reason.
-- [The RPC](#the-rpc) for `chat.completion` and for an attempt of
-  `claude`, `codex`, `opencode`, or `pi` in a `harness.run` step on a
-  worker. A step on a worker sends each model request over its own
-  `RelayModelRequest` stream to the gateway in the coordinator, which runs the
+- [The RPC](#the-rpc) for `chat.completion` and for an attempt of a CLI
+  with an adapter of Spec 093 [CLIs](093-model-connections.md#clis) in a
+  `harness.run` step on a worker. A step on a worker sends each model
+  request over its own `RelayModelRequest` stream to the gateway in the coordinator, which runs the
   [Identity Checks](#identity-checks), the checks 1 to 3 again every 10
   seconds while the stream is open, and the same allowed requests,
   answers, limits, masking, and audit line as the local mode. The stream
@@ -41,22 +41,22 @@ Implemented so far:
   the name, each one must choose that protocol. A run of a project
   other than the default project is refused, as [Open Items](#open-items)
   states.
-- [The Relay](#the-relay) for an attempt of `claude`, `codex`,
-  `opencode`, or `pi` in a `harness.run` step: the relay of the attempt, its
-  secret, its checks and refusals, and its end with the attempt, in front
-  of the gateway of the local mode in a local run, and of the RPC on a
-  worker. An `agent.run` step of a CLI with an adapter uses the same
-  relay in a local run and on a worker, and the relay of a `codex` step
-  enforces its `max_tool_iterations`.
+- [The Relay](#the-relay) for an attempt of a CLI with an adapter in a
+  `harness.run` step: the relay of the attempt, its secret, its checks
+  and refusals, and its end with the attempt, in front of the gateway of
+  the local mode in a local run, and of the RPC on a worker. An
+  `agent.run` step of a CLI with an adapter uses the same relay in a
+  local run and on a worker, and the relay of a step whose provider counts
+  its turns there enforces its `max_tool_iterations`.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
   release. A worker under a coordinator without the RPC fails such a run
   at admission with `relay_unavailable`, before any request. A child DAG that a worker
   runs in its own process sends its requests with the attempt of the task
   it runs in, and passes the check 4 when that DAG names it as written. A
-  worker reports `model.claude`, `model.codex`, `model.opencode`, and
-  `model.pi` too, so a DAG with an attempt of one of those CLIs on a model
-  connection goes only to a worker that runs that adapter.
+  worker reports the consumer `model.<cli>` of each CLI with an adapter
+  too, so a DAG with an attempt of such a CLI on a model connection goes
+  only to a worker that runs that adapter.
 
 Not implemented yet: the `ai.relay` keys of
 [Configuration](#configuration). The points that are not
@@ -248,10 +248,11 @@ process.
   pass gets none.
 - It copies the body, and caches nothing.
 - The relay of an `agent.run` attempt with a limit of model turns
-  ([Spec 091](091-agent-node.md#the-provider-codex), for a CLI with no
-  limit of its own) counts each request with the secret that asks the
-  model for a turn, by an operation that asks for an answer: `messages`,
-  `chat_completions`, `responses`, `generate_content`, or
+  ([Spec 091](091-agent-node.md#the-action), for a CLI whose section
+  says that the relay counts its turns) counts each request with the
+  secret that asks the model for a turn, by an operation that asks for
+  an answer: `messages`, `chat_completions`, `responses`,
+  `generate_content`, or
   `stream_generate_content` of [Audit](#audit). It counts it once the
   gateway has accepted its whole body under the limits and timeouts of
   [Limits and Timeouts](#limits-and-timeouts) and before the call to the

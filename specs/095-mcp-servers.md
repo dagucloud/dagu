@@ -85,21 +85,22 @@ Implemented so far:
   when it starts on a connection in `needs_reconnect`, or on an `invalid`
   app, counts as failed on that connection for the failure cause of its
   run, as Spec 107 [Run Records](107-connections.md#run-records) states.
-- `mcp_servers` on `agent.run` of `claude` in a local run: the step
-  makes the checks of `chat.completion` when each attempt starts, and the
-  CLI reaches the gateway of the attempt through the
+- `mcp_servers` on `agent.run` of every provider with an MCP gateway
+  ([Spec 091](091-agent-node.md#status)) in a local run: the step makes
+  the checks of `chat.completion` when each attempt starts, and the CLI
+  reaches the gateway of the attempt through the
   [Loopback Listener](#loopback-listener), under the same policy, with
   the limits of a request of [Limits](#limits) and `tool_not_offered`.
-  The check at start of Spec 091
-  [Stream of claude](091-agent-node.md#stream-of-claude) applies, and the
-  node status has the same record.
+  The check at start of the section of the provider in Spec 091 applies,
+  and the node status has the same record.
 - The [Step Forms](#step-forms) of `chat.completion`, `agent.run`, and
   `harness.run`. The MCP servers of a `chat.completion` step, and of an
-  `agent.run` step of `claude`, list the project's `mcp` connections, and
-  each entry shows the tools of its catalog with check boxes and a toggle
-  "Run without a person". Another `agent.run` step, and a `harness.run`
-  step, say that they cannot use MCP servers in this version, and offer
-  no pick.
+  `agent.run` step whose provider has an MCP gateway, list the project's
+  `mcp` connections, and each entry shows the tools of its catalog with
+  check boxes and a toggle "Run without a person". Another `agent.run`
+  step says that its CLI cannot use MCP servers, a `harness.run` step
+  says that it cannot use them in this version, and neither offers a
+  pick.
 - `mcp_servers` on `harness.run` of `claude` in a local run, as Spec 067
   [MCP servers](067-harness.md#mcp-servers) states: each attempt, a
   `fallback` attempt included, makes the checks of `chat.completion` when
@@ -135,14 +136,16 @@ Implemented so far:
   one for each call as in a local run.
 - The [Connections Page](#connections-page), but for the DAGs that name
   a connection on its row.
-- `mcp_servers` on `agent.run` and `harness.run` of `claude` on a worker,
-  as [On a Worker](#on-a-worker) states: the worker serves the
+- `mcp_servers` on `agent.run` of every provider with an MCP gateway,
+  and on `harness.run` of `claude`, on a worker, as
+  [On a Worker](#on-a-worker) states: the worker serves the
   [Loopback Listener](#loopback-listener) of each attempt and applies the
   policy of the step, and the coordinator lists the tools and sends each
   call as for `chat.completion`. The checks at start and at the end of an
   attempt, the masking of the secret, and the records are those of a
-  local run. A worker reports the consumer `mcp_servers.claude`, and a DAG
-  with such a step goes only to a worker that reports it. Under a
+  local run. A worker reports the consumer `mcp_servers.<cli>` of each
+  CLI whose steps reach the gateway, and a DAG with such a step goes only
+  to a worker that reports the consumer of its CLI. Under a
   coordinator that does not serve the gateway, the step fails before its
   CLI starts with `gateway_unavailable`, and a `harness.run` step starts
   no `fallback` attempt.
@@ -150,13 +153,13 @@ Implemented so far:
   step above, as [Inline Entries](#inline-entries) states, in a local run
   and on a worker.
 
-An `agent.run` step of `codex` reaches the gateway as
-[Spec 091](091-agent-node.md#tool-bridge-of-codex) states. `mcp_servers` on
-`harness.run` of `codex` and on ACP agents, and the DAGs on a row of the
-Connections Page come later. Until then `dagu validate` refuses
-`mcp_servers` on an `agent.run` step whose provider has no MCP gateway
-([Spec 091](091-agent-node.md#capabilities)), and on `harness.run` steps
-with an attempt of a provider other than `claude`.
+An `agent.run` step reaches the gateway as the section of its provider
+in [Spec 091](091-agent-node.md) states. `mcp_servers` on `harness.run`
+of the built-in CLIs other than `claude` and on ACP agents, and the DAGs
+on a row of the Connections Page, come later. Until then `dagu validate`
+refuses `mcp_servers` on an `agent.run` step whose provider has no MCP
+gateway ([Spec 091](091-agent-node.md#capabilities)), and on
+`harness.run` steps with an attempt of a provider other than `claude`.
 
 The gateway comes in this order, each step working on its own:
 
@@ -175,15 +178,16 @@ The gateway comes in this order, each step working on its own:
 5. `harness.run` of `claude` in a local run, and the user interface. The
    step forms, and `harness.run` of `claude` in a local run, are
    implemented.
-6. `agent.run` and `harness.run` of `claude` on a worker, and `codex`.
-   `claude` on a worker and `agent.run` of `codex` are implemented.
+6. `agent.run` and `harness.run` of `claude` on a worker, and the other
+   CLIs. `claude` on a worker and `agent.run` of every provider with an
+   MCP gateway are implemented.
 
 A Google preset and ACP agents come after these.
 
 **Open items.** These points are not decided:
 
-- An adapter for `harness.run` of the `opencode` CLI outside ACP, pi,
-  copilot and droid.
+- An adapter for `harness.run` of each built-in CLI whose row of
+  [CLIs](#clis) has none, such as `opencode` outside ACP.
 - Whether `mcp.call` takes a static connection, which needs Spec 098 to
   state the static rules beside its OAuth ones.
 
@@ -406,15 +410,19 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 | CLI | MCP servers |
 | --- | --- |
 | `claude` | A temporary `--mcp-config` file, as RFC 026 states |
+| `cline` | For `agent.run`, the server `dagu_gateway` of the MCP settings of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-cline)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `codex` | For `agent.run`, the server `dagu_gateway` of a `--config` setting, with `bearer_token_env_var` ([Spec 091](091-agent-node.md#tool-bridge-of-codex)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `copilot` | For `agent.run`, the server `dagu_gateway` of the MCP config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-copilot)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `deepseek` | For `agent.run`, the server `dagu_gateway` of the patch layer of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-deepseek)). `harness.run` refuses `mcp_servers`, as [Spec 091](091-agent-node.md#the-provider-deepseek) states |
 | `droid` | For `agent.run`, the server `dagu_gateway` of the `mcp.json` of the home of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-droid)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `gemini` | For `agent.run`, the server `dagu-gateway` of the setting `mcpServers` of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-gemini)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `goose` | In `agent.run`, the extension `dagu_gateway` of the recipe of the attempt, with the secret in its header ([Spec 091](091-agent-node.md#tool-bridge-of-goose)). `harness.run` refuses `mcp_servers`: the flag of goose that adds an HTTP server takes no header |
 | `kilo` | For `agent.run`, the server `dagu-gateway` of the config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-kilo)). For `harness.run`, no adapter yet. See [Status](#status) |
 | A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
 | A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |
 | `opencode`, outside ACP | For `agent.run`, the server `dagu-gateway` of the config of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-opencode)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `pi` | For `agent.run`, the server `dagu_gateway` of the `mcp.json` of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-pi)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `qwen` | For `agent.run`, the server `dagu_gateway` of the `--mcp-config` file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-qwen)). For `harness.run`, no adapter yet. See [Status](#status) |
 | Another provider | None until it gains an adapter, as RFC 026 states |
 
 `dagu validate` rejects `mcp_servers` on a step whose CLI has no MCP

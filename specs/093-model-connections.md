@@ -58,7 +58,7 @@ Implemented so far:
   to the next entry as in Spec 059.
 - The [Keys](#keys) of `harness.run`: `connection`, `model`, and `effort`
   of the step and of each `fallback` entry, also from the DAG-level
-  `harness` block, on `claude`, `codex`, `opencode`, and `pi`; and
+  `harness` block, on each CLI with an adapter of [CLIs](#clis); and
   `llm.model` of the DAG for an attempt on `llm.connection`. A
   `harness.run` step takes `llm.connection` only under
   [Policy](#policy), as the item of `ai.require_connections` states.
@@ -67,25 +67,24 @@ Implemented so far:
   `effort_unsupported`, and `option_conflict`.
   Each attempt's connection is a declared connection with the CLI as its
   consumer, so admission and the editor check its protocol, and the DAG
-  uses the consumer `model`. In a local run and on a worker, an attempt of `claude`, `codex`,
-  `opencode`, or `pi` runs through the relay of its attempt, as its
+  uses the consumer `model`. In a local run and on a worker, an attempt
+  of such a CLI runs through the relay of its attempt, as its
   adapter in [Adapters](#adapters) states, and a failure names the
   connection and the reason of Spec 094. A step in a run without a
   gateway fails before any CLI starts, naming the step and the
   connection; the step uses no other credential. A DAG with an attempt
-  of a CLI on a connection uses the consumer `model.claude`,
-  `model.codex`, `model.opencode`, or `model.pi` of that CLI, so such a
-  run goes only to a worker that runs that adapter. A custom harness
-  passes `connection` as a flag.
+  of a CLI on a connection uses the consumer `model.<cli>` of that CLI,
+  so such a run goes only to a worker that runs that adapter. A custom
+  harness passes `connection` as a flag.
 - The [Keys](#keys) of an `agent.run` step of a CLI with an adapter:
   its `connection`, `model` and `effort`, or `llm.connection` and
   `llm.model`, which it always takes, are a declared connection with the
   consumer of its CLI, and the step runs through the relay of its
   attempt, as the adapter of its CLI states. Such a step with no
   connection fails `dagu validate` and the load of its run with
-  `connection_required`, before the first step. A `codex`
-  step records the token counts that
-  the CLI reports, as [Runs](#runs) states.
+  `connection_required`, before the first step. A step of a CLI that
+  [Spec 091](091-agent-node.md#status) drives, but `claude`, records the
+  token counts that the CLI reports, as [Runs](#runs) states.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts. It fails with
@@ -146,8 +145,8 @@ Implemented so far:
   is one model, and the aliases of the CLI's adapter.
 - The aliases of [CLIs](#clis): the `claude` adapter lists `fable`,
   `haiku`, `opus`, and `sonnet`, which the CLI documents, and passes them
-  unchanged. `codex`, `opencode`, and `pi` document no aliases, so their
-  adapters list none.
+  unchanged. The other CLIs document no aliases, so their adapters list
+  none.
 - The [Connections Page](#connections-page) for an own key and no key:
   Add offers Model API, whose preset fills the protocols, base URLs, and
   auth forms, with a password field for the key that each request clears,
@@ -190,11 +189,12 @@ Implemented so far:
   a new key sets it back.
 
 Not implemented yet: the items 4 and 6 of the
-adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
-`codex`, the gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
-`opencode`, and `pi`, Shared key in the Add of a model field of the
-editor, the DAGs that name a connection on its row and on Remove, and
-the connection of a model step in its status ([Runs](#runs)).
+adapter [Contract](#contract), the item 5 for `harness.run` and for an
+`agent.run` step of `claude`, the gateway of Spec 094 beyond
+`chat.completion` and the adapters of [CLIs](#clis), Shared key in the
+Add of a model field of the editor, the DAGs that name a connection on
+its row and on Remove, and the connection of a model step in its status
+([Runs](#runs)).
 
 **Open items.** These points are not decided:
 
@@ -253,7 +253,7 @@ This spec does not define:
 - A workflow author names a connection and a model. The author never
   writes a key in a DAG, in a file, or in an environment variable.
 - The same keys work for `chat.completion` and for every CLI that has an
-  adapter: Claude Code, Codex, OpenCode, and pi.
+  adapter, as [CLIs](#clis) lists them.
 - An admin adds a key once, shares it with projects, and rotates it in
   one place.
 - On a personal machine, an agent step runs with the CLI's own sign-in

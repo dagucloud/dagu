@@ -5,10 +5,9 @@
 Partially implemented.
 
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of every
-[provider](#provider) in a local run and on a worker: each driven provider as its section states,
-and every other built-in CLI and entry of `harnesses` as a [text or ACP
-agent](#text-and-acp-agents). A key that needs a [capability](#capabilities) that the provider
-lacks is a validation error, so Dagu never saves, queues or runs such a step.
+[provider](#provider) in a local run and on a worker. A key that needs a
+[capability](#capabilities) that the provider lacks is a validation error, so Dagu never saves,
+queues or runs such a step.
 
 The checks are:
 
@@ -35,45 +34,54 @@ A step with `container` is refused. An agent node in the body of a `foreach` ste
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
 then the errors of its capabilities.
 
-The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with the built-in tools
-of `tools.builtin` and the tools of the bridge, an MCP config with the server `dagu` of the bridge or
-no server, the adapter of `claude` of
-[Spec 093](093-model-connections.md#adapters) on the relay of the attempt, the text result, the
-[typed result](#typed-result) of `output_schema` with `--json-schema`, `tool_calls`, the stream
-file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of
-`auth_required`. A step on a worker runs as [`agent.run` on a worker](#agentrun-on-a-worker)
-states, and fails before its CLI starts when the coordinator that sent the run does not run
-`agent.run` on a worker.
+The driven providers are `claude`, `cline`, `codex`, `copilot`, `deepseek`, `droid`, `gemini`,
+`goose`, `kilo`, `opencode`, `pi` and `qwen`. Every other built-in CLI, `aider`, `amp`, `cursor` and
+`kiro`, runs as a [text agent](#text-and-acp-agents) on its own sign-in, since none of them has an
+adapter of [Spec 093](093-model-connections.md#clis). An entry of `harnesses` runs as a text agent,
+or as an ACP agent with `protocol: acp`.
 
-The runtime of a `codex` step in a local run: the [command](#command-of-codex) with the prompt on
-stdin, the adapter of `codex` of [Spec 093](093-model-connections.md#adapters) on the relay of the
-attempt, the [built-in tools](#built-in-tools-of-codex) `write`, `edit` and `shell`, the [tool
-bridge](#tool-bridge-of-codex) with `dags` and `max_tool_calls`, the MCP gateway of `mcp_servers`,
-the [skills](#the-provider-codex) through the tools `load_skill` and `read_skill_file` of the bridge,
-with their list after the system text in `developer_instructions` and `skillDefinitions` in the
-record of the step, the text result, the [typed result](#typed-result) of `output_schema` with
-`--output-schema`, `max_tool_iterations` in the relay of the attempt, `tool_calls`, the token
-counts, the stream file, and the [failure kinds](#stream-of-codex) with the exit codes 75 and 77 and
-no retry of `auth_required`. A step on a worker runs or fails as a `claude` step does. A step fails
-before its CLI starts on a host with a [configuration of
-codex](#configuration-of-the-host) that its arguments cannot override. On Windows, a `codex` step
-keeps what [Built-in tools of `codex`](#built-in-tools-of-codex) states there.
+A driven provider has every capability of [Capabilities](#capabilities) but those that this table
+lists, and the built-in tools that it names. Tools joined by "and" turn on only together, and
+tools joined by "or" never together:
 
-Every step runs its CLI in the folder of [Working directory](#working-directory).
+| Provider | Lacks | Built-in tools |
+| --- | --- | --- |
+| `claude` | None | `read`, `write`, `edit`, `search`, `shell` |
+| `cline` | a schema input | `read`, `write` and `edit`, `search` |
+| `codex` | None | `write` and `edit`, or `shell` |
+| `copilot` | a schema input | `read`, `write` and `edit`, `search` |
+| `deepseek` | a system channel, a schema input | `read`, `write`, `edit`, `search` |
+| `droid` | a schema input | `read`, `write`, `edit`, `search` |
+| `gemini` | a schema input | `read`, `write` and `edit`, `search`, `shell` |
+| `goose` | None | `write`, `edit` |
+| `kilo` | a schema input | `read`, `write` and `edit`, `search`, `shell` |
+| `opencode` | a schema input | `read`, `write` and `edit`, `search`, `shell` |
+| `pi` | a schema input | `read`, `write`, `edit`, `search` |
+| `qwen` | None | `read`, `write` and `edit`, `shell` |
 
-The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
-the reason `skills_mount`, and `skillDefinitions` in the record of the step. The tools of a `codex`
-step read the skills as for `chat.completion` ([Spec 090](090-agent-tools.md#status)).
+A step of a driven provider runs as the section of its provider states: the command of the CLI,
+the adapter of the CLI on the relay of the attempt, the built-in tools of `tools.builtin`, the text
+result, the [typed result](#typed-result) of `output_schema`, `max_tool_iterations` in the CLI or
+in the relay of the attempt, `tool_calls`, the token counts, the stream file, and the [failure
+kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of `auth_required`. A step fails
+before its CLI starts on a host with a configuration of its CLI that the attempt cannot override,
+when the section of its provider names such a configuration. Every step runs its CLI in the folder
+of [Working directory](#working-directory). A step on a worker runs as [`agent.run` on a
+worker](#agentrun-on-a-worker) states, and fails before its CLI starts when the coordinator that
+sent the run does not run `agent.run` on a worker.
+
+The [Skills](#skills) of a step reach the agent as the section of its provider states: a mount of
+the skill folders, or the tools `load_skill` and `read_skill_file` of the bridge, which read the
+skills as for `chat.completion` ([Spec 090](090-agent-tools.md#status)). A skill that Dagu cannot
+give fails the attempt with `skills_mount`, and the record of the step has `skillDefinitions`.
 
 The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
 authentication, list and call, names and limits, with `max_tool_calls` and its default of 100 calls
 in an attempt, the check at start with `bridge_unavailable`, and the record of the effective catalog
 and of references to the child runs of calls of DAG tools whose run status Dagu can read, as
-`chat.completion` records them. The check applies only when
-the attempt configured a bridge. For `claude`, it reads the first event `system/init` and stops the CLI when that event does not give the server `dagu` the status
-`connected`; a stream with no such event gets no check. For `codex`, it applies to a failed attempt
-and reads whether the bridge got a request with the secret of the attempt. A call of a DAG tool
-passes the arguments of the agent to its child run as params, as [Spec
+`chat.completion` records them. The check applies only when the attempt configured a bridge, and
+the section of each provider states how Dagu learns that the CLI did not connect. A call of a DAG
+tool passes the arguments of the agent to its child run as params, as [Spec
 090](090-agent-tools.md#params) states. The step fails when it starts if a step of a tool DAG
 is not a command step that runs on this host or has `approval`, if the DAG has `type: agent` or
 shares its file with another DAG, or if the child run would go to a worker. On a worker, the step
@@ -83,12 +91,10 @@ contract](#the-contract)).
 A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-A `claude` step with `mcp_servers` reaches the MCP gateway of each attempt through the [Loopback
-Listener](095-mcp-servers.md#loopback-listener) of Spec 095, with the flags of [Flags of the claude
-provider](#flags-of-the-claude-provider) and the check at start of [Stream of
-claude](#stream-of-claude), in a local run and on a worker
-([Spec 095](095-mcp-servers.md#on-a-worker)). A `codex` step reaches it the same way, with the
-setting and the check at start of [Tool bridge of `codex`](#tool-bridge-of-codex).
+A step with `mcp_servers` reaches the MCP gateway of each attempt through the [Loopback
+Listener](095-mcp-servers.md#loopback-listener) of Spec 095, with the configuration and the check
+at start that the section of its provider states, in a local run and on a worker
+([Spec 095](095-mcp-servers.md#on-a-worker)).
 
 The editor form of an agent node has the sections of the [UI contract](#ui-contract), with the
 built-in tools of the provider in Tools. The canvas draws the Model slot of an agent node of the
@@ -96,9 +102,19 @@ main lane, with the model that the step and the `llm` block of the DAG give, the
 empty slot and the card of a slot with an entry. A run view that reads the YAML of the run draws
 the Model slot and the cards.
 
-Not implemented: the other admission errors of Spec 093; and the rest of the UI contract: the slots
-of a handler step, the slots on the canvas of a sub-run, which the API gives without the YAML, and
-a model that only the defaults of the project give.
+Not implemented:
+
+- a step of `goose` on Windows, which fails before its CLI starts ([Configuration of
+  goose](#configuration-of-goose))
+- the token counts of a `claude` step
+- `mcp_servers` on `harness.run` of a built-in CLI other than `claude`, which has no MCP adapter
+  there ([Spec 095](095-mcp-servers.md#clis))
+- the other admission errors of Spec 093
+- the rest of the UI contract: the slots of a handler step, the slots on the canvas of a sub-run,
+  which the API gives without the YAML, and a model that only the defaults of the project give
+
+The section of each provider lists what else this version does not give it, such as `effort` for
+`goose` and `qwen`.
 
 [Spec 090](090-agent-tools.md) is its companion. Each open item has a default, or for `codex` a
 proposal. See [Open items](#open-items).
@@ -110,7 +126,7 @@ This spec defines:
 - the action `agent.run` and the keys of an agent node
 - the agent providers, their capabilities, and what each gives Dagu
 - how Dagu runs a provider with no section of its own, as a text or ACP agent
-- how Dagu runs `claude`, and the decided contract of `codex`
+- how Dagu drives each driven provider
 - the tool bridge of a CLI agent
 - the way the skills of a step reach a CLI agent
 - the typed result, `tool_calls` and the failure kinds
@@ -192,10 +208,10 @@ not include the value, so a mistyped key that holds a secret does not leak it.
 The list form of `tools` is valid on `chat.completion` only. On `agent.run` it is a validation error
 that names the key `dags`.
 
-Each key has the same meaning for every agent provider. The section of each provider states how
-Dagu passes the key to its CLI: [The provider `claude`](#the-provider-claude) and [The provider
-`codex`](#the-provider-codex). A key that needs a capability that the provider lacks is a
-validation error ([Capabilities](#capabilities)).
+Each key has the same meaning for every agent provider. The section of each driven provider, such
+as [The provider `claude`](#the-provider-claude), states how Dagu passes the key to its CLI. A key
+that needs a capability that the provider lacks is a validation error
+([Capabilities](#capabilities)).
 
 With `max_tool_iterations` set to N, the agent may take N model turns in one attempt. When the
 agent needs another turn, the attempt fails with the kind `error` and the reason
@@ -382,8 +398,9 @@ For each skill of the step, as the step reads it when the attempt starts ([Spec
 - When Dagu cannot give the agent a skill, such as a skill that no longer exists, the attempt fails
   with the kind `error` and the reason `skills_mount`. The error names the skill.
 
-The section of each provider states how the skills reach the agent: [Skills of
-`claude`](#skills-of-claude) and [The provider `codex`](#the-provider-codex).
+The section of each driven provider states how the skills reach the agent: as files that Dagu
+mounts, as for [`claude`](#skills-of-claude), or through the tools `load_skill` and
+`read_skill_file` of the tool bridge, as for [`codex`](#the-provider-codex).
 
 On a worker, the agent of a step gets every file of each skill from the coordinator, which reads the
 skills directory of the run's project. This holds for a step of the DAG of the dispatched attempt and
@@ -2700,8 +2717,8 @@ contract adds:
   The references to them travel in the step status, so they follow the rules of step status.
 - The worker gets every file of each skill that a step reads, for every provider, as the
   coordinator reads it from the skills directory of the run's project when the step starts
-  ([Spec 090](090-agent-tools.md#skill-list)). A `claude` step mounts them as [Skills of
-  `claude`](#skills-of-claude) states. The coordinator sends an attempt only a skill that a step of
+  ([Spec 090](090-agent-tools.md#skill-list)). A step whose provider mounts the skills mounts them
+  as the section of its provider states. The coordinator sends an attempt only a skill that a step of
   its DAG, or of a DAG of the same file, names, and only while the attempt runs. It reads only
   inside the skills directory of the run's project and follows no link: a skills directory that is
   a link gives no skill. A skill that the worker cannot get whole fails the step, and an
