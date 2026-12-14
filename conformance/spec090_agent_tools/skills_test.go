@@ -249,7 +249,9 @@ func TestSkillRecordMasksASecretInTheDescription(t *testing.T) {
 
 	requests := l.captured()
 	require.Len(t, requests, 1)
-	require.Regexp(t, `(?m)^- secret-note: Notes for the token \*+$`, requests[0].message("system"))
+	system := requests[0].message("system")
+	require.Regexp(t, `(?m)^- secret-note: Notes for the token \*+$`, system)
+	require.NotContains(t, system, noteSecret)
 
 	skills := savedNode(t, home, "skills_secret_description", "ask").SkillDefinitions
 	require.Len(t, skills, 1)
