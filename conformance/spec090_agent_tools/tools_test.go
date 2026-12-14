@@ -264,3 +264,38 @@ func TestValidateRejectsBadToolNames(t *testing.T) {
 		})
 	}
 }
+
+// Spec 090, Status: dagu validate rejects a reference to a secret in a fixed
+// input, by the name of the secret or of the variable that an env secret
+// reads, whole or by a JSON path, on chat.completion and on agent.run. The
+// child run keeps its params unmasked.
+func TestValidateRejectsASecretInAFixedInput(t *testing.T) {
+	t.Parallel()
+
+	const refused = "a fixed input of a DAG tool cannot refer to"
+	for _, tc := range []struct {
+		fixture  string
+		messages []string
+	}{
+		{"invalid_secret_in_fixed_input.yaml", []string{
+			`field 'steps[0].llm.dags[0].params.AUTH': step "ask": ` + refused + ` the secret "TOKEN"`,
+			`field 'steps[0].llm.dags[0].params.SOURCE': step "ask": ` + refused + ` the variable "SRC_TOKEN", the source of the secret "TOKEN"`,
+			`field 'steps[0].llm.dags[0].params.KEY': step "ask": ` + refused + ` the secret "TOKEN"`,
+		}},
+		{"invalid_secret_in_agent_fixed_input.yaml", []string{
+			`field 'steps[0].with.dags[0].params.AUTH': step "review": ` + refused + ` the secret "TOKEN"`,
+		}},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			t.Parallel()
+
+			dagu := harness.NewRunner(t)
+			result := dagu.Run("validate", tc.fixture)
+			result.ExpectNonZeroExitCode()
+			output := result.Stdout() + result.Stderr()
+			for _, message := range tc.messages {
+				require.Contains(t, output, message)
+			}
+		})
+	}
+}

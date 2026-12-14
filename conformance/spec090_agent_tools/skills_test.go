@@ -5,12 +5,16 @@ package spec090_agent_tools_test
 
 import (
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/stretchr/testify/require"
 )
 
@@ -225,4 +229,57 @@ func TestValidateRejectsSkillTextAboveTheLimit(t *testing.T) {
 			require.Greater(t, size, total)
 		})
 	}
+}
+
+// noteSecret is the value of the secret of skills_secret_description.yaml,
+// which the description of the skill secret-note holds.
+const noteSecret = "spec090-skill-note-secret"
+
+// Spec 090, "Skill record": a secret value of the run in the description of
+// a skill is masked in the record of the step, as in the system message.
+func TestSkillRecordMasksASecretInTheDescription(t *testing.T) {
+	t.Parallel()
+
+	l := newLLM(t)
+	dagu := harness.NewRunner(t)
+	home := t.TempDir()
+	result := dagu.RunWithEnv(skillsEnv(dagu, env(l, "DAGU_HOME="+home, "SPEC090_NOTE_TOKEN="+noteSecret)...),
+		"start", "skills_secret_description.yaml")
+	result.ExpectExitCode(0)
+
+	requests := l.captured()
+	require.Len(t, requests, 1)
+	system := requests[0].message("system")
+	require.Contains(t, system, "- secret-note: Notes for the token *")
+	require.NotContains(t, system, noteSecret)
+
+	skills := savedNode(t, home, "skills_secret_description", "ask").SkillDefinitions
+	require.Len(t, skills, 1)
+	require.Equal(t, "secret-note", skills[0].Name)
+	require.True(t, strings.HasPrefix(skills[0].Description, "Notes for the token *"), skills[0].Description)
+	require.NotContains(t, skills[0].Description, noteSecret)
+}
+
+// savedNode returns the saved node of step in the run of the DAG dag, from
+// the status files below home.
+func savedNode(t *testing.T, home, dag, step string) *ir.Node {
+	t.Helper()
+	var found *ir.Node
+	require.NoError(t, filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != filedagrun.JSONLStatusFile {
+			return err
+		}
+		status, err := filedagrun.ParseStatusFile(path)
+		if err != nil || status.Name != dag {
+			return err
+		}
+		for _, node := range status.Nodes {
+			if node.Step.Name == step {
+				found = node
+			}
+		}
+		return nil
+	}))
+	require.NotNil(t, found, "the saved node of %s in %s", step, dag)
+	return found
 }

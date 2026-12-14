@@ -832,3 +832,5 @@ keys `dags` and `tools` of `agent.run` and its tool bridge.
 | `TestSkillsNextToTheDAGFileAreNotRead` | A folder `skills` next to the DAG file is not read: only the folder `skills` of the DAGs directory is. |
 | `TestValidateRejectsSkillTextAboveTheLimit` | `dagu validate` rejects a step with more than 4 MiB of skill text, in one skill or in several that each fit below it, with the number and the limit. |
 | `TestDispatchedRunUsesTheSkillsOfTheRun` | A run on a worker with no skills directory uses the skills of the DAG of the run. The step messages API returns the source of each tool and the name, the description and the hash of each skill. |
+| `TestValidateRejectsASecretInAFixedInput` | `dagu validate` rejects a reference to a secret in a fixed input, by the name of the secret or of the variable that an env secret reads, whole or by a JSON path, on `chat.completion` and on `agent.run`. |
+| `TestSkillRecordMasksASecretInTheDescription` | A secret value of the run in the description of a skill is masked in the record of the step and in the system message. |
