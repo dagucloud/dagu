@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
+import { CLI_PROVIDERS } from '@/test/cliProviders';
 import type { CanvasDirection, CanvasGraph } from '../../contracts';
 import { parseDagDoc, resolveStepNames } from '../../doc';
 import { subNodeKey, withAiSlots, withFollowers } from '../aiSlots';
@@ -33,6 +34,7 @@ function yamlGraph(text: string): CanvasGraph {
     model,
     names: resolveStepNames(model),
     issues: { byStep: {}, dag: [] },
+    clis: CLI_PROVIDERS,
   });
 }
 
@@ -42,6 +44,7 @@ function graphOf(steps: ReturnType<typeof step>[]): CanvasGraph {
     model,
     names: makeNames(model),
     issues: { byStep: {}, dag: [] },
+    clis: CLI_PROVIDERS,
   });
 }
 

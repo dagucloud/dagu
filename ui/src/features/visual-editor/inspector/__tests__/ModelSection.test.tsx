@@ -33,6 +33,11 @@ import { realSchema } from './realSchema';
 type ModelChoices = components['schemas']['ModelChoiceListResponse'];
 type ModelChoice = components['schemas']['ModelChoice'];
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useConnectionAccess: () => ({ canTest: true, canManage: true }),

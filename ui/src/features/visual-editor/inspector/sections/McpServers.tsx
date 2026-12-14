@@ -428,7 +428,7 @@ export function McpServersSection({
   } else if (refusal === 'provider') {
     body = (
       <p className="text-xs text-muted-foreground">
-        <I18nText text="Only the agent CLI claude can use MCP servers in this version of Dagu." />
+        <I18nText text="This agent CLI cannot use MCP servers." />
       </p>
     );
   } else if (shared) {

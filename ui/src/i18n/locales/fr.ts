@@ -1655,8 +1655,8 @@ export const baseFrench = {
     'La forme liste de tools est obsolète. Une modification ici la réécrit en dags.',
   'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
     'Ces outils DAG partagent du YAML par une ancre, un alias ou une clé de fusion. Modifiez-les en YAML.',
-  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
-    'Dans cette version de Dagu, seule la CLI d’agent claude peut utiliser des serveurs MCP.',
+  'This agent CLI cannot use MCP servers.':
+    'Cette CLI d’agent ne peut pas utiliser de serveurs MCP.',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'Ces serveurs MCP partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
   'System message': 'Message système',

@@ -1621,8 +1621,8 @@ export const baseJapanese = {
     'tools のリスト形式は非推奨です。ここで変更すると dags に書き換えます。',
   'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
     'これらの DAG ツールはアンカー、エイリアスまたはマージキーで YAML を共有しています。YAML で編集してください。',
-  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
-    'このバージョンの Dagu で MCP サーバーを使えるのはエージェント CLI claude だけです。',
+  'This agent CLI cannot use MCP servers.':
+    'このエージェント CLI は MCP サーバーを使えません。',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'これらの MCP サーバーはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
   'System message': 'システムメッセージ',

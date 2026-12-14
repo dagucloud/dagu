@@ -28,6 +28,8 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useProjects } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
+import { useCliProviders } from '@/hooks/useCliProviders';
+import type { CliProvider } from '@/lib/cliProviders';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus } from 'lucide-react';
@@ -106,6 +108,7 @@ function ConnectionList(): React.ReactElement {
   const sharedKeys = (appList?.apps ?? []).filter(
     (app) => app.provider === ConnectionProviderName.model
   );
+  const clis = useCliProviders() ?? [];
 
   /**
    * Lists the tools of created, a static mcp connection, once, and reloads
@@ -270,7 +273,7 @@ function ConnectionList(): React.ReactElement {
                     {connection.provider === ConnectionProviderName.model ? (
                       // A model connection has no account: its row shows
                       // when its key was set and what can use it.
-                      <ModelSummary connection={connection} />
+                      <ModelSummary connection={connection} clis={clis} />
                     ) : connection.grant === ConnectionGrant.static ? (
                       <StaticSummary connection={connection} />
                     ) : (
@@ -318,11 +321,13 @@ function ConnectionList(): React.ReactElement {
 
 function ModelSummary({
   connection,
+  clis,
 }: {
   connection: Connection;
+  clis: CliProvider[];
 }): React.ReactElement {
   const { ts } = useI18n();
-  const consumers = worksWith(connection);
+  const consumers = worksWith(connection, clis);
   return (
     <>
       <KeyState connection={connection} />

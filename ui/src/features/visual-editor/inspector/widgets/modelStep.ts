@@ -4,17 +4,15 @@
 import { getUiOptions, type FieldProps } from '@rjsf/utils';
 import { useMemo, useRef } from 'react';
 import type { Middleware } from 'swr';
-import {
-  ConnectionStatus,
-  PathsModelChoicesGetParametersQueryConsumer as Consumer,
-  type components,
-} from '@/api/v1/schema';
+import { ConnectionStatus, type components } from '@/api/v1/schema';
 import {
   CONNECTION_PROPERTY,
   type EditorConnections,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
+import { useCliProviders } from '@/hooks/useCliProviders';
+import { type CliProvider, findCliProvider } from '@/lib/cliProviders';
 import { LOCAL_NODE } from '@/pages/connections/shared';
 import type { ModelDefaults } from '../../contracts';
 import { findReferenceTokens } from '../../references/tokens';
@@ -48,27 +46,24 @@ export const EFFORT_PROPERTY = 'effort';
 /** The keys of a chat.completion step on the old keys that a connection replaces. */
 export const OLD_CHAT_KEYS = [PROVIDER_PROPERTY, 'base_url', 'api_key_name'];
 
-const CLI_CONSUMERS: readonly string[] = [
-  Consumer.claude,
-  Consumer.codex,
-  Consumer.opencode,
-  Consumer.pi,
-];
+/** The consumer of the model choices of a chat.completion step. */
+const CHAT_COMPLETION_CONSUMER = 'chat.completion';
 
 /**
- * The consumer of a step of action: chat.completion, or the CLI with an
- * adapter that the step runs. A harness.run step without `provider` runs
- * the one of the DAG's `harness` block, and a custom harness of that name
- * runs in place of a built-in CLI. Null for another CLI, a custom harness,
- * a reference, or none.
+ * The consumer of a step of action: chat.completion, or the CLI of clis
+ * with a model adapter that the step runs. A harness.run step without
+ * `provider` runs the one of the DAG's `harness` block, and a custom
+ * harness of that name runs in place of a built-in CLI. Null for another
+ * CLI, a custom harness, a reference, or none, and while clis is unknown.
  */
 export function stepConsumer(
   action: ModelAction,
   provider: unknown,
+  clis: readonly CliProvider[] | undefined,
   defaults?: ModelDefaults
-): Consumer | null {
+): string | null {
   if (action === 'chat.completion') {
-    return Consumer.chat_completion;
+    return CHAT_COMPLETION_CONSUMER;
   }
   const harness = action === 'harness.run';
   const own = typeof provider === 'string' ? provider.trim() : '';
@@ -77,7 +72,8 @@ export function stepConsumer(
   if (harness && defaults?.harnesses?.includes(name)) {
     return null;
   }
-  return CLI_CONSUMERS.includes(name) ? (name as Consumer) : null;
+  const cli = findCliProvider(clis, name);
+  return cli && cli.protocols.length > 0 ? cli.name : null;
 }
 
 /**
@@ -112,7 +108,7 @@ function keyedBy(revision: number): Middleware {
  */
 function useModelChoices(
   connections: EditorConnections,
-  consumer: Consumer | null
+  consumer: string | null
 ): ModelChoicesState {
   const dag = connections.state === 'ready' ? (connections.dag ?? '') : '';
   const revision =
@@ -163,7 +159,7 @@ export type Fallback =
 /** A step of the section as its fields read it. */
 export interface ModelStep {
   action: ModelAction;
-  consumer: Consumer | null;
+  consumer: string | null;
   choices: ModelChoicesState;
   fallback: Fallback;
   /** The model connection that the step takes, its own or the DAG's; empty for none. */
@@ -271,7 +267,7 @@ export function modelStepOf(
   action: ModelAction,
   values: Record<string, unknown>,
   choices: ModelChoicesState,
-  consumer: Consumer | null,
+  consumer: string | null,
   defaults?: ModelDefaults
 ): ModelStep {
   const llm = inheritedOf(action, choices, defaults);
@@ -314,8 +310,9 @@ export function useModelStep(
     props.registry.formContext as Partial<InspectorFormContext> | undefined
   )?.modelDefaults;
   const values = isRecord(data) ? data : {};
+  const clis = useCliProviders();
   const consumer = action
-    ? stepConsumer(action, values[PROVIDER_PROPERTY], defaults)
+    ? stepConsumer(action, values[PROVIDER_PROPERTY], clis, defaults)
     : null;
   const choices = useModelChoices(connections, consumer);
   return action
