@@ -397,7 +397,9 @@ func TestProfileScopedScheduleWarning(t *testing.T) {
 
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
-	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil, withDefaultProject(t))
+	cfg := &config.Config{}
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
+	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultProject(t))
 	session := connectTestClient(t, ctx, NewServer(api))
 
 	result := callTool(t, ctx, session, toolChange, changeInput{
