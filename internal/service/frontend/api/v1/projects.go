@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -32,10 +32,11 @@ type ProjectLifecycle interface {
 	// given ID, as project.Registry does.
 	SetDisplayName(ctx context.Context, id, displayName string) (project.Project, error)
 	// Delete deletes the project called name, holding grantsLock, when set,
-	// while it changes grants and API keys. It refuses with an error
-	// wrapping project.ErrNotFound, project.ErrDefaultProject,
+	// while it changes grants and API keys. It returns the service accounts
+	// it deleted, also when it fails. It refuses with an error wrapping
+	// project.ErrNotFound, project.ErrDefaultProject,
 	// project.ErrLifecycleBusy, or project.ErrDeleteRefused.
-	Delete(ctx context.Context, name string, grantsLock sync.Locker) (project.Project, error)
+	Delete(ctx context.Context, name string, grantsLock sync.Locker) (project.Project, []auth.ServiceAccount, error)
 	// State returns the state of p, a registered project.
 	State(ctx context.Context, p project.Project) (api.ProjectState, error)
 	// Unattached returns the state directories that record a project the
@@ -176,7 +177,11 @@ func (a *API) DeleteProject(ctx context.Context, request api.DeleteProjectReques
 	}
 	// The delete removes grants from API keys, which other key writes must
 	// not overwrite.
-	deleted, err := a.projectLifecycle.Delete(ctx, request.ProjectName, &a.apiKeyWriteMu)
+	deleted, accounts, err := a.projectLifecycle.Delete(ctx, request.ProjectName, &a.apiKeyWriteMu)
+	// An account stays deleted when a later step of the delete fails.
+	for i := range accounts {
+		a.logAudit(ctx, audit.CategoryAPIKey, "service_account_delete", serviceAccountAuditDetails(&accounts[i]))
+	}
 	if err != nil {
 		return nil, projectError(err)
 	}

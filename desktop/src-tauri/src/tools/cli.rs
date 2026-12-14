@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! "Install the Command Line Tool": the link `~/.local/bin/dagu` to the copy
@@ -16,6 +16,7 @@ use std::sync::{Mutex, PoisonError};
 use rfd::MessageButtons;
 use tauri::AppHandle;
 
+use crate::i18n::{t, tf};
 use crate::service::{self, environment};
 use crate::{startup, window};
 
@@ -32,8 +33,6 @@ const PATH_BLOCK_START: &str = "# >>> dagu desktop >>>";
 const PATH_BLOCK: &str = "\n# >>> dagu desktop >>>\n\
     export PATH=\"$PATH:$HOME/.local/bin\"\n\
     # <<< dagu desktop <<<\n";
-const ADD_TO_PATH: &str = "Add to PATH";
-const NOT_NOW: &str = "Not Now";
 
 /// Orders the installs of this process, which share a temporary link name.
 static LINKING: Mutex<()> = Mutex::new(());
@@ -43,42 +42,49 @@ static LINKING: Mutex<()> = Mutex::new(());
 /// returns what to tell the user.
 #[tauri::command]
 pub(crate) async fn install_cli(app: AppHandle) -> Result<String, String> {
-    let home =
-        service::account_home().map_err(|err| format!("Cannot find your home folder: {err}"))?;
-    let desktop = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let home = service::account_home().map_err(|err| tf("error.homeFolder", &[("err", &err)]))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     let copy = super::copy(&desktop, &service::bundled_dagu()?)
-        .map_err(|err| format!("Cannot copy dagu to the Dagu Desktop folder: {err}"))?;
+        .map_err(|err| tf("error.copyDagu", &[("err", &err)]))?;
     let folder = link_folder(&home);
     // A startup file may add the folder only when it exists, as Ubuntu's
     // .profile does. A login shell then finds it at once, but on Linux new
     // terminals keep the PATH of the session until the next login.
     let trusted = cfg!(target_os = "macos") || folder.is_dir();
     let link = link(&home, &copy)?;
-    let installed = format!("Installed {}.", link.display());
+    let installed = tf("cli.installed", &[("path", &link.display())]);
     // A login shell that cannot be read gets the offer; the block is added
     // only once.
     if trusted && environment::login_environment().is_ok_and(|env| on_path(&env, &folder)) {
-        return Ok(format!("{installed} Open a new terminal and run dagu."));
+        return Ok(format!("{installed} {}", t("cli.openTerminal")));
     }
     let manual = format!(
-        "{installed} Add {} to your PATH to run dagu in a terminal.",
-        folder.display()
+        "{installed} {}",
+        tf("cli.addManually", &[("folder", &folder.display())])
     );
     let Some(profile) = profile_file(&home, &environment::login_shell().unwrap_or_default()) else {
         return Ok(manual);
     };
-    let question = format!(
-        "Add {} to your PATH?\n\nTerminals then find dagu. Dagu Desktop adds a line to {}.",
-        folder.display(),
-        profile.display()
+    let question = tf(
+        "cli.addToPathQuestion",
+        &[
+            ("folder", &folder.display()),
+            ("profile", &profile.display()),
+        ],
     );
-    let buttons = MessageButtons::OkCancelCustom(ADD_TO_PATH.to_owned(), NOT_NOW.to_owned());
-    if !window::chose(&startup::ask(&app, question, buttons), ADD_TO_PATH) {
+    let buttons =
+        MessageButtons::OkCancelCustom(t("cli.addToPath").to_owned(), t("cli.notNow").to_owned());
+    if !window::chose(&startup::ask(&app, question, buttons), t("cli.addToPath")) {
         return Ok(manual);
     }
-    add_to_path(&profile).map_err(|err| format!("Cannot change {}: {err}", profile.display()))?;
-    Ok(format!("{installed} Open a new terminal and run dagu."))
+    add_to_path(&profile).map_err(|err| {
+        tf(
+            "error.cannotChange",
+            &[("path", &profile.display()), ("err", &err)],
+        )
+    })?;
+    Ok(format!("{installed} {}", t("cli.openTerminal")))
 }
 
 fn link_folder(home: &Path) -> PathBuf {
@@ -95,7 +101,12 @@ fn link(home: &Path, copy: &Path) -> Result<PathBuf, String> {
     let link = folder.join(LINK);
     match fs::symlink_metadata(&link) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(format!("Cannot read {}: {err}", link.display())),
+        Err(err) => {
+            return Err(tf(
+                "error.cannotRead",
+                &[("path", &link.display()), ("err", &err)],
+            ));
+        }
         Ok(found) if found.is_symlink() && links_to_desktop_copy(&link, copy) => {
             if fs::read_link(&link).is_ok_and(|target| target == copy) {
                 return Ok(link);
@@ -117,7 +128,12 @@ fn link(home: &Path, copy: &Path) -> Result<PathBuf, String> {
             let _ = fs::remove_file(&temp);
         })
     });
-    linked.map_err(|err| format!("Cannot create {}: {err}", link.display()))?;
+    linked.map_err(|err| {
+        tf(
+            "import.cannotCreate",
+            &[("path", &link.display()), ("err", &err)],
+        )
+    })?;
     Ok(link)
 }
 

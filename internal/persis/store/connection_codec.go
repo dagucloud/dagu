@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -40,6 +40,14 @@ type appRecord struct {
 	StatusReason    string                `json:"status_reason,omitempty"`
 	CreatedAt       time.Time             `json:"created_at"`
 	UpdatedAt       time.Time             `json:"updated_at"`
+
+	// Model holds a shared key's preset and origins, which are no secret.
+	Model *modelRecord `json:"model,omitempty"`
+	// ModelCredentialEnc is a shared key's modelCredentialRecord, encrypted
+	// as a connection's is.
+	ModelCredentialEnc string `json:"model_credential_enc,omitempty"`
+	Generation         int64  `json:"generation,omitempty"`
+	SharedWithAll      bool   `json:"shared_with_all,omitempty"`
 }
 
 type endpointsRecord struct {
@@ -72,12 +80,19 @@ type connectionRecord struct {
 	UpdatedAt        time.Time           `json:"updated_at"`
 }
 
-// modelRecord holds the origins of a model connection's base URLs, which
-// are no secret. The full URLs are in its encrypted credential.
+// modelRecord holds the origins of a model connection's base URLs and
+// models URL, which are no secret. The full URLs are in its encrypted
+// credential.
 type modelRecord struct {
 	Preset        string                                      `json:"preset"`
 	Protocols     map[connection.Protocol]modelProtocolRecord `json:"protocols"`
 	AllowedModels []string                                    `json:"allowed_models,omitempty"`
+	CustomModels  *customModelsRecord                         `json:"custom_models,omitempty"`
+}
+
+type customModelsRecord struct {
+	Protocol connection.Protocol `json:"protocol"`
+	Origin   string              `json:"origin"`
 }
 
 type modelProtocolRecord struct {
@@ -106,7 +121,8 @@ type tokenStateRecord struct {
 	// ImportHash is a one-way hash of a refresh token, not the token.
 	ImportHash string `json:"import_hash,omitempty"`
 	// ModelCredentialEnc is a modelCredentialRecord, encrypted as a whole:
-	// each base URL past its origin can hold a secret, as the key does.
+	// each base URL and the models URL past its origin can hold a secret,
+	// as the key does.
 	ModelCredentialEnc string `json:"model_credential_enc,omitempty"`
 	// StaticCredentialEnc is a staticCredentialRecord, encrypted as a
 	// whole: the resource past its host can hold a secret, as the values
@@ -127,6 +143,12 @@ type modelCredentialRecord struct {
 	Key          string                                      `json:"key,omitempty"`
 	Endpoints    map[connection.Protocol]modelEndpointRecord `json:"endpoints"`
 	KeyUpdatedAt time.Time                                   `json:"key_updated_at,omitzero"`
+	ModelsURL    *modelsURLRecord                            `json:"models_url,omitempty"`
+}
+
+type modelsURLRecord struct {
+	URL      string              `json:"url"`
+	Protocol connection.Protocol `json:"protocol"`
 }
 
 type modelEndpointRecord struct {
@@ -177,7 +199,29 @@ type catalogRecord struct {
 	ConnectionID string       `json:"connection_id"`
 	Service      string       `json:"service"`
 	ListedAt     time.Time    `json:"listed_at"`
+	Generation   int64        `json:"generation,omitempty"`
 	Tools        []toolRecord `json:"tools"`
+}
+
+// modelCatalogRecord sits among the tool catalogs of its connection, so a
+// connection's delete removes it with them. A shared key's sits apart, under
+// the key.
+type modelCatalogRecord struct {
+	// ConnectionID is the ID of the connection, or of the shared key, that
+	// the catalog belongs to.
+	ConnectionID string               `json:"connection_id"`
+	Models       []catalogModelRecord `json:"models"`
+	Truncated    bool                 `json:"truncated,omitempty"`
+	RefreshedAt  time.Time            `json:"refreshed_at,omitzero"`
+	Error        string               `json:"error,omitempty"`
+	ErrorAt      time.Time            `json:"error_at,omitzero"`
+	Generation   int64                `json:"generation,omitempty"`
+}
+
+type catalogModelRecord struct {
+	ID          string   `json:"id"`
+	DisplayName string   `json:"display_name,omitempty"`
+	Efforts     []string `json:"efforts,omitempty"`
 }
 
 type toolRecord struct {
@@ -217,6 +261,10 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 			Issuer: e.Issuer, IssuerInResponse: e.IssuerInResponse,
 		}
 	}
+	rec.Model, rec.Generation, rec.SharedWithAll = modelToRecord(app.Model), app.Generation, app.SharedWithAll
+	if rec.ModelCredentialEnc, err = c.modelCredentialToRecord(app.ModelCredential); err != nil {
+		return nil, err
+	}
 	return rec, nil
 }
 
@@ -249,6 +297,10 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 			Issuer: e.Issuer, IssuerInResponse: e.IssuerInResponse,
 		}
 	}
+	app.Model, app.Generation, app.SharedWithAll = modelFromRecord(rec.Model), rec.Generation, rec.SharedWithAll
+	if app.ModelCredential, err = c.modelCredentialFromRecord(rec.ModelCredentialEnc); err != nil {
+		return nil, err
+	}
 	return app, nil
 }
 
@@ -271,14 +323,47 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 	for _, svc := range conn.Services {
 		rec.Services = append(rec.Services, serviceRecord(svc))
 	}
-	if m := conn.Model; m != nil {
-		rec.Model = &modelRecord{Preset: m.Preset, AllowedModels: m.AllowedModels}
-		rec.Model.Protocols = make(map[connection.Protocol]modelProtocolRecord, len(m.Protocols))
-		for protocol, p := range m.Protocols {
-			rec.Model.Protocols[protocol] = modelProtocolRecord(p)
-		}
+	switch {
+	case conn.Model == nil:
+	case conn.App != "":
+		// A connection on a shared key takes the rest from the key.
+		rec.Model = &modelRecord{AllowedModels: conn.Model.AllowedModels}
+	default:
+		rec.Model = modelToRecord(conn.Model)
 	}
 	return rec
+}
+
+// modelToRecord returns the stored form of m, or nil.
+func modelToRecord(m *connection.ModelSettings) *modelRecord {
+	if m == nil {
+		return nil
+	}
+	rec := &modelRecord{Preset: m.Preset, AllowedModels: m.AllowedModels}
+	rec.Protocols = make(map[connection.Protocol]modelProtocolRecord, len(m.Protocols))
+	for protocol, p := range m.Protocols {
+		rec.Protocols[protocol] = modelProtocolRecord(p)
+	}
+	if cm := m.CustomModels; cm != nil {
+		rec.CustomModels = &customModelsRecord{Protocol: cm.Protocol, Origin: cm.Origin}
+	}
+	return rec
+}
+
+// modelFromRecord returns the settings that rec holds, or nil.
+func modelFromRecord(rec *modelRecord) *connection.ModelSettings {
+	if rec == nil {
+		return nil
+	}
+	m := &connection.ModelSettings{Preset: rec.Preset, AllowedModels: rec.AllowedModels}
+	m.Protocols = make(map[connection.Protocol]connection.ModelProtocol, len(rec.Protocols))
+	for protocol, p := range rec.Protocols {
+		m.Protocols[protocol] = connection.ModelProtocol(p)
+	}
+	if cm := rec.CustomModels; cm != nil {
+		m.CustomModels = &connection.CustomModels{Protocol: cm.Protocol, Origin: cm.Origin}
+	}
+	return m
 }
 
 func connectionFromRecord(rec *connectionRecord) *connection.Connection {
@@ -300,13 +385,7 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 	for _, svc := range rec.Services {
 		conn.Services = append(conn.Services, connection.Service(svc))
 	}
-	if m := rec.Model; m != nil {
-		conn.Model = &connection.ModelSettings{Preset: m.Preset, AllowedModels: m.AllowedModels}
-		conn.Model.Protocols = make(map[connection.Protocol]connection.ModelProtocol, len(m.Protocols))
-		for protocol, p := range m.Protocols {
-			conn.Model.Protocols[protocol] = connection.ModelProtocol(p)
-		}
-	}
+	conn.Model = modelFromRecord(rec.Model)
 	return conn
 }
 
@@ -475,6 +554,9 @@ func (c connectionCodec) modelCredentialToRecord(cred *connection.ModelCredentia
 		Endpoints:    make(map[connection.Protocol]modelEndpointRecord, len(cred.Endpoints)),
 		KeyUpdatedAt: cred.KeyUpdatedAt,
 	}
+	if m := cred.ModelsURL; m.URL != "" {
+		rec.ModelsURL = new(modelsURLRecord(m))
+	}
 	for protocol, e := range cred.Endpoints {
 		rec.Endpoints[protocol] = modelEndpointRecord(e)
 	}
@@ -498,6 +580,9 @@ func (c connectionCodec) modelCredentialFromRecord(encoded string) (*connection.
 		Key:          rec.Key,
 		Endpoints:    make(map[connection.Protocol]connection.ModelEndpoint, len(rec.Endpoints)),
 		KeyUpdatedAt: rec.KeyUpdatedAt,
+	}
+	if m := rec.ModelsURL; m != nil {
+		cred.ModelsURL = connection.CustomModelsURL(*m)
 	}
 	for protocol, e := range rec.Endpoints {
 		cred.Endpoints[protocol] = connection.ModelEndpoint(e)
@@ -545,6 +630,7 @@ func catalogToRecord(connectionID string, catalog *connection.Catalog) *catalogR
 		ConnectionID: connectionID,
 		Service:      catalog.Service,
 		ListedAt:     catalog.ListedAt,
+		Generation:   catalog.Generation,
 		Tools:        make([]toolRecord, 0, len(catalog.Tools)),
 	}
 	for _, tool := range catalog.Tools {
@@ -563,9 +649,40 @@ func catalogToRecord(connectionID string, catalog *connection.Catalog) *catalogR
 }
 
 func catalogFromRecord(rec *catalogRecord) *connection.Catalog {
-	catalog := &connection.Catalog{Service: rec.Service, ListedAt: rec.ListedAt, Tools: make([]connection.Tool, 0, len(rec.Tools))}
+	catalog := &connection.Catalog{Service: rec.Service, ListedAt: rec.ListedAt, Generation: rec.Generation, Tools: make([]connection.Tool, 0, len(rec.Tools))}
 	for _, tool := range rec.Tools {
 		catalog.Tools = append(catalog.Tools, connection.Tool(tool))
+	}
+	return catalog
+}
+
+func modelCatalogToRecord(connectionID string, catalog *connection.ModelCatalog) *modelCatalogRecord {
+	rec := &modelCatalogRecord{
+		ConnectionID: connectionID,
+		Models:       make([]catalogModelRecord, len(catalog.Models)),
+		Truncated:    catalog.Truncated,
+		RefreshedAt:  catalog.RefreshedAt,
+		Error:        catalog.Error,
+		ErrorAt:      catalog.ErrorAt,
+		Generation:   catalog.Generation,
+	}
+	for i, m := range catalog.Models {
+		rec.Models[i] = catalogModelRecord(m)
+	}
+	return rec
+}
+
+func modelCatalogFromRecord(rec *modelCatalogRecord) *connection.ModelCatalog {
+	catalog := &connection.ModelCatalog{
+		Models:      make([]connection.Model, len(rec.Models)),
+		Truncated:   rec.Truncated,
+		RefreshedAt: rec.RefreshedAt,
+		Error:       rec.Error,
+		ErrorAt:     rec.ErrorAt,
+		Generation:  rec.Generation,
+	}
+	for i, m := range rec.Models {
+		catalog.Models[i] = connection.Model(m)
 	}
 	return catalog
 }

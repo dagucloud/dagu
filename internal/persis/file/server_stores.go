@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -218,28 +218,47 @@ func (s *ServerStores) CalendarStore(opts ...filecalendar.Option) (*filecalendar
 // Each project's connections are in its settings directory, and a
 // connection's owner is its project.
 func (s *ServerStores) ConnectionStore() (connection.Store, error) {
+	st, err := s.projectConnectionStore(projectregistry.New(s.cfg.Paths.DataDir))
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// serverConnectionStore opens the store of the connections in
+// paths.data_dir.
+func (s *ServerStores) serverConnectionStore() (*store.ConnectionStore, error) {
 	enc, err := s.Encryptor()
 	if err != nil {
 		return nil, err
 	}
-	apps := s.backend.Collection(persis.CollectionOAuthApps)
-	server, err := NewConnectionStore(
-		apps,
+	return NewConnectionStore(
+		s.backend.Collection(persis.CollectionOAuthApps),
 		s.backend.Collection(persis.CollectionConnections),
 		s.backend.Collection(persis.CollectionConnectionTokens),
 		s.backend.Collection(persis.CollectionConnectionCatalogs),
 		s.backend.Lock(persis.CollectionConnections),
 		enc,
 	)
+}
+
+// projectConnectionStore opens the store of the connections with the
+// projects that registry holds.
+func (s *ServerStores) projectConnectionStore(registry project.Registry) (*projectConnections, error) {
+	server, err := s.serverConnectionStore()
+	if err != nil {
+		return nil, err
+	}
+	enc, err := s.Encryptor()
 	if err != nil {
 		return nil, err
 	}
 	return &projectConnections{
 		server:   server,
-		apps:     apps,
+		apps:     s.backend.Collection(persis.CollectionOAuthApps),
 		cfg:      s.cfg,
-		registry: projectregistry.New(s.cfg.Paths.DataDir),
+		registry: registry,
 		enc:      enc,
-		projects: make(map[string]connection.Store),
+		projects: make(map[string]*store.ConnectionStore),
 	}, nil
 }

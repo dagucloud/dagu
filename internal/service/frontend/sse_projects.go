@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -86,6 +86,17 @@ func (srv *Server) streamFetch(fetch func(*apiv1.API, context.Context, string) (
 		}
 		return fetch(target, scoped, identifier)
 	}
+}
+
+// redactRemoteStreamDAG masks the env values of a remote dag topic payload
+// unless the stream's caller may read them. Local project grants do not apply
+// to a remote node.
+func (srv *Server) redactRemoteStreamDAG(ctx context.Context, payload []byte) ([]byte, error) {
+	ctx, err := asStreamCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return srv.apiV1.RedactRemoteDAGEnv(ctx, payload)
 }
 
 // streamValidate returns a validator that checks with the API of the

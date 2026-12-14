@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -72,22 +72,24 @@ func TestConfigCommand(t *testing.T) {
 		assert.Contains(t, out, "Sandbox (key, value that applies, source):")
 		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+\(none\)\s+not set$`, out)
 		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(61000\)\s+not set$`, out)
+		assert.Regexp(t, `(?m)^\s+sandbox\.size:\s+\(128\)\s+not set$`, out)
 		assert.NotContains(t, out, "sandbox.gid")
 	})
 
 	t.Run("ShowsSandboxFromFile", func(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(file, []byte("sandbox:\n  mode: off\n"), 0o600))
+		require.NoError(t, os.WriteFile(file, []byte("sandbox:\n  mode: user\n"), 0o600))
 
 		out := runConfigCmd(t, "--config", file)
-		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+off\s+file$`, out)
+		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+user\s+file$`, out)
 		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(61000\)\s+not set$`, out)
 
 		uid := freeSandboxUID(t, 1)
-		require.NoError(t, os.WriteFile(file, fmt.Appendf(nil, "sandbox:\n  mode: user\n  uid: %d\n", uid), 0o600))
+		require.NoError(t, os.WriteFile(file, fmt.Appendf(nil, "sandbox:\n  mode: user\n  uid: %d\n  size: 4\n", uid), 0o600))
 		out = runConfigCmd(t, "--config", file)
 		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+user\s+file$`, out)
 		assert.Regexp(t, fmt.Sprintf(`(?m)^\s+sandbox\.uid:\s+%d\s+file$`, uid), out)
+		assert.Regexp(t, `(?m)^\s+sandbox\.size:\s+4\s+file$`, out)
 	})
 
 	t.Run("ValuesTable", func(t *testing.T) {
@@ -98,6 +100,9 @@ func TestConfigCommand(t *testing.T) {
 		assert.Regexp(t, `(?m)^host\s+0\.0\.0\.0\s+env:DAGU_HOST$`, out)
 		assert.Regexp(t, `(?m)^agent_tools\.max_tools\s+64\s+default$`, out)
 		assert.Regexp(t, `(?m)^agent_tools\.tool_result_max_bytes\s+524288\s+default$`, out)
+		assert.Regexp(t, `(?m)^ai\.models_refresh_hours\s+24\s+default$`, out)
+		assert.Regexp(t, `(?m)^ai\.models_timeout_sec\s+20\s+default$`, out)
+		assert.Regexp(t, `(?m)^ai\.require_connections\s+false\s+default$`, out)
 		assert.NotContains(t, out, "DAGs directory:")
 	})
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -260,6 +260,20 @@ func (m *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// serveFakeModel starts model and returns its base URL. Only chat requests
+// under a path unique to model reach it: a port freed by a closed server can
+// be bound again at once, and a request that a client of another test sends
+// to it must not consume a turn of this script.
+func serveFakeModel(t *testing.T, model *fakeModel) string {
+	t.Helper()
+	prefix := "/" + uuid.NewString()
+	mux := http.NewServeMux()
+	mux.Handle("POST "+prefix+"/chat/completions", model)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server.URL + prefix
+}
+
 // agentHelper runs an agent DAG end to end against a scripted model.
 type agentHelper struct {
 	test.Helper
@@ -301,9 +315,8 @@ func setupAgentModels(
 	models := append([]*fakeModel{primary}, fallbacks...)
 	formattedYAML := yamlTemplate
 	for _, model := range models {
-		server := httptest.NewServer(model)
-		t.Cleanup(server.Close)
-		formattedYAML = strings.Replace(formattedYAML, agentModelURLPlaceholder, server.URL, 1)
+		formattedYAML = strings.Replace(
+			formattedYAML, agentModelURLPlaceholder, serveFakeModel(t, model), 1)
 	}
 
 	th := test.Setup(t)
@@ -1266,11 +1279,8 @@ func resumeAgentWith(
 	t.Helper()
 
 	model := &fakeModel{turns: turns}
-	server := httptest.NewServer(model)
-	t.Cleanup(server.Close)
-
 	dag, err := spec.LoadYAML(prev.Context, []byte(strings.Replace(
-		yamlTemplate, agentModelURLPlaceholder, server.URL, 1)))
+		yamlTemplate, agentModelURLPlaceholder, serveFakeModel(t, model), 1)))
 	require.NoError(t, err)
 	dag.WorkingDir = t.TempDir()
 

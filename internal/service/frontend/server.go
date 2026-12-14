@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -101,6 +101,9 @@ const (
 	// when no run changes: each read moves the readAt of the feed, so a list
 	// learns that its rows are still current.
 	dagRunChangesMaxInterval = time.Minute
+	// dagRunNoticesMinInterval merges a burst of run changes into one
+	// refetch of the notices.
+	dagRunNoticesMinInterval = time.Second
 	// connectionAttentionMinInterval merges the wakes of a burst of
 	// connection status changes into one read of the connections.
 	connectionAttentionMinInterval = 5 * time.Second
@@ -752,7 +755,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 	if stores.Connections != nil && stores.Connect != nil {
 		apiOpts = append(apiOpts,
-			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog),
+			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog, stores.StaticMCP),
+			apiv1.WithModelCatalog(stores.ModelCatalog),
 			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
 		)
 	}
@@ -1851,6 +1855,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		HeartbeatInterval:      srv.config.Server.SSE.HeartbeatInterval,
 		WriteBufferSize:        srv.config.Server.SSE.WriteBufferSize,
 		SlowClientTimeout:      srv.config.Server.SSE.SlowClientTimeout,
+		RedactRemoteDAG:        srv.redactRemoteStreamDAG,
 	}
 	streamConfig.WatchScope = srv.projectStreams.watch
 	streamConfig.RecheckStream = srv.streamRecheck()
@@ -2158,6 +2163,11 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunChanges, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMinInterval)
 		registrar.SetMaxInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMaxInterval)
+		// The run events alone fill the notices, so only a change of a run
+		// wakes the topic, and a refetch reads no runs.
+		registrar.RegisterFetcher(sse.TopicTypeDAGRunNotices, srv.streamFetch((*apiv1.API).GetDAGRunNoticesData))
+		registrar.SetRefreshMode(sse.TopicTypeDAGRunNotices, sse.TopicRefreshModeOnDemand)
+		registrar.SetMinInterval(sse.TopicTypeDAGRunNotices, dagRunNoticesMinInterval)
 		// The connection store's reports of this process's changes and the
 		// connection events of other processes wake the attention topic.
 		// Without the event store it is unsupported, and the badge polls

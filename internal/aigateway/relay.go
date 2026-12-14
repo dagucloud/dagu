@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway
@@ -60,14 +60,31 @@ type Relay struct {
 
 	failureMu sync.Mutex
 	failure   error
+
+	// turns is the limit of model turns of the attempt, or nil for none, and
+	// taken counts the turns that the relay passed.
+	turns   *TurnLimit
+	turnsMu sync.Mutex
+	taken   int
+}
+
+// TurnLimit is the limit of model turns of an attempt whose CLI has none of
+// its own (Spec 091, max_tool_iterations).
+type TurnLimit struct {
+	// Max is the number of model turns that the relay passes.
+	Max int
+	// IsTurn reports whether a POST request with body asks the model for a
+	// turn.
+	IsTurn func(body []byte) bool
 }
 
 // StartRelay starts the relay of an attempt on a random free port of
 // 127.0.0.1, for protocol, with a secret of 32 random bytes. newTransport
 // gives the transport of each request. Each refused request writes one line
-// to stepLog, which must take concurrent writes. The relay ends when ctx
-// ends or Close is called.
-func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport func() RelayTransport, stepLog io.Writer) (*Relay, error) {
+// to stepLog, which must take concurrent writes. With turns, the relay
+// refuses each model turn after the first turns.Max with
+// max_tool_iterations. The relay ends when ctx ends or Close is called.
+func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport func() RelayTransport, stepLog io.Writer, turns *TurnLimit) (*Relay, error) {
 	raw := make([]byte, relaySecretBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, fmt.Errorf("the model relay cannot make its secret: %w", err)
@@ -87,6 +104,7 @@ func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport 
 		secret:       secret,
 		secretSum:    sha256.Sum256([]byte(secret)),
 		port:         port,
+		turns:        turns,
 		cancel:       cancel,
 		served:       make(chan struct{}),
 	}
@@ -166,7 +184,11 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	header := req.Header.Clone()
 	header.Del("X-Api-Key")
 	header.Del("Authorization")
-	out := req.Clone(req.Context())
+	ctx := req.Context()
+	if r.turns != nil && req.Method == http.MethodPost {
+		ctx = withAdmit(ctx, r.countTurn)
+	}
+	out := req.Clone(ctx)
 	out.Header = header
 	// The server closes the request body after the answer, so no unread
 	// byte of it is read before a refusal goes out.
@@ -213,9 +235,32 @@ func (r *Relay) enter() bool {
 	return true
 }
 
+// countTurn is the Admit of a POST of an attempt with a limit of model
+// turns. It counts a body that the gateway accepted when it asks the model
+// for a turn, and refuses a turn over the limit, so no provider gets it.
+func (r *Relay) countTurn(body []byte) *Failure {
+	if !r.turns.IsTurn(body) {
+		return nil
+	}
+	r.turnsMu.Lock()
+	defer r.turnsMu.Unlock()
+	if r.taken >= r.turns.Max {
+		return Fail(ReasonTurnLimit, "the attempt reached its limit of %d model turns", r.turns.Max)
+	}
+	r.taken++
+	return nil
+}
+
+// setFailure records err as the reason of the latest request. The refusal
+// of a turn over the limit stays the reason of the attempt: a request that
+// was still open when it came, such as the stream of the turn before, does
+// not replace it.
 func (r *Relay) setFailure(err error) {
 	r.failureMu.Lock()
 	defer r.failureMu.Unlock()
+	if failure, ok := errors.AsType[*Failure](r.failure); ok && failure.Reason == ReasonTurnLimit {
+		return
+	}
 	r.failure = err
 }
 

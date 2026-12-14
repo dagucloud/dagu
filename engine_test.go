@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagu_test
@@ -6,6 +6,9 @@ package dagu_test
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -167,6 +170,50 @@ steps:
 	}
 }
 
+// An embedded engine loads a sandbox whose range of restricted users holds
+// the user ID of the process. A dry run in this process starts no step and
+// runs. A run, and a dry run that goes to a coordinator by WithMode or by
+// the default mode of the engine, check the sandbox before the load of
+// their DAG evaluates a parameter, and fail (Spec 103).
+func TestEngineChecksSandboxAtRun(t *testing.T) {
+	own := os.Getuid()
+	if own < 1 {
+		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	home := t.TempDir()
+	configFile := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, fmt.Appendf(nil, "sandbox:\n  mode: user\n  uid: %d\n", own), 0o600))
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile})
+	require.NoError(t, err, "New()")
+	defer func() {
+		require.NoError(t, engine.Close(context.Background()))
+	}()
+
+	dag := []byte("name: embedded-sandbox\nsteps:\n  - name: hello\n    action: noop\n")
+	_, err = engine.RunYAML(ctx, dag, dagu.WithDryRun(true))
+	require.NoError(t, err, "RunYAML() dry")
+
+	marker := filepath.Join(home, "evaluated")
+	evalDAG := fmt.Appendf(nil, "name: embedded-sandbox-eval\nparams:\n  - name: stamp\n    eval: $(touch %s)\nsteps:\n  - name: hello\n    action: noop\n", marker)
+	rangeErr := fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d, sandbox.size 128) holds %d, a user ID of the process", own, own+127, own, own)
+	_, err = engine.RunYAML(ctx, evalDAG)
+	require.ErrorContains(t, err, rangeErr)
+	_, err = engine.RunYAML(ctx, evalDAG, dagu.WithDryRun(true), dagu.WithMode(dagu.ExecutionModeDistributed))
+	require.ErrorContains(t, err, rangeErr)
+
+	distributed, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile, DefaultMode: dagu.ExecutionModeDistributed})
+	require.NoError(t, err, "New() distributed")
+	defer func() {
+		require.NoError(t, distributed.Close(context.Background()))
+	}()
+	_, err = distributed.RunYAML(ctx, evalDAG, dagu.WithDryRun(true))
+	require.ErrorContains(t, err, rangeErr)
+	require.NoFileExists(t, marker, "no parameter was evaluated")
+}
+
 // The engine keeps v2's layout, so an embedded run finds connections as a
 // v2 run does: a DAG without a workspace label those of .global, and a DAG
 // labelled with a workspace that workspace's own, with no fallback to
@@ -246,6 +293,58 @@ func seedEngineConnection(t *testing.T, dataDir, workspace, name string) {
 		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)
+}
+
+// An embedded run sends the requests of a step that names a model
+// connection through the gateway of its run, to the connection's model API.
+func TestEngineRunModelConnection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
+	}))
+	defer model.Close()
+	home := t.TempDir()
+	dataDir := filepath.Join(home, "data")
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	store, err := file.V2ConnectionStore(cfg, secret.GlobalWorkspace)
+	require.NoError(t, err)
+	endpoints := map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolOpenAIChat: {BaseURL: model.URL, Auth: connection.AuthBearer},
+	}
+	conn, err := store.Create(ctx, &connection.Connection{
+		Project: project.DefaultName, Name: "llm", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-test", Endpoints: endpoints}
+		return nil
+	})
+	require.NoError(t, err)
+	configFile := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("experimental_connections: true\n"), 0o600))
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir, ConfigFile: configFile})
+	require.NoError(t, err, "New()")
+	defer func() {
+		require.NoError(t, engine.Close(context.Background()))
+	}()
+
+	run, err := engine.RunYAML(ctx, []byte(`
+name: embedded-model
+steps:
+  - name: ask
+    action: chat.completion
+    with: {connection: llm, model: local-model, stream: false, prompt: Hi.}
+`))
+	require.NoError(t, err, "RunYAML()")
+	status, err := run.Wait(ctx)
+	require.NoError(t, err, "Wait()")
+	require.Equal(t, "succeeded", status.Status)
 }
 
 // An embedded run reads the secret and profile default of the engine's own

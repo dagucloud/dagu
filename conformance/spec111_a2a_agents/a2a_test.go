@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec111_a2a_agents_test
@@ -77,6 +77,14 @@ func start(t *testing.T, enabled bool) *instance {
 	}
 }
 
+// install copies the fixture testdata/name into dir.
+func install(t *testing.T, name, dir string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", name))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(name)), data, 0o600))
+}
+
 func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, in.base+path, strings.NewReader(body))
@@ -107,18 +115,37 @@ func (in *instance) login(t *testing.T) {
 	in.admin = out.Token
 }
 
+// key creates an admin key of a new service account with the key's name and
+// returns its secret.
 func (in *instance) key(t *testing.T, name string, surfaces ...string) string {
 	t.Helper()
 	list, err := json.Marshal(surfaces)
 	require.NoError(t, err)
-	code, body := in.do(t, http.MethodPost, "/api/v1/api-keys", in.admin, fmt.Sprintf(
-		`{"name":%q,"role":"admin","allowedSurfaces":%s,"attributionClass":"service_account","serviceAccountName":%q}`, name, list, name))
-	require.Equal(t, http.StatusCreated, code, body)
+	return in.createKey(t, "/api/v1/api-keys", fmt.Sprintf(
+		`{"name":%q,"role":"admin","allowedSurfaces":%s,"attributionClass":"service_account","serviceAccountName":%q}`, name, list, name)).secret
+}
+
+type createdKey struct {
+	secret  string
+	id      string
+	account string
+}
+
+// createKey posts a key request to path, /api-keys or the keys of a service
+// account, and returns the created key.
+func (in *instance) createKey(t *testing.T, path, body string) createdKey {
+	t.Helper()
+	code, answer := in.do(t, http.MethodPost, path, in.admin, body)
+	require.Equal(t, http.StatusCreated, code, answer)
 	var out struct {
-		Key string `json:"key"`
+		Key    string `json:"key"`
+		APIKey struct {
+			ID               string `json:"id"`
+			ServiceAccountID string `json:"serviceAccountId"`
+		} `json:"apiKey"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(body), &out))
-	return out.Key
+	require.NoError(t, json.Unmarshal([]byte(answer), &out))
+	return createdKey{secret: out.Key, id: out.APIKey.ID, account: out.APIKey.ServiceAccountID}
 }
 
 type task struct {
@@ -134,13 +161,19 @@ type task struct {
 	} `json:"artifacts"`
 }
 
-// rpc calls a method of the agent and returns the task of the answer, or the
-// JSON-RPC error code.
+// rpc calls a method of the hello agent and returns the task of the answer,
+// or the JSON-RPC error code.
 func (in *instance) rpc(t *testing.T, key, method string, params any) (task, int) {
+	t.Helper()
+	return in.rpcTo(t, "hello", key, method, params)
+}
+
+// rpcTo is rpc for the agent with the given ID.
+func (in *instance) rpcTo(t *testing.T, agent, key, method string, params any) (task, int) {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	require.NoError(t, err)
-	code, answer := in.do(t, http.MethodPost, "/a2a/agents/hello", key, string(body))
+	code, answer := in.do(t, http.MethodPost, "/a2a/agents/"+agent, key, string(body))
 	require.Equal(t, http.StatusOK, code, answer)
 	var out struct {
 		Result json.RawMessage `json:"result"`
@@ -254,16 +287,7 @@ func TestAgentLifecycle(t *testing.T) {
 	require.Contains(t, body, `"triggerType":"a2a"`)
 	require.Contains(t, body, `"retryDisabled":true`)
 
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	for {
-		got, _ := in.rpc(t, agentKey, "GetTask", map[string]any{"id": first.ID})
-		if got.Status.State == "TASK_STATE_COMPLETED" {
-			break
-		}
-		require.True(t, time.Now().Before(deadline), "the task stayed %s", got.Status.State)
-		time.Sleep(200 * time.Millisecond)
-	}
-	done, _ := in.rpc(t, agentKey, "GetTask", map[string]any{"id": first.ID})
+	done := in.waitState(t, "hello", agentKey, first.ID, "TASK_STATE_COMPLETED")
 	require.Len(t, done.Artifacts, 1)
 	require.JSONEq(t, `{"answer":"hi"}`, string(done.Artifacts[0].Parts[0].Data))
 
@@ -277,6 +301,74 @@ func TestAgentLifecycle(t *testing.T) {
 	require.Equal(t, -32004, errCode)
 	code, _ = in.do(t, http.MethodPost, "/a2a/agents/hello", agentKey, string(bytes.Repeat([]byte("a"), 1<<20+1)))
 	require.Equal(t, http.StatusRequestEntityTooLarge, code)
+}
+
+// TestKeysOfOneAccountShareTasks proves Spec 111 "Access" with Spec 112
+// "Subject": a task belongs to the service account, not the key. A second
+// key of the account reads and cancels it, also after the first key is
+// deleted, and a key of another account with the same access finds no task.
+// A server without a license holds 2 keys, so the other account's key
+// replaces the first key.
+func TestKeysOfOneAccountShareTasks(t *testing.T) {
+	t.Parallel()
+	in := start(t, true)
+	in.login(t)
+	install(t, "slow.yaml", filepath.Dir(in.publishing))
+	install(t, "a2a/slow.yaml", in.publishing)
+	accountKey := func(name, account string) createdKey {
+		return in.createKey(t, "/api/v1/api-keys", fmt.Sprintf(`{"name":%q,"role":"operator","allowedSurfaces":["a2a"],`+
+			`"attributionClass":"service_account","serviceAccountName":%q}`, name, account))
+	}
+
+	first := accountKey("ci-1", "ci")
+	second := in.createKey(t, "/api/v1/service-accounts/"+first.account+"/keys", `{"name":"ci-2","allowedSurfaces":["a2a"]}`)
+	require.Equal(t, first.account, second.account)
+
+	created, errCode := in.rpcTo(t, "slow", first.secret, "SendMessage", message("m1", map[string]any{}))
+	require.Zero(t, errCode)
+	got, errCode := in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
+	require.Zero(t, errCode, "a second key of the account reads the task")
+	require.Equal(t, created.ID, got.ID)
+	// The refused cancel below must find the run executing, not queued.
+	in.waitState(t, "slow", second.secret, created.ID, "TASK_STATE_WORKING")
+
+	code, body := in.do(t, http.MethodDelete, "/api/v1/api-keys/"+first.id, in.admin, "")
+	require.Equal(t, http.StatusNoContent, code, body)
+	code, _ = in.do(t, http.MethodPost, "/a2a/agents/slow", first.secret, `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x"}}`)
+	require.Equal(t, http.StatusUnauthorized, code, "a deleted key fails")
+	other := accountKey("other-1", "other")
+	require.NotEqual(t, first.account, other.account)
+	for _, method := range []string{"GetTask", "CancelTask"} {
+		_, errCode = in.rpcTo(t, "slow", other.secret, method, map[string]any{"id": created.ID})
+		require.Equal(t, -32001, errCode, "%s with a key of another account", method)
+	}
+	got, errCode = in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
+	require.Zero(t, errCode, "the task outlives the key that created it")
+	require.Equal(t, created.ID, got.ID)
+	// A run checks for a recorded stop every 5 seconds, so the watch outlasts that.
+	for end := time.Now().Add(7 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		got, _ = in.rpcTo(t, "slow", second.secret, "GetTask", map[string]any{"id": created.ID})
+		require.Equal(t, "TASK_STATE_WORKING", got.Status.State, "the denied cancel left the task running")
+	}
+
+	_, errCode = in.rpcTo(t, "slow", second.secret, "CancelTask", map[string]any{"id": created.ID})
+	require.Zero(t, errCode, "a second key of the account cancels the task")
+	in.waitState(t, "slow", second.secret, created.ID, "TASK_STATE_CANCELED")
+}
+
+// waitState reads the task through agent with key until it reaches state,
+// and returns it.
+func (in *instance) waitState(t *testing.T, agent, key, id, state string) task {
+	t.Helper()
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
+		got, _ := in.rpcTo(t, agent, key, "GetTask", map[string]any{"id": id})
+		if got.Status.State == state {
+			return got
+		}
+		require.True(t, time.Now().Before(deadline), "the task stayed %s", got.Status.State)
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // TestRetirementAndDeletion proves Spec 111 "Endpoints" and "SendMessage":
@@ -312,4 +404,36 @@ func TestRetirementAndDeletion(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, code, "a deleted file revokes the endpoint")
 	code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+first.ID, in.admin, "")
 	require.Equal(t, http.StatusOK, code, body)
+}
+
+// TestSharedDAGNamePublishesNothing proves Spec 111 "Endpoints" and "AI
+// Catalog": a second DAG file that declares the name of a published DAG,
+// once published too, makes both publishing files invalid, so neither agent
+// reaches the other's tasks. Removing the second file serves the first again.
+func TestSharedDAGNamePublishesNothing(t *testing.T) {
+	t.Parallel()
+	in := start(t, true)
+	in.login(t)
+	key := in.key(t, "agent", "a2a")
+	first, errCode := in.rpc(t, key, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
+	require.Zero(t, errCode)
+
+	twin := filepath.Join(in.publishing, "twin.yaml")
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(in.publishing), "twin.yaml"), []byte("name: hello\n"+helloDAG), 0o600))
+	require.NoError(t, os.WriteFile(twin, []byte("dag: twin\n"), 0o600))
+	getTask := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":%q}}`, first.ID)
+	for _, agent := range []string{"hello", "twin"} {
+		code, _ := in.do(t, http.MethodGet, "/a2a/agents/"+agent+"/.well-known/agent-card.json", key, "")
+		require.Equal(t, http.StatusNotFound, code, agent)
+		code, _ = in.do(t, http.MethodPost, "/a2a/agents/"+agent, key, getTask)
+		require.Equal(t, http.StatusNotFound, code, agent)
+	}
+	code, body := in.do(t, http.MethodGet, "/.well-known/ai-catalog.json", key, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"entries":[]`)
+
+	require.NoError(t, os.Remove(twin))
+	got, errCode := in.rpc(t, key, "GetTask", map[string]any{"id": first.ID})
+	require.Zero(t, errCode)
+	require.Equal(t, first.ID, got.ID)
 }

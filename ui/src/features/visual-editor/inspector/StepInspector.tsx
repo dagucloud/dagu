@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { FileCode, X } from 'lucide-react';
@@ -323,6 +323,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
         schema={props.schema}
         customActions={props.customActions}
         connections={props.connections}
+        modelDefaults={props.model.modelDefaults}
       />
     </Section>
   );

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway_test
@@ -349,7 +349,12 @@ func TestDo_TLSVerificationIsOn(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
 	defer upstream.Close()
 	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-	g := newGateway(t, src, testLimits(), nil)
+	// The handshake fails at once on the unknown certificate; a short connect
+	// timeout on a busy runner would report a timeout in its place.
+	limits := testLimits()
+	limits.ConnectTimeout = time.Minute
+	limits.TotalTimeout = time.Minute
+	g := newGateway(t, src, limits, nil)
 	failure := failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -6,7 +6,9 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,20 +26,27 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // agentRunStep is an agent.run step of claude on the model connection
 // anthropic-main, as the loader compiles it.
 func agentRunStep(run ir.AgentRun) ir.Step {
-	run.Provider = "claude"
-	config := map[string]any{"provider": "claude"}
+	return agentRunStepOf("claude", run)
+}
+
+// agentRunStepOf is agentRunStep for the agent provider provider.
+func agentRunStepOf(provider string, run ir.AgentRun) ir.Step {
+	run.Provider = provider
+	config := map[string]any{"provider": provider}
 	if run.Connection != "" {
 		config["connection"], config["model"] = run.Connection, run.Model
 	}
+	if run.Effort != "" {
+		config["effort"] = run.Effort
+	}
 	return ir.Step{
 		Name:           "review",
-		Untrusted:      true,
 		AgentRun:       &run,
 		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config},
 	}
@@ -530,8 +539,8 @@ func TestAgentRunClaudeTypedResult(t *testing.T) {
 func TestAgentRunNoBridgeCleanup(t *testing.T) {
 	t.Parallel()
 	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
-	run.exec.(*agentHarness).dialect.bridgeConfig = func(_ *untrusted.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error) {
-		content, err := claudeMCPConfig(bridge)
+	run.exec.(*agentHarness).dialect.bridgeConfig = func(_ *sandbox.Step, configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
+		content, err := claudeMCPConfig(bridge, gateway)
 		if err != nil {
 			return "", nil, err
 		}
@@ -601,6 +610,78 @@ func TestAgentRunClaudeSchemaSecret(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
+// agentEnv runs an agent.run step of the fake claude without a sandbox, in a
+// run with opts, and returns the variables that its CLI got and its step log.
+func agentEnv(t *testing.T, opts ...runtime.ContextOption) (map[string]string, string) {
+	t.Helper()
+	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil, opts...)
+	session, err := sandbox.Begin(run.ctx, sandbox.Request{
+		StepName: "review", Log: io.Discard,
+	})
+	require.NoError(t, err)
+	env, done := run.start(t, sandbox.WithStep(run.ctx, session))
+	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`, "0")
+	require.NoError(t, <-done)
+	require.NoError(t, session.End(run.ctx))
+	return env, run.stderr.String()
+}
+
+// sortedNames returns the names of env, sorted.
+func sortedNames(env map[string]string) []string {
+	return slices.Sorted(maps.Keys(env))
+}
+
+// The CLI of an agent.run step gets no DAGU_ variable but DAGU_OUTPUT_FILE,
+// and no variable whose value holds the value of a secret of the run, however
+// it reached the step, such as the output: variable of an earlier step, a
+// JSON text, or a secret equal to the mask. The run with secrets passes exactly the variables of the same
+// run without them, less the variables that hold a value, and the step log
+// names each of those, never the value (Spec 103).
+func TestAgentRunEnvironment(t *testing.T) {
+	t.Parallel()
+	const secret = `s3cr3t/"value"`
+	vars := func(leak, leakJSON, mark string) runtime.ContextOption {
+		return runtime.WithEnvVars(
+			"DAGU_OUTPUT_FILE=/tmp/review.out", "DAGU_MARKER=1", "PLAIN=kept",
+			"LEAK=before "+leak+" after", `LEAK_JSON={"token":"`+leakJSON+`"}`, "MARK="+mark,
+		)
+	}
+	baseline, _ := agentEnv(t, vars("harmless", "harmless", "harmless"))
+	env, stepLog := agentEnv(t, vars(secret, `s3cr3t/\"value\"`, masking.DefaultMaskString),
+		runtime.WithSecrets([]string{"TOKEN=" + secret, "MASK_LIKE=" + masking.DefaultMaskString}))
+
+	var dagu []string
+	for _, name := range sortedNames(env) {
+		if strings.HasPrefix(strings.ToUpper(name), "DAGU_") {
+			dagu = append(dagu, name)
+		}
+	}
+	assert.Equal(t, []string{"DAGU_OUTPUT_FILE"}, dagu)
+	assert.Equal(t, "kept", env["PLAIN"])
+	assert.Equal(t, slices.DeleteFunc(sortedNames(baseline), func(name string) bool {
+		return name == "LEAK" || name == "LEAK_JSON" || name == "MARK"
+	}), sortedNames(env))
+	for name, value := range env {
+		assert.NotContains(t, value, "s3cr3t", name)
+		assert.NotContains(t, value, masking.DefaultMaskString, name)
+	}
+	for _, name := range []string{"LEAK", "LEAK_JSON", "MARK"} {
+		assert.Contains(t, stepLog, "agent: the variable "+name+" holds the value of a secret of the run and does not reach the CLI\n")
+	}
+	assert.NotContains(t, stepLog, "s3cr3t")
+}
+
+// A working directory that holds the value of a secret of the run fails the
+// step before the CLI starts: the directory names itself to the CLI, as PWD
+// does. The temp folder of the test holds the name of the test.
+func TestAgentRunWorkingDirSecret(t *testing.T) {
+	t.Parallel()
+	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil,
+		runtime.WithSecrets([]string{"TOKEN=TestAgentRunWorkingDirSecret"}))
+	require.EqualError(t, run.exec.Run(run.ctx), "agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
 // workerLogs stands in for the log stream of a run on a worker to its
 // coordinator.
 type workerLogs struct{}
@@ -613,19 +694,20 @@ type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
 
-// An agent.run step fails before its CLI starts on a worker, whatever the
-// worker's ID, since a later version runs it on an agent worker; without a
-// model connection, since it never uses the CLI's own sign-in; and when its
-// resolved prompt or system text holds a secret of the run, since the
-// arguments of the CLI hold no secret (Spec 091).
+// An agent.run step fails before its CLI starts on a worker whose
+// coordinator does not state that it runs agent.run there, whatever the
+// worker's ID (Spec 092), and sets up on one whose coordinator does; and
+// when its resolved prompt or system text holds a secret of the run, since
+// the arguments of the CLI hold no secret (Spec 091).
 func TestAgentRunClaudeRefused(t *testing.T) {
 	t.Parallel()
 	step := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review ${PATCH}."})
 	_, err := setUpStep(t, "claude", step, nil, runtime.WithWorkerID("local"), runtime.WithLogWriterFactory(workerLogs{}))
-	require.ErrorIs(t, err, errAgentRunOnWorker)
-
-	_, err = setUpStep(t, "claude", agentRunStep(ir.AgentRun{Prompt: "Review."}), nil)
-	require.ErrorContains(t, err, `step "review": connection_required`)
+	require.ErrorIs(t, err, runtime.ErrAgentRunWithoutCoordinator)
+	require.EqualError(t, err, `step "review": the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator`)
+	_, err = setUpStep(t, "claude", step, nil, runtime.WithWorkerID("local"), runtime.WithLogWriterFactory(workerLogs{}),
+		runtime.WithAgentRunOnWorker(true))
+	require.NoError(t, err)
 
 	run, err := setUpStep(t, "claude", step, nil, runtime.WithEnvVars("PATCH=1 s3cr3t-value"), runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}))
 	require.NoError(t, err)
@@ -724,7 +806,7 @@ func TestSaveStream(t *testing.T) {
 		require.NoError(t, err)
 		_, err = spool.WriteString(stream)
 		require.NoError(t, err)
-		require.NoError(t, saveStream(context.Background(), stdoutLog, spool, masker))
+		require.NoError(t, saveStream(context.Background(), "review", stdoutLog, spool, masker))
 		_ = spool.Close()
 	}
 	data, err := os.ReadFile(stdoutLog + agentStreamSuffix)
@@ -733,4 +815,89 @@ func TestSaveStream(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 	require.Len(t, lines, 3, "%q", data)
 	assert.Equal(t, `{"type":"result"}`, lines[2], "the next attempt starts a new record")
+}
+
+// streamLogs stands in for the log stream of a run on a worker to a
+// coordinator that keeps the stream file of each agent.run step. It records
+// each record that it gets, and fails each save with err when it is set.
+type streamLogs struct {
+	workerLogs
+	err     error
+	records chan string
+}
+
+func (s streamLogs) SaveAgentStream(_ context.Context, step string, record io.Reader) error {
+	data, err := io.ReadAll(record)
+	if err != nil {
+		return err
+	}
+	s.records <- step + ": " + string(data)
+	return s.err
+}
+
+// When the logs of the run go to a coordinator, as on a worker, the stream of
+// an attempt goes there too, masked, as one record of the stream file of the
+// step, also for a failed execution, and no file of this host keeps it. A
+// stream that the coordinator does not keep fails an otherwise successful
+// attempt with the reason stdout, as in a local run, also when the
+// coordinator keeps no stream file at all. The attempt gets the logs of a
+// worker after its setup. TestRemoteReporterSavesAgentStream covers the
+// factory of a worker.
+func TestAgentRunWorkerStream(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		logs runtime.LogWriterFactory
+		// failed makes the CLI report a failed execution and exit with 1.
+		failed bool
+		// reason is the reason of the failed attempt, or "" for success.
+		reason string
+	}{
+		{name: "Saved", logs: streamLogs{records: make(chan string, 1)}},
+		{name: "CLIFailed", logs: streamLogs{records: make(chan string, 1)}, failed: true, reason: "error_during_execution"},
+		{name: "SaveFailed", logs: streamLogs{err: errors.New("coordinator unavailable"), records: make(chan string, 1)}, reason: reasonStdout},
+		{name: "NoStreamFile", logs: workerLogs{}, reason: reasonStdout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stdoutLog := filepath.Join(t.TempDir(), "review.out")
+			run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
+			run.exec.(executor.StdoutLogAware).SetStdoutLog(stdoutLog)
+			rCtx := runtime.GetDAGContext(run.ctx)
+			rCtx.LogWriterFactory = tc.logs
+			env, done := run.start(t, runtime.WithDAGContext(run.ctx, rCtx))
+
+			secret := env["ANTHROPIC_API_KEY"]
+			result, code := `{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0"
+			if tc.failed {
+				result, code = `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Looks good."}`, "1"
+			}
+			run.finish(t, `{"type":"system","subtype":"init","apiKeySource":"`+secret+`"}
+`+result, code)
+			err := <-done
+			assert.NoFileExists(t, stdoutLog+agentStreamSuffix, "no file of this host keeps the stream")
+			if logs, ok := tc.logs.(streamLogs); ok {
+				// The attempt saves its stream before it ends.
+				var record string
+				select {
+				case record = <-logs.records:
+				default:
+					require.FailNow(t, "the coordinator got no record")
+				}
+				assert.True(t, strings.HasPrefix(record, `review: {"type":"system"`), record)
+				assert.Contains(t, record, `"result":"Looks good."`)
+				assert.True(t, strings.HasSuffix(record, "\n"), "the record ends its last line")
+				assert.NotContains(t, record, secret)
+			}
+			if tc.reason == "" {
+				require.NoError(t, err)
+				assert.Equal(t, "Looks good.\n", run.stdout.String())
+				return
+			}
+			agentErr, ok := executor.AsAgentError(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tc.reason, agentErr.Reason)
+			assert.Empty(t, run.stdout.String(), "a failed attempt publishes no result")
+		})
+	}
 }

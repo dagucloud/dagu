@@ -166,11 +166,12 @@ Implemented so far:
   the CLI's `add model` and `rotate`, admission, the broker, and the model
   gateway of a local run and, in the coordinator, of a run on a worker,
   as the Status of
-  [Spec 093](093-model-connections.md#status) states.
-  `GET /connection-providers` does not list it yet.
+  [Spec 093](093-model-connections.md#status) states, and in
+  `GET /connection-providers` with its presets.
 - The grant `static` of the provider `mcp` in the API, with its
-  admission, as the Status of [Spec 095](095-mcp-servers.md#status)
-  states.
+  admission, its tool catalog, a checked listing of
+  [Tool Catalog](#tool-catalog), and Try it, as the Status of
+  [Spec 095](095-mcp-servers.md#status) states.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
@@ -204,6 +205,15 @@ Implemented so far:
   connections the workspace lacks, and an `mcp` connection in
   `http.request`, a mail account, or `smtp`, as warnings that block no
   save. It does not yet warn on an app with `agent` set.
+
+The rules of this spec for `mcp_servers` of a `chat.completion` step are
+implemented as far as [Spec 095](095-mcp-servers.md#status) states: its
+connections are declared and admitted, the MCP gateway reads its own
+catalog of an OAuth connection ([Tool Catalog](#tool-catalog)), and the
+coordinator answers a connection that a DAG names only in `mcp_servers`
+to a check-only request alone ([Workers](#workers)). Not implemented yet:
+a worker that reports the consumer `mcp_servers`, and
+[Run Records](#run-records).
 
 Google documents that revoking a token ends the account's grant to every
 client of the project, so [Token Cleanup](#token-cleanup) leaves Google's
@@ -253,8 +263,8 @@ This spec does not define:
 - the fields of `mcp.call`, `http.request`, mail accounts, `smtp`, and the
   `connection` secret provider. Specs 098, 045, 044, 073, and 069 define
   them. This spec defines only the connection rules those fields follow.
-- RFC 026's MCP gateway, its harness, agent DAG, and chat steps, and the
-  tool catalog RPC for workers
+- the MCP gateway of RFC 026, its steps, and its requests from a worker
+  to the coordinator. See [Spec 095](095-mcp-servers.md#mcp-gateway).
 - the wizard's pages and wording beyond the contracts in
   [User Interface](#user-interface)
 - projects themselves, and the v3.0 migration beyond connections (Spec 102)
@@ -500,6 +510,39 @@ A worker has neither.
   HTTPS to a bound host, and follows a redirect only to HTTPS on the same
   host and port. A 401 and a 403 are handled as
   [Rejected Tokens](#rejected-tokens) states.
+- A static connection has one catalog, which all its readers share, the
+  MCP gateway of [Spec 095](095-mcp-servers.md#mcp-gateway) included.
+- An OAuth connection that the MCP gateway uses has a second catalog,
+  the gateway's own, beside the one that the other readers share. Only a
+  listing of the gateway writes it, and the gateway reads no other
+  catalog of an OAuth connection, such as one that a
+  [service probe](#checks-after-consent) saved before its session was
+  confirmed. The other readers never read or replace it.
+- Each catalog follows the rules above: it is taken up to 10 minutes old,
+  is listed once at a time on a host, and keeps a failed listing's error
+  for 30 seconds.
+- A checked listing is a listing of a static connection's catalog or of
+  the gateway's own catalog. It sends its requests only to `resource`
+  itself, over HTTPS with a verified certificate, follows no redirect,
+  and uses no proxy of the environment. The other listings keep the
+  redirect rule of [Binding](#binding) above.
+- A checked listing reads each answer to `initialize` and `tools/list`,
+  server-sent events included, up to 8 MiB and 30 seconds before
+  decoding it, takes at most 2 minutes in all, and assembles at most
+  8 MiB of catalog, tool names included, across its pages. A listing over
+  a size or count limit, these or those above, fails with
+  `catalog_too_large`, and a listing that runs out of time with
+  `upstream_unavailable`. Bytes that the server sends outside
+  an answer to a request never reach a log.
+- A checked listing removes the stored values from what it saves, and
+  fails with `catalog_unsafe` where it cannot, as Spec 095
+  [Credentials](095-mcp-servers.md#credentials) states.
+- A checked listing records the connection and its credential
+  `generation`. It is saved only when both are still the stored ones at
+  the write, and its reader gets only what was saved. Otherwise nothing is
+  saved, and the reader and each reader that waited for the listing fail
+  with `connection_changed`. A catalog of another connection or
+  generation reads as missing.
 
 ### Names
 
@@ -1220,13 +1263,21 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   A binding from a coordinator that does not send whether the connection
   allows token export allows none.
 - A check-only request runs the same checks and returns the binding
-  without a token. A worker uses it for admission. It also answers a
-  model connection that a `harness.run` step whose `provider` is a
-  reference takes from `llm.connection`, which the snapshot does not
-  declare: the step checks it once the reference resolves
-  ([Spec 093](093-model-connections.md#keys)). Any other name that such a
-  step takes, missing or of another provider, is denied as an undeclared
-  connection is.
+  without a token. A worker uses it for admission.
+- A connection that a DAG names only in `mcp_servers` is declared for the
+  MCP gateway alone. It is not among the declared connections that
+  authorize a token request: no token request answers it, so no token of
+  it leaves the coordinator. A connection that another consumer of the
+  DAG also names keeps the token answers of that consumer.
+- The check-only request answers a gateway-only connection with its
+  provider, its grant, and the host of its `resource`, and
+  with no token, no header value, and no part of `resource` past its
+  host.
+- A coordinator of an older release finds no declaration of a
+  gateway-only connection in the snapshot, and denies its requests as for
+  an undeclared one. A worker therefore makes the check-only request for
+  it only under a coordinator that serves the MCP gateway, as Spec 095
+  [On a Worker](095-mcp-servers.md#on-a-worker) states.
 - A worker reports a rejected token through the coordinator, which applies
   the broker's rejected-token rule.
 - A run on a worker makes one check-only request per connection that
@@ -1237,7 +1288,8 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   it runs: `mcp.call`, `http.request`, `mail`, `secret`, a `secrets` entry
   with `provider: connection`, `model`, a step that uses a model
   connection, and `model.<cli>` for each CLI adapter it runs
-  ([Spec 094](094-ai-gateway.md#version-check)). The binding of
+  ([Spec 094](094-ai-gateway.md#version-check)), and `mcp_servers` and
+  `mcp_servers.<cli>` ([Spec 095](095-mcp-servers.md#on-a-worker)). The binding of
   a model connection names the protocols that the connection serves, and
   no base URL. The coordinator dispatches a DAG that declares
   connections only to a worker that runs every consumer the DAG and its
@@ -1255,6 +1307,11 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   runs on the worker that runs its parent cannot use connections: its
   check fails, saying so. A child named as written, or one dispatched to a
   worker of its own, such as one with `worker_selector`, can.
+- `mcp_servers` is the exception: a child DAG uses the MCP gateway on a
+  worker only when it is dispatched to a worker of its own. In a child DAG
+  that runs on the worker that runs its parent, a step with
+  `mcp_servers` fails when it starts with `connection_forbidden`, whether
+  the child is named as written or not.
 
 #### Shared Storage
 
@@ -1352,6 +1409,16 @@ the coordinator must be upgraded, and the run's other steps run.
   `reconnect_required` and the connection's name. The run's other steps run
   as before. A `connection` secret is the exception: secrets resolve once,
   before the first step, so such a connection fails the whole run there.
+- The MCP gateway of Spec 095 applies this rule when its step starts.
+  Once the step has started, a scope that a server refuses and a refresh
+  that fails for a reason that may pass each give a tool call an error,
+  and the step goes on. A call whose request the server rejects because
+  the connection needs a reconnect gets the tool error
+  `reconnect_required`. A call that the
+  server answered keeps its result, also when the connection turned
+  `needs_reconnect` while it was in flight, because the call already had
+  its effect. Every later call to that server gets its outcome by the
+  order of Spec 095 [Credentials](095-mcp-servers.md#credentials).
 - A step's `http.request` URL that comes from a reference is checked
   against the binding when the step sends it.
 
@@ -1374,6 +1441,34 @@ the coordinator must be upgraded, and the run's other steps run.
 - A step that fails on a `pending` connection fails with
   `reconnect_required`, but its run records no connection as its cause, so
   every channel still sends the run's failure message.
+- A step with `mcp_servers` keeps the connection above, its own or its
+  model's, with its meaning. Beside it, its node status has:
+  - `mcpConnections`: each connection of its `mcp_servers`, at most the
+    first 32 and the one that failed the start, with `name`, `account`,
+    and `lastOutcome`, the outcome of
+    the last call of the final attempt, `ok` or an error of Spec 095,
+    absent before a call. The account is that of the credential that the
+    attempt uses, with the connection's stored values masked, and at most
+    256 bytes. On a worker, it comes with the tool catalog.
+  - `mcpCalls`: the calls of the gateway in the final attempt, refused
+    calls included. It can exceed the budget of 100, since each call past
+    it counts with `budget_exhausted`.
+  - `mcpRefused`: the calls of the final attempt that the gateway did not
+    send to the server, such as with `approval_required`,
+    `tool_not_offered`, `tool_changed`, `budget_exhausted`, or a held
+    `rate_limited`. A call of a name that the gateway does not offer
+    counts in both, and changes no connection's `lastOutcome`. A call on
+    a worker whose answer the worker never got counts in `mcpCalls` only,
+    with the outcome `upstream_unavailable`, since the server may have
+    received it.
+- The REST API returns these fields with the node, as optional fields.
+- A step that failed when it started with `reconnect_required` on a
+  connection of its `mcp_servers` in `needs_reconnect`, or on an
+  `invalid` app, counts as failed on that connection for the failure
+  cause. A tool error never does, since it fails no step.
+- A Dagu of an older release that reads such a record ignores these
+  fields: it shows no MCP connection, and finds a failure cause only
+  through the step's own connection.
 
 #### Masking
 
@@ -1409,10 +1504,15 @@ The owning specs define each field. Every use follows these rules.
 #### Rejected Tokens
 
 - A 401 whose token is the stored one causes one refresh and one retry.
-  When that token was obtained less than a minute earlier, the retry sends
-  it again without a refresh, as [Contract](#contract) states.
+  When that token was obtained less than a minute earlier, the report
+  forces no refresh: the retry sends the stored token, which the broker
+  refreshes only when its remaining life is shorter than the effective
+  `minTTL`, as [Contract](#contract) states.
 - A 401 whose token is older than the stored one takes the stored token and
-  retries once, without a refresh.
+  retries once, refreshing it only by the same rule of remaining life.
+- Each tool call of the MCP gateway gets one such retry of its own. The
+  requests that open and close the gateway's session with the server
+  never use it ([Spec 095](095-mcp-servers.md#credentials)).
 - The grants `api_key` and `static` neither refresh nor retry. Specs 093
   and 095 state what their 401 does.
 - An IMAP or SMTP server that refuses the token is handled as a 401.
@@ -1788,7 +1888,11 @@ Token issuance is not audited. No audit entry holds a secret.
 - A service is listed with `tools/list` at most once per connection per 10
   minutes on a host, whatever the number of tabs or runs, while its
   listings succeed. While they fail, each process lists it at most once
-  per 30 seconds.
+  per 30 seconds. The same bound holds for the gateway's own catalog of
+  an OAuth connection, apart from the catalog that the other readers
+  share. Both bounds hold while the connection keeps its credential
+  `generation`: a rotation or a reconnect makes the next reader list
+  again.
 - A Try it call waits for a confirmation answer for at most 10 minutes.
 - Listing connections reads two records per connection, and no run or DAG
   directory.
@@ -1839,6 +1943,9 @@ Token issuance is not audited. No audit entry holds a secret.
 
 - A step that uses a connection in `needs_reconnect`, or whose app is
   `invalid`, fails with `reconnect_required` and the connection's name.
+  For the MCP gateway, this and the two rules below hold when its step
+  starts; later, a call gets a tool error, as
+  [Checks at Use](#checks-at-use) states.
 - A step whose token lacks a scope fails with `insufficient_scope` and the
   missing scope.
 - A transient refresh failure fails the call with the provider's error. The
@@ -1849,8 +1956,14 @@ Token issuance is not audited. No audit entry holds a secret.
   that uses a connection fails, saying the coordinator must be upgraded.
   Other steps run, as [Admission Checks](#admission-checks) states.
 - A token request from a worker for a connection its DAG does not declare,
-  for one of another project, or for the notification connection is
-  refused, and the step fails.
+  or declares only in `mcp_servers`, for one of another project, or for
+  the notification connection is refused, and the step fails.
+- A checked listing of [Tool Catalog](#tool-catalog) during which the
+  connection is rotated, reconnected, or replaced saves nothing and fails
+  with `connection_changed`. A checked listing over a size or count limit
+  fails with `catalog_too_large`, one that runs out of time with
+  `upstream_unavailable`, and one that holds a stored value it cannot
+  remove with `catalog_unsafe`. Other listings keep their errors.
 - A token request for an attempt that was not dispatched to the asking
   worker is refused, even with the attempt's IDs.
 

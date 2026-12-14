@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway_test
@@ -12,8 +12,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,7 +43,10 @@ func (f *fakeDoer) Do(ctx context.Context, req aigateway.Request, sink aigateway
 	if f.handler != nil {
 		return f.handler(ctx, req, sink)
 	}
-	body, _ := io.ReadAll(req.Body)
+	body, failure := readFakeBody(req)
+	if failure != nil {
+		return "", failure
+	}
 	f.mu.Lock()
 	f.bodies = append(f.bodies, string(body))
 	f.mu.Unlock()
@@ -50,6 +55,17 @@ func (f *fakeDoer) Do(ctx context.Context, req aigateway.Request, sink aigateway
 		return "", aigateway.Fail(aigateway.ReasonCanceled, "gone")
 	}
 	return "", nil
+}
+
+// readFakeBody reads the body of req and admits it, as the gateway does.
+func readFakeBody(req aigateway.Request) (string, *aigateway.Failure) {
+	body, _ := io.ReadAll(req.Body)
+	if req.Admit != nil {
+		if failure := req.Admit(body); failure != nil {
+			return "", failure
+		}
+	}
+	return string(body), nil
 }
 
 func (f *fakeDoer) count() int {
@@ -63,10 +79,17 @@ var relayConnection = &connection.Connection{Name: "anthropic-main", Project: "o
 // startRelay starts the relay of an attempt whose requests go to gateway.
 func startRelay(t *testing.T, ctx context.Context, gateway aigateway.Doer, log io.Writer) *aigateway.Relay {
 	t.Helper()
+	return startLimitedRelay(t, ctx, gateway, log, nil)
+}
+
+// startLimitedRelay is startRelay for an attempt with the limit of model
+// turns turns.
+func startLimitedRelay(t *testing.T, ctx context.Context, gateway aigateway.Doer, log io.Writer, turns *aigateway.TurnLimit) *aigateway.Relay {
+	t.Helper()
 	protocol := connection.ProtocolAnthropicMessages
 	relay, err := aigateway.StartRelay(ctx, protocol, func() aigateway.RelayTransport {
 		return aigateway.NewTransport(gateway, aigateway.Subject{RunID: "run-1", DAGName: "fix-bug", StepName: "code"}, relayConnection, protocol, log)
-	}, log)
+	}, log, turns)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = relay.Close() })
 	return relay
@@ -396,6 +419,161 @@ func TestRelayRetryHeader(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	assert.Empty(t, resp.Header.Get("X-Should-Retry"))
+}
+
+// A relay with a turn limit passes the first model turns up to the limit,
+// with their bodies, and refuses each later one with max_tool_iterations, a
+// 400 that the CLI does not retry, which becomes the reason of the attempt
+// and a line of the step log. A POST that is not a turn and a GET pass
+// beyond the limit.
+func TestRelayTurnLimit(t *testing.T) {
+	t.Parallel()
+	log := &syncBuffer{b: &bytes.Buffer{}}
+	gateway := &fakeDoer{}
+	const other = `{"kind":"compaction"}`
+	relay := startLimitedRelay(t, context.Background(), gateway, log, &aigateway.TurnLimit{
+		Max:    2,
+		IsTurn: func(body []byte) bool { return string(body) != other },
+	})
+	for _, req := range []struct{ method, body string }{
+		{http.MethodPost, `{"turn":1}`}, {http.MethodPost, other}, {http.MethodPost, `{"turn":2}`},
+		{http.MethodPost, other}, {http.MethodGet, ""},
+	} {
+		resp := do(t, relay, req.method, "/v1/messages", req.body, withSecret(relay))
+		_ = resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode, req)
+	}
+
+	resp := do(t, relay, http.MethodPost, "/v1/messages", `{"turn":3}`, withSecret(relay))
+	data, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Equal(t, "false", resp.Header.Get("X-Should-Retry"))
+	assert.Contains(t, string(data), "max_tool_iterations: the attempt reached its limit of 2 model turns")
+	assert.Equal(t, []string{`{"turn":1}`, other, `{"turn":2}`, other, ""}, gateway.bodies, "the gateway calls no provider for the refused turn")
+	assert.ErrorIs(t, relay.Failure(), &aigateway.Failure{Reason: aigateway.ReasonTurnLimit})
+	assert.Equal(t, aigateway.KindError, aigateway.ReasonTurnLimit.Kind())
+	assert.Contains(t, log.String(), "model request POST /v1/messages: max_tool_iterations: ")
+}
+
+// A turn over the limit stays the reason of the attempt when the stream of
+// the turn before ends after it.
+func TestRelayTurnLimitStays(t *testing.T) {
+	t.Parallel()
+	started, release := make(chan struct{}), make(chan struct{})
+	gateway := &fakeDoer{handler: func(ctx context.Context, req aigateway.Request, sink aigateway.ResponseSink) (aigateway.Reason, *aigateway.Failure) {
+		if _, failure := readFakeBody(req); failure != nil {
+			return "", failure
+		}
+		_ = sink.Head(ctx, http.StatusOK, http.Header{"Content-Type": {"text/event-stream"}})
+		_ = sink.Write(ctx, []byte("data: 1\n\n"))
+		close(started)
+		<-release
+		return "", aigateway.Fail(aigateway.ReasonUpstreamTimeout, "the stream stalled")
+	}}
+	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
+		Max:    1,
+		IsTurn: func([]byte) bool { return true },
+	})
+	stream := do(t, relay, http.MethodPost, "/v1/messages", `{"turn":1}`, withSecret(relay))
+	defer func() { _ = stream.Body.Close() }()
+	<-started
+
+	resp := do(t, relay, http.MethodPost, "/v1/messages", `{"turn":2}`, withSecret(relay))
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	close(release)
+	_, _ = io.ReadAll(stream.Body)
+	assert.ErrorIs(t, relay.Failure(), &aigateway.Failure{Reason: aigateway.ReasonTurnLimit})
+}
+
+// The relay of an attempt with a limit of turns reads no byte of a body
+// before the gateway takes the request: a request over the stream limit of
+// the run and one that declares more than the request limit are refused
+// from their headers.
+func TestRelayTurnLimitGatewayFirst(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(provider.Close)
+	gateway := relayGateway(t, provider.URL, func(limits *aigateway.Limits) { limits.MaxStreamsPerRun = 1 })
+	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
+		Max:    5,
+		IsTurn: func([]byte) bool { return true },
+	})
+	stream := do(t, relay, http.MethodPost, "/v1/messages", `{}`, withSecret(relay))
+	defer func() { _ = stream.Body.Close() }()
+	defer close(release)
+	require.Equal(t, http.StatusOK, stream.StatusCode)
+
+	for _, tc := range []struct {
+		length int
+		status int
+		reason string
+	}{
+		{length: 2, status: http.StatusServiceUnavailable, reason: "too_many_streams"},
+		{length: 16<<20 + 1, status: http.StatusRequestEntityTooLarge, reason: "request_too_large"},
+	} {
+		_, resp := send(t, relay, "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:"+relayPort(relay)+"\r\nX-Api-Key: "+relay.Secret()+
+			"\r\nContent-Length: "+strconv.Itoa(tc.length)+"\r\n\r\n")
+		data, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		assert.Equal(t, tc.status, resp.StatusCode, tc.reason)
+		assert.Contains(t, string(data), tc.reason)
+	}
+}
+
+// A body that the gateway did not accept within its timeout counts no turn,
+// also when its last byte comes later, so the next request of an attempt
+// with a limit of one turn reaches the provider.
+func TestRelayTurnLimitTimedOutUpload(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(provider.Close)
+	gateway := relayGateway(t, provider.URL, func(limits *aigateway.Limits) { limits.IdleTimeout = 200 * time.Millisecond })
+	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
+		Max:    1,
+		IsTurn: func([]byte) bool { return true },
+	})
+
+	conn, resp := send(t, relay, "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:"+relayPort(relay)+"\r\nX-Api-Key: "+relay.Secret()+
+		"\r\nContent-Length: 2\r\n\r\n{")
+	data, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
+	require.Contains(t, string(data), "upstream_timeout")
+	_, _ = io.WriteString(conn, "}")
+
+	resp = do(t, relay, http.MethodPost, "/v1/messages", `{}`, withSecret(relay))
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, int32(1), calls.Load())
+}
+
+// relayGateway returns a gateway that sends each request to baseURL, with
+// the limits of Spec 094 that edit changes.
+func relayGateway(t *testing.T, baseURL string, edit func(*aigateway.Limits)) *aigateway.Gateway {
+	t.Helper()
+	limits := aigateway.Limits{
+		MaxRequestBytes: 16 << 20, MaxResponseBytes: 1 << 20, MaxHeaderBytes: 32 << 10,
+		MaxStreamsPerRun: 8, MaxStreams: 128, ConnectTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: time.Minute, IdleTimeout: time.Minute, TotalTimeout: time.Hour,
+	}
+	edit(&limits)
+	gateway, err := aigateway.New(aigateway.Config{Keys: relayKeys{baseURL: baseURL}, Limits: limits})
+	require.NoError(t, err)
+	return gateway
 }
 
 // A client that reads nothing does not hold the call: the call ends with its

@@ -166,4 +166,4 @@ When requesting features, please describe:
 
 ## License
 
-By contributing to Dagu, you agree that your contributions will be licensed under the **GNU General Public License v3.0**.
+By contributing to Dagu, you agree that your contributions will be licensed under the **GNU General Public License v3.0 or later**, or under the **MIT License** for the files that [LICENSING.md](./LICENSING.md) lists as MIT-licensed.

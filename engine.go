@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagu
@@ -468,7 +468,8 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 				OpenConnectionStore: func(workspace string) (connection.Store, error) {
 					return file.V2ConnectionStore(cfg, workspace)
 				},
-				ConnectionLocks: file.NewServerStores(cfg).ConnectionLocks(),
+				ConnectionLocks:        file.NewServerStores(cfg).ConnectionLocks(),
+				ConnectionCatalogLocks: file.NewServerStores(cfg).ConnectionCatalogLocks(),
 			}
 		},
 	}, nil

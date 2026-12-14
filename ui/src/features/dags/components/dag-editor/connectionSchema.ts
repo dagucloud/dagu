@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { JSONSchema } from '@/lib/schema-utils';
@@ -45,7 +45,10 @@ export interface EditorConnectionHint extends Connection {
  * again, and the tools that failed to list, and resolves
  * once the list is read. `readFailed` marks a list whose last read failed:
  * it is the list read before. `readTools` asks for the tools of a
- * connection that a field shows, once.
+ * connection that a field shows, once. `dag` names the saved DAG of the
+ * editor, whose model steps read their model choices from the DAG's
+ * project. `choicesRevision` changes when the list or the saved DAG
+ * changes: choices read before it are stale.
  */
 export type EditorConnections =
   | { state: 'unavailable' }
@@ -53,6 +56,8 @@ export type EditorConnections =
   | { state: 'failed'; refresh(): Promise<void> }
   | {
       state: 'ready';
+      dag?: string;
+      choicesRevision?: number;
       list: EditorConnectionHint[];
       readFailed?: boolean;
       refresh(): Promise<void>;

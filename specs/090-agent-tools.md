@@ -55,6 +55,12 @@ Implemented:
   [Spec 091](091-agent-node.md#skills-of-claude). For now the mount reads each skill
   from the skills directory when the attempt starts, and fails when the
   skill no longer has the version that the run names.
+- The runtime of the key `skills` of an `agent.run` step of the provider
+  `codex` in a local run: the tools `load_skill` and `read_skill_file` of
+  the tool bridge of [Spec 091](091-agent-node.md#the-provider-codex), the
+  section `Skills` in its system text, and their [Record](#record) with
+  the source `skills`. They serve the skills that the DAG of the run holds,
+  as for `chat.completion`.
 - The runtime of [The builtin category](#the-builtin-category) on a step of
   the provider `claude`: the flags of
   [Spec 091](091-agent-node.md#flags-of-the-claude-provider).
@@ -64,7 +70,8 @@ Implemented:
   the tools of the bridge with the source `dag:<name>`.
 
 Not implemented yet: the store of the versions of a skill; the key
-`tool_for`; and the inline entry of `mcp_servers`. Each change that
+`tool_for`; the inline entry of `mcp_servers`; and the
+[UI contract](#ui-contract). Each change that
 implements a part of this spec updates this status.
 
 ## Scope
@@ -94,8 +101,8 @@ This spec does not define:
 - the action catalog of an agent DAG. See [Spec 032: Agent DAGs](032-agent-dag.md).
 - the approval of a tool call by a person
 - MCP servers that Dagu starts as a local process
-- the key `mcp_servers` and its entries that name a connection. See
-  [Spec 095](095-mcp-servers.md#one-key).
+- the key `mcp_servers` and its entries that name a connection, and the
+  MCP gateway. See [Spec 095](095-mcp-servers.md#one-key).
 - the model of a step. See [Spec 093](093-model-connections.md#steps).
 - remote action packages as tools
 - REST, MCP server, authentication or authorization behavior, and Web UI
@@ -377,7 +384,7 @@ Dagu resolves `url` and the `headers` values when the step starts. A value can
 hold a value reference, such as a secret. Dagu does not write a header value
 in a log or in a record.
 
-The MCP gateway of [RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md) serves an
+The [MCP gateway](095-mcp-servers.md#mcp-gateway) of Spec 095 serves an
 inline entry. It sends the header values only to `url`, follows no redirect,
 and removes the values from what the server returns, so the agent never sees
 them. RFC 026 counts each tool of an inline entry as a write tool, as for a
@@ -386,8 +393,8 @@ failed listing, or one of more than 1,000 tools or 1,000 pages, fails the step,
 as for a tool catalog of [Spec 107](107-connections.md#tool-catalog).
 
 On a `chat.completion` step, the tools that the gateway offers join the
-catalog. RFC 026 gives their tool names, with the `name` of an inline entry in
-place of a connection. Each one takes part in the check of
+catalog. [Spec 095](095-mcp-servers.md#tool-names) gives their tool names, with
+the `name` of an inline entry in place of a connection. Each one takes part in the check of
 [Tool names](#tool-names) and counts against `max_tools`.
 
 On an `agent.run` step, the CLI agent reaches every server of `mcp_servers`
@@ -576,10 +583,30 @@ tool. Each kind has one label: `DAG`, `MCP` or `Built-in`. Each place of the
 editor that shows a tool uses the same label for its kind. A chat step takes
 DAG tools and MCP servers. An agent step takes DAG tools, MCP servers and the
 built-in tools of its provider. The run view shows the tools of a step
-read-only.
+read-only, as the DAG of the run defines them. It shows no count of calls for
+each tool in this version.
+
+The canvas draws the slots of [Spec 091](091-agent-node.md#ui-contract) beside
+a `chat.completion` node and an `agent.run` node. A `harness.run` node has no
+slots. In a graph from top to bottom, the Model slot sits to the left of the
+node, and the Skills slot, then the Tools slot, sit to the right. In a graph
+from left to right, the Model slot sits above the node, and the Skills slot,
+then the Tools slot, sit below.
+
+The editor form of a `chat.completion` step has the sections of an agent node
+([Spec 091](091-agent-node.md#ui-contract)), and an Options section. Its
+Prompt section has the keys `prompt` and `messages`. Its Tools section shows
+the DAG tools of `dags` and the servers of `mcp_servers`. Its Limits section
+has the keys `max_tools`, `tool_result_max_bytes` and `max_tool_iterations`.
+Its Options section has the sampling keys `temperature`, `top_p` and
+`max_tokens`.
 
 The editor shows a note on a step with the list form of `tools`. It writes the
 key `dags` when the author edits the step for the first time.
+
+The editor shows the `params` of an entry of `dags` read-only, with the action
+"Edit this in YAML". The form does not edit `params` until D03 (#4189) decides
+`from_ai` on `agent.run`.
 
 The editor offers the skills that the API of
 [Spec 096](096-skills.md#the-api) lists. A pick writes the name in

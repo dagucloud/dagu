@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -675,7 +675,10 @@ function DAGSpec({
     serverSpec,
   ]);
 
-  const editorConnections = useEditorConnections(remoteNode, currentValue);
+  const editorConnections = useEditorConnections(remoteNode, currentValue, {
+    name: fileName,
+    spec: serverSpec ?? undefined,
+  });
 
   // The validation trails the text: after a `type` key is removed, the type
   // of the last built DAG is still the one that the key set.

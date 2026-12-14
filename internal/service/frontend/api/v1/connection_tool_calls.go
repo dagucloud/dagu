@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
-	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
 )
 
@@ -86,11 +85,6 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 	if err != nil {
 		return nil, err
 	}
-	// Nothing a static connection's server returns is shown before the MCP
-	// gateway, so the call is refused before any request.
-	if conn.Grant == connection.GrantStatic {
-		return nil, badConnectionRequest(toolcatalog.ErrStaticTools.Error())
-	}
 	body := valueOf(request.Body)
 	server := valueOf(body.Server)
 	if !slices.Contains(mcpServers(conn), server) {
@@ -116,6 +110,16 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 		Tool:             request.Tool,
 		Arguments:        args,
 		MaxResponseBytes: maxToolCallResponses,
+	}
+	if conn.Grant == connection.GrantStatic {
+		tool.MaxFormBytes = maxToolCallForm
+		tool.Static = func(ctx context.Context) (mcp.StaticAccess, error) {
+			call, err := a.staticMCP.Call(ctx, conn)
+			if err != nil {
+				return nil, err
+			}
+			return call, nil
+		}
 	}
 	event, err := a.toolCalls.run(ctx, call, func(ctx context.Context, answer mcpclient.Answer) (json.RawMessage, <-chan struct{}) {
 		tool.Answer = answer

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -204,7 +204,7 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store, string)
 	var api *frontendapi.API
 	serve := func(project.Project) (*frontendapi.API, bool) { return api, true }
 	api = frontendapi.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		frontendapi.WithConnections(store, engine, catalog), frontendapi.WithProjectAPIs(registry, serve, nil, nil))
+		frontendapi.WithConnections(store, engine, catalog, nil), frontendapi.WithProjectAPIs(registry, serve, nil, nil))
 
 	admin := auth.WithUser(context.Background(), &auth.User{
 		ID: "cloud:admin", Username: "admin", Role: auth.RoleAdmin, AuthProvider: auth.AuthProviderCloud,

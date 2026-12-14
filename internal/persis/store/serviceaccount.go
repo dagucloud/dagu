@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -23,8 +23,8 @@ var _ auth.ServiceAccountStore = (*ServiceAccountStore)(nil)
 type ServiceAccountStore struct {
 	col persis.Collection
 	// lock is held by every write of an account: Create, CreateMissing,
-	// Update, Modify, Delete, and RemoveProjectGrants. Under it, a write that
-	// sets a name checks it against every stored account, and
+	// Update, Modify, AddKey, Delete, and RemoveProjectGrants. Under it, a
+	// write that sets a name checks it against every stored account, and
 	// RemoveProjectGrants holds it from reading an account to deleting it, so
 	// that no write changes the account between the decision and the delete.
 	lock persis.Lock
@@ -287,12 +287,66 @@ func (s *ServiceAccountStore) Modify(
 	return out, err
 }
 
-// Delete removes a service account by its ID.
+// AddKey runs add with the stored account of the given ID while holding
+// lock, so no other write of the account, its delete included, runs until
+// add returns. add calls held right before it writes the key. Once add
+// succeeds, the account is written with an UpdatedAt later than the stored
+// one, so a Modify that read it before the key existed conflicts and reads
+// it again.
+// Returns [auth.ErrServiceAccountNotFound] if the account does not exist,
+// and the error of add otherwise.
+func (s *ServiceAccountStore) AddKey(
+	ctx context.Context, id string,
+	add func(ctx context.Context, account *auth.ServiceAccount, held func() error) error,
+) error {
+	return s.lock.Do(ctx, func(held func() error) error {
+		rec, err := s.get(ctx, id)
+		if err != nil {
+			return err
+		}
+		account, err := serviceAccountFromRecord(rec)
+		if err != nil {
+			return err
+		}
+		if err := add(ctx, account, held); err != nil {
+			return err
+		}
+		// The write must change the record for a waiting Modify to conflict,
+		// and a clock with coarse ticks can return the stored time again.
+		now := time.Now().UTC()
+		if !now.After(account.UpdatedAt) {
+			now = account.UpdatedAt.Add(time.Nanosecond)
+		}
+		account.UpdatedAt = now
+		data, err := persis.Encode(account)
+		if err != nil {
+			return err
+		}
+		if err := held(); err != nil {
+			return err
+		}
+		return s.swap(ctx, rec, data)
+	})
+}
+
+// Delete removes a service account by its ID once deleteKeys, when set, has
+// deleted its keys. It holds lock from the read to the delete, so no key
+// that AddKey adds outlives the account.
 // Returns [auth.ErrServiceAccountNotFound] if the account does not exist.
-func (s *ServiceAccountStore) Delete(ctx context.Context, id string) error {
+func (s *ServiceAccountStore) Delete(
+	ctx context.Context, id string, deleteKeys func(ctx context.Context, accountID string) error,
+) error {
 	return s.lock.Do(ctx, func(held func() error) error {
 		if _, err := s.get(ctx, id); err != nil {
 			return err
+		}
+		if deleteKeys != nil {
+			if err := held(); err != nil {
+				return err
+			}
+			if err := deleteKeys(ctx, id); err != nil {
+				return err
+			}
 		}
 		if err := held(); err != nil {
 			return err
@@ -305,57 +359,70 @@ func (s *ServiceAccountStore) Delete(ctx context.Context, id string) error {
 // given ID, and deletes each account left with no project grant and no
 // server-wide role once deleteKeys has deleted its keys. An account is
 // written or deleted only if no write changed it since it was read, and is
-// read again otherwise.
+// read again otherwise. It returns the accounts it deleted, also when it
+// fails.
 func (s *ServiceAccountStore) RemoveProjectGrants(
 	ctx context.Context, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
-) error {
+) ([]auth.ServiceAccount, error) {
 	recs, err := listAll(ctx, s.col, persis.ListQuery{})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var deleted []auth.ServiceAccount
 	for _, rec := range recs {
 		var stored auth.ServiceAccount
 		if persis.Decode(rec, &stored) != nil || !hasProjectGrant(stored.ProjectGrants, projectID) {
 			continue
 		}
+		var gone *auth.ServiceAccount
 		if err := retryConflict(ctx, func(ctx context.Context) error {
-			return s.removeProjectGrant(ctx, rec.ID, projectID, deleteKeys)
+			var err error
+			gone, err = s.removeProjectGrant(ctx, rec.ID, projectID, deleteKeys)
+			return err
 		}); err != nil {
-			return fmt.Errorf("service account store: remove the project grant of %s: %w", stored.Name, err)
+			return deleted, fmt.Errorf("service account store: remove the project grant of %s: %w", stored.Name, err)
+		}
+		if gone != nil {
+			deleted = append(deleted, *gone)
 		}
 	}
-	return nil
+	return deleted, nil
 }
 
 // removeProjectGrant removes account id's grant on projectID, or its keys
 // and then the account when that leaves it no role, and returns
-// [persis.ErrConflict] when the account changed before the write.
+// [persis.ErrConflict] when the account changed before the write. It
+// returns the account when it deleted it.
 func (s *ServiceAccountStore) removeProjectGrant(
 	ctx context.Context, id, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
-) error {
-	return s.lock.Do(ctx, func(held func() error) error {
-		return s.removeProjectGrantHeld(ctx, id, projectID, deleteKeys, held)
+) (*auth.ServiceAccount, error) {
+	var deleted *auth.ServiceAccount
+	err := s.lock.Do(ctx, func(held func() error) error {
+		var err error
+		deleted, err = s.removeProjectGrantHeld(ctx, id, projectID, deleteKeys, held)
+		return err
 	})
+	return deleted, err
 }
 
 // removeProjectGrantHeld is removeProjectGrant while the caller holds lock.
 func (s *ServiceAccountStore) removeProjectGrantHeld(
 	ctx context.Context, id, projectID string,
 	deleteKeys func(ctx context.Context, accountID string) error, held func() error,
-) error {
+) (*auth.ServiceAccount, error) {
 	rec, err := s.col.Get(ctx, id)
 	if errors.Is(err, persis.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var stored auth.ServiceAccount
 	if err := persis.Decode(rec, &stored); err != nil {
-		return err
+		return nil, err
 	}
 	if !hasProjectGrant(stored.ProjectGrants, projectID) {
-		return nil
+		return nil, nil
 	}
 	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
 	if hasNoRole(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants) {
@@ -363,33 +430,36 @@ func (s *ServiceAccountStore) removeProjectGrantHeld(
 		// stopped in between finds it again, and no key names a deleted
 		// account.
 		if err := held(); err != nil {
-			return err
+			return nil, err
 		}
 		if err := deleteKeys(ctx, id); err != nil {
-			return err
+			return nil, err
 		}
 		if err := held(); err != nil {
-			return err
+			return nil, err
 		}
 		err := s.col.CompareAndDelete(ctx, rec)
 		if errors.Is(err, persis.ErrNotFound) {
-			return nil
+			return nil, nil
 		}
-		return err
+		if err != nil {
+			return nil, err
+		}
+		return &stored, nil
 	}
 	stored.UpdatedAt = time.Now().UTC()
 	data, err := persis.Encode(&stored)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := held(); err != nil {
-		return err
+		return nil, err
 	}
 	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
 	if errors.Is(err, persis.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
-	return err
+	return nil, err
 }
 
 // checkNameFree returns [auth.ErrServiceAccountNameTaken] when an account

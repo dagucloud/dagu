@@ -1,0 +1,75 @@
+# Dagu with a worker that runs sandboxed agent steps (agent.run with
+# with.sandbox: true) as restricted users. From this directory, run:
+#
+#   docker compose up -d dagu
+#   docker compose exec -u dagu dagu dagu worker invite --address dagu:50055
+#   DAGU_WORKER_INVITE=<invite> docker compose up -d worker
+#   docker compose exec worker dagu worker --check
+#
+# then open http://localhost:8080, create the first admin account, add a model
+# connection for claude named cle1, and run the DAG agent-sandbox.
+#
+# Each sandboxed agent step runs its CLI as a user of the range in
+# worker.yaml, so the worker image needs the CLI, such as claude, on PATH in a
+# folder that every user can read and run, such as /usr/local/bin. Set
+# DAGU_WORKER_IMAGE to such an image.
+services:
+  # Server, scheduler and coordinator. Every run goes to a worker.
+  dagu:
+    image: ${DAGU_IMAGE:-ghcr.io/dagucloud/dagu:latest}
+    command: ["dagu", "start-all"]
+    # Local only: the first visitor creates the admin account.
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      - DAGU_AUTH_MODE=builtin
+      - DAGU_DEFAULT_EXECUTION_MODE=distributed
+      - DAGU_COORDINATOR_HOST=0.0.0.0
+      - DAGU_COORDINATOR_ADVERTISE=dagu
+      # Workers connect over built-in TLS with the certificate of their invite.
+      - DAGU_COORDINATOR_REQUIRE_TLS=true
+      - DAGU_COORDINATOR_REQUIRE_TOKEN=true
+    volumes:
+      - dagu-data:/var/lib/dagu
+      - ./dags:/var/lib/dagu/dags
+
+  # The worker with the sandbox. Dagu checks the prerequisites at start and
+  # exits with code 1 when one fails.
+  worker:
+    image: ${DAGU_WORKER_IMAGE:-ghcr.io/dagucloud/dagu:latest}
+    # Skip the image's entrypoint, which drops to the dagu user: the worker
+    # runs as root in the container, with only the capabilities it needs to
+    # switch to a restricted user and to clean up after it.
+    entrypoint: ["/usr/local/bin/tini", "-g", "--"]
+    command: ["dagu", "worker"]
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE, KILL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      # The private HOME and TMPDIR of each sandboxed agent step lie here.
+      - /tmp:exec,mode=1777
+      # The lock files of the restricted users. Private to this container:
+      # Dagu processes that see each other's processes, or share a temp
+      # folder or a volume of work directories, share it or use disjoint
+      # ranges.
+      - /run/dagu:mode=0700
+    environment:
+      # Holds worker.yaml as config.yaml, the data directory with the
+      # worker's certificate, and the logs.
+      - DAGU_HOME=/var/lib/dagu-worker
+      - DAGU_WORKER_INVITE
+    volumes:
+      - worker-home:/var/lib/dagu-worker
+      - ./worker.yaml:/var/lib/dagu-worker/config.yaml:ro
+      # The work root: it holds only Dagu's work directories.
+      - worker-work:/var/lib/dagu-work
+    depends_on:
+      - dagu
+
+volumes:
+  dagu-data:
+  worker-home:
+  worker-work:

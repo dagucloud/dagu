@@ -13,14 +13,17 @@ Implemented so far:
   in the connection's token state. A create is `connected` at once, and a
   rotation sets `connected`.
 - The [Presets](#presets) as data of the server, for validation and
-  defaults. `GET /connection-providers` does not list them yet.
+  defaults. `GET /connection-providers` lists the provider `model` with
+  them: each protocol's base URL and auth, and the protocol of the models
+  URL, yet no hint for a base URL that a person gives. `dagu connection
+  providers` prints them.
 - `POST /connections` with `provider: model`, and `PATCH
-  /connections/{name}` with `key`, `protocols`, and `allowed_models`
-  ([REST API](#rest-api)): a write-only key, a blank key that keeps the
-  stored one, a base URL change that needs the key again
-  ([Binding](#binding)), closed bodies of at most 1 MiB, and responses
-  and [Audit](#audit) entries that show origins, `keySet`, and
-  `keyUpdatedAt`.
+  /connections/{name}` with `key`, `protocols`, `models_url` of
+  `custom`, and `allowed_models` ([REST API](#rest-api)): a write-only
+  key, a blank key that keeps the stored one, a base URL or models URL
+  change that needs the key again ([Binding](#binding)), closed bodies of
+  at most 1 MiB, and responses and [Audit](#audit) entries that show
+  origins, `keySet`, and `keyUpdatedAt`.
 - The CLI of Spec 107 [CLI](107-connections.md#cli): `dagu connection
   add model`, `rotate`, which read the key from stdin or without echo on
   a terminal, and `list` and `show`.
@@ -56,15 +59,15 @@ Implemented so far:
 - The [Keys](#keys) of `harness.run`: `connection`, `model`, and `effort`
   of the step and of each `fallback` entry, also from the DAG-level
   `harness` block, on `claude`, `codex`, `opencode`, and `pi`; and
-  `llm.connection` and `llm.model` of the DAG for an untrusted step of
-  Spec 103 that names no connection, the one case of [Policy](#policy)
-  that applies yet. `dagu validate` gives the [Errors](#errors) of these
-  keys, `adapter_missing`, `effort_unsupported`, and `option_conflict`.
+  `llm.model` of the DAG for an attempt on `llm.connection`. A
+  `harness.run` step takes `llm.connection` only under
+  [Policy](#policy), as the item of `ai.require_connections` states.
+  `dagu validate` gives
+  the [Errors](#errors) of these keys, `adapter_missing`,
+  `effort_unsupported`, and `option_conflict`.
   Each attempt's connection is a declared connection with the CLI as its
   consumer, so admission and the editor check its protocol, and the DAG
-  uses the consumer `model`. An attempt whose provider is a reference
-  declares nothing; its connection is found when the reference resolves.
-  In a local run and on a worker, an attempt of `claude`, `codex`,
+  uses the consumer `model`. In a local run and on a worker, an attempt of `claude`, `codex`,
   `opencode`, or `pi` runs through the relay of its attempt, as its
   adapter in [Adapters](#adapters) states, and a failure names the
   connection and the reason of Spec 094. A step in a run without a
@@ -74,12 +77,15 @@ Implemented so far:
   `model.codex`, `model.opencode`, or `model.pi` of that CLI, so such a
   run goes only to a worker that runs that adapter. A custom harness
   passes `connection` as a flag.
-- The [Keys](#keys) of an `agent.run` step of the built-in `claude`: its
-  `connection` and `model`, or `llm.connection` and `llm.model`, which it
-  always takes as an untrusted step, are a declared connection with the
-  consumer `claude`, and the step runs in a local run through the relay
-  of its attempt, as the adapter of `claude` states. A `claude` step with
-  no connection fails before its CLI starts with `connection_required`.
+- The [Keys](#keys) of an `agent.run` step of the built-in `claude` or
+  `codex`: its `connection`, `model` and `effort`, or `llm.connection`
+  and `llm.model`, which it always takes, are a
+  declared connection with the consumer of its CLI, and the step runs in
+  a local run through the relay of its attempt, as the adapter of its CLI
+  states. A step with no connection fails `dagu validate` and the load of
+  its run with `connection_required`, before the first step. A `codex`
+  step records the token counts that
+  the CLI reports, as [Runs](#runs) states.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts. It fails with
@@ -90,28 +96,121 @@ Implemented so far:
   states, and its one `connection.needs_attention` notification says
   "Key rejected" and points to Rotate. The gateway of a local run
   reports a 401.
+- The [Models List](#models-list) of a connection whose preset gives a
+  checked models URL, which `deepseek`'s is not yet, and of a `custom`
+  connection with `models_url`: the [Read](#read),
+  the [Catalog](#catalog) in `connection-catalogs/`, and
+  [When Dagu Reads](#when-dagu-reads), with `GET
+  /connections/{name}/models`, `POST /connections/{name}/models/reload`,
+  and Test, which reads the models, with their
+  [Permissions](#permissions) and the [Audit](#audit) of each Reload. A
+  read that a rotation or a removal overtakes saves nothing. A read has 5
+  seconds beyond `ai.models_timeout_sec` for its waits for another read
+  and its save, and a Reload or a Test answers when the read ends.
+- The `ai` [Configuration](#configuration), from the configuration file
+  only: `models_refresh_hours` and `models_timeout_sec` for the catalogs,
+  with their range errors at start and a warning for an unknown key.
+  `dagu config --values` prints each key of the block with its value and
+  source.
+- `ai.require_connections` of [Policy](#policy): a `chat.completion` step
+  or model entry on the old keys, and each `harness.run` attempt on a
+  CLI's own sign-in, of a custom harness, or of a provider that is a
+  reference, fail admission with `connection_required` at the start of a
+  run, in steps, foreach bodies, handlers, and local DAGs. The editor
+  warns on each, and `dagu validate` rejects each. A run uses the
+  configuration of the process that runs it, a worker's on a worker.
+  Under the policy of the process that runs the step, step 2 of the CLI
+  order of [Keys](#keys) applies: an attempt of a CLI with an adapter that
+  names no connection takes `llm.connection` of the DAG, its own or of the
+  base config, with `llm.model` unless it sets a model. `dagu validate`
+  and admission give such an attempt, in a handler of the base config
+  too, the errors of an own connection, and admission fails it with
+  `connection_required` when its CLI cannot use the connection: it is
+  missing, is not a model connection, or serves none of the CLI's
+  protocols. Whatever the policy, the DAG declares the connection for
+  each such CLI, so the run goes only to a worker that reports that CLI's
+  consumer, and the coordinator answers its binding and relays for it.
+  That declaration never gets a token, and its check admits none of the
+  DAG's other uses of the connection.
+- `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
+  DAG and read its connections ([Permissions](#permissions)): the model
+  connections of the DAG's project, or of its workspace while projects
+  are off, for a consumer of
+  [Choosing the Protocol](#choosing-the-protocol). A connection that
+  serves none of the consumer's protocols is listed disabled, with the
+  reason. Each other one lists the models of its stored catalog, with
+  the effort levels that both the CLI and the model accept, as
+  [CLIs](#clis) states. It starts no read of a catalog, however old. The
+  answer also names the DAG's `llm.connection`, and `llm.model` when it
+  is one model, and the aliases of the CLI's adapter.
+- The aliases of [CLIs](#clis): the `claude` adapter lists `fable`,
+  `haiku`, `opus`, and `sonnet`, which the CLI documents, and passes them
+  unchanged. `codex`, `opencode`, and `pi` document no aliases, so their
+  adapters list none.
+- The [Connections Page](#connections-page) for an own key and no key:
+  Add offers Model API, whose preset fills the protocols, base URLs, and
+  auth forms, with a password field for the key that each request clears,
+  and a warning for an `http` URL. The list shows when the key was set,
+  the status, "Key rejected" for `needs_reconnect`, and Works with. The
+  connection's page also shows the catalog's count, date, and last error,
+  and offers Rotate key, Reload, Test, and Remove, without Reload and Test
+  for a connection with no models URL. A model field of the editor adds a
+  connection through the same Add.
+- Shared key and Share on the [Connections Page](#connections-page), for
+  an admin only: Add of the Connections page offers Shared key, which
+  creates the key and shares it with picked projects, or all projects,
+  or workspaces while projects are off; a refused share keeps the key and
+  names the projects, and a pick shares it again. The page lists the
+  shared keys with their preset, origins, when the key was set, and
+  status, and a key's dialog shows where it is shared, with Share, Rotate
+  key, and Delete, which a key in use refuses with the connections that
+  use it. A connection on a shared key shows the key's name, has no
+  Rotate key, and keeps Remove for a manager of its project.
+- The [Step Forms](#step-forms) of the visual editor, from `GET
+  /model-choices`: the Agent CLI, Connection, Model, and Effort fields of
+  `chat.completion`, `agent.run`, and `harness.run`; the first item of the
+  Connection select, and the connections that the step cannot use, listed
+  disabled with the reason; the models by display name and the adapter's
+  aliases; the effort levels; the removal of a chat step's old keys at a
+  pick; and the warnings. Each
+  `fallback` entry keeps the fields of its schema. The first item of a
+  `harness.run` step names the CLI's own sign-in also under
+  [Policy](#policy), which the editor does not read. The forms read the
+  DAG's own `harness` and `harnesses`, not those of the base config.
+- [Shared Keys](#shared-keys): `POST /oauth-apps` with `provider: model`,
+  `PATCH /oauth-apps/{id}` for its name, key, `protocols`, and
+  `models_url`, `POST /oauth-apps/{id}/shares` with picked projects, or
+  with all projects while projects are on, and `GET
+  /oauth-apps/{id}/shares`, the share list, all admin only. While
+  projects are off, a share picks workspaces. A connection on the key is
+  `connected` at once, shows the key's name and status, and serves the
+  key lookup, its catalog, which all its connections share, Test, and
+  `GET /model-choices`. A 401 to the key sets the app's status, and a
+  new key sets it back.
 
-Not implemented yet: shared keys, `models_url` and the
-[Models List](#models-list), the provider `codex` of `agent.run` (Spec
-091 refuses it), the items 4 to 6 of the
-adapter [Contract](#contract), the rest of
-[Policy](#policy), the gateway of Spec 094 beyond `chat.completion`,
-`claude`, `codex`, `opencode`, and `pi`,
-`GET /model-choices`, the `ai` [Configuration](#configuration), and the
-[User Interface](#user-interface).
+Not implemented yet: the items 4 and 6 of the
+adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
+`codex`, the gateway of Spec 094 beyond `chat.completion`, `claude`, `codex`,
+`opencode`, and `pi`, Shared key in the Add of a model field of the
+editor, and the DAGs that name a connection on its row and on Remove.
 
 **Open items.** These points are not decided:
 
 - Subscriptions, such as a Claude or ChatGPT plan. This draft stores no
   subscription credential: Spec 107 defines no OAuth app for the
   provider `model`, and Anthropic's terms restrict storing or relaying a
-  subscription token in another product. A trusted step uses the CLI's
-  own sign-in for a subscription. An untrusted step has no path for one
-  yet.
+  subscription token in another product. A `harness.run` step uses the
+  CLI's own sign-in for a subscription. An `agent.run` step has no path
+  for one yet.
 - Whether a page sums the token counts of [Runs](#runs) per connection,
   and through which index.
 - The protocols that each preset serves. A value marked "To verify" is
   not checked.
+- Whether a connection's read and the list of connections carry the
+  catalog's count, date, and last error, as the example of
+  [A Model Connection](#a-model-connection) and the
+  [Connections Page](#connections-page) show. Spec 107 lets a list read
+  only two records per connection, and the catalog is a third.
 
 This spec extends [Spec 107: Connections](107-connections.md) with the
 provider `model`. It uses [Spec 102: Projects](102-projects.md) for
@@ -145,8 +244,8 @@ This spec does not define:
 - MCP servers. See Spec 095 and RFC 026.
 - the other keys of `chat.completion` (Spec 059), `harness.run`
   (Spec 067), and `agent.run` (Spec 091).
-- untrusted steps and the restricted user. See
-  [Spec 103](103-untrusted-steps.md).
+- the agent sandbox and the restricted user. See
+  [Spec 103](103-agent-sandbox.md).
 - the egress proxy and its key injection. See Spec 105.
 
 ## Goal
@@ -211,9 +310,9 @@ sequenceDiagram
   R-->>C: response
 ```
 
-A trusted step that names no connection keeps the CLI's own sign-in, so
-a personal machine needs no setup. [Policy](#policy) states when a step
-needs a connection.
+A step other than `agent.run` that names no connection keeps the CLI's
+own sign-in, so a personal machine needs no setup. [Policy](#policy)
+states when a step needs a connection.
 
 ## Terms
 
@@ -258,7 +357,8 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 
 - `base_url` is an `https` URL with no user information, query, or
   fragment. A local-model preset and `custom` also accept `http`, and the
-  UI warns that the key crosses the network unencrypted.
+  UI warns that the key crosses the network unencrypted. `models_url`
+  follows the rules of a `base_url` of `custom`, `http` included.
 - `auth` is `x-api-key` or `bearer`, forms of
   [Key injection](105-egress-proxy.md#key-injection). Both send an API
   key: a model connection holds no subscription token.
@@ -347,7 +447,8 @@ This spec adds these transitions to Spec 107, for the grants `api_key` and
   entries and of its models URL. A person adds no other host.
 - Spec 107 [Binding](107-connections.md#binding) applies to the gateway
   and to the models reader, with one exception: a local-model preset or
-  `custom` sends the key over `http` to a base URL that a person entered.
+  `custom` sends the key over `http` to a base URL that a person entered,
+  and `custom` also to a `models_url` that a person entered.
 - A redirect from a model request fails the request.
 - A loopback base URL names the Dagu host. A run on a worker fails
   admission with such a connection, since its gateway is not there.
@@ -448,7 +549,10 @@ serves all of them with one key.
 - A failed read keeps the last good list and records the error: the
   provider's status, or the cause of the failure. The read never reads
   the body of an error response, since a provider can echo the key there.
-- `ai.models_timeout_sec` limits one read, all its pages together.
+- `ai.models_timeout_sec` limits one read, all its pages together. A read
+  has 5 seconds more for its waits for another read and its save, so with
+  the default a Reload or a Test answers within 25 seconds. A larger value
+  can exceed the default timeout of 30 seconds of `dagu connection test`.
 
 ### When Dagu Reads
 
@@ -495,13 +599,18 @@ The same order for a CLI with an adapter, with [Policy](#policy):
 flowchart TD
   c{"with.connection set?"}
   c -- yes --> use["That connection"]
-  c -- no --> p{"Untrusted step, or<br/>ai.require_connections?"}
+  c -- no --> p{"agent.run step, or<br/>ai.require_connections?"}
   p -- no --> own["The CLI's own sign-in"]
   p -- yes --> l{"llm.connection serves<br/>a protocol of the CLI?"}
   l -- yes --> llm["llm.connection"]
   l -- no --> err["Fails with connection_required"]
 ```
 
+- A CLI step with an adapter that names no connection can take
+  `llm.connection` by step 2, so the DAG declares it for that CLI whatever
+  the policy. A run uses it, and admission checks it, only under
+  [Policy](#policy). The declaration lets a worker read the connection's
+  binding, never its token.
 - A step that takes a connection and sets no `model` takes `llm.model`
   when it is one model and `llm.connection` names the same connection.
   Otherwise it fails
@@ -529,10 +638,7 @@ flowchart TD
   `model` and `effort`, and passes neither as a flag of its own name.
   Without it, both keep their Spec 067 behavior. Each `fallback` entry
   takes the same keys. A step whose `provider` is a reference cannot
-  have `connection`, since its meaning depends on the provider. When it
-  would inherit `llm.connection`, the policy, protocol, model, effort,
-  and `option_conflict` checks run after the reference resolves, before
-  the CLI starts.
+  have `connection`, since its meaning depends on the provider.
 - A step that uses a model connection, by any rule above, cannot have a
   CLI option that changes the CLI's provider, base URL, credential, or
   server, such as `attach` or `managed: true` for `opencode`, or
@@ -558,26 +664,21 @@ admission with `protocol_mismatch`.
 
 ### Policy
 
-- An untrusted step (Spec 103), which includes every `agent.run` step,
-  never uses a CLI's own sign-in. A CLI with an adapter MUST use a model
-  connection there. Every agent provider of `agent.run` has an adapter
-  (Spec 091), so an `agent.run` step always uses a model connection. A
-  CLI with no adapter in a `harness.run` step gets its key from the key
-  injection of the egress proxy, as Spec 105
-  [Key injection](105-egress-proxy.md#key-injection) states.
-- A trusted step with no model connection uses the CLI's own sign-in, or
+- An `agent.run` step never uses a CLI's own sign-in, with or without
+  the sandbox. Every agent provider of `agent.run` has an adapter
+  (Spec 091), so an `agent.run` step always uses a model connection.
+- Any other step with no model connection uses the CLI's own sign-in, or
   the old keys of `chat.completion`.
-- With `ai.require_connections: true`, a trusted step that would use a
+- With `ai.require_connections: true`, a step that would use a
   CLI's own sign-in, and a `chat.completion` step on the old keys, fail
   admission with `connection_required`. The rule applies to each model
   entry of a chat step and to each `fallback` attempt of `harness.run`.
   It also fails an attempt of a custom harness, which no adapter can
   point at the gateway.
-- A step that runs with the Dagu user's access can read `<data_dir>`, which
-  holds `auth/encryption_key` by default, such as an untrusted step under
-  `sandbox.mode: off` (Spec 103). Spec 092 gives the open trusted-step
-  policy for `user` workers. For such a step, a connection does not
-  hide its key from the agent or from DAG authors. Creating a connection
+- A step that runs as the Dagu user, an `agent.run` step without the
+  sandbox included (Spec 103), can read `<data_dir>`, which holds
+  `auth/encryption_key` by default. For such a step, a connection does
+  not hide its key from the agent or from DAG authors. Creating a connection
   on such a server says so, as Spec 107 states.
 
 ## Adapters
@@ -685,13 +786,15 @@ conformance test confirms them.
 | Key | Type | Default | Range |
 | --- | --- | --- | --- |
 | `ai.models_refresh_hours` | integer | 24 | 0 to 720. 0 reads a catalog only on a create, a change, or a Reload |
-| `ai.models_timeout_sec` | integer | 30 | 1 to 300 |
+| `ai.models_timeout_sec` | integer | 20 | 1 to 300 |
 | `ai.require_connections` | boolean | false | |
 
 - A wrong type or a value out of range stops the process at start. The
   error names the key, the expected type or range, and the value.
 - An unknown key of the block `ai` is logged as a warning and ignored, so
   a newer configuration file does not stop an older binary.
+- `dagu config --values` prints each key of the block with the value that
+  applies and its source, `file` or `default`.
 - No key of the block holds a secret. Spec 094 adds the keys of the
   gateway under `ai.relay`. See
   [Configuration](094-ai-gateway.md#configuration).
@@ -756,9 +859,9 @@ This spec adds to the routes of Spec 107:
 | `POST /connections`, `PATCH /connections/{name}` | Create or change a model connection. A `key` field sets or rotates the key. A blank `key` keeps it. A request that names a `model` app is refused |
 | `POST /oauth-apps`, `PATCH /oauth-apps/{id}` | Create or change a shared key, with the provider `model`. `PATCH` rotates its key while connections use it |
 | `POST /oauth-apps/{id}/shares` | Share a shared key with projects, or with all projects |
-| `GET /connections/{name}/models` | The catalog. It calls no provider |
+| `GET /connections/{name}/models` | The catalog. It waits for no provider call, yet a catalog older than `ai.models_refresh_hours` starts a read in the background, as [When Dagu Reads](#when-dagu-reads) states |
 | `POST /connections/{name}/models/reload` | Read the models now, and answer with the catalog |
-| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases, and the reason a connection is disabled. `consumer` is a CLI or `chat.completion`, as in [Choosing the Protocol](#choosing-the-protocol). It resolves and authorizes the DAG in `project`, as Spec 102 states |
+| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases, and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is a CLI or `chat.completion`, as in [Choosing the Protocol](#choosing-the-protocol). It resolves and authorizes the DAG in `project`, as Spec 102 states |
 
 - No response holds a key or a value derived from it. A response holds
   `keySet` and `keyUpdatedAt`.
@@ -775,7 +878,7 @@ This spec adds to the routes of Spec 107:
 | Create, change, rotate, share, or delete a shared key | `admin` |
 | Create, change, rotate, or remove a model connection, or set its `allowed_models` | `manager` or above in its project |
 | Reload or test a model connection | `developer` or above in its project |
-| Read the model choices of a DAG | Whoever may edit the DAG |
+| Read the model choices of a DAG | Whoever may edit the DAG and read the connections of its project |
 
 ## Audit
 
@@ -807,6 +910,9 @@ No entry holds a key or a value derived from it.
 - `option_conflict`: a step that uses a model connection has a CLI option
   that changes the CLI's provider, base URL, credential, or server, or
   runs in a container
+- `connection_required`: an `agent.run` step with no `connection` that
+  takes none from `llm`, also with `ai.require_connections` off, as Spec
+  091 states
 
 Admission, at the start of a run and in the editor, fails with:
 
@@ -926,9 +1032,15 @@ its protocols, and that in a local run it sends its model request
 through the gateway with the connection's key, and never with another
 model entry, a provider beside the connection, or a key of the
 environment. For a `harness.run` step with its own connection, one that
-it takes from `llm` as an untrusted step, and one whose provider is a
+it takes from `llm`, and one whose provider is a
 reference: `dagu validate` takes them and rejects a CLI with no adapter,
-`codex` fails admission on an `anthropic-messages` connection, and a
-local run fails the step before a fake CLI starts, with a provider key in
-the environment. Each change that implements a part of this spec adds its
+`codex` fails admission on an `anthropic-messages` connection, and in a
+local run the fake CLI sends its requests through the relay, so the
+provider gets the connection's key and never a provider key of the
+environment (`conformance/spec094_ai_gateway`). With
+`ai.require_connections`, `dagu validate` rejects a `chat.completion`
+step on the old keys and a `harness.run` step on the CLI's own sign-in, and a run of them fails admission with
+`connection_required` before the first step. A value of the block `ai` out
+of range stops Dagu at start, an unknown key is a warning, and `dagu config
+--values` prints each key with its value and source. Each change that implements a part of this spec adds its
 tests here and updates [Status](#status).

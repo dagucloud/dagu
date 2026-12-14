@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package a2ainbound
@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 const (
@@ -144,6 +145,7 @@ func (h *Handler) GetTask(ctx context.Context, req *a2a.GetTaskRequest) (*a2a.Ta
 }
 
 // CancelTask dequeues or stops the run and answers with the task as it is.
+// A run found ended other than by a cancel is not cancelable.
 func (h *Handler) CancelTask(ctx context.Context, req *a2a.CancelTaskRequest) (*a2a.Task, error) {
 	if req == nil || req.ID == "" {
 		return nil, invalid("id is required")
@@ -159,8 +161,16 @@ func (h *Handler) CancelTask(ctx context.Context, req *a2a.CancelTaskRequest) (*
 	default:
 		return nil, internal(ctx, err)
 	}
+	// The run can end on its own after the cancel last read it.
+	run, err := h.read(ctx, runID, AccessExecute)
+	if err == nil && run.Status.Status.IsTerminal() && run.Status.Status != ir.Aborted {
+		return nil, a2a.ErrTaskNotCancelable
+	}
 	h.backend.Audit(ctx, "a2a_cancel_task", h.entry, runID)
-	return h.task(ctx, runID, AccessExecute)
+	if err != nil {
+		return nil, err
+	}
+	return BuildTask(run), nil
 }
 
 func (h *Handler) ListTasks(context.Context, *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {

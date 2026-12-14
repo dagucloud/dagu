@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -281,4 +281,27 @@ func catalogTokens(entries []ir.SkillEntry) int {
 		n += len("- ") + len(e.Name) + len(": ") + len(e.Description) + 1
 	}
 	return skill.EstimateTokens(n)
+}
+
+// StepNamesSkill reports whether each step of dag named stepName, among its
+// steps, foreach bodies and handlers, is an agent.run step that names the
+// version hash of the skill name, and one such step exists. A request names
+// a step by its name alone, so it cannot tell same-named steps apart. A
+// step that names more skills than a step may names none.
+func StepNamesSkill(dag *ir.DAG, stepName, name, hash string) bool {
+	found, named := false, true
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if step.Name != stepName {
+			return
+		}
+		found = true
+		var skills []ir.SkillEntry
+		if step.AgentRun != nil && step.AgentRun.CLI != nil {
+			skills = step.AgentRun.CLI.Skills
+		}
+		named = named && len(skills) <= skill.MaxSkillsPerStep && slices.ContainsFunc(skills, func(entry ir.SkillEntry) bool {
+			return entry.Name == name && entry.Hash == hash
+		})
+	})
+	return found && named
 }

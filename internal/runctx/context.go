@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runctx
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -25,7 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
@@ -83,6 +84,7 @@ type Context struct {
 	HostKeys             TrustedHostKeys     // Host keys trusted for nodes (RFC 012)
 	Connections          Connections         // Connections the DAG declares (Spec 107)
 	ModelGateway         ModelGateway        // Gateway of the model connections, in a local run (Spec 094)
+	MCPGateway           MCPGateway          // Gateway of the MCP servers of mcp_servers, in a local run (Spec 095)
 	Node                 *cmnvalue.BoundNode // The node a bound run reads as ${node.*} (RFC 013)
 	RedirectRoot         RedirectRoot
 	// SecretValues, when non-nil, holds the secret values the run resolved
@@ -97,21 +99,35 @@ type Context struct {
 	// from which an agent.run step mounts its skills. It is empty when the
 	// run has none.
 	SkillsDir string
+	// SkillFiles gives the skills of an agent.run step in place of
+	// SkillsDir. A run on a worker gets them from the coordinator. It is nil
+	// when the run reads SkillsDir.
+	SkillFiles SkillFiles
+	// AgentRunOnWorker reports that the coordinator of a run on a worker
+	// runs agent.run there (Spec 092). Without it, an agent.run step of a
+	// run whose logs go to a coordinator fails before its CLI starts.
+	AgentRunOnWorker bool
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
 	// RunPrivateDir is the private folder of the run: the folder directly
 	// above RunWorkDir that holds files of the run only, or empty when the
-	// run has none. An isolated untrusted step needs it (Spec 103).
+	// run has none. A sandboxed agent step needs it (Spec 103).
 	RunPrivateDir string
 	// WebhookPayloadFile is the file with the request body of a webhook run
 	// (WEBHOOK_PAYLOAD_FILE). Unlike the variable, the workflow cannot change
 	// it.
 	WebhookPayloadFile string
-	// HasUntrustedStep reports whether a step of DAG is untrusted.
-	HasUntrustedStep bool
-	// StepGate lets an isolated untrusted step hold the run alone. It is nil
-	// in a run without an untrusted step.
+	// HasAgentStep reports whether a step of DAG is an agent.run step.
+	HasAgentStep bool
+	// HasSandboxedStep reports whether a step of DAG is an agent.run step
+	// with sandbox: true.
+	HasSandboxedStep bool
+	// agentStart records the start of an agent CLI of the run. The copies of
+	// a Context share it.
+	agentStart *AgentStart
+	// StepGate lets a sandboxed agent step hold the run alone. It is nil
+	// in a run without an agent step.
 	StepGate *StepGate
 	// TargetNodes narrows the steps with nodes of the run and of its child
 	// runs to the nodes it names (RFC 013 §Narrowing a run).
@@ -199,7 +215,25 @@ const (
 	StreamTypeStdout = 1
 	// StreamTypeStderr indicates stderr stream
 	StreamTypeStderr = 2
+	// StreamTypeAgentStream indicates the stream file of an agent.run step,
+	// which only an AgentStreamSaver writes.
+	StreamTypeAgentStream = 3
 )
+
+// AgentStreamSaver keeps the stream file of an agent.run step on the host
+// that keeps the logs of the run. A LogWriterFactory whose logs go to
+// another host implements it, or the step keeps no stream file there.
+type AgentStreamSaver interface {
+	// SaveAgentStream appends record, the masked stream of one execution of
+	// the step stepName, to the stream file of the step, after the records of
+	// its earlier executions, and returns once the host acknowledged it. The
+	// file is delivered and closed as the log streams of the step are: an
+	// error can come after the data reached the host, so the record can be in
+	// the file while the attempt fails with the reason stdout, and the file
+	// ends at its last record only once the step's logs close, so until then
+	// a record whose acknowledgment was lost can leave bytes after it.
+	SaveAgentStream(ctx context.Context, stepName string, record io.Reader) error
+}
 
 // UserEnvsMap returns only user-defined environment variables as a map,
 // excluding OS environment (BaseEnv). Use this for isolated execution environments.
@@ -637,10 +671,135 @@ func WithModelGateway(gateway ModelGateway) ContextOption {
 	}
 }
 
+// MCPGateway reaches the MCP servers that a run's steps name in
+// mcp_servers and holds their credentials, so no step holds one (Spec 095
+// "MCP Gateway").
+type MCPGateway interface {
+	// Admit reports whether a step of the run may use the gateway, before
+	// the step reads any catalog: it fails with an outcome of Spec 095
+	// Errors when the run cannot, such as connection_forbidden.
+	Admit(ctx context.Context) error
+	// Attempt starts the gateway's part of one attempt of a step. Each
+	// token that its listings and calls send stays removed from their
+	// answers until the attempt ends.
+	Attempt() MCPAttempt
+}
+
+// MCPAttempt is the MCP gateway of one attempt of a step.
+type MCPAttempt interface {
+	// Tools returns the tool catalog of conn's MCP server that the attempt
+	// starts with. It fails with reconnect_required while conn is not
+	// connected or its app is invalid, and with an outcome of Spec 095
+	// Errors when a listing fails.
+	Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error)
+	// Account returns the account that conn acts as under the credential
+	// of generation, for the step's record, with every stored value of
+	// conn removed. It fails once conn or generation is no longer stored.
+	Account(ctx context.Context, conn *connection.Connection, generation int64) (string, error)
+	// Check reports whether conn can take a call with the credential of
+	// generation, the generation of the catalog the attempt starts with,
+	// without sending a request. It fails with an *MCPCallError of
+	// connection_changed once conn was rotated, reconnected, removed, or
+	// replaced since, and of reconnect_required while conn is not
+	// connected or its app is invalid.
+	Check(ctx context.Context, conn *connection.Connection, generation int64) error
+	// Call sends one tools/call of tool, with the JSON object args, to
+	// conn's server with the credential of generation, and returns the
+	// server's answer with every stored value removed. A call that gets no
+	// answer to hand to the agent fails with an *MCPCallError, whose
+	// Dispatched reports whether the server may have received the
+	// tools/call; any other error means that it was not sent.
+	Call(ctx context.Context, conn *connection.Connection, generation int64, tool string, args json.RawMessage) (*MCPResult, error)
+	// End ends the attempt, after its last call.
+	End()
+}
+
+// MCPResult is an MCP server's answer to a tool call, with every stored
+// value of its connection removed (Spec 095 "Calls").
+type MCPResult struct {
+	// Text holds the text content, and a line that names the type of each
+	// other content item.
+	Text string
+	// Structured is the structuredContent of the answer, or nil.
+	Structured json.RawMessage
+	// IsError is set for a tool error: a result with isError, or an MCP
+	// error answer.
+	IsError bool
+}
+
+// MCPOutcome is an outcome of a call of the MCP gateway (Spec 095
+// "Errors").
+type MCPOutcome string
+
+// The outcomes of a call that the server side of the MCP gateway gives.
+const (
+	MCPConnectionChanged    MCPOutcome = "connection_changed"
+	MCPReconnectRequired    MCPOutcome = "reconnect_required"
+	MCPAuthRejected         MCPOutcome = "auth_rejected"
+	MCPInsufficientScope    MCPOutcome = "insufficient_scope"
+	MCPRateLimited          MCPOutcome = "rate_limited"
+	MCPUpstreamUnavailable  MCPOutcome = "upstream_unavailable"
+	MCPUpstreamError        MCPOutcome = "upstream_error"
+	MCPResultTooLarge       MCPOutcome = "result_too_large"
+	MCPConfirmationRequired MCPOutcome = "confirmation_required"
+)
+
+// MCPCallError is a call of the MCP gateway that was refused or got no
+// answer to hand to the agent. Its text names no endpoint and holds no
+// stored value.
+type MCPCallError struct {
+	Outcome MCPOutcome
+	Text    string
+	// RetryAfter is the valid Retry-After of a rate_limited answer, with the
+	// stored values masked, as the agent may see it; empty otherwise.
+	RetryAfter string
+	// RetryAt is the time that the valid Retry-After names, which holds the
+	// server; zero otherwise. It reaches no agent.
+	RetryAt time.Time
+	// Dispatched reports that the gateway handed a tools/call request of
+	// the call to the server's transport, in any try, so the server may
+	// have received it. A call that stopped before, such as on a failed
+	// session open or a credential rotated after the policy's checks, has
+	// it unset.
+	Dispatched bool
+}
+
+func (e *MCPCallError) Error() string { return string(e.Outcome) + ": " + e.Text }
+
+// WithMCPGateway sets the gateway of the MCP servers of the run's steps.
+func WithMCPGateway(gateway MCPGateway) ContextOption {
+	return func(o *contextOptions) {
+		o.MCPGateway = gateway
+	}
+}
+
 // WithSkillsDir sets the skills directory of the run's project.
 func WithSkillsDir(dir string) ContextOption {
 	return func(o *contextOptions) {
 		o.SkillsDir = dir
+	}
+}
+
+// SkillFiles gives a step the files of a version of a skill (Spec 092).
+type SkillFiles interface {
+	// SkillsDir returns a skills directory that holds the version of entry
+	// that the step stepName of the DAG dagName names. The caller reads it as
+	// the skills directory of a local run, which checks the version again.
+	SkillsDir(ctx context.Context, dagName, stepName string, entry ir.SkillEntry) (string, error)
+}
+
+// WithSkillFiles sets the source of the files of the run's skills.
+func WithSkillFiles(files SkillFiles) ContextOption {
+	return func(o *contextOptions) {
+		o.SkillFiles = files
+	}
+}
+
+// WithAgentRunOnWorker records whether the coordinator of a run on a worker
+// runs agent.run there.
+func WithAgentRunOnWorker(supported bool) ContextOption {
+	return func(o *contextOptions) {
+		o.AgentRunOnWorker = supported
 	}
 }
 
@@ -656,6 +815,34 @@ func WithRedirectRoot(root RedirectRoot) ContextOption {
 	return func(o *contextOptions) {
 		o.RedirectRoot = root
 	}
+}
+
+// WithAgentStart sets the record of the start of an agent CLI of the run,
+// which the caller keeps to persist it (Spec 103).
+func WithAgentStart(start *AgentStart) ContextOption {
+	return func(o *contextOptions) {
+		o.agentStart = start
+	}
+}
+
+// AgentStepRan reports whether the CLI of an agent.run step of the run has
+// started, in this attempt or in an earlier one.
+func (e Context) AgentStepRan() bool {
+	return e.agentStart.Ran()
+}
+
+// MarkAgentStepRan records that the CLI of an agent.run step of the run
+// starts. A step that starts later gets the protections for later steps
+// (Spec 103).
+func (e Context) MarkAgentStepRan() {
+	e.agentStart.Mark()
+}
+
+// HoldAgentStart keeps an agent CLI of the run from starting until the
+// returned func is called, and reports whether one had started, as
+// AgentStart.Hold does.
+func (e Context) HoldAgentStart() (ran bool, release func()) {
+	return e.agentStart.Hold()
 }
 
 // WithSecretValues records the secret values the run resolved its secrets
@@ -769,9 +956,9 @@ func NewContext(
 	profileSelectedSecrets := stringutil.KeyValuesToMap(options.profileSelectedSec)
 
 	// Run-scoped values exist only once the run is set up, so loading never saw them.
-	// The DAG env reaches every step, so in a DAG with step scope it reads no
-	// secret: a step gets only the secrets of its list (Spec 103).
-	dagEnvReadsSecrets := !dag.HasSecretStepScope()
+	// The DAG env reaches every step, so in a DAG with step scope or with an
+	// agent.run step it reads no secret (Spec 103).
+	dagEnvReadsSecrets := !dag.SharedValuesReadNoSecret()
 	runScoped := make(map[string]string)
 	maps.Copy(runScoped, profileDefaults)
 	if dagEnvReadsSecrets {
@@ -825,12 +1012,13 @@ func NewContext(
 	if len(secretEnvs) > 0 {
 		scope = scope.WithEntries(secretEnvs, cmnvalue.EnvSourceSecret)
 	}
-	// In a run with an untrusted step, and in a child run that an untrusted
-	// step started, git opens a bare repository only when the command names it
-	// (Spec 103, "Protections for later trusted steps").
-	hasUntrustedStep := dag.HasUntrustedStep()
-	if _, childOfUntrusted := untrusted.ParentWorkDir(ctx); hasUntrustedStep || childOfUntrusted {
-		scope = scope.WithEntries(untrusted.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
+	// In a child run that an agent.run step started, git opens a bare
+	// repository only when the command names it (Spec 103, "Protections for
+	// later steps"). A step of a run with an agent.run step gets the setting
+	// in StepContext once an agent.run step has started.
+	hasAgentStep := dag.HasAgentRunStep()
+	if _, childOfAgent := sandbox.ParentWorkDir(ctx); childOfAgent {
+		scope = scope.WithEntries(sandbox.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
 	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)
 
@@ -843,8 +1031,12 @@ func NewContext(
 	options.EnvScope = scope
 	options.RunWorkDir = options.workDir
 	options.WebhookPayloadFile = options.webhookPayloadFile
-	options.HasUntrustedStep = hasUntrustedStep
-	if hasUntrustedStep {
+	options.HasAgentStep = hasAgentStep
+	options.HasSandboxedStep = dag.HasSandboxedStep()
+	if options.agentStart == nil {
+		options.agentStart = NewAgentStart(false)
+	}
+	if hasAgentStep {
 		options.StepGate = NewStepGate()
 	}
 

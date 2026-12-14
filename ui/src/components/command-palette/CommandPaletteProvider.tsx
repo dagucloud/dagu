@@ -1,7 +1,8 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import * as React from 'react';
+import { desktopBridge } from '@/lib/desktopSession';
 
 // The dialog loads on first open so the shell does not pay for it upfront.
 const CommandPaletteDialog = React.lazy(() => import('./CommandPaletteDialog'));
@@ -74,11 +75,24 @@ export function usePaletteCommands(
   }, [registry, id, label, commands]);
 }
 
-/** Display text for the palette shortcut on the current platform. */
-export function commandPaletteShortcut(): string {
+function subscribeToShortcuts(notify: () => void) {
+  if (!desktopBridge()) return () => {};
+  window.addEventListener('dagu:shortcuts', notify);
+  return () => window.removeEventListener('dagu:shortcuts', notify);
+}
+
+/** Display text and accessible keys for the current palette binding. */
+export function useCommandPaletteShortcut() {
+  const shortcut = React.useSyncExternalStore(
+    subscribeToShortcuts,
+    () => desktopBridge()?.paletteShortcut
+  );
   const platform =
     typeof navigator === 'undefined' ? '' : navigator.platform || '';
-  return /mac|iphone|ipad/i.test(platform) ? '⌘K' : 'Ctrl K';
+  return shortcut ?? {
+    keys: 'Meta+K Control+K',
+    label: /mac|iphone|ipad/i.test(platform) ? '⌘K' : 'Ctrl K',
+  };
 }
 
 /**
@@ -110,14 +124,14 @@ export function CommandPaletteProvider({
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key.toLowerCase() !== 'k' ||
-        !(event.metaKey || event.ctrlKey) ||
-        event.altKey ||
-        event.shiftKey
-      ) {
-        return;
-      }
+      const shortcut = desktopBridge()?.paletteShortcut;
+      const matches = shortcut
+        ? shortcut.matches(event)
+        : event.key.toLowerCase() === 'k' &&
+          (event.metaKey || event.ctrlKey) &&
+          !event.altKey &&
+          !event.shiftKey;
+      if (!matches || event.defaultPrevented || event.isComposing) return;
       const target = event.target;
       if (
         target instanceof Element &&

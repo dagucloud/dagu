@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -90,6 +90,30 @@ beforeEach(() => {
 });
 
 describe('CommandPalette', () => {
+  it('uses the desktop binding instead of Cmd+K after a remap', async () => {
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      paletteShortcut: {
+        keys: 'Meta+P',
+        label: '⌘P',
+        matches: (event: KeyboardEvent) => event.metaKey && event.key === 'p',
+      },
+    });
+    try {
+      renderPalette();
+      fireEvent.keyDown(window, { key: 'k', metaKey: true });
+      await loadLazy(() => import('../CommandPaletteDialog'));
+      expect(screen.queryByRole('combobox')).toBeNull();
+      fireEvent.keyDown(window, { key: 'p', metaKey: true });
+      expect(
+        await screen.findByRole('combobox', { name: 'Command palette' })
+      ).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('opens with Ctrl+K and jumps to a workflow', async () => {
     renderPalette();
 

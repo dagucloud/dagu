@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
@@ -241,14 +241,6 @@ type ToolDefinitionProvider interface {
 // that the effective catalog offered to the LLM.
 type SkillDefinitionProvider interface {
 	GetSkillDefinitions() []ir.SkillDefinition
-}
-
-// UntrustedRunner is implemented by executors that can run an untrusted step
-// (Spec 103). Such an executor starts each process of the step through
-// untrusted.StartManagedProcess, which applies the rules of an untrusted step.
-// The runtime refuses an untrusted step whose executor does not implement it.
-type UntrustedRunner interface {
-	RunsUntrusted()
 }
 
 // OutputsProvider is implemented by executors that publish DAG/action outputs.

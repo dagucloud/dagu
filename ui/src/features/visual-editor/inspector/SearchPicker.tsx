@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Check, ChevronDown, X } from 'lucide-react';
@@ -45,6 +45,8 @@ export interface SearchPickerProps<T> {
   renderRow(row: T): ReactNode;
   /** Whether row holds the current value; the list opens on it. */
   isCurrent(row: T): boolean;
+  /** Whether row shows in the list but cannot be picked. */
+  isDisabled?(row: T): boolean;
   onPick(row: T): void;
   /** Classes of each row, such as its height. */
   rowClassName?: string;
@@ -58,6 +60,8 @@ export interface SearchPickerProps<T> {
    * does not move it, and a press on it keeps the list.
    */
   belowTrigger?: ReactNode;
+  /** The ids of other elements that describe the trigger, such as warnings. */
+  describedBy?: string;
   /** With a label, a button beside the trigger that clears the value. */
   clear?: { label: string; onClear(): void };
 }
@@ -131,11 +135,13 @@ export function SearchPicker<T>({
   rowKey,
   renderRow,
   isCurrent,
+  isDisabled,
   onPick,
   rowClassName,
   noMatch,
   footer,
   belowTrigger,
+  describedBy,
   clear,
 }: SearchPickerProps<T>): ReactElement {
   const listId = useId();
@@ -174,7 +180,7 @@ export function SearchPicker<T>({
   };
   useImperativeHandle(ref, () => ({ close }));
   const pick = (row: T | undefined) => {
-    if (row === undefined) {
+    if (row === undefined || isDisabled?.(row)) {
       return;
     }
     close();
@@ -237,7 +243,11 @@ export function SearchPicker<T>({
           aria-expanded={open}
           aria-label={'text' in label ? label.text : undefined}
           aria-labelledby={'by' in label ? label.by : undefined}
-          aria-describedby={belowTrigger ? belowId : undefined}
+          aria-describedby={
+            [belowTrigger ? belowId : '', describedBy ?? '']
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
           onClick={() => (open ? close() : show())}
           onKeyDown={(event) => {
             if (
@@ -307,6 +317,7 @@ export function SearchPicker<T>({
                 id={optionId(index)}
                 role="option"
                 aria-selected={index === activeIndex}
+                aria-disabled={isDisabled?.(row) || undefined}
                 // A row that scrolls under a resting pointer stays inactive:
                 // only a pointer that moves takes the row from the keyboard.
                 onMouseMove={() => setActive(index)}
@@ -314,7 +325,8 @@ export function SearchPicker<T>({
                 className={cn(
                   'flex cursor-pointer items-center gap-2 rounded px-2 text-xs',
                   rowClassName,
-                  index === activeIndex && 'bg-muted'
+                  index === activeIndex && 'bg-muted',
+                  isDisabled?.(row) && 'cursor-not-allowed opacity-60'
                 )}
               >
                 <Check

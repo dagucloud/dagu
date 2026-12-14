@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -170,7 +170,7 @@ func TestWorkerStopsWithUnusableSandbox(t *testing.T) {
 
 	home := sandboxHome(t)
 	configPath := filepath.Join(home, "config.yaml")
-	startErr := workerSandboxCheck(t, home)
+	_, startErr := workerSandboxCheck(t, home)
 	if startErr == nil {
 		t.Skip("the process can switch to the restricted user")
 	}

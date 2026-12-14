@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agenttools
@@ -14,8 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
-// The tool bridge runs a tool DAG as a trusted child run while the CLI agent
-// of the step, an untrusted process, keeps running. Until D03 (#4189) decides
+// The tool bridge runs a tool DAG as a child run outside the sandbox while
+// the CLI agent of the step keeps running. Until D03 (#4189) decides
 // how a tool DAG reads an input that the agent sets, a tool of agent.run takes
 // no input from the agent, and its child run must end within the call.
 
@@ -69,6 +69,18 @@ func localCommandStep(step *ir.Step) bool {
 	return (step.ExecutorConfig.IsCommand() || step.ExecutorConfig.Type == "shell") &&
 		step.Container == nil && step.Nodes == nil && step.SubDAG == nil && step.Parallel == nil &&
 		step.HumanTask == nil && step.Router == nil
+}
+
+// checkAgentToolFile refuses, on a worker and before the other checks of a
+// tool DAG of agent.run, a tool DAG found by name that has no file: one that
+// the worker got from the coordinator, which sends only its text. It lacks
+// the base config and the file of a local run, so its child run would differ
+// from the one of a local run. A local DAG runs as the DAG of its file does.
+func checkAgentToolFile(ctx context.Context, dag *ir.DAG, local bool) error {
+	if local || runctx.GetContext(ctx).LogWriterFactory == nil || dag.Location != "" {
+		return nil
+	}
+	return fmt.Errorf("tool DAG %q: this worker got it by name from the coordinator, without the base config and the file that a local run gives it; on a worker, put a tool DAG of agent.run in the file of its step", dag.Name)
 }
 
 // checkAgentToolLocal refuses a tool DAG whose child run would go to a worker:

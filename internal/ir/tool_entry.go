@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -35,6 +35,12 @@ const MaxToolNameLen = 64
 // ToolName returns the tool name that the name of the entry gives: each
 // character outside [A-Za-z0-9_-] becomes an underscore.
 func (e ToolEntry) ToolName() string {
+	return toolName(e.Name)
+}
+
+// toolName returns name with each character outside [A-Za-z0-9_-] replaced
+// by an underscore.
+func toolName(name string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
@@ -42,7 +48,7 @@ func (e ToolEntry) ToolName() string {
 		default:
 			return '_'
 		}
-	}, e.Name)
+	}, name)
 }
 
 // BuiltinTools is the neutral choice of the built-in tools of an agent.run

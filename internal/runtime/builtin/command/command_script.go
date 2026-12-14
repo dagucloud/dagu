@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package command
@@ -18,12 +18,10 @@ import (
 
 // setupScript creates a temporary executable script file containing the provided script.
 func setupScript(workDir, script, command string, shell []string) (string, error) {
-	return setupScriptForExecution("", workDir, script, command, shell, false)
+	return setupScriptForExecution(workDir, script, command, shell, false)
 }
 
-// setupScriptForExecution writes the script to a new file in tempDir, or in
-// the system temp folder when tempDir is empty.
-func setupScriptForExecution(tempDir, workDir, script, command string, shell []string, userSpecifiedShell bool) (string, error) {
+func setupScriptForExecution(workDir, script, command string, shell []string, userSpecifiedShell bool) (string, error) {
 	// Determine file extension based on the actual execution path. Scripts that
 	// are passed to an explicit command or directly to a shebang interpreter should
 	// preserve their original first line so the intended interpreter can handle them.
@@ -34,7 +32,7 @@ func setupScriptForExecution(tempDir, workDir, script, command string, shell []s
 	ext := cmdutil.GetScriptExtension(shellCmd)
 	pattern := "dagu_script-*" + ext
 
-	file, err := createScriptTemp(tempDir, workDir, pattern)
+	file, err := createScriptTemp(workDir, pattern)
 	if err != nil {
 		return "", fmt.Errorf("failed to create script file: %w", err)
 	}
@@ -68,10 +66,10 @@ func setupScriptForExecution(tempDir, workDir, script, command string, shell []s
 	return file.Name(), nil
 }
 
-func createScriptTemp(tempDir, workDir, pattern string) (*os.File, error) {
-	file, err := os.CreateTemp(tempDir, pattern)
-	if err == nil || tempDir != "" {
-		return file, err
+func createScriptTemp(workDir, pattern string) (*os.File, error) {
+	file, err := os.CreateTemp("", pattern)
+	if err == nil {
+		return file, nil
 	}
 	return createScriptTempFallback(workDir, pattern, err)
 }

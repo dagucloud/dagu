@@ -14,8 +14,10 @@ write and delete one file, under the preconditions of
 conformance test covers discovery. `GET /skills/{name}/download` and `POST /skills-download`
 stream ZIP files. A `chat.completion` step uses skills as
 [Spec 090](090-agent-tools.md#skills) states, also on a worker, an `agent.run` step of `claude`
-mounts them in a local run as [Spec 091](091-agent-node.md#skills-of-claude) states, and `dagu validate`
-refuses a skill with an error. The UI comes later.
+mounts them in a local run as [Spec 091](091-agent-node.md#skills-of-claude) states, the tool bridge
+of an `agent.run` step of `codex` serves them in a local run as
+[Spec 091](091-agent-node.md#the-provider-codex) states, and `dagu validate` refuses a skill with an
+error. The UI comes later.
 
 ## Scope
 
@@ -449,7 +451,8 @@ resource ID is the name when it holds one skill.
 
 ## Security
 
-The text of a skill is untrusted content. A skill can try to direct a model against its purpose.
+The text of a skill is content that a model must not obey blindly. A skill can try to direct a
+model against its purpose.
 Only a person with the developer role writes a skill, and the audit log records each change.
 
 A skill never adds a tool and never adds a permission. The key `allowed-tools` is informational:

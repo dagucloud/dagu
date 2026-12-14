@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -49,7 +49,8 @@ func Admit(ctx context.Context, store Store, project, name string, consumers, se
 // ErrProtocolMismatch for a model consumer that it serves no protocol of.
 // A connection of another provider fails with ErrNotModelConnection for a
 // model consumer. A static mcp connection takes only mcp_servers: it fails
-// with ErrStaticConnection for any other consumer, or none.
+// with ErrStaticConnection for any other consumer, or none. mcp_servers
+// takes only an mcp connection.
 //
 // Admit reads c's app from store only for the agent check, and reads no
 // token: a connection that is pending, needs reconnecting, or uses an
@@ -61,6 +62,9 @@ func (c *Connection) Admit(ctx context.Context, store Store, consumers, servers,
 	}
 	if err := c.admitConsumers(consumers); err != nil {
 		return err
+	}
+	if c.Provider != ProviderMCP && slices.Contains(consumers, ConsumerMCPServers) {
+		return fmt.Errorf("connection %q: mcp_servers takes only an %s connection, not one of the provider %s", name, ProviderMCP, c.Provider)
 	}
 	// Model consumers name no server and send to no URL of their own.
 	if c.Provider.HoldsModelKey() {

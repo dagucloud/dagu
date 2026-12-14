@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 )
 
 // splitA2AArgs separates the arguments that name the publishing directory
@@ -69,7 +70,14 @@ func selectPublishing(ctx *Context, args []string) ([]publishingFile, error) {
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
 		return dags.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
-	registry := a2apub.New(ctx.Config.Paths.A2ADir, a2apub.ValidatingResolver(load))
+	identify := func(ctx context.Context, name string) (string, string, string, error) {
+		dag, err := dags.GetMetadata(ctx, name)
+		if err != nil {
+			return "", "", "", err
+		}
+		return "", dag.Location, filedagrun.DAGDirName(defaultCtx.Config.Paths.DAGRunsDir, dag.Name), nil
+	}
+	registry := a2apub.New(ctx.Config.Paths.A2ADir, a2apub.ValidatingResolver(load), identify)
 	result, err := registry.Load(ctx)
 	if err != nil {
 		return nil, err

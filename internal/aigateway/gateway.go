@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway
@@ -62,6 +62,9 @@ type Request struct {
 	// CancelReason, when set, gives the reason that the audit line of a
 	// canceled call records, or "" for a client that went away.
 	CancelReason func() Reason
+	// Admit, when set, takes the whole body once the gateway has accepted
+	// it, before the call to the provider. A failure refuses the request.
+	Admit func(body []byte) *Failure
 }
 
 // ResponseSink receives the response. The gateway calls Head once, then Write for
@@ -254,6 +257,11 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	}
 	if req.Method == http.MethodPost && req.Connection.Model != nil {
 		if failure := checkModels(req.Connection.Name, req.Connection.Model.AllowedModels, body); failure != nil {
+			return "", failure
+		}
+	}
+	if req.Admit != nil {
+		if failure := req.Admit(body); failure != nil {
 			return "", failure
 		}
 	}

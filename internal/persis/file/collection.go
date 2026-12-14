@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package file provides filesystem persistence implementations.
@@ -108,7 +108,7 @@ func (c *Collection) Put(ctx context.Context, rec *persis.Record) error {
 		if err != nil {
 			return err
 		}
-		if err := c.writeFile(path, rec, false); err != nil {
+		if err := c.writeFile(path, rec, false, nil); err != nil {
 			return err
 		}
 		_, err = c.removeFiles(c.rawPath(rec.ID, path))
@@ -137,7 +137,7 @@ func (c *Collection) Create(ctx context.Context, rec *persis.Record) error {
 				return err
 			}
 		}
-		return c.writeFile(path, rec, true)
+		return c.writeFile(path, rec, true, writeGuard(ctx))
 	})
 }
 
@@ -305,7 +305,7 @@ func (c *Collection) CompareAndSwap(ctx context.Context, id string, expected, ne
 		}
 		rec.Data = next
 		rec.UpdatedAt = time.Now().UTC()
-		if err := c.writeFile(path, rec, false); err != nil {
+		if err := c.writeFile(path, rec, false, writeGuard(ctx)); err != nil {
 			return err
 		}
 		_, err = c.removeFiles(c.rawPath(id, path))
@@ -508,7 +508,15 @@ func (c *Collection) readFile(path, id string) (*persis.Record, error) {
 	}, nil
 }
 
-func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool) error {
+// writeGuard returns the check of the write guard that ctx carries.
+func writeGuard(ctx context.Context) func() error {
+	return func() error { return persis.CheckWriteGuard(ctx) }
+}
+
+// writeFile writes rec at path. check, when set, runs once the contents are
+// staged and synced, right before they become visible; its error writes
+// nothing.
+func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool, check func() error) error {
 	if rec == nil {
 		return fmt.Errorf("file backend: nil record")
 	}
@@ -527,11 +535,7 @@ func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool) 
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	write := fileutil.WriteFileAtomic
-	if exclusive {
-		write = fileutil.WriteFileAtomicExclusive
-	}
-	if err := write(path, body, 0o600); err != nil {
+	if err := fileutil.WriteFileAtomicChecked(path, body, 0o600, exclusive, check); err != nil {
 		if exclusive && errors.Is(err, fs.ErrExist) {
 			return persis.ErrConflict
 		}

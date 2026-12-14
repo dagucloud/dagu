@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package test
@@ -404,7 +404,7 @@ func (r *Request) Send(t *testing.T) *Response {
 
 	if r.expectedStatus != 0 {
 		t.Logf("expected status code: %d, actual status code: %d", r.expectedStatus, res.StatusCode())
-		require.Equal(t, r.expectedStatus, res.StatusCode(), "unexpected status code")
+		require.Equal(t, r.expectedStatus, res.StatusCode(), "unexpected status code; body: %s", res.Body())
 	}
 
 	return &Response{

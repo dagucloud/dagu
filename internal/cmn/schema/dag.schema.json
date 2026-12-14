@@ -1830,7 +1830,6 @@
             "required": ["action"]
           }
         },
-        { "not": { "required": ["untrusted"] } },
         {
           "not": {
             "properties": { "action": { "const": "agent.run" } },
@@ -1838,7 +1837,7 @@
           }
         }
       ],
-      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The key untrusted and the action agent.run are not valid on it."
+      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The action agent.run is not valid on it."
     },
     "step": {
       "type": "object",
@@ -2482,10 +2481,6 @@
           },
           "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. Not valid in defaults, on a foreach step, or on a step of foreach.steps."
         },
-        "untrusted": {
-          "type": "boolean",
-          "description": "Marks a step that runs code that an agent wrote or controls. The step gets no secret and no DAGU_ variable except DAGU_OUTPUT_FILE. With sandbox.mode: user in the configuration, it runs as the restricted user. Valid on a step with run, command or script, and with the action harness.run. In a DAG with an agent.run step, such a step is untrusted unless it sets untrusted: false. An agent.run step is always untrusted."
-        },
         "env": {
           "oneOf": [
             {
@@ -2723,7 +2718,6 @@
                 { "required": ["stdin"] },
                 { "required": ["stdout"] },
                 { "required": ["timeout_sec"] },
-                { "required": ["untrusted"] },
                 { "required": ["worker_selector"] }
               ]
             },
@@ -3338,7 +3332,6 @@
               ]
             },
             "properties": {
-              "untrusted": { "const": true },
               "with": { "$ref": "#/definitions/agentRunActionConfig" },
               "output_schema": { "$ref": "#/definitions/agentRunOutputSchema" }
             }
@@ -7219,7 +7212,7 @@
         },
         "connection": {
           "$ref": "#/definitions/connectionName",
-          "description": "Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection, and of untrusted harness.run and agent.run steps on claude, codex, opencode, or pi that set no connection. A step that sets no model takes llm.model when llm.connection names the same connection."
+          "description": "Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection, and of agent.run steps that set no connection. A step that sets no model takes llm.model when llm.connection names the same connection."
         },
         "system": {
           "type": "string",
@@ -7394,18 +7387,18 @@
         "prompt": {
           "type": "string",
           "minLength": 1,
-          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret and the output of an untrusted step must not appear in it. The step needs a prompt."
+          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret and the output of an agent.run step must not appear in it. The step needs a prompt."
         },
         "system": {
           "type": "string",
-          "description": "System text that the CLI adds to its instructions. A DAG secret and the output of an untrusted step must not appear in it."
+          "description": "System text that the CLI adds to its instructions. A DAG secret and the output of an agent.run step must not appear in it."
         },
         "provider": {
           "anyOf": [
             { "type": "string", "enum": ["claude", "codex"] },
             { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*(claude|codex)[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" }
           ],
-          "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude; dagu validate checks a codex step, then refuses it. The step needs a provider."
+          "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude, and runs codex with each key and with a tools map with no built-in tool; dagu validate refuses tools.builtin of a codex step. The step needs a provider."
         },
         "connection": {
           "type": "string",
@@ -7433,7 +7426,16 @@
           "description": "Names of the skills (skills/<name>/SKILL.md). Dagu gives them to the agent for the attempt, in the way that its provider reads skills."
         },
         "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
-        "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." }
+        "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." },
+        "mcp_servers": {
+          "$ref": "#/definitions/mcpServers",
+          "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). This version runs them for claude in a local run; dagu validate refuses them on a codex step."
+        },
+        "sandbox": {
+          "type": "boolean",
+          "default": false,
+          "description": "With true, the agent CLI runs as a restricted user of the sandbox of the host (Spec 103), and the run goes only to a worker with a sandbox. On a host without a sandbox the step fails before the CLI starts. With false, the CLI runs as the Dagu user. The value is a literal true or false, not a reference."
+        }
       },
       "required": ["prompt", "provider"],
       "allOf": [
@@ -7447,13 +7449,12 @@
             "required": ["provider"]
           },
           "then": {
-            "properties": {
-              "tools": { "not": { "required": ["builtin"] } }
-            }
+            "properties": { "tools": { "not": { "required": ["builtin"] } } },
+            "not": { "required": ["mcp_servers"] }
           }
         }
       ],
-      "description": "Configuration for action: agent.run. The action runs a CLI agent of an agent provider, claude or codex (Spec 091). Each key has the same meaning for every agent provider. This version runs claude; dagu validate checks a codex step, then refuses it."
+      "description": "Configuration for action: agent.run. The action runs a CLI agent of an agent provider, claude or codex (Spec 091). Each key has the same meaning for every agent provider. This version runs claude, and runs codex with each key and with a tools map with no built-in tool; dagu validate refuses tools.builtin of a codex step."
     },
     "agentRunOutputSchema": {
       "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],
@@ -8045,6 +8046,7 @@
     "harnessRunActionConfig": {
       "allOf": [
         { "$ref": "#/definitions/harnessExecutorConfig" },
+        { "$ref": "#/definitions/harnessRunReservedKeys" },
         {
           "type": "object",
           "oneOf": [
@@ -8071,6 +8073,16 @@
         }
       ],
       "description": "Configuration for action: harness.run."
+    },
+    "harnessRunReservedKeys": {
+      "propertyNames": { "not": { "const": "mcp_servers" } },
+      "not": {
+        "required": ["fallback"],
+        "properties": {
+          "fallback": { "type": "array", "contains": { "type": "object", "required": ["mcp_servers"] } }
+        }
+      },
+      "description": "A harness.run step does not take mcp_servers in this version, in its with or a fallback. dagu validate also refuses it when inherited from harness defaults."
     },
     "humanTaskActionConfig": {
       "type": "object",
@@ -8796,6 +8808,9 @@
         "max_file_chars": {
           "$ref": "#/definitions/llmConfig/properties/max_file_chars"
         },
+        "mcp_servers": {
+          "$ref": "#/definitions/mcpServers"
+        },
         "provider": {
           "$ref": "#/definitions/llmConfig/properties/provider"
         },
@@ -8808,6 +8823,40 @@
       },
       "allOf": [{ "$ref": "#/definitions/chatConnectionRules" }],
       "description": "Configuration for action: chat.completion."
+    },
+    "mcpServers": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/definitions/connectionName",
+            "description": "The name of an mcp connection of the run's project."
+          },
+          {
+            "type": "object",
+            "required": ["connection"],
+            "additionalProperties": false,
+            "properties": {
+              "connection": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The name of an mcp connection of the run's project."
+              },
+              "tools": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "The tools that the step offers. Left out, every tool of the server; empty, none."
+              },
+              "unattended": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "The offered tools that the step may call without a person."
+              }
+            }
+          }
+        ]
+      },
+      "description": "MCP servers that the step reaches through the MCP gateway, each an mcp connection."
     },
     "modelFiles": {
       "oneOf": [
@@ -10777,6 +10826,13 @@
           "type": "object",
           "additionalProperties": true
         }
+      },
+      "if": {
+        "properties": { "action": { "const": "harness.run" } },
+        "required": ["action"]
+      },
+      "then": {
+        "properties": { "with": { "$ref": "#/definitions/harnessRunReservedKeys" } }
       }
     },
     "legacyExecutionDefinitions": {

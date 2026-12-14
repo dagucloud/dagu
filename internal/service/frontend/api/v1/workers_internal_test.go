@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
@@ -121,7 +122,7 @@ func TestAPIGetWorkers_ReturnsPartialResultsWithErrors(t *testing.T) {
 					LastHeartbeatAt: 1710000000,
 				},
 			},
-			err: errors.New("partial failure getting workers: coordinator unavailable"),
+			err: fmt.Errorf("%w: %w", coordinator.ErrPartialWorkers, status.Error(codes.Unavailable, "coordinator unavailable")),
 		},
 	}
 
@@ -133,24 +134,42 @@ func TestAPIGetWorkers_ReturnsPartialResultsWithErrors(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, okResp.Workers, 1)
 	require.Equal(t, "worker-1", okResp.Workers[0].Id)
-	require.Equal(t, []string{"partial failure getting workers: coordinator unavailable"}, okResp.Errors)
+	require.Equal(t, []string{"partial failure getting workers: rpc error: code = Unavailable desc = coordinator unavailable"}, okResp.Errors)
+	// Another coordinator listed its workers, so none is missing.
+	require.Nil(t, okResp.ErrorReason)
 }
 
-func TestAPIGetWorkers_ReturnsUnavailableWhenNoResults(t *testing.T) {
+// A list that no coordinator answered says why, so the page can name the
+// cause instead of a coordinator failure.
+func TestAPIGetWorkers_NamesWhyNoCoordinatorListed(t *testing.T) {
 	t.Parallel()
 
-	api := &API{
-		coordinatorCli: &stubCoordinatorClient{
-			err: status.Error(codes.Unavailable, "coordinator unavailable"),
-		},
+	tests := []struct {
+		name   string
+		client coordinator.Client
+		reason openapiv1.WorkerAccessReason
+	}{
+		{"NotConfigured", nil, openapiv1.WorkerAccessReasonNoCoordinator},
+		{"NoneRegistered", &stubCoordinatorClient{err: errors.New("no coordinators available")}, openapiv1.WorkerAccessReasonNoCoordinator},
+		{"Unreachable", &stubCoordinatorClient{err: status.Error(codes.Unavailable, "connection refused")}, openapiv1.WorkerAccessReasonNoCoordinator},
+		{"Refused", &stubCoordinatorClient{err: status.Error(codes.Unauthenticated, "peer token required")}, openapiv1.WorkerAccessReasonCoordinatorRefused},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			api := &API{coordinatorCli: tt.client}
+			serveDefaultProject(t, api)
+			resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
+			require.NoError(t, err)
 
-	serveDefaultProject(t, api)
-	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
-	require.NoError(t, err)
-
-	_, ok := resp.(openapiv1.GetWorkers503JSONResponse)
-	require.True(t, ok)
+			okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
+			require.True(t, ok)
+			require.Empty(t, okResp.Workers)
+			require.NotEmpty(t, okResp.Errors)
+			require.NotNil(t, okResp.ErrorReason)
+			require.Equal(t, tt.reason, *okResp.ErrorReason)
+		})
+	}
 }
 
 func TestAPIGetWorkers_ReturnsWorkerVersion(t *testing.T) {

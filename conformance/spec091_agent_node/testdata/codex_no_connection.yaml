@@ -1,0 +1,11 @@
+working_dir: .
+steps:
+  - id: prepare
+    run: echo ready > prepared.txt
+  - id: review
+    depends: [prepare]
+    action: agent.run
+    with:
+      provider: codex
+      model: gpt-5
+      prompt: quiet

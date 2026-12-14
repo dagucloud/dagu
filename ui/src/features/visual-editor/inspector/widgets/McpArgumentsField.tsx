@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { FieldProps, UiSchema } from '@rjsf/utils';
@@ -377,7 +377,7 @@ function ToolArguments({
     ...form.uiSchema,
     'ui:ObjectFieldTemplate': PlainObjectFieldTemplate,
   };
-  // The registry always holds rjsf's own ObjectField.
+  // The registry always holds an ObjectField.
   const ObjectField = registry.fields.ObjectField!;
   const candidates = contextCandidates(registry.formContext);
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build windows && (amd64 || arm64)
@@ -117,27 +117,35 @@ func TestWindowsCaptureShowsAComboBoxList(t *testing.T) {
 		return err == nil && item.Role == RoleListItem
 	}, 3*time.Second, 100*time.Millisecond, "the list never opened")
 
-	capture, err := driver.CaptureApps([]string{window.App})
-	require.NoError(t, err)
-	var list *WindowID
-	for i, w := range capture.Windows {
-		if w.Title != elementsWindowTitle && below.In(w.Bounds) {
-			list = &capture.Windows[i]
+	// UI Automation can see a list item before Windows has painted the
+	// popup. Wait for its picture as well, as colorWindow does for a window.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		capture, err := driver.CaptureApps([]string{window.App})
+		if !assert.NoError(c, err) {
+			return
 		}
-	}
-	require.NotNil(t, list, "the list is not among the captured windows: %s", describeWindows(capture.Windows))
-	// The list's items are drawn on a light background, so most of its
-	// place is not the black the capture shows where no window is.
-	area := list.Bounds.Intersect(capture.Image.Bounds())
-	lit := 0
-	for y := area.Min.Y; y < area.Max.Y; y++ {
-		for x := area.Min.X; x < area.Max.X; x++ {
-			if !isColor(capture.Image.RGBAAt(x, y), color.RGBA{A: 255}) {
-				lit++
+		var list *WindowID
+		for i, w := range capture.Windows {
+			if w.Title != elementsWindowTitle && below.In(w.Bounds) {
+				list = &capture.Windows[i]
 			}
 		}
-	}
-	assert.Greater(t, lit, area.Dx()*area.Dy()/2, "the capture shows the list")
+		if !assert.NotNil(c, list, "the list is not among the captured windows: %s", describeWindows(capture.Windows)) {
+			return
+		}
+		// The list's items are drawn on a light background, so most of its
+		// place is not the black the capture shows where no window is.
+		area := list.Bounds.Intersect(capture.Image.Bounds())
+		lit := 0
+		for y := area.Min.Y; y < area.Max.Y; y++ {
+			for x := area.Min.X; x < area.Max.X; x++ {
+				if !isColor(capture.Image.RGBAAt(x, y), color.RGBA{A: 255}) {
+					lit++
+				}
+			}
+		}
+		assert.Greater(c, lit, area.Dx()*area.Dy()/2, "the capture shows the list")
+	}, 10*time.Second, 100*time.Millisecond)
 }
 
 func describeWindows(windows []WindowID) string {
