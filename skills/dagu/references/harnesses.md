@@ -9,11 +9,11 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 | `aider` | `aider` | `aider --message "<prompt>" [flags]` | Folded into the prompt |
 | `amp` | `amp` | `amp -x "<prompt>" [flags]` | Piped to stdin |
 | `claude` | `claude` | `claude -p "<prompt>" [flags]` | Piped to stdin |
-| `cline` | `cline` | `cline [flags] "<prompt>"` | Piped to stdin |
+| `cline` | `cline` | `cline " " [flags]`, with the prompt on stdin | Folded into the prompt |
 | `codex` | `codex` | `codex exec "<prompt>" [flags]` | Piped to stdin |
 | `copilot` | `copilot` | `copilot -p "<prompt>" [flags]` | Piped to stdin |
 | `cursor` | `cursor-agent` | `cursor-agent -p "<prompt>" [flags]` | Folded into the prompt |
-| `deepseek` | `dsh` | `dsh --profile headless [flags] "<prompt>"` | Folded into the prompt |
+| `deepseek` | `dsh` | `dsh --profile headless [flags] -- "<prompt>"` | Folded into the prompt |
 | `droid` | `droid` | `droid exec "<prompt>" [flags]` | Folded into the prompt |
 | `gemini` | `gemini` | `gemini -p "<prompt>" [flags]` | Piped to stdin |
 | `goose` | `goose` | `goose run --text "<prompt>" [flags]` | Folded into the prompt |
@@ -43,7 +43,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
 - `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
-- `provider`, `fallback`, `skills`, and `mcp_servers` are harness control keys, and so is `connection` on `claude`, `codex`, `opencode`, and `pi`. They are not passed as CLI flags.
+- `provider`, `fallback`, `skills`, and `mcp_servers` are harness control keys, and so is `connection` on a CLI with a model adapter, every built-in CLI but `aider`, `amp`, `cursor`, and `kiro`. They are not passed as CLI flags.
 
 ### Managed OpenCode Sessions
 
@@ -90,7 +90,7 @@ For CLI provider adapters and local ACP startup, non-reserved `with` keys are pa
 - Arrays repeat the flag once per item
 - Built-in provider adapters also normalize `snake_case` keys to kebab-case flags, so `max_turns` becomes `--max-turns`
 
-Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, `managed`, `skills`, and `mcp_servers`, and `connection` for a provider with a model adapter (`claude`, `codex`, `opencode`, `pi`).
+Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, `managed`, `skills`, and `mcp_servers`, and `connection` for a provider with a model adapter (every built-in CLI but `aider`, `amp`, `cursor`, and `kiro`).
 
 ## Custom Harness Registry
 
@@ -239,7 +239,7 @@ Merge rules:
 
 ## Model Connections
 
-`connection` names a model connection of the server, so the CLI uses a key that Dagu holds instead of its own sign-in. It works on `claude`, `codex`, `opencode`, and `pi`, on the step and on each `fallback` entry.
+`connection` names a model connection of the server, so the CLI uses a key that Dagu holds instead of its own sign-in. It works on every built-in CLI but `aider`, `amp`, `cursor`, and `kiro`, on the step and on each `fallback` entry.
 
 ```yaml
 steps:
@@ -257,13 +257,8 @@ steps:
           model: gpt-5
 ```
 
-- With `connection`, Dagu passes `model` and `effort` (`low` to `max`; `pi` to `xhigh`) to the CLI itself, points the CLI at a relay of the attempt, and starts it without its stored login, so the CLI never holds the connection's key. Each adapter removes or replaces only its own CLI's variables in the step environment:
-  - `claude` removes every `ANTHROPIC_` and `CLAUDE_CODE_USE_` variable and `CLAUDE_CODE_OAUTH_TOKEN`, and sets `CLAUDE_CONFIG_DIR` to a new folder of the attempt and `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`.
-  - `codex` removes every `OPENAI_` and `CODEX_` variable and sets `CODEX_HOME` to a new folder of the attempt.
-  - `opencode` removes its `OPENCODE_` variables except `OPENCODE_PERMISSION`, and sets `XDG_CONFIG_HOME` and `XDG_DATA_HOME` to new folders of the attempt.
-  - `pi` replaces `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`.
-
-  Credentials of other providers in the step environment, such as `OPENAI_API_KEY` on a `claude` step, stay visible to the CLI.
+- With `connection`, Dagu passes `model` and `effort` to the CLI itself, points the CLI at a relay of the attempt, and starts it without its stored login, so the CLI never holds the connection's key. The AI Steps section of `references/steptypes.md` lists the protocols and `effort` levels of each CLI.
+- Each adapter removes or replaces only its own CLI's provider, credential, and config variables in the step environment, and gives the CLI a new config folder of the attempt. For example, `claude` removes every `ANTHROPIC_` and `CLAUDE_CODE_USE_` variable and `CLAUDE_CODE_OAUTH_TOKEN` and sets `CLAUDE_CONFIG_DIR`, and `codex` removes every `OPENAI_` and `CODEX_` variable and sets `CODEX_HOME`. Credentials of other providers in the step environment, such as `OPENAI_API_KEY` on a `claude` step, stay visible to the CLI.
 - Another built-in provider fails validation with `adapter_missing`; a local custom `harnesses:` provider gets `connection` as a CLI flag, and a remote ACP provider refuses it. A step whose `provider` is a reference cannot set `connection`.
 - A step on a connection cannot run in a container or set an option that changes the CLI's provider, endpoint, or credential, such as `cloud: true` for `codex` or `managed: true` and `server` for `opencode` (`option_conflict`). An `opencode` step on a connection runs the one-shot CLI, not a managed session.
 - A harness step takes the DAG's `llm.connection` only when the server sets `ai.require_connections: true`; that setting also refuses an attempt on a CLI's own sign-in.
