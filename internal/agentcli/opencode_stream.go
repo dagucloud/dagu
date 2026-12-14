@@ -229,12 +229,14 @@ var openCodeCompactionPrompts = []string{
 }
 
 // openCodeTurnRequest is the IsTurn of opencode, for a request in
-// anthropic-messages or openai-chat. A request whose last message is a user
-// message that ends with a text that starts with one of
-// openCodeCompactionPrompts compacts the conversation. The CLI makes no
-// request for a title, since the session has one. Every other request
-// counts as a turn, one that Dagu cannot read included, so no request
-// escapes the limit.
+// anthropic-messages or openai-chat. opencode compacts the conversation with
+// a request whose last message is a user message that ends with a text that
+// starts with one of openCodeCompactionPrompts, below the conversation, which
+// the CLI writes as an earlier message. The first request of an attempt has
+// the prompt as its only message besides the system text, so it counts
+// whatever the prompt says. The CLI makes no request for a title, since the
+// session has one. Every other request counts as a turn, one that Dagu cannot
+// read included, so no request escapes the limit.
 func openCodeTurnRequest(_ http.Header, body []byte) bool {
 	var request struct {
 		Messages []struct {
@@ -242,7 +244,17 @@ func openCodeTurnRequest(_ http.Header, body []byte) bool {
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
-	if json.Unmarshal(body, &request) != nil || len(request.Messages) == 0 {
+	if json.Unmarshal(body, &request) != nil {
+		return true
+	}
+	// openai-chat sends the system text as a message.
+	var conversation int
+	for _, message := range request.Messages {
+		if message.Role != "system" {
+			conversation++
+		}
+	}
+	if conversation < 2 {
 		return true
 	}
 	last := request.Messages[len(request.Messages)-1]

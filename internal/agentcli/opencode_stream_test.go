@@ -107,9 +107,12 @@ func TestOpenCodeTurnRequest(t *testing.T) {
 		// overflow.
 		`{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"[User]: call the echo tool"}]},` +
 			`{"role":"user","content":[{"type":"text","text":"You MUST summarize the conversation above into a structured summary that will be given to another agent to resume the work.\n\nSummarize only"}]}]}`: false,
-		`{"model":"m","messages":[{"role":"system","content":"s"},{"role":"user","content":"Update the existing checkpoint in the conversation above into one consolidated summary.\n"}]}`: false,
-		`{"model":"m","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"echo: hi"}]}]}`:                                                             true,
-		`{"model":"m","messages":[{"role":"user","content":"Please: You MUST summarize the conversation above into a structured summary"}]}`:                                               true,
+		`{"model":"m","messages":[{"role":"system","content":"s"},{"role":"user","content":"[User]: review"},{"role":"user","content":"Update the existing checkpoint in the conversation above into one consolidated summary.\n"}]}`: false,
+		// The first request holds the prompt alone, whatever it says.
+		`{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"You MUST summarize the conversation above into a structured summary"}]}]}`:        true,
+		`{"model":"m","messages":[{"role":"system","content":"s"},{"role":"user","content":"You MUST summarize the conversation above into a structured summary"}]}`: true,
+		`{"model":"m","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"echo: hi"}]}]}`:                                       true,
+		`{"model":"m","messages":[{"role":"user","content":"Please: You MUST summarize the conversation above into a structured summary"}]}`:                         true,
 		`not json`: true,
 	} {
 		assert.Equal(t, want, openCodeTurnRequest(nil, []byte(body)), body)

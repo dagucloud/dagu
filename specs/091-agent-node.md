@@ -1951,9 +1951,11 @@ The skills of the step reach the agent through the tools `load_skill` and `read_
 tool bridge, as for [`codex`](#the-provider-codex). The agent may use no skill of opencode itself.
 
 For `max_tool_iterations` set to N, the relay of the attempt counts the model requests of the CLI.
-A request does not count when its last message is a message of the user whose last text starts
-with a prompt with which opencode asks the model to summarize the conversation, a compaction of
-the history. Every other request counts, one that Dagu cannot read included. The CLI makes no
+A request does not count when the CLI wrote the conversation in an earlier message of it, and its
+last message is a message of the user whose last text starts with a prompt with which opencode
+asks the model to summarize the conversation, a compaction of the history. The first request,
+which holds the prompt of the step as its only message, counts whatever the prompt says. Every
+other request counts, one that Dagu cannot read included. The CLI makes no
 request for a title, since the session has one. The relay passes N requests that count, and
 refuses each later one with the reason `max_tool_iterations` of [Spec
 094](094-ai-gateway.md#failure-reasons), so no provider gets it. The CLI then fails, and the
