@@ -2453,7 +2453,7 @@ describe('VisualCanvas AI slots', () => {
       value: {
         name: 'ask',
         action: 'agent.run',
-        with: { provider: 'claude', connection: 'main', model: 'opus' },
+        with: { provider: 'tooled', connection: 'main', model: 'opus' },
       },
     }),
   ]);
@@ -2558,7 +2558,7 @@ describe('VisualCanvas AI slots', () => {
         value: {
           name: 'ask',
           action: 'agent.run',
-          with: { provider: 'claude', ...values },
+          with: { provider: 'tooled', ...values },
         },
       }),
     ]);

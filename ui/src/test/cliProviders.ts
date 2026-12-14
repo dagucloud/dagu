@@ -18,23 +18,23 @@ const ALL_EFFORTS = [
 ];
 
 /**
- * The CLIs of a GET /cli-providers answer for the tests: claude with every
- * built-in tool and the MCP gateway; codex, whose write and edit turn on
- * only together, without the gateway; opencode and pi with neither; and
- * amp, a text agent on its own sign-in.
+ * The CLIs of a GET /cli-providers answer for the tests, with made-up names
+ * and capabilities: tooled takes every key and every built-in tool; paired,
+ * whose write and edit turn on only together, has no MCP gateway; and prose
+ * is a text agent on its own sign-in.
  */
 export const CLI_PROVIDERS: CliProvider[] = [
   {
-    name: 'amp',
-    binary: 'amp',
+    name: 'prose',
+    binary: 'prose',
     agentRun: CliAgentRun.text,
     protocols: [],
     agentRunKeys: [],
     builtinTools: [],
   },
   {
-    name: 'claude',
-    binary: 'claude',
+    name: 'tooled',
+    binary: 'tooled',
     agentRun: CliAgentRun.driven,
     protocols: [
       { protocol: ModelProtocolName.anthropic_messages, efforts: ALL_EFFORTS },
@@ -58,51 +58,17 @@ export const CLI_PROVIDERS: CliProvider[] = [
     })),
   },
   {
-    name: 'codex',
-    binary: 'codex',
+    name: 'paired',
+    binary: 'paired',
     agentRun: CliAgentRun.driven,
     protocols: [
       { protocol: ModelProtocolName.openai_responses, efforts: ALL_EFFORTS },
     ],
-    agentRunKeys: [
-      'system',
-      'dags',
-      'max_tool_calls',
-      'tools',
-      'skills',
-      'max_tool_iterations',
-      'output_schema',
-      'connection',
-      'model',
-      'effort',
-    ],
+    agentRunKeys: ['tools', 'connection', 'model', 'effort'],
     builtinTools: [
       { name: BuiltinToolName.write, together: [BuiltinToolName.edit] },
       { name: BuiltinToolName.edit, together: [BuiltinToolName.write] },
       { name: BuiltinToolName.shell, together: [] },
     ],
-  },
-  {
-    name: 'opencode',
-    binary: 'opencode',
-    agentRun: CliAgentRun.driven,
-    protocols: [
-      { protocol: ModelProtocolName.anthropic_messages, efforts: ALL_EFFORTS },
-      { protocol: ModelProtocolName.openai_chat, efforts: ALL_EFFORTS },
-    ],
-    agentRunKeys: ['system', 'connection', 'model', 'effort'],
-    builtinTools: [],
-  },
-  {
-    name: 'pi',
-    binary: 'pi',
-    agentRun: CliAgentRun.driven,
-    protocols: [
-      { protocol: ModelProtocolName.anthropic_messages, efforts: ALL_EFFORTS },
-      { protocol: ModelProtocolName.openai_responses, efforts: ALL_EFFORTS },
-      { protocol: ModelProtocolName.openai_chat, efforts: ALL_EFFORTS },
-    ],
-    agentRunKeys: ['system', 'connection', 'model', 'effort'],
-    builtinTools: [],
   },
 ];

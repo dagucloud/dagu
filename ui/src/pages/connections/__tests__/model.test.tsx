@@ -450,9 +450,7 @@ describe('model connection page', () => {
     renderAt('/connections/openai-team?workspace=ops');
 
     expect(await screen.findByText(/^Key set Nov \d, 2026/)).toBeVisible();
-    expect(
-      await screen.findByText('chat.completion, codex, opencode, pi')
-    ).toBeVisible();
+    expect(await screen.findByText('chat.completion, paired')).toBeVisible();
     expect(await screen.findByText(/^14 models, read Nov/)).toBeVisible();
     expect(screen.getByText(/the provider answered 503/)).toBeVisible();
     for (const action of ['Rotate key', 'Reload', 'Test', 'Remove']) {
@@ -650,7 +648,7 @@ describe('connections list', () => {
     expect(row).toHaveTextContent('Model API · anthropic');
     await waitFor(() =>
       expect(row).toHaveTextContent(
-        /Key set Nov \d, 2026 \d\d:\d\d · Works with chat.completion, claude, opencode, pi/
+        /Key set Nov \d, 2026 \d\d:\d\d · Works with chat.completion, tooled/
       )
     );
     expect(within(row).getByText('Key rejected')).toBeVisible();

@@ -49,7 +49,7 @@ function graphOf(steps: ReturnType<typeof step>[]): CanvasGraph {
 }
 
 const agent = (index: number, values = {}, depends: string[] = []) =>
-  step(index, 'agent.run', { provider: 'claude', ...values }, depends);
+  step(index, 'agent.run', { provider: 'tooled', ...values }, depends);
 
 function subKeys(graph: CanvasGraph): string[] {
   return graph.nodes
@@ -102,7 +102,7 @@ describe('AI slots of a step', () => {
   it('draws the Model node and a "+" for each empty slot', () => {
     const graph = graphOf([
       agent(0),
-      step(1, 'harness.run', { provider: 'claude' }),
+      step(1, 'harness.run', { provider: 'tooled' }),
     ]);
 
     expect(subKeys(withAiSlots(graph, true))).toEqual([
@@ -147,7 +147,7 @@ describe('AI slots of a step', () => {
 steps:
   - action: agent.run
     with:
-      provider: claude
+      provider: tooled
       prompt: hi
       dags: [{ name: lookup }, { bad: 1 }]
       mcp_servers: [github, { name: docs, url: "https://x" }]
@@ -190,7 +190,7 @@ steps:
 
     expect(
       tools('agent.run', {
-        provider: 'codex',
+        provider: 'paired',
         tools: { builtin: { read: true } },
         mcp_servers: ['github'],
       })
@@ -200,7 +200,7 @@ steps:
     ]);
     expect(
       tools('agent.run', {
-        provider: 'claude',
+        provider: 'tooled',
         tools: { builtin: { read: 'yes', shell: true, bash: true } },
       })
     ).toEqual([
@@ -209,7 +209,7 @@ steps:
       ...yamlOnly('builtin', 'with.tools'),
     ]);
     expect(
-      tools('agent.run', { provider: 'claude', tools: { other: [1] } })
+      tools('agent.run', { provider: 'tooled', tools: { other: [1] } })
     ).toEqual(yamlOnly('builtin', 'with.tools'));
     expect(tools('chat.completion', { tools: { builtin: {} } })).toEqual(
       yamlOnly('dag', 'with.tools')
@@ -236,7 +236,7 @@ x-builtin: &builtin { read: true }
 steps:
   - action: agent.run
     with:
-      provider: claude
+      provider: tooled
       prompt: hi
       mcp_servers: *servers
       tools: { builtin: *builtin }
@@ -257,7 +257,7 @@ steps:
 steps:
   - name: a
     action: agent.run
-    with: &w { provider: claude, prompt: hi, tools: { builtin: { read: true } } }
+    with: &w { provider: tooled, prompt: hi, tools: { builtin: { read: true } } }
   - name: b
     action: agent.run
     with: { <<: *w, prompt: again }
@@ -291,7 +291,7 @@ steps:
   - action: agent.run
     with: &w
       <<: *w
-      provider: claude
+      provider: tooled
 `);
     expect((graph.nodes[0] as CanvasNodeWithRoutes).ai).toBeUndefined();
     expect(subKeys(withAiSlots(graph, true))).toEqual([]);
@@ -303,7 +303,7 @@ steps:
 steps:
   - &base
     action: agent.run
-    with: { provider: claude, prompt: hi, skills: [review] }
+    with: { provider: tooled, prompt: hi, skills: [review] }
 `);
     expect((graph.nodes[0] as CanvasNodeWithRoutes).ai?.skills).toEqual([
       { kind: 'skill', name: 'review', path: 'with.skills' },
@@ -363,7 +363,7 @@ steps:
         yamlGraph(`
 steps:
   - action: agent.run
-    with: { provider: claude, connection: main, model: opus, prompt: hi }
+    with: { provider: tooled, connection: main, model: opus, prompt: hi }
 `)
       )
     ).toEqual({ name: 'opus', via: 'main', more: 0 });
@@ -372,10 +372,10 @@ steps:
         yamlGraph(`
 steps:
   - action: agent.run
-    with: { provider: claude, model: sonnet, prompt: hi }
+    with: { provider: tooled, model: sonnet, prompt: hi }
 `)
       )
-    ).toEqual({ name: 'sonnet', via: 'claude', more: 0 });
+    ).toEqual({ name: 'sonnet', via: 'tooled', more: 0 });
     expect(
       modelOf(
         yamlGraph(`
@@ -401,7 +401,7 @@ steps:
 llm: { connection: openai-team, model: gpt-5 }
 steps:
   - action: agent.run
-    with: { provider: codex, prompt: hi }
+    with: { provider: paired, prompt: hi }
 `)
       )
     ).toEqual({ name: 'gpt-5', via: 'openai-team', more: 0 });

@@ -61,7 +61,7 @@ function dagText(action: string, ...withLines: string[]): string {
 }
 
 const agent = (...lines: string[]) =>
-  dagText('agent.run', 'provider: claude', 'prompt: hi', ...lines);
+  dagText('agent.run', 'provider: tooled', 'prompt: hi', ...lines);
 const chat = (...lines: string[]) =>
   dagText('chat.completion', 'prompt: hi', ...lines);
 
@@ -321,7 +321,7 @@ describe.skipIf(!realSchema)('AI step sections', () => {
         'steps:',
         '  - name: s',
         '    action: agent.run',
-        '    with: { provider: claude, prompt: hi }',
+        '    with: { provider: tooled, prompt: hi }',
         '    output_schema:',
         '      type: object',
         '      properties:',
@@ -451,7 +451,7 @@ describe.skipIf(!realSchema)('AI step sections', () => {
       'steps:',
       '  - name: s',
       '    action: agent.run',
-      '    with: { provider: claude, prompt: hi }',
+      '    with: { provider: tooled, prompt: hi }',
       '',
     ].join('\n');
     const result = applyEdit(text, {
@@ -494,7 +494,7 @@ describe.skipIf(!realSchema)('AI step sections', () => {
         '  - &base',
         '    name: s',
         '    action: agent.run',
-        '    with: { provider: claude, prompt: hi }',
+        '    with: { provider: tooled, prompt: hi }',
         '  - <<: *base',
         '    name: t',
         '',
