@@ -125,6 +125,7 @@ func (a *API) requiredConnectionIssues(dag *ir.DAG) []api.ValidationIssue {
 	}
 	return issues
 }
+
 // oauthBlockDeprecations are what the editor says of a mail oauth block,
 // keyed by the block's provider. A provider that no connection replaces
 // yet, such as google_service_account, has none.
