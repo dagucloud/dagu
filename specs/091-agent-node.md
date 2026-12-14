@@ -99,17 +99,18 @@ that the step checked, in a work directory of its own.
 The key `with.sandbox` runs the CLI as [Spec 103](103-agent-sandbox.md#status) states, and a run
 that sets it goes only to a worker with a sandbox ([Spec 092](092-agent-workers.md#routing)).
 
-A `claude` step with `mcp_servers` in a local run reaches the MCP gateway of each attempt through
-the [Loopback Listener](095-mcp-servers.md#loopback-listener) of Spec 095, with the flags of
-[Flags of the claude provider](#flags-of-the-claude-provider) and the check at start of [Stream of
-claude](#stream-of-claude). No worker runs a DAG with such a step yet.
+A `claude` step with `mcp_servers` reaches the MCP gateway of each attempt through the [Loopback
+Listener](095-mcp-servers.md#loopback-listener) of Spec 095, with the flags of [Flags of the claude
+provider](#flags-of-the-claude-provider) and the check at start of [Stream of
+claude](#stream-of-claude), in a local run and on a worker
+([Spec 095](095-mcp-servers.md#on-a-worker)).
 
 The editor form of an agent node has the sections of the [UI contract](#ui-contract), with the
 switch of `sandbox` in Limits.
 
-Not implemented: `codex` on Windows; the MCP gateway of a `codex` step and of a step on a worker;
-the other admission errors of Spec 093; and the rest of the UI contract: the slots of the canvas
-and the sandbox mark of the agent card.
+Not implemented: `codex` on Windows; the MCP gateway of a `codex` step; the other admission errors
+of Spec 093; and the rest of the UI contract: the slots of the canvas and the sandbox mark of the
+agent card.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default, or for `codex` a proposal. See [Open items](#open-items).

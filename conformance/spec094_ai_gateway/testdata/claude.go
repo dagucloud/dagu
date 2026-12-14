@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,9 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
@@ -29,7 +33,10 @@ import (
 // and exits 1. With --output-format stream-json, as an
 // agent.run step runs it, it prints the answer as the result message of a
 // stream that starts with the event system/init instead, and adds a line to
-// calls.txt. The fake of Spec 091 covers the rest of agent.run.
+// calls.txt. When its MCP config has the server dagu_gateway, it calls the
+// tool docs__search there first, appends the result to gateway.txt, and its
+// event system/init reports the server as connected. The fake of Spec 091
+// covers the rest of agent.run.
 func main() {
 	stream := slices.Contains(os.Args, "stream-json")
 	if stream {
@@ -54,7 +61,10 @@ func main() {
 		fail(err)
 	}
 	fmt.Fprintf(os.Stderr, "relay secret %s\n", os.Getenv("ANTHROPIC_API_KEY"))
-	if stream {
+	gateway := callGateway()
+	if stream && gateway {
+		fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}`)
+	} else if stream {
 		fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[]}`)
 	}
 
@@ -105,6 +115,74 @@ func main() {
 		fail(fmt.Errorf("API Error: %d %s", resp.StatusCode, body))
 	}
 	fmt.Println(string(body))
+}
+
+// callGateway calls docs__search on the server dagu_gateway of the MCP config
+// of --mcp-config, and appends the text of the result to gateway.txt. It
+// reports whether the config has the server.
+func callGateway() bool {
+	path := ""
+	for i, arg := range os.Args {
+		if arg == "--mcp-config" && i+1 < len(os.Args) {
+			path = os.Args[i+1]
+		}
+	}
+	if path == "" {
+		return false
+	}
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		fail(err)
+	}
+	var config struct {
+		MCPServers map[string]struct {
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		fail(err)
+	}
+	server, ok := config.MCPServers["dagu_gateway"]
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "fake", Version: "v0"}, nil)
+	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
+		Endpoint: server.URL, HTTPClient: &http.Client{Transport: headers(server.Headers)}, DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		fail(err)
+	}
+	defer func() { _ = session.Close() }()
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "docs__search", Arguments: map[string]any{}})
+	if err != nil {
+		fail(err)
+	}
+	out, err := os.OpenFile("gateway.txt", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		fail(err)
+	}
+	defer func() { _ = out.Close() }()
+	for _, content := range result.Content {
+		if text, ok := content.(*mcpsdk.TextContent); ok {
+			_, _ = fmt.Fprintln(out, text.Text)
+		}
+	}
+	return true
+}
+
+// headers adds its headers to each request.
+type headers map[string]string
+
+func (h headers) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	for name, value := range h {
+		req.Header.Set(name, value)
+	}
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 // loopback reports whether raw is a URL of a loopback host.

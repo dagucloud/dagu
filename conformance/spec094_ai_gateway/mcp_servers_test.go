@@ -334,3 +334,65 @@ steps:
 	}
 	require.True(t, holdsText(t, coordinatorHome, "mcp call docs search: ok in "), "the step log has the line of the call")
 }
+
+// An agent.run step and a harness.run step of claude with mcp_servers run on
+// a worker that holds no credential of the server: each CLI reaches the
+// gateway of its attempt on the worker, the coordinator calls the server,
+// the CLI gets the result without the token, and no file of the worker, of
+// the coordinator, or of the run holds the token (Spec 095 "On a Worker").
+func TestWorkerClaudeMCPServers(t *testing.T) {
+	t.Parallel()
+	ip := outboundIP(t)
+	var calls sync.Map
+	mcp, mcpEnv := newStaticMCP(t, &calls, ip)
+	env, store, _ := gatewayHome(t, startOn(t, &provider{}, ip))
+	addDocs(t, store, mcp.URL)
+	dagu := harness.NewRunner(t)
+	workerHome := startDistributed(t, dagu, append(env, mcpEnv...), claudeEnv(t, dagu, nil)...)
+	dagu.WriteFile("mcp_claude_worker.yaml", fmt.Sprintf(`working_dir: %q
+labels: [workspace=ops]
+worker_selector:
+  spec094: "true"
+type: chain
+steps:
+  - name: agent
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Find the release notes.
+      mcp_servers:
+        - connection: docs
+          unattended: [search]
+  - name: review
+    action: harness.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Find the release notes.
+      mcp_servers:
+        - connection: docs
+          unattended: [search]
+`, dagu.ProjectPath(".")))
+
+	const runID = "spec095-worker-mcp-claude"
+	dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "mcp_claude_worker.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "mcp_claude_worker.yaml", "Succeeded")
+
+	_, searched := calls.Load("search")
+	require.True(t, searched)
+	results, err := os.ReadFile(dagu.ProjectPath("gateway.txt"))
+	require.NoError(t, err)
+	require.Equal(t, 2, strings.Count(string(results), "found the notes for "), "each CLI got the result")
+	require.NotContains(t, string(results), mcpSecret)
+
+	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	for _, dir := range []string{workerHome, coordinatorHome, dagu.ProjectPath(".")} {
+		eachFile(t, dir, func(path, text string) {
+			require.NotContains(t, text, mcpSecret, path)
+		})
+	}
+	require.True(t, holdsText(t, coordinatorHome, "mcp call docs search: ok in "), "the step log has the line of the call")
+}
