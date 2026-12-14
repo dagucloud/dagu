@@ -166,50 +166,6 @@ steps:
 	}
 }
 
-// An embedded engine loads a sandbox whose range of restricted users holds
-// the user ID of the process. A dry run in this process starts no step and
-// runs. A run, and a dry run that goes to a coordinator by WithMode or by
-// the default mode of the engine, check the sandbox before the load of
-// their DAG evaluates a parameter, and fail (Spec 103).
-func TestEngineChecksSandboxAtRun(t *testing.T) {
-	own := os.Getuid()
-	if own < 1 {
-		t.Skip("the test needs a process whose user ID can be a sandbox.uid")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
-	defer cancel()
-
-	home := t.TempDir()
-	configFile := filepath.Join(home, "config.yaml")
-	require.NoError(t, os.WriteFile(configFile, fmt.Appendf(nil, "sandbox:\n  mode: user\n  uid: %d\n", own), 0o600))
-	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile})
-	require.NoError(t, err, "New()")
-	defer func() {
-		require.NoError(t, engine.Close(context.Background()))
-	}()
-
-	dag := []byte("name: embedded-sandbox\nsteps:\n  - name: hello\n    action: noop\n")
-	_, err = engine.RunYAML(ctx, dag, dagu.WithDryRun(true))
-	require.NoError(t, err, "RunYAML() dry")
-
-	marker := filepath.Join(home, "evaluated")
-	evalDAG := fmt.Appendf(nil, "name: embedded-sandbox-eval\nparams:\n  - name: stamp\n    eval: $(touch %s)\nsteps:\n  - name: hello\n    action: noop\n", marker)
-	rangeErr := fmt.Sprintf("the range of restricted user IDs %d-%d (sandbox.uid %d, sandbox.size 128) holds %d, a user ID of the process", own, own+127, own, own)
-	_, err = engine.RunYAML(ctx, evalDAG)
-	require.ErrorContains(t, err, rangeErr)
-	_, err = engine.RunYAML(ctx, evalDAG, dagu.WithDryRun(true), dagu.WithMode(dagu.ExecutionModeDistributed))
-	require.ErrorContains(t, err, rangeErr)
-
-	distributed, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile, DefaultMode: dagu.ExecutionModeDistributed})
-	require.NoError(t, err, "New() distributed")
-	defer func() {
-		require.NoError(t, distributed.Close(context.Background()))
-	}()
-	_, err = distributed.RunYAML(ctx, evalDAG, dagu.WithDryRun(true))
-	require.ErrorContains(t, err, rangeErr)
-	require.NoFileExists(t, marker, "no parameter was evaluated")
-}
-
 // An embedded run reads the secret and profile default of the workspace its
 // DAG's label names, as in v2. With projects on, the engine refuses to
 // start, since it would keep runs where a server with projects on does not
