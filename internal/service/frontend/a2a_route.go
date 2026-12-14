@@ -35,19 +35,14 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		MaxWait:  srv.config.Server.A2A.MaxWait,
 		// The public URL already includes the base path.
 		AgentURL: func(project, id string) string {
-			url := strings.TrimRight(srv.publicURL(), "/") + "/a2a/agents/"
-			if project != "" {
-				url += project + "/"
-			}
-			return url + id
+			return strings.TrimRight(srv.publicURL(), "/") + "/a2a/agents/" + project + "/" + id
 		},
 	}
 	r.Group(func(r chi.Router) {
 		r.Use(auth.ClientIPMiddleware())
 		r.Use(srv.a2aAuthMiddleware)
 		r.Get(catalog, agents.Catalog)
-		// A path that names no project reaches the default project's agents,
-		// as before projects.
+		// A path that names no project reaches the default project's agents.
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)
 		r.Get(base+"/agents/{project}/{id}/.well-known/agent-card.json", agents.Card)

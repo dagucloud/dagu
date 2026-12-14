@@ -122,8 +122,7 @@ func TestCatalogIgnoresEndedRequest(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logs.String(), "Invalid A2A publishing file"), logs.String())
 }
 
-// projectList serves the agents of several projects, as while projects are
-// on.
+// projectList serves the agents of several projects.
 type projectList []Project
 
 func (l projectList) Get(_ context.Context, name string) (Project, error) {
@@ -137,8 +136,8 @@ func (l projectList) Get(_ context.Context, name string) (Project, error) {
 
 func (l projectList) List(context.Context) ([]Project, error) { return l, nil }
 
-// With projects on, a project whose publishing folder cannot be read is left
-// out of the AI Catalog, and the agents of the other projects stay listed.
+// A project whose publishing folder cannot be read is left out of the AI
+// Catalog, and the agents of the other projects stay listed.
 func TestCatalogLeavesOutUnreadableProject(t *testing.T) {
 	g := newRig(t, time.Second)
 	unreadable := filepath.Join(t.TempDir(), "a2a")

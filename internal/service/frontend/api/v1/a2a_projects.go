@@ -21,8 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 )
 
-// A2AProjects returns the projects whose agents A2A requests reach. While
-// projects are off, it serves the API's own DAGs. While they are on, it
+// A2AProjects returns the projects whose agents A2A requests reach. It
 // serves each project the caller can see through that project's API, with
 // the caller's role there.
 func (a *API) A2AProjects() a2ainbound.Projects {
@@ -36,12 +35,6 @@ type a2aProjects struct {
 
 func (p a2aProjects) Get(ctx context.Context, name string) (a2ainbound.Project, error) {
 	a := p.api
-	if a.projectRequests == nil {
-		if name != "" {
-			return a2ainbound.Project{}, a2ainbound.ErrAgentNotFound
-		}
-		return p.project(a, nil)
-	}
 	access, err := a.projectAccessFor(ctx, cmp.Or(name, project.DefaultName))
 	var apiErr *Error
 	switch {
@@ -57,13 +50,6 @@ func (p a2aProjects) Get(ctx context.Context, name string) (a2ainbound.Project, 
 
 func (p a2aProjects) List(ctx context.Context) ([]a2ainbound.Project, error) {
 	a := p.api
-	if a.projectRequests == nil {
-		agents, err := p.project(a, nil)
-		if err != nil {
-			return nil, err
-		}
-		return []a2ainbound.Project{agents}, nil
-	}
 	user, err := a.projectCaller(ctx)
 	if err != nil {
 		return nil, err
@@ -89,28 +75,18 @@ func (p a2aProjects) List(ctx context.Context) ([]a2ainbound.Project, error) {
 }
 
 // open returns the agents of the project of access, served by the project's
-// API.
+// API with the caller's access there.
 func (p a2aProjects) open(access projectaccess.Access) (a2ainbound.Project, error) {
 	target, ok := p.api.projectAPIs(access.Project)
 	if !ok {
 		return a2ainbound.Project{}, fmt.Errorf("project %s is not open yet", access.Project.Name)
 	}
-	return p.project(target, &access)
-}
-
-// project returns the agents that target serves. access is the caller's
-// access to target's project while projects are on, and nil otherwise.
-func (p a2aProjects) project(target *API, access *projectaccess.Access) (a2ainbound.Project, error) {
 	registry, err := target.a2aRegistry()
 	if err != nil {
 		return a2ainbound.Project{}, err
 	}
-	var name string
-	if access != nil {
-		name = access.Project.Name
-	}
 	return a2ainbound.Project{
-		Name:     name,
+		Name:     access.Project.Name,
 		Registry: registry,
 		Backend:  a2aBackend{api: target, access: access, admitting: p.admitting},
 	}, nil
@@ -146,14 +122,14 @@ func (a *API) a2aRegistry() (*a2apub.Registry, error) {
 }
 
 // loadA2ADAG loads the DAG that a publishing file names, as a REST enqueue
-// loads it. While projects are on, a library DAG publishes nothing, since
-// its runs cannot be queued.
+// loads it. A library DAG publishes nothing, since its runs cannot be
+// queued.
 func (a *API) loadA2ADAG(ctx context.Context, name string) (*ir.DAG, error) {
 	dag, err := a.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	if err != nil {
 		return nil, err
 	}
-	if a.projectRequests != nil && a.config.Paths.AltDAGsDir != "" && dag.Location != "" && a.inLibraryDir(dag.Location) {
+	if a.config.Paths.AltDAGsDir != "" && dag.Location != "" && a.inLibraryDir(dag.Location) {
 		return nil, fmt.Errorf("%s is a library DAG, which cannot be published since its runs cannot be queued: publish a DAG of the project instead",
 			dag.Location)
 	}
