@@ -657,6 +657,7 @@ and its consumer accept:
 | Consumer | Protocols, in order |
 | --- | --- |
 | `chat.completion` | `anthropic-messages`, `openai-chat` |
+| `aider` | `openai-chat`, `anthropic-messages`, `gemini-generate-content` |
 | `claude` | `anthropic-messages` |
 | `cline` | `anthropic-messages`, `openai-chat`, `gemini-generate-content` |
 | `codex` | `openai-responses` |
@@ -676,6 +677,10 @@ admission with `protocol_mismatch`.
 `cline` takes no `openai-responses`: its provider for that API adds a
 hosted image tool that no setting removes, and its OpenAI-compatible
 provider sends no effort on it.
+
+`aider` takes no `openai-responses`: litellm, which sends its requests,
+reaches that API only under a model name with the prefix
+`openai/responses/`, which aider does not document.
 
 ### Policy
 
@@ -728,14 +733,15 @@ For a step with a model connection, an adapter:
 
 ### CLIs
 
-The values come from the help and documentation of Claude Code 2.1.332,
-cline 3.0.76, codex-cli 0.172.0, GitHub Copilot CLI 1.0.125, DeepSeek
-Harness (dsh) 0.3.0-rc.2, droid 1.33.0, gemini CLI 0.73.0, goose 1.63.0,
-Kilo Code CLI 7.8.40, opencode 2.5.1, pi 1.10.0, and Qwen Code 0.30.0.
-Each adapter's conformance test confirms them.
+The values come from the help and documentation of Aider 0.86.2, Claude
+Code 2.1.332, cline 3.0.76, codex-cli 0.177.4, GitHub Copilot CLI 1.0.125,
+DeepSeek Harness (dsh) 0.3.0-rc.2, droid 1.33.0, gemini CLI 0.73.0, goose
+1.63.0, Kilo Code CLI 7.8.40, opencode 2.5.1, pi 1.10.0, and Qwen Code
+0.30.0. Each adapter's conformance test confirms them.
 
 | CLI | Gateway | Removed | Model | Effort |
 | --- | --- | --- | --- | --- |
+| `aider` | Model settings `aider/extra_params`, which apply to every model, with the relay `base_url`, with `/v1beta` for the Gemini API, and the secret as `api_key` `os.environ/<variable>`. They are in `.aider.model.settings.yml` of a new home for each attempt, `HOME` and, on Windows, `USERPROFILE`, and `AIDER_MODEL_SETTINGS_FILE` names that file, so it loads after the model settings of the project. `.aider.model.metadata.json` of the home describes the model, so aider downloads no model catalog | Every `AIDER_`, `OPENAI_`, `ANTHROPIC_`, `GEMINI_`, and `LITELLM_` variable, `GOOGLE_API_KEY`, `USE_LITELLM_PROXY`, and `GITHUB_COPILOT_TOKEN`, which aider trades for a key at GitHub. The new home, so no login and no user config loads; git keeps the global config of the user, so the commits of aider keep the user's name. `PYTHON_DOTENV_DISABLED=1`, so no `.env` file of the user, the project, or `--env-file` loads. `AIDER_ANALYTICS`, `AIDER_CHECK_UPDATE`, `AIDER_SHOW_RELEASE_NOTES`, `AIDER_SHOW_MODEL_WARNINGS`, and `AIDER_DETECT_URLS` set to `false`, and `LITELLM_LOCAL_MODEL_COST_MAP=True`, so the CLI sends no analytics, checks for no update, opens no page of a warning, and fetches no URL of the prompt and no model catalog. `api-key`, `anthropic-api-key`, `openai-api-key`, `openai-api-base`, `set-env`, `env-file`, `model-settings-file`, `weak-model`, and `editor-model` are an `option_conflict` | `--model <provider>/<model>`, with the litellm provider of the protocol, `openai`, `anthropic`, or `gemini`, which keeps the protocol whatever the model ID. The same model is `--weak-model` and `--editor-model`, so every request names it | `--reasoning-effort` with `--no-check-model-accepts-settings`, since aider otherwise drops the level for a model outside its own list: `low` to `max` on `openai-chat`. None on `anthropic-messages` and `gemini-generate-content`, where litellm sends the level of aider in no field of the API |
 | `claude` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Every other `ANTHROPIC_` variable, every `CLAUDE_CODE_USE_` variable, `CLAUDE_CODE_OAUTH_TOKEN`. A new, empty `CLAUDE_CONFIG_DIR` for each attempt, with `--setting-sources user`, so no project or local settings file loads. `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so the CLI ignores the provider, endpoint, and credential variables of any settings file | `--model` | `--effort`: `low` to `max` |
 | `cline` | The last used provider of a generated `providers.json` in `data/settings` of a new `CLINE_DIR` for each attempt, a private folder where the CLI keeps its settings and sessions: `anthropic`, `openai-compatible` or `gemini` for the protocol, with the relay `baseUrl`. The relay secret in `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` | Every `CLINE_`, `ANTHROPIC_`, `OPENAI_`, `GEMINI_` and `GOOGLE_GENERATIVE_AI_` variable, so no other config folder, provider, route or key loads. `CLINE_SESSION_BACKEND_MODE=local`, so the session runs in the process of the CLI and no hub daemon outlives the attempt with its key. `CLINE_TELEMETRY_DISABLED=1` and `CLINE_NO_AUTO_UPDATE=1`. The options `key`, `config`, `data-dir` and `zen` are an `option_conflict` | `--model` | `--thinking`: `low` to `xhigh` |
 | `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key`, a variable that holds the relay secret, as command-line overrides, which the CLI reads above its user and project config files | Every `OPENAI_` and `CODEX_` variable, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `CODEX_API_KEY` among them. A new, empty `CODEX_HOME` for each attempt, so no login and no user config loads; a project config cannot set the provider | `-m` | `model_reasoning_effort`: the levels the model lists |
@@ -792,7 +798,7 @@ Each adapter's conformance test confirms them.
   managed config of the host ranks above the adapter, so an attempt of
   kilo on a model connection does not run while the host has one ([Spec
   091](091-agent-node.md#managed-config-of-kilo)).
-- Another built-in harness provider, such as `cursor` or `aider`, has no
+- Another built-in harness provider, such as `cursor` or `amp`, has no
   adapter. A step that gives it `connection` fails validation with
   `adapter_missing`.
 

@@ -36,9 +36,10 @@ then the errors of its capabilities.
 
 The driven providers are `claude`, `cline`, `codex`, `copilot`, `deepseek`, `droid`, `gemini`,
 `goose`, `kilo`, `opencode`, `pi` and `qwen`. Every other built-in CLI, `aider`, `amp`, `cursor` and
-`kiro`, runs as a [text agent](#text-and-acp-agents) on its own sign-in, since none of them has an
-adapter of [Spec 093](093-model-connections.md#clis). An entry of `harnesses` runs as a text agent,
-or as an ACP agent with `protocol: acp`.
+`kiro`, runs as a [text agent](#text-and-acp-agents): `aider` on a model connection, through its
+adapter of [Spec 093](093-model-connections.md#clis), and the others on their own sign-in, since
+none of them has one. An entry of `harnesses` runs as a text agent, or as an ACP agent with
+`protocol: acp`.
 
 A driven provider has every capability of [Capabilities](#capabilities) but those that this table
 lists, and the built-in tools that it names. Tools joined by "and" turn on only together, and
@@ -372,7 +373,10 @@ the model connection of the step, as [Model](#model) states, and any other on it
 
 - A text agent is a built-in CLI or an entry with no `protocol`. Its stdout, up to 64 MiB and with
   no final line end, is the text result. A larger stdout fails the attempt. An exit code other
-  than 0 fails the attempt with the kind `error` and the reason `exit`.
+  than 0 fails the attempt with the kind `error` and the reason `exit`. On a model connection, an
+  exit code of 0 after the gateway gave the latest model request of the attempt a reason of
+  [Failure Reasons](094-ai-gateway.md#failure-reasons) fails the attempt with that reason and its
+  kind, since a CLI such as `aider` exits with 0 after a failed model request.
 - An ACP agent is an entry with `protocol: acp`. The text of its answer is the text result. Dagu
   denies each permission that the agent asks for. A failed turn fails the attempt with the kind
   `error` and the reason `turn_failed`.
@@ -557,13 +561,13 @@ The step exit code is 77 for `auth_required` and 75 for `rate_limited`. For `err
 process exit code, or 1. A workflow can select these codes with `continue_on` and `retry_policy`.
 
 The section of each provider states how Dagu reads the kind and the reason from the CLI. When the
-outcome of the CLI is a failure, or the check at start fails, and no stop or timeout ended the
-attempt, the last outcome that the relay of the attempt recorded decides: when the gateway gave the
-latest model request a reason of [Failure Reasons](094-ai-gateway.md#failure-reasons) of Spec 094,
-that reason and its kind replace those that Dagu reads from the CLI. The section of each provider
-states its exceptions for the check at start. When the outcome of the CLI is `ok` and the check at
-start passed or did not apply, a failure to save the stream, to validate the result or to write
-stdout keeps its own kind and reason.
+outcome of the CLI is a failure, the check at start fails, or a text agent on a model connection
+exits with 0, and no stop or timeout ended the attempt, the last outcome that the relay of the
+attempt recorded decides: when the gateway gave the latest model request a reason of
+[Failure Reasons](094-ai-gateway.md#failure-reasons) of Spec 094, that reason and its kind replace
+those that Dagu reads from the CLI. The section of each provider states its exceptions for the check
+at start. When the outcome of the CLI is `ok` and the check at start passed or did not apply, a
+failure to save the stream, to validate the result or to write stdout keeps its own kind and reason.
 
 **Authentication.** An attempt of the kind `auth_required` fails the step with the code 77. Dagu
 does not wait and `retry_policy` does not retry it. A new attempt with the same credential cannot
