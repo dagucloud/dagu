@@ -40,7 +40,7 @@ All paths are under the server's base path.
 | Operation | Needs |
 | --- | --- |
 | Agent Card, AI Catalog entry, `SendMessage` | permission to run the agent's DAG, as REST enqueue |
-| `GetTask` | the run's `triggerSubject` equals the subject, and access to the run's workspace |
+| `GetTask` | the run's `triggerSubject` equals the subject, and access to the run's project |
 | `CancelTask` | the run's `triggerSubject` equals the subject, and permission to run the DAG |
 
 - A card, `SendMessage`, or any request other than a single `GetTask` or `CancelTask` without permission to run the DAG answers HTTP 404 (a batch or malformed body included). A body over 1 MiB answers 413 and an unreadable one 400.

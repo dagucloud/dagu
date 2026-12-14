@@ -134,8 +134,7 @@ Implemented so far:
   DAG's other uses of the connection.
 - `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
   DAG and read its connections ([Permissions](#permissions)): the model
-  connections of the DAG's project, or of its workspace while projects
-  are off, for a consumer of
+  connections of the DAG's project, for a consumer of
   [Choosing the Protocol](#choosing-the-protocol). A connection that
   serves none of the consumer's protocols is listed disabled, with the
   reason. Each other one lists the models of its stored catalog, with
@@ -158,13 +157,12 @@ Implemented so far:
   connection through the same Add.
 - Shared key and Share on the [Connections Page](#connections-page), for
   an admin only: Add of the Connections page offers Shared key, which
-  creates the key and shares it with picked projects, or all projects,
-  or workspaces while projects are off; a refused share keeps the key and
-  names the projects, and a pick shares it again. The page lists the
-  shared keys with their preset, origins, when the key was set, and
-  status, and a key's dialog shows where it is shared, with Share, Rotate
-  key, and Delete, which a key in use refuses with the connections that
-  use it. A connection on a shared key shows the key's name, has no
+  creates the key and shares it with picked projects, or all projects;
+  a refused share keeps the key and names the projects, and a pick
+  shares it again. The page lists the shared keys with their preset,
+  origins, when the key was set, and status, and a key's dialog shows
+  where it is shared, with Share, Rotate key, and Delete, which a key in
+  use refuses with the connections that use it. A connection on a shared key shows the key's name, has no
   Rotate key, and keeps Remove for a manager of its project.
 - The [Step Forms](#step-forms) of the visual editor, from `GET
   /model-choices`: the Agent CLI, Connection, Model, and Effort fields of
@@ -180,13 +178,11 @@ Implemented so far:
 - [Shared Keys](#shared-keys): `POST /oauth-apps` with `provider: model`,
   `PATCH /oauth-apps/{id}` for its name, key, `protocols`, and
   `models_url`, `POST /oauth-apps/{id}/shares` with picked projects, or
-  with all projects while projects are on, and `GET
-  /oauth-apps/{id}/shares`, the share list, all admin only. While
-  projects are off, a share picks workspaces. A connection on the key is
-  `connected` at once, shows the key's name and status, and serves the
-  key lookup, its catalog, which all its connections share, Test, and
-  `GET /model-choices`. A 401 to the key sets the app's status, and a
-  new key sets it back.
+  with all projects, and `GET /oauth-apps/{id}/shares`, the share list,
+  all admin only. A connection on the key is `connected` at once, shows
+  the key's name and status, and serves the key lookup, its catalog,
+  which all its connections share, Test, and `GET /model-choices`. A 401
+  to the key sets the app's status, and a new key sets it back.
 
 Not implemented yet: the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
