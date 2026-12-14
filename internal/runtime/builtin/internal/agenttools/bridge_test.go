@@ -345,6 +345,21 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	runs.mu.Unlock()
 	assert.Equal(t, []ir.SubDAGRun{{DAGRunID: ids[0], DAGName: "lookup"}, {DAGRunID: ids[1], DAGName: "quiet"}, {DAGRunID: ids[2], DAGName: "boom"}},
 		bridge.SubRuns(), "the record names the child run of each call, with no input value")
+
+	// The check reads the decoded arguments and the params of the child run,
+	// so the layout of the JSON text does not change it: a secret that only
+	// a layout spells refuses neither layout.
+	bridge.masker.Add(" : ")
+	callRaw := func(raw string) *mcpsdk.CallToolResult {
+		t.Helper()
+		result, err := bridge.handleCall(ctx, &mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Name: "lookup", Arguments: json.RawMessage(raw)}})
+		require.NoError(t, err, raw)
+		return result
+	}
+	for _, raw := range []string{`{"QUERY":"t-1"}`, `{"QUERY" : "t-1"}`} {
+		assert.False(t, callRaw(raw).IsError, raw)
+	}
+	assert.True(t, callRaw(`{"QUERY":"t : 1"}`).IsError, "a decoded value that holds the secret is refused")
 }
 
 // The bridge serves the tools of skills after the DAG tools. A call reads the

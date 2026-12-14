@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -259,7 +260,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
 	// A refused call never reaches the log of the call or a child run.
-	if b.holdsSecret(req.Params.Arguments) {
+	if b.holdsSecret(name, req.Params.Arguments) {
 		return b.errorResult("tool call refused: the arguments hold a secret of the run or of the attempt"), nil
 	}
 	skillTool := b.executor.registry.isSkillTool(name)
@@ -295,22 +296,43 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}, nil
 }
 
-// holdsSecret reports whether arguments hold a secret of the bridge: in the
-// text of the request, or in a name or a value that a child run would get.
-func (b *Bridge) holdsSecret(arguments json.RawMessage) bool {
-	if b.masker.Matches(string(arguments)) {
-		return true
-	}
+// holdsSecret reports whether the arguments of a call of the tool name hold
+// a secret of the bridge: in a decoded name or value at any depth, or in the
+// params that the child run would get. Arguments that do not decode hold
+// none, since the call fails before it starts a child run.
+func (b *Bridge) holdsSecret(name string, arguments json.RawMessage) bool {
 	var args map[string]any
-	if err := json.Unmarshal(arguments, &args); err != nil {
-		return false
-	}
-	for name, value := range args {
-		if b.masker.Matches(name) || b.masker.Matches(formatArgValue(value)) {
-			return true
+	if len(arguments) > 0 {
+		if err := json.Unmarshal(arguments, &args); err != nil {
+			return false
 		}
 	}
-	return false
+	if holdsMatch(args, b.masker.Matches) {
+		return true
+	}
+	var fixed map[string]string
+	if info, ok := b.executor.registry.tools[name]; ok {
+		fixed = info.Fixed
+	}
+	return b.masker.Matches(buildParamString(applyFixedArgs(args, fixed)))
+}
+
+// holdsMatch reports whether matches finds a key or a value of value, a
+// decoded JSON value, at any depth.
+func holdsMatch(value any, matches func(string) bool) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, item := range v {
+			if matches(key) || holdsMatch(item, matches) {
+				return true
+			}
+		}
+		return false
+	case []any:
+		return slices.ContainsFunc(v, func(item any) bool { return holdsMatch(item, matches) })
+	default:
+		return matches(formatArgValue(v))
+	}
 }
 
 // resultText masks the secrets in text and cuts it at the result limit.
