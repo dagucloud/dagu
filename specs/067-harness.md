@@ -2,15 +2,11 @@
 
 ## Status
 
-Partially implemented. [MCP servers](#mcp-servers) is not implemented
-yet: this version refuses `mcp_servers` at load, as
-[Step shape and invocation building](#step-shape-and-invocation-building)
-states. A run saved before the refusal meets it too: a retry, a restart,
-a start from the run, or the pickup of a queued run for execution loads
-its DAG from the saved YAML again, and fails before any step runs. A task that a coordinator
-dispatched before an upgrade can still reach an older worker, which
-passes the key to the CLI as a flag. [MCP servers](#mcp-servers)
-replaces the refusal for `claude`.
+Partially implemented. [MCP servers](#mcp-servers) is implemented for
+`claude` in a local run. `dagu validate` refuses `mcp_servers` on a step
+with an attempt of another provider, and no worker runs a step with
+`mcp_servers` yet, as Spec 095 [Status](095-mcp-servers.md#status)
+states.
 
 ## Scope
 
@@ -35,7 +31,7 @@ This spec covers:
 - any other `with:` key becomes a CLI flag passed to the provider's
   binary: a boolean `true` becomes a bare flag, a string or number becomes
   `--key value`, and an array repeats `--key` once per element; the
-  exception is `mcp_servers`, which this version refuses
+  exception is `mcp_servers`, the MCP servers of the step
 - the top-level `harnesses:` block, which defines a named, reusable custom
   provider (`binary`, `prefix_args`, `prompt_mode`, `prompt_flag`,
   `prompt_position`, `flag_style`, `option_flags`) that a step selects via
@@ -135,11 +131,8 @@ For a custom (`harnesses:`-defined) provider, the invocation is built as:
    prompt.
 
 The input keys `prompt`, `prompt_files` and `stdin`, and executor options `provider`,
-`fallback`, `skills`, and `managed`, do not become CLI flags. `mcp_servers`
-belongs to [Spec 095](095-mcp-servers.md): this version refuses a harness
-step or handler of the DAG that has it in any attempt it runs, its own or
-inherited from the DAG-level `harness:` defaults or a base config, including
-fallbacks. Defaults that no such step runs are not refused. Only that
+`fallback`, `skills`, and `managed`, do not become CLI flags. Neither does
+`mcp_servers`, which [MCP servers](#mcp-servers) describes. Only that
 spelling is reserved; `mcp-servers` stays a CLI flag. Other keys are sorted
 by key for deterministic ordering. Each key becomes `--key` (or `-key`
 when the definition's `flag_style` is `single_dash`) unless
@@ -284,6 +277,11 @@ attempt at the MCP gateway of that attempt through the CLI's adapter
 that the gateway offers, as for `agent.run`
 ([Spec 091](091-agent-node.md#flags-of-the-claude-provider)).
 
+Only the step itself takes `mcp_servers`. `dagu validate` refuses it in a
+`fallback` entry, and in DAG-level `harness:` defaults or a base config
+that a harness step or handler of the DAG inherits. Defaults that no such
+step runs are not refused.
+
 The step fails before its first attempt starts when:
 
 - an attempt of the step, `fallback` entries included, runs a provider
@@ -296,6 +294,11 @@ The step fails before its first attempt starts when:
   follows, and compares the rest without case, `-`, or `_`. For `claude`,
   the refused names are `mcpconfig`, `strictmcpconfig`, `allowedtools`,
   `disallowedtools`, and `permissionprompttool`.
+
+In this version only the adapter of `claude` is implemented; `codex` and a
+local ACP agent come later, as Spec 095 [Status](095-mcp-servers.md#status)
+states. `dagu validate` makes these checks for each attempt whose provider
+is not a reference.
 
 An attempt whose CLI exits with 0 before the gateway accepted a request
 with the attempt's secret fails the step with
@@ -346,6 +349,10 @@ binary, unlike a remote action's schema. It checks:
 - Skills on a fallback entry: `declare skills on the step`. Skills in
   DAG-level `harness:` defaults: `declare skills on each harness.run step
   with with.skills`.
+- `with.mcp_servers` that breaks a rule of
+  [MCP servers](#mcp-servers), on a provider without an MCP adapter for
+  example: `harness provider "pi" cannot use mcp_servers: Dagu has no MCP
+  adapter for pi; remove mcp_servers, or use claude`.
 - Skills with an unsupported provider: `harness skills are not supported
   for provider "<name>"`; with managed OpenCode: `harness skills do not
   support managed OpenCode`; on a containerized step: `skills require

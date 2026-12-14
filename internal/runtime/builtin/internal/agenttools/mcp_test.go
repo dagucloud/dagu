@@ -211,6 +211,28 @@ func TestMCPRateLimited(t *testing.T) {
 	}
 }
 
+// The hold of a 429 lasts into the next fallback attempt of the step: its
+// session refuses a call to the held connection, and sends one once the
+// time passes.
+func TestMCPKeepHolds(t *testing.T) {
+	t.Parallel()
+	f := newMCPFixture(t, unattended("search"))
+	f.gateway.answer = func(string) (*runctx.MCPResult, error) {
+		f.gateway.answer = nil
+		return nil, &runctx.MCPCallError{Outcome: runctx.MCPRateLimited, Text: "server responded with HTTP 429 Too Many Requests", RetryAfter: "30", RetryAt: f.clock.now().Add(30 * time.Second)}
+	}
+	require.Contains(t, f.call("docs__search", `{}`).Error, "rate_limited")
+
+	next := newMCPFixture(t, unattended("search"))
+	next.session.now = f.clock.now
+	next.session.KeepHolds(f.session)
+	assert.Equal(t, "rate_limited: the server asked to wait before the next call; retry after 30", next.call("docs__search", `{}`).Error)
+	assert.Empty(t, next.gateway.sent())
+	f.clock.advance(31 * time.Second)
+	assert.Empty(t, next.call("docs__search", `{}`).Error)
+	assert.Equal(t, []string{"search {}"}, next.gateway.sent())
+}
+
 // connection_changed holds for the server for the rest of the attempt, and
 // its later calls are neither checked nor sent.
 func TestMCPConnectionChanged(t *testing.T) {

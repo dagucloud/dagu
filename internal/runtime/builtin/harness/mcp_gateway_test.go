@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -379,4 +380,152 @@ func TestAgentRunClaudeGatewayStartFailures(t *testing.T) {
 	require.ErrorContains(t, err, `the tool "`+long+`" of mcp:docs gets the name "mcp__dagu_gateway__docs__`+long+`", of 65 characters, above the limit of 64`)
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 	assert.Equal(t, 1, gateway.attemptsEnded())
+}
+
+// newGatewayHarnessRun prepares a harness.run step of the fake claude with
+// config, whose mcp_servers name docs with search in unattended, in a run
+// whose MCP gateway is gateway, or that has none when gateway is nil.
+func newGatewayHarnessRun(t *testing.T, gateway *fakeMCPGateway, config map[string]any) (*cliRun, error) {
+	t.Helper()
+	var opts []runtime.ContextOption
+	if gateway != nil {
+		opts = append(opts, runtime.WithMCPGateway(gateway))
+	}
+	return setUpStep(t, "claude", ir.Step{
+		Name:              "review",
+		Commands:          []ir.CommandEntry{{Command: "Review."}},
+		ExecutorConfig:    ir.ExecutorConfig{Type: "harness", Config: config},
+		HarnessMCPServers: []ir.MCPServer{{Connection: gatewayConnection, Unattended: []string{"search"}}},
+	}, nil, opts...)
+}
+
+// A harness.run attempt of claude gets the gateway as its only MCP server, in
+// an MCP config with a secret of the attempt that no argument or variable of
+// the CLI holds and the step's logs mask, and the allow rule of each offered
+// tool. A call goes through the policy of the gateway, and the config, the
+// listener and the gateway's attempt end with the attempt (Spec 067 "MCP
+// servers").
+func TestHarnessRunClaudeMCPGateway(t *testing.T) {
+	t.Parallel()
+	gateway := &fakeMCPGateway{tools: []string{"search", "delete"}}
+	run, err := newGatewayHarnessRun(t, gateway, map[string]any{"provider": "claude"})
+	require.NoError(t, err)
+	env, done := run.start(t, run.ctx)
+
+	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
+	at := slices.Index(args, "--strict-mcp-config")
+	require.GreaterOrEqual(t, at, 0, "%q", args)
+	mcpConfig := args[at+2]
+	assert.Equal(t, []string{"--strict-mcp-config", "--mcp-config", mcpConfig, "--allowedTools",
+		"mcp__dagu_gateway__docs__search", "mcp__dagu_gateway__docs__delete"}, args[at:])
+	url, secret := gatewayServer(t, run)
+	assert.NotContains(t, strings.Join(args, "\n"), secret, "the secret is in no argument")
+	for name, value := range env {
+		assert.NotContains(t, value, secret, "the variable %s", name)
+	}
+	assert.Contains(t, env["NO_PROXY"], "127.0.0.1")
+	run.maskMu.Lock()
+	assert.Contains(t, run.masked, secret, "the step's logs mask the secret")
+	run.maskMu.Unlock()
+
+	ctx, session := connectGateway(t, url, secret)
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "docs__search", Arguments: map[string]any{"q": "notes"}})
+	require.NoError(t, err)
+	assert.Equal(t, `search answered {"q":"notes"}`, result.Content[0].(*mcpsdk.TextContent).Text)
+	result, err = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "docs__delete"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError, "a write tool outside unattended")
+	assert.Contains(t, run.stderr.String(), "mcp call docs search: ok in ")
+
+	run.exit(t, "0")
+	require.NoError(t, <-done)
+	assert.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
+	requireBridgeClosed(t, url, secret)
+	assert.Equal(t, 1, gateway.attemptsEnded())
+}
+
+// An attempt whose CLI exits with 0 without a request to the gateway, such as
+// a turn that only writes text, fails the step with gateway_unavailable and
+// starts no fallback attempt, since it may have had effects. A CLI that exits
+// non-zero falls back, and the fallback attempt gets a gateway of its own.
+func TestHarnessRunClaudeGatewayUnreached(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		code         string
+		want         string
+		fallback     bool
+		wantAttempts int
+	}{
+		"text only": {code: "0", want: "gateway_unavailable", wantAttempts: 1},
+		"failed":    {code: "3", want: "exit status 3", fallback: true, wantAttempts: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			gateway := &fakeMCPGateway{tools: []string{"search"}}
+			run, err := newGatewayHarnessRun(t, gateway, map[string]any{
+				"provider": "claude", "fallback": []any{map[string]any{"provider": "claude"}},
+			})
+			require.NoError(t, err)
+			_, done := run.start(t, run.ctx)
+			run.exit(t, tc.code)
+			err = <-done
+			require.ErrorContains(t, err, tc.want)
+			assert.Equal(t, tc.fallback, strings.Contains(run.stderr.String(), "trying fallback 2/2"))
+			assert.Equal(t, tc.wantAttempts, gateway.attemptsEnded())
+			assert.Empty(t, run.stdout.String())
+		})
+	}
+}
+
+// The step fails before any CLI starts when an attempt has an option that
+// sets the MCP servers or tool permissions of claude, runs a provider without
+// an MCP adapter, or the step runs in a container, and when the run has no
+// MCP gateway (Spec 067 "MCP servers").
+func TestHarnessRunMCPRefusedBeforeLaunch(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		config map[string]any
+		want   string
+	}{
+		"allowed_tools":         {config: map[string]any{"allowed_tools": "Bash"}, want: `option "allowed_tools"`},
+		"allowedTools":          {config: map[string]any{"allowedTools": "Bash"}, want: `option "allowedTools"`},
+		"mcp-config with value": {config: map[string]any{"--mcp-config=x": true}, want: `option "--mcp-config=x"`},
+		"fallback option": {
+			config: map[string]any{"fallback": []any{map[string]any{"provider": "claude", "disallowed-tools": "Bash"}}},
+			want:   `option "disallowed-tools"`,
+		},
+		"unsupported fallback": {
+			config: map[string]any{"fallback": []any{map[string]any{"provider": "pi"}}},
+			want:   `harness provider "pi" cannot use mcp_servers`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			config := map[string]any{"provider": "claude"}
+			maps.Copy(config, tc.config)
+			_, err := newGatewayHarnessRun(t, &fakeMCPGateway{tools: []string{"search"}}, config)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+
+	t.Run("container", func(t *testing.T) {
+		t.Parallel()
+		_, err := setUpStep(t, "claude", ir.Step{
+			Name: "review", Commands: []ir.CommandEntry{{Command: "Review."}},
+			ExecutorConfig:    ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}},
+			Container:         &ir.Container{Image: "alpine"},
+			HarnessMCPServers: []ir.MCPServer{{Connection: gatewayConnection}},
+		}, nil, runtime.WithMCPGateway(&fakeMCPGateway{}))
+		require.ErrorIs(t, err, ir.ErrHarnessMCPContainer)
+	})
+
+	t.Run("no gateway", func(t *testing.T) {
+		t.Parallel()
+		run, err := newGatewayHarnessRun(t, nil, map[string]any{
+			"provider": "claude", "fallback": []any{map[string]any{"provider": "claude"}},
+		})
+		require.NoError(t, err)
+		require.ErrorContains(t, run.exec.Run(run.ctx), "gateway_unavailable")
+		assert.NoFileExists(t, filepath.Join(run.out, "args"), "no CLI started")
+	})
 }

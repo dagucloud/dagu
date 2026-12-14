@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
@@ -109,6 +110,9 @@ type harnessExecutor struct {
 	// and managedJobGracePeriod when set.
 	reconcileInterval time.Duration
 	jobGracePeriod    time.Duration
+	// mcpSession is the MCP gateway policy of the latest attempt, whose
+	// holds of a 429 the next attempt keeps.
+	mcpSession *agenttools.MCPSession
 
 	// container-run state (SDK path); set under mu while a containerized step runs
 	containerClient *dockerexec.Client
@@ -383,6 +387,9 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 			}
 			return err
 		}
+		if _, final := errors.AsType[noFallbackError](err); final {
+			return err
+		}
 		if i+1 < len(e.configs) {
 			next := e.configs[i+1]
 			_, _ = fmt.Fprintf(
@@ -495,6 +502,19 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		stderr = conn.stepLog
 		cfg.flags = conn.flags(cfg.flags)
 	}
+	var gateway *attemptGateway
+	if e.step.HarnessMCPServers != nil {
+		if conn == nil {
+			// The gateway writes the line of each call beside the CLI's stderr.
+			stderr = &lockedWriter{w: stderr}
+		}
+		var err error
+		if gateway, err = e.startAttemptGateway(ctx, stderr); err != nil {
+			e.exitCode = 1
+			return nil, err
+		}
+		defer gateway.close()
+	}
 
 	e.mu.Lock()
 	// Checked under the lock that registers the backend, so a stop either
@@ -512,6 +532,9 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		e.exitCode = 1
 		e.mu.Unlock()
 		return nil, err
+	}
+	if gateway != nil {
+		args = append(args, gateway.args()...)
 	}
 
 	stdout, err := newStdoutSpool()
@@ -531,6 +554,9 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	if conn != nil {
 		cmd.Env = conn.environ(cmd.Env)
 	}
+	if gateway != nil {
+		cmd.Env = loopbackNoProxy(cmd.Env)
+	}
 
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
@@ -542,6 +568,13 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	}
 
 	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset)
+	if err == nil && gateway != nil {
+		if missed := gateway.missed(); missed != nil {
+			e.exitCode = 1
+			_ = cleanupStdoutSpool(out)
+			return nil, missed
+		}
+	}
 	if err != nil && conn != nil {
 		return out, conn.failed(err)
 	}
@@ -1165,6 +1198,9 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 	dropInheritedRemoteOptions(&configs[0], step.ExecutorConfig.Metadata)
+	if err := checkMCPServers(step, env.DAG, configs); err != nil {
+		return nil, err
+	}
 	for _, use := range uses {
 		cliAdapters[use.Provider].options(&configs[use.Attempt], use)
 	}

@@ -102,12 +102,21 @@ Implemented so far:
   "Run without a person". Another `agent.run` step, and a `harness.run`
   step, say that they cannot use MCP servers in this version, and offer
   no pick.
+- `mcp_servers` on `harness.run` of `claude` in a local run, as Spec 067
+  [MCP servers](067-harness.md#mcp-servers) states: each attempt, a
+  `fallback` attempt included, makes the checks of `chat.completion` when
+  it starts and reaches its own gateway through the
+  [Loopback Listener](#loopback-listener), and the hold of a 429 lasts
+  across the step's `fallback` attempts. An attempt that exits with 0
+  before the gateway accepted a request with its secret fails the step
+  with `gateway_unavailable`. The node status has the same record. As for
+  `chat.completion`, no worker runs such a DAG.
 
-`mcp_servers` on `agent.run` of `codex` and on `harness.run`,
-`chat.completion` and `agent.run` on a worker, and the
-[Connections Page](#connections-page) come later. Until then
-`dagu validate` refuses `mcp_servers` on `codex` `agent.run` steps and on
-`harness.run` steps.
+`mcp_servers` on `codex` and on ACP agents, `chat.completion` and the CLIs
+on a worker, and the [Connections Page](#connections-page) come later.
+Until then `dagu validate` refuses `mcp_servers` on `codex` `agent.run`
+steps, and on `harness.run` steps with an attempt of a provider other than
+`claude`.
 
 The gateway comes in this order, each step working on its own:
 
@@ -125,7 +134,8 @@ The gateway comes in this order, each step working on its own:
    `chat.completion` on a worker. The Records and `agent.run` of `claude`
    in a local run are implemented.
 5. `harness.run` of `claude` in a local run, and the user interface. The
-   step forms are implemented.
+   step forms, and `harness.run` of `claude` in a local run, are
+   implemented.
 6. `harness.run` of `claude` on a worker, and `codex`.
 
 A Google preset, the inline entry of Spec 090, and ACP agents come after
@@ -366,7 +376,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 adapter:
 
 ```text
-step "triage": harness provider "pi" cannot use mcp_servers: Dagu has no MCP adapter for pi; remove mcp_servers, or use claude, codex, or an ACP agent
+field 'steps.triage.with.provider': harness provider "pi" cannot use mcp_servers: Dagu has no MCP adapter for pi; remove mcp_servers, or use claude
 ```
 
 ## MCP Gateway
@@ -866,7 +876,10 @@ steps:
   attempt that sends the gateway no request fails with
   `gateway_unavailable`, the calls of the retry follow the policy of
   `chat.completion` and `tool_not_offered`, and no argument, variable, or
-  file of the run holds a secret.
+  file of the run holds a secret. A `harness.run` step of `claude` gets
+  the same flags and policy, and its first attempt, which exits with 0
+  without a request to the gateway, fails with `gateway_unavailable` and
+  starts no `fallback` attempt.
 
 Each change that implements a part of this spec adds its tests here and
 updates [Status](#status).

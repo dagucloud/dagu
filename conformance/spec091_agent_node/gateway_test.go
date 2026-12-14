@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -150,6 +151,59 @@ func TestMCPGateway(t *testing.T) {
 
 	node := p.node("gateway", "review")
 	require.Contains(t, p.stream(node), "gateway secret *")
+	p.dagu.ExpectFileContains("review.err", "gateway secret *")
+	for _, secret := range []string{first, second, docsToken} {
+		require.NotContains(t, output, secret)
+		p.expectNotInFiles(secret)
+	}
+}
+
+// A harness.run step of claude with mcp_servers in a local run reaches the
+// tools of its MCP connections through the MCP gateway, as an agent.run step
+// does (Spec 067 "MCP servers"). Each attempt gets --strict-mcp-config, the
+// server dagu_gateway with a new secret, and the allow rule of each offered
+// tool. The first execution exits with 0 without a request to the gateway,
+// so it fails with gateway_unavailable and starts no fallback attempt; the
+// retry calls the tools under the policy of the gateway.
+func TestHarnessRunMCPGateway(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	var deletes atomic.Int32
+	addDocs(t, p, &deletes)
+	result := p.start("harness_gateway.yaml")
+	result.ExpectExitCode(0)
+	require.Equal(t, 2, p.attempts())
+	output := result.Stdout() + result.Stderr()
+	require.Contains(t, output, "gateway_unavailable")
+
+	for n := 1; n <= 2; n++ {
+		args := p.argv(n)
+		at := slices.Index(args, "--strict-mcp-config")
+		require.GreaterOrEqual(t, at, 0, "the MCP flags in %q", args)
+		require.Equal(t, "--mcp-config", args[at+1])
+		require.Equal(t, "--allowedTools", args[at+3])
+		require.ElementsMatch(t, []string{"mcp__dagu_gateway__docs__search", "mcp__dagu_gateway__docs__delete"}, args[at+4:])
+	}
+	first, second := gatewaySecret(t, p, 1), gatewaySecret(t, p, 2)
+	require.NotEqual(t, first, second, "each attempt has its own secret")
+
+	var gateway struct {
+		Calls []struct {
+			IsError bool   `json:"isError"`
+			Text    string `json:"text"`
+		} `json:"calls"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(p.file("bridge.json")), &gateway))
+	require.Len(t, gateway.Calls, 3)
+	require.Equal(t, "found the notes", gateway.Calls[0].Text)
+	require.Contains(t, gateway.Calls[1].Text, "approval_required")
+	require.Contains(t, gateway.Calls[2].Text, "tool_not_offered")
+	require.Zero(t, deletes.Load(), "a write tool outside unattended is never sent")
+
+	node := p.node("harness_gateway", "review")
+	require.Equal(t, 1, node.RetryCount, "the retry, not the fallback, made the second attempt")
+	require.Len(t, node.MCPConnections, 1)
+	require.Equal(t, "docs", node.MCPConnections[0].Name, "the node records the connection of mcp_servers")
 	p.dagu.ExpectFileContains("review.err", "gateway secret *")
 	for _, secret := range []string{first, second, docsToken} {
 		require.NotContains(t, output, secret)

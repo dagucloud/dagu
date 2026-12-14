@@ -12,10 +12,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
-// Spec 095, "Loopback Listener": what an attempt of an agent.run step with
-// mcp_servers builds around its CLI for the MCP gateway of the step.
+// Spec 095, "Loopback Listener": what an attempt of an agent.run or a
+// harness.run step with mcp_servers builds around its CLI for the MCP gateway
+// of the step.
 
 // reasonGatewayUnavailable is the reason of an attempt whose CLI did not
 // reach the MCP gateway, or whose gateway cannot start.
@@ -44,50 +46,70 @@ func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.To
 	for _, tool := range registry.ToolDefinitions() {
 		sources[tool.Name] = tool.Source
 	}
-	session, err := a.startMCP(ctx, servers, sources, stepLog)
-	if errors.Is(err, agenttools.ErrNoMCPGateway) {
+	listener, closeGateway, err := a.openGateway(ctx, servers, sources, stepLog)
+	switch {
+	case errors.Is(err, errGatewayStopped):
+		return nil, nil, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, err)
+	case errors.Is(err, agenttools.ErrNoMCPGateway), errors.Is(err, errGatewayListener):
 		return nil, nil, executor.NewAgentError(executor.AgentKindError, 1, reasonGatewayUnavailable, err)
+	}
+	return listener, closeGateway, err
+}
+
+var (
+	// errGatewayStopped is the error of a gateway whose start a stop of the
+	// step ended.
+	errGatewayStopped = errors.New("the step was stopped while its MCP gateway started")
+	// errGatewayListener is the error of a gateway whose listener cannot
+	// start.
+	errGatewayListener = errors.New(reasonGatewayUnavailable)
+)
+
+// openGateway makes the start checks of servers and starts the listener of
+// the gateway of the attempt, whose secret the step's logs mask. It returns
+// the listener with the func that ends both. sources maps each other tool
+// name of the step to its source, and stepLog takes a line for each call.
+// The gateway keeps the hold of a 429 of each connection from the gateway
+// of the step's previous attempt. A stop of the step ends the start with
+// errGatewayStopped; the attempt then stops waiting for a catalog, whose
+// shared read goes on.
+func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServer, sources map[string]string, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
+	e.mu.Lock()
+	if e.stopRequested {
+		e.mu.Unlock()
+		return nil, nil, fmt.Errorf("%w: %w", errGatewayStopped, context.Canceled)
+	}
+	startCtx, cancel := context.WithCancel(ctx)
+	e.gatewayCancel = cancel
+	e.mu.Unlock()
+	session, err := agenttools.StartMCP(startCtx, servers, sources, gatewayToolPrefix, stepLog)
+	stopped := err != nil && ctx.Err() == nil && startCtx.Err() != nil
+	cancel()
+	e.mu.Lock()
+	e.gatewayCancel = nil
+	e.mu.Unlock()
+	if stopped {
+		return nil, nil, fmt.Errorf("%w: %w", errGatewayStopped, err)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
+	if e.mcpSession != nil {
+		session.KeepHolds(e.mcpSession)
+	}
+	e.mcpSession = session
 	listener, err := agenttools.StartMCPListener(ctx, session, agenttools.ToolResultMaxBytes(ctx, nil))
 	if err != nil {
 		session.Close(ctx)
-		return nil, nil, executor.NewAgentError(executor.AgentKindError, 1, reasonGatewayUnavailable, err)
+		return nil, nil, fmt.Errorf("%w: %w", errGatewayListener, err)
 	}
-	if a.maskSecrets != nil {
-		a.maskSecrets(listener.Secret())
+	if e.maskSecrets != nil {
+		e.maskSecrets(listener.Secret())
 	}
 	return listener, func() {
 		_ = listener.Close()
 		session.Close(ctx)
 	}, nil
-}
-
-// startMCP makes the start checks of the gateway, which a stop of the step
-// ends: the attempt then stops waiting for a catalog, whose shared read goes
-// on.
-func (a *agentHarness) startMCP(ctx context.Context, servers []ir.MCPServer, sources map[string]string, stepLog io.Writer) (*agenttools.MCPSession, error) {
-	a.mu.Lock()
-	if a.stopRequested {
-		a.mu.Unlock()
-		return nil, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
-	}
-	startCtx, cancel := context.WithCancel(ctx)
-	a.gatewayCancel = cancel
-	a.mu.Unlock()
-	defer func() {
-		cancel()
-		a.mu.Lock()
-		a.gatewayCancel = nil
-		a.mu.Unlock()
-	}()
-	session, err := agenttools.StartMCP(startCtx, servers, sources, gatewayToolPrefix, stepLog)
-	if err != nil && ctx.Err() == nil && startCtx.Err() != nil {
-		return nil, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, err)
-	}
-	return session, err
 }
 
 // gatewayAllowRules returns the allow rule of each tool of gateway, or nil
@@ -116,4 +138,83 @@ func claudeGatewayMissed(transcript agentTranscript, gateway *agenttools.MCPList
 		return "the MCP gateway got no request with the secret of the attempt"
 	}
 	return ""
+}
+
+// noFallbackError ends a harness.run step at the attempt that returned it,
+// with no later fallback attempt.
+type noFallbackError struct{ err error }
+
+func (e noFallbackError) Error() string { return e.err.Error() }
+
+func (e noFallbackError) Unwrap() error { return e.err }
+
+// checkMCPServers fails a harness.run step with mcp_servers before its first
+// attempt when it runs in a container, or when an attempt of configs runs a
+// CLI that does not reach the MCP gateway or has an option that sets the
+// CLI's MCP servers or tool permissions (Spec 067 "MCP servers").
+func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig) error {
+	if step.HarnessMCPServers == nil {
+		return nil
+	}
+	if step.Container != nil || (dag != nil && dag.Container != nil) {
+		return fmt.Errorf("step %q: %w", step.Name, ir.ErrHarnessMCPContainer)
+	}
+	for _, cfg := range configs {
+		if err := ir.HarnessMCPProviderError(cfg.name, cfg.definition); err != nil {
+			return fmt.Errorf("step %q: %w", step.Name, err)
+		}
+		if keys := ir.HarnessMCPRefusedOptions(cfg.name, cfg.flags); len(keys) > 0 {
+			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessMCPOptionConflict(keys[0]))
+		}
+	}
+	return nil
+}
+
+// attemptGateway is the MCP gateway of one attempt of a harness.run step,
+// and the MCP config that points claude at it.
+type attemptGateway struct {
+	listener *agenttools.MCPListener
+	config   string
+	close    func()
+}
+
+// startAttemptGateway starts the MCP gateway of an attempt of the harness.run
+// step, whose calls write their lines to stepLog, and writes its MCP config.
+// Its error ends the step with no fallback attempt.
+func (e *harnessExecutor) startAttemptGateway(ctx context.Context, stepLog io.Writer) (*attemptGateway, error) {
+	listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, stepLog)
+	if err != nil {
+		return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
+	}
+	config, removeConfig, err := writeMCPConfig(sandbox.FromContext(ctx), "", nil, listener)
+	if err != nil {
+		closeGateway()
+		return nil, noFallbackError{fmt.Errorf("harness: %s: write the MCP config: %w", reasonGatewayUnavailable, err)}
+	}
+	return &attemptGateway{listener: listener, config: config, close: func() {
+		_ = removeConfig()
+		closeGateway()
+	}}, nil
+}
+
+// args returns the arguments that give claude the gateway as its only MCP
+// server, with the allow rule of each tool that the gateway offers.
+func (g *attemptGateway) args() []string {
+	args := []string{"--strict-mcp-config", "--mcp-config", g.config}
+	if rules := gatewayAllowRules(g.listener); len(rules) > 0 {
+		args = append(append(args, "--allowedTools"), rules...)
+	}
+	return args
+}
+
+// missed closes the listener of an attempt whose CLI exited with 0, so that
+// no later request counts, and returns gateway_unavailable when the gateway
+// accepted no request with the secret of the attempt. The CLI may have had
+// effects, so the error ends the step with no fallback attempt.
+func (g *attemptGateway) missed() error {
+	_ = g.listener.Close()
+	if g.listener.Reached() {
+		return nil
+	}
+	return noFallbackError{fmt.Errorf("harness: %s: the CLI exited without a request to the MCP gateway with the secret of the attempt", reasonGatewayUnavailable)}
 }
