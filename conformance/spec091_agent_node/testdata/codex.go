@@ -6,8 +6,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,7 +19,9 @@ import (
 // cli is the fake of the Codex CLI. Beyond the records of every fake, it
 // writes the path of its CODEX_HOME to codex_home.<n>.txt and the number of
 // entries in it to home.<n>.txt, its HOME to user_home.<n>.txt, and its
-// stdin, which it reads to the end, to stdin.<n>.txt. Its prompt is its
+// stdin, which it reads to the end, to stdin.<n>.txt. It copies the file of
+// the setting model_catalog_json to catalog.<n>.txt, and the command rules
+// of CODEX_HOME, when there are any, to rules.<n>.txt. Its prompt is its
 // stdin. The scenario bridge calls the tool bridge, as the fake claude does,
 // and the scenario skills calls the tools of the skills there. The typed
 // scenarios copy the file of --output-schema to schema.<n>.json.
@@ -36,6 +40,18 @@ func (codex) start(n int) string {
 	record(n, "home", fmt.Sprint(len(entries)))
 	record(n, "codex_home", home)
 	record(n, "user_home", os.Getenv("HOME"))
+	for _, arg := range os.Args {
+		if path, ok := strings.CutPrefix(arg, "model_catalog_json="); ok {
+			path, err = strconv.Unquote(path)
+			check(err)
+			catalog, err := fileutil.ReadFile(path)
+			check(err)
+			record(n, "catalog", string(catalog))
+		}
+	}
+	if rules, err := fileutil.ReadFile(filepath.Join(home, "rules", "dagu.rules")); err == nil {
+		record(n, "rules", string(rules))
+	}
 	prompt, err := io.ReadAll(os.Stdin)
 	check(err)
 	record(n, "stdin", string(prompt))
@@ -43,10 +59,10 @@ func (codex) start(n int) string {
 }
 
 func (codex) server(name string) (string, headers) {
-	if name != "dagu" {
-		check(fmt.Errorf("codex takes no MCP server %q", name))
+	url, secret := mcpServer(name)
+	if url == "" {
+		check(fmt.Errorf("no MCP server %q in %q", name, os.Args[1:]))
 	}
-	url, secret := bridgeServer()
 	return url, headers{"Authorization": "Bearer " + secret}
 }
 
@@ -188,9 +204,9 @@ var skillCalls = []bridgeCall{
 	{Name: "read_skill_file", Args: map[string]any{"name": "review-guide", "path": "references/checklist.md"}},
 }
 
-// bridgeSetting matches the setting of the MCP server dagu in the arguments,
-// with its URL and the variable that holds its secret.
-var bridgeSetting = regexp.MustCompile(`^mcp_servers\.dagu=\{url="([^"]+)",bearer_token_env_var="([^"]+)"`)
+// serverSetting matches the setting of an MCP server in the arguments, with
+// its name, its URL and the variable that holds its secret.
+var serverSetting = regexp.MustCompile(`^mcp_servers\.([a-z_]+)=\{url="([^"]+)",bearer_token_env_var="([^"]+)"`)
 
 // bridge calls the tools of the MCP server dagu of the arguments, with the
 // secret of the variable that its setting names, with bridgeCalls, and
@@ -221,10 +237,14 @@ func bridge() {
 
 // bridgeServer returns the URL of the MCP server dagu of the arguments, and
 // the secret of the variable that its setting names.
-func bridgeServer() (url, secret string) {
+func bridgeServer() (url, secret string) { return mcpServer("dagu") }
+
+// mcpServer returns the URL of the MCP server name of the arguments, and the
+// secret of the variable that its setting names.
+func mcpServer(name string) (url, secret string) {
 	for _, arg := range os.Args {
-		if match := bridgeSetting.FindStringSubmatch(arg); match != nil {
-			return match[1], os.Getenv(match[2])
+		if match := serverSetting.FindStringSubmatch(arg); match != nil && match[1] == name {
+			return match[2], os.Getenv(match[3])
 		}
 	}
 	return "", ""

@@ -4,6 +4,7 @@
 package agentcli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,18 +51,18 @@ func init() {
 			Reserved: []string{"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"},
 		},
 		Agent: &Driver{
-			Preflight: checkCodexHost,
-			Build:     codexCommand,
-			Read:      parseCodexStream,
-			System:    &SystemInput{},
-			// The settings of every attempt turn each tool with an effect
-			// off, and no setting turns a built-in tool of Spec 090 on.
-			Tools:        ToolControl{},
-			Skills:       SkillTools{},
-			Schema:       &SchemaInput{File: true},
-			Turns:        RelayTurns{IsTurn: codexTurnRequest},
-			BridgeMissed: codexBridgeMissed,
-			ToolCalls:    codexToolCalls,
+			Preflight:     checkCodexHost,
+			Build:         codexCommand,
+			Read:          parseCodexStream,
+			System:        &SystemInput{},
+			Tools:         codexTools,
+			ToolConflicts: codexToolConflicts,
+			Skills:        SkillTools{},
+			Schema:        &SchemaInput{File: true},
+			Turns:         RelayTurns{IsTurn: codexTurnRequest},
+			BridgeMissed:  codexMissed("tool bridge"),
+			GatewayMissed: codexMissed("MCP gateway"),
+			ToolCalls:     codexToolCalls,
 		},
 	})
 }
@@ -140,17 +141,14 @@ func codexEnvironment(env []string, _, secret, home string) []string {
 // system text lists.
 
 // codexAgentSettings are the settings of every attempt of codex beyond those
-// of its adapter. They leave the model no tool with an effect and keep the
-// CLI from loading instructions, skills or plugins of the host, and from
-// sending analytics. Each one is a --config argument, which ranks above
-// every config file of the CLI.
+// of its adapter and of the built-in tools of the step. They leave the model
+// no other tool of the CLI and keep the CLI from loading instructions, skills
+// or plugins of the host, and from sending analytics. Each one is a --config
+// argument, which ranks above every config file of the CLI.
 var codexAgentSettings = []string{
-	`approval_policy="never"`,
-	`sandbox_mode="read-only"`,
 	`web_search="disabled"`,
 	`project_doc_max_bytes=0`,
 	`check_for_update_on_startup=false`,
-	`features.shell_tool=false`,
 	`features.view_image=false`,
 	`features.goals=false`,
 	`features.sleep_tool=false`,
@@ -167,24 +165,57 @@ var codexAgentSettings = []string{
 	// No folder above the working directory counts as a project, so the CLI
 	// loads no skill or configuration of a repository around it.
 	`project_root_markers=[]`,
-	// The permission profile of every tool denies each read, so a tool that
-	// reads a file, such as the verification of a patch, answers alike for
-	// every path, whether the file exists or not.
-	`default_permissions="` + codexPermissionProfile + `"`,
-	`permissions.` + codexPermissionProfile + `.filesystem={"/"="deny"}`,
 }
+
+// Built-in tools of Spec 090 that codex gives.
+const (
+	codexShellTool = "shell"
+	codexWriteTool = "write"
+	codexEditTool  = "edit"
+)
+
+// codexTools is the ToolControl of codex. Its patch tool adds, changes,
+// deletes and moves files, so it is both write and edit. It has no tool that
+// only reads or searches files.
+var codexTools = ToolControl{
+	codexWriteTool: {"apply_patch"},
+	codexEditTool:  {"apply_patch"},
+	codexShellTool: {"shell"},
+}
+
+// codexToolConflicts are the tools that codex cannot turn on together: the
+// mode that holds the shell tool to its patterns also refuses every patch.
+var codexToolConflicts = [][2]string{{codexShellTool, codexWriteTool}, {codexShellTool, codexEditTool}}
 
 // codexPermissionProfile names the permission profile of an attempt.
 const codexPermissionProfile = "dagu"
+
+// codexDenyAll are the settings of an attempt with no built-in tool: the CLI
+// asks no one, and its permission profile denies each read and write of a
+// tool on every drive, so a tool that reads a file answers alike for every
+// path, whether the file exists or not.
+var codexDenyAll = []string{
+	`approval_policy="never"`,
+	`default_permissions="` + codexPermissionProfile + `"`,
+	`permissions.` + codexPermissionProfile + `.filesystem={":root"="deny"}`,
+}
 
 // codexUserHomeEnv names the home directory of the user for codex on Unix,
 // below which it looks for skills.
 const codexUserHomeEnv = "HOME"
 
+// codexCatalogFile and codexRulesFile name the model catalog of an attempt
+// and the file of its command rules in CODEX_HOME, which codex reads from
+// the folder rules.
+const (
+	codexCatalogFile = "catalog.json"
+	codexRulesFile   = "rules/dagu.rules"
+)
+
 // codexServerAuthEnv names, for each loopback MCP server that codex takes,
 // the variable from which the CLI reads the secret of the server. A name
 // that starts with DAGU_ would not reach the process of an agent step.
-var codexServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH"}
+var codexServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH", GatewayServer: "MCP_GATEWAY_AUTH"}
 
 // codexCallCeilingSec is the time limit of the CLI for one call of a tool
 // of a loopback MCP server with no CallTimeout: one year.
@@ -261,17 +292,38 @@ func firstCodexHostConfig(paths []string) (string, error) {
 // codexCommand is the Command of codex: the command of an attempt for in,
 // with the prompt as its stdin. The CLI reads the prompt from stdin, so a
 // prompt that starts with "-" is never an option, and it waits for the end
-// of stdin, so the reader ends. The empty config directory of the attempt is
-// also its home directory, so it finds no skill of the user. The settings of
-// the loopback MCP servers follow those of the attempt.
+// of stdin, so the reader ends. The CLI runs in the working directory of the
+// attempt, which --cd names. The empty config directory of the attempt is
+// also its home directory, so it finds no skill of the user. A model catalog
+// of the attempt decides the tools of the CLI, whatever the model, and the
+// settings of the built-in tools of the step decide what those tools may do.
+// The settings of the loopback MCP servers follow those of the attempt.
 func codexCommand(in Input) (Command, error) {
-	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config"}
+	var builtin *ir.BuiltinTools
+	if in.Tools != nil {
+		builtin = in.Tools.Builtin
+	}
+	catalog, err := json.Marshal(codexCatalog{Models: []codexModel{newCodexModel(in.Model, builtin)}})
+	if err != nil {
+		return Command{}, err
+	}
+	catalogPath, err := in.Files.ReadOnly(codexCatalogFile, catalog)
+	if err != nil {
+		return Command{}, fmt.Errorf("write the model catalog of codex: %w", err)
+	}
+	tools, err := codexToolSettings(in, builtin)
+	if err != nil {
+		return Command{}, err
+	}
+
+	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config", "--cd", in.WorkDir}
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
 	}
 	// The adapter's settings point the CLI at the relay and map effort.
 	adapter, _ := in.Attempt.Options[codexConfigFlag].([]string)
-	for _, setting := range append(slices.Clone(adapter), codexAgentSettings...) {
+	settings := slices.Concat(adapter, []string{"model_catalog_json=" + tomlString(catalogPath)}, codexAgentSettings, tools)
+	for _, setting := range settings {
 		args = append(args, "--"+codexConfigFlag, setting)
 	}
 	args = append(args, in.MCP.Args...)
@@ -286,6 +338,148 @@ func codexCommand(in Input) (Command, error) {
 		Env:   []string{codexUserHomeEnv + "=" + in.ConfigDir},
 		Stdin: strings.NewReader(in.Prompt),
 	}, nil
+}
+
+// codexToolSettings returns the settings of the approval and the sandbox of
+// the CLI for the built-in tools b of the attempt in, and writes the command
+// rules of the shell tool:
+//
+//   - shell: the working directory is an untrusted project with no approval
+//     policy, so the CLI runs a command that a rule allows, and refuses
+//     every other command and every patch. The sandbox denies no read, so an
+//     allowed command runs outside it.
+//   - write and edit: the CLI asks no one and has no sandbox, so a patch
+//     changes any file that the user of the CLI can change.
+//   - none: codexDenyAll.
+func codexToolSettings(in Input, b *ir.BuiltinTools) ([]string, error) {
+	switch {
+	case b != nil && b.Shell != nil:
+		rules, err := codexRules(b.Shell)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := in.Files.Private(codexRulesFile, rules); err != nil {
+			return nil, fmt.Errorf("write the command rules of codex: %w", err)
+		}
+		// The CLI finds the trust of a project by the working directory that
+		// --cd names.
+		return []string{
+			"projects={" + tomlString(in.WorkDir) + `={trust_level="untrusted"}}`,
+			`sandbox_mode="read-only"`,
+		}, nil
+	case b != nil && b.Write:
+		return []string{`approval_policy="never"`, `sandbox_mode="danger-full-access"`}, nil
+	default:
+		return codexDenyAll, nil
+	}
+}
+
+// codexRules returns the command rules of codex for shell: a rule that
+// allows each pattern of Allow and one that forbids each pattern of Deny. A
+// forbidding rule wins over an allowing one. A rule of codex is a prefix of
+// the words of a command, so a final word "*" of a pattern, any arguments,
+// is no word of its rule. A pattern with another "*", a quote or a backslash
+// is an error: codex matches no wildcard, and it compares the words of a
+// command without their quotes.
+func codexRules(shell *ir.BuiltinShell) ([]byte, error) {
+	var rules bytes.Buffer
+	for _, list := range []struct {
+		patterns []string
+		decision string
+	}{{shell.Allow, "allow"}, {shell.Deny, "forbidden"}} {
+		for _, pattern := range list.patterns {
+			words := strings.Fields(pattern)
+			if words[len(words)-1] == "*" {
+				words = words[:len(words)-1]
+			}
+			if slices.ContainsFunc(words, func(word string) bool { return strings.ContainsAny(word, `*"'\`) }) {
+				return nil, fmt.Errorf(`the provider "codex" takes a shell pattern as words with no quote, backslash or "*" but a final " *": %q`, pattern)
+			}
+			quoted, err := json.Marshal(words)
+			if err != nil {
+				return nil, err
+			}
+			// A JSON array of strings is a list of strings of Starlark, in
+			// which codex writes its rules.
+			fmt.Fprintf(&rules, "prefix_rule(pattern=%s, decision=%q)\n", quoted, list.decision)
+		}
+	}
+	return rules.Bytes(), nil
+}
+
+// codexCatalog is the model catalog of an attempt of codex, which replaces
+// the catalog of the CLI: one entry, for the model of the step.
+type codexCatalog struct {
+	Models []codexModel `json:"models"`
+}
+
+// codexModel is the metadata of the model of an attempt, which decides the
+// tools that the CLI gives the model. The fields that decide no tool hold
+// what codex gives a model that it has no metadata for.
+type codexModel struct {
+	Slug        string `json:"slug"`
+	DisplayName string `json:"display_name"`
+	// BaseInstructions is empty: the CLI sends no instructions of its own,
+	// and developer_instructions holds the system text of the step.
+	BaseInstructions string `json:"base_instructions"`
+	// ToolMode "direct" gives the model each tool in its request, and no
+	// JavaScript tool that calls the others.
+	ToolMode string `json:"tool_mode"`
+	// ShellType is "unified_exec" for the shell tool, or "disabled".
+	ShellType string `json:"shell_type"`
+	// ApplyPatchToolType is "freeform" for the patch tool, or null.
+	ApplyPatchToolType *string `json:"apply_patch_tool_type"`
+	// SupportedReasoningLevels is empty, so the CLI sends the effort of the
+	// step as written, and none for a step with no effort.
+	SupportedReasoningLevels     []string             `json:"supported_reasoning_levels"`
+	ExperimentalSupportedTools   []string             `json:"experimental_supported_tools"`
+	Visibility                   string               `json:"visibility"`
+	SupportedInAPI               bool                 `json:"supported_in_api"`
+	Priority                     int                  `json:"priority"`
+	SupportVerbosity             bool                 `json:"support_verbosity"`
+	IncludeAppsUsageInstructions bool                 `json:"include_apps_usage_instructions"`
+	TruncationPolicy             codexTruncationLimit `json:"truncation_policy"`
+	ContextWindow                int64                `json:"context_window"`
+	MaxContextWindow             int64                `json:"max_context_window"`
+}
+
+// codexTruncationLimit is the limit of the output of a tool that the CLI
+// sends the model.
+type codexTruncationLimit struct {
+	Mode  string `json:"mode"`
+	Limit int64  `json:"limit"`
+}
+
+// codexContextWindow is the context window, in tokens, that codex gives a
+// model that it has no metadata for.
+const codexContextWindow = 272000
+
+// newCodexModel returns the metadata of model for an attempt with the
+// built-in tools b: the patch tool with write and edit, the shell tool with
+// shell, and no other tool of the CLI.
+func newCodexModel(model string, b *ir.BuiltinTools) codexModel {
+	entry := codexModel{
+		Slug: model, DisplayName: model,
+		ToolMode:                   "direct",
+		ShellType:                  "disabled",
+		SupportedReasoningLevels:   []string{},
+		ExperimentalSupportedTools: []string{},
+		Visibility:                 "none",
+		SupportedInAPI:             true,
+		Priority:                   99,
+		TruncationPolicy:           codexTruncationLimit{Mode: "bytes", Limit: 10000},
+		ContextWindow:              codexContextWindow,
+		MaxContextWindow:           codexContextWindow,
+	}
+	names := b.Names()
+	if slices.Contains(names, codexShellTool) {
+		entry.ShellType = "unified_exec"
+	}
+	if slices.Contains(names, codexWriteTool) {
+		freeform := "freeform"
+		entry.ApplyPatchToolType = &freeform
+	}
+	return entry
 }
 
 // codexDeliver is the Deliver of codex: a setting of its arguments for each

@@ -642,7 +642,7 @@ func TestAgentRunNeeds(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ provider, with, key, capability string }{
-		{"codex", "mcp_servers: [{ connection: tracker }]", "mcp_servers", "an MCP gateway"},
+		{"aider", "mcp_servers: [{ connection: tracker }]", "mcp_servers", "an MCP gateway"},
 		{"aider", "system: be brief", "system", "a system channel"},
 		{"aider", "dags: [{ name: lookup }]", "dags", "a tool bridge"},
 		{"aider", "max_tool_iterations: 3", "max_tool_iterations", "a turn limit"},
@@ -710,9 +710,10 @@ func TestAgentRunToolMapErrors(t *testing.T) {
 }
 
 // Each driven provider has its own built-in tools: claude has all five, and
-// codex has none. A name that the provider lacks fails with an error that
-// names it, and a provider that cannot turn its tools off takes no tools
-// (Spec 091, "Capabilities").
+// codex has write and edit, only together, and shell, but not with them. A
+// name that the provider lacks, turns on only with another, or cannot turn
+// on with another fails with an error that names it, and a provider that
+// cannot turn its tools off takes no tools (Spec 091, "Capabilities").
 func TestAgentRunBuiltinToolsOfTheProvider(t *testing.T) {
 	t.Parallel()
 
@@ -720,10 +721,26 @@ func TestAgentRunBuiltinToolsOfTheProvider(t *testing.T) {
 	_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, "+all+" }")
 	require.NoError(t, err)
 
-	_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, tools: { builtin: { read: true, shell: { allow: [ls] } } } }")
-	require.Error(t, err)
-	for _, name := range []string{"read", "shell"} {
-		assert.Contains(t, err.Error(), "with.tools.builtin."+name+`': the provider "codex" has no built-in tool "`+name+`"`)
+	for _, builtin := range []string{"{ write: true, edit: true }", "{ shell: { allow: [ls] } }"} {
+		_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, tools: { builtin: "+builtin+" } }")
+		require.NoError(t, err, builtin)
+	}
+	for builtin, want := range map[string][]string{
+		"{ read: true, search: true }": {
+			`with.tools.builtin.read': the provider "codex" has no built-in tool "read"`,
+			`with.tools.builtin.search': the provider "codex" has no built-in tool "search"`,
+		},
+		"{ write: true }": {`with.tools.builtin.write': the provider "codex" turns on the built-in tool "write" only with edit`},
+		"{ write: true, edit: true, shell: { allow: [ls] } }": {
+			`with.tools.builtin.write': the provider "codex" cannot turn on the built-in tool "write" with "shell"`,
+			`with.tools.builtin.edit': the provider "codex" cannot turn on the built-in tool "edit" with "shell"`,
+		},
+	} {
+		_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, tools: { builtin: "+builtin+" } }")
+		require.Error(t, err, builtin)
+		for _, part := range want {
+			assert.Contains(t, err.Error(), part, builtin)
+		}
 	}
 
 	_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: aider, prompt: hello, tools: { builtin: { read: true } } }")
@@ -872,15 +889,15 @@ steps:
 	// The error of a need follows an error of the with block, an error
 	// outside it and an error of the outputs of the step, and does not hide
 	// an error of a later check of the step.
-	const mcp = `the provider "codex" lacks an MCP gateway, which mcp_servers needs`
+	const mcp = `the provider "aider" lacks an MCP gateway, which mcp_servers needs`
 	for _, tc := range []struct {
 		step string
 		want []string
 	}{
-		{"with: { provider: codex, mcp_servers: [] }", []string{"agent.run needs a prompt", mcp}},
-		{"output_schema: { type: string }\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp}},
-		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{"timeout_sec must be >= 0", mcp}},
-		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{`the output "tool_calls" of an agent.run step`, mcp}},
+		{"with: { provider: aider, mcp_servers: [] }", []string{"agent.run needs a prompt", mcp}},
+		{"output_schema: { type: string }\n    with: { provider: aider, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp}},
+		{"timeout_sec: -1\n    with: { provider: aider, prompt: hello, mcp_servers: [] }", []string{"timeout_sec must be >= 0", mcp}},
+		{"outputs:\n      - name: tool_calls\n    with: { provider: aider, prompt: hello, mcp_servers: [] }", []string{`the output "tool_calls" of an agent.run step`, mcp}},
 	} {
 		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+tc.step+"\n")
 		require.Error(t, err, tc.step)

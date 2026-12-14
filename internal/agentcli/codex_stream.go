@@ -19,52 +19,57 @@ import (
 // The stream of the agent provider codex (Spec 091, "The provider codex"):
 // `codex exec --json` writes one JSON event per line.
 
-// codexBridgeMissed is the BridgeMissed of codex. Its stream tells nothing
-// of the bridge, and a failed start writes no event, so the bridge decides:
-// a failed attempt missed it when the bridge got no request with the secret.
-// A successful attempt needs no call of a tool, so it stays a success.
-func codexBridgeMissed(t Transcript, reached bool) string {
-	if t.Outcome.Kind == ir.AgentKindOK || reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the tool bridge"
-}
-
-// codexToolCalls is the ToolCalls of codex. The calls that the bridge
-// admitted are the source of the calls of its tools, since the CLI can drop
-// an event.
-func codexToolCalls(t Transcript, calls []Call) []string {
-	var bridged []string
-	for _, call := range calls {
-		if call.Server == BridgeServer {
-			bridged = append(bridged, call.Tool)
+// codexMissed returns the BridgeMissed or GatewayMissed of codex for the
+// loopback MCP server server. The stream tells nothing of the server, and a
+// failed start writes no event, so the server decides: a failed attempt
+// missed it when it got no request with the secret. A successful attempt
+// needs no call of a tool, so it stays a success.
+func codexMissed(server string) func(t Transcript, reached bool) string {
+	return func(t Transcript, reached bool) string {
+		if t.Outcome.Kind == ir.AgentKindOK || reached {
+			return ""
 		}
+		return "the CLI sent no request with the secret of the attempt to the " + server
 	}
-	return mergeCodexCalls(t.Calls, bridged)
 }
 
-// mergeCodexCalls merges items, the MCP tool calls of the stream as
-// <server>/<tool> in the order in which they start, with calls, the tool
-// names of the calls that the bridge admitted in their order. An item of the
-// server of the bridge stands for the next call of its name that the bridge
-// admitted, which comes after each earlier call of the bridge that no item
-// named. Every other item, such as a tool of the CLI itself, whose names no
-// tool of the bridge takes, or a call that never reached the bridge, stays
-// <server>/<tool>, which no tool of the bridge is named.
-func mergeCodexCalls(items, calls []string) []string {
+// codexToolCalls is the ToolCalls of codex. The calls that the loopback MCP
+// servers admitted are the source of the calls of their tools, since the CLI
+// can drop an event.
+func codexToolCalls(t Transcript, calls []Call) []string {
+	return mergeCodexCalls(t.Calls, calls)
+}
+
+// mergeCodexCalls merges items, the tool calls of the stream in the order in
+// which they start, with calls, those that the loopback MCP servers admitted
+// in their order. An item of an MCP tool is <server>/<tool>, and that of a
+// built-in tool its name of Spec 090. An item of a loopback server stands for
+// the next call of its server and tool that the servers admitted, which comes
+// after each earlier call that no item named; a call is its tool name. Every
+// other item, such as a resource tool of the CLI or a call that never reached
+// its server, stays as it is.
+func mergeCodexCalls(items []string, calls []Call) []string {
 	merged := make([]string, 0, len(items)+len(calls))
 	next := 0
 	for _, item := range items {
-		if server, name, _ := strings.Cut(item, "/"); server == BridgeServer {
-			if at := slices.Index(calls[next:], name); at >= 0 {
-				merged = append(merged, calls[next:next+at+1]...)
-				next += at + 1
-				continue
-			}
+		server, tool, _ := strings.Cut(item, "/")
+		at := -1
+		if server == BridgeServer || server == GatewayServer {
+			at = slices.Index(calls[next:], Call{Server: server, Tool: tool})
 		}
-		merged = append(merged, item)
+		if at < 0 {
+			merged = append(merged, item)
+			continue
+		}
+		for _, call := range calls[next : next+at+1] {
+			merged = append(merged, call.Tool)
+		}
+		next += at + 1
 	}
-	return append(merged, calls[next:]...)
+	for _, call := range calls[next:] {
+		merged = append(merged, call.Tool)
+	}
+	return merged
 }
 
 // codexEvent is the part of an event of `codex exec --json` that Dagu reads.
@@ -79,6 +84,10 @@ type codexEvent struct {
 		// mcp_tool_call.
 		Server string `json:"server"`
 		Tool   string `json:"tool"`
+		// Changes are the files of an item file_change.
+		Changes []struct {
+			Kind string `json:"kind"`
+		} `json:"changes"`
 	} `json:"item"`
 	// Usage is the usage of the event turn.completed.
 	Usage *codexUsage `json:"usage"`
@@ -103,8 +112,9 @@ type codexStream struct {
 	// invalidText is the raw JSON string of the last agent message when it
 	// is not valid UTF-8, which the decode of text replaced.
 	invalidText json.RawMessage
-	// toolCalls are the items mcp_tool_call as <server>/<tool>, in the order
-	// in which they start, and calls the IDs of those items.
+	// toolCalls are the tool calls of the items, as mergeCodexCalls takes
+	// them, in the order in which they start, and calls the IDs of those
+	// items.
 	toolCalls []string
 	calls     map[string]bool
 	// completed and failed report the events turn.completed and
@@ -155,8 +165,9 @@ func (s *codexStream) readLine(line []byte) {
 }
 
 // readItem reads an item of the stream: the text of a completed agent
-// message, and each MCP tool call once, when it starts or, with no start,
-// when it completes.
+// message, and each tool call once, when it starts or, with no start, when
+// it completes. A command is a call of shell, and a patch a call of write
+// when it only adds files, or of edit.
 func (s *codexStream) readItem(event *codexEvent) {
 	item := &event.Item
 	switch item.Type {
@@ -174,10 +185,26 @@ func (s *codexStream) readItem(event *codexEvent) {
 			}
 		}
 	case "mcp_tool_call":
-		if item.ID == "" || !s.calls[item.ID] {
-			s.calls[item.ID] = true
-			s.toolCalls = append(s.toolCalls, item.Server+"/"+item.Tool)
+		s.addCall(item.ID, item.Server+"/"+item.Tool)
+	case "command_execution":
+		s.addCall(item.ID, codexShellTool)
+	case "file_change":
+		tool := codexWriteTool
+		for _, change := range item.Changes {
+			if change.Kind != "add" {
+				tool = codexEditTool
+			}
 		}
+		s.addCall(item.ID, tool)
+	}
+}
+
+// addCall adds the tool call name of the item id, unless an earlier event
+// of the item added it.
+func (s *codexStream) addCall(id, name string) {
+	if id == "" || !s.calls[id] {
+		s.calls[id] = true
+		s.toolCalls = append(s.toolCalls, name)
 	}
 }
 
