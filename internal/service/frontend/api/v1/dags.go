@@ -145,8 +145,14 @@ func (a *API) ValidateDAGSpec(ctx context.Context, request api.ValidateDAGSpecRe
 	return response, err
 }
 
-// ValidateDAGSpecData validates a DAG spec and returns its canonical form.
+// ValidateDAGSpecData validates a DAG spec and returns its canonical form. Only
+// a caller who may write DAGs in the spec's workspace has a spec validated.
 func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*api.ValidateDAGSpec200JSONResponse, *ir.DAG, error) {
+	// Loading a spec reads the files and the environment it names, as a DAG
+	// author does.
+	if err := a.requireWorkspaceWrite(ctx, workspaceNameFromSubmittedSpec(source)); err != nil {
+		return nil, nil, err
+	}
 	dag, err := a.dagRepository.LoadSpec(ctx,
 		[]byte(source),
 		name,
@@ -220,6 +226,9 @@ func (a *API) CreateNewDAG(ctx context.Context, request api.CreateNewDAGRequestO
 	var yamlSpec []byte
 	var workspaceName string
 	if request.Body.Spec != nil && strings.TrimSpace(*request.Body.Spec) != "" {
+		if err := a.requireDAGWriteForWorkspace(ctx, workspaceNameFromSubmittedSpec(*request.Body.Spec)); err != nil {
+			return nil, err
+		}
 		dag, err := a.dagRepository.LoadSpec(ctx,
 			[]byte(*request.Body.Spec),
 			request.Body.Name,

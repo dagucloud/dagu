@@ -2507,6 +2507,47 @@ func TestGetDAGDetailsHidesEnvValuesBelowDeveloper(t *testing.T) {
 	assert.Contains(t, envFor(auth.RoleViewer), "BASE_TOKEN="+config.MaskedValue)
 }
 
+// Loading a spec reads the files and the environment it names: a schema path
+// such as /x/${HOME}/s.json comes back expanded in the load error. So a spec
+// that a caller sends is loaded only for a caller who may write DAGs.
+func TestSubmittedSpecLoadRequiresDAGWrite(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t)
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+		localapi.WithAuthService(stubAuthService{}),
+	)
+	ctxFor := func(role auth.Role) context.Context {
+		return auth.WithUser(context.Background(), &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()})
+	}
+	spec := "params:\n  schema: /nonexistent/${HOME}/schema.json\nsteps:\n  - run: echo hi\n"
+	validate := func(role auth.Role) error {
+		_, err := apiImpl.ValidateDAGSpec(ctxFor(role), api.ValidateDAGSpecRequestObject{
+			Body: &api.ValidateDAGSpecJSONRequestBody{Spec: spec},
+		})
+		return err
+	}
+
+	requireAPIErrorStatus(t, validate(auth.RoleViewer), http.StatusForbidden)
+	requireAPIErrorStatus(t, validate(auth.RoleOperator), http.StatusForbidden)
+	require.NoError(t, validate(auth.RoleDeveloper))
+
+	_, err := apiImpl.CreateNewDAG(ctxFor(auth.RoleOperator), api.CreateNewDAGRequestObject{
+		Body: &api.CreateNewDAGJSONRequestBody{Name: "submitted-spec", Spec: &spec},
+	})
+	requireAPIErrorStatus(t, err, http.StatusForbidden)
+}
+
 // A reader cannot validate a spec, so the saved spec comes with the values
 // that its steps can reference.
 func TestGetDAGSpecIncludesReferenceScope(t *testing.T) {
