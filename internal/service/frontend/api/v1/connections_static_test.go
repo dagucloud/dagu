@@ -321,6 +321,70 @@ func TestStaticConnectionRoutes(t *testing.T) {
 	assert.Equal(t, int64(12), srv.requests.Load())
 }
 
+// The list shows those who may list tools the stored catalog of the
+// current credential, and the held failure of its last listing, without a
+// request to the server. The create's probe stores no catalog, and a
+// rotation's new credential reads the old one as missing.
+func TestStaticCatalogSummary(t *testing.T) {
+	t.Parallel()
+	var failing atomic.Bool
+	srv := newStaticServer(t, func(w http.ResponseWriter, r *http.Request, method string) {
+		if failing.Load() && method == "tools/list" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		listTool(w, r, method)
+	})
+	f := newConnectionsFixture(t)
+	manager := opsManager()
+	params := new("ops")
+	summary := func(ctx context.Context) *apigen.ConnectionCatalogSummary {
+		t.Helper()
+		before := srv.requests.Load()
+		resp, err := f.api.ListConnections(ctx, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: params}})
+		require.NoError(t, err)
+		conns := resp.(apigen.ListConnections200JSONResponse).Connections
+		require.Len(t, conns, 1)
+		assert.Equal(t, before, srv.requests.Load(), "the list sends nothing to the server")
+		return conns[0].Catalog
+	}
+	listTools := func() apigen.ConnectionToolServer {
+		t.Helper()
+		resp, err := f.api.ListConnectionTools(manager, apigen.ListConnectionToolsRequestObject{Name: "docs", Params: apigen.ListConnectionToolsParams{Workspace: params}})
+		require.NoError(t, expectResponse[apigen.ListConnectionTools200JSONResponse](resp, err))
+		return resp.(apigen.ListConnectionTools200JSONResponse).Servers[0]
+	}
+
+	_, err := f.createStatic(manager, &apigen.CreateConnectionRequest{
+		Name: "docs", Resource: new(srv.srv.URL + testStaticPath), Token: new(testStaticToken),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, &apigen.ConnectionCatalogSummary{}, summary(manager))
+
+	listTools()
+	got := summary(manager)
+	require.NotNil(t, got)
+	assert.Equal(t, 1, valueOf(got.ToolCount))
+	assert.NotNil(t, got.ListedAt)
+	assert.Nil(t, got.Error)
+	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
+	assert.Equal(t, got, summary(developer))
+	assert.Nil(t, summary(viewerIn("ops")))
+
+	_, err = f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{Headers: &map[string]string{"x-api-key": testStaticKey}})
+	require.NoError(t, err)
+	assert.Equal(t, &apigen.ConnectionCatalogSummary{}, summary(manager))
+
+	failing.Store(true)
+	failed := listTools()
+	require.NotNil(t, failed.Error)
+	got = summary(manager)
+	require.NotNil(t, got)
+	assert.Nil(t, got.ToolCount)
+	assert.Equal(t, failed.Error, got.Error)
+	assertNoStaticSecret(t, mustJSON(t, got))
+}
+
 // A create whose status write fails after its credential was stored
 // answers an error, and keeps and audits the connection, which a
 // concurrent change may already have changed.

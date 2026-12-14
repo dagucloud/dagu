@@ -241,21 +241,21 @@ steps:
 
 	t.Run("AllowsNamedOnlyWithPositionalDefaults", func(t *testing.T) {
 		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params", "KEY1=value1 KEY2=value2", dagFile},
+			Args: []string{"start", "--params", "p1=value1 p2=value2", dagFile},
 		})
 		require.NoError(t, err)
 	})
 
 	t.Run("AllowsJSONParamsWithoutPositionalValidation", func(t *testing.T) {
 		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params", `{"KEY":"value"}`, dagFile},
+			Args: []string{"start", "--params", `{"p1":"value"}`, dagFile},
 		})
 		require.NoError(t, err)
 	})
 
 	t.Run("AllowsJSONAfterDashWithoutPositionalValidation", func(t *testing.T) {
 		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", dagFile, "--", `{"KEY":"value"}`},
+			Args: []string{"start", dagFile, "--", `{"p1":"value"}`},
 		})
 		require.NoError(t, err)
 
@@ -265,14 +265,7 @@ steps:
 		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag)
 		require.NoError(t, err)
 		require.Equal(t, ir.Succeeded, status.Status)
-		require.Contains(t, status.Params, "KEY=value")
-	})
-
-	t.Run("AllowsNamedPairsWhenNoParamsDeclared", func(t *testing.T) {
-		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", dagNoParamsFile, "--", "key1=value1", "key2=value2"},
-		})
-		require.NoError(t, err)
+		require.Contains(t, status.Params, "p1=value")
 	})
 
 	t.Run("AllowsPositionalWhenNoParamsDeclared", func(t *testing.T) {

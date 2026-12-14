@@ -348,22 +348,25 @@ export function ModelConnectionStep({
 }
 
 /**
- * The password field of a model key. It is uncontrolled, so the key lives
- * in no state; whoever sends it clears the field after each request.
+ * The password field of a key, a model key by default. It is uncontrolled,
+ * so the key lives in no state; whoever sends it clears the field after
+ * each request.
  */
 export function KeyField({
   id,
+  label,
   keyRef,
   onKeyEntered,
 }: {
   id: string;
+  label?: string;
   keyRef: React.RefObject<HTMLInputElement | null>;
   onKeyEntered: (entered: boolean) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   return (
     <div className="space-y-1">
-      <Label htmlFor={id}>{ts('API key')}</Label>
+      <Label htmlFor={id}>{label ?? ts('API key')}</Label>
       <Input
         id={id}
         ref={keyRef}

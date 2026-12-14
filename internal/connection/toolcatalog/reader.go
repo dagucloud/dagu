@@ -280,6 +280,58 @@ func (r *Reader) Stored(ctx context.Context, conn *connection.Connection, servic
 	return catalog, err
 }
 
+// Summary is what a list of connections shows of a stored catalog.
+type Summary struct {
+	// Listed reports whether a catalog is stored, listed at ListedAt with
+	// Tools tools.
+	Listed   bool
+	ListedAt time.Time
+	Tools    int
+	// Error is why the catalog's last listing failed, while this process
+	// holds the failure: the fixed text of a static connection's outcome,
+	// and one fixed text for any other connection, whose server's own text
+	// could hold its token.
+	Error string
+}
+
+// listingFailed stands for the held failure of an OAuth connection's
+// listing in a Summary.
+const listingFailed = "the last listing of the tools failed; list them again to see why"
+
+// Summarize returns the summary of the catalog that the readers of conn,
+// an mcp connection, share. generation is the credential generation in
+// conn's token state: a static connection's catalog of another generation
+// reads as missing. It never lists the server, and reads only the stored
+// catalog.
+func (r *Reader) Summarize(ctx context.Context, conn *connection.Connection, generation int64) (Summary, error) {
+	if conn == nil || conn.Provider != connection.ProviderMCP {
+		return Summary{}, ErrNotMCPService
+	}
+	t, err := resolve(conn, "")
+	if err != nil {
+		return Summary{}, err
+	}
+	if t.static {
+		t.generation = generation
+	}
+	var s Summary
+	catalog, err := r.store.Catalog(ctx, conn, t.service)
+	switch {
+	case errors.Is(err, connection.ErrCatalogNotFound):
+	case err != nil:
+		return Summary{}, err
+	case t.serves(catalog):
+		s.Listed, s.ListedAt, s.Tools = true, catalog.ListedAt, len(catalog.Tools)
+	}
+	if err := r.heldFailure(conn, t); err != nil {
+		s.Error = listingFailed
+		if t.static {
+			s.Error = err.Error()
+		}
+	}
+	return s, nil
+}
+
 // Probe lists service for conn with lister, whatever the stored catalog's
 // age, and saves the result, as a check after consent does with tokens
 // that are not live yet. It waits while another listing holds the
@@ -322,12 +374,7 @@ func (r *Reader) lock(ctx context.Context, conn *connection.Connection, service 
 // join returns the listing of t in flight, or its failure while held,
 // starting a listing when there is neither.
 func (r *Reader) join(ctx context.Context, conn *connection.Connection, t target) *listing {
-	// A checked listing is keyed by its connection and pinned generation
-	// alone, so a change of the record's origin does not split it.
-	key := listingKey{connectionID: conn.ID, service: t.service, generation: t.generation}
-	if !t.checked() {
-		key.endpoint = t.endpoint
-	}
+	key := keyOf(conn, t)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
@@ -359,6 +406,29 @@ func (r *Reader) join(ctx context.Context, conn *connection.Connection, t target
 		close(l.done)
 	}()
 	return l
+}
+
+// keyOf returns the key of t's listings for conn. A checked listing is
+// keyed by its connection and pinned generation alone, so a change of the
+// record's origin does not split it.
+func keyOf(conn *connection.Connection, t target) listingKey {
+	key := listingKey{connectionID: conn.ID, service: t.service, generation: t.generation}
+	if !t.checked() {
+		key.endpoint = t.endpoint
+	}
+	return key
+}
+
+// heldFailure returns the error of t's failed listing for conn while this
+// process holds it, or nil.
+func (r *Reader) heldFailure(conn *connection.Connection, t target) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l, ok := r.listings[keyOf(conn, t)]
+	if !ok || l.retryAt.IsZero() || !r.now().Before(l.retryAt) {
+		return nil
+	}
+	return l.err
 }
 
 // list lists t under its catalog lock. A reader that finds the lock held

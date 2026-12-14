@@ -27,6 +27,8 @@ func Example() {
 
 	run, err := engine.RunYAML(ctx, []byte(`
 name: embedded
+params:
+  - MESSAGE
 steps:
   - name: hello
     command: echo "$MESSAGE"

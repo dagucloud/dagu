@@ -1553,6 +1553,21 @@ export const baseChinese = {
     '此版本的 Dagu 中，只有智能体 CLI claude 可以使用 MCP 服务器。',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     '这些 MCP 服务器通过锚点或别名共享 YAML。请在 YAML 中编辑。',
+  'System message': '系统消息',
+  Skills: '技能',
+  Limits: '限制',
+  Options: '选项',
+  Output: '输出',
+  'Built-in': '内置',
+  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
+    '智能体 CLI 以受限用户身份运行在带有沙箱的主机或 Worker 上。',
+  'Require a specific output format': '要求特定的输出格式',
+  'The answer takes the shape of a JSON schema, written as YAML.':
+    '回答采用以 YAML 编写的 JSON Schema 的结构。',
+  'Output format': '输出格式',
+  'The output format must be a YAML mapping.': '输出格式必须是 YAML 映射。',
+  'Edit the anchors and aliases of the output format in YAML.':
+    '请在 YAML 中编辑输出格式的锚点和别名。',
   Routes: '路由',
   'Add entry': '添加条目',
   Targets: '目标',

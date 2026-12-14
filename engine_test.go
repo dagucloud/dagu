@@ -39,6 +39,8 @@ func TestEngineRunFile(t *testing.T) {
 	require.NoError(t, err, "Executable()")
 	writeDAG(t, dagFile, fmt.Sprintf(`
 name: embedded-file
+params:
+  - FOO
 steps:
   - name: check-param
     exec:

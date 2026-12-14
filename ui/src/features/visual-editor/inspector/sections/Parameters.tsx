@@ -3,7 +3,7 @@
 
 import Form, { Templates } from '@rjsf/shadcn';
 import type { IChangeEvent } from '@rjsf/core';
-import type { FieldTemplateProps, RJSFSchema } from '@rjsf/utils';
+import type { FieldTemplateProps, RJSFSchema, UiSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import {
   useCallback,
@@ -48,6 +48,8 @@ import {
   type InspectorFormContext,
 } from '../widgets';
 import { isModelAction } from '../widgets/modelStep';
+import { YAML_ONLY_OPTION } from '../widgets/SwitchWidget';
+import { SANDBOX_PROPERTY } from '../widgets/uiSchema';
 import {
   getActionWithSchema,
   isLargeActionSchema,
@@ -65,6 +67,11 @@ export interface ParametersSectionProps extends SectionProps {
   modelDefaults?: ModelDefaults;
   /** The text of the DAG, whose YAML nodes tell what the form can edit. */
   docText?: string;
+  /**
+   * The keys of `with` that the form edits, for one section of a form that
+   * has several. The caller then shows the keys that the schema lacks.
+   */
+  keys?: readonly string[];
 }
 
 /** Time between the last form change and the field edits that it sends. */
@@ -229,7 +236,12 @@ function formChanges(
   ];
 }
 
-function OtherKeys({ entries }: { entries: [string, unknown][] }) {
+/** The keys of `with` that the schema lacks, read-only, each a focus target. */
+export function OtherKeys({
+  entries,
+}: {
+  entries: [string, unknown][];
+}): ReactElement | null {
   if (entries.length === 0) {
     return null;
   }
@@ -240,7 +252,7 @@ function OtherKeys({ entries }: { entries: [string, unknown][] }) {
       </div>
       <ul className="space-y-0.5 text-xs">
         {entries.map(([key, value]) => (
-          <li key={key} className="flex gap-1">
+          <li key={key} className="flex gap-1" data-field-path={`with.${key}`}>
             <span className="font-mono text-foreground">{key}</span>
             <span className="truncate text-muted-foreground">
               {JSON.stringify(value)}
@@ -259,7 +271,8 @@ function OtherKeys({ entries }: { entries: [string, unknown][] }) {
  * changed value that a field owns whole (`sendWhole`). Keys that the
  * schema does not know are shown read-only and kept. Large schemas show
  * their essential fields only; `router.route` shows `value` and a route
- * table. An AI step shows its MCP servers below the form.
+ * table. An AI step shows its MCP servers below the form. With `keys`,
+ * the form edits those keys alone.
  */
 export function ParametersSection({
   step,
@@ -272,6 +285,7 @@ export function ParametersSection({
   modelDefaults,
   docText,
   candidates,
+  keys,
 }: ParametersSectionProps): ReactElement {
   const { ts } = useI18n();
   const action =
@@ -292,7 +306,14 @@ export function ParametersSection({
       return null;
     }
     const base = large ? reduceToEssentialFields(fullSchema) : fullSchema;
-    const form = formSchemaOf(base, isRouter ? ['value'] : undefined);
+    const form = formSchemaOf(
+      base,
+      keys ? [...keys] : isRouter ? ['value'] : undefined
+    );
+    // The description of the action belongs to the whole form.
+    if (keys) {
+      delete form.description;
+    }
     // The MCP servers of an AI step have a section of their own.
     if (modelAction && form.properties?.[MCP_SERVERS_PROPERTY]) {
       const properties = { ...form.properties };
@@ -300,14 +321,16 @@ export function ParametersSection({
       form.properties = properties;
     }
     return form;
-  }, [fullSchema, large, isRouter, modelAction]);
+  }, [fullSchema, large, isRouter, modelAction, keys]);
 
+  const showsMcpServers =
+    modelAction !== null && (!keys || keys.includes(MCP_SERVERS_PROPERTY));
   const mcpServersShared = useMemo(
     () =>
-      modelAction !== null &&
+      showsMcpServers &&
       docText !== undefined &&
       stepFieldShared(docText, step.key, ['with', MCP_SERVERS_PROPERTY]),
-    [modelAction, docText, step.key]
+    [showsMcpServers, docText, step.key]
   );
 
   const known = useMemo(
@@ -449,20 +472,32 @@ export function ParametersSection({
     );
   };
 
-  const uiSchema = useMemo(
-    () => ({
-      ...(formSchema
-        ? buildUiSchema(
-            formSchema,
-            connectionNamePattern(schema),
-            action.trim(),
-            ts
-          )
-        : {}),
-      'ui:submitButtonOptions': { norender: true },
-    }),
-    [formSchema, schema, action, ts]
+  const sandboxShared = useMemo(
+    () =>
+      modelAction === 'agent.run' &&
+      docText !== undefined &&
+      formSchema?.properties?.[SANDBOX_PROPERTY] !== undefined &&
+      stepFieldShared(docText, step.key, ['with', SANDBOX_PROPERTY]),
+    [modelAction, docText, formSchema, step.key]
   );
+  const uiSchema = useMemo(() => {
+    const built: UiSchema = formSchema
+      ? buildUiSchema(
+          formSchema,
+          connectionNamePattern(schema),
+          action.trim(),
+          ts
+        )
+      : {};
+    // A sandbox that YAML nodes share or a merge key gives is edited in YAML.
+    if (sandboxShared) {
+      built[SANDBOX_PROPERTY] = {
+        ...built[SANDBOX_PROPERTY],
+        'ui:options': { [YAML_ONLY_OPTION]: true },
+      };
+    }
+    return { ...built, 'ui:submitButtonOptions': { norender: true } };
+  }, [formSchema, schema, action, ts, sandboxShared]);
   const extraErrors = useMemo(
     () => issuesToErrorSchema(fieldIssues),
     [fieldIssues]
@@ -512,7 +547,7 @@ export function ParametersSection({
   return (
     <div
       className={cn('space-y-2', FORM_CONTROLS)}
-      data-field-path="with"
+      data-field-path={keys ? undefined : 'with'}
       onBlur={flush}
     >
       {large && (
@@ -538,7 +573,7 @@ export function ParametersSection({
         showErrorList={false}
         onChange={onChange}
       />
-      {modelAction && (
+      {modelAction && showsMcpServers && (
         <McpServersSection
           action={modelAction}
           refusal={mcpServersRefusal(modelAction, step.value.with)}
@@ -576,7 +611,7 @@ export function ParametersSection({
           <FieldIssues issues={issuesUnder(fieldIssues, 'with.routes')} />
         </div>
       )}
-      <OtherKeys entries={other} />
+      {!keys && <OtherKeys entries={other} />}
     </div>
   );
 }
