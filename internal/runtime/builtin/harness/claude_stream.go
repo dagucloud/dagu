@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 )
 
 // Spec 091 reads the stream of `claude --output-format stream-json`: one JSON
@@ -122,8 +122,8 @@ func (s *claudeStream) readLine(line []byte) {
 	case "system":
 		if event.isInit() && !s.initSeen {
 			s.initSeen = true
-			s.bridgeConnected = event.connected(agenttools.BridgeServerName)
-			s.gatewayConnected = event.connected(agenttools.MCPGatewayServerName)
+			s.bridgeConnected = event.connected(agentcli.BridgeServer)
+			s.gatewayConnected = event.connected(agentcli.GatewayServer)
 		}
 	case "assistant":
 		s.lastAssistantError = event.Error

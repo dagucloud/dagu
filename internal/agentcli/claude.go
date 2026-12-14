@@ -4,6 +4,7 @@
 package agentcli
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -23,6 +24,15 @@ func init() {
 			Conflicts: []string{"settings", claudeSettingSourcesFlag},
 			Use:       useClaudeConnection,
 			Environ:   claudeEnvironment,
+		},
+		MCP: &MCP{
+			Prefix:      mcpToolPrefix,
+			MaxToolName: 64,
+			Deliver:     claudeMCPConfig,
+			Harness: &MCPHarness{
+				Refused: []string{"mcpconfig", "strictmcpconfig", "allowedtools", "disallowedtools", "permissionprompttool"},
+				Approve: claudeApprove,
+			},
 		},
 	})
 }
@@ -87,4 +97,48 @@ func relayEnvironment(env []string, baseURL, secret string) []string {
 		"ANTHROPIC_BASE_URL="+baseURL,
 		"ANTHROPIC_API_KEY="+secret,
 	)
+}
+
+// claudeMCPServer is a server of the MCP config of an attempt.
+type claudeMCPServer struct {
+	Type    string            `json:"type"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// claudeMCPConfig writes the MCP config of an attempt with servers, in the
+// order of their names, and returns the arguments that make them the only
+// MCP servers of the CLI. A header carries a secret of the attempt, so the
+// config goes to its file and nowhere else.
+func claudeMCPConfig(servers []Server, write WriteFile) (Delivery, error) {
+	config := make(map[string]claudeMCPServer, len(servers))
+	for _, server := range servers {
+		config[server.Name] = claudeMCPServer{
+			Type:    "http",
+			URL:     server.URL,
+			Headers: map[string]string{"Authorization": "Bearer " + server.Secret},
+		}
+	}
+	content, err := json.Marshal(map[string]any{"mcpServers": config})
+	if err != nil {
+		return Delivery{}, err
+	}
+	path, err := write("mcp.json", content)
+	if err != nil {
+		return Delivery{}, err
+	}
+	return Delivery{Args: []string{"--strict-mcp-config", "--mcp-config", path}}, nil
+}
+
+// claudeApprove returns the allow rule of each tool of gateway, with the
+// flag that takes them, or nil when it offers none.
+func claudeApprove(gateway Server) []string {
+	if len(gateway.Tools) == 0 {
+		return nil
+	}
+	args := []string{"--allowedTools"}
+	for _, name := range gateway.Tools {
+		args = append(args, mcpToolPrefix(gateway.Name)+name)
+	}
+	return args
 }

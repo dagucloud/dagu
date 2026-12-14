@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -28,9 +29,6 @@ import (
 // HTTP transport that exists for one attempt.
 
 const (
-	// BridgeServerName is the name of the server of the bridge in the MCP config
-	// of the CLI. A tool of the bridge is mcp__dagu__<name>.
-	BridgeServerName = "dagu"
 	// BridgePath is the path of the MCP endpoint.
 	BridgePath = loopbackPath
 
@@ -133,7 +131,7 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 		serving:        1,
 	}
 	b.turn = sync.NewCond(&b.mu)
-	b.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: BridgeServerName, Version: "v1"}, nil)
+	b.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: agentcli.BridgeServer, Version: "v1"}, nil)
 	b.server.AddReceivingMiddleware(b.routeCalls)
 	for _, tool := range opts.Registry.ToLLMTools() {
 		b.server.AddTool(&mcpsdk.Tool{

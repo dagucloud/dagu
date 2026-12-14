@@ -23,14 +23,21 @@ import (
 // as a workflow test case.
 var ErrNoMCPGateway = errors.New("gateway_unavailable: this run has no MCP gateway")
 
+// ToolNaming is how the model or the CLI of a step writes the name of a tool
+// of the MCP gateway: Prefix starts it, and it has at most Max characters.
+type ToolNaming struct {
+	Prefix string
+	Max    int
+}
+
 // StartMCP makes the start checks of servers, the mcp_servers of the step
 // named step, and returns the gateway's policy of the attempt, whose calls
 // write their lines to stepLog. sources maps each other tool name of the
-// step to the source of the tool, and prefix starts the name of a tool of
-// the gateway as the model or the CLI writes it. cli marks a step whose CLI
+// step to the source of the tool, and naming is how the model or the CLI
+// writes the name of a tool of the gateway. cli marks a step whose CLI
 // reaches the gateway, whose inline entries may use no secret. The caller
 // closes the session when the attempt ends.
-func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources map[string]string, prefix string, cli bool, stepLog io.Writer) (*MCPSession, error) {
+func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources map[string]string, naming ToolNaming, cli bool, stepLog io.Writer) (*MCPSession, error) {
 	rCtx := runtime.GetDAGContext(ctx)
 	if rCtx.MCPGateway == nil {
 		return nil, ErrNoMCPGateway
@@ -48,7 +55,7 @@ func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources 
 		}
 	}
 	attempt := newInlineAttempt(rCtx.MCPGateway.Attempt(step), cli)
-	pinned, err := PinMCPServers(ctx, attempt, servers, sources, prefix)
+	pinned, err := PinMCPServers(ctx, attempt, servers, sources, naming)
 	if err != nil {
 		attempt.End()
 		return nil, err
@@ -60,11 +67,11 @@ func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources 
 // Names"): each connection is connected and its catalog readable, the url
 // and the headers of each inline entry resolve and its server lists its
 // tools, each name in tools and unattended is in the catalog, each name in
-// unattended is offered, and each offered tool has a name, after prefix, of
-// at most 64 characters that no other tool of the step has. sources maps
-// each other tool name of the step to its source. It returns each server
-// with the catalog that attempt read and the tools offered.
-func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.MCPServer, sources map[string]string, prefix string) ([]MCPServer, error) {
+// unattended is offered, and each offered tool has a name that no other tool
+// of the step has and that naming accepts. sources maps each other tool name
+// of the step to its source. It returns each server with the catalog that
+// attempt read and the tools offered.
+func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.MCPServer, sources map[string]string, naming ToolNaming) ([]MCPServer, error) {
 	// taken maps each name of the step's tools to the tool that gives it,
 	// for an error that names both.
 	taken := make(map[string]string, len(sources))
@@ -114,9 +121,9 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 			}
 			name := server.ToolName(tool.Name)
 			source := fmt.Sprintf("the tool %q of mcp:%s", tool.Name, conn.Name)
-			if written := prefix + name; len(written) > ir.MaxToolNameLen {
+			if written := naming.Prefix + name; len(written) > naming.Max {
 				return nil, fmt.Errorf("mcp_servers: %s gets the name %q, of %d characters, above the limit of %d",
-					source, written, len(written), ir.MaxToolNameLen)
+					source, written, len(written), naming.Max)
 			}
 			if other, ok := taken[name]; ok {
 				return nil, fmt.Errorf("mcp_servers: the tool name %q comes from both %s and %s", name, other, source)

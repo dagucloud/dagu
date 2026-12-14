@@ -30,6 +30,9 @@ func init() {
 			RelayOptions: codexRelayOptions,
 			Environ:      codexEnvironment,
 		},
+		// codex does not cut a tool name of an MCP server of up to 128
+		// characters.
+		MCP: &MCP{Prefix: mcpToolPrefix, MaxToolName: 128},
 	})
 }
 

@@ -313,7 +313,7 @@ func TestAgentRunMCPServers(t *testing.T) {
 		{Name: "docs", Consumers: []string{spec.ConnectionConsumerMCPServers}},
 		{Name: "tracker", Consumers: []string{spec.ConnectionConsumerMCPServers}},
 	}, dag.MCPConnections)
-	assert.Contains(t, spec.ConnectionConsumers(dag), spec.ConnectionConsumerMCPServersClaude)
+	assert.Contains(t, spec.ConnectionConsumers(dag), "mcp_servers.claude")
 	assert.Subset(t, spec.SupportedConnectionConsumers(), spec.ConnectionConsumers(dag))
 
 	dag, err = spec.LoadYAML(context.Background(), []byte(head+"[]\n"))

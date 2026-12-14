@@ -42,21 +42,11 @@ const (
 	// attempt of a CLI on a model connection, which its adapter points at
 	// the gateway, is also the consumer model.<cli>.
 	ConnectionConsumerModel = "model"
-	// ConnectionConsumerMCPServersClaude is an attempt of the claude CLI in
-	// a step with mcp_servers, which reaches the MCP gateway of the attempt
-	// through its loopback listener (Spec 095 "On a Worker").
-	ConnectionConsumerMCPServersClaude = "mcp_servers.claude"
 	// ConnectionConsumerAgentRun is an agent.run step, which a worker runs
 	// under the contract of Spec 092, "agent.run on a worker". A DAG uses it
 	// with or without a connection.
 	ConnectionConsumerAgentRun = "agent.run"
 )
-
-// mcpAdapterConsumers maps each CLI whose MCP adapter this build runs to its
-// worker consumer.
-var mcpAdapterConsumers = map[string]string{
-	"claude": ConnectionConsumerMCPServersClaude,
-}
 
 // connectionStepConsumers maps each executor whose with block takes a
 // connection to its consumer.
@@ -70,18 +60,20 @@ var connectionStepConsumers = map[string]string{
 // coordinator's gateway, so it runs ConnectionConsumerModel, runs the
 // adapter of each CLI that has one, so it runs the consumer of each, runs
 // agent.run steps, so it runs ConnectionConsumerAgentRun, and serves the
-// MCP gateway through the coordinator, to chat.completion steps and to the
-// claude CLI, so it runs ConnectionConsumerMCPServers and
-// ConnectionConsumerMCPServersClaude.
+// MCP gateway through the coordinator, to chat.completion steps and to each
+// CLI that reaches it, so it runs ConnectionConsumerMCPServers and the
+// consumer of each such CLI.
 func SupportedConnectionConsumers() []string {
 	consumers := []string{
 		ConnectionConsumerAgentRun, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
 		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers,
-		ConnectionConsumerMCPServersClaude,
 	}
 	for _, cli := range agentcli.All() {
 		if cli.Model != nil {
 			consumers = append(consumers, modelAdapterConsumer(cli.Name))
+		}
+		if cli.ReachesGateway() {
+			consumers = append(consumers, mcpAdapterConsumer(cli.Name))
 		}
 	}
 	return consumers
@@ -91,6 +83,13 @@ func SupportedConnectionConsumers() []string {
 // named cli on a model connection.
 func modelAdapterConsumer(cli string) string {
 	return ConnectionConsumerModel + "." + cli
+}
+
+// mcpAdapterConsumer returns the worker consumer of an attempt of the CLI
+// named cli in a step with mcp_servers, which reaches the MCP gateway of the
+// attempt through its loopback listener (Spec 095 "On a Worker").
+func mcpAdapterConsumer(cli string) string {
+	return ConnectionConsumerMCPServers + "." + cli
 }
 
 // RefConsumer returns the consumer that name, a consumer of a connection
@@ -197,15 +196,12 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 			if step.MCPServers() != nil {
 				add(ConnectionConsumerMCPServers)
 				for _, provider := range mcpServerCLIs(step) {
-					// A provider that is a reference names its CLI only
-					// when the step starts, so it needs every adapter.
-					if strings.Contains(provider, "${") {
-						for _, consumer := range mcpAdapterConsumers {
-							add(consumer)
+					for _, cli := range agentcli.All() {
+						// A provider that is a reference names its CLI only
+						// when the step starts, so it needs every adapter.
+						if cli.ReachesGateway() && (cli.Name == provider || strings.Contains(provider, "${")) {
+							add(mcpAdapterConsumer(cli.Name))
 						}
-					}
-					if consumer, ok := mcpAdapterConsumers[provider]; ok {
-						add(consumer)
 					}
 				}
 			}

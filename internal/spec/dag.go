@@ -1175,11 +1175,12 @@ func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 			if provider == "" || strings.Contains(provider, "${") {
 				continue
 			}
-			if err := ir.HarnessMCPProviderError(provider, dag.Harnesses[provider]); err != nil {
+			harness, err := agentcli.Resolve(provider, dag.Harnesses).HarnessMCP()
+			if err != nil {
 				add(prefix+"provider", err)
 				continue
 			}
-			for _, key := range ir.HarnessMCPRefusedOptions(provider, attempt) {
+			for _, key := range harness.RefusedOptions(attempt) {
 				add(prefix+key, ir.HarnessMCPOptionConflict(key))
 			}
 			for _, key := range ir.HarnessMCPSwitchValues(attempt) {

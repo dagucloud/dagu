@@ -355,7 +355,7 @@ steps:
   - action: agent.run
     with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review., mcp_servers: [docs]}
 `, want: []string{
-			spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude,
+			spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerMCPServers, "mcp_servers.claude",
 			spec.ConnectionConsumerModel, "model.claude",
 		}},
 		{name: "MCPServersOnClaudeFallback", yaml: `
@@ -366,7 +366,7 @@ steps:
       prompt: Review.
       mcp_servers: [docs]
       fallback: [{provider: claude, model: opus}]
-`, want: []string{spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude}},
+`, want: []string{spec.ConnectionConsumerMCPServers, "mcp_servers.claude"}},
 		// A provider that is a reference names its CLI only when the step
 		// starts, so the DAG needs a worker that runs every MCP adapter.
 		{name: "MCPServersOnProviderReference", yaml: `
@@ -378,7 +378,7 @@ steps:
       provider: "${PROVIDER}"
       prompt: Review.
       mcp_servers: [docs]
-`, want: []string{spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude}},
+`, want: []string{spec.ConnectionConsumerMCPServers, "mcp_servers.claude"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

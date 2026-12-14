@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
@@ -81,9 +82,6 @@ const (
 	// secret of the tool bridge. A name that starts with DAGU_ would not
 	// reach the process of an agent step.
 	codexBridgeAuthVar = "TOOL_BRIDGE_AUTH"
-	// maxCodexToolNameLen is the longest name of a tool of an MCP server,
-	// mcp__dagu__<name> for one of the bridge, that the CLI does not cut.
-	maxCodexToolNameLen = 128
 	// codexBridgeCallCeilingSec is the time limit of the CLI for one call of
 	// the bridge in a step with no timeout: one year.
 	codexBridgeCallCeilingSec = 365 * 24 * 60 * 60
@@ -207,7 +205,7 @@ func codexBridgeSetting(bridge *agenttools.Bridge, timeout time.Duration) string
 		limit = int64(math.Ceil(timeout.Seconds()))
 	}
 	return fmt.Sprintf(`mcp_servers.%s={url=%s,bearer_token_env_var=%s,required=true,default_tools_approval_mode="approve",tool_timeout_sec=%d}`,
-		agenttools.BridgeServerName, tomlString(bridge.URL()), tomlString(codexBridgeAuthVar), limit)
+		agentcli.BridgeServer, tomlString(bridge.URL()), tomlString(codexBridgeAuthVar), limit)
 }
 
 // tomlString returns text as a TOML basic string, the value form of a
@@ -234,12 +232,6 @@ func tomlString(text string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
-}
-
-// codexBridgeConfig is the bridgeConfig of codex, which writes nothing:
-// codexLaunch gives the CLI the bridge in its arguments and environment.
-func codexBridgeConfig(*sandbox.Step, string, *agenttools.Bridge, *agenttools.MCPListener) (string, func() error, error) {
-	return "", nil, nil
 }
 
 // codexBridgeMissed is the bridgeMissed of codex. Its stream tells nothing
@@ -275,7 +267,7 @@ func mergeCodexCalls(items, calls []string) []string {
 	merged := make([]string, 0, len(items)+len(calls))
 	next := 0
 	for _, item := range items {
-		if server, name, _ := strings.Cut(item, "/"); server == agenttools.BridgeServerName {
+		if server, name, _ := strings.Cut(item, "/"); server == agentcli.BridgeServer {
 			if at := slices.Index(calls[next:], name); at >= 0 {
 				merged = append(merged, calls[next:next+at+1]...)
 				next += at + 1

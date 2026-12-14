@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -25,10 +26,6 @@ import (
 // reasonGatewayUnavailable is the reason of an attempt whose CLI did not
 // reach the MCP gateway, or whose gateway cannot start.
 const reasonGatewayUnavailable = "gateway_unavailable"
-
-// gatewayToolPrefix starts the name that the CLI gives a tool of the MCP
-// gateway.
-const gatewayToolPrefix = "mcp__" + agenttools.MCPGatewayServerName + "__"
 
 // startGateway starts the MCP gateway of the attempt for the step's
 // mcp_servers, whose secret the step's logs mask, and returns its listener
@@ -49,7 +46,7 @@ func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.To
 	for _, tool := range registry.ToolDefinitions() {
 		sources[tool.Name] = tool.Source
 	}
-	listener, closeGateway, err := a.openGateway(ctx, servers, sources, stepLog)
+	listener, closeGateway, err := a.openGateway(ctx, servers, sources, toolNaming(a.cli, agentcli.GatewayServer), stepLog)
 	switch {
 	case errors.Is(err, errGatewayStopped):
 		return nil, nil, executor.NewAgentError(ir.AgentKindError, 1, reasonInterrupted, err)
@@ -78,12 +75,13 @@ var (
 // openGateway makes the start checks of servers and starts the listener of
 // the gateway of the attempt, whose secret the step's logs mask. It returns
 // the listener with the func that ends both. sources maps each other tool
-// name of the step to its source, and stepLog takes a line for each call.
+// name of the step to its source, naming is how the CLI writes the name of
+// a tool of the gateway, and stepLog takes a line for each call.
 // The gateway keeps the hold of a 429 of each connection from the gateway
 // of the step's previous attempt. A stop of the step ends the start with
 // errGatewayStopped; the attempt then stops waiting for a catalog, whose
 // shared read goes on.
-func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServer, sources map[string]string, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
+func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServer, sources map[string]string, naming agenttools.ToolNaming, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
 	e.mu.Lock()
 	if e.stopRequested {
 		e.mu.Unlock()
@@ -95,7 +93,7 @@ func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServe
 	// The node records the last attempt, and the session of the attempt
 	// keeps only the holds of the earlier ones.
 	runtime.MCPRecordFrom(ctx).Restart()
-	session, err := agenttools.StartMCP(startCtx, e.step.Name, servers, sources, gatewayToolPrefix, true, stepLog)
+	session, err := agenttools.StartMCP(startCtx, e.step.Name, servers, sources, naming, true, stepLog)
 	stopped := err != nil && ctx.Err() == nil && startCtx.Err() != nil
 	cancel()
 	e.mu.Lock()
@@ -125,18 +123,23 @@ func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServe
 	}, nil
 }
 
-// gatewayAllowRules returns the allow rule of each tool of gateway, or nil
-// when gateway is nil.
-func gatewayAllowRules(gateway *agenttools.MCPListener) []string {
-	if gateway == nil {
-		return nil
-	}
-	names := gateway.ToolNames()
-	rules := make([]string, 0, len(names))
-	for _, name := range names {
-		rules = append(rules, gatewayToolPrefix+name)
-	}
-	return rules
+// toolNaming returns how cli writes the name of a tool of the loopback MCP
+// server named server.
+func toolNaming(cli *agentcli.CLI, server string) agenttools.ToolNaming {
+	return agenttools.ToolNaming{Prefix: cli.MCP.Prefix(server), Max: cli.MCP.MaxToolName}
+}
+
+// loopbackListener is the listener of a loopback MCP server of an attempt:
+// its tool bridge or its MCP gateway.
+type loopbackListener interface {
+	URL() string
+	Secret() string
+	ToolNames() []string
+}
+
+// mcpServer returns the loopback MCP server named name that listener serves.
+func mcpServer(name string, listener loopbackListener) agentcli.Server {
+	return agentcli.Server{Name: name, URL: listener.URL(), Secret: listener.Secret(), Tools: listener.ToolNames()}
 }
 
 // claudeGatewayMissed is the gatewayMissed of claude, which needs both its
@@ -175,10 +178,11 @@ func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig, prompt
 		return fmt.Errorf("step %q: %w", step.Name, ir.ErrHarnessMCPContainer)
 	}
 	for _, cfg := range configs {
-		if err := ir.HarnessMCPProviderError(cfg.name, cfg.definition); err != nil {
+		harness, err := cfg.provider().HarnessMCP()
+		if err != nil {
 			return fmt.Errorf("step %q: %w", step.Name, err)
 		}
-		if keys := ir.HarnessMCPRefusedOptions(cfg.name, cfg.flags); len(keys) > 0 {
+		if keys := harness.RefusedOptions(cfg.flags); len(keys) > 0 {
 			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessMCPOptionConflict(keys[0]))
 		}
 		if keys := ir.HarnessMCPSwitchValues(cfg.flags); len(keys) > 0 {
@@ -195,42 +199,41 @@ func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig, prompt
 var errMCPPromptSwitch = errors.New(`option_conflict: the prompt starts with "-", which the CLI can read as an option that changes the MCP servers or the tool permissions, which mcp_servers decides`)
 
 // attemptGateway is the MCP gateway of one attempt of a harness.run step,
-// and the MCP config that points claude at it.
+// and what gives the CLI of the attempt the gateway as its only MCP server.
 type attemptGateway struct {
 	listener *agenttools.MCPListener
-	config   string
-	close    func()
+	// args go before every other argument of the CLI, so that no value of
+	// the step and no "--" can take them or end the options before them.
+	args []string
+	// env holds the variables that the environment of the CLI gets.
+	env   []string
+	close func()
 }
 
-// startAttemptGateway starts the MCP gateway of an attempt of the harness.run
-// step, whose calls write their lines to stepLog, and writes its MCP config.
-// Its error ends the step with no fallback attempt.
-func (e *harnessExecutor) startAttemptGateway(ctx context.Context, stepLog io.Writer) (*attemptGateway, error) {
-	listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, stepLog)
+// startAttemptGateway starts the MCP gateway of an attempt of cfg in the
+// harness.run step, whose calls write their lines to stepLog, and delivers
+// it to the CLI of cfg, with the approval of each tool that the gateway
+// offers. Its error ends the step with no fallback attempt.
+func (e *harnessExecutor) startAttemptGateway(ctx context.Context, cfg providerConfig, stepLog io.Writer) (*attemptGateway, error) {
+	listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, toolNaming(cfg.cli, agentcli.GatewayServer), stepLog)
 	if err != nil {
 		return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
 	}
-	config, removeConfig, err := writeMCPConfig(sandbox.FromContext(ctx), "", nil, listener)
+	server := mcpServer(agentcli.GatewayServer, listener)
+	delivery, removeDelivery, err := deliverMCP(sandbox.FromContext(ctx), cfg.cli, []agentcli.Server{server})
 	if err != nil {
 		closeGateway()
 		return nil, noFallbackError{fmt.Errorf("harness: %s: write the MCP config: %w", reasonGatewayUnavailable, err)}
 	}
-	return &attemptGateway{listener: listener, config: config, close: func() {
-		_ = removeConfig()
-		closeGateway()
-	}}, nil
-}
-
-// args returns the arguments that give claude the gateway as its only MCP
-// server, with the allow rule of each tool that the gateway offers. They go
-// before every other argument, so that no value of the step and no "--" can
-// take them or end the options before them.
-func (g *attemptGateway) args() []string {
-	args := []string{"--strict-mcp-config", "--mcp-config", g.config}
-	if rules := gatewayAllowRules(g.listener); len(rules) > 0 {
-		args = append(append(args, "--allowedTools"), rules...)
-	}
-	return args
+	return &attemptGateway{
+		listener: listener,
+		args:     append(delivery.Args, cfg.cli.MCP.Harness.Approve(server)...),
+		env:      delivery.Env,
+		close: func() {
+			removeDelivery()
+			closeGateway()
+		},
+	}, nil
 }
 
 // missed closes the listener of an attempt whose CLI exited with 0, so that
