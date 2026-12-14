@@ -278,8 +278,10 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if gateway != nil {
 		servers = append(servers, mcpServer(agentcli.GatewayServer, gateway, a.step.Timeout))
 	}
+	// A driven CLI that takes MCP servers gets the delivery also with no
+	// server, so that it reaches none of its own.
 	var delivery agentcli.Delivery
-	if len(servers) > 0 {
+	if a.driver != nil && a.cli.MCP != nil {
 		if delivery, err = a.cli.MCP.Deliver(servers, files); err != nil {
 			return executor.NewAgentError(ir.AgentKindError, 1, reasonMCPConfig, err)
 		}

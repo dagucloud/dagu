@@ -66,7 +66,7 @@ func TestPiConnection(t *testing.T) {
 	modelsPath := filepath.Join(agentDir, "models.json")
 	info, err := os.Stat(modelsPath)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	assert.Equal(t, os.FileMode(0o400), info.Mode().Perm())
 	content, err := os.ReadFile(modelsPath) //nolint:gosec // the test's own folder
 	require.NoError(t, err)
 	models := parsePiModels(t, content)
