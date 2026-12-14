@@ -65,7 +65,6 @@ func TestLocalAgentRun(t *testing.T) {
 // files of the run (Spec 091 §The provider codex; Spec 094 §The Relay).
 func TestLocalAgentRunCodex(t *testing.T) {
 	t.Parallel()
-	skipCodexAgentRun(t)
 	fake := &provider{}
 	env := codexHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
@@ -101,7 +100,6 @@ func TestLocalAgentRunCodex(t *testing.T) {
 // max_tool_iterations (Spec 091 §The provider codex; Spec 094 §The Relay).
 func TestLocalAgentRunCodexTurnLimit(t *testing.T) {
 	t.Parallel()
-	skipCodexAgentRun(t)
 	for _, tc := range []struct {
 		turns   string
 		refused bool
@@ -151,7 +149,6 @@ func TestLocalAgentRunKeyRejected(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
 			if tc.codex {
-				skipCodexAgentRun(t)
 			}
 			fake := &provider{status: http.StatusUnauthorized}
 			env := tc.home(t, fake.start(t))

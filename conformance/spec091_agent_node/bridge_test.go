@@ -97,7 +97,6 @@ func TestBridge(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
 			if tc.codex {
-				skipCodexLaunch(t)
 			}
 			p := newProject(t)
 			result := p.start(tc.fixture)
@@ -187,7 +186,6 @@ func TestBridgeUnavailable(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
 			if tc.codex {
-				skipCodexLaunch(t)
 			}
 			p := newProject(t)
 			result := p.start(tc.fixture)
@@ -206,7 +204,6 @@ func TestBridgeUnavailable(t *testing.T) {
 // the call (Spec 091 §Tool bridge of codex).
 func TestCodexBridgeTimeout(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
 	p := newProject(t)
 	start := time.Now()
 	result := p.start("codex_bridge_timeout.yaml")

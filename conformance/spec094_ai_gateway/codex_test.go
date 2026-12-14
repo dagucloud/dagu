@@ -4,7 +4,6 @@
 package spec094_ai_gateway_test
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 
@@ -15,16 +14,6 @@ import (
 )
 
 var fakeCodex = fakeCLI("codex")
-
-// skipCodexAgentRun skips an agent.run case of codex on Windows, where this
-// version refuses such a step before its CLI starts (Spec 091 §Status). The
-// harness.run cases of codex run there as before.
-func skipCodexAgentRun(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip(`this version does not run the provider "codex" of agent.run on Windows`)
-	}
-}
 
 // codexHome is gatewayHome for the model connection openai-team, which
 // serves openai-responses with a bearer key.

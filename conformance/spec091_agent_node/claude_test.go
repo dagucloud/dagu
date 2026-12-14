@@ -207,7 +207,6 @@ func TestTimeout(t *testing.T) {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
 			if tc.codex {
-				skipCodexLaunch(t)
 			}
 			p := newProject(t)
 			result := p.start(tc.fixture)
