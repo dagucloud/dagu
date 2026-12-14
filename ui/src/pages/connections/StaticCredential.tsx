@@ -11,7 +11,7 @@ import { MCPCredential } from './mcp';
 import { KeyField } from './ModelSteps';
 
 // The limit and the name rule of Spec 095, Static Credentials. The server
-// judges the rest, such as reserved names and duplicates.
+// judges the rest, such as reserved names.
 const HEADER_LIMIT = 16;
 const HEADER_NAME = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
 
@@ -29,6 +29,21 @@ let lastRowId = 0;
 function headerRow(name = ''): HeaderRow {
   lastRowId += 1;
   return { id: lastRowId, name, entered: false };
+}
+
+/**
+ * The first name that two rows share, regardless of case, or undefined.
+ * Such rows would become one header, so only one value would be sent.
+ */
+function duplicateName(rows: readonly HeaderRow[]): string | undefined {
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const name = row.name.toLowerCase();
+    if (name === '') continue;
+    if (seen.has(name)) return row.name;
+    seen.add(name);
+  }
+  return undefined;
 }
 
 /** Rows of the names given with empty values, or one empty row. */
@@ -61,7 +76,8 @@ export function useStaticCredential(headerNames: readonly string[] = []) {
       case MCPCredential.headers:
         return (
           rows.length > 0 &&
-          rows.every((row) => HEADER_NAME.test(row.name) && row.entered)
+          rows.every((row) => HEADER_NAME.test(row.name) && row.entered) &&
+          duplicateName(rows) === undefined
         );
       default:
         return true;
@@ -207,6 +223,7 @@ export function StaticCredentialFields({
   const badName = rows.some(
     (row) => row.name !== '' && !HEADER_NAME.test(row.name)
   );
+  const duplicate = duplicateName(rows);
   function update(id: number, change: Partial<HeaderRow>) {
     setRows((current) =>
       current.map((row) => (row.id === id ? { ...row, ...change } : row))
@@ -257,6 +274,13 @@ export function StaticCredentialFields({
           </div>
         );
       })}
+      {duplicate !== undefined && (
+        <p className="text-xs text-destructive">
+          {ts('Two headers have the name {name}. Header names ignore case.', {
+            name: duplicate,
+          })}
+        </p>
+      )}
       {badName && (
         <p className="text-xs text-destructive">
           {ts(

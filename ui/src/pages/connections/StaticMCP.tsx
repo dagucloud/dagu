@@ -14,7 +14,8 @@ import {
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Loader2 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { BLANK_URL, ServerURLField } from './MCPSteps';
 import { MCPCredential } from './mcp';
 import {
   CredentialChoice,
@@ -122,8 +123,11 @@ export function StaticSettings({
 
 /**
  * Asks for every value of a static mcp connection again, with the names of
- * its current headers, and replaces the stored set with them. The values
- * stay in their fields, which each request clears, and in no state.
+ * its current headers, and replaces the stored set with them, with a new
+ * URL of the server when one is given. A broken connection, whose create
+ * may have stopped before its URL was stored, needs the URL. The values
+ * and the URL stay in their fields, which each request clears, and in no
+ * state.
  */
 export function RotateCredentialsDialog({
   connection,
@@ -145,6 +149,11 @@ export function RotateCredentialsDialog({
         : MCPCredential.none
   );
   const form = useStaticCredential(names);
+  const urlRef = useRef<HTMLInputElement>(null);
+  const [url, setURL] = useState(BLANK_URL);
+  const urlRequired = connection.status === ConnectionStatus.broken;
+  const ready =
+    form.ready(kind) && url.static === null && !(urlRequired && url.blank);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -157,6 +166,7 @@ export function RotateCredentialsDialog({
     setSaving(true);
     setError(null);
     let failure: string | null = null;
+    const resource = urlRef.current?.value.trim() ?? '';
     try {
       const { error: apiError } = await client.PATCH('/connections/{name}', {
         params: {
@@ -164,8 +174,13 @@ export function RotateCredentialsDialog({
           query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
         },
         // The headers replace the whole stored set, so the empty set of a
-        // token or of no credential removes the other values.
-        body: { headers: {}, ...form.values(kind) },
+        // token or of no credential removes the other values. A new URL
+        // goes with the values, as the server requires.
+        body: {
+          headers: {},
+          ...form.values(kind),
+          ...(resource ? { resource } : {}),
+        },
       });
       if (apiError) failure = apiError.message || failed;
     } catch (err) {
@@ -173,6 +188,8 @@ export function RotateCredentialsDialog({
     } finally {
       // A failed rotation asks for the values again rather than keep them.
       form.clear();
+      if (urlRef.current) urlRef.current.value = '';
+      setURL(BLANK_URL);
       setSaving(false);
     }
     if (failure) {
@@ -185,7 +202,7 @@ export function RotateCredentialsDialog({
 
   return (
     <Dialog open onOpenChange={(isOpen) => !isOpen && close()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
             {ts('Rotate the credential of {name}', { name: connection.name })}
@@ -196,40 +213,58 @@ export function RotateCredentialsDialog({
             )}
           </DialogDescription>
         </DialogHeader>
+        {/* The form's children are the dialog's rows: its fields scroll,
+            and its buttons stay in view. */}
         <form
-          className="space-y-3 text-sm"
+          className="contents"
           onSubmit={(event) => {
             event.preventDefault();
-            if (form.ready(kind) && !saving) void rotate();
+            if (ready && !saving) void rotate();
           }}
         >
-          {error && (
-            <p
-              role="alert"
-              className="whitespace-normal break-words rounded-md bg-destructive/10 p-2 text-destructive"
-            >
-              {error}
-            </p>
-          )}
-          <CredentialChoice
-            kinds={ROTATION_KINDS}
-            value={kind}
-            onChange={(next) => {
-              form.clear();
-              setKind(next);
-            }}
-            disabled={saving}
-          />
-          <StaticCredentialFields kind={kind} form={form} />
+          <div className="min-h-0 space-y-3 overflow-y-auto text-sm">
+            {error && (
+              <p
+                role="alert"
+                className="whitespace-normal break-words rounded-md bg-destructive/10 p-2 text-destructive"
+              >
+                {error}
+              </p>
+            )}
+            <CredentialChoice
+              kinds={ROTATION_KINDS}
+              value={kind}
+              onChange={(next) => {
+                form.clear();
+                setKind(next);
+              }}
+              disabled={saving}
+            />
+            <StaticCredentialFields kind={kind} form={form} />
+            <ServerURLField
+              id="rotate-url"
+              inputRef={urlRef}
+              problem={url.static}
+              onCheck={setURL}
+              label={
+                urlRequired ? ts('MCP server URL') : ts('New MCP server URL')
+              }
+              hint={
+                urlRequired
+                  ? ts(
+                      'The connection holds no URL that Dagu can read. Enter the server’s URL again.'
+                    )
+                  : ts('Optional. Leave it empty to keep the URL of {host}.', {
+                      host: connection.host ?? '',
+                    })
+              }
+            />
+          </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={close}>
               {ts('Cancel')}
             </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={!form.ready(kind) || saving}
-            >
+            <Button type="submit" variant="primary" disabled={!ready || saving}>
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
               {ts('Rotate credentials')}
             </Button>

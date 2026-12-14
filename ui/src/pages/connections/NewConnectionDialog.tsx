@@ -47,6 +47,7 @@ import { ExternalLink, Loader2 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { ScopeList } from './ConnectDialog';
 import {
+  BLANK_URL,
   EMPTY_MCP_DRAFT,
   MCPConnectionStep,
   type MCPDraft,
@@ -250,7 +251,9 @@ export function NewConnectionDialog({
   const [appId, setAppId] = useState<string | null>(null);
   const [oauth2, setOAuth2] = useState<OAuth2Draft>(EMPTY_OAUTH2_DRAFT);
   const [mcp, setMCP] = useState<MCPDraft>(EMPTY_MCP_DRAFT);
-  // A static mcp credential stays in its fields until it is sent.
+  // The MCP server URL, which past its host can hold a secret, and a
+  // static mcp credential stay in their fields until they are sent.
+  const urlRef = useRef<HTMLInputElement>(null);
   const staticCredential = useStaticCredential();
   const [model, setModel] = useState<ModelDraft>(EMPTY_MODEL_DRAFT);
   // The model key stays in its field, out of any state, until it is sent.
@@ -370,7 +373,12 @@ export function NewConnectionDialog({
   /** The wizard's create request, with draft as the MCP wizard's. */
   function request(draft: MCPDraft): CreateConnectionRequest | null {
     if (mcpWizard) {
-      return mcpRequest(name, draft, staticCredential.values(draft.credential));
+      return mcpRequest(
+        name,
+        draft,
+        urlRef.current?.value ?? '',
+        staticCredential.values(draft.credential)
+      );
     }
     if (modelWizard) {
       return modelRequest(name, model, keyRef.current?.value ?? '');
@@ -483,6 +491,12 @@ export function NewConnectionDialog({
       if (keyRef.current) keyRef.current.value = '';
       setKeyEntered(false);
       staticCredential.clear();
+      // A static connection's URL can hold a secret, so it leaves its
+      // field too.
+      if (mcpWizard && draft.credential !== MCPCredential.signIn) {
+        if (urlRef.current) urlRef.current.value = '';
+        setMCP((current) => ({ ...current, url: BLANK_URL }));
+      }
     }
   }
 
@@ -675,6 +689,7 @@ export function NewConnectionDialog({
               onName={setName}
               draft={mcp}
               onDraft={setMCP}
+              urlRef={urlRef}
               credential={staticCredential}
               apps={appList?.apps}
               appsError={appsError}

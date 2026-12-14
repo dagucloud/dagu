@@ -39,9 +39,40 @@ type OAuthApp = components['schemas']['OAuthApp'];
 type ConnectionRedirect = components['schemas']['ConnectionRedirect'];
 type CreateConnectionRequest = components['schemas']['CreateConnectionRequest'];
 
+/**
+ * What a form keeps of an MCP server URL, whose value stays in its field,
+ * since past its host it can hold a secret: whether it is blank, and its
+ * problem for a sign-in and for a static credential.
+ */
+export type URLCheck = {
+  blank: boolean;
+  signIn: EndpointProblem | null;
+  static: EndpointProblem | null;
+};
+
+export const BLANK_URL: URLCheck = { blank: true, signIn: null, static: null };
+
+/** The check of raw as an MCP server URL. */
+export function checkURL(raw: string): URLCheck {
+  if (raw.trim() === '') return BLANK_URL;
+  return {
+    blank: false,
+    signIn: resourceProblem(raw, MCPCredential.signIn),
+    static: resourceProblem(raw, MCPCredential.none),
+  };
+}
+
+/** The problem of check for credential, or null when there is none. */
+function urlProblem(
+  check: URLCheck,
+  credential: MCPCredential
+): EndpointProblem | null {
+  return credential === MCPCredential.signIn ? check.signIn : check.static;
+}
+
 /** What the MCP wizard collects besides the connection's name. */
 export type MCPDraft = {
-  url: string;
+  url: URLCheck;
   credential: MCPCredential;
   client: MCPClientChoice;
   scopes: string;
@@ -50,7 +81,7 @@ export type MCPDraft = {
 };
 
 export const EMPTY_MCP_DRAFT: MCPDraft = {
-  url: '',
+  url: BLANK_URL,
   credential: MCPCredential.signIn,
   client: MCPClientChoice.auto,
   scopes: '',
@@ -67,10 +98,7 @@ export function mcpDraftReady(
   apps: OAuthApp[] | undefined,
   redirects: ConnectionRedirect[]
 ): boolean {
-  if (
-    draft.url.trim() === '' ||
-    resourceProblem(draft.url, draft.credential) !== null
-  ) {
+  if (draft.url.blank || urlProblem(draft.url, draft.credential) !== null) {
     return false;
   }
   if (draft.credential !== MCPCredential.signIn) return true;
@@ -82,26 +110,27 @@ export function mcpDraftReady(
 }
 
 /**
- * The create request of an mcp connection named name, with values as its
- * static credential when it has one.
+ * The create request of an mcp connection named name on the server at url,
+ * with values as its static credential when it has one.
  */
 export function mcpRequest(
   name: string,
   draft: MCPDraft,
+  url: string,
   values: StaticValues
 ): CreateConnectionRequest {
   if (draft.credential !== MCPCredential.signIn) {
     return {
       name,
       grant: CreateConnectionRequestGrant.static,
-      resource: draft.url.trim(),
+      resource: url.trim(),
       ...values,
     };
   }
   const scopes = splitScopes(draft.scopes);
   const request: CreateConnectionRequest = {
     name,
-    resource: draft.url.trim(),
+    resource: url.trim(),
     services: [],
   };
   // Without scopes, the server asks for those the MCP server names.
@@ -129,6 +158,7 @@ export function MCPConnectionStep({
   onName,
   draft,
   onDraft,
+  urlRef,
   credential,
   apps,
   appsError,
@@ -142,6 +172,8 @@ export function MCPConnectionStep({
   onName: (name: string) => void;
   draft: MCPDraft;
   onDraft: (draft: MCPDraft) => void;
+  /** The URL field, whose value stays out of the draft. */
+  urlRef: React.RefObject<HTMLInputElement | null>;
   /** The value fields of a static credential. */
   credential: StaticCredentialForm;
   /** Every app the server lists, or undefined until they load. */
@@ -155,29 +187,9 @@ export function MCPConnectionStep({
     () => draft.client !== MCPClientChoice.auto || draft.scopes !== ''
   );
   const signIn = draft.credential === MCPCredential.signIn;
-  const problem =
-    draft.url.trim() === ''
-      ? null
-      : resourceProblem(draft.url, draft.credential);
   const scopes = splitScopes(draft.scopes);
   const badScopes = invalidScopes(scopes);
   const commaScopes = scopesWithComma(scopes);
-  const problemText: Record<EndpointProblem, string> = {
-    [EndpointProblem.notURL]: ts(
-      'Enter a full URL, such as https://mcp.example.com/mcp.'
-    ),
-    [EndpointProblem.noHost]: ts('The URL names no host.'),
-    [EndpointProblem.credentials]: ts(
-      'The URL holds a user name or password. Remove it.'
-    ),
-    [EndpointProblem.fragment]: ts('The URL has a fragment (#). Remove it.'),
-    [EndpointProblem.secretQuery]: ts(
-      'The URL holds a credential in its query. Remove it.'
-    ),
-    [EndpointProblem.scheme]: ts(
-      'Use HTTPS. Dagu sends the connection’s token only over HTTPS.'
-    ),
-  };
   const choices = [
     {
       value: MCPClientChoice.auto,
@@ -220,10 +232,11 @@ export function MCPConnectionStep({
         onName={onName}
         placeholder="linear"
       />
-      <Field
+      <ServerURLField
         id="mcp-url"
-        label={ts('MCP server URL')}
-        error={problem ? problemText[problem] : undefined}
+        inputRef={urlRef}
+        problem={urlProblem(draft.url, draft.credential)}
+        onCheck={(url) => onDraft({ ...draft, url })}
         hint={
           signIn
             ? ts(
@@ -233,18 +246,7 @@ export function MCPConnectionStep({
                 'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.'
               )
         }
-      >
-        <Input
-          id="mcp-url"
-          value={draft.url}
-          onChange={(event) => onDraft({ ...draft, url: event.target.value })}
-          placeholder="https://mcp.example.com/mcp"
-          autoComplete="off"
-          className="h-8"
-          aria-invalid={!!problem}
-          aria-describedby={problem ? 'mcp-url-error' : undefined}
-        />
-      </Field>
+      />
 
       <CredentialChoice
         kinds={[
@@ -395,5 +397,65 @@ export function MCPConnectionStep({
       )}
       <TokenReadWarning />
     </div>
+  );
+}
+
+/**
+ * The field of an MCP server URL, with its problem. The field is
+ * uncontrolled, so the URL lives in no state; onCheck receives its check
+ * on each change.
+ */
+export function ServerURLField({
+  id,
+  inputRef,
+  problem,
+  onCheck,
+  label,
+  hint,
+}: {
+  id: string;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  problem: EndpointProblem | null;
+  onCheck: (check: URLCheck) => void;
+  label?: string;
+  hint?: string;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const problemText: Record<EndpointProblem, string> = {
+    [EndpointProblem.notURL]: ts(
+      'Enter a full URL, such as https://mcp.example.com/mcp.'
+    ),
+    [EndpointProblem.noHost]: ts('The URL names no host.'),
+    [EndpointProblem.credentials]: ts(
+      'The URL holds a user name or password. Remove it.'
+    ),
+    [EndpointProblem.fragment]: ts('The URL has a fragment (#). Remove it.'),
+    [EndpointProblem.secretQuery]: ts(
+      'The URL holds a credential in its query. Remove it.'
+    ),
+    [EndpointProblem.scheme]: ts(
+      'Use HTTPS. Dagu sends the connection’s token only over HTTPS.'
+    ),
+  };
+  return (
+    <Field
+      id={id}
+      label={label ?? ts('MCP server URL')}
+      error={problem ? problemText[problem] : undefined}
+      hint={hint}
+    >
+      <Input
+        id={id}
+        ref={inputRef}
+        defaultValue=""
+        onChange={(event) => onCheck(checkURL(event.target.value))}
+        placeholder="https://mcp.example.com/mcp"
+        autoComplete="off"
+        spellCheck={false}
+        className="h-8"
+        aria-invalid={!!problem}
+        aria-describedby={problem ? `${id}-error` : undefined}
+      />
+    </Field>
   );
 }

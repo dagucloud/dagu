@@ -237,6 +237,17 @@ describe('static MCP wizard', () => {
     );
     expect(within(dialog).getByText(/A header name starts/)).toBeVisible();
     expect(create).toBeDisabled();
+    // Names that differ only by case would become one header.
+    await user.clear(within(dialog).getByLabelText('Name of header 2'));
+    await fill(
+      user,
+      within(dialog).getByLabelText('Name of header 2'),
+      'X-Api-Key'
+    );
+    expect(
+      within(dialog).getByText(/Two headers have the name X-Api-Key/)
+    ).toBeVisible();
+    expect(create).toBeDisabled();
     await user.clear(within(dialog).getByLabelText('Name of header 2'));
     await fill(
       user,
@@ -288,6 +299,8 @@ describe('static MCP wizard', () => {
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(refusal);
     expect(token).toHaveValue('');
+    // The URL, whose query holds a key, leaves its field too.
+    expect(within(dialog).getByLabelText('MCP server URL')).toHaveValue('');
     expect(
       within(dialog).getByRole('button', { name: 'Create' })
     ).toBeDisabled();
@@ -401,13 +414,47 @@ describe('static MCP connection page', () => {
 
     await user.click(within(dialog).getByRole('radio', { name: /^Token/ }));
     await fill(user, within(dialog).getByLabelText('Token'), 'tok-2');
+    const url = within(dialog).getByLabelText('New MCP server URL');
+    expect(url).toHaveValue('');
+    await fill(user, url, URL_WITH_KEY);
     await user.click(rotate);
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(mocks.bodies['PATCH /connections/{name}']).toEqual([
-      { headers: {}, token: 'tok-2' },
+      { headers: {}, token: 'tok-2', resource: URL_WITH_KEY },
     ]);
     expect(await screen.findByText('Token set')).toBeVisible();
     expect(await screen.findByText('search')).toBeVisible();
+  });
+
+  // A create that stopped before its URL was stored leaves a broken
+  // connection, which a rotation repairs only with the URL.
+  it('repairs a broken connection with its URL', async () => {
+    const user = userEvent.setup();
+    mocks.routes['GET /connections/{name}'] = () =>
+      staticConnection({ status: ConnectionStatus.broken });
+    mocks.routes['PATCH /connections/{name}'] = () => staticConnection();
+    renderAt('/connections/tracker?workspace=ops');
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Rotate credentials' })
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('radio', { name: /^None/ })).toBeChecked();
+    const rotate = within(dialog).getByRole('button', {
+      name: 'Rotate credentials',
+    });
+    expect(rotate).toBeDisabled();
+    await fill(
+      user,
+      within(dialog).getByLabelText('MCP server URL'),
+      URL_WITH_KEY
+    );
+    await user.click(rotate);
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mocks.bodies['PATCH /connections/{name}']).toEqual([
+      { headers: {}, resource: URL_WITH_KEY },
+    ]);
   });
 });

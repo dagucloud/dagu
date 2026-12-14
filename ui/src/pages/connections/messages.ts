@@ -473,6 +473,13 @@ export const connectionMessages = defineMessages({
     'Credential rejected': 'Credential rejected',
     'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
       'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.',
+    'Two headers have the name {name}. Header names ignore case.':
+      'Two headers have the name {name}. Header names ignore case.',
+    'New MCP server URL': 'New MCP server URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'The connection holds no URL that Dagu can read. Enter the server’s URL again.',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      'Optional. Leave it empty to keep the URL of {host}.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -927,6 +934,13 @@ export const connectionMessages = defineMessages({
     'Credential rejected': '凭据被拒绝',
     'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
       '移除 {name}？其凭据和工具列表将被删除，引用它的 DAG 将在启动时失败。',
+    'Two headers have the name {name}. Header names ignore case.':
+      '有两个请求头名为 {name}。请求头名称不区分大小写。',
+    'New MCP server URL': '新的 MCP 服务器 URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      '此连接没有 Dagu 可读取的 URL。请重新输入服务器的 URL。',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      '可选。留空则保留 {host} 的 URL。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1401,6 +1415,13 @@ export const connectionMessages = defineMessages({
     'Credential rejected': '認証情報が拒否されました',
     'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
       '{name} を削除しますか？認証情報とツール一覧が削除され、これを指定する DAG は開始時に失敗します。',
+    'Two headers have the name {name}. Header names ignore case.':
+      '2 つのヘッダーが {name} という名前です。ヘッダー名は大文字と小文字を区別しません。',
+    'New MCP server URL': '新しい MCP サーバー URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'この接続には Dagu が読み取れる URL がありません。サーバーの URL を再入力してください。',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      '任意。空欄のままにすると {host} の URL を維持します。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1884,6 +1905,13 @@ export const connectionMessages = defineMessages({
     'Credential rejected': 'Anmeldedaten abgelehnt',
     'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
       '{name} entfernen? Die Anmeldedaten und die Tool-Liste werden gelöscht, und DAGs, die die Verbindung nennen, schlagen beim Start fehl.',
+    'Two headers have the name {name}. Header names ignore case.':
+      'Zwei Header heißen {name}. Headernamen unterscheiden keine Groß- und Kleinschreibung.',
+    'New MCP server URL': 'Neue MCP-Server-URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'Die Verbindung enthält keine URL, die Dagu lesen kann. Geben Sie die URL des Servers erneut ein.',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      'Optional. Leer lassen, um die URL von {host} zu behalten.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -2368,5 +2396,12 @@ export const connectionMessages = defineMessages({
     'Credential rejected': 'Identifiants refusés',
     'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
       'Supprimer {name}\u00a0? Ses identifiants et sa liste d’outils sont supprimés, et les DAG qui la nomment échouent au démarrage.',
+    'Two headers have the name {name}. Header names ignore case.':
+      'Deux en-têtes portent le nom {name}. Les noms d’en-tête ignorent la casse.',
+    'New MCP server URL': 'Nouvelle URL du serveur MCP',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'La connexion ne contient aucune URL lisible par Dagu. Saisissez de nouveau l’URL du serveur.',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      'Facultatif. Laissez vide pour conserver l’URL de {host}.',
   },
 });
