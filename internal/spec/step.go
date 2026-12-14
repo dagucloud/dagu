@@ -166,6 +166,9 @@ type step struct {
 	parsedOutputCached bool
 	outputsSet         bool
 	inputsSet          bool
+	// outputSchemaSet reports that the step has the key output_schema, null
+	// included.
+	outputSchemaSet bool
 	// stepDefaults holds the defaults applied to the step, or nil.
 	stepDefaults *defaults
 }

@@ -638,9 +638,10 @@ steps:
 }
 
 // A key that needs a capability of the provider fails the step when the
-// provider lacks it, whatever its value, with an error that names the
-// provider, the capability and the key, not with the unknown-field error
-// (Spec 091, "Capabilities"). An error of the value does not hide it.
+// provider lacks it, whatever its value, null included, with an error that
+// names the provider, the capability and the key, not with the
+// unknown-field error (Spec 091, "Capabilities"). An error of the value
+// does not hide it.
 func TestAgentRunNeeds(t *testing.T) {
 	t.Parallel()
 
@@ -654,11 +655,18 @@ func TestAgentRunNeeds(t *testing.T) {
 		{"aider", "skills: []", "skills", "a skill delivery"},
 		{"aider", "skills: [missing]", "skills", "a skill delivery"},
 		{"aider", "max_tool_iterations: 3", "max_tool_iterations", "a turn limit"},
+		{"aider", "max_tool_iterations: null", "max_tool_iterations", "a turn limit"},
 		{"cursor", "connection: openai-team", "connection", "a model adapter"},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: "+tc.provider+"\n      "+tc.with)
 		require.ErrorContains(t, err, fmt.Sprintf("with.%s': the provider %q lacks %s, which %s needs", tc.key, tc.provider, tc.capability, tc.key), tc.with)
 		assert.NotContains(t, err.Error(), "unknown field", tc.with)
+	}
+
+	// output_schema is a key of the step itself.
+	for _, schema := range []string{"{ type: object, additionalProperties: false, properties: {} }", "null"} {
+		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    output_schema: "+schema+"\n    with: { provider: aider, prompt: hello }\n")
+		require.ErrorContains(t, err, `output_schema': the provider "aider" lacks a schema input, which output_schema needs`, schema)
 	}
 }
 

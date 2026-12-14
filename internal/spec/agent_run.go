@@ -558,13 +558,14 @@ func hasToolBridge(p agentcli.Provider, d *agentcli.Driver) bool { return d != n
 func hasModelAdapter(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Model() != nil }
 
 // authoredNeeds returns the keys of agentRunNeedTable that the step s names,
-// whatever their values: the keys of its with src, and output_schema.
+// whatever their values, null included: the keys of its with src, and
+// output_schema.
 func authoredNeeds(src agentRunSource, s *step) []string {
 	var keys []string
 	for _, need := range agentRunNeedTable {
 		authored := src.has(need.key)
 		if need.key == outputSchemaKey {
-			authored = s.OutputSchema != nil
+			authored = s.outputSchemaSet
 		}
 		if authored {
 			keys = append(keys, need.key)

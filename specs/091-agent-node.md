@@ -346,7 +346,7 @@ A key of the step needs a capability of its provider. The section of each driven
 its capabilities. A built-in CLI with an adapter of [Spec 093](093-model-connections.md#adapters)
 has a model adapter, also as a text agent. A text or ACP agent has no other capability. A key that
 needs a capability that the provider lacks is a validation error, whatever its value, an empty one
-included:
+and `null` included:
 
 ```text
 field 'with.<key>': the provider "<provider>" lacks <capability>, which <key> needs
