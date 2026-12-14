@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
@@ -539,28 +538,6 @@ func TestAgentRunClaudeTypedResult(t *testing.T) {
 	assert.Equal(t, map[string]any{"tool_calls": []string{"search"}}, run.exec.(executor.OutputsProvider).GetOutputs())
 }
 
-// A CLI whose MCP delivery writes no file of the step leaves the attempt
-// nothing to remove.
-func TestAgentRunNoBridgeCleanup(t *testing.T) {
-	t.Parallel()
-	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
-	agent := run.exec.(*agentHarness)
-	cli, mcp, dir := *agent.cli, *agent.cli.MCP, t.TempDir()
-	deliver := mcp.Deliver
-	mcp.Deliver = func(servers []agentcli.Server, _ agentcli.WriteFile) (agentcli.Delivery, error) {
-		return deliver(servers, func(name string, content []byte) (string, error) {
-			path := filepath.Join(dir, name)
-			return path, os.WriteFile(path, content, 0o600)
-		})
-	}
-	cli.MCP = &mcp
-	agent.cli = &cli
-	_, done := run.start(t, run.ctx)
-	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"done"}`, "0")
-	require.NoError(t, <-done)
-	assert.Equal(t, "done", strings.TrimSpace(run.stdout.String()))
-}
-
 // A typed result that is missing, not valid JSON or off the schema fails the
 // attempt with the kind error and its reason, and publishes nothing (Spec
 // 091, "Typed result").
@@ -679,7 +656,9 @@ func TestAgentRunEnvironment(t *testing.T) {
 // does. The temp folder of the test holds the name of the test.
 func TestAgentRunWorkingDirSecret(t *testing.T) {
 	t.Parallel()
-	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil,
+	// A built-in tool runs the CLI in the working directory of the step.
+	tools := &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true}}
+	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.", CLI: tools}, nil,
 		runtime.WithSecrets([]string{"TOKEN=TestAgentRunWorkingDirSecret"}))
 	require.EqualError(t, run.exec.Run(run.ctx), "agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")

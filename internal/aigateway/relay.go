@@ -73,9 +73,9 @@ type Relay struct {
 type TurnLimit struct {
 	// Max is the number of model turns that the relay passes.
 	Max int
-	// IsTurn reports whether a POST request with body asks the model for a
-	// turn.
-	IsTurn func(body []byte) bool
+	// IsTurn reports whether a POST request with header and body asks the
+	// model for a turn.
+	IsTurn func(header http.Header, body []byte) bool
 }
 
 // StartRelay starts the relay of an attempt on a random free port of
@@ -186,7 +186,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	header.Del("Authorization")
 	ctx := req.Context()
 	if r.turns != nil && req.Method == http.MethodPost {
-		ctx = withAdmit(ctx, r.countTurn)
+		ctx = withAdmit(ctx, func(body []byte) *Failure { return r.countTurn(req.Header, body) })
 	}
 	out := req.Clone(ctx)
 	out.Header = header
@@ -238,8 +238,8 @@ func (r *Relay) enter() bool {
 // countTurn is the Admit of a POST of an attempt with a limit of model
 // turns. It counts a body that the gateway accepted when it asks the model
 // for a turn, and refuses a turn over the limit, so no provider gets it.
-func (r *Relay) countTurn(body []byte) *Failure {
-	if !r.turns.IsTurn(body) {
+func (r *Relay) countTurn(header http.Header, body []byte) *Failure {
+	if !r.turns.IsTurn(header, body) {
 		return nil
 	}
 	r.turnsMu.Lock()

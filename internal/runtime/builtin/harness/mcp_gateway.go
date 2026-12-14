@@ -39,8 +39,8 @@ func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.To
 	if servers == nil {
 		return nil, func() {}, nil
 	}
-	if a.driver.GatewayMissed == nil {
-		return nil, nil, fmt.Errorf("agent.run: this version of Dagu gives the provider %q no MCP gateway", a.step.AgentRun.Provider)
+	if a.driver == nil || a.driver.GatewayMissed == nil {
+		return nil, nil, fmt.Errorf("agent.run: the provider %q has no MCP gateway", a.step.AgentRun.Provider)
 	}
 	sources := make(map[string]string)
 	for _, tool := range registry.ToolDefinitions() {
@@ -200,15 +200,15 @@ type attemptGateway struct {
 
 // startAttemptGateway starts the MCP gateway of an attempt of cfg in the
 // harness.run step, whose calls write their lines to stepLog, and delivers
-// it to the CLI of cfg, with the approval of each tool that the gateway
-// offers. Its error ends the step with no fallback attempt.
-func (e *harnessExecutor) startAttemptGateway(ctx context.Context, cfg providerConfig, stepLog io.Writer) (*attemptGateway, error) {
+// it to the CLI of cfg through files, with the approval of each tool that
+// the gateway offers. Its error ends the step with no fallback attempt.
+func (e *harnessExecutor) startAttemptGateway(ctx context.Context, cfg providerConfig, stepLog io.Writer, files *attemptFiles) (*attemptGateway, error) {
 	listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, toolNaming(cfg.cli, agentcli.GatewayServer), nil, stepLog)
 	if err != nil {
 		return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
 	}
 	server := mcpServer(agentcli.GatewayServer, listener, e.step.Timeout)
-	delivery, removeDelivery, err := deliverMCP(cfg.cli, []agentcli.Server{server})
+	delivery, err := cfg.cli.MCP.Deliver([]agentcli.Server{server}, files)
 	if err != nil {
 		closeGateway()
 		return nil, noFallbackError{fmt.Errorf("harness: %s: write the MCP config: %w", reasonGatewayUnavailable, err)}
@@ -217,10 +217,7 @@ func (e *harnessExecutor) startAttemptGateway(ctx context.Context, cfg providerC
 		listener: listener,
 		args:     append(delivery.Args, cfg.cli.MCP.Harness.Approve(server)...),
 		env:      delivery.Env,
-		close: func() {
-			removeDelivery()
-			closeGateway()
-		},
+		close:    closeGateway,
 	}, nil
 }
 

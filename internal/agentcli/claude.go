@@ -36,11 +36,14 @@ func init() {
 			},
 		},
 		Agent: &Driver{
-			Command:       claudeCommand,
-			Parse:         parseClaudeStream,
+			Build:         claudeCommand,
+			Read:          parseClaudeStream,
 			Watch:         claudeWatch,
-			BuiltinTools:  []string{"read", "write", "edit", "search", "shell"},
+			System:        &SystemInput{},
+			Tools:         claudeTools,
 			Skills:        SkillFiles{Dir: claudeSkillsDir},
+			Schema:        &SchemaInput{},
+			Turns:         CLITurns{},
 			BridgeMissed:  claudeBridgeMissed,
 			GatewayMissed: claudeGatewayMissed,
 			ToolCalls:     claudeToolCalls,
@@ -121,7 +124,7 @@ type claudeMCPServer struct {
 // order of their names, and returns the arguments that make them the only
 // MCP servers of the CLI. A header carries a secret of the attempt, so the
 // config goes to its file and nowhere else.
-func claudeMCPConfig(servers []Server, write WriteFile) (Delivery, error) {
+func claudeMCPConfig(servers []Server, files Files) (Delivery, error) {
 	config := make(map[string]claudeMCPServer, len(servers))
 	for _, server := range servers {
 		config[server.Name] = claudeMCPServer{
@@ -134,7 +137,7 @@ func claudeMCPConfig(servers []Server, write WriteFile) (Delivery, error) {
 	if err != nil {
 		return Delivery{}, err
 	}
-	path, err := write("mcp.json", content)
+	path, err := files.ReadOnly("mcp.json", content)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -154,8 +157,18 @@ func claudeApprove(gateway Server) []string {
 	return args
 }
 
-// claudeSkillTool is the tool of the CLI that reads a mounted skill.
-const claudeSkillTool = "Skill"
+// claudeTools are the built-in tools of the CLI for each tool of Spec 090.
+var claudeTools = ToolControl{
+	"read": {"Read"}, "write": {"Write"}, "edit": {"Edit"}, "search": {"Grep", "Glob"}, "shell": {claudeShellTool},
+}
+
+const (
+	// claudeShellTool is the shell tool of the CLI, which the shell patterns
+	// of a step allow and deny.
+	claudeShellTool = "Bash"
+	// claudeSkillTool is the tool of the CLI that reads a mounted skill.
+	claudeSkillTool = "Skill"
+)
 
 // claudeSkillsDir is the folder of the agent directory where the CLI finds
 // the skills.
@@ -191,9 +204,8 @@ type claudeInvocation struct {
 }
 
 // claudeCommand is the Command of claude: the arguments of an attempt for
-// in. claude needs no variable beyond those of its adapter and no stdin, and
-// runs in the working directory of the step.
-func claudeCommand(in Input) Command {
+// in. claude needs no variable beyond those of its adapter and no stdin.
+func claudeCommand(in Input) (Command, error) {
 	var rules []string
 	for _, server := range in.Servers {
 		for _, tool := range server.Tools {
@@ -204,7 +216,7 @@ func claudeCommand(in Input) Command {
 		prompt: in.Prompt, model: in.Model, effort: in.Effort, system: in.System,
 		tools: in.Tools, serverRules: rules, mcp: in.MCP.Args,
 		agentDir: in.AgentDir, maxTurns: in.MaxTurns, jsonSchema: in.SchemaJSON,
-	}.args()}
+	}.args()}, nil
 }
 
 // args returns the arguments in the order of Spec 091, "Flags of the claude
@@ -250,27 +262,14 @@ func (c claudeInvocation) toolArgs() []string {
 	var names, allow, deny []string
 	if c.tools != nil && c.tools.Builtin != nil {
 		b := c.tools.Builtin
-		for _, tool := range []struct {
-			on    bool
-			names []string
-		}{
-			{b.Read, []string{"Read"}},
-			{b.Write, []string{"Write"}},
-			{b.Edit, []string{"Edit"}},
-			{b.Search, []string{"Grep", "Glob"}},
-		} {
-			if tool.on {
-				names = append(names, tool.names...)
-			}
-		}
-		allow = slices.Clone(names)
+		names = claudeTools.Settings(b)
+		allow = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == claudeShellTool })
 		if b.Shell != nil {
-			names = append(names, "Bash")
 			for _, pattern := range b.Shell.Allow {
-				allow = append(allow, "Bash("+pattern+")")
+				allow = append(allow, claudeShellTool+"("+pattern+")")
 			}
 			for _, pattern := range b.Shell.Deny {
-				deny = append(deny, "Bash("+pattern+")")
+				deny = append(deny, claudeShellTool+"("+pattern+")")
 			}
 		}
 	}

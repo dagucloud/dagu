@@ -96,9 +96,10 @@ func TestAgentRunCodex(t *testing.T) {
 	assert.NotContains(t, args, secret)
 	assert.Empty(t, run.file(t, "config"), "CODEX_HOME holds no login and no config")
 	assert.Equal(t, env["CODEX_HOME"], env["HOME"], "HOME is the empty folder of the attempt")
-	home, err := filepath.EvalSymlinks(env["CODEX_HOME"])
-	require.NoError(t, err)
-	assert.Equal(t, home, strings.TrimSpace(run.file(t, "pwd")), "the CLI runs in the empty folder of the attempt")
+	// A step with no built-in tool runs the CLI in an empty folder of the
+	// attempt (Spec 091, "Working directory").
+	workDir := strings.TrimSpace(run.file(t, "pwd"))
+	assert.True(t, strings.HasPrefix(filepath.Base(workDir), "dagu-codex-work-"), workDir)
 
 	run.finish(t, `{"type":"thread.started","thread_id":"t-1"}
 {"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for gpt-5 not found."}}
@@ -110,6 +111,7 @@ func TestAgentRunCodex(t *testing.T) {
 {"type":"turn.completed","usage":{"input_tokens":88,"cached_input_tokens":8,"cache_write_input_tokens":2,"output_tokens":56,"reasoning_output_tokens":6}}`, "0")
 	require.NoError(t, <-done)
 	assert.Equal(t, "Looks good.\n", run.stdout.String(), "the last agent message is the text result")
+	assert.NoDirExists(t, workDir, "the folder ends with the attempt")
 	assert.Equal(t, map[string]any{"tool_calls": []string{"codex/list_mcp_resources"}}, run.exec.(executor.OutputsProvider).GetOutputs())
 	stream, err := os.ReadFile(stdoutLog + ".stream.jsonl")
 	require.NoError(t, err)

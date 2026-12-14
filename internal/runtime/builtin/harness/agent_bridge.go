@@ -34,7 +34,8 @@ const reasonBridgeUnavailable = "bridge_unavailable"
 // the tools of the CLI hold them.
 func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*agenttools.ToolRegistry, error) {
 	cli := a.step.AgentRun.CLI
-	if cli == nil {
+	// Only a driven CLI reaches a tool bridge.
+	if cli == nil || a.driver == nil {
 		return nil, nil
 	}
 	var skills []ir.SkillEntry

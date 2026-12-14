@@ -30,8 +30,9 @@ type MCP struct {
 	// MaxToolName is the longest tool name that the CLI accepts, Prefix
 	// included.
 	MaxToolName int
-	// Deliver returns what makes servers the only MCP servers of the CLI.
-	Deliver func(servers []Server, write WriteFile) (Delivery, error)
+	// Deliver returns what makes servers the only MCP servers of the CLI,
+	// with the files that it writes through files.
+	Deliver func(servers []Server, files Files) (Delivery, error)
 	// Reserved are the names of tools of the CLI itself that it reports
 	// under the name of a loopback MCP server, as a tool of that server, so
 	// no tool of the server can take them.
@@ -61,10 +62,6 @@ type Delivery struct {
 	Args []string
 	Env  []string
 }
-
-// WriteFile writes content to a new file named name that the CLI can read
-// and not change, and returns its path.
-type WriteFile func(name string, content []byte) (path string, err error)
 
 // MCPHarness is how a harness.run attempt of the CLI reaches the MCP gateway
 // of mcp_servers (Spec 067 "MCP servers").

@@ -149,6 +149,9 @@ func (c ctxReader) Read(p []byte) (int, error) {
 func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (skillMount, error) {
 	mount := noMount()
 	stopped, err := a.whileSkillsLoad(ctx, func(ctx context.Context) error {
+		if a.driver == nil {
+			return nil
+		}
 		files, ok := a.driver.Skills.(agentcli.SkillFiles)
 		if !ok {
 			return nil

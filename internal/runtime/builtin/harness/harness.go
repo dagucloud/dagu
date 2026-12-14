@@ -428,7 +428,7 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 	if cfg.definition != nil && cfg.definition.Protocol == ir.HarnessProtocolACP {
 		// An ACP agent does not report what its models used.
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
-		return e.runACP(ctx, cfg)
+		return e.runACP(ctx, cfg, agentcli.FoldScript(e.effectivePrompt(), e.script))
 	}
 	if cfg.managed && e.step.Container == nil && !hasRootContainer {
 		host, available, err := opencodehost.ConfigFromContext(ctx)
@@ -496,10 +496,12 @@ func rootContainerConfigured(ctx context.Context) bool {
 // relay of the attempt.
 func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
 	stderr := e.stderrWriter()
+	files := newAttemptFiles(cfg)
+	defer func() { files.close(stderr) }()
 	var conn *modelConnection
 	if cfg.connection != "" {
 		var err error
-		if conn, err = e.startModelConnection(ctx, cfg, nil); err != nil {
+		if conn, err = e.startModelConnection(ctx, cfg, nil, files); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
@@ -514,7 +516,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 			stderr = &lockedWriter{w: stderr}
 		}
 		var err error
-		if gateway, err = e.startAttemptGateway(ctx, cfg, stderr); err != nil {
+		if gateway, err = e.startAttemptGateway(ctx, cfg, stderr, files); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}

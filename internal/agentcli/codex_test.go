@@ -117,6 +117,6 @@ func TestCodexTurnRequest(t *testing.T) {
 		"metadata not a text": {`{"client_metadata":{"x-codex-turn-metadata":{"request_kind":"compaction"}}}`, true},
 		"body not JSON":       {`{`, true},
 	} {
-		assert.Equal(t, tc.turn, codexTurnRequest([]byte(tc.body)), name)
+		assert.Equal(t, tc.turn, codexTurnRequest(nil, []byte(tc.body)), name)
 	}
 }

@@ -433,7 +433,7 @@ func TestRelayTurnLimit(t *testing.T) {
 	const other = `{"kind":"compaction"}`
 	relay := startLimitedRelay(t, context.Background(), gateway, log, &aigateway.TurnLimit{
 		Max:    2,
-		IsTurn: func(body []byte) bool { return string(body) != other },
+		IsTurn: func(_ http.Header, body []byte) bool { return string(body) != other },
 	})
 	for _, req := range []struct{ method, body string }{
 		{http.MethodPost, `{"turn":1}`}, {http.MethodPost, other}, {http.MethodPost, `{"turn":2}`},
@@ -473,7 +473,7 @@ func TestRelayTurnLimitStays(t *testing.T) {
 	}}
 	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
 		Max:    1,
-		IsTurn: func([]byte) bool { return true },
+		IsTurn: func(http.Header, []byte) bool { return true },
 	})
 	stream := do(t, relay, http.MethodPost, "/v1/messages", `{"turn":1}`, withSecret(relay))
 	defer func() { _ = stream.Body.Close() }()
@@ -506,7 +506,7 @@ func TestRelayTurnLimitGatewayFirst(t *testing.T) {
 	gateway := relayGateway(t, provider.URL, func(limits *aigateway.Limits) { limits.MaxStreamsPerRun = 1 })
 	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
 		Max:    5,
-		IsTurn: func([]byte) bool { return true },
+		IsTurn: func(http.Header, []byte) bool { return true },
 	})
 	stream := do(t, relay, http.MethodPost, "/v1/messages", `{}`, withSecret(relay))
 	defer func() { _ = stream.Body.Close() }()
@@ -544,7 +544,7 @@ func TestRelayTurnLimitTimedOutUpload(t *testing.T) {
 	gateway := relayGateway(t, provider.URL, func(limits *aigateway.Limits) { limits.IdleTimeout = 200 * time.Millisecond })
 	relay := startLimitedRelay(t, context.Background(), gateway, nil, &aigateway.TurnLimit{
 		Max:    1,
-		IsTurn: func([]byte) bool { return true },
+		IsTurn: func(http.Header, []byte) bool { return true },
 	})
 
 	conn, resp := send(t, relay, "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:"+relayPort(relay)+"\r\nX-Api-Key: "+relay.Secret()+

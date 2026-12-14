@@ -31,8 +31,8 @@ type CLI struct {
 	Model *ModelAdapter
 	// MCP gives the CLI loopback MCP servers, or is nil when it takes none.
 	MCP *MCP
-	// Agent runs the CLI as the agent of an agent.run step, or is nil when
-	// agent.run does not run it.
+	// Agent drives the CLI as the agent of an agent.run step, or is nil
+	// when agent.run runs it as a TextAgent.
 	Agent *Driver
 }
 
@@ -70,8 +70,9 @@ func define(c CLI) *CLI {
 		m.Harness != nil && m.Harness.Approve == nil) {
 		panic(fmt.Sprintf("agentcli: the MCP of CLI %q is incomplete", c.Name))
 	}
-	if a := c.Agent; a != nil && (c.MCP == nil || a.Command == nil || a.Parse == nil || a.Skills == nil ||
-		a.BridgeMissed == nil || a.ToolCalls == nil) {
+	if a := c.Agent; a != nil && (a.Build == nil || a.Read == nil || a.ToolCalls == nil ||
+		(c.MCP != nil) != (a.BridgeMissed != nil) || a.GatewayMissed != nil && c.MCP == nil ||
+		!relayTurnsComplete(c)) {
 		panic(fmt.Sprintf("agentcli: the agent driver of CLI %q is incomplete", c.Name))
 	}
 	if _, dup := registry[c.Name]; dup {
@@ -79,6 +80,13 @@ func define(c CLI) *CLI {
 	}
 	registry[c.Name] = &c
 	return &c
+}
+
+// relayTurnsComplete reports whether the driver of c, when it counts turns
+// at the relay, has a predicate and a model adapter, which gives the relay.
+func relayTurnsComplete(c CLI) bool {
+	turns, ok := c.Agent.Turns.(RelayTurns)
+	return !ok || turns.IsTurn != nil && c.Model != nil
 }
 
 // Lookup returns the built-in CLI named name.
@@ -118,6 +126,31 @@ func Resolve(name string, defs ir.HarnessDefinitions) Provider {
 		return Provider{Name: name, Definition: def}
 	}
 	return Provider{Name: name, CLI: registry[name]}
+}
+
+// Agent returns what agent.run runs for the provider: the driver of a
+// built-in CLI that has one, a TextAgent for another built-in CLI or an
+// entry of protocol cli, and nil for an ACP entry or a name that selects
+// neither.
+func (p Provider) Agent() Agent {
+	switch {
+	case p.CLI != nil && p.CLI.Agent != nil:
+		return p.CLI.Agent
+	case p.CLI != nil:
+		return TextAgent{Invocation: p.CLI.Harness}
+	case p.Definition != nil && p.Definition.Protocol != ir.HarnessProtocolACP:
+		return TextAgent{Invocation: Custom(p.Definition)}
+	}
+	return nil
+}
+
+// Driver returns the driver of the provider, or nil when agent.run does not
+// drive it.
+func (p Provider) Driver() *Driver {
+	if p.CLI == nil {
+		return nil
+	}
+	return p.CLI.Agent
 }
 
 // Invocation returns how harness.run runs the provider. It is the zero

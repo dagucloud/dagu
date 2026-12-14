@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,12 +50,16 @@ func init() {
 			Reserved: []string{"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"},
 		},
 		Agent: &Driver{
-			Preflight:    checkCodexHost,
-			Command:      codexCommand,
-			Parse:        parseCodexStream,
+			Preflight: checkCodexHost,
+			Build:     codexCommand,
+			Read:      parseCodexStream,
+			System:    &SystemInput{},
+			// The settings of every attempt turn each tool with an effect
+			// off, and no setting turns a built-in tool of Spec 090 on.
+			Tools:        ToolControl{},
 			Skills:       SkillTools{},
-			SchemaFile:   true,
-			TurnRequest:  codexTurnRequest,
+			Schema:       &SchemaInput{File: true},
+			Turns:        RelayTurns{IsTurn: codexTurnRequest},
 			BridgeMissed: codexBridgeMissed,
 			ToolCalls:    codexToolCalls,
 		},
@@ -256,11 +261,10 @@ func firstCodexHostConfig(paths []string) (string, error) {
 // codexCommand is the Command of codex: the command of an attempt for in,
 // with the prompt as its stdin. The CLI reads the prompt from stdin, so a
 // prompt that starts with "-" is never an option, and it waits for the end
-// of stdin, so the reader ends. The CLI runs in the empty config directory
-// of the attempt, which is also its home directory, so it finds no skill of
-// the user or of a repository. The settings of the loopback MCP servers
-// follow those of the attempt.
-func codexCommand(in Input) Command {
+// of stdin, so the reader ends. The empty config directory of the attempt is
+// also its home directory, so it finds no skill of the user. The settings of
+// the loopback MCP servers follow those of the attempt.
+func codexCommand(in Input) (Command, error) {
 	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config"}
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
@@ -281,8 +285,7 @@ func codexCommand(in Input) Command {
 		Args:  append(args, "--", "-"),
 		Env:   []string{codexUserHomeEnv + "=" + in.ConfigDir},
 		Stdin: strings.NewReader(in.Prompt),
-		Dir:   in.ConfigDir,
-	}
+	}, nil
 }
 
 // codexDeliver is the Deliver of codex: a setting of its arguments for each
@@ -290,7 +293,7 @@ func codexCommand(in Input) Command {
 // setting names. The CLI fails to start when it cannot reach a server, and
 // runs each call of its tools without asking anyone. Its time limit for a
 // call is the CallTimeout of the server, or codexCallCeilingSec for none.
-func codexDeliver(servers []Server, _ WriteFile) (Delivery, error) {
+func codexDeliver(servers []Server, _ Files) (Delivery, error) {
 	var delivery Delivery
 	for _, server := range servers {
 		authEnv, ok := codexServerAuthEnv[server.Name]
@@ -343,12 +346,12 @@ const codexTurnMetadataKey = "x-codex-turn-metadata"
 // request that asks the model for no turn of the agent loop.
 var codexNonTurnKinds = []string{"compaction", "prewarm", "memory"}
 
-// codexTurnRequest is the TurnRequest of codex. The CLI marks each model
+// codexTurnRequest is the IsTurn of codex. The CLI marks each model
 // request with a kind: turn for a request of the agent loop, and one of
 // codexNonTurnKinds for a request that asks for no turn. Every other
 // request counts as a turn, one with an unknown kind or with no kind that
 // Dagu can read included, so no request escapes the limit.
-func codexTurnRequest(body []byte) bool {
+func codexTurnRequest(_ http.Header, body []byte) bool {
 	var request struct {
 		ClientMetadata map[string]string `json:"client_metadata"`
 	}

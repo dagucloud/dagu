@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"path/filepath"
 	"sync"
 
@@ -18,7 +17,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -86,14 +84,14 @@ func useModelConnection(cfg *providerConfig, use agentcli.ModelConnection) {
 // modelConnection is the relay and the config directory of one attempt of
 // a CLI on a model connection.
 type modelConnection struct {
-	name      string
-	adapter   *agentcli.ModelAdapter
-	relay     *aigateway.Relay
+	name    string
+	adapter *agentcli.ModelAdapter
+	relay   *aigateway.Relay
+	// configDir is the private folder of the attempt.
 	configDir string
 	// config holds the variables of the CLI's config, from the adapter's
 	// config.
-	config    []string
-	removeDir func() error
+	config []string
 	// stepLog takes the lines of the relay, the gateway, and the CLI's
 	// stderr, which arrive from several goroutines.
 	stepLog io.Writer
@@ -101,9 +99,9 @@ type modelConnection struct {
 
 // startModelConnection starts the relay of cfg, an attempt on a model
 // connection, with the limit of model turns turns, or nil for none, makes
-// the step's logs mask its secret, and makes the attempt's empty config
-// directory. The relay ends with ctx.
-func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig, turns *aigateway.TurnLimit) (*modelConnection, error) {
+// the step's logs mask its secret, and gives the CLI the private folder of
+// files as its empty config directory. The relay ends with ctx.
+func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig, turns *aigateway.TurnLimit, files *attemptFiles) (*modelConnection, error) {
 	name, adapter := cfg.connection, cfg.cli.Model
 	rCtx := runtime.GetDAGContext(ctx)
 	conn, err := rCtx.Connections.Connection(ctx, name)
@@ -124,29 +122,26 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 	if e.maskSecrets != nil {
 		e.maskSecrets(relay.Secret())
 	}
-	configDirPrefix := "dagu-" + cfg.cli.Name + "-"
-	configDir, removeDir, err := newTempDir(configDirPrefix)
+	configDir, err := files.Home()
 	if err != nil {
 		_ = relay.Close()
-		return nil, fmt.Errorf("connection %q: make the config directory of the CLI: %w", name, err)
+		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
 	var config []string
 	if adapter.File != nil {
-		fileDir, removeFileDir, err := writeConfigFile(configDirPrefix, adapter.File, protocol, relay.URL(), cfg.flags)
+		fileName, content := adapter.File.Content(protocol, relay.URL(), cfg.flags)
+		path, err := files.ReadOnly(fileName, content)
 		if err != nil {
 			_ = relay.Close()
-			_ = removeDir()
 			return nil, fmt.Errorf("connection %q: write the config of the CLI: %w", name, err)
 		}
-		removeConfigDir := removeDir
-		removeDir = func() error { return errors.Join(removeConfigDir(), removeFileDir()) }
-		config = append(config, adapter.File.Env+"="+fileDir)
+		config = append(config, adapter.File.Env+"="+filepath.Dir(path))
 	}
 	if adapter.Config != nil {
 		config = append(config, adapter.Config(protocol, relay.URL(), cfg.flags)...)
 	}
 	return &modelConnection{
-		name: name, adapter: adapter, relay: relay, configDir: configDir, config: config, removeDir: removeDir, stepLog: stepLog,
+		name: name, adapter: adapter, relay: relay, configDir: configDir, config: config, stepLog: stepLog,
 	}, nil
 }
 
@@ -167,22 +162,6 @@ func (c *modelConnection) environ(env []string) []string {
 	return append(c.adapter.Environ(env, c.relay.URL(), c.relay.Secret(), c.configDir), c.config...)
 }
 
-// writeConfigFile writes file in a new temp folder, named with prefix, and
-// returns the folder with the func that removes it.
-func writeConfigFile(prefix string, file *agentcli.ConfigFile, protocol connection.Protocol, baseURL string, flags map[string]any) (string, func() error, error) {
-	dir, remove, err := newTempDir(prefix)
-	if err != nil {
-		return "", nil, err
-	}
-	name, content := file.Content(protocol, baseURL, flags)
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, content, 0o600); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	return dir, remove, nil
-}
-
 // failed returns err of the attempt with the connection and the reason that
 // the gateway gave the attempt's latest request. The CLI has exited, so the
 // relay closes first, which settles the reason of each open request.
@@ -194,14 +173,10 @@ func (c *modelConnection) failed(err error) error {
 	return fmt.Errorf("connection %q: %w", c.name, err)
 }
 
-// close stops the relay and removes the config directory. A directory
-// that stays is named in the step log.
+// close stops the relay.
 func (c *modelConnection) close(ctx context.Context) {
 	if err := c.relay.Close(); err != nil {
 		logger.Warn(ctx, "Model relay did not close", tag.Error(err))
-	}
-	if err := c.removeDir(); err != nil {
-		_, _ = fmt.Fprintf(c.stepLog, "harness: the config directory %s of the CLI was not removed: %v\n", c.configDir, err)
 	}
 }
 

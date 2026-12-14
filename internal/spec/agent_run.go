@@ -434,13 +434,13 @@ func checkAgentRunBuiltinTools(src agentRunSource, provider string, tools any) i
 	}
 	toolMap, _ := tools.(map[string]any)
 	builtin, _ := toolMap[toolCategoryBuiltin].(map[string]any)
-	var has []string
+	var has agentcli.ToolControl
 	if cli := agentCLI(provider); cli != nil {
-		has = cli.Agent.BuiltinTools
+		has = cli.Agent.Tools
 	}
 	var errs ir.ErrorList
 	for _, name := range builtinToolKeys {
-		if _, named := builtin[name]; named && !slices.Contains(has, name) {
+		if _, named := builtin[name]; named && has[name] == nil {
 			errs = append(errs, ir.NewValidationError(src.field("tools."+toolCategoryBuiltin+"."+name), nil,
 				fmt.Errorf("the provider %q has no built-in tool %q", provider, name)))
 		}
