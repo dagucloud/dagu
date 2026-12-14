@@ -5,6 +5,7 @@ package agenttools
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,9 +28,7 @@ func writeSkill(t *testing.T, dir, name, body string, files map[string]string) i
 	t.Helper()
 	folder := filepath.Join(dir, name)
 	all := map[string]string{"SKILL.md": "---\nname: " + name + "\ndescription: About " + name + "\n---\n" + body + "\n"}
-	for rel, content := range files {
-		all[rel] = content
-	}
+	maps.Copy(all, files)
 	for rel, content := range all {
 		path := filepath.Join(folder, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))

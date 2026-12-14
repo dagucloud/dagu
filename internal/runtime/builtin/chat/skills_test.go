@@ -6,6 +6,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,9 +27,7 @@ func writeSkill(t *testing.T, dir, name, description, body string, files map[str
 	t.Helper()
 	folder := filepath.Join(dir, name)
 	all := map[string]string{"SKILL.md": "---\nname: " + name + "\ndescription: " + description + "\n---\n" + body + "\n"}
-	for rel, content := range files {
-		all[rel] = content
-	}
+	maps.Copy(all, files)
 	for rel, content := range all {
 		path := filepath.Join(folder, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
