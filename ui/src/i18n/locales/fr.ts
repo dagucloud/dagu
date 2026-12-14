@@ -1643,10 +1643,77 @@ export const baseFrench = {
     'Les étapes {action} ne peuvent pas utiliser de serveurs MCP dans cette version de Dagu.',
   'Edit this in YAML': 'Modifier ceci en YAML',
   'Entry {number}': 'Entrée {number}',
+  'DAG tools': 'Outils DAG',
+  'Add a DAG': 'Ajouter un DAG',
+  'Search DAGs': 'Rechercher des DAG',
+  'No matching DAGs': 'Aucun DAG correspondant',
+  'Loading DAGs…': 'Chargement des DAG…',
+  "Couldn't load the DAGs.": 'Impossible de charger les DAG.',
+  'Type to find more DAGs.': 'Tapez pour trouver d’autres DAG.',
+  'Set by the model': 'Défini par le modèle',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'La forme liste de tools est obsolète. Une modification ici la réécrit en dags.',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    'Ces outils DAG partagent du YAML par une ancre, un alias ou une clé de fusion. Modifiez-les en YAML.',
   'Only the agent CLI claude can use MCP servers in this version of Dagu.':
     'Dans cette version de Dagu, seule la CLI d’agent claude peut utiliser des serveurs MCP.',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'Ces serveurs MCP partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
+  'System message': 'Message système',
+  Skills: 'Compétences',
+  'Add a skill': 'Ajouter une compétence',
+  'Search skills': 'Rechercher des compétences',
+  'Skill name': 'Nom de la compétence',
+  'No matching skills': 'Aucune compétence correspondante',
+  'Loading skills…': 'Chargement des compétences…',
+  'A step can use at most {max} skills.':
+    'Une étape peut utiliser au plus {max} compétences.',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    'Ces compétences partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
+  Limits: 'Limites',
+  Options: 'Options',
+  Output: 'Sortie',
+  'Built-in': 'Intégré',
+  'Built-in tools': 'Outils intégrés',
+  'Read files of the workspace.': 'Lire les fichiers de l’espace de travail.',
+  'Write files of the workspace.':
+    'Écrire les fichiers de l’espace de travail.',
+  'Replace one exact text in a file.':
+    'Remplacer un texte exact dans un fichier.',
+  'Search files by content and by name.':
+    'Rechercher des fichiers par contenu et par nom.',
+  'Run the shell commands that the patterns allow.':
+    'Exécuter les commandes shell que les motifs autorisent.',
+  'Allowed commands': 'Commandes autorisées',
+  'Denied commands': 'Commandes interdites',
+  'New allowed command': 'Nouvelle commande autorisée',
+  'New denied command': 'Nouvelle commande interdite',
+  'Add allowed command': 'Ajouter une commande autorisée',
+  'Add denied command': 'Ajouter une commande interdite',
+  '* matches every command. Write a command prefix.':
+    '* correspond à toutes les commandes. Écrivez un préfixe de commande.',
+  'Add an allowed command before a denied one.':
+    'Ajoutez une commande autorisée avant une commande interdite.',
+  'Remove the denied commands before the last allowed one.':
+    'Supprimez les commandes interdites avant la dernière commande autorisée.',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    'Un motif est un préfixe de commande. Un * final accepte tous les arguments. Un motif interdit l’emporte sur un motif autorisé.',
+  'Choose an agent CLI to pick its built-in tools.':
+    'Choisissez une CLI d’agent pour choisir ses outils intégrés.',
+  'The agent CLI {provider} has no built-in tools.':
+    'La CLI d’agent {provider} n’a aucun outil intégré.',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    'Ces outils intégrés partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
+  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
+    'La CLI de l’agent s’exécute en tant qu’utilisateur restreint, sur un hôte ou un worker doté d’un bac à sable.',
+  'Require a specific output format': 'Exiger un format de sortie précis',
+  'The answer takes the shape of a JSON schema, written as YAML.':
+    'La réponse prend la forme d’un schéma JSON, écrit en YAML.',
+  'Output format': 'Format de sortie',
+  'The output format must be a YAML mapping.':
+    'Le format de sortie doit être un mappage YAML.',
+  'Edit the anchors and aliases of the output format in YAML.':
+    'Modifiez les ancres et les alias du format de sortie en YAML.',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
   Targets: 'Cibles',
@@ -1801,6 +1868,10 @@ export const baseFrench = {
   File: 'Fichier',
   Form: 'Formulaire',
   'Add a step': 'Ajouter une étape',
+  'No model': 'Aucun modèle',
+  'Model: {model}': 'Modèle : {model}',
+  'Add a tool to {step}': 'Ajouter un outil à {step}',
+  'Add a skill to {step}': 'Ajouter une compétence à {step}',
   'Search for an action': 'Rechercher une action',
   'Recently used': 'Récemment utilisées',
   Popular: 'Populaires',

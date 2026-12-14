@@ -1002,6 +1002,7 @@ describe('edgeTypes', () => {
       'inferred',
       'order',
       'route',
+      'sublink',
     ]);
   });
 });

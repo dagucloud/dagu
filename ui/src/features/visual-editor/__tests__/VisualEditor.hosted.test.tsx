@@ -31,6 +31,7 @@ import type {
   ApiDAGRunDetails,
   CanvasViewHandle,
   EditResult,
+  EditorConnections,
   EditorNotice,
   StepCommand,
   VisualCanvasProps,
@@ -53,6 +54,10 @@ import { parseDagDoc } from '../doc';
 import { useRunOverlay } from '../run/useRunOverlay';
 import { realSchema } from '../inspector/__tests__/realSchema';
 import {
+  InspectorViewProvider,
+  useInspectorViewState,
+} from '../inspector/InspectorViewContext';
+import {
   scopeHttpJq,
   yamlArraySteps,
   yamlUnreadable,
@@ -71,11 +76,17 @@ vi.mock('../inspector/monacoSetup', () => ({ monacoTheme: () => 'light' }));
 const api = vi.hoisted(() => ({
   queries: [] as { path: string; init: unknown }[],
   post: (() => undefined) as (...args: unknown[]) => unknown,
+  // The answer of a read by path; none while it loads.
+  data: {} as Record<string, unknown>,
 }));
 vi.mock('@/hooks/api', () => ({
   useQuery: (path: string, init: unknown) => {
     api.queries.push({ path, init });
-    return { data: undefined, isLoading: false, mutate: () => undefined };
+    return {
+      data: init ? api.data[path] : undefined,
+      isLoading: false,
+      mutate: () => undefined,
+    };
   },
   useClient: () => ({ POST: (...args: unknown[]) => api.post(...args) }),
 }));
@@ -89,6 +100,10 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanExecuteForWorkspace: () => true,
+}));
+vi.mock('@/pages/connections/shared', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAccess: () => ({ canTest: false, canManage: false }),
 }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
@@ -279,6 +294,7 @@ afterEach(() => {
   localStorage.clear();
   api.queries = [];
   api.post = () => undefined;
+  api.data = {};
   view.revealStep.mockClear();
   view.highlightStep.mockClear();
   view.fitView.mockClear();
@@ -2062,5 +2078,102 @@ describe.skipIf(realSchema === null)('VisualEditor seams of the NDV', () => {
     } finally {
       roots.remove();
     }
+  });
+});
+
+describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
+  function Split({ children }: { children: ReactNode }) {
+    return (
+      <InspectorViewProvider value={useInspectorViewState()}>
+        {children}
+      </InspectorViewProvider>
+    );
+  }
+
+  const initial = [
+    'steps:',
+    '  - name: ask',
+    '    action: agent.run',
+    '    with:',
+    '      provider: claude',
+    '      connection: main',
+    '      model: opus',
+    '      prompt: hi',
+    '',
+  ].join('\n');
+
+  const connections = (revision: number): EditorConnections => ({
+    state: 'ready',
+    workspace: 'ops',
+    dag: 'example',
+    choicesRevision: revision,
+    list: [],
+    refresh: async () => undefined,
+    readTools: () => undefined,
+  });
+
+  const choices = {
+    efforts: [],
+    aliases: [],
+    connections: [
+      {
+        name: 'main',
+        preset: 'anthropic',
+        allowedModels: [],
+        models: [{ id: 'opus', displayName: 'Opus', efforts: [] }],
+        truncated: false,
+      },
+    ],
+  };
+
+  /** The control of a field of the form. */
+  function control(field: string, role: string, name: RegExp): HTMLElement {
+    const box = screen
+      .getByTestId('ve-inspector')
+      .querySelector<HTMLElement>(`[data-field-path="${field}"]`)!;
+    return within(box).getByRole(role, { name });
+  }
+
+  // A sub-node of the canvas opens the form on the control of its slot. The
+  // model picker takes the focus once its choices load.
+  it.each([
+    ['split', true],
+    ['plain', false],
+  ])('focuses the control of each slot in a %s form', async (_, split) => {
+    api.data = {};
+    state.text = initial;
+    const editor = (revision: number) =>
+      wrap(
+        split ? (
+          <Split>
+            <Harness
+              initial={initial}
+              bar
+              connections={connections(revision)}
+            />
+          </Split>
+        ) : (
+          <Harness initial={initial} connections={connections(revision)} />
+        )
+      );
+    const { rerender } = render(editor(0));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Model: opus, main' }));
+    api.data['/model-choices'] = choices;
+    rerender(editor(1));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        control('with.model', 'button', /^Model/)
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add a tool to ask' }));
+    expect(document.activeElement).toBe(
+      control('with.dags', 'button', /^Add a DAG$/)
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add a skill to ask' }));
+    expect(document.activeElement).toBe(
+      control('with.skills', 'button', /^Add a skill$/)
+    );
   });
 });

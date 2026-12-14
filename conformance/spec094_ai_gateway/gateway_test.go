@@ -119,17 +119,18 @@ func expectNoKey(t *testing.T, dirs ...string) {
 	}
 }
 
-// eachFile calls visit with each file under dir and its text. It passes over
-// a file that a running service removes during the walk, and lock files,
-// which hold nothing and which Windows does not let others read while a
-// running service holds the lock.
+// eachFile calls visit with each regular file under dir and its text. It
+// passes over a file that a running service removes during the walk, and
+// lock files, such as the lock of a worker's certificate, which hold nothing
+// and which Windows does not let others read while a running service holds
+// the lock.
 func eachFile(t *testing.T, dir string, visit func(path, text string)) {
 	t.Helper()
 	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") {
+		if err != nil || !d.Type().IsRegular() || strings.HasSuffix(path, ".flock") || isCertificateLock(path) {
 			return err
 		}
 		data, err := fileutil.ReadFile(path)
@@ -140,6 +141,12 @@ func eachFile(t *testing.T, dir string, visit func(path, text string)) {
 		visit(path, string(data))
 		return nil
 	}))
+}
+
+// isCertificateLock reports whether path is the lock that a worker holds on
+// its certificate, in the worker directory of its data directory.
+func isCertificateLock(path string) bool {
+	return filepath.Base(path) == "lock" && filepath.Base(filepath.Dir(path)) == "worker"
 }
 
 // A chat.completion step that names a model connection runs in a local run:

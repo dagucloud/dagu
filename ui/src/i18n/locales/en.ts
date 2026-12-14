@@ -1590,10 +1590,75 @@ export const baseEnglish = {
     '{action} steps cannot use MCP servers in this version of Dagu.',
   'Edit this in YAML': 'Edit this in YAML',
   'Entry {number}': 'Entry {number}',
+  'DAG tools': 'DAG tools',
+  'Add a DAG': 'Add a DAG',
+  'Search DAGs': 'Search DAGs',
+  'No matching DAGs': 'No matching DAGs',
+  'Loading DAGs…': 'Loading DAGs…',
+  "Couldn't load the DAGs.": "Couldn't load the DAGs.",
+  'Type to find more DAGs.': 'Type to find more DAGs.',
+  'Set by the model': 'Set by the model',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'The list form of tools is deprecated. A change here rewrites it as dags.',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.',
   'Only the agent CLI claude can use MCP servers in this version of Dagu.':
     'Only the agent CLI claude can use MCP servers in this version of Dagu.',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'These MCP servers share YAML through an anchor or alias. Edit them in YAML.',
+  'System message': 'System message',
+  Skills: 'Skills',
+  'Add a skill': 'Add a skill',
+  'Search skills': 'Search skills',
+  'Skill name': 'Skill name',
+  'No matching skills': 'No matching skills',
+  'Loading skills…': 'Loading skills…',
+  'A step can use at most {max} skills.':
+    'A step can use at most {max} skills.',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    'These skills share YAML through an anchor or alias. Edit them in YAML.',
+  Limits: 'Limits',
+  Options: 'Options',
+  Output: 'Output',
+  'Built-in': 'Built-in',
+  'Built-in tools': 'Built-in tools',
+  'Read files of the workspace.': 'Read files of the workspace.',
+  'Write files of the workspace.': 'Write files of the workspace.',
+  'Replace one exact text in a file.': 'Replace one exact text in a file.',
+  'Search files by content and by name.':
+    'Search files by content and by name.',
+  'Run the shell commands that the patterns allow.':
+    'Run the shell commands that the patterns allow.',
+  'Allowed commands': 'Allowed commands',
+  'Denied commands': 'Denied commands',
+  'New allowed command': 'New allowed command',
+  'New denied command': 'New denied command',
+  'Add allowed command': 'Add allowed command',
+  'Add denied command': 'Add denied command',
+  '* matches every command. Write a command prefix.':
+    '* matches every command. Write a command prefix.',
+  'Add an allowed command before a denied one.':
+    'Add an allowed command before a denied one.',
+  'Remove the denied commands before the last allowed one.':
+    'Remove the denied commands before the last allowed one.',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.',
+  'Choose an agent CLI to pick its built-in tools.':
+    'Choose an agent CLI to pick its built-in tools.',
+  'The agent CLI {provider} has no built-in tools.':
+    'The agent CLI {provider} has no built-in tools.',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    'These built-in tools share YAML through an anchor or alias. Edit them in YAML.',
+  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
+    'The agent CLI runs as a restricted user, on a host or worker with a sandbox.',
+  'Require a specific output format': 'Require a specific output format',
+  'The answer takes the shape of a JSON schema, written as YAML.':
+    'The answer takes the shape of a JSON schema, written as YAML.',
+  'Output format': 'Output format',
+  'The output format must be a YAML mapping.':
+    'The output format must be a YAML mapping.',
+  'Edit the anchors and aliases of the output format in YAML.':
+    'Edit the anchors and aliases of the output format in YAML.',
   Routes: 'Routes',
   'Add entry': 'Add entry',
   Targets: 'Targets',
@@ -1753,6 +1818,10 @@ export const baseEnglish = {
   File: 'File',
   Form: 'Form',
   'Add a step': 'Add a step',
+  'No model': 'No model',
+  'Model: {model}': 'Model: {model}',
+  'Add a tool to {step}': 'Add a tool to {step}',
+  'Add a skill to {step}': 'Add a skill to {step}',
   'Search for an action': 'Search for an action',
   'Recently used': 'Recently used',
   Popular: 'Popular',

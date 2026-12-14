@@ -1609,10 +1609,75 @@ export const baseJapanese = {
     'このバージョンの Dagu では、{action} ステップは MCP サーバーを使えません。',
   'Edit this in YAML': 'YAML で編集してください',
   'Entry {number}': 'エントリー {number}',
+  'DAG tools': 'DAG ツール',
+  'Add a DAG': 'DAG を追加',
+  'Search DAGs': 'DAG を検索',
+  'No matching DAGs': '一致する DAG がありません',
+  'Loading DAGs…': 'DAG を読み込み中…',
+  "Couldn't load the DAGs.": 'DAG を読み込めませんでした。',
+  'Type to find more DAGs.': '入力すると他の DAG を検索できます。',
+  'Set by the model': 'モデルが設定',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'tools のリスト形式は非推奨です。ここで変更すると dags に書き換えます。',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    'これらの DAG ツールはアンカー、エイリアスまたはマージキーで YAML を共有しています。YAML で編集してください。',
   'Only the agent CLI claude can use MCP servers in this version of Dagu.':
     'このバージョンの Dagu で MCP サーバーを使えるのはエージェント CLI claude だけです。',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'これらの MCP サーバーはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
+  'System message': 'システムメッセージ',
+  Skills: 'スキル',
+  'Add a skill': 'スキルを追加',
+  'Search skills': 'スキルを検索',
+  'Skill name': 'スキル名',
+  'No matching skills': '一致するスキルがありません',
+  'Loading skills…': 'スキルを読み込み中…',
+  'A step can use at most {max} skills.':
+    '1 つのステップで使えるスキルは最大 {max} 個です。',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    'これらのスキルはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
+  Limits: '制限',
+  Options: 'オプション',
+  Output: '出力',
+  'Built-in': '組み込み',
+  'Built-in tools': '組み込みツール',
+  'Read files of the workspace.': 'ワークスペースのファイルを読む。',
+  'Write files of the workspace.': 'ワークスペースのファイルを書く。',
+  'Replace one exact text in a file.':
+    'ファイル内の 1 つのテキストをそのまま置き換える。',
+  'Search files by content and by name.': '内容と名前でファイルを検索する。',
+  'Run the shell commands that the patterns allow.':
+    'パターンが許可するシェルコマンドを実行する。',
+  'Allowed commands': '許可するコマンド',
+  'Denied commands': '拒否するコマンド',
+  'New allowed command': '新しい許可コマンド',
+  'New denied command': '新しい拒否コマンド',
+  'Add allowed command': '許可コマンドを追加',
+  'Add denied command': '拒否コマンドを追加',
+  '* matches every command. Write a command prefix.':
+    '* はすべてのコマンドに一致します。コマンドの接頭辞を書いてください。',
+  'Add an allowed command before a denied one.':
+    '拒否コマンドの前に許可コマンドを追加してください。',
+  'Remove the denied commands before the last allowed one.':
+    '最後の許可コマンドを削除する前に、拒否コマンドを削除してください。',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    'パターンはコマンドの接頭辞です。末尾の * は任意の引数を表します。拒否パターンは許可パターンより優先されます。',
+  'Choose an agent CLI to pick its built-in tools.':
+    '組み込みツールを選ぶには、エージェント CLI を選んでください。',
+  'The agent CLI {provider} has no built-in tools.':
+    'エージェント CLI {provider} には組み込みツールがありません。',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    'これらの組み込みツールはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
+  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
+    'エージェント CLI は、サンドボックスのあるホストまたはワーカーで、制限されたユーザーとして実行されます。',
+  'Require a specific output format': '出力形式を指定する',
+  'The answer takes the shape of a JSON schema, written as YAML.':
+    '回答は YAML で書かれた JSON スキーマの形になります。',
+  'Output format': '出力形式',
+  'The output format must be a YAML mapping.':
+    '出力形式は YAML のマッピングにしてください。',
+  'Edit the anchors and aliases of the output format in YAML.':
+    '出力形式のアンカーとエイリアスは YAML で編集してください。',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',
@@ -1772,6 +1837,10 @@ export const baseJapanese = {
   File: 'ファイル',
   Form: 'フォーム',
   'Add a step': 'ステップを追加',
+  'No model': 'モデルなし',
+  'Model: {model}': 'モデル: {model}',
+  'Add a tool to {step}': '{step} にツールを追加',
+  'Add a skill to {step}': '{step} にスキルを追加',
   'Search for an action': 'アクションを検索',
   'Recently used': '最近使用',
   Popular: '人気',

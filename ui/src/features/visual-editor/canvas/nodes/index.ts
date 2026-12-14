@@ -4,8 +4,10 @@
 import type { ComponentType } from 'react';
 import type { NodeProps } from '../engine';
 import type { StepFlowNode } from '../types';
+import { AddSubNode } from './AddSubNode';
 import { AgentNode } from './AgentNode';
 import { HandlerNode } from './HandlerNode';
+import { ModelSubNode } from './ModelSubNode';
 import { RouterNode } from './RouterNode';
 import { StepNode } from './StepNode';
 import { ToolNode } from './ToolNode';
@@ -17,4 +19,6 @@ export const nodeTypes = {
   handler: HandlerNode,
   agent: AgentNode,
   tool: ToolNode,
+  submodel: ModelSubNode,
+  subadd: AddSubNode,
 } satisfies Record<string, ComponentType<NodeProps<StepFlowNode>>>;

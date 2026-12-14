@@ -41,6 +41,11 @@ export interface SearchPickerProps<T> {
   listLabel: string;
   /** The rows that match query, in order. */
   search(query: string): T[];
+  /**
+   * Called with the query of an open list as it changes, and with null when
+   * the list closes, for rows that a server finds.
+   */
+  onQueryChange?(query: string | null): void;
   rowKey(row: T): string;
   renderRow(row: T): ReactNode;
   /** Whether row holds the current value; the list opens on it. */
@@ -132,6 +137,7 @@ export function SearchPicker<T>({
   searchLabel,
   listLabel,
   search,
+  onQueryChange,
   rowKey,
   renderRow,
   isCurrent,
@@ -169,10 +175,12 @@ export function SearchPicker<T>({
   const show = () => {
     setActive(Math.max(search('').findIndex(isCurrent), 0));
     setOpen(true);
+    onQueryChange?.('');
   };
   const hide = () => {
     setOpen(false);
     setQuery('');
+    onQueryChange?.(null);
   };
   const close = () => {
     hide();
@@ -302,6 +310,7 @@ export function SearchPicker<T>({
             onChange={(event) => {
               setQuery(event.target.value);
               setActive(0);
+              onQueryChange?.(event.target.value);
             }}
             onKeyDown={onSearchKey}
           />

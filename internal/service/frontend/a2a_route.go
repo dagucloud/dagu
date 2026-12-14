@@ -9,12 +9,8 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/go-chi/chi/v5"
@@ -34,38 +30,30 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		r.Handle(base+"/*", http.NotFoundHandler())
 		return
 	}
-	load := func(ctx context.Context, name string) (*ir.DAG, error) {
-		return srv.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{})
-	}
-	// The registry reads within one DAG lookup scope, so the lookups of a
-	// request share one walk of the DAG directory. It keeps each identity
-	// while the path that the reference finds stays unchanged.
-	identify := func(ctx context.Context, name string) (string, string, string, error) {
-		entry, err := srv.dagRepository.Locate(ctx, name)
-		if err != nil {
-			return "", "", "", err
-		}
-		dag, err := srv.dagRepository.GetMetadata(ctx, name)
-		if err != nil {
-			return entry, "", "", err
-		}
-		return entry, dag.Location, filedagrun.DAGDirName(srv.config.Paths.DAGRunsDir, dag.Name), nil
-	}
 	agents := &a2ainbound.Server{
-		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load), identify),
-		Backend:  srv.apiV1.A2ABackend(),
+		Projects: srv.apiV1.A2AProjects(),
 		MaxWait:  srv.config.Server.A2A.MaxWait,
 		// The public URL already includes the base path.
-		AgentURL: func(id string) string {
-			return strings.TrimRight(srv.publicURL(), "/") + "/a2a/agents/" + id
+		AgentURL: func(project, id string) string {
+			url := strings.TrimRight(srv.publicURL(), "/") + "/a2a/agents/"
+			if project != "" {
+				url += project + "/"
+			}
+			return url + id
 		},
 	}
 	r.Group(func(r chi.Router) {
 		r.Use(auth.ClientIPMiddleware())
 		r.Use(srv.a2aAuthMiddleware)
 		r.Get(catalog, agents.Catalog)
+		// A path that names no project reaches the default project's agents,
+		// as before projects.
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)
+		if srv.config.ProjectsEnabled {
+			r.Get(base+"/agents/{project}/{id}/.well-known/agent-card.json", agents.Card)
+			r.Post(base+"/agents/{project}/{id}", agents.Message)
+		}
 	})
 	r.Handle(base, http.NotFoundHandler())
 	r.Handle(base+"/*", http.NotFoundHandler())

@@ -13,14 +13,16 @@ import { salvageText } from './salvage';
 import type { Salvage } from './salvage';
 import { opConvertStepsToExplicitForm } from './ops/convert';
 import {
+  opConvertToolsListForm,
   opReplaceStepYaml,
   opRenameStep,
   opRenameStepField,
   opSetStepField,
+  opSetStepFieldYaml,
   opSetStepFields,
   opSetStepId,
 } from './ops/fields';
-export { stepFieldShared } from './ops/fields';
+export { stepFieldMerged, stepFieldShared, stepFieldYaml } from './ops/fields';
 import { opSetRestartPolicy } from './ops/setRestart';
 import { opSetSchedule, opSetScheduleParam } from './ops/schedule';
 import {
@@ -144,6 +146,10 @@ function applyStrict(
       return opRenameStepField(text, op, options);
     case 'replaceStepYaml':
       return opReplaceStepYaml(text, op, options);
+    case 'setStepFieldYaml':
+      return opSetStepFieldYaml(text, op);
+    case 'convertToolsListForm':
+      return opConvertToolsListForm(text, op);
     case 'setRouteTargets':
       return opSetRouteTargets(text, op, options);
     case 'convertStepsToExplicitForm':
