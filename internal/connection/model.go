@@ -24,18 +24,26 @@ type Protocol string
 
 // The protocols of Spec 093, "Terms".
 const (
-	ProtocolAnthropicMessages Protocol = "anthropic-messages"
-	ProtocolOpenAIChat        Protocol = "openai-chat"
-	ProtocolOpenAIResponses   Protocol = "openai-responses"
+	ProtocolAnthropicMessages     Protocol = "anthropic-messages"
+	ProtocolOpenAIChat            Protocol = "openai-chat"
+	ProtocolOpenAIResponses       Protocol = "openai-responses"
+	ProtocolGeminiGenerateContent Protocol = "gemini-generate-content"
 )
+
+// protocols are the protocols of Spec 093, "Terms", in the order that
+// custom offers them.
+var protocols = []Protocol{
+	ProtocolAnthropicMessages, ProtocolOpenAIChat, ProtocolOpenAIResponses, ProtocolGeminiGenerateContent,
+}
 
 // Auth is the form of the header that carries a model connection's key.
 type Auth string
 
 // The authentication forms of Spec 093, "Fields".
 const (
-	AuthXAPIKey Auth = "x-api-key"
-	AuthBearer  Auth = "bearer"
+	AuthXAPIKey     Auth = "x-api-key"
+	AuthXGoogAPIKey Auth = "x-goog-api-key"
+	AuthBearer      Auth = "bearer"
 )
 
 const (
@@ -443,6 +451,12 @@ func (s *ModelSettings) validate(grant Grant) error {
 		if _, ok := s.Protocols[m.Protocol]; !ok {
 			return invalidf("the models URL is read with protocol %q, which the connection does not serve", m.Protocol)
 		}
+		// Dagu reads the models list in the form of anthropic-messages and
+		// of the OpenAI protocols only.
+		if m.Protocol == ProtocolGeminiGenerateContent {
+			return invalidf("the models URL cannot be read with protocol %q; use %s, %s, or %s", m.Protocol,
+				ProtocolAnthropicMessages, ProtocolOpenAIChat, ProtocolOpenAIResponses)
+		}
 		if err := validateURL("origin of the models URL", m.Origin, true); err != nil {
 			return err
 		}
@@ -451,10 +465,11 @@ func (s *ModelSettings) validate(grant Grant) error {
 }
 
 func validateAuth(protocol Protocol, auth Auth) error {
-	if auth != AuthXAPIKey && auth != AuthBearer {
-		return invalidf("protocol %s: auth must be %s or %s, not %q", protocol, AuthXAPIKey, AuthBearer, auth)
+	switch auth {
+	case AuthXAPIKey, AuthXGoogAPIKey, AuthBearer:
+		return nil
 	}
-	return nil
+	return invalidf("protocol %s: auth must be %s, %s, or %s, not %q", protocol, AuthXAPIKey, AuthXGoogAPIKey, AuthBearer, auth)
 }
 
 // validateAllowedModels checks allowed_models: at most 1000 distinct IDs,

@@ -28000,9 +28000,10 @@ components:
 
     ModelAuth:
       type: string
-      description: "The header that carries a model connection's key: x-api-key, or Authorization with bearer."
+      description: "The header that carries a model connection's key: x-api-key, x-goog-api-key, or Authorization with bearer."
       enum:
         - x-api-key
+        - x-goog-api-key
         - bearer
 
     ModelProtocol:
@@ -28207,7 +28208,7 @@ components:
           description: "model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes."
         protocols:
           type: object
-          description: "model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, or openai-responses. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any."
+          description: "model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, openai-responses, or gemini-generate-content. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any."
           additionalProperties:
             $ref: "#/components/schemas/ModelProtocolRequest"
         modelsUrl:
@@ -28505,11 +28506,12 @@ components:
 
     ModelProtocolName:
       type: string
-      description: "The form of a model API: Anthropic Messages, OpenAI Chat Completions, or OpenAI Responses."
+      description: "The form of a model API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, or the Gemini API's generateContent."
       enum:
         - anthropic-messages
         - openai-chat
         - openai-responses
+        - gemini-generate-content
 
     EffortLevel:
       type: string

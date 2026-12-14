@@ -63,7 +63,7 @@ func TestPresetEndpoints(t *testing.T) {
 			{"UnknownProtocol", "custom", endpoints{"gemini": {BaseURL: "https://example.com", Auth: connection.AuthBearer}}, `does not serve protocol "gemini"`},
 			{"CustomWithoutProtocols", "custom", nil, "a custom connection needs protocols"},
 			{"NoDefaultBaseURL", "vllm", nil, `needs a base URL, which preset "vllm" does not give`},
-			{"CustomWithoutAuth", "custom", endpoints{connection.ProtocolOpenAIChat: {BaseURL: "https://example.com/v1"}}, "auth must be x-api-key or bearer"},
+			{"CustomWithoutAuth", "custom", endpoints{connection.ProtocolOpenAIChat: {BaseURL: "https://example.com/v1"}}, "auth must be x-api-key, x-goog-api-key, or bearer"},
 			{"HTTPOnCloudPreset", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "http://api.anthropic.com"}}, "the scheme http is valid only for a local model and for custom"},
 			{"UserInfo", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "https://user:pass@api.anthropic.com"}}, "must not have user information"},
 			{"Query", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com/v1?token=secret-value"}}, "https://api.anthropic.com must not have a query"},
@@ -137,6 +137,20 @@ func TestModelConnectionValidate(t *testing.T) {
 		{name: "UnknownPreset", modify: func(c *connection.Connection) { c.Model.Preset = "acme" }},
 		{name: "UnknownAuth", modify: func(c *connection.Connection) {
 			c.Model.Protocols[connection.ProtocolAnthropicMessages] = connection.ModelProtocol{Origin: "https://api.anthropic.com", Auth: "basic"}
+		}},
+		{name: "GeminiAPI", modify: func(c *connection.Connection) {
+			c.Model.Preset = "google-gemini"
+			c.Model.Protocols = map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolGeminiGenerateContent: {Origin: "https://generativelanguage.googleapis.com", Auth: connection.AuthXGoogAPIKey},
+			}
+		}, valid: true},
+		// Dagu reads no models list in the form of the Gemini API.
+		{name: "GeminiModelsURL", modify: func(c *connection.Connection) {
+			c.Model.Preset = "custom"
+			c.Model.Protocols = map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolGeminiGenerateContent: {Origin: "https://gemini.example.com", Auth: connection.AuthXGoogAPIKey},
+			}
+			c.Model.CustomModels = &connection.CustomModels{Protocol: connection.ProtocolGeminiGenerateContent, Origin: "https://gemini.example.com"}
 		}},
 		{name: "EmptyModelID", modify: func(c *connection.Connection) { c.Model.AllowedModels = []string{""} }},
 		{name: "LongModelID", modify: func(c *connection.Connection) { c.Model.AllowedModels = []string{strings.Repeat("m", 257)} }},
