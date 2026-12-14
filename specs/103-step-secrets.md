@@ -28,6 +28,8 @@ steps:
     action: agent.run
     with:
       provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
       prompt: Fix the failing test.
   - id: push
     secrets: [GIT_TOKEN]     # only this step gets the token
@@ -116,7 +118,9 @@ variable or fails a field with ordinary text.
 - Step scope follows names, not values. A step can read a secret with provider `env` from the
   environment of the Dagu process. Dagu does not check a dotenv file or a computed value.
 - An agent step runs as the Dagu user. Its CLI can read each file that the Dagu user can read, such
-  as a dotenv file or the data directory ([Spec 093](093-model-connections.md#policy)).
+  as a dotenv file or the data directory ([Spec 093](093-model-connections.md#policy)), and the
+  environment of another process of that user, such as a step that runs at the same time with its
+  secrets.
 - A later step that runs a file that the agent changed, such as `npm test` after the agent step,
   runs the agent's code with that step's secrets. Put checks that run the agent's output inside the
   agent step, or in a separate run.
@@ -125,8 +129,10 @@ variable or fails a field with ordinary text.
 
 ## Conformance
 
-`conformance/spec091_agent_node` runs an agent step with a fake CLI and checks the rules of [Values
-at the agent step](#values-at-the-agent-step), in a run and in a child run. The other rules have
-unit tests: the errors of `dagu validate` for the key `secrets`, step scope, and the two phases of
+`conformance/spec091_agent_node` runs an agent step with a fake CLI. It checks that the CLI gets no
+`DAGU_` variable but `DAGU_OUTPUT_FILE`, and that no variable that holds a secret value reaches the
+CLI, in a run and in a child run that got the secret values of its parent. Unit tests of the agent
+step check the fields and the variables that fail the step before the CLI starts. Unit tests also
+cover the errors of `dagu validate` for the key `secrets`, step scope, and the two phases of
 [Resolution](#resolution) on a worker. Black-box tests of those rules go in
-`conformance/spec103_step_secrets/`. No test is there yet.
+`conformance/spec103_step_secrets/`, which has none yet.

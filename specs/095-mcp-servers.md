@@ -218,7 +218,10 @@ This spec does not define:
 - A workflow author names an MCP server the same way in every AI step and
   for every CLI that supports MCP.
 - A manager adds a server that takes a static token once. No DAG or file
-  holds the token, and the agent never sees it.
+  holds the token. The gateway of the step adds it to each request, and
+  Dagu never gives it to the agent. An agent step runs as the Dagu user
+  and can still read the stored token, as
+  [Static Credentials](#static-credentials) states.
 - The agent sees only the tools that the step allows.
 
 ## Overview

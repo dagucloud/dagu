@@ -28,9 +28,11 @@ This spec does not define:
 ## Goal
 
 In the [deployment](#deployment) of this spec, a worker that runs agent steps reaches the outside
-only through this proxy and the coordinator. The proxy limits where requests go, keeps the
-destinations of the other steps closed to the agent, and can add a model API key that the agent
-never sees.
+only through this proxy and the coordinator. The proxy limits where requests go, opens some
+destinations only to a client that sends the proxy credential, and can add a model API key that
+stays in the proxy. The proxy authenticates a client only by that credential, not by its address or
+user. The credential reaches a step as a step secret, with the limits of [Spec
+103](103-step-secrets.md#limits).
 
 ```text
   request from a client
@@ -124,7 +126,9 @@ egress proxy: allow POST api.anthropic.com:443 (upstream): client credential x-a
 
 These options open a destination only to a client that sends the proxy credential. A step that is
 not an agent step, such as a clone or a push, gets the credential as a step secret
-([Spec 103](103-step-secrets.md)). The agent does not get it.
+([Spec 103](103-step-secrets.md)). Dagu does not give it to an agent step, which still runs as the
+Dagu user and can read it from a process of that user that holds it
+([Spec 103](103-step-secrets.md#limits)).
 
 | Option | Rule |
 | --- | --- |

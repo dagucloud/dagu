@@ -676,7 +676,8 @@ admission with `protocol_mismatch`.
 - A step runs as the Dagu user, an `agent.run` step included, and can
   read `<data_dir>`, which holds `auth/encryption_key` by default. So a
   connection does not hide its key from the agent or from DAG authors.
-  Creating a connection says so, as Spec 107 states.
+  Creating a connection on a server that runs DAGs locally says so, as
+  Spec 107 states.
 
 ## Adapters
 
