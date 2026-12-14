@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,10 +34,25 @@ const modelKey = "sk-ant-conformance-key"
 func modelHome(t *testing.T) ([]string, *atomic.Int32) {
 	t.Helper()
 	url, requests := refusingProvider(t)
-	env := modelHomeWith(t, "anthropic", map[connection.Protocol]connection.ModelEndpoint{
+	env := modelHomeWith(t, "custom", map[connection.Protocol]connection.ModelEndpoint{
 		connection.ProtocolAnthropicMessages: {BaseURL: url, Auth: connection.AuthXAPIKey},
 	})
 	return append(env, "PROVIDER_URL="+url), requests
+}
+
+// fakeCLIs puts a fake of each CLI of names first in the PATH of env. A
+// fake that runs appends a line to cli-ran.txt in its working directory, so
+// no CLI of the host can run in its place.
+func fakeCLIs(t *testing.T, dagu *harness.Runner, env []string, names ...string) []string {
+	t.Helper()
+	for _, name := range names {
+		if runtime.GOOS == "windows" {
+			dagu.WriteFile(filepath.Join("bin", name+".cmd"), "@echo ran>> cli-ran.txt\r\n")
+		} else {
+			dagu.WriteExecutable(filepath.Join("bin", name), "#!/bin/sh\necho ran >> cli-ran.txt\n")
+		}
+	}
+	return append(env, "PATH="+dagu.ProjectPath("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // refusingProvider starts a loopback provider that counts its requests and
@@ -167,7 +183,7 @@ func TestChatConnectionRuns(t *testing.T) {
 func TestChatConnectionProtocolMismatch(t *testing.T) {
 	t.Parallel()
 	url, requests := refusingProvider(t)
-	env := modelHomeWith(t, "openai", map[connection.Protocol]connection.ModelEndpoint{
+	env := modelHomeWith(t, "custom", map[connection.Protocol]connection.ModelEndpoint{
 		connection.ProtocolOpenAIResponses: {BaseURL: url + "/v1", Auth: connection.AuthBearer},
 	})
 	dagu := harness.NewRunner(t)
@@ -215,8 +231,7 @@ func TestHarnessProviderReference(t *testing.T) {
 	require.Contains(t, output, refusal)
 
 	env, requests := modelHome(t)
-	dagu.WriteExecutable("bin/claude", "#!/bin/sh\necho ran >> "+dagu.ProjectPath("cli-ran.txt")+"\n")
-	env = append(env, "PATH="+dagu.ProjectPath("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	env = fakeCLIs(t, dagu, env, "claude")
 	result = dagu.RunWithEnv(env, "start", "--config", configFile, "harness_reference.yaml")
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`step "review": field 'with.connection': connection_required`, refusal)
@@ -237,10 +252,11 @@ func TestHarnessConnectionProtocolMismatch(t *testing.T) {
 	t.Parallel()
 	env, requests := modelHome(t)
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(env, "start", "harness_codex.yaml")
+	result := dagu.RunWithEnv(fakeCLIs(t, dagu, env, "codex"), "start", "harness_codex.yaml")
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses`)
 	dagu.ExpectNoFile("executed.txt")
+	dagu.ExpectNoFile("cli-ran.txt")
 	require.Zero(t, requests.Load())
 }
 
@@ -262,11 +278,12 @@ func TestRequireConnections(t *testing.T) {
 	require.Contains(t, output, `step "review": field 'with.connection': connection_required`)
 
 	env, requests := modelHome(t)
-	result = dagu.RunWithEnv(env, "start", "--config", configFile, "own_sign_in.yaml")
+	result = dagu.RunWithEnv(fakeCLIs(t, dagu, env, "claude"), "start", "--config", configFile, "own_sign_in.yaml")
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`step "summarize": field 'llm.connection': connection_required`,
 		`step "review": field 'with.connection': connection_required`)
 	dagu.ExpectNoFile("executed.txt")
+	dagu.ExpectNoFile("cli-ran.txt")
 	require.Zero(t, requests.Load())
 }
 
@@ -282,11 +299,12 @@ func TestRequireConnectionsInheritsLLMConnection(t *testing.T) {
 	dagu.Run("validate", "--config", configFile, "harness_inherited.yaml").ExpectExitCode(0)
 
 	env, requests := modelHome(t)
-	result := dagu.RunWithEnv(env, "start", "--config", configFile, "harness_inherited.yaml")
+	result := dagu.RunWithEnv(fakeCLIs(t, dagu, env, "codex"), "start", "--config", configFile, "harness_inherited.yaml")
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`step "review": field 'with.connection': connection_required`,
 		`codex cannot take llm.connection "anthropic-main"`)
 	dagu.ExpectNoFile("executed.txt")
+	dagu.ExpectNoFile("cli-ran.txt")
 	require.Zero(t, requests.Load())
 }
 

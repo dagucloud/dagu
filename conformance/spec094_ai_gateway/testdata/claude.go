@@ -23,8 +23,8 @@ import (
 // request with the model of --model to ANTHROPIC_BASE_URL, with
 // ANTHROPIC_API_KEY as its key, or the body of body.json when its working
 // directory holds that file. It sends nothing to a base URL that is not
-// loopback, and follows no redirect. Once the first event of the answer has
-// arrived, it creates first-event.txt. It prints the answer to stdout. When
+// loopback, and follows no redirect. It acknowledges the n-th ping event of
+// the answer, once it has arrived, by creating ping-<n>.txt. It prints the answer to stdout. When
 // the answer is not 200, it writes the status and the body to refusal.txt
 // and exits 1. With --output-format stream-json, as an
 // agent.run step runs it, it prints the answer as the result message of a
@@ -120,11 +120,13 @@ func loopback(raw string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// readAnswer reads the whole body. It creates first-event.txt once the first
-// server-sent event, up to its blank line, has arrived.
+// readAnswer reads the whole body, one server-sent event at a time. It
+// creates ping-<n>.txt once the n-th event of the type ping has arrived.
 func readAnswer(body io.Reader) ([]byte, error) {
 	reader := bufio.NewReader(body)
 	var answer []byte
+	pings := 0
+	event := 0
 	for {
 		line, err := reader.ReadBytes('\n')
 		answer = append(answer, line...)
@@ -134,18 +136,16 @@ func readAnswer(body io.Reader) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if string(line) == "\n" {
-			break
+		switch {
+		case string(line) == "\n":
+			event = len(answer)
+		case len(answer)-len(line) == event && string(line) == "event: ping\n":
+			pings++
+			if err := os.WriteFile(fmt.Sprintf("ping-%d.txt", pings), nil, 0o600); err != nil {
+				return nil, err
+			}
 		}
 	}
-	if err := os.WriteFile("first-event.txt", nil, 0o600); err != nil {
-		return nil, err
-	}
-	rest, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
-	}
-	return append(answer, rest...), nil
 }
 
 // printResult prints the result message of a stream with text, and exits 1

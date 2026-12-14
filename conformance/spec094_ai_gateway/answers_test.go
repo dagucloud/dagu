@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -44,33 +45,41 @@ func streamAnswer(chunks []string) http.HandlerFunc {
 }
 
 // ackWait bounds how long a held stream waits for the fake claude to
-// acknowledge its first event.
+// acknowledge a ping event.
 const ackWait = 30 * time.Second
 
-// heldStream is an answer that writes its first chunk, then holds back the
-// rest until the fake claude creates ack, which it does once the first event
-// has arrived, or until ackWait ends. So an answer that the gateway or the
-// relay holds until its end shows as acked false.
+// ssePing is an event of anthropic-messages that carries no content. The fake
+// claude acknowledges each one that reaches it.
+const ssePing = "event: ping\n" + `data: {"type":"ping"}` + "\n\n"
+
+// heldStream is an answer that writes its chunks in order and, after each
+// ssePing, holds back the rest until the fake claude in dir acknowledges that
+// ping, or until ackWait ends. An answer that the gateway or the relay holds
+// back until its end leaves acked below the number of pings.
 type heldStream struct {
-	ack    string
+	dir    string
 	chunks []string
-	acked  atomic.Bool
+	acked  atomic.Int32
 }
 
 func (s *heldStream) serve(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	flusher := w.(http.Flusher)
-	_, _ = fmt.Fprint(w, s.chunks[0])
-	flusher.Flush()
-	for deadline := time.Now().Add(ackWait); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(s.ack); err == nil {
-			s.acked.Store(true)
-			break
-		}
-	}
-	for _, chunk := range s.chunks[1:] {
+	pings := 0
+	for _, chunk := range s.chunks {
 		_, _ = fmt.Fprint(w, chunk)
 		flusher.Flush()
+		if chunk != ssePing {
+			continue
+		}
+		pings++
+		ack := filepath.Join(s.dir, fmt.Sprintf("ping-%d.txt", pings))
+		for deadline := time.Now().Add(ackWait); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(ack); err == nil {
+				s.acked.Add(1)
+				break
+			}
+		}
 	}
 }
 
@@ -214,26 +223,28 @@ func TestLargeChunk(t *testing.T) {
 		fmt.Fprintf(&text, "%07d ", i)
 	}
 	dagu := harness.NewRunner(t)
-	held := &heldStream{ack: dagu.ProjectPath("first-event.txt"), chunks: []string{sseDelta(text.String()), sseStop}}
+	held := &heldStream{dir: dagu.ProjectPath("."), chunks: []string{sseDelta(text.String()), ssePing, sseStop}}
 	fake := &provider{answer: held.serve}
 	env, _, _ := gatewayHome(t, fake.start(t))
 	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "claude.yaml")
 	result.ExpectExitCode(0)
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
-	require.True(t, held.acked.Load(), "the first event reached the CLI only with the end of the answer")
+	require.Equal(t, int32(1), held.acked.Load(), "the event reached the CLI only with the end of the answer")
 	expectAnswer(t, dagu, strings.Join(held.chunks, ""))
 }
 
 // An answer of many small events, each flushed alone, with the key split
 // over as many flushes as it has bytes, reaches the CLI as it arrives, and
-// whole and in order, with the key masked (Spec 094 §Answers, §Stream, Cancel, and
-// Backpressure).
+// whole and in order, with the key masked. A ping after the first event and
+// one after the split key, each acknowledged before the provider goes on,
+// show that neither part waits for the end of the answer (Spec 094
+// §Answers, §Stream, Cancel, and Backpressure).
 func TestManyChunks(t *testing.T) {
 	t.Parallel()
 	chunks := func(key string) []string {
-		var out []string
-		for i := range 5000 {
+		out := []string{sseDelta("00000 "), ssePing}
+		for i := 1; i < 5000; i++ {
 			out = append(out, sseDelta(fmt.Sprintf("%05d ", i)))
 		}
 		out = append(out, "event: content_block_delta\n"+
@@ -241,17 +252,17 @@ func TestManyChunks(t *testing.T) {
 		for _, b := range []byte(key) {
 			out = append(out, string(b))
 		}
-		return append(out, `"}}`+"\n\n", sseStop)
+		return append(out, `"}}`+"\n\n", ssePing, sseStop)
 	}
 	dagu := harness.NewRunner(t)
-	held := &heldStream{ack: dagu.ProjectPath("first-event.txt"), chunks: chunks(modelKey)}
+	held := &heldStream{dir: dagu.ProjectPath("."), chunks: chunks(modelKey)}
 	fake := &provider{answer: held.serve}
 	env, _, _ := gatewayHome(t, fake.start(t))
 	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "claude.yaml")
 	result.ExpectExitCode(0)
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
-	require.True(t, held.acked.Load(), "the first event reached the CLI only with the end of the answer")
+	require.Equal(t, int32(2), held.acked.Load(), "an event reached the CLI only with the end of the answer")
 	expectAnswer(t, dagu, strings.Join(chunks(strings.Repeat("*", len(modelKey))), ""))
 	expectNoKey(t, dagu.ProjectPath("."), strings.TrimPrefix(env[0], "DAGU_HOME="))
 }
