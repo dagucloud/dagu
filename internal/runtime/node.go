@@ -92,6 +92,12 @@ func (n *Node) NodeData() NodeData {
 	return n.Data.Data()
 }
 
+// recordChatMessages stores the step's transcript, which the run persists and
+// shows, masked as any output of the step is.
+func (n *Node) recordChatMessages(msgs []ir.LLMMessage) {
+	n.SetChatMessages(n.outputs.maskChatMessages(msgs))
+}
+
 // OutputVariablesMap returns output variables as key->value map.
 // This is used to build the EnvScope chain with predecessor outputs.
 func (n *Node) OutputVariablesMap() map[string]string {

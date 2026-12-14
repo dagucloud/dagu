@@ -136,7 +136,7 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 			if action.Question != "" {
 				if answer, ok := askUserAnswer(answered, answeredState.HumanTaskInput); ok {
 					state.RecordAnswer(action.Question, limitAgentObservation(
-						answer, dag.AgentObservationMaxBytes()))
+						maskRunSecrets(agentCtx, answer), dag.AgentObservationMaxBytes()))
 				}
 			}
 		}
@@ -378,6 +378,9 @@ func (r *Runner) askUser(
 		ctx, question, cmnvalue.WorkflowField("ask_user.question")); rerr == nil {
 		question = resolved
 	}
+	// The question is shown to a person and kept in the run status and the
+	// agent state.
+	question = maskRunSecrets(ctx, question)
 
 	// Hold the agent to an answer it already has, rather than putting the
 	// same question to a person twice.
@@ -618,7 +621,7 @@ func (r *Runner) persistAgent(ctx context.Context, node *Node, state *agentloop.
 	} else {
 		node.SetAgentState(raw)
 	}
-	node.SetChatMessages(state.Messages())
+	node.recordChatMessages(state.Messages())
 	r.saveChatMessages(ctx, node)
 	r.report(ctx, progressCh, node)
 }
@@ -734,7 +737,7 @@ func childRunSummary(ctx context.Context, childRunID string, outputsReported boo
 		if outputs := childOutputs(status.Nodes); len(outputs) > 0 {
 			sb.WriteString("outputs:\n")
 			for _, key := range slices.Sorted(maps.Keys(outputs)) {
-				fmt.Fprintf(&sb, "  %s=%s\n", key, stringutil.TruncUTF8Bytes(outputs[key], 2000))
+				fmt.Fprintf(&sb, "  %s=%s\n", key, stringutil.TruncUTF8Bytes(maskRunSecrets(ctx, outputs[key]), 2000))
 			}
 		}
 	}

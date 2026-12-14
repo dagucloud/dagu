@@ -371,7 +371,7 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 
 func (e *StepExecutor) captureLiveExecutorSideChannels(cmd executor.Executor, node *Node) {
 	if chatHandler, ok := cmd.(executor.ChatMessageHandler); ok {
-		node.SetChatMessages(chatHandler.GetMessages())
+		node.recordChatMessages(chatHandler.GetMessages())
 	}
 	if agentHandler, ok := cmd.(executor.AgentSessionHandler); ok {
 		node.SetAgentSession(agentHandler.GetAgentSession())
@@ -384,7 +384,7 @@ func (e *StepExecutor) captureExecutorSideChannels(cmd executor.Executor, node *
 	}
 
 	if chatHandler, ok := cmd.(executor.ChatMessageHandler); ok {
-		node.SetChatMessages(chatHandler.GetMessages())
+		node.recordChatMessages(chatHandler.GetMessages())
 	}
 
 	if agentHandler, ok := cmd.(executor.AgentSessionHandler); ok {

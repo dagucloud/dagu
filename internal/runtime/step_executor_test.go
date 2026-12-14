@@ -280,6 +280,40 @@ func TestStepExecutorCapturesExecutorSideChannels(t *testing.T) {
 	require.JSONEq(t, `{"answer":42}`, *state.OutputsValue)
 }
 
+// The transcript of a chat step is kept in the run status and shown, so a
+// secret of the step is masked in each message and in tool-call arguments,
+// which stay JSON (Spec 095, Records).
+func TestStepExecutorMasksSavedTranscript(t *testing.T) {
+	const secret = "transcript-secret-0123456789"
+	executorType := "test-step-executor-masked-transcript"
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &sideChannelExecutor{messages: []ir.LLMMessage{
+			{Role: ir.LLMRoleSystem, Content: "Authenticate with " + secret},
+			{Role: ir.LLMRoleAssistant, ToolCalls: []ir.ToolCall{{
+				ID: "call-1", Type: "function",
+				Function: ir.ToolCallFunction{Name: "lookup", Arguments: `{"token":"` + secret + `"}`},
+			}}},
+		}}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	node := runtime.NewNode(ir.Step{
+		Name:           "chat",
+		ExecutorConfig: ir.ExecutorConfig{Type: executorType},
+	}, runtime.NodeState{})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log",
+		runtime.WithSecrets([]string{"API_TOKEN=" + secret}))
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	t.Cleanup(func() { _ = node.Teardown() })
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+
+	saved := node.GetChatMessages()
+	require.Len(t, saved, 2)
+	assert.Equal(t, "Authenticate with *******", saved[0].Content)
+	require.Len(t, saved[1].ToolCalls, 1)
+	assert.Equal(t, `{"token":"*******"}`, saved[1].ToolCalls[0].Function.Arguments)
+}
+
 // A failed attempt publishes no outputs, including those its executor reports
 // when it fails: a dag.run step whose child run fails adds none of the
 // child's outputs to the outputs the run collects, and a later reference

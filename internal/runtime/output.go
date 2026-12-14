@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
@@ -210,6 +211,32 @@ func (oc *OutputCoordinator) maskTokens(text string) string {
 		return text
 	}
 	return oc.tokenMasker.MaskString(text)
+}
+
+// maskChatMessages returns a copy of msgs with the step's secrets and
+// connection tokens masked in each message text and tool-call argument. The
+// arguments stay JSON, as a later request sends them back to a model.
+func (oc *OutputCoordinator) maskChatMessages(msgs []ir.LLMMessage) []ir.LLMMessage {
+	oc.mu.Lock()
+	maskers := slices.DeleteFunc([]*masking.Masker{oc.masker, oc.tokenMasker},
+		func(m *masking.Masker) bool { return m == nil })
+	oc.mu.Unlock()
+	if len(msgs) == 0 || len(maskers) == 0 {
+		return msgs
+	}
+	masked := make([]ir.LLMMessage, len(msgs))
+	for i, msg := range msgs {
+		msg.ToolCalls = slices.Clone(msg.ToolCalls)
+		for _, m := range maskers {
+			msg.Content = m.MaskString(msg.Content)
+			for j := range msg.ToolCalls {
+				args := &msg.ToolCalls[j].Function.Arguments
+				*args = m.MaskJSON(*args)
+			}
+		}
+		masked[i] = msg
+	}
+	return masked
 }
 
 func (oc *OutputCoordinator) setup(ctx context.Context, data NodeData) (err error) {
