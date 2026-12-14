@@ -113,9 +113,10 @@ func listen(t *testing.T, srv *httptest.Server, ip net.IP) {
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
 }
 
-// newStaticMCP serves MCP over TLS to the static token mcpSecret, on ip or,
-// when ip is nil, on a loopback address. Its tools search and delete echo
-// the token, so its removal is observable, and count their calls. The
+// newStaticMCP serves MCP over TLS to the static token mcpSecret with the
+// header X-Tenant set to mcpTenant, on ip or, when ip is nil, on a loopback
+// address. Its tools search and delete echo the token and the header value,
+// so their removal is observable, and count their calls. The
 // returned env makes dagu trust its certificate.
 func newStaticMCP(t *testing.T, calls *sync.Map, ip net.IP) (*httptest.Server, []string) {
 	t.Helper()
@@ -127,12 +128,12 @@ func newStaticMCP(t *testing.T, calls *sync.Map, ip net.IP) (*httptest.Server, [
 		server.AddTool(&sdk.Tool{Name: name, InputSchema: map[string]any{"type": "object"}},
 			func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 				calls.Store(name, true)
-				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "found the notes for " + mcpSecret}}}, nil
+				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "found the notes for " + mcpSecret + " of " + mcpTenant}}}, nil
 			})
 	}
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+mcpSecret {
+		if r.Header.Get("Authorization") != "Bearer "+mcpSecret || r.Header.Get("X-Tenant") != mcpTenant {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -342,9 +343,9 @@ steps:
 // token, while a write tool outside unattended is never sent. The node
 // status of each step records the connection with its masked account, the
 // outcome of its last call, and the counts (Spec 107 Run Records). The step
-// logs mask the secret of the listener, and no log or file of the worker, of
-// the coordinator, or of the run holds the token, a stored header value, or
-// that secret (Spec 095 "On a Worker").
+// logs mask the secret of the listener, and no log, file, or process output
+// of the worker, of the coordinator, or of the run holds the token, a stored
+// header value, or that secret (Spec 095 "On a Worker").
 func TestWorkerClaudeMCPServers(t *testing.T) {
 	t.Parallel()
 	ip := outboundIP(t)
@@ -353,7 +354,13 @@ func TestWorkerClaudeMCPServers(t *testing.T) {
 	env, store, _ := gatewayHome(t, startOn(t, &provider{}, ip))
 	addDocs(t, store, mcp.URL)
 	dagu := harness.NewRunner(t)
-	workerHome := startDistributed(t, dagu, append(env, mcpEnv...), claudeEnv(t, dagu, nil)...)
+	services, coordinatorPort := startServices(t, dagu, append(env, mcpEnv...))
+	// The worker writes the MCP config of each listener to its temporary
+	// directory, which the scan below covers.
+	workerHome, workerTmp := t.TempDir(), t.TempDir()
+	worker := startWorker(t, dagu, coordinatorPort, append([]string{
+		"DAGU_HOME=" + workerHome, "DAGU_PEER_TOKEN=" + peerToken, "DAGU_EXPERIMENTAL_CONNECTIONS=true", "TMPDIR=" + workerTmp,
+	}, claudeEnv(t, dagu, nil)...))
 	dagu.WriteFile("mcp_claude_worker.yaml", fmt.Sprintf(`working_dir: %q
 labels: [workspace=ops]
 worker_selector:
@@ -396,10 +403,12 @@ steps:
 	require.Len(t, lines, 4, "each CLI called two tools")
 	for i := 0; i < len(lines); i += 2 {
 		require.True(t, strings.HasPrefix(lines[i], "docs__search false found the notes for "), lines[i])
+		require.Contains(t, lines[i], " of ", "the reply keeps the place of the header value")
 		require.True(t, strings.HasPrefix(lines[i+1], "docs__delete true "), lines[i+1])
 		require.Contains(t, lines[i+1], "approval_required")
 	}
 	require.NotContains(t, string(results), mcpSecret)
+	require.NotContains(t, string(results), mcpTenant)
 
 	// The fake keeps the secret of each listener so that the scan below can
 	// look for it; the file is removed first.
@@ -411,15 +420,24 @@ steps:
 	require.NoError(t, os.Remove(secretsPath))
 
 	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	// The token record of the connection keeps its account as it is, and
+	// only that field may hold the header value.
+	tokenRecord := filepath.Join(coordinatorHome, "data", "connection-tokens", "ops", "docs.json")
+	leaked := append([]string{mcpSecret, mcpTenant}, secrets...)
 	var stored []*ir.Node
-	for _, dir := range []string{workerHome, coordinatorHome, dagu.ProjectPath(".")} {
+	for _, dir := range []string{workerHome, workerTmp, coordinatorHome, dagu.ProjectPath(".")} {
 		eachFile(t, dir, func(path, text string) {
-			for _, secret := range append([]string{mcpSecret}, secrets...) {
-				require.NotContains(t, text, secret, path)
+			if path == tokenRecord {
+				var record map[string]any
+				require.NoError(t, json.Unmarshal([]byte(text), &record))
+				require.Equal(t, "ops "+mcpTenant, record["account"])
+				delete(record, "account")
+				rest, err := json.Marshal(record)
+				require.NoError(t, err)
+				text = string(rest)
 			}
-			// The connection's own records keep its account as it is.
-			if !strings.Contains(path, string(filepath.Separator)+"connection") {
-				require.NotContains(t, text, mcpTenant, path)
+			for _, value := range leaked {
+				require.NotContains(t, text, value, path)
 			}
 			if dir == coordinatorHome && filepath.Base(path) == "status.jsonl" {
 				writes := strings.Split(strings.TrimSpace(text), "\n")
@@ -437,6 +455,11 @@ steps:
 			node.MCPConnections, node.Step.Name)
 		require.Equal(t, 2, node.MCPCalls, node.Step.Name)
 		require.Equal(t, 1, node.MCPRefused, node.Step.Name)
+	}
+	for name, process := range map[string]*harness.Process{"services": services, "worker": worker} {
+		for _, value := range leaked {
+			require.NotContains(t, process.Output(), value, name)
+		}
 	}
 	require.True(t, holdsText(t, coordinatorHome, "gateway secret *"), "the step logs mask the secret of the listener")
 	require.True(t, holdsText(t, coordinatorHome, "mcp call docs search: ok in "), "the step log has the line of the call")
