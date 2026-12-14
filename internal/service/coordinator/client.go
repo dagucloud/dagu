@@ -550,7 +550,7 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 
 	// Try each coordinator in order (round-robin style)
 	var lastErr error
-	for _, member := range members {
+	for i, member := range members {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -575,10 +575,13 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 		}
 
 		// Check if the coordinator is healthy. The check changes nothing, so
-		// it ends as soon as the call's attempts stop.
-		healthCtx, cancelHealth := contextUntilAttemptStop(ctx)
+		// it ends as soon as the call's attempts stop. It gets its share of
+		// the remaining budget, so a stalled member leaves time for the rest.
+		probeCtx, cancelProbe := cli.memberCallContext(ctx, len(members)-i)
+		healthCtx, cancelHealth := contextUntilAttemptStop(probeCtx)
 		err = cli.isHealthy(healthCtx, client)
 		cancelHealth()
+		cancelProbe()
 		if err != nil {
 			lastErr = err
 			// A check the stop cut off says nothing about the coordinator.

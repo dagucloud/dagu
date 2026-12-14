@@ -2125,6 +2125,41 @@ func TestClientHeartbeatFailsOverAfterHealthCheckStalls(t *testing.T) {
 	assert.Equal(t, int32(1), heartbeatCalls.Load())
 }
 
+// A stalled health check of one coordinator takes only its share of the
+// call's deadline, so the call still reaches the next one.
+func TestClientStatusFailsOverAfterHealthCheckStalls(t *testing.T) {
+	t.Parallel()
+
+	healthServer := &stallFirstHealthCheckServer{}
+	mockCoord := &mockCoordinatorService{
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			return &coordinatorv1.GetDAGRunStatusResponse{Found: true}, nil
+		},
+	}
+	firstServer, firstAddr := startMockServerWithHealth(t, mockCoord, healthServer)
+	defer firstServer.Stop()
+	secondServer, secondAddr := startMockServerWithHealth(t, mockCoord, healthServer)
+	defer secondServer.Stop()
+
+	firstHost, firstPort := parseHostPort(firstAddr)
+	secondHost, secondPort := parseHostPort(secondAddr)
+	monitor := &mockServiceMonitor{
+		members: []serviceregistry.HostInfo{
+			{ID: "coord-a", Host: firstHost, Port: firstPort, Status: serviceregistry.ServiceStatusActive},
+			{ID: "coord-b", Host: secondHost, Port: secondPort, Status: serviceregistry.ServiceStatusActive},
+		},
+	}
+	client := coordinator.New(monitor, coordinator.DefaultConfig())
+	connectMembers(t, client, monitor.members)
+
+	ctx, cancel := context.WithTimeout(t.Context(), failoverHeartbeatTimeout)
+	defer cancel()
+	result, err := client.GetDAGRunStatus(ctx, "dag", "run-1", nil)
+	require.NoError(t, err)
+	assert.True(t, result.Found)
+	assert.Equal(t, int32(2), healthServer.calls.Load())
+}
+
 func TestClientRPCFailuresPreserveActiveLogStream(t *testing.T) {
 	t.Parallel()
 
