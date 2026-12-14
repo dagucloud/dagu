@@ -193,7 +193,7 @@ func TestKeyRejected(t *testing.T) {
 	result := dagu.RunWithEnv(env, "start", "chat.yaml")
 	result.ExpectNonZeroExitCode()
 	require.Contains(t, result.Stdout()+result.Stderr(),
-		`connection "anthropic-main": key_rejected: the provider rejected the key (401); a manager can rotate it on the Connections page`)
+		`connection "anthropic-main": key_rejected: the provider rejected the key; a manager can rotate it on the Connections page`)
 	require.NotContains(t, result.Stdout()+result.Stderr(), modelKey)
 
 	state, err := store.TokenState(context.Background(), conn)

@@ -19,6 +19,7 @@ func TestAllow(t *testing.T) {
 	t.Parallel()
 
 	anth, oai, resp := connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat, connection.ProtocolOpenAIResponses
+	gem := connection.ProtocolGeminiGenerateContent
 	long := strings.Repeat("a", 201)
 	tests := []struct {
 		name     string
@@ -65,6 +66,20 @@ func TestAllow(t *testing.T) {
 		{"one response", resp, "GET", "/responses/resp_1", "", "", aigateway.ReasonPathNotAllowed},
 		{"responses compact", resp, "POST", "/responses/compact", "", "", aigateway.ReasonPathNotAllowed},
 		{"responses has no chat", resp, "POST", "/chat/completions", "", "", aigateway.ReasonPathNotAllowed},
+		{"generate content", gem, "POST", "/v1beta/models/gemini-2.5-flash:generateContent", "", aigateway.RouteGenerateContent, ""},
+		{"stream", gem, "POST", "/v1beta/models/gemini-2.5-flash:streamGenerateContent", "alt=sse", aigateway.RouteStreamGenerateContent, ""},
+		{"gemini count tokens", gem, "POST", "/v1beta/models/gemini-2.5-flash:countTokens", "", aigateway.RouteCountTokens, ""},
+		{"stream with key", gem, "POST", "/v1beta/models/gemini-2.5-flash:streamGenerateContent", "alt=sse&key=x", "", aigateway.ReasonPathNotAllowed},
+		{"generate content with alt", gem, "POST", "/v1beta/models/gemini-2.5-flash:generateContent", "alt=sse", "", aigateway.ReasonPathNotAllowed},
+		{"other operation", gem, "POST", "/v1beta/models/gemini-2.5-flash:embedContent", "", "", aigateway.ReasonPathNotAllowed},
+		{"gemini v1", gem, "POST", "/v1/models/gemini-2.5-flash:generateContent", "", "", aigateway.ReasonPathNotAllowed},
+		{"tuned model", gem, "POST", "/v1beta/tunedModels/t:generateContent", "", "", aigateway.ReasonPathNotAllowed},
+		{"model of two segments", gem, "POST", "/v1beta/models/a/b:generateContent", "", "", aigateway.ReasonPathNotAllowed},
+		{"model with dots", gem, "POST", "/v1beta/models/..:generateContent", "", "", aigateway.ReasonPathNotAllowed},
+		{"no model", gem, "POST", "/v1beta/models/:generateContent", "", "", aigateway.ReasonPathNotAllowed},
+		{"gemini models", gem, "GET", "/v1beta/models", "", "", aigateway.ReasonPathNotAllowed},
+		{"gemini one model", gem, "GET", "/v1beta/models/gemini-2.5-flash", "", "", aigateway.ReasonPathNotAllowed},
+		{"generate content with GET", gem, "GET", "/v1beta/models/gemini-2.5-flash:generateContent", "", "", aigateway.ReasonMethodNotAllowed},
 		{"protocol not served", connection.Protocol("other"), "POST", "/responses", "", "", aigateway.ReasonProtocolMismatch},
 		{"connect", anth, "CONNECT", "/v1/messages", "", "", aigateway.ReasonMethodNotAllowed},
 	}

@@ -24,7 +24,7 @@ var errStreamEnded = errors.New("the model gateway ended the answer")
 
 // answerText is the message of each reason that a provider's answer gives.
 var answerText = map[Reason]string{
-	ReasonKeyRejected:  "the provider rejected the key (401); a manager can rotate it on the Connections page",
+	ReasonKeyRejected:  "the provider rejected the key; a manager can rotate it on the Connections page",
 	ReasonModelUnknown: "the provider does not know the model (404)",
 	ReasonRateLimited:  "the provider limited the rate of requests (429)",
 }
