@@ -14,7 +14,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 var errNodeExecutionAborted = errors.New("node execution aborted before start")
@@ -94,40 +93,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return recordPreRunAbort(ctx, node, err, stepTimeout, attemptStarted)
 	}
 
-	leaveGate, err := enterStepGate(ctx, node)
-	if err != nil {
-		if ctx.Err() != nil {
-			// A timeout or a stop ends the wait as it ends an attempt that
-			// has not started.
-			return recordPreRunAbort(ctx, node, err, stepTimeout, attemptStarted)
-		}
-		node.SetError(err)
-		node.SetExitCode(1)
-		return err
-	}
-	defer leaveGate()
-	// A later step that runs as the Dagu user, an agent.run step without
-	// the sandbox included, gets the protections for later steps. A
-	// sandboxed agent step gets a HOME of its own.
-	if run := node.Step().AgentRun; guardedStepFiles(ctx) && (run == nil || !run.Sandbox) {
-		ctx = sandbox.WithGitSafetyContext(ctx)
-		var removeHome func()
-		if ctx, removeHome, err = withPrivateHome(ctx, node); err != nil {
-			node.SetError(err)
-			node.SetExitCode(1)
-			return err
-		}
-		defer removeHome()
-	}
-
-	ctx, agentStep, err := beginAgentStep(ctx, node)
-	if err != nil {
-		node.SetError(err)
-		node.SetExitCode(1)
-		return err
-	}
-	// Registered before End, so that End copies the output of an agent
-	// step into the file before the file is removed.
+	ctx, cmd, err := node.setupExecutor(ctx, e.override)
 	defer func() {
 		if cleanupErr := node.cleanupStepOutputFile(); cleanupErr != nil {
 			logger.Warn(ctx, "Failed to remove step output file",
@@ -135,21 +101,6 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 				tag.Error(cleanupErr))
 		}
 	}()
-	agentStepEnded := false
-	if agentStep != nil {
-		// End runs once; this call covers an early return and a panic.
-		defer func() {
-			if agentStepEnded {
-				return
-			}
-			if endErr := agentStep.End(ctx); endErr != nil {
-				retErr = errors.Join(retErr, endErr)
-				node.SetError(retErr)
-			}
-		}()
-	}
-
-	ctx, cmd, err := node.setupExecutor(ctx, e.override)
 	if errors.Is(err, errStepNotListed) {
 		node.SetStatus(ir.NodeSkipped)
 		node.SetSkippedByNodeList(true)
@@ -219,16 +170,6 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
-	if agentStep != nil {
-		// The end of an agent step comes before Dagu reads its outputs.
-		agentStepEnded = true
-		if endErr := agentStep.End(ctx); endErr != nil {
-			err = errors.Join(err, endErr)
-			if exitCode == 0 {
-				exitCode = 1
-			}
-		}
-	}
 	node.SetError(err)
 	node.SetExitCode(exitCode)
 
@@ -238,8 +179,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		// its action published before it failed.
 		node.clearOutputsValue()
 		node.clearStepOutputsValue()
-		if errors.Is(err, sandbox.ErrRunAborted) || executor.IsUnsettled(err) {
-			// The run still stops, or an unsettled step is not retried.
+		if executor.IsUnsettled(err) {
+			// An unsettled step is not retried.
 			return errors.Join(err, outputErr)
 		}
 		return outputErr

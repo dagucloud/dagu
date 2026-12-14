@@ -33,7 +33,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
@@ -92,27 +91,23 @@ type agentHarness struct {
 type agentDialect struct {
 	// check, when set, fails the attempt before its CLI starts.
 	check func() error
-	// emptyWorkDir runs the CLI in an empty folder of the attempt, which the
-	// isolation of the step makes in the work directory of the run.
-	emptyWorkDir bool
 	// launch returns the command of the CLI for one attempt.
 	launch func(in agentInvocation) agentCommand
 	// bridgeConfig writes what tells the CLI about bridge and gateway, or
 	// about none when they are nil, either in configDir, the config
-	// directory of the attempt that the adapter made, or in a new folder of
-	// step that the CLI can read and cannot change. It returns what launch
-	// passes to the CLI, or "" for nothing, with the func that removes what
-	// it wrote. That func may be nil when the dialect has nothing to remove,
-	// such as a file in configDir, which the adapter removes.
-	bridgeConfig func(step *sandbox.Step, configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error)
+	// directory of the attempt that the adapter made, or in a new temp
+	// folder. It returns what launch passes to the CLI, or "" for nothing,
+	// with the func that removes what it wrote. That func may be nil when
+	// the dialect has nothing to remove, such as a file in configDir, which
+	// the adapter removes.
+	bridgeConfig func(configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error)
 	// bridgeToolPrefix starts the name that the CLI gives a tool of the
 	// bridge, and maxToolNameLen is the longest such name that it accepts.
 	bridgeToolPrefix string
 	maxToolNameLen   int
 	// mountSkills reads the skills of the step stepName and mounts them in a
-	// new folder of the attempt that the CLI of step can read and cannot
-	// change.
-	mountSkills func(ctx context.Context, step *sandbox.Step, stepName string, skills []ir.SkillEntry) (skillMount, error)
+	// new folder of the attempt.
+	mountSkills func(ctx context.Context, stepName string, skills []ir.SkillEntry) (skillMount, error)
 	// parse reads stdout, all that the CLI wrote there.
 	parse func(stdout io.Reader) (agentStream, error)
 	// serversUnreached, when set, follows the file at path, the stdout of the
@@ -149,7 +144,7 @@ var agentDialects = map[string]agentDialect{
 		bridgeMissed: claudeBridgeMissed, gatewayMissed: claudeGatewayMissed, toolCalls: claudeToolCalls,
 	},
 	connection.ConsumerCodex: {
-		check: checkCodexHost, emptyWorkDir: true, launch: codexLaunch, bridgeConfig: codexBridgeConfig,
+		check: checkCodexHost, launch: codexLaunch, bridgeConfig: codexBridgeConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCodexToolNameLen,
 		mountSkills: codexNoSkills, parse: parseCodexStream, bridgeMissed: codexBridgeMissed, toolCalls: codexToolCalls,
 		schemaFile: true, turnRequest: codexTurnRequest,
@@ -177,12 +172,8 @@ type agentInvocation struct {
 	// configDir is the empty config directory of the attempt that the
 	// adapter made.
 	configDir string
-	// workDir is the empty working directory of the attempt that the
-	// isolation of the step made, or "" without isolation or when the
-	// dialect asks for none.
-	workDir string
-	prompt  string
-	model   string
+	prompt    string
+	model     string
 	// effort is empty when the step has no key effort.
 	effort string
 	// system is the text of the key system with the list of the skills that
@@ -418,7 +409,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 
-	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(sandbox.FromContext(ctx), conn.configDir, bridge, gateway)
+	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(conn.configDir, bridge, gateway)
 	if err != nil {
 		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
 	}
@@ -427,7 +418,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	var schemaFile string
 	if a.dialect.schemaFile && jsonSchema != nil {
-		path, removeSchemaFile, err := writeReadOnlyFile(sandbox.FromContext(ctx), "dagu-agent-schema-", "schema.json", jsonSchema)
+		path, removeSchemaFile, err := writeTempFile("dagu-agent-schema-", "schema.json", jsonSchema)
 		if err != nil {
 			return executor.NewAgentError(executor.AgentKindError, 1, reasonJSONSchema, err)
 		}
@@ -455,7 +446,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		a.skills = skillSet.Definitions(masker.MaskString)
 	}
 
-	spool, err := newStepSpool(ctx)
+	spool, err := newStdoutSpool()
 	if err != nil {
 		return fmt.Errorf("agent.run: create the stdout spool: %w", err)
 	}
@@ -464,21 +455,8 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// The dialect gets the options that point the CLI at the relay, as
 	// harness.run passes them.
 	cfg.flags = conn.flags(cfg.flags)
-	var workDir string
-	if a.dialect.emptyWorkDir {
-		dir, removeWorkDir, err := sandbox.FromContext(ctx).WorkTempDir("dagu-agent-")
-		if err != nil {
-			return fmt.Errorf("agent.run: make the working directory of the CLI: %w", err)
-		}
-		defer func() {
-			if err := removeWorkDir(); err != nil {
-				_, _ = fmt.Fprintf(conn.stepLog, "agent: remove the working directory %s of the CLI: %v\n", dir, err)
-			}
-		}()
-		workDir = dir
-	}
 	command := a.dialect.launch(agentInvocation{
-		attempt: cfg, configDir: conn.configDir, workDir: workDir, prompt: prompt, model: model, effort: run.Effort, system: system,
+		attempt: cfg, configDir: conn.configDir, prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools: run.CLI, bridge: bridge, gateway: gateway, bridgeConfig: bridgeConfig,
 		agentDir: mount.dir, timeout: a.step.Timeout, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 		schemaFile: schemaFile,
@@ -639,20 +617,16 @@ func publishedSize(line []byte, toolCalls []string) (int, error) {
 	return len(data), err
 }
 
-// writeReadOnlyFile writes content to a file name in a new folder of step
-// that the CLI can read and cannot change. It returns the path of the file,
-// with the func that removes the folder.
-func writeReadOnlyFile(step *sandbox.Step, pattern, name string, content []byte) (string, func() error, error) {
-	dir, remove, err := step.ReadOnlyDir(pattern)
+// writeTempFile writes content to a file name, which only its owner can
+// read, in a new temp folder. It returns the path of the file, with the func
+// that removes the folder.
+func writeTempFile(pattern, name string, content []byte) (string, func() error, error) {
+	dir, remove, err := newTempDir(pattern)
 	if err != nil {
 		return "", nil, err
 	}
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, content, 0o400); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	if err := step.ShareReadOnly(path); err != nil {
 		_ = remove()
 		return "", nil, err
 	}
@@ -757,8 +731,8 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 		return 0, nil, err
 	}
 	cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), conn.stepLog)
-	// A variable of the command replaces each of its name: a start under
-	// isolation passes the list as it is, and a CLI reads the first.
+	// A variable of the command replaces each of its name: a CLI reads the
+	// first.
 	cmd.Env = conn.environ(cmd.Env)
 	for _, entry := range command.env {
 		key, value, _ := strings.Cut(entry, "=")
@@ -777,7 +751,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 			return 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
-	process, err := sandbox.StartManagedProcess(ctx, cmd)
+	process, err := startAgentProcess(cmd, a.step.Name, runSecrets(ctx))
 	if err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
@@ -853,7 +827,7 @@ func saveStream(ctx context.Context, step, stdout string, spool *os.File, masker
 	}
 	// The step is the only writer of the file. A handle without O_APPEND
 	// writes at the end as well, and Windows can truncate it.
-	file, err := runtime.OpenStepFile(ctx, stdout+agentStreamSuffix, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := os.OpenFile(stdout+agentStreamSuffix, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the step log of the run.
 	if err != nil {
 		return fmt.Errorf("open the stream file: %w", err)
 	}

@@ -49,21 +49,6 @@ func (d *DAG) SharedValuesReadNoSecret() bool {
 	return d.HasSecretStepScope() || d.HasAgentRunStep()
 }
 
-// HasSandboxedStep reports whether a step, a handler or a step in the body
-// of a foreach step of the DAG is an agent.run step with sandbox: true.
-func (d *DAG) HasSandboxedStep() bool {
-	if d == nil {
-		return false
-	}
-	found := false
-	d.walkSteps(func(step *Step) {
-		if step.AgentRun != nil && step.AgentRun.Sandbox {
-			found = true
-		}
-	})
-	return found
-}
-
 // StepSecretScope tells which secrets of the run a step gets.
 type StepSecretScope struct {
 	// Scoped is false when the step gets each secret of the run, as in Spec 069.

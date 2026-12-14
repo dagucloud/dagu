@@ -19,7 +19,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // Spec 091, "Tool bridge": what an attempt of the provider claude builds
@@ -195,16 +194,15 @@ func claudeMCPConfig(bridge *agenttools.Bridge, gateway *agenttools.MCPListener)
 }
 
 // writeMCPConfig writes the MCP config of an attempt, with the servers of
-// bridge and gateway that are not nil, in a new folder of step that the CLI
-// can read and cannot change, and not in the config directory of the
-// attempt. It returns the path of the file with the func that removes the
-// folder.
-func writeMCPConfig(step *sandbox.Step, _ string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
+// bridge and gateway that are not nil, in a new temp folder, and not in the
+// config directory of the attempt. It returns the path of the file with the
+// func that removes the folder.
+func writeMCPConfig(_ string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
 	config, err := claudeMCPConfig(bridge, gateway)
 	if err != nil {
 		return "", nil, err
 	}
-	return writeReadOnlyFile(step, "dagu-claude-mcp-", "mcp.json", config)
+	return writeTempFile("dagu-claude-mcp-", "mcp.json", config)
 }
 
 // bridgeAllowRules returns the allow rule of each tool of bridge, or nil when

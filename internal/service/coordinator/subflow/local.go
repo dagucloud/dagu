@@ -303,7 +303,6 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 	opts := rtagent.Options{
 		TriggerType: ir.TriggerTypeSubDAG,
 		WorkDir:     workspace.dir,
-		PrivateDir:  workspace.tempDir,
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -484,7 +483,6 @@ func (r *Local) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest)
 		BypassPreconditions: req.BypassPreconditions,
 		TriggerType:         queue.ExecutionTriggerType(retryTarget),
 		WorkDir:             workspace.dir,
-		PrivateDir:          workspace.tempDir,
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{

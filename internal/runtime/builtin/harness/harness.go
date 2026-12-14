@@ -35,7 +35,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/goccy/go-yaml"
 	dockerclient "github.com/moby/moby/client"
 )
@@ -537,7 +536,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		args = append(gateway.args(), args...)
 	}
 
-	stdout, err := newStepSpool(ctx)
+	stdout, err := newStdoutSpool()
 	if err != nil {
 		e.exitCode = 1
 		e.mu.Unlock()
@@ -1002,7 +1001,7 @@ func sharedContainerHarnessEnv(userEnv map[string]string) []string {
 }
 
 func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, tw *executor.TailWriter, logEncoding string) (*os.File, error) {
-	process, err := sandbox.StartManagedProcess(ctx, cmd)
+	process, err := cmdutil.StartManagedProcess(cmd)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
 		_ = cleanupStdoutSpool(stdout)
@@ -1778,32 +1777,6 @@ func newStdoutSpool() (*os.File, error) {
 	return os.CreateTemp("", "dagu-harness-stdout-*")
 }
 
-// stepSpoolName is the name of the spool in the folder that newStepSpool
-// makes for it.
-const stepSpoolName = "stdout"
-
-// newStepSpool creates the spool of the raw stdout of the step's CLI. Under
-// isolation it is in a folder of its own in the private folder of the step,
-// which the step's processes cannot write; cleanupStdoutSpool removes the
-// folder with the spool. Otherwise the CLI runs as the user of the worker,
-// and the spool is in the temp folder of the system.
-func newStepSpool(ctx context.Context) (*os.File, error) {
-	step := sandbox.FromContext(ctx)
-	if !step.Isolated() {
-		return newStdoutSpool()
-	}
-	dir, remove, err := step.ReadOnlyDir("dagu-harness-stdout-")
-	if err != nil {
-		return nil, err
-	}
-	file, err := os.OpenFile(filepath.Join(dir, stepSpoolName), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // dir is a new folder of this step.
-	if err != nil {
-		_ = remove()
-		return nil, err
-	}
-	return file, nil
-}
-
 func cleanupStdoutSpool(file *os.File) error {
 	if file == nil {
 		return nil
@@ -1812,9 +1785,6 @@ func cleanupStdoutSpool(file *os.File) error {
 	name := file.Name()
 	closeErr := file.Close()
 	removeErr := fileutil.Remove(name)
-	if removeErr == nil && filepath.Base(name) == stepSpoolName {
-		removeErr = os.Remove(filepath.Dir(name))
-	}
 	if closeErr != nil {
 		return closeErr
 	}

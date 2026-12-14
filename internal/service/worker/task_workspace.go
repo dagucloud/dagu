@@ -11,9 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -87,12 +85,11 @@ func materializeTaskWorkspace(
 	}, nil
 }
 
-// remoteWorkspacePrivateDir makes the private folder of a task's run, which
-// holds its workspace and files of the run only (Spec 103), and returns it
-// with the func that removes it. Its random name keeps another user from
-// making it first in the shared temp folder.
-func remoteWorkspacePrivateDir(task *coordinatorv1.Task, cfg config.SandboxConfig) (string, func() error, error) {
-	return sandbox.MakeRunTempDir(cfg, remoteWorkspacePrefix(task), os.RemoveAll)
+// remoteWorkspaceRunDir makes the folder that holds the workspace of a
+// task's run. Its random name keeps another user from making it first in the
+// shared temp folder.
+func remoteWorkspaceRunDir(task *coordinatorv1.Task) (string, error) {
+	return os.MkdirTemp("", remoteWorkspacePrefix(task))
 }
 
 func remoteWorkspacePrefix(task *coordinatorv1.Task) string {

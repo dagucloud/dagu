@@ -22,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -207,15 +206,14 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 	if e.maskSecrets != nil {
 		e.maskSecrets(relay.Secret())
 	}
-	agentStep := sandbox.FromContext(ctx)
-	configDir, removeDir, err := agentStep.TempDir(adapter.configDirPrefix)
+	configDir, removeDir, err := newTempDir(adapter.configDirPrefix)
 	if err != nil {
 		_ = relay.Close()
 		return nil, fmt.Errorf("connection %q: make the config directory of the CLI: %w", name, err)
 	}
 	var config []string
 	if adapter.configFile != nil {
-		fileDir, removeFileDir, err := writeConfigFile(agentStep, adapter, protocol, relay.URL(), cfg.flags)
+		fileDir, removeFileDir, err := writeConfigFile(adapter, protocol, relay.URL(), cfg.flags)
 		if err != nil {
 			_ = relay.Close()
 			_ = removeDir()
@@ -250,23 +248,16 @@ func (c *modelConnection) environ(env []string) []string {
 	return append(c.adapter.environ(env, c.relay.URL(), c.relay.Secret(), c.configDir), c.config...)
 }
 
-// writeConfigFile writes the config file of adapter in a new folder of step
-// that the CLI can read and cannot write, and returns the folder with the
-// func that removes it. The restricted user of an isolated step owns the
-// config directory, and a process that an earlier attempt left can still
-// replace it, so the file never goes there.
-func writeConfigFile(step *sandbox.Step, adapter cliAdapter, protocol connection.Protocol, baseURL string, flags map[string]any) (string, func() error, error) {
-	dir, remove, err := step.ReadOnlyDir(adapter.configDirPrefix)
+// writeConfigFile writes the config file of adapter in a new temp folder, and
+// returns the folder with the func that removes it.
+func writeConfigFile(adapter cliAdapter, protocol connection.Protocol, baseURL string, flags map[string]any) (string, func() error, error) {
+	dir, remove, err := newTempDir(adapter.configDirPrefix)
 	if err != nil {
 		return "", nil, err
 	}
 	name, content := adapter.configFile(protocol, baseURL, flags)
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, content, 0o600); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	if err := step.ShareReadOnly(path); err != nil {
 		_ = remove()
 		return "", nil, err
 	}

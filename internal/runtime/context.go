@@ -160,9 +160,6 @@ var (
 	WithDAGRunArtifactDir = runctx.WithDAGRunArtifactDir
 	// WithWorkDir sets the per-DAG-run working directory path.
 	WithWorkDir = runctx.WithWorkDir
-	// WithPrivateDir sets the private folder of the run, which holds its
-	// work directory.
-	WithPrivateDir = runctx.WithPrivateDir
 	// WithArtifactDir sets the per-DAG-run artifact directory path.
 	WithArtifactDir = runctx.WithArtifactDir
 	// WithRuntimeProfile sets selected runtime profile metadata.
@@ -172,11 +169,6 @@ var (
 	// WithRunSecrets sets the holder of the registry secrets that a step
 	// fetches when it starts.
 	WithRunSecrets = runctx.WithRunSecrets
-	// WithAgentStart sets the record of the start of an agent CLI of the
-	// run.
-	WithAgentStart = runctx.WithAgentStart
-	// NewAgentStart returns a record of the start of an agent CLI.
-	NewAgentStart = runctx.NewAgentStart
 )
 
 // LogWriterFactory is re-exported from execution package

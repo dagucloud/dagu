@@ -15,7 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // Spec 095, "Loopback Listener": what an attempt of an agent.run or a
@@ -210,7 +209,7 @@ func (e *harnessExecutor) startAttemptGateway(ctx context.Context, stepLog io.Wr
 	if err != nil {
 		return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
 	}
-	config, removeConfig, err := writeMCPConfig(sandbox.FromContext(ctx), "", nil, listener)
+	config, removeConfig, err := writeMCPConfig("", nil, listener)
 	if err != nil {
 		closeGateway()
 		return nil, noFallbackError{fmt.Errorf("harness: %s: write the MCP config: %w", reasonGatewayUnavailable, err)}

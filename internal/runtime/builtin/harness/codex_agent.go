@@ -6,7 +6,6 @@ package harness
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,7 +25,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 // The dialect of the agent provider codex (Spec 091, "The provider codex"):
@@ -163,9 +161,8 @@ func firstCodexHostConfig(paths []string) (string, error) {
 // starts with "-" is never an option, and it waits for the end of stdin, so
 // the reader ends. The CLI runs in the empty config directory of the attempt,
 // which is also its home directory, so it finds no skill of the user or of a
-// repository. With isolation, it runs in the empty working directory that
-// the isolation made, and the isolation gives it a private HOME. An attempt
-// with a tool bridge gives the CLI its server, with the secret in a variable.
+// repository. An attempt with a tool bridge gives the CLI its server, with
+// the secret in a variable.
 func codexLaunch(in agentInvocation) agentCommand {
 	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config"}
 	if in.model != "" {
@@ -192,7 +189,7 @@ func codexLaunch(in agentInvocation) agentCommand {
 		args:  append(args, "--", "-"),
 		env:   env,
 		stdin: strings.NewReader(in.prompt),
-		dir:   cmp.Or(in.workDir, in.configDir),
+		dir:   in.configDir,
 	}
 }
 
@@ -239,7 +236,7 @@ func tomlString(text string) string {
 
 // codexBridgeConfig is the bridgeConfig of codex, which writes nothing:
 // codexLaunch gives the CLI the bridge in its arguments and environment.
-func codexBridgeConfig(*sandbox.Step, string, *agenttools.Bridge, *agenttools.MCPListener) (string, func() error, error) {
+func codexBridgeConfig(string, *agenttools.Bridge, *agenttools.MCPListener) (string, func() error, error) {
 	return "", nil, nil
 }
 
@@ -290,7 +287,7 @@ func mergeCodexCalls(items, calls []string) []string {
 
 // codexNoSkills is the mountSkills of codex, which mounts no skill: the tool
 // bridge serves them.
-func codexNoSkills(context.Context, *sandbox.Step, string, []ir.SkillEntry) (skillMount, error) {
+func codexNoSkills(context.Context, string, []ir.SkillEntry) (skillMount, error) {
 	return noMount(), nil
 }
 

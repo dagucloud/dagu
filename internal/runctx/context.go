@@ -26,7 +26,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
@@ -109,25 +108,6 @@ type Context struct {
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
-	// RunPrivateDir is the private folder of the run: the folder directly
-	// above RunWorkDir that holds files of the run only, or empty when the
-	// run has none. A sandboxed agent step needs it (Spec 103).
-	RunPrivateDir string
-	// WebhookPayloadFile is the file with the request body of a webhook run
-	// (WEBHOOK_PAYLOAD_FILE). Unlike the variable, the workflow cannot change
-	// it.
-	WebhookPayloadFile string
-	// HasAgentStep reports whether a step of DAG is an agent.run step.
-	HasAgentStep bool
-	// HasSandboxedStep reports whether a step of DAG is an agent.run step
-	// with sandbox: true.
-	HasSandboxedStep bool
-	// agentStart records the start of an agent CLI of the run. The copies of
-	// a Context share it.
-	agentStart *AgentStart
-	// StepGate lets a sandboxed agent step hold the run alone. It is nil
-	// in a run without an agent step.
-	StepGate *StepGate
 	// TargetNodes narrows the steps with nodes of the run and of its child
 	// runs to the nodes it names (RFC 013 §Narrowing a run).
 	TargetNodes []string
@@ -830,34 +810,6 @@ func WithRedirectRoot(root RedirectRoot) ContextOption {
 	}
 }
 
-// WithAgentStart sets the record of the start of an agent CLI of the run,
-// which the caller keeps to persist it (Spec 103).
-func WithAgentStart(start *AgentStart) ContextOption {
-	return func(o *contextOptions) {
-		o.agentStart = start
-	}
-}
-
-// AgentStepRan reports whether the CLI of an agent.run step of the run has
-// started, in this attempt or in an earlier one.
-func (e Context) AgentStepRan() bool {
-	return e.agentStart.Ran()
-}
-
-// MarkAgentStepRan records that the CLI of an agent.run step of the run
-// starts. A step that starts later gets the protections for later steps
-// (Spec 103).
-func (e Context) MarkAgentStepRan() {
-	e.agentStart.Mark()
-}
-
-// HoldAgentStart keeps an agent CLI of the run from starting until the
-// returned func is called, and reports whether one had started, as
-// AgentStart.Hold does.
-func (e Context) HoldAgentStart() (ran bool, release func()) {
-	return e.agentStart.Hold()
-}
-
 // WithSecretValues records the secret values the run resolved its secrets
 // from in place of their providers.
 func WithSecretValues(values map[string]string) ContextOption {
@@ -884,14 +836,6 @@ func WithDAGRunArtifactDir(dir string) ContextOption {
 func WithWorkDir(dir string) ContextOption {
 	return func(o *contextOptions) {
 		o.workDir = dir
-	}
-}
-
-// WithPrivateDir sets the private folder of the run, the folder directly
-// above its work directory that holds files of the run only.
-func WithPrivateDir(dir string) ContextOption {
-	return func(o *contextOptions) {
-		o.RunPrivateDir = dir
 	}
 }
 
@@ -1025,14 +969,6 @@ func NewContext(
 	if len(secretEnvs) > 0 {
 		scope = scope.WithEntries(secretEnvs, cmnvalue.EnvSourceSecret)
 	}
-	// In a child run that an agent.run step started, git opens a bare
-	// repository only when the command names it (Spec 103, "Protections for
-	// later steps"). A step of a run with an agent.run step gets the setting
-	// in StepContext once an agent.run step has started.
-	hasAgentStep := dag.HasAgentRunStep()
-	if _, childOfAgent := sandbox.ParentWorkDir(ctx); childOfAgent {
-		scope = withGitSafety(scope)
-	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)
 
 	// Fields the caller cannot set through an option, because they are derived
@@ -1043,15 +979,6 @@ func NewContext(
 	options.BaseEnv = config.GetBaseEnv(ctx)
 	options.EnvScope = scope
 	options.RunWorkDir = options.workDir
-	options.WebhookPayloadFile = options.webhookPayloadFile
-	options.HasAgentStep = hasAgentStep
-	options.HasSandboxedStep = dag.HasSandboxedStep()
-	if options.agentStart == nil {
-		options.agentStart = NewAgentStart(false)
-	}
-	if hasAgentStep {
-		options.StepGate = NewStepGate()
-	}
 
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
 }

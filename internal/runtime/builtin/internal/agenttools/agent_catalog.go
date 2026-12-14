@@ -14,9 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
-// The tool bridge runs a tool DAG as a child run outside the sandbox while
-// the CLI agent of the step keeps running. Its child run must end within the
-// call.
+// The tool bridge runs a tool DAG as a child run while the CLI agent of the
+// step keeps running. Its child run must end within the call.
 
 // checkAgentToolDAG refuses a tool DAG of an agent.run step when its child run
 // would go to a worker or wait after the call, or when a step of it is not a

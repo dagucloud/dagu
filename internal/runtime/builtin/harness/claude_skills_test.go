@@ -233,7 +233,7 @@ func TestMountSkillsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(skillsContext(context.Background(), skillsDir))
 	cancel()
 
-	mount, err := mountSkills(ctx, nil, "review", []ir.SkillEntry{guide})
+	mount, err := mountSkills(ctx, "review", []ir.SkillEntry{guide})
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoError(t, mount.remove())
 	entries, err := os.ReadDir(tmp)
@@ -274,7 +274,7 @@ func TestAgentRunClaudeSkillsFromSource(t *testing.T) {
 	source := &fakeSkillFiles{dir: kept}
 
 	child := runtime.NewContext(context.Background(), &ir.DAG{Name: "child"}, "run-2", "", runtime.WithSkillFiles(source))
-	mount, err := mountSkills(child, nil, "review", []ir.SkillEntry{guide})
+	mount, err := mountSkills(child, "review", []ir.SkillEntry{guide})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, mount.remove()) }()
 	data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", "scripts", "run.sh"))
@@ -304,7 +304,7 @@ func TestMountSkillsLocalCaseAliases(t *testing.T) {
 	}
 	guide := writeSkillFolder(t, skillsDir, "guide", files)
 
-	mount, err := mountSkills(skillsContext(context.Background(), skillsDir), nil, "review", []ir.SkillEntry{guide})
+	mount, err := mountSkills(skillsContext(context.Background(), skillsDir), "review", []ir.SkillEntry{guide})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, mount.remove()) }()
 	for rel, content := range files {
