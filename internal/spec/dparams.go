@@ -290,8 +290,14 @@ func inheritedParamNames(base *ir.DAG, plan *dagParamPlan) map[string]struct{} {
 		add(def.Name)
 	}
 	for _, param := range base.Params {
-		if name, _, ok := strings.Cut(param, "="); ok {
-			add(name)
+		name, value, ok := strings.Cut(param, "=")
+		if !ok {
+			continue
+		}
+		add(name)
+		// A bare word in the base's params list declares its name too.
+		if isPositionalName(name) && isParamReferenceName(value) {
+			add(value)
 		}
 	}
 	for _, entry := range plan.entries {
