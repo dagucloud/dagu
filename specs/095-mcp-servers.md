@@ -180,7 +180,8 @@ A Google preset and ACP agents come after these.
 
 **Open items.** These points are not decided:
 
-- An adapter for the `opencode` CLI outside ACP, and one for pi.
+- An adapter for the `opencode` CLI outside ACP, and one for `harness.run`
+  of pi.
 - For `codex`: the longest gateway tool name after the CLI rewrites it,
   when two rewritten names collide, and how Dagu learns that the CLI
   reached the gateway. The `codex` step of the rollout settles them.
@@ -410,14 +411,14 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 | A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
 | A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |
 | `opencode`, outside ACP | No adapter yet. See [Status](#status). An `opencode` step with a model connection runs the CLI (Spec 093), so it cannot use `mcp_servers` yet |
-| `pi` | No adapter yet. See [Status](#status) |
+| `pi` | For `agent.run`, the server `dagu_gateway` of the `mcp.json` of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-pi)). For `harness.run`, no adapter yet. See [Status](#status) |
 | Another provider | None until it gains an adapter, as RFC 026 states |
 
 `dagu validate` rejects `mcp_servers` on a step whose CLI has no MCP
 adapter:
 
 ```text
-field 'steps.triage.with.provider': harness provider "pi" cannot use mcp_servers: Dagu has no MCP adapter for pi; remove mcp_servers, or use claude
+field 'steps.triage.with.provider': harness provider "amp" cannot use mcp_servers: Dagu has no MCP adapter for amp; remove mcp_servers, or use claude
 ```
 
 ## MCP Gateway

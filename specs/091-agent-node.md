@@ -896,6 +896,142 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 | `json_schema`, `stdout` | Dagu could not write the schema file or the result. |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 
+## The provider `pi`
+
+`pi` has every capability of [Capabilities](#capabilities) but a schema input, and the built-in
+tools `read`, `write`, `edit` and `search`.
+
+The skills of the step reach the agent through the tools `load_skill` and `read_skill_file` of the
+tool bridge, as for [`codex`](#the-provider-codex). pi loads no skill itself, since it lists a
+skill only to a model with its tool `read`.
+
+For `max_tool_iterations` set to N, the relay of the attempt counts the model requests of the CLI.
+pi does not mark a compaction of the history, so every request counts. The relay passes N requests,
+and refuses each later one with the reason `max_tool_iterations` of [Spec
+094](094-ai-gateway.md#failure-reasons), so no provider gets it. The attempt then fails with the
+kind `error` and that reason.
+
+This version does not give:
+
+- `output_schema`: pi has no structured output, and Dagu never reads JSON from free text.
+- the built-in tool `shell`: the shell tool of pi runs every command, and no pattern of `allow` or
+  `deny` limits it.
+
+### Command of `pi`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The argument after `--`. pi attaches the file that an argument starting with `@` names, and runs the command that a prompt starting with `/` names, so such a prompt gets one leading space, which the model gets with it. |
+| `system` | `--append-system-prompt <file>`: a new file of the attempt that holds the text, which the CLI can read and cannot change. pi adds the text after its own system prompt. |
+| `connection` | No flag. The adapter of `pi` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model`, with `--provider dagu`. |
+| `effort` | `--thinking`. |
+| `tools.builtin` | `--tools`: `read`, `write` and `edit` are the tools of pi of the same name, and `search` is its tools `grep`, `find` and `ls`. |
+| `dags` | The tool bridge, as the server `dagu`. See [Tool bridge of `pi`](#tool-bridge-of-pi). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu_gateway`. See [Tool bridge of `pi`](#tool-bridge-of-pi). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `skills` | The tools `load_skill` and `read_skill_file` of the tool bridge. The system file lists the skills as the section `Skills` of [Spec 090](090-agent-tools.md#use-at-run-time), after the text of `system`. |
+| `max_tool_iterations` | No flag. The relay of the attempt refuses a model turn over the limit. |
+| `timeout_sec` | Dagu stops the step. |
+
+Dagu runs `pi --mode json --no-session --offline --no-prompt-templates --no-extensions`, then
+`--extension builtin:mcp` for an attempt with a tool bridge or an MCP gateway, then the arguments
+and options of the adapter, then `--append-system-prompt`, then `--tools <names>` or `--no-tools`,
+then `-- <prompt>`. The CLI runs in the folder of [Working directory](#working-directory), with no
+stdin.
+
+| Arguments | Effect |
+| --- | --- |
+| `--mode json`, `--no-session` | The CLI writes one JSON event per line and keeps no session. |
+| `--offline` | The CLI makes no network request of its own, such as an update check or the download of a program. |
+| `--no-prompt-templates`, `--no-extensions` | No prompt template and no extension of the user, the project or a package loads. `--extension builtin:mcp` loads only the MCP support of the CLI. |
+| `--no-approve`, `--no-context-files`, `--no-skills` | The options of the adapter: no setting of the project, no instruction file such as `AGENTS.md`, and no skill reaches the model. |
+| `--tools <names>` | The model gets only these tools: the built-in tools of the step, then `mcp__dagu__*` and `mcp__dagu_gateway__*` for the loopback servers of the attempt. pi drops the tools of an MCP server that the list does not name. `--no-tools` when there is none. |
+
+The config folder of the attempt is the agent folder of pi ([Spec
+093](093-model-connections.md#clis)). It holds the files of the adapter and `mcp.json`, and pi keeps
+its own state there. So no configuration, sign-in, MCP server or skill of the user loads.
+
+The tool `search` runs the programs `rg` and `fd`, which pi cannot download with `--offline`. A step
+with `search` fails before the CLI starts, with the reason `command`, when `rg`, or both `fd` and
+`fdfind`, are not on the `PATH` of Dagu.
+
+#### Tool bridge of `pi`
+
+An attempt with a tool bridge or an MCP gateway gives the CLI its servers in `mcp.json`:
+
+```json
+{"mcpServers":{"dagu":{"url":"<url>","headers":{"Authorization":"Bearer ${TOOL_BRIDGE_AUTH}"},"exposure":"direct","timeout":<seconds>}}}
+```
+
+| Part | Effect |
+| --- | --- |
+| `url` | The address of the server. |
+| `headers` | The CLI reads the secret of the server from a variable of its environment, which Dagu sets for the attempt: `TOOL_BRIDGE_AUTH` for `dagu`, and `MCP_GATEWAY_AUTH` for `dagu_gateway`. The file holds no secret. |
+| `exposure` | `direct`: the model gets each tool of the server as a tool of its own. |
+| `timeout` | The time limit of the CLI for one call: `timeout_sec` of the step, rounded up to a second, or a day (86400) for a step with no `timeout_sec`, and at most 2147483. pi never connects to a server with a longer limit. |
+
+The CLI runs each call of a tool of a server and asks no one. pi names a tool
+`mcp__<server>__<tool>`, with `_` for each character other than an ASCII letter, a digit or `_`. It
+takes at most 64 characters for that name, so a tool of the bridge or of the MCP gateway with a
+longer name fails the step when it starts. When two tools of a server get the same name, such as
+`a-b` and `a_b`, pi ends the name of the second with a hash of the tool.
+
+**Check at start.** pi connects to its MCP servers before its first model request. It runs on
+without a server that it cannot reach, and writes no event about it. When the bridge got no request
+with the secret of the attempt before the CLI ended, the attempt fails with the kind `error` and the
+reason `bridge_unavailable`, also when the CLI answered. The same holds for the MCP gateway, with
+the reason `gateway_unavailable`. A failure of the kind `auth_required` or `rate_limited` of the
+gateway of Spec 094 keeps its kind.
+
+### Stream of `pi`
+
+**Extraction.** The CLI writes one JSON event per line. Dagu ignores a line that is not JSON. The
+text result is the text of the message of the last event `message_end` whose message has the role
+`assistant`: its text parts, joined with line ends. When a line after that event is an object that
+does not decode, or is longer than Dagu reads, the final answer is lost: the attempt fails with
+`no_result`, and no earlier message stands in for it.
+
+**tool_calls.** Each event `tool_execution_start` is a call, in the order of the stream. A call of a
+tool of the bridge or of the MCP gateway stands for the first call that the server admitted, and
+that no earlier event stood for, whose tool pi names as the event does. It takes the name of that
+call. A call that reached no server keeps the name that pi gave it. A call that a server admitted
+and the stream does not list comes last.
+
+| Call | Name |
+| --- | --- |
+| `mcp__dagu__<name>` | The tool name of the admitted call |
+| `mcp__dagu_gateway__<tool>` | The name that the MCP gateway gives the tool of the admitted call |
+| `read`, `write`, `edit` | `read`, `write`, `edit` |
+| `grep`, `find`, `ls` | `search` |
+| Any other name | The name that pi gave |
+
+**Token counts.** The step records the `usage` of each assistant message, one model request each, a
+failed one included. Its input tokens are `input`, `cacheRead` and `cacheWrite`, and its output
+tokens `output`, reasoning included.
+
+**Detection with pi.** pi exits with 0 also when its last model request failed, and reports no
+failure kind, so a failed attempt has the kind `error` unless the relay of the attempt gives another
+([Failure kinds](#failure-kinds)). pi does not send a failed model request again.
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, and the last assistant message has the stop reason `stop`. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| `turn_failed` | The last assistant message has another stop reason, such as `error`, `length` or `aborted`. |
+| `exit` | The CLI exited with a code other than 0, and wrote no assistant message or a last one with the stop reason `stop`. A failed start writes no event. |
+| `no_result` | The CLI exited with the code 0 and wrote no assistant message, or Dagu lost the final answer. |
+| `max_tool_iterations` | The relay of the attempt refused a model turn over the limit. See [The provider `pi`](#the-provider-pi). |
+| `command` | A step with `search` on a host without `rg` or `fd`. See [Command of `pi`](#command-of-pi). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `pi`](#tool-bridge-of-pi). |
+| `mcp_config`, `stdout` | Dagu could not write `mcp.json` or the result. |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
+
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section, for each [provider](#provider)
