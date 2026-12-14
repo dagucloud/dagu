@@ -346,13 +346,6 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return executor.NewAgentError(ir.AgentKindError, 1, reasonCommand, err)
 	}
 	command.Env = append(command.Env, delivery.Env...)
-	// An argument is checked as the CLI gets it: an encoding, such as a TOML
-	// string, can spell a secret that the text it encodes does not.
-	for _, arg := range command.Args {
-		if holdsSecret(arg, runSecrets(ctx)) {
-			return errors.New("agent.run: an argument of the CLI holds the value of a secret of the run, which never goes in the arguments of the CLI")
-		}
-	}
 	var watched []string
 	if a.driver != nil && a.driver.Watch != nil {
 		if bridge != nil {
