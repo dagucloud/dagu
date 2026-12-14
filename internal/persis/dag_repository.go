@@ -47,10 +47,14 @@ func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 }
 
 func repositoryLoadOptions(opts DAGLoadOptions) []spec.LoadOption {
+	var loadOpts []spec.LoadOption
 	if opts.AllowBuildErrors {
-		return []spec.LoadOption{spec.WithAllowBuildErrors()}
+		loadOpts = append(loadOpts, spec.WithAllowBuildErrors())
 	}
-	return nil
+	if opts.WithoutSchemaFetch {
+		loadOpts = append(loadOpts, spec.WithoutSchemaFetch())
+	}
+	return loadOpts
 }
 
 func (r *DAGRepository) Create(ctx context.Context, id string, source []byte) error {
