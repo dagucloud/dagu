@@ -296,6 +296,30 @@ func rejectNullMCPServers(raw map[string]any) error {
 	return nil
 }
 
+// validateCLIMCPSecrets rejects a reference to a secret, by its name or by
+// the process variable that an env secret reads, in the url or a header
+// value of an inline entry of mcp_servers on a step that runs a CLI. The CLI
+// would hold the secret, so a server that needs a key takes an mcp
+// connection instead (Spec 090 "MCP servers").
+func validateCLIMCPSecrets(dag *ir.DAG) ir.ErrorList {
+	shared := sharedSecretNames(dag)
+	if len(shared) == 0 {
+		return nil
+	}
+	var errs ir.ErrorList
+	for _, field := range ReferenceFields(dag) {
+		if !field.cliMCPCredential {
+			continue
+		}
+		for _, name := range referencedSecretNames(field.Value, shared) {
+			errs = append(errs, ir.NewValidationError(field.Path, nil,
+				fmt.Errorf("step %q: an inline entry of mcp_servers on a CLI step cannot refer to %s, because the CLI of the step would hold it; add an mcp connection for a server that needs a key",
+					field.OwnerStepName, secretReference(name, shared[name]))))
+		}
+	}
+	return errs
+}
+
 // declareMCPConnections declares each connection of mcp_servers in refs:
 // one that refs checks before the first step gains the consumer
 // mcp_servers there, and any other is returned, for DAG.MCPConnections.

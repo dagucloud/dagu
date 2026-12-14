@@ -8888,8 +8888,8 @@
             "additionalProperties": false,
             "properties": {
               "name": {
-                "$ref": "#/definitions/connectionName",
-                "description": "The name of the server, which starts the name of each of its tools. Not dagu, and not the connection of another entry."
+                "allOf": [{ "$ref": "#/definitions/connectionName" }, { "not": { "const": "dagu" } }],
+                "description": "The name of the server, which starts the name of each of its tools. Not dagu, which the tool bridge uses, and not the connection of another entry."
               },
               "url": {
                 "type": "string",
@@ -8900,7 +8900,7 @@
                 "type": "object",
                 "maxProperties": 16,
                 "additionalProperties": { "type": "string", "minLength": 1 },
-                "description": "Headers that the MCP gateway sends to the server, and to no other URL. A value can hold a reference, such as a secret."
+                "description": "Headers that the MCP gateway sends to the server, and to no other URL. A literal value is stored as written; give a credential as a reference to a secret, which only a chat.completion step may do."
               },
               "tools": {
                 "type": "array",

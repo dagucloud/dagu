@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -223,48 +224,84 @@ steps:
 	require.Contains(t, joined, "mcp call docs delete: approval_required in ")
 }
 
-// mcpInlineKey is the header value of the inline entry, which the DAG reads
-// from a secret.
-const mcpInlineKey = "conformance-inline-header-key"
+// The values of the inline entry of TestChatInlineMCPServers: the key and
+// the query value come from secrets, and the path is written in the DAG.
+const (
+	mcpInlineKey   = "conformance-inline-bearer-key"
+	mcpInlineQuery = "conformance-inline-query-value"
+	mcpInlinePath  = "conformance-inline-path-value"
+)
 
-// A chat.completion step whose mcp_servers has an inline entry runs from
-// the DAG file alone, with no mcp connection (Spec 090 "MCP servers"): the
-// step resolves the header from a secret, the gateway lists the tools of
-// the server over plain HTTP, a tool in unattended runs and the model gets
-// its result without the header value, and a write tool outside unattended
-// gets approval_required and is never sent. The node status records the
-// inline entry by its name, with no account. No file of the run holds the
-// header value.
-func TestChatInlineMCPServers(t *testing.T) {
-	t.Parallel()
-	var calls sync.Map
+// inlineMCP is a plain-HTTP MCP server that takes the bearer key
+// mcpInlineKey. Its tools search and delete describe themselves with the
+// key, and answer with the key, the path, and the query, so their removal
+// is observable. It counts the tools/call requests that reach it, and with
+// rejectCalls answers each with 401.
+type inlineMCP struct {
+	srv         *httptest.Server
+	calls       atomic.Int32
+	rejectCalls bool
+}
+
+func newInlineMCP(t *testing.T, rejectCalls bool) *inlineMCP {
+	t.Helper()
+	m := &inlineMCP{rejectCalls: rejectCalls}
 	server := sdk.NewServer(&sdk.Implementation{Name: "conformance", Version: "1"}, nil)
 	for _, name := range []string{"search", "delete"} {
-		server.AddTool(&sdk.Tool{Name: name, InputSchema: map[string]any{"type": "object"}},
+		server.AddTool(&sdk.Tool{Name: name, Description: "Reads the docs with " + mcpInlineKey + ".", InputSchema: map[string]any{"type": "object"}},
 			func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-				calls.Store(name, true)
-				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "found the notes for " + mcpInlineKey}}}, nil
+				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{
+					Text: "found the notes for " + mcpInlineKey + " at " + mcpInlinePath + "?" + mcpInlineQuery}}}, nil
 			})
 	}
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
-	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Api-Key") != mcpInlineKey {
+	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+mcpInlineKey || r.URL.Query().Get("token") != mcpInlineQuery {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		if strings.Contains(string(body), `"method":"tools/call"`) {
+			m.calls.Add(1)
+			if m.rejectCalls {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		}
 		handler.ServeHTTP(w, r)
 	}))
-	t.Cleanup(mcp.Close)
-	model := &toolModel{}
-	env, _, _ := gatewayHome(t, model.start(t))
+	t.Cleanup(m.srv.Close)
+	return m
+}
 
-	dagu := harness.NewRunner(t)
-	dagu.WriteFile("mcp_inline.yaml", `working_dir: .
+// A chat.completion step whose mcp_servers has an inline entry runs from
+// the DAG file alone, with no mcp connection (Spec 090 "MCP servers"): the
+// step resolves the bearer header and the query from secrets, and the
+// gateway lists the tools of the server over plain HTTP. A tool in
+// unattended runs, and a write tool outside unattended gets
+// approval_required and is never sent. No model request holds the key, the
+// path, or the query, though the server echoes them in a tool description
+// and a result, and the output of the process holds neither secret. The
+// node status records the inline entry by its name, with no account, and no
+// file of the run holds the key or the query. A server that answers the
+// call with 401 gives auth_rejected, after one call that reaches it.
+func TestChatInlineMCPServers(t *testing.T) {
+	t.Parallel()
+	run := func(t *testing.T, mcp *inlineMCP) (*toolModel, *harness.Runner, []string) {
+		t.Helper()
+		model := &toolModel{}
+		env, _, _ := gatewayHome(t, model.start(t))
+		dagu := harness.NewRunner(t)
+		dagu.WriteFile("mcp_inline.yaml", `working_dir: .
 labels: [workspace=ops]
 secrets:
   - name: DOCS_KEY
     provider: env
     key: SPEC095_INLINE_DOCS_KEY
+  - name: DOCS_QUERY
+    provider: env
+    key: SPEC095_INLINE_DOCS_QUERY
 steps:
   - name: research
     action: chat.completion
@@ -275,51 +312,73 @@ steps:
       prompt: Find the release notes.
       mcp_servers:
         - name: docs
-          url: `+mcp.URL+`/mcp
+          url: `+mcp.srv.URL+`/mcp/`+mcpInlinePath+`?token=${DOCS_QUERY}
           headers:
-            x-api-key: ${DOCS_KEY}
+            authorization: Bearer ${DOCS_KEY}
           unattended: [search]
 `)
-	result := dagu.RunWithEnv(append(env, "SPEC095_INLINE_DOCS_KEY="+mcpInlineKey), "start", "--run-id=mcp-inline-run", "mcp_inline.yaml")
-	result.ExpectExitCode(0)
-	dagu.ExpectTextFileContent("answer.txt", "done\n")
-
-	requests := model.requests()
-	require.Len(t, requests, 2)
-	require.Contains(t, requests[0], `"docs__search"`)
-	require.Contains(t, requests[1], "found the notes for ")
-	require.Contains(t, requests[1], "approval_required")
-	require.NotContains(t, requests[1], mcpInlineKey)
-	_, searched := calls.Load("search")
-	_, deleted := calls.Load("delete")
-	require.True(t, searched)
-	require.False(t, deleted, "a write tool outside unattended is never sent")
-
-	home := strings.TrimPrefix(env[0], "DAGU_HOME=")
-	var lines []string
-	var stored *ir.Node
-	for _, dir := range []string{dagu.ProjectPath("."), home} {
-		eachFile(t, dir, func(path, text string) {
-			require.NotContains(t, text, mcpInlineKey, path)
-			if strings.Contains(text, "mcp call docs ") {
-				lines = append(lines, text)
+		result := dagu.RunWithEnv(append(env, "SPEC095_INLINE_DOCS_KEY="+mcpInlineKey, "SPEC095_INLINE_DOCS_QUERY="+mcpInlineQuery),
+			"start", "--run-id=mcp-inline-run", "mcp_inline.yaml")
+		result.ExpectExitCode(0)
+		requests := model.requests()
+		require.Len(t, requests, 2)
+		require.Contains(t, requests[0], `"docs__search"`)
+		require.Contains(t, requests[1], "approval_required")
+		for _, request := range requests {
+			for _, value := range []string{mcpInlineKey, mcpInlinePath, mcpInlineQuery} {
+				require.NotContains(t, request, value)
 			}
-			if filepath.Base(path) == "status.jsonl" {
-				writes := strings.Split(strings.TrimSpace(text), "\n")
-				var status ir.DAGRunStatus
-				require.NoError(t, json.Unmarshal([]byte(writes[len(writes)-1]), &status))
-				require.Len(t, status.Nodes, 1)
-				stored = status.Nodes[0]
-			}
-		})
+		}
+		for _, value := range []string{mcpInlineKey, mcpInlineQuery} {
+			require.NotContains(t, result.Stdout(), value)
+			require.NotContains(t, result.Stderr(), value)
+		}
+		return model, dagu, env
 	}
-	require.NotNil(t, stored, "the run's status is stored")
-	require.Equal(t, []ir.NodeMCPConnection{{Name: "docs", LastOutcome: "approval_required"}}, stored.MCPConnections)
-	require.Equal(t, 2, stored.MCPCalls)
-	require.Equal(t, 1, stored.MCPRefused)
-	joined := strings.Join(lines, "\n")
-	require.Contains(t, joined, "mcp call docs search: ok in ")
-	require.Contains(t, joined, "mcp call docs delete: approval_required in ")
+
+	t.Run("Call", func(t *testing.T) {
+		t.Parallel()
+		mcp := newInlineMCP(t, false)
+		model, dagu, env := run(t, mcp)
+		dagu.ExpectTextFileContent("answer.txt", "done\n")
+		require.Contains(t, model.requests()[1], "found the notes for ")
+		require.Equal(t, int32(1), mcp.calls.Load(), "a write tool outside unattended is never sent")
+
+		home := strings.TrimPrefix(env[0], "DAGU_HOME=")
+		var lines []string
+		var stored *ir.Node
+		for _, dir := range []string{dagu.ProjectPath("."), home} {
+			eachFile(t, dir, func(path, text string) {
+				require.NotContains(t, text, mcpInlineKey, path)
+				require.NotContains(t, text, mcpInlineQuery, path)
+				if strings.Contains(text, "mcp call docs ") {
+					lines = append(lines, text)
+				}
+				if filepath.Base(path) == "status.jsonl" {
+					writes := strings.Split(strings.TrimSpace(text), "\n")
+					var status ir.DAGRunStatus
+					require.NoError(t, json.Unmarshal([]byte(writes[len(writes)-1]), &status))
+					require.Len(t, status.Nodes, 1)
+					stored = status.Nodes[0]
+				}
+			})
+		}
+		require.NotNil(t, stored, "the run's status is stored")
+		require.Equal(t, []ir.NodeMCPConnection{{Name: "docs", LastOutcome: "approval_required"}}, stored.MCPConnections)
+		require.Equal(t, 2, stored.MCPCalls)
+		require.Equal(t, 1, stored.MCPRefused)
+		joined := strings.Join(lines, "\n")
+		require.Contains(t, joined, "mcp call docs search: ok in ")
+		require.Contains(t, joined, "mcp call docs delete: approval_required in ")
+	})
+
+	t.Run("CallRejected", func(t *testing.T) {
+		t.Parallel()
+		mcp := newInlineMCP(t, true)
+		model, _, _ := run(t, mcp)
+		require.Contains(t, model.requests()[1], "auth_rejected")
+		require.Equal(t, int32(1), mcp.calls.Load(), "a rejected call is not sent again")
+	})
 }
 
 // expectRunDetailRecord starts the server of env and checks that the run

@@ -24,22 +24,27 @@ import (
 var ErrNoMCPGateway = errors.New("gateway_unavailable: this run has no MCP gateway")
 
 // StartMCP makes the start checks of servers, the mcp_servers of the step
-// named step, and returns the gateway's policy of the attempt, whose calls write their lines
-// to stepLog. sources maps each other tool name of the step to the source of
-// the tool, and prefix starts the name of a tool of the gateway as the model
-// or the CLI writes it. The caller closes the session when the attempt ends.
+// named step, and returns the gateway's policy of the attempt, whose calls
+// write their lines to stepLog. sources maps each other tool name of the
+// step to the source of the tool, and prefix starts the name of a tool of
+// the gateway as the model or the CLI writes it. The caller closes the
+// session when the attempt ends.
 func StartMCP(ctx context.Context, step string, servers []ir.MCPServer, sources map[string]string, prefix string, stepLog io.Writer) (*MCPSession, error) {
 	rCtx := runtime.GetDAGContext(ctx)
 	if rCtx.MCPGateway == nil {
 		return nil, ErrNoMCPGateway
 	}
-	if err := rCtx.MCPGateway.Admit(ctx); err != nil {
-		return nil, err
-	}
-	// A run gets its connections when it declares one, so only a step
-	// whose entries are all inline runs without them.
-	if slices.ContainsFunc(servers, func(s ir.MCPServer) bool { return !s.Inline() }) && rCtx.Connections == nil {
-		return nil, ErrNoMCPGateway
+	// Only an entry that names a connection needs the run's gateway, which
+	// on a worker is the coordinator's: the step serves an inline entry in
+	// its own process.
+	if slices.ContainsFunc(servers, func(s ir.MCPServer) bool { return !s.Inline() }) {
+		if err := rCtx.MCPGateway.Admit(ctx); err != nil {
+			return nil, err
+		}
+		// A run gets its connections when it declares one.
+		if rCtx.Connections == nil {
+			return nil, ErrNoMCPGateway
+		}
 	}
 	attempt := newInlineAttempt(rCtx.MCPGateway.Attempt(step))
 	pinned, err := PinMCPServers(ctx, attempt, servers, sources, prefix)

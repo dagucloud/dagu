@@ -3715,6 +3715,20 @@ steps:
   - action: chat.completion
     with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{connection: docs, tools: [" "]}]}
 `, false},
+		{"chat mcp_servers inline entry", `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: hi
+      mcp_servers: [{name: docs, url: "https://docs.example.com/mcp", headers: {x-api-key: "${DOCS_KEY}"}, unattended: [search]}]
+`, true},
+		{"chat mcp_servers inline entry named dagu", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{name: dagu, url: "https://docs.example.com/mcp"}]}
+`, false},
 		{"chat mcp_servers entry without connection", `
 steps:
   - action: chat.completion

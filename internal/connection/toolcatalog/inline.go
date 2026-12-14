@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/textproto"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
@@ -34,10 +35,20 @@ type InlineServer struct {
 }
 
 // NewInlineServer returns the server at url, which gets headers, through
-// client.
-func NewInlineServer(client *mcpprobe.Client, url string, headers map[string]string) *InlineServer {
+// client. Besides the header values and the url past its host, it removes
+// each of secrets, the values that the step resolved into them, of at least
+// 8 bytes, from what the server returns.
+func NewInlineServer(client *mcpprobe.Client, url string, headers map[string]string, secrets []string) *InlineServer {
 	cred := connection.StaticCredential{Resource: url, Headers: headers}
-	return &InlineServer{cred: cred, client: client, scrub: newScrubber(cred)}
+	scrub := newScrubber(cred)
+	var extra []string
+	// HTTP sends a value without its outer spaces and tabs, so a server
+	// can echo that form.
+	for _, secret := range secrets {
+		extra = append(extra, secret, textproto.TrimString(secret))
+	}
+	scrub.parts = append(scrub.parts, escapedForms(longForms(extra))...)
+	return &InlineServer{cred: cred, client: client, scrub: scrub}
 }
 
 // List lists the server's tools, each with its hash, under the bounds of

@@ -170,25 +170,37 @@ steps:
 	require.NotEmpty(t, dag.Steps[1].InferredDepends)
 	assert.Equal(t, "prep", dag.Steps[1].InferredDepends[0].Step)
 
-	_, err = spec.LoadYAML(context.Background(), []byte(`
+	// A CLI step would hold a secret of an inline entry, so neither agent.run
+	// nor harness.run may refer to one, even when the step lists it.
+	for name, step := range map[string]string{
+		"AgentRun": `action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: m`,
+		"HarnessRun": `action: harness.run
+    secrets: [DOCS_KEY]
+    with:
+      provider: claude`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := spec.LoadYAML(context.Background(), []byte(`
 secrets:
   - name: DOCS_KEY
     provider: env
     key: SRC_DOCS_KEY
 steps:
   - id: review
-    action: agent.run
-    with:
-      provider: claude
-      connection: anthropic-main
-      model: m
+    `+step+`
       prompt: Hi.
       mcp_servers:
         - name: docs
           url: https://docs.example.com/mcp
-          headers: {x-api-key: "${DOCS_KEY}"}
+          headers: {authorization: "Bearer ${DOCS_KEY}"}
 `))
-	require.ErrorContains(t, err, `step "review" refers to the secret "DOCS_KEY", which it does not get; an agent.run step gets no secret`)
+			require.ErrorContains(t, err, `step "review": an inline entry of mcp_servers on a CLI step cannot refer to the secret "DOCS_KEY", because the CLI of the step would hold it; add an mcp connection for a server that needs a key`)
+		})
+	}
 }
 
 // A tool name that the YAML reader takes as a number when it is plain

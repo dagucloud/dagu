@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,38 +47,52 @@ func newInlineAttempt(base runctx.MCPAttempt) *inlineAttempt {
 
 // open resolves the url and the header values of server, an inline entry,
 // and returns the connection that stands for it in the attempt. An error
-// never shows the url or a header value.
+// names a reference that has no value, and never the url or a header value.
 func (a *inlineAttempt) open(ctx context.Context, server ir.MCPServer) (*connection.Connection, error) {
-	resolved, err := runtime.EvalObject(ctx, struct {
-		URL     string
-		Headers map[string]string
-	}{server.URL, server.Headers})
+	fail := func(err error) error { return fmt.Errorf("mcp_servers: inline entry %q: %w", server.Name, err) }
+	url, err := runtime.EvalResolved(ctx, "url", server.URL)
 	if err != nil {
-		return nil, fmt.Errorf("mcp_servers: inline entry %q: could not resolve its url and headers", server.Name)
+		return nil, fail(err)
 	}
-	if strings.Contains(resolved.URL, "${") {
-		return nil, fmt.Errorf("mcp_servers: inline entry %q: its url holds a reference that did not resolve", server.Name)
+	if err := connection.ValidateInlineURL(url); err != nil {
+		return nil, fail(err)
 	}
-	if err := connection.ValidateInlineURL(resolved.URL); err != nil {
-		return nil, fmt.Errorf("mcp_servers: inline entry %q: %w", server.Name, err)
-	}
-	for name, value := range resolved.Headers {
-		if strings.Contains(value, "${") {
-			return nil, fmt.Errorf("mcp_servers: inline entry %q: header %q holds a reference that did not resolve", server.Name, name)
+	resolved := make(map[string]string, len(server.Headers))
+	for name, value := range server.Headers {
+		if resolved[name], err = runtime.EvalResolved(ctx, "headers."+name, value); err != nil {
+			return nil, fail(err)
 		}
 	}
-	headers, err := connection.ValidateInlineHeaders(resolved.Headers)
+	headers, err := connection.ValidateInlineHeaders(resolved)
 	if err != nil {
-		return nil, fmt.Errorf("mcp_servers: inline entry %q: %w", server.Name, err)
+		return nil, fail(err)
 	}
 	conn := &connection.Connection{
 		Name:     server.Name,
 		Provider: connection.ProviderMCP,
 		Grant:    connection.GrantStatic,
-		Resource: connection.ResourceOrigin(resolved.URL),
+		Resource: connection.ResourceOrigin(url),
 	}
-	a.servers[conn] = toolcatalog.NewInlineServer(a.client, resolved.URL, headers)
+	a.servers[conn] = toolcatalog.NewInlineServer(a.client, url, headers, referencedSecrets(ctx, url, headers))
 	return conn, nil
+}
+
+// referencedSecrets returns the value of each secret of the step that url
+// or a header value holds, such as the key in "Bearer <key>", so that the
+// gateway removes the key on its own too.
+func referencedSecrets(ctx context.Context, url string, headers map[string]string) []string {
+	env := runtime.GetEnv(ctx)
+	if env.Scope == nil {
+		return nil
+	}
+	texts := append([]string{url}, slices.Collect(maps.Values(headers))...)
+	var values []string
+	for _, secret := range env.Scope.AllSecrets() {
+		if secret != "" && slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, secret) }) {
+			values = append(values, secret)
+		}
+	}
+	return values
 }
 
 // Tools lists the tools of an inline entry's server.

@@ -6,6 +6,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -216,14 +217,17 @@ func TestMCPServersWithoutGateway(t *testing.T) {
 	require.ErrorIs(t, exec.Run(ctx), agenttools.ErrNoMCPGateway)
 }
 
-// An inline entry runs from the DAG file alone, with no connection: the
-// step resolves its url and headers, lists the server's tools, and the
-// model calls one, whose result has the header value and the url past its
-// host masked. A server that rejects the headers fails the step when it
-// starts with auth_rejected.
+// An inline entry runs from the DAG file alone, with no connection and
+// under a gateway that refuses every step, as a worker's does under a
+// coordinator that serves no MCP gateway: the step resolves its url and
+// headers, lists the server's tools, and the model calls one, whose result
+// has the secret in the header and the url past its host masked. A secret
+// may hold the text of a reference. A server that rejects the headers fails
+// the step when it starts with auth_rejected, and so does a reference with
+// no value, naming it.
 func TestMCPServersInline(t *testing.T) {
 	t.Parallel()
-	const token, path = "tok-inline-123", "path-secret-456"
+	const token, path = "tok-${inline}-123", "path-secret-456"
 	var calls atomic.Int32
 	server := sdk.NewServer(&sdk.Implementation{Name: "docs", Version: "1"}, nil)
 	server.AddTool(&sdk.Tool{Name: "search", InputSchema: map[string]any{"type": "object"}},
@@ -233,7 +237,7 @@ func TestMCPServersInline(t *testing.T) {
 		})
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Api-Key") != token {
+		if r.Header.Get("X-Api-Key") != "key="+token {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -243,16 +247,16 @@ func TestMCPServersInline(t *testing.T) {
 	inline := ir.MCPServer{
 		Name:       "docs",
 		URL:        srv.URL + "/${DOCS_PATH}",
-		Headers:    map[string]string{"x-api-key": "${DOCS_TOKEN}"},
+		Headers:    map[string]string{"x-api-key": "key=${DOCS_TOKEN}"},
 		Unattended: []string{"search"},
 	}
-	run := func(t *testing.T, sent string) (*scriptedProvider, string, error) {
+	run := func(t *testing.T, sent string, server ir.MCPServer) (*scriptedProvider, string, error) {
 		t.Helper()
 		// The run declares no connection.
 		ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "release"}, "run-1", "/tmp/log",
-			runctx.WithMCPGateway(fakeMCPGateway{}), runctx.WithEnvVars("DOCS_TOKEN="+sent, "DOCS_PATH="+path))
+			runctx.WithMCPGateway(refusingMCPGateway{}), runctx.WithSecrets([]string{"DOCS_TOKEN=" + sent}), runctx.WithEnvVars("DOCS_PATH="+path))
 		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
-		exec, err := newChatExecutor(ctx, mcpStep(inline))
+		exec, err := newChatExecutor(ctx, mcpStep(server))
 		require.NoError(t, err)
 		var stderr strings.Builder
 		exec.SetStderr(&stderr)
@@ -270,7 +274,7 @@ func TestMCPServersInline(t *testing.T) {
 	}
 
 	t.Run("Call", func(t *testing.T) {
-		model, stepLog, err := run(t, token)
+		model, stepLog, err := run(t, token, inline)
 		require.NoError(t, err)
 		requests := model.Requests()
 		require.Len(t, requests, 2)
@@ -283,10 +287,18 @@ func TestMCPServersInline(t *testing.T) {
 
 	t.Run("Rejected", func(t *testing.T) {
 		before := calls.Load()
-		model, _, err := run(t, "wrong-token")
+		model, _, err := run(t, "wrong-token", inline)
 		require.ErrorContains(t, err, `inline entry "docs": auth_rejected`)
 		assert.Empty(t, model.Requests())
 		assert.Equal(t, before, calls.Load())
+	})
+
+	t.Run("Unresolved", func(t *testing.T) {
+		unset := inline
+		unset.Headers = map[string]string{"x-api-key": "${DOCS_UNSET}"}
+		model, _, err := run(t, token, unset)
+		require.ErrorContains(t, err, `inline entry "docs": headers.x-api-key: the reference ${DOCS_UNSET} has no value`)
+		assert.Empty(t, model.Requests())
 	})
 }
 
@@ -318,6 +330,16 @@ func (mcpConnections) Connection(_ context.Context, name string) (*connection.Co
 // with reconnect_required for any other, as for a pending connection. It
 // is also the gateway of each of its attempts.
 type fakeMCPGateway map[string]*connection.Catalog
+
+// refusingMCPGateway is a gateway that refuses every step and lists no
+// server.
+type refusingMCPGateway struct{ fakeMCPGateway }
+
+func (refusingMCPGateway) Admit(context.Context) error {
+	return errors.New("gateway_unavailable: the gateway refuses every step")
+}
+
+func (g refusingMCPGateway) Attempt(string) runtime.MCPAttempt { return g }
 
 func (fakeMCPGateway) Admit(context.Context) error { return nil }
 
