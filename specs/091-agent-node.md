@@ -5,8 +5,8 @@
 Partially implemented.
 
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of every
-[provider](#provider) in a local run and on a worker: `claude` and `codex` as their sections state,
-on a model connection, and every other built-in CLI and entry of `harnesses` as a [text or ACP
+[provider](#provider) in a local run and on a worker: each driven provider as its section states,
+and every other built-in CLI and entry of `harnesses` as a [text or ACP
 agent](#text-and-acp-agents). A key that needs a [capability](#capabilities) that the provider
 lacks is a validation error, so Dagu never saves, queues or runs such a step.
 
@@ -148,7 +148,7 @@ An agent node is one step with the action `agent.run`.
 
 An agent provider, or provider, is a provider of `harness.run`: a built-in CLI of [Spec
 067](067-harness.md) or an entry of `harnesses`. A driven provider is a built-in CLI whose section
-in this spec states how Dagu drives it: `claude` and `codex`.
+in this spec, such as [The provider `claude`](#the-provider-claude), states how Dagu drives it.
 
 An attempt is one run of the CLI agent. A retry of `retry_policy` makes a new attempt.
 
@@ -225,7 +225,7 @@ With no provider, the error is `agent.run needs a provider; it names the CLI pro
 
 | Provider | Agent |
 | --- | --- |
-| `claude` or `codex`, with no entry of that name | The CLI, as its section states |
+| A driven provider, with no entry of that name | The CLI, as its section states |
 | Another built-in CLI, or an entry with no `protocol` | A [text agent](#text-and-acp-agents) |
 | An entry with `protocol: acp` | An [ACP agent](#text-and-acp-agents) |
 
@@ -302,8 +302,8 @@ A driven provider MUST give Dagu all of these:
 ### Built-in tools
 
 The category `builtin` of `tools` selects the tools of the CLI itself ([Spec
-090](090-agent-tools.md#the-builtin-category)). Each driven provider states which of the names
-`read`, `write`, `edit`, `search` and `shell` it has. A name that the provider of the step does not
+090](090-agent-tools.md#the-builtin-category)). The section of each driven provider states which
+of the names `read`, `write`, `edit`, `search` and `shell` it has. A name that the provider of the step does not
 have is a validation error:
 
 ```text
@@ -317,15 +317,10 @@ without them gets a validation error:
 field 'with.tools.builtin.<name>': the provider "<provider>" turns on the built-in tool "<name>" only with <names>
 ```
 
-| Provider | Built-in tools |
-| --- | --- |
-| `claude` | `read`, `write`, `edit`, `search`, `shell` |
-| `codex` | None |
-
 ### Capabilities
 
-A key of the step needs a capability of its provider. A driven provider has the capabilities that
-its section states. A built-in CLI with an adapter of [Spec 093](093-model-connections.md#adapters)
+A key of the step needs a capability of its provider. The section of each driven provider states
+its capabilities. A built-in CLI with an adapter of [Spec 093](093-model-connections.md#adapters)
 has a model adapter, also as a text agent. A text or ACP agent has no other capability. A key that
 needs a capability that the provider lacks is a validation error:
 
@@ -345,11 +340,6 @@ The error of `output_schema` names the step key `output_schema`.
 | `mcp_servers` | an MCP gateway |
 | `output_schema` | a schema input |
 | `connection`, `model`, `effort` | a model adapter |
-
-| Provider | Capabilities |
-| --- | --- |
-| `claude` | All |
-| `codex` | All but an MCP gateway |
 
 ### Text and ACP agents
 
@@ -565,6 +555,9 @@ wait of its own. A step that must wait for a limit uses `retry_policy` with `exi
 
 ## The provider `claude`
 
+`claude` has every capability of [Capabilities](#capabilities), and the built-in tools `read`,
+`write`, `edit`, `search` and `shell`.
+
 ### Keys and flags of `claude`
 
 | Key | CLI value |
@@ -734,7 +727,8 @@ the field `result` of the result message, with case ignored. A text with `/login
 
 ## The provider `codex`
 
-`codex` has no built-in tool: `tools.builtin` names none.
+`codex` has every capability of [Capabilities](#capabilities) but an MCP gateway. It has no
+built-in tool: `tools.builtin` names none.
 
 The skills of the step reach the agent through the tools `load_skill` and `read_skill_file` of the
 tool bridge, as [Spec 090](090-agent-tools.md#use-at-run-time) defines them: their inputs, their

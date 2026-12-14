@@ -147,7 +147,7 @@ func (RelayTurns) turns() {}
 
 // TextAgent runs a CLI that has no driver as harness.run runs it, and takes
 // what the CLI wrote to stdout as the text of the final answer (Spec 091,
-// "Text agents").
+// "Text and ACP agents").
 type TextAgent struct {
 	Invocation Invocation
 }
