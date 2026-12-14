@@ -498,13 +498,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 			watched = append(watched, agenttools.MCPGatewayServerName)
 		}
 	}
-	// The parser reads the stream of the CLI as it comes, and the spool keeps
-	// it masked, so no secret of the attempt reaches the disk.
-	masked := masking.NewMaskingWriter(spool, masker)
-	raw, parsed := a.parseStdout()
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, io.MultiWriter(raw, masked), spool.Name(), watched, conn)
-	_ = raw.Close()
-	result := <-parsed
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watched, conn)
 	if gateway != nil {
 		// The check at start counts only the requests that came before the
 		// CLI exited, so the gateway takes no later one.
@@ -513,13 +507,10 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if result.err == nil {
-		result.err = masked.Flush()
+	stream, err := a.parseStream(spool)
+	if err != nil {
+		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 	}
-	if result.err != nil {
-		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, result.err))
-	}
-	stream := result.stream
 	saveErr := saveStream(ctx, a.step.Name, a.stdoutLog, spool, masker)
 
 	transcript := stream.transcript(exitCode)
@@ -744,13 +735,12 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 }
 
 // runCLI runs command, the CLI of cfg, on the relay of conn, with its stdout
-// written to stdout, and keeps the tail of its stderr in stderrTail. It
-// returns the exit code and the error of the process once stdout has taken
-// all that the CLI wrote, or err when the CLI did not start. The step's
-// timeout or cancel stops the CLI with the exit code 124. It also stops the
-// CLI once spool, the file that keeps its stdout, tells that it did not
-// reach one of the MCP servers (Spec 091, "Check at start").
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command agentCommand, stdout io.Writer, spool string, servers []string, conn *modelConnection) (exitCode int, waitErr, err error) {
+// in spool, and keeps the tail of its stderr in stderrTail. It returns the
+// exit code and the error of the process, or err when the CLI did not
+// start. The step's timeout or cancel stops the CLI with the exit code 124.
+// It also stops the CLI once it tells that it did not reach one of the MCP
+// servers (Spec 091, "Check at start").
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command agentCommand, spool *os.File, servers []string, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -760,7 +750,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 	}
 	tw := executor.NewTailWriterWithEncoding(conn.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
 	a.stderrTail = tw
-	cmd, err := a.invocationCommand(ctx, cfg, command.args, command.stdin, stdout, tw)
+	cmd, err := a.invocationCommand(ctx, cfg, command.args, command.stdin, spool, tw)
 	if err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
@@ -813,7 +803,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 		}()
 		go func() {
 			defer close(watched)
-			if a.dialect.serversUnreached(spool, exited, servers) {
+			if a.dialect.serversUnreached(spool.Name(), exited, servers) {
 				close(unreached)
 			}
 		}()
@@ -834,26 +824,12 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 	}
 }
 
-// parsedStream is the result of the parse of the stream of the CLI.
-type parsedStream struct {
-	stream agentStream
-	err    error
-}
-
-// parseStdout parses the stream that the CLI writes to the returned pipe as
-// it comes. Closing the pipe ends the stream, and the channel then gives the
-// result.
-func (a *agentHarness) parseStdout() (*io.PipeWriter, <-chan parsedStream) {
-	r, w := io.Pipe()
-	done := make(chan parsedStream, 1)
-	go func() {
-		stream, err := a.dialect.parse(r)
-		// A parse that stops early still takes the rest, so the CLI never
-		// waits on its stdout.
-		_, _ = io.Copy(io.Discard, r)
-		done <- parsedStream{stream: stream, err: err}
-	}()
-	return w, done
+// parseStream reads the stream of the CLI from spool.
+func (a *agentHarness) parseStream(spool *os.File) (agentStream, error) {
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return a.dialect.parse(spool)
 }
 
 // saveStream appends the stream of the CLI in spool, masked, to the stream

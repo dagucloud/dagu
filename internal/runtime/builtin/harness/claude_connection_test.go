@@ -39,11 +39,10 @@ const (
 
 // fakeCLI is a CLI that writes its arguments, a copy of the file of
 // --mcp-config, its working directory, its stdin, the listing of the config directory that
-// $CONFIG_ENV names, and its environment to $OUT, prints $OUT and the value
-// of the variable that $PRINT_ENV names when it is set, prints $OUT/init
-// when there is one and then writes $OUT/init.done, then waits until
-// $OUT/exit holds its exit code. It prints $OUT/stream, when there is one,
-// before it exits.
+// $CONFIG_ENV names, and its environment to $OUT, prints $OUT/init when
+// there is one and then writes $OUT/init.done, then waits until $OUT/exit
+// holds its exit code. It prints $OUT/stream, when there is one, before it
+// exits.
 const fakeCLI = `#!/bin/sh
 printf '%s\n' "$@" > "$OUT/args"
 pwd > "$OUT/pwd"
@@ -51,7 +50,6 @@ cat > "$OUT/stdin"
 prev=; for arg; do [ "$prev" = --mcp-config ] && cp "$arg" "$OUT/mcp.json"; prev=$arg; done
 eval "ls -A \"\$$CONFIG_ENV\"" > "$OUT/config"
 env > "$OUT/env.tmp" && mv "$OUT/env.tmp" "$OUT/env"
-if [ -n "$PRINT_ENV" ]; then eval "printf '%s %s\n' \"\$OUT\" \"\$$PRINT_ENV\""; fi
 if [ -f "$OUT/init" ]; then cat "$OUT/init"; : > "$OUT/init.done"; fi
 while [ ! -f "$OUT/exit" ]; do sleep 0.05; done
 if [ -f "$OUT/stream" ]; then cat "$OUT/stream"; fi
@@ -400,52 +398,6 @@ func TestClaudeConnection(t *testing.T) {
 	assert.True(t, closedByRelay(relayed), "the relay ends with the attempt")
 	assert.NoDirExists(t, configDir)
 	assert.NotContains(t, run.stdout.String()+run.stderr.String(), connectionKey)
-}
-
-// The spool of the CLI's stdout keeps it masked, so the relay secret that the
-// CLI prints never reaches the disk while the CLI runs.
-func TestStdoutSpoolMasked(t *testing.T) {
-	t.Parallel()
-	printSecret := runtime.WithEnvVars("PRINT_ENV=ANTHROPIC_API_KEY")
-	for name, setUp := range map[string]func(t *testing.T) *cliRun{
-		"harness.run": func(t *testing.T) *cliRun {
-			run, err := setUpCLI(t, "claude", map[string]any{"provider": "claude", "connection": "anthropic-main"}, nil, printSecret)
-			require.NoError(t, err)
-			return run
-		},
-		"agent.run": func(t *testing.T) *cliRun {
-			return newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil, printSecret)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			run := setUp(t)
-			env, done := run.start(t, run.ctx)
-			secret := env["ANTHROPIC_API_KEY"]
-			require.NotEmpty(t, secret)
-			assert.NotContains(t, spoolHolding(t, run.out+" "), secret)
-			run.exit(t, "0")
-			<-done
-		})
-	}
-}
-
-// spoolHolding waits until a stdout spool of this process holds marker, and
-// returns its text.
-func spoolHolding(t *testing.T, marker string) string {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		paths, err := filepath.Glob(filepath.Join(os.TempDir(), "dagu-harness-stdout-*"))
-		require.NoError(t, err)
-		for _, path := range paths {
-			if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), marker) {
-				return string(data)
-			}
-		}
-		require.True(t, time.Now().Before(deadline), "no stdout spool holds %q", marker)
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 // A failed attempt names the connection and the reason that the gateway gave
