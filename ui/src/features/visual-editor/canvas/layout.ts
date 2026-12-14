@@ -212,7 +212,14 @@ export function nodeSize(
   }
   const sub = (node as CanvasNodeWithRoutes).sub;
   if (sub) {
-    return subItemSize(sub.model ? 'model' : 'add', compact);
+    return subItemSize(
+      sub.model
+        ? { kind: 'model' }
+        : sub.card
+          ? { kind: 'card', lines: sub.card.length }
+          : { kind: 'add' },
+      compact
+    );
   }
   if (node.kind === 'agent') {
     const tasks = (node as CanvasNodeWithRoutes).hub?.tasks.length ?? 0;
@@ -880,9 +887,21 @@ export function reformRouting(
   return { waypoints, bundles };
 }
 
+function subShape(
+  node: CanvasNode,
+  compact: boolean,
+  direction: CanvasDirection
+): [string, number, number] | null {
+  const sub = (node as CanvasNodeWithRoutes).sub;
+  if (!sub) return null;
+  const { width, height } = nodeSize(node, compact, direction);
+  return [sub.model ? 'model' : sub.card ? 'card' : 'add', width, height];
+}
+
 /**
  * Key of everything that decides the layout: node keys, lanes, card shapes
- * and routes, edge ids, direction and the compact flag. It ignores labels,
+ * and routes, the kinds and sizes of sub-nodes, edge ids, direction and the
+ * compact flag. It ignores labels,
  * issues and run state.
  */
 export function graphShapeKey(
@@ -906,6 +925,8 @@ export function graphShapeKey(
       node.routes ?? null,
       // The hub grows with the tasks that it lists.
       (node as CanvasNodeWithRoutes).hub?.tasks.length ?? null,
+      // A sub-node has its kind and size; a card grows with its lines.
+      subShape(node, compact, direction),
     ]),
     graph.edges.map((edge) => edge.id),
   ]);

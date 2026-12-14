@@ -5,9 +5,11 @@ package spec094_ai_gateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -116,6 +118,12 @@ func startHeldRun(t *testing.T, held *heldProvider, runID string) ([]string, *ha
 // a slow CI host.
 const leaseCheckBudget = 10*time.Second + 20*time.Second
 
+// runningReportWait outlasts the reports a worker may still be sending once
+// the coordinator holds the report of a started step: the rest of that
+// report, then the report the worker sends 100 ms after a run starts. The
+// worker gives up on each report after 5 seconds.
+const runningReportWait = 2*5*time.Second + time.Second
+
 // A lost lease cancels the open stream of its attempt: once the lease of a
 // run on a worker is gone, while the worker still runs the step, the
 // coordinator ends the call to the provider at its next check of the lease,
@@ -125,7 +133,14 @@ func TestWorkerLeaseLost(t *testing.T) {
 	t.Parallel()
 	held := newHeldProvider()
 	const runID = "spec094-worker-lease-lost"
-	env, _, services := startHeldRun(t, held, runID)
+	env, dagu, services := startHeldRun(t, held, runID)
+	// The worker reports the run's status when the step starts and 100 ms
+	// after the run starts, one report after the other, then not until the
+	// step ends. A report that reaches the coordinator after the lease is gone
+	// is refused, and the worker then stops the step itself, which would end
+	// the call before the coordinator's check of the lease does.
+	waitForStepStatus(t, dagu, env, runID, "chat_worker.yaml", "summarize", "running")
+	time.Sleep(runningReportWait)
 
 	// The coordinator removes the lease of an attempt that its worker no
 	// longer renews. The test removes it while the worker still runs.
@@ -164,6 +179,27 @@ func TestWorkerStop(t *testing.T) {
 		"the provider still serves a request of the aborted run")
 	waitClosed(t, held.ended, "the call to the provider outlived the stop")
 	waitForLine(t, services, "action=model_relay_request", "run_id="+runID, "reason=canceled")
+}
+
+// waitForStepStatus waits until `dagu status`, run with env, gives step of
+// the run status, and fails the test when it does not within the wait budget.
+func waitForStepStatus(t *testing.T, dagu *harness.Runner, env []string, runID, dag, step, status string) {
+	t.Helper()
+	type stepStatus struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	want := stepStatus{Name: step, Status: status}
+	waitFor(t, fmt.Sprintf("step %s of run %s did not reach %s", step, runID, status), func() bool {
+		result := dagu.RunWithEnv(env, "status", "--format", "json", "--run-id="+runID, dag)
+		var report struct {
+			Steps []stepStatus `json:"steps"`
+		}
+		if result.ExitCode() != 0 || json.Unmarshal([]byte(result.Stdout()), &report) != nil {
+			return false
+		}
+		return slices.Contains(report.Steps, want)
+	})
 }
 
 // waitClosed waits until ch is closed, and fails the test with message when

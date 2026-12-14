@@ -78,6 +78,11 @@ same DAG. A directory argument checks every .yaml file in the directory,
 and reports a .yml file as invalid. A file there that is not a .yaml
 publishing file, such as notes.txt, is an argument error: exit 2, and
 nothing is validated or reported. A publishing file never runs a workflow.
+A project's publishing folder, the a2a folder of its DAG directory, and the
+files directly in it are checked the same way against that project's DAGs,
+whatever project the command addresses. A file whose
+DAG is a library DAG is invalid, since a library DAG's runs cannot be
+queued.
 
 Files are validated in lexicographic order, then the child DAG files in
 the order found, and every file is validated even after one is invalid.
@@ -97,7 +102,8 @@ Example:
   dagu validate workflows/
   dagu validate workflows/release.yaml workflows/etl.yaml
   dagu validate <dags_dir>/a2a                    # the publishing directory (default)
-  dagu validate <dags_dir>/a2a/incident-diagnostics.yaml  # one file`,
+  dagu validate <dags_dir>/a2a/incident-diagnostics.yaml  # one file
+  dagu validate <projects_dir>/billing/a2a        # the publishing folder of project billing`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
 				return &exitStatusError{code: validateExitInvalidArgs, err: err}
@@ -135,7 +141,10 @@ Example:
 // each invalid one to stderr as it is found, then a summary when it
 // validates more than one file.
 func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) error {
-	a2aArgs, args := splitA2AArgs(ctx, args)
+	a2aArgs, args, err := splitA2AArgs(ctx, args)
+	if err != nil {
+		return &exitStatusError{code: validateExitInvalidArgs, err: err}
+	}
 	files, selected, err := selectValidateFiles(ctx, args)
 	if err != nil {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}

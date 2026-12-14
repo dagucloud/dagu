@@ -7,13 +7,15 @@ import type { CanvasDirection } from '../contracts';
 export type SubSlot = 'model' | 'skills' | 'tools';
 
 /**
- * A sub-node of a step: the round Model node, or the small "+" of a Tools or
- * Skills slot with no entry.
+ * A sub-node of a step: the round Model node, the small "+" of a Tools or
+ * Skills slot with no entry, or the card of a slot with entries.
  */
 export interface SubItem {
   key: string;
   slot: SubSlot;
-  kind: 'model' | 'add';
+  kind: 'model' | 'add' | 'card';
+  /** The lines of a card: its rows, headings and "+N more". */
+  lines?: number;
 }
 
 /** Box of the Model node: a round icon over two lines of text. */
@@ -25,6 +27,16 @@ export const SUB_ICON_SIZE = 48;
 export const SUB_COMPACT_SIZE = 40;
 /** Side of the small round "+" of an empty slot. */
 export const SUB_ADD_SIZE = 24;
+/** Width of the card of a slot with entries. */
+export const SLOT_CARD_WIDTH = 176;
+/** Height of the header of a card, which the link from the step enters. */
+export const SLOT_CARD_HEADER = 24;
+/** Height of a line of a card. */
+export const SLOT_CARD_LINE = 20;
+/** The borders of a card and the room under its last line. */
+const SLOT_CARD_PAD = 6;
+/** The most entries that a card lists before its "+N more" line. */
+export const SLOT_CARD_MAX_ROWS = 5;
 
 /** Gap between two sub-nodes of one column or one row. */
 const SUB_GAP = 16;
@@ -54,15 +66,21 @@ export function slotSide(slot: SubSlot, direction: CanvasDirection): SubSide {
   return near ? 'left' : 'right';
 }
 
-/** Size of a sub-node. */
+/** Size of a sub-node. A compact canvas draws a card as a tile. */
 export function subItemSize(
-  kind: SubItem['kind'],
+  item: Pick<SubItem, 'kind' | 'lines'>,
   compact: boolean
 ): { width: number; height: number } {
-  if (kind === 'add') return { width: SUB_ADD_SIZE, height: SUB_ADD_SIZE };
-  return compact
-    ? { width: SUB_COMPACT_SIZE, height: SUB_COMPACT_SIZE }
-    : { width: SUB_LEAF_WIDTH, height: SUB_LEAF_HEIGHT };
+  if (item.kind === 'add') return { width: SUB_ADD_SIZE, height: SUB_ADD_SIZE };
+  if (compact) return { width: SUB_COMPACT_SIZE, height: SUB_COMPACT_SIZE };
+  if (item.kind === 'card') {
+    return {
+      width: SLOT_CARD_WIDTH,
+      height:
+        SLOT_CARD_HEADER + (item.lines ?? 0) * SLOT_CARD_LINE + SLOT_CARD_PAD,
+    };
+  }
+  return { width: SUB_LEAF_WIDTH, height: SUB_LEAF_HEIGHT };
 }
 
 export interface SubPoint {
@@ -126,10 +144,13 @@ export function planSubRow(
     groups[item.slot === 'model' ? 'near' : 'far'].push(item);
   }
   const sizeOf = (item: SubItem) => {
-    const size = subItemSize(item.kind, compact);
-    // The link enters the round icon of the Model node, not the text under it.
+    const size = subItemSize(item, compact);
+    // The link enters the round icon of the Model node, not the text under it,
+    // and the header of a card.
     const icon = item.kind === 'model' && !compact ? SUB_ICON_SIZE : size.width;
-    return { ...size, icon };
+    const middle =
+      item.kind === 'card' && !compact ? SLOT_CARD_HEADER / 2 : icon / 2;
+    return { ...size, icon, middle };
   };
   const plan: SubRowPlan = {
     room: { x: 0, y: 0, width: base.width, height: base.height },
@@ -144,7 +165,10 @@ export function planSubRow(
 type SizeOf = (item: SubItem) => {
   width: number;
   height: number;
+  /** Width of the round part that a link enters across the flow. */
   icon: number;
+  /** Top to bottom: how far under its top a link enters the sub-node. */
+  middle: number;
 };
 
 // Top to bottom: a column on each side of the step, centred on its card.
@@ -175,7 +199,7 @@ function planBeside(
     const column = groups[side];
     let y = middle - columnHeight(column) / 2;
     column.forEach((item, index) => {
-      const { icon, ...size } = sizeOf(item);
+      const { icon, middle: entry, ...size } = sizeOf(item);
       const left = side === 'near';
       plan.items[item.key] = {
         x: left ? -SUB_SIDE_GAP - size.width : base.width + SUB_SIDE_GAP,
@@ -190,7 +214,7 @@ function planBeside(
         side: left ? 'left' : 'right',
         to: {
           x: left ? (size.width + icon) / 2 : (size.width - icon) / 2,
-          y: icon / 2,
+          y: entry,
         },
       };
       y += size.height + SUB_GAP;

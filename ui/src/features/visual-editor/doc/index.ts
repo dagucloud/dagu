@@ -22,7 +22,13 @@ import {
   opSetStepFields,
   opSetStepId,
 } from './ops/fields';
-export { stepFieldMerged, stepFieldShared, stepFieldYaml } from './ops/fields';
+export {
+  stepFieldMerged,
+  stepFieldShared,
+  stepFieldsInYaml,
+  stepFieldYaml,
+  stepValueMerged,
+} from './ops/fields';
 import { opSetRestartPolicy } from './ops/setRestart';
 import { opSetSchedule, opSetScheduleParam } from './ops/schedule';
 import {
