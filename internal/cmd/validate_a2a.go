@@ -10,43 +10,85 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
-// splitA2AArgs separates the arguments that name the publishing directory
-// (paths.a2a_dir) or a file directly in it from the DAG arguments. It
-// returns the publishing arguments first.
-func splitA2AArgs(ctx *Context, args []string) (a2a, dags []string) {
-	dir, err := os.Stat(ctx.Config.Paths.A2ADir)
-	if err != nil {
-		return nil, args
-	}
-	for _, arg := range args {
-		if inA2ADir(dir, arg) {
-			a2a = append(a2a, arg)
-			continue
-		}
-		dags = append(dags, arg)
-	}
-	return a2a, dags
+// publishingArg is an argument that names a publishing folder, or a file
+// directly in it.
+type publishingArg struct {
+	path string
+	// folder is the publishing folder.
+	folder string
+	// project is the project whose agents the folder publishes.
+	project string
 }
 
-// inA2ADir reports whether arg is the publishing directory or a path
-// directly in it.
-func inA2ADir(a2aDir os.FileInfo, arg string) bool {
+// splitA2AArgs separates the arguments that name a publishing folder, or a
+// file directly in it, from the DAG arguments. It returns the publishing
+// arguments first.
+func splitA2AArgs(ctx *Context, args []string) (a2a []publishingArg, dags []string, err error) {
+	for _, arg := range args {
+		folder, isPath := folderOf(arg)
+		name, publishing := "", false
+		if isPath {
+			if name, publishing, err = ctx.publishingProject(folder); err != nil {
+				return nil, nil, err
+			}
+		}
+		if !publishing {
+			dags = append(dags, arg)
+			continue
+		}
+		a2a = append(a2a, publishingArg{path: arg, folder: folder, project: name})
+	}
+	return a2a, dags, nil
+}
+
+// folderOf returns arg when it is a directory, or the directory that holds
+// it when it is another existing path.
+func folderOf(arg string) (string, bool) {
 	if info, err := os.Stat(arg); err == nil && info.IsDir() {
-		return os.SameFile(a2aDir, info)
+		return arg, true
 	}
 	// A name that is no existing path stays a DAG name.
 	if _, err := os.Lstat(arg); err != nil {
-		return false
+		return "", false
 	}
-	parent, err := os.Stat(filepath.Dir(arg))
-	return err == nil && os.SameFile(a2aDir, parent)
+	return filepath.Dir(arg), true
+}
+
+// publishingProject returns the project whose agents the directory at
+// folder publishes, and false when it is no publishing folder. The
+// default project publishes from paths.a2a_dir. With projects on, another
+// project publishes from the a2a folder of its DAG directory, found as
+// dagu validate finds the project of a DAG file.
+func (c *Context) publishingProject(folder string) (string, bool, error) {
+	info, err := os.Stat(folder)
+	if err != nil {
+		return "", false, nil
+	}
+	if dir, err := os.Stat(c.Config.Paths.A2ADir); err == nil && os.SameFile(dir, info) {
+		return project.DefaultName, true, nil
+	}
+	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+		return "", false, nil
+	}
+	owner, err := c.projectOf(filepath.Join(folder, ownerProbeFile))
+	if err != nil || owner == "" || strings.EqualFold(owner, project.DefaultName) {
+		return "", false, err
+	}
+	path, err := c.Config.ProjectA2ADir(owner)
+	if err != nil {
+		return "", false, err
+	}
+	dir, err := os.Stat(path)
+	return owner, err == nil && os.SameFile(dir, info), nil
 }
 
 // publishingFile is a publishing file with what loading it found.
@@ -56,61 +98,92 @@ type publishingFile struct {
 }
 
 // selectPublishing returns the publishing files that args select, checked
-// against the whole publishing set so that a duplicate publication is found,
-// in lexicographic order of their paths. An argument that is no publishing
-// file, or a directory with none, is an error.
-func selectPublishing(ctx *Context, args []string) ([]publishingFile, error) {
-	// Publishing files name DAGs of the default project, whatever project
-	// the command addresses.
-	defaultCtx, err := ctx.inProject(defaultProject())
+// against the whole publishing set of their folder so that a duplicate
+// publication is found, in lexicographic order of their paths. An argument
+// that is no publishing file, or a folder with none, is an error.
+func selectPublishing(ctx *Context, args []publishingArg) ([]publishingFile, error) {
+	byPath := func(a, b publishingFile) int { return cmp.Compare(filepath.ToSlash(a.file), filepath.ToSlash(b.file)) }
+	sets := make(map[string][]publishingFile)
+	var selected []publishingFile
+	for _, arg := range args {
+		key := strings.ToLower(arg.project)
+		all, ok := sets[key]
+		if !ok {
+			var err error
+			if all, err = loadPublishing(ctx, arg); err != nil {
+				return nil, err
+			}
+			slices.SortFunc(all, byPath)
+			sets[key] = all
+		}
+		if info, err := os.Stat(arg.path); err == nil && info.IsDir() {
+			if len(all) == 0 {
+				return nil, fmt.Errorf("%s has no publishing file", arg.path)
+			}
+			selected = append(selected, all...)
+			continue
+		}
+		i := slices.IndexFunc(all, func(it publishingFile) bool {
+			return sameFilePath(it.file, filepath.Join(filepath.Dir(it.file), filepath.Base(arg.path)))
+		})
+		if i < 0 {
+			return nil, fmt.Errorf("%s is not a publishing file: %w", arg.path, os.ErrNotExist)
+		}
+		selected = append(selected, all[i])
+	}
+	slices.SortFunc(selected, byPath)
+	return slices.CompactFunc(selected, func(a, b publishingFile) bool { return a.file == b.file }), nil
+}
+
+// loadPublishing returns every publishing file of the folder that arg
+// names, checked against the DAGs of its project as the server checks
+// them: a library DAG publishes nothing.
+func loadPublishing(ctx *Context, arg publishingArg) ([]publishingFile, error) {
+	projectCtx, err := ctx.inProject(defaultProject())
+	if !strings.EqualFold(arg.project, project.DefaultName) {
+		projectCtx, err = ctx.inProjectOf(filepath.Join(arg.folder, ownerProbeFile))
+	}
 	if err != nil {
 		return nil, err
 	}
-	dags := defaultCtx.Persistence.DAGRepository
+	dir, err := ctx.Config.ProjectA2ADir(arg.project)
+	if err != nil {
+		return nil, err
+	}
+	dags := projectCtx.Persistence.DAGRepository
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
-		return dags.GetDetails(ctx, name, persis.DAGLoadOptions{})
+		dag, err := dags.GetDetails(ctx, name, persis.DAGLoadOptions{})
+		if err != nil || dag.Location == "" {
+			return dag, err
+		}
+		library, err := projectCtx.libraryDAGFile(dag.Location)
+		if err != nil {
+			return nil, err
+		}
+		if library {
+			return nil, a2apub.LibraryDAGError(dag.Location)
+		}
+		return dag, nil
 	}
 	identify := func(ctx context.Context, name string) (string, string, string, error) {
 		dag, err := dags.GetMetadata(ctx, name)
 		if err != nil {
 			return "", "", "", err
 		}
-		return "", dag.Location, filedagrun.DAGDirName(defaultCtx.Config.Paths.DAGRunsDir, dag.Name), nil
+		return "", dag.Location, filedagrun.DAGDirName(projectCtx.projectPaths().DAGRunsDir, dag.Name), nil
 	}
-	registry := a2apub.New(ctx.Config.Paths.A2ADir, a2apub.ValidatingResolver(load), identify)
-	result, err := registry.Load(ctx)
+	result, err := a2apub.New(dir, a2apub.ValidatingResolver(load), identify).Load(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var all []publishingFile
+	all := make([]publishingFile, 0, len(result.Entries)+len(result.Problems))
 	for _, entry := range result.Entries {
 		all = append(all, publishingFile{file: entry.File})
 	}
 	for _, problem := range result.Problems {
 		all = append(all, publishingFile{file: problem.File, err: problem.Err})
 	}
-	byPath := func(a, b publishingFile) int { return cmp.Compare(filepath.ToSlash(a.file), filepath.ToSlash(b.file)) }
-	slices.SortFunc(all, byPath)
-
-	var selected []publishingFile
-	for _, arg := range args {
-		if info, err := os.Stat(arg); err == nil && info.IsDir() {
-			if len(all) == 0 {
-				return nil, fmt.Errorf("%s has no publishing file", arg)
-			}
-			selected = append(selected, all...)
-			continue
-		}
-		i := slices.IndexFunc(all, func(it publishingFile) bool {
-			return sameFilePath(it.file, filepath.Join(filepath.Dir(it.file), filepath.Base(arg)))
-		})
-		if i < 0 {
-			return nil, fmt.Errorf("%s is not a publishing file: %w", arg, os.ErrNotExist)
-		}
-		selected = append(selected, all[i])
-	}
-	slices.SortFunc(selected, byPath)
-	return slices.CompactFunc(selected, func(a, b publishingFile) bool { return a.file == b.file }), nil
+	return all, nil
 }
 
 // reportPublishing writes the error of each invalid file to report and
