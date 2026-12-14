@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // newAiderRun prepares an agent.run step of the fake aider with run.
@@ -84,4 +85,30 @@ func TestAiderConnection(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.Equal(t, "Looks good.\n", run.stdout.String())
 	assert.NoDirExists(t, home)
+}
+
+// aider exits with 0 after a failed model request, so the reason that the
+// gateway gave the latest model request of the attempt fails it, with the
+// kind of the reason, and its stdout is no result (Spec 091, "Text and ACP
+// agents").
+func TestAiderConnectionFailure(t *testing.T) {
+	t.Parallel()
+	run := newAiderRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review."})
+	run.status.Store(http.StatusUnauthorized)
+	env, done := run.start(t, run.ctx)
+
+	resp := complete(t, aiderRelay(t, env), env["MODEL_RELAY_API_KEY"], "gpt-5")
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	run.finish(t, "The API provider is not able to authenticate you. Check your API key.", "0")
+	err := <-done
+	agentErr, ok := executor.AsAgentError(err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, ir.AgentKindAuthRequired, agentErr.Kind)
+	assert.Equal(t, "key_rejected", agentErr.Reason)
+	assert.Equal(t, 77, run.exec.(executor.ExitCoder).ExitCode())
+	assert.ErrorContains(t, err, `connection "anthropic-main": key_rejected`)
+	assert.Empty(t, run.stdout.String())
 }

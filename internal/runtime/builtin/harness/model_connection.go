@@ -194,6 +194,15 @@ func (c *modelConnection) failed(err error) error {
 	return fmt.Errorf("connection %q: %w", c.name, err)
 }
 
+// failure closes the relay, which settles the reason of each request, and
+// returns the reason that the gateway gave the attempt's latest request,
+// or nil.
+func (c *modelConnection) failure() *aigateway.Failure {
+	_ = c.relay.Close()
+	failure, _ := errors.AsType[*aigateway.Failure](c.relay.Failure())
+	return failure
+}
+
 // close stops the relay.
 func (c *modelConnection) close(ctx context.Context) {
 	if err := c.relay.Close(); err != nil {

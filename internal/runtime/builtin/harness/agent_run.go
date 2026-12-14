@@ -385,6 +385,17 @@ func (a *agentHarness) run(ctx context.Context) error {
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
 	outcome := transcript.Outcome
+	if outcome.Kind == ir.AgentKindOK && a.driver == nil && conn != nil {
+		// A text agent can exit with 0 after a failed model request, so
+		// the reason that the gateway gave its latest request decides
+		// (Spec 091, "Text and ACP agents").
+		if failure := conn.failure(); failure != nil {
+			outcome = agentcli.Outcome{
+				Kind: ir.AgentFailureKind(failure.Reason.Kind()), Reason: string(failure.Reason),
+				Detail: "the CLI exited with code 0 after a failed model request",
+			}
+		}
+	}
 	// The exited CLI decides the check at start, so the result does not
 	// depend on whether the early stop of runCLI came first.
 	var missedReason, missed string
