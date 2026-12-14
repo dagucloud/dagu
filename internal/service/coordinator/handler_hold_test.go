@@ -1188,6 +1188,31 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 	assert.Equal(t, `worker node "tokyo-gw": no worker has a sandbox: set the block sandbox in the configuration of a worker that runs in a container`, runStatus.Error)
 }
 
+// A bound run whose worker restarts without a connection consumer the run
+// uses fails, rather than waiting for a claim the worker never makes.
+func TestBoundDispatchFailsWhenWorkerLosesConsumer(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.heartbeat(t, "tokyo-gw", nil)
+	task := boundTask("run-bound")
+	task.Definition = "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	now := time.Now().Add(2 * holdWait)
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(),
+		ConnectionTokens: true, ConnectionConsumers: []string{spec.ConnectionConsumerSecret},
+	}))
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+
+	runStatus := f.status(t, "run-bound")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Contains(t, runStatus.Error, `worker node "tokyo-gw": no workers match the required selector: the DAG declares connections`)
+}
+
 // A run is not failed before its task has waited the grace, however long ago
 // its worker was last seen.
 func TestBoundDispatchGraceCountsFromEnqueue(t *testing.T) {
