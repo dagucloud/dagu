@@ -5,15 +5,15 @@ package coordinator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -61,11 +61,13 @@ const (
 // ledger counts maxSkillLedgers attempts that their leases still authorize.
 var errSkillLedgerFull = status.Errorf(codes.ResourceExhausted, "%s: the coordinator counts the transfers of %d attempts already", skillFilesDenied, maxSkillLedgers)
 
-// skillTransfer is an authorized transfer of the files of one skill. Its
-// skill is nil when the caller holds the version already, which held names.
+// skillTransfer is an authorized transfer of the files of one skill, which
+// store read. Its skill is nil when the caller holds the version already,
+// which held names.
 type skillTransfer struct {
 	id      relayIdentity
 	attempt dagrun.Attempt
+	store   *skill.RootStore
 	skill   *skill.Skill
 	held    string
 }
@@ -84,7 +86,13 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 	if err != nil {
 		return err
 	}
+	defer func() { _ = t.store.Close() }()
 	if t.skill == nil {
+		// The answer tells which version is live, so it comes after a check
+		// too.
+		if err := h.recheckSkillFiles(ctx, t); err != nil {
+			return err
+		}
 		return stream.Send(&coordinatorv1.SkillFileChunk{HeldHash: t.held})
 	}
 	interval := h.relayRecheckInterval
@@ -95,7 +103,7 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 	var checked time.Time
 	var buf []byte
 	for _, file := range t.skill.Files {
-		if buf, err = stageSkillFile(t.skill, file, buf); err != nil {
+		if buf, err = stageSkillFile(t.store, t.skill, file, buf); err != nil {
 			// The cause can name a folder of the coordinator, so only the log
 			// has it.
 			logger.Warn(ctx, "Skill file cannot be sent to a worker", tag.Name(t.skill.Name), tag.Path(file.Path), tag.Error(err))
@@ -133,8 +141,9 @@ func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.Fe
 	if req.GetStepName() == "" || req.GetSkillName() == "" {
 		return nil, nil, status.Error(codes.InvalidArgument, "step_name and skill_name are required")
 	}
-	if len(req.GetSkillHashes()) > maxHeldSkillVersions {
-		return nil, nil, status.Errorf(codes.InvalidArgument, "skill_hashes names more than %d versions", maxHeldSkillVersions)
+	held, err := heldVersions(req.GetSkillHashes())
+	if err != nil {
+		return nil, nil, err
 	}
 	id := relayIdentity{
 		workerID: req.GetWorkerId(), attemptKey: req.GetAttemptKey(), attemptID: req.GetAttemptId(),
@@ -160,7 +169,7 @@ func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.Fe
 	if err != nil {
 		return nil, nil, err
 	}
-	t, err := h.authorizeSkill(ctx, id, lease, req.GetSkillName(), req.GetSkillHashes())
+	t, err := h.authorizeSkill(ctx, id, lease, req.GetSkillName(), held)
 	return t, release, err
 }
 
@@ -200,6 +209,18 @@ func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *d
 	if err != nil {
 		return nil, err
 	}
+	t, err := h.readSkill(ctx, id, store, name, held)
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	t.attempt = attempt
+	return t, nil
+}
+
+// readSkill reads the skill name from store and counts its transfer, unless
+// the caller holds its version. The transfer holds store.
+func (h *Handler) readSkill(ctx context.Context, id relayIdentity, store *skill.RootStore, name string, held []string) (*skillTransfer, error) {
 	sk, err := store.ReadValid(ctx, name)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -207,7 +228,7 @@ func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *d
 		}
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
-	t := &skillTransfer{id: id, attempt: attempt}
+	t := &skillTransfer{id: id, store: store}
 	if slices.Contains(held, sk.Hash) {
 		t.held = sk.Hash
 		return t, nil
@@ -220,22 +241,34 @@ func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *d
 	return t, nil
 }
 
-// projectSkills returns the store of the skills directory dir of a project
-// with its links resolved. It refuses a directory that its links take out of
-// the DAG directory that holds it, so a project never reads the skills of
-// another. The skill folder and its files cannot be links.
-func projectSkills(dir, name string) (*skill.Store, error) {
-	resolved, err := fileutil.ResolveExistingPathWithinBase(filepath.Dir(dir), filepath.Base(dir))
+// heldVersions returns the versions that skill_hashes names: raw SHA-256
+// digests, concatenated, at most maxHeldSkillVersions.
+func heldVersions(raw []byte) ([]string, error) {
+	if len(raw)%sha256.Size != 0 || len(raw) > maxHeldSkillVersions*sha256.Size {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"skill_hashes must hold whole SHA-256 digests, at most %d", maxHeldSkillVersions)
+	}
+	held := make([]string, 0, len(raw)/sha256.Size)
+	for digest := range slices.Chunk(raw, sha256.Size) {
+		held = append(held, hex.EncodeToString(digest))
+	}
+	return held, nil
+}
+
+// projectSkills opens the skills directory dir of the run's project. Every
+// read of a skill stays inside it, and a dir that is a link is refused, so
+// a project never reads the skills of another.
+func projectSkills(dir, name string) (*skill.RootStore, error) {
+	store, err := skill.OpenRootStore(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, status.Errorf(codes.FailedPrecondition, "skill %q no longer exists in the skills directory", name)
-	case errors.Is(err, fileutil.ErrPathEscapesBase):
-		return nil, status.Errorf(codes.FailedPrecondition,
-			"skill %q: the skills directory of the run's project links outside the DAG directory of the project", name)
+	case errors.Is(err, skill.ErrLinkedDir):
+		return nil, status.Errorf(codes.FailedPrecondition, "skill %q: the skills directory of the run's project is a symbolic link", name)
 	case err != nil:
 		return nil, status.Errorf(codes.FailedPrecondition, "skill %q: the skills directory of the run's project cannot be read", name)
 	}
-	return skill.NewStore(resolved), nil
+	return store, nil
 }
 
 // recheckSkillFiles runs the identity checks 1 to 3 again for an open
@@ -251,8 +284,8 @@ func (h *Handler) recheckSkillFiles(ctx context.Context, t *skillTransfer) error
 // stageSkillFile reads the whole file into buf, so no byte of a file that no
 // longer has the recorded SHA-256 is sent. A valid skill has no file above
 // skill.MaxFileBytes.
-func stageSkillFile(sk *skill.Skill, file skill.File, buf []byte) ([]byte, error) {
-	src, err := sk.Open(file.Path)
+func stageSkillFile(store *skill.RootStore, sk *skill.Skill, file skill.File, buf []byte) ([]byte, error) {
+	src, err := store.Open(sk, file.Path)
 	if err != nil {
 		return buf, err
 	}

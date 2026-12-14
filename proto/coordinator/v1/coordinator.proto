@@ -1191,7 +1191,9 @@ message FetchSkillFilesRequest {
   string dag_name = 5;     // The attempt's DAG or a local DAG of its file
   string step_name = 6;    // The step that names the skill
   string skill_name = 7;
-  repeated string skill_hashes = 8;  // The versions that the worker holds, at most 64
+  // The versions that the worker holds: raw SHA-256 digests, concatenated,
+  // at most 64.
+  bytes skill_hashes = 8;
 }
 
 // One part of the files of a skill. A chunk with a path starts the file of

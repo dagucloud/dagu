@@ -12119,7 +12119,7 @@ type FetchSkillFilesRequest struct {
 	xxx_hidden_DagName     string                 `protobuf:"bytes,5,opt,name=dag_name,json=dagName,proto3"`
 	xxx_hidden_StepName    string                 `protobuf:"bytes,6,opt,name=step_name,json=stepName,proto3"`
 	xxx_hidden_SkillName   string                 `protobuf:"bytes,7,opt,name=skill_name,json=skillName,proto3"`
-	xxx_hidden_SkillHashes []string               `protobuf:"bytes,8,rep,name=skill_hashes,json=skillHashes,proto3"`
+	xxx_hidden_SkillHashes []byte                 `protobuf:"bytes,8,opt,name=skill_hashes,json=skillHashes,proto3"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -12198,7 +12198,7 @@ func (x *FetchSkillFilesRequest) GetSkillName() string {
 	return ""
 }
 
-func (x *FetchSkillFilesRequest) GetSkillHashes() []string {
+func (x *FetchSkillFilesRequest) GetSkillHashes() []byte {
 	if x != nil {
 		return x.xxx_hidden_SkillHashes
 	}
@@ -12233,21 +12233,26 @@ func (x *FetchSkillFilesRequest) SetSkillName(v string) {
 	x.xxx_hidden_SkillName = v
 }
 
-func (x *FetchSkillFilesRequest) SetSkillHashes(v []string) {
+func (x *FetchSkillFilesRequest) SetSkillHashes(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
 	x.xxx_hidden_SkillHashes = v
 }
 
 type FetchSkillFilesRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	WorkerId    string
-	AttemptKey  string
-	AttemptId   string
-	ClaimToken  string
-	DagName     string
-	StepName    string
-	SkillName   string
-	SkillHashes []string
+	WorkerId   string
+	AttemptKey string
+	AttemptId  string
+	ClaimToken string
+	DagName    string
+	StepName   string
+	SkillName  string
+	// The versions that the worker holds: raw SHA-256 digests, concatenated,
+	// at most 64.
+	SkillHashes []byte
 }
 
 func (b0 FetchSkillFilesRequest_builder) Build() *FetchSkillFilesRequest {
@@ -13962,7 +13967,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tstep_name\x18\x06 \x01(\tR\bstepName\x12\x1d\n" +
 	"\n" +
 	"skill_name\x18\a \x01(\tR\tskillName\x12!\n" +
-	"\fskill_hashes\x18\b \x03(\tR\vskillHashes\"i\n" +
+	"\fskill_hashes\x18\b \x01(\fR\vskillHashes\"i\n" +
 	"\x0eSkillFileChunk\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +

@@ -5,6 +5,8 @@ package coordinator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -113,7 +115,9 @@ func (s *skillFiles) SkillsDir(ctx context.Context, dagName, stepName, name stri
 		s.dir = dir
 	}
 	versions := s.kept[name]
-	held := make([]string, 0, min(len(versions), maxHeldSkillVersions))
+	// The coordinator matches the last versions that the worker keeps; an
+	// older one is sent again.
+	var held []string
 	for _, v := range versions[max(0, len(versions)-maxHeldSkillVersions):] {
 		held = append(held, v.hash)
 	}
@@ -166,9 +170,13 @@ func keptVersion(ctx context.Context, name string, versions []keptSkill, hash st
 func (s *skillFiles) fetch(ctx context.Context, dagName, stepName, name string, held []string, folder string) (string, error) {
 	transferCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
+	digests, err := rawDigests(held)
+	if err != nil {
+		return "", fmt.Errorf("skill %q: %w", name, err)
+	}
 	stream, err := s.client.FetchSkillFiles(transferCtx, s.owner, &coordinatorv1.FetchSkillFilesRequest{
 		WorkerId: s.run.WorkerID, AttemptKey: s.run.AttemptKey, AttemptId: s.run.AttemptID, ClaimToken: s.claimToken,
-		DagName: dagName, StepName: stepName, SkillName: name, SkillHashes: held,
+		DagName: dagName, StepName: stepName, SkillName: name, SkillHashes: digests,
 	})
 	var sent int
 	var live string
@@ -187,6 +195,20 @@ func (s *skillFiles) fetch(ctx context.Context, dagName, stepName, name string, 
 		return "", fmt.Errorf("skill %q: the coordinator did not send the files within %s", name, s.timeout)
 	}
 	return "", skillFilesError(name, err)
+}
+
+// rawDigests concatenates the raw SHA-256 digests of hashes, each a hash of
+// a version of a skill.
+func rawDigests(hashes []string) ([]byte, error) {
+	digests := make([]byte, 0, len(hashes)*sha256.Size)
+	for _, hash := range hashes {
+		digest, err := hex.DecodeString(hash)
+		if err != nil || len(digest) != sha256.Size {
+			return nil, fmt.Errorf("the worker keeps a version %q that is not a SHA-256 digest", hash)
+		}
+		digests = append(digests, digest...)
+	}
+	return digests, nil
 }
 
 // remove removes the files that the source keeps.
@@ -257,13 +279,13 @@ func writeSkillStream(stream coordinatorv1.CoordinatorService_FetchSkillFilesCli
 // stream: it comes first, carries no file and ends the stream.
 func heldEnd(stream coordinatorv1.CoordinatorService_FetchSkillFilesClient, head *coordinatorv1.SkillFileChunk, files int) error {
 	if files > 0 || head.GetPath() != "" || head.GetSize() != 0 || len(head.GetData()) > 0 {
-		return errors.New("the coordinator sent files with a version that the worker holds")
+		return errSkillHeldWithFiles
 	}
 	if _, err := stream.Recv(); !errors.Is(err, io.EOF) {
 		if err != nil {
 			return err
 		}
-		return errors.New("the coordinator sent files with a version that the worker holds")
+		return errSkillHeldWithFiles
 	}
 	return nil
 }
@@ -306,6 +328,9 @@ var (
 	errSkillFileShort  = errors.New("the coordinator ended the file before its size")
 	errSkillFileLong   = errors.New("the coordinator sent more of the file than its size")
 	errSkillChunkLarge = errors.New("the coordinator sent a chunk above its size limit")
+	// errSkillHeldWithFiles refuses a stream that names a held version and
+	// carries data.
+	errSkillHeldWithFiles = errors.New("the coordinator sent files with a version that the worker holds")
 )
 
 // skillContent reads the content of one file from the chunks of a stream:
@@ -339,6 +364,8 @@ func (c *skillContent) Read(p []byte) (int, error) {
 			return 0, errSkillFileShort
 		case err != nil:
 			return 0, err
+		case chunk.GetHeldHash() != "":
+			return 0, errSkillHeldWithFiles
 		case chunk.GetPath() != "" || len(chunk.GetData()) == 0:
 			return 0, errSkillFileShort
 		case len(chunk.GetData()) > skillChunkBytes:

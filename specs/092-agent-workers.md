@@ -336,8 +336,8 @@ The contract adds to what main has, the status of each step and the names of the
   ([Spec 090](090-agent-tools.md#skill-list)). A `claude` step mounts them under the access rules of
   [Spec 091](091-agent-node.md#skills-of-claude), with or without the sandbox. The coordinator sends
   an attempt only a skill that a step of its DAG, or of a DAG of the same file, names, and only while
-  the attempt runs. It reads no skill outside the DAG directory of the run's project, also through a
-  link. A skill that the worker cannot get whole fails the step, and an `agent.run`
+  the attempt runs. It reads only inside the skills directory of the run's project and follows no
+  link: a skills directory that is a link gives no skill. A skill that the worker cannot get whole fails the step, and an `agent.run`
   step with `skills_mount`. The worker keeps the files of each version of a skill for the attempt in a
   folder that only the worker user can write. When the skill still has a version that the worker
   keeps, the coordinator sends no file, and the step reads that folder after it checks the version

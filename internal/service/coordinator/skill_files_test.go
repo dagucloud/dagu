@@ -5,6 +5,7 @@ package coordinator_test
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
@@ -63,8 +64,7 @@ type skillRun struct {
 // skillRunOptions change the run of a test.
 type skillRunOptions struct {
 	project dispatch.ProjectScope
-	// linkedSkills makes the skills directory of the project a link to a
-	// folder outside its DAG directory.
+	// linkedSkills makes the skills directory of the project a link.
 	linkedSkills bool
 	runStatus    ir.Status
 	// guide replaces the files of guide.
@@ -256,8 +256,8 @@ func TestFetchSkillFiles(t *testing.T) {
 }
 
 // A run of a project other than the default one gets the skills of the
-// skills directory of its project, and none through a skills directory that
-// links outside the DAG directory of the project.
+// skills directory of its project. A skills directory that is a link, or a
+// skill folder that is a link, gives no file.
 func TestFetchSkillFilesOfAProject(t *testing.T) {
 	t.Parallel()
 	project := dispatch.ProjectScope{ID: "p1"}
@@ -266,10 +266,36 @@ func TestFetchSkillFilesOfAProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, guideSkill, got)
 
+	// The folder guide becomes a link to a copy outside the skills directory.
+	folder, outside := filepath.Join(r.skillsDir, "guide"), filepath.Join(t.TempDir(), "guide")
+	require.NoError(t, os.Rename(folder, outside))
+	if err := os.Symlink(outside, folder); err != nil {
+		t.Skipf("this system cannot make a link: %v", err)
+	}
+	got, err = readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", "guide")
+	require.ErrorContains(t, err, `skill "guide" is refused because it no longer follows the Agent Skills format: rules folder-link`)
+	assert.Empty(t, got)
+
 	r = newSkillRun(t, skillRunOptions{project: project, linkedSkills: true})
 	got, err = readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", "guide")
-	require.ErrorContains(t, err, `skill "guide": the skills directory of the run's project links outside the DAG directory of the project`)
+	require.ErrorContains(t, err, `skill "guide": the skills directory of the run's project is a symbolic link`)
 	assert.Empty(t, got)
+}
+
+// The coordinator refuses skill_hashes that is not a list of whole SHA-256
+// digests, or that names more than 64, before it reads the attempt.
+func TestFetchSkillFilesBadHashes(t *testing.T) {
+	t.Parallel()
+	r := newSkillRun(t, skillRunOptions{})
+	for _, hashes := range [][]byte{make([]byte, 33), make([]byte, 65*32)} {
+		stream := &blockedStream{ctx: context.Background(), sent: make(chan struct{}), release: make(chan struct{})}
+		close(stream.release)
+		err := r.handler.FetchSkillFiles(&coordinatorv1.FetchSkillFilesRequest{
+			WorkerId: r.run.WorkerID, AttemptKey: r.run.AttemptKey, AttemptId: r.run.AttemptID, ClaimToken: "claim-1",
+			DagName: "agent-dag", StepName: "review", SkillName: "guide", SkillHashes: hashes,
+		}, stream)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), "%v", err)
+	}
 }
 
 // The coordinator serves a skill only to the worker that holds the fresh
@@ -414,8 +440,11 @@ func TestFetchSkillFilesLeaseEnds(t *testing.T) {
 		left int32
 		// revoke ends the lease once the first send blocks.
 		revoke bool
+		// held names the live version as held, so the answer is that version.
+		held bool
 	}{
 		"before the first chunk":  {left: 1},
+		"before the held version": {left: 1, held: true},
 		"while a send is blocked": {revoke: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -430,11 +459,18 @@ func TestFetchSkillFilesLeaseEnds(t *testing.T) {
 			defer cancel()
 			stream := &blockedStream{ctx: ctx, sent: make(chan struct{}), release: make(chan struct{})}
 			defer close(stream.release)
+			var held []byte
+			if tc.held {
+				sk, err := skill.Read(filepath.Join(r.skillsDir, "guide"))
+				require.NoError(t, err)
+				held, err = hex.DecodeString(sk.Hash)
+				require.NoError(t, err)
+			}
 			ended := make(chan error, 1)
 			go func() {
 				ended <- r.handler.FetchSkillFiles(&coordinatorv1.FetchSkillFilesRequest{
 					WorkerId: r.run.WorkerID, AttemptKey: r.run.AttemptKey, AttemptId: r.run.AttemptID, ClaimToken: "claim-1",
-					DagName: "agent-dag", StepName: "review", SkillName: "guide",
+					DagName: "agent-dag", StepName: "review", SkillName: "guide", SkillHashes: held,
 				}, stream)
 			}()
 			if tc.revoke {
@@ -620,6 +656,13 @@ func TestFetchSkillFilesUntrusted(t *testing.T) {
 		"files with a held version": {
 			chunks: with(&coordinatorv1.SkillFileChunk{HeldHash: strings.Repeat("a", 64)}),
 			want:   "the coordinator sent files with a version that the worker holds",
+		},
+		"held version in the content of a file": {
+			chunks: []*coordinatorv1.SkillFileChunk{
+				{Path: "SKILL.md", Size: int64(len(skillMD)), Data: []byte(skillMD[:4])},
+				{Data: []byte(skillMD[4:]), HeldHash: strings.Repeat("a", 64)},
+			},
+			want: "the coordinator sent files with a version that the worker holds",
 		},
 		"invalid skill": {
 			chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", "No front matter.\n")},

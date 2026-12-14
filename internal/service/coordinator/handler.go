@@ -377,10 +377,9 @@ type HandlerConfig struct {
 	// on workers (Spec 095). Optional - when nil, ListMCPTools and
 	// CallMCPTool refuse each request with gateway_unavailable.
 	MCPGateway runctx.MCPGateway
-	// SkillsDir is the skills directory of the default project, a folder of
-	// its DAG directory, from which FetchSkillFiles serves the skills of its
-	// steps on workers. Optional - when empty, FetchSkillFiles refuses each
-	// request of the project.
+	// SkillsDir is the skills directory of the default project, from which
+	// FetchSkillFiles serves the skills of its steps on workers. Optional -
+	// when empty, FetchSkillFiles refuses each request of the project.
 	SkillsDir string
 	// Projects finds the stores of the runs of the projects other than the
 	// default project's own DAGs, which the fields above hold. Optional -
