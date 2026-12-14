@@ -281,18 +281,27 @@ func TestStepExecutorCapturesExecutorSideChannels(t *testing.T) {
 }
 
 // The transcript of a chat step is kept in the run status and shown, so a
-// secret of the step is masked in each message and in tool-call arguments,
-// which stay JSON (Spec 095, Records).
+// secret of the step is masked in each message and in tool-call arguments
+// (Spec 095, Records). JSON arguments stay a JSON object with the other
+// fields kept, since a later request sends them back to a model.
 func TestStepExecutorMasksSavedTranscript(t *testing.T) {
 	const secret = "transcript-secret-0123456789"
+	call := func(args string) ir.ToolCall {
+		return ir.ToolCall{ID: "call", Type: "function",
+			Function: ir.ToolCallFunction{Name: "lookup", Arguments: args}}
+	}
 	executorType := "test-step-executor-masked-transcript"
 	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
 		return &sideChannelExecutor{messages: []ir.LLMMessage{
 			{Role: ir.LLMRoleSystem, Content: "Authenticate with " + secret},
-			{Role: ir.LLMRoleAssistant, ToolCalls: []ir.ToolCall{{
-				ID: "call-1", Type: "function",
-				Function: ir.ToolCallFunction{Name: "lookup", Arguments: `{"token":"` + secret + `"}`},
-			}}},
+			{Role: ir.LLMRoleAssistant, ToolCalls: []ir.ToolCall{
+				call(`{"token":"` + secret + `","n":1}`),
+				// An escaped slash decodes to the secret demo/key.
+				call(`{"path":"demo\/key"}`),
+				// The secret spans two values, so no field can hold its mask.
+				call(`{"a":"left","b":"right"}`),
+				call("token " + secret),
+			}},
 		}}, nil
 	}, nil, registry.ExecutorCapabilities{})
 	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
@@ -302,7 +311,9 @@ func TestStepExecutorMasksSavedTranscript(t *testing.T) {
 		ExecutorConfig: ir.ExecutorConfig{Type: executorType},
 	}, runtime.NodeState{})
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log",
-		runtime.WithSecrets([]string{"API_TOKEN=" + secret}))
+		runtime.WithSecrets([]string{
+			"API_TOKEN=" + secret, "KEY_PATH=demo/key", `SPAN=left","b":"right`,
+		}))
 	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
 	t.Cleanup(func() { _ = node.Teardown() })
 	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
@@ -310,8 +321,16 @@ func TestStepExecutorMasksSavedTranscript(t *testing.T) {
 	saved := node.GetChatMessages()
 	require.Len(t, saved, 2)
 	assert.Equal(t, "Authenticate with *******", saved[0].Content)
-	require.Len(t, saved[1].ToolCalls, 1)
-	assert.Equal(t, `{"token":"*******"}`, saved[1].ToolCalls[0].Function.Arguments)
+	var args []string
+	for _, tc := range saved[1].ToolCalls {
+		args = append(args, tc.Function.Arguments)
+	}
+	assert.Equal(t, []string{
+		`{"n":1,"token":"*******"}`,
+		`{"path":"*******"}`,
+		`{}`,
+		"token *******",
+	}, args)
 }
 
 // A failed attempt publishes no outputs, including those its executor reports

@@ -6,6 +6,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -214,8 +215,7 @@ func (oc *OutputCoordinator) maskTokens(text string) string {
 }
 
 // maskChatMessages returns a copy of msgs with the step's secrets and
-// connection tokens masked in each message text and tool-call argument. The
-// arguments stay JSON, as a later request sends them back to a model.
+// connection tokens masked in each message text and tool-call argument.
 func (oc *OutputCoordinator) maskChatMessages(msgs []ir.LLMMessage) []ir.LLMMessage {
 	oc.mu.Lock()
 	maskers := slices.DeleteFunc([]*masking.Masker{oc.masker, oc.tokenMasker},
@@ -226,17 +226,85 @@ func (oc *OutputCoordinator) maskChatMessages(msgs []ir.LLMMessage) []ir.LLMMess
 	}
 	masked := make([]ir.LLMMessage, len(msgs))
 	for i, msg := range msgs {
+		msg.Content = maskText(msg.Content, maskers)
 		msg.ToolCalls = slices.Clone(msg.ToolCalls)
-		for _, m := range maskers {
-			msg.Content = m.MaskString(msg.Content)
-			for j := range msg.ToolCalls {
-				args := &msg.ToolCalls[j].Function.Arguments
-				*args = m.MaskJSON(*args)
-			}
+		for j := range msg.ToolCalls {
+			args := &msg.ToolCalls[j].Function.Arguments
+			*args = maskArguments(*args, maskers)
 		}
 		masked[i] = msg
 	}
 	return masked
+}
+
+// maskArguments masks tool-call arguments. JSON arguments stay JSON, as a
+// later request sends them back to a model: each key and string value is
+// masked as decoded, so an escaped spelling cannot hide a secret, and a
+// document in which a secret still spans values becomes {}. Other arguments
+// are masked as text.
+func maskArguments(args string, maskers []*masking.Masker) string {
+	dec := json.NewDecoder(strings.NewReader(args))
+	dec.UseNumber()
+	var doc any
+	if !json.Valid([]byte(args)) || dec.Decode(&doc) != nil {
+		return maskText(args, maskers)
+	}
+	doc, changed := maskJSONValue(doc, maskers)
+	if !changed && !matchesAny(args, maskers) {
+		return args
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return "{}"
+	}
+	masked := strings.TrimSuffix(buf.String(), "\n")
+	if matchesAny(masked, maskers) {
+		return "{}"
+	}
+	return masked
+}
+
+// maskJSONValue masks the keys and string values of a decoded JSON value and
+// reports whether any of them changed.
+func maskJSONValue(v any, maskers []*masking.Masker) (any, bool) {
+	switch v := v.(type) {
+	case string:
+		masked := maskText(v, maskers)
+		return masked, masked != v
+	case []any:
+		changed := false
+		for i, elem := range v {
+			var c bool
+			v[i], c = maskJSONValue(elem, maskers)
+			changed = changed || c
+		}
+		return v, changed
+	case map[string]any:
+		masked := make(map[string]any, len(v))
+		changed := false
+		for key, elem := range v {
+			maskedKey := maskText(key, maskers)
+			maskedElem, c := maskJSONValue(elem, maskers)
+			masked[maskedKey] = maskedElem
+			changed = changed || c || maskedKey != key
+		}
+		return masked, changed
+	default:
+		return v, false
+	}
+}
+
+func maskText(text string, maskers []*masking.Masker) string {
+	for _, m := range maskers {
+		text = m.MaskString(text)
+	}
+	return text
+}
+
+func matchesAny(text string, maskers []*masking.Masker) bool {
+	return slices.ContainsFunc(maskers, func(m *masking.Masker) bool { return m.Matches(text) })
 }
 
 func (oc *OutputCoordinator) setup(ctx context.Context, data NodeData) (err error) {
