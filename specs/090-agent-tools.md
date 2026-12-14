@@ -68,11 +68,15 @@ Implemented:
   effective catalog of its entries, served by the tool bridge of
   [Spec 091](091-agent-node.md#tool-bridge), and its [Record](#record):
   the tools of the bridge with the source `dag:<name>`.
+- The sections of the editor form of a `chat.completion` step in the
+  [UI contract](#ui-contract), and the label `MCP` of its MCP servers.
 
 Not implemented yet: the store of the versions of a skill; the key
-`tool_for`; the inline entry of `mcp_servers`; and the
-[UI contract](#ui-contract). Each change that
-implements a part of this spec updates this status.
+`tool_for`; the inline entry of `mcp_servers`; and the rest of the
+[UI contract](#ui-contract): the labels `DAG` and `Built-in`, the slots of
+the canvas, the note of the list form, the `params` of an entry, and the
+skills that the editor offers. Each change that implements a part of this
+spec updates this status.
 
 ## Scope
 

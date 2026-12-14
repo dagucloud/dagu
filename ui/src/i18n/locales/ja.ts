@@ -1613,6 +1613,22 @@ export const baseJapanese = {
     'このバージョンの Dagu で MCP サーバーを使えるのはエージェント CLI claude だけです。',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'これらの MCP サーバーはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
+  'System message': 'システムメッセージ',
+  Skills: 'スキル',
+  Limits: '制限',
+  Options: 'オプション',
+  Output: '出力',
+  'Built-in': '組み込み',
+  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
+    'エージェント CLI は、サンドボックスのあるホストまたはワーカーで、制限されたユーザーとして実行されます。',
+  'Require a specific output format': '出力形式を指定する',
+  'The answer takes the shape of a JSON schema, written as YAML.':
+    '回答は YAML で書かれた JSON スキーマの形になります。',
+  'Output format': '出力形式',
+  'The output format must be a YAML mapping.':
+    '出力形式は YAML のマッピングにしてください。',
+  'Edit the anchors and aliases of the output format in YAML.':
+    '出力形式のアンカーとエイリアスは YAML で編集してください。',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',
