@@ -25,6 +25,8 @@ export const TOOLS_PROPERTY = 'tools';
 const BUILTIN_PATH = `with.${TOOLS_PROPERTY}.builtin`;
 const SHELL_PATH = `${BUILTIN_PATH}.shell`;
 
+const SHELL_KEYS = [TOOLS_PROPERTY, 'builtin', 'shell'];
+
 type FlagTool = Exclude<BuiltinToolName, 'shell'>;
 type PatternList = 'allow' | 'deny';
 
@@ -92,9 +94,12 @@ function issuesAt(
   );
 }
 
-/** The items of a pattern list, or null for a value that is no list of text. */
+/**
+ * The items of a pattern list, or null for a value that is no list of
+ * text. Only an absent list is empty: the loader rejects `null`.
+ */
 function patternsOf(value: unknown): string[] | null {
-  if (value === undefined || value === null) return [];
+  if (value === undefined) return [];
   return Array.isArray(value) && value.every((item) => typeof item === 'string')
     ? value
     : null;
@@ -157,6 +162,8 @@ function Patterns({
   patterns,
   readOnly,
   issues,
+  addBlocked,
+  removeBlocked,
   onAdd,
   onRemove,
 }: {
@@ -167,13 +174,19 @@ function Patterns({
   patterns: string[];
   readOnly: boolean;
   issues: ValidationIssue[];
+  /** Why no pattern can be added now, as a key of the translations. */
+  addBlocked?: string;
+  /** Why the last pattern cannot be removed now, as a key of the translations. */
+  removeBlocked?: string;
   onAdd(pattern: string): void;
   onRemove(index: number): void;
 }): ReactElement {
   const { ts } = useI18n();
   const [draft, setDraft] = useState('');
   const pattern = draft.trim();
-  const canAdd = isCommandPattern(pattern) && !patterns.includes(pattern);
+  const canAdd =
+    !addBlocked && isCommandPattern(pattern) && !patterns.includes(pattern);
+  const lastLocked = removeBlocked !== undefined && patterns.length === 1;
   const add = () => {
     if (!canAdd) return;
     onAdd(pattern);
@@ -192,7 +205,7 @@ function Patterns({
               className="flex items-center gap-1"
               data-field-path={`${SHELL_PATH}.${list}[${index}]`}
             >
-              <span className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-0.5 font-mono text-xs">
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-all rounded bg-muted px-2 py-0.5 font-mono text-xs">
                 {item}
               </span>
               {!readOnly && (
@@ -201,6 +214,7 @@ function Patterns({
                   variant="ghost"
                   size="icon-sm"
                   aria-label={ts('Remove {key}', { key: item })}
+                  disabled={lastLocked}
                   onClick={() => onRemove(index)}
                 >
                   <X />
@@ -236,6 +250,16 @@ function Patterns({
           </Button>
         </div>
       )}
+      {!readOnly && lastLocked && (
+        <p className="text-xs text-muted-foreground">
+          <I18nText text={removeBlocked} />
+        </p>
+      )}
+      {!readOnly && addBlocked && (
+        <p className="text-xs text-muted-foreground">
+          <I18nText text={addBlocked} />
+        </p>
+      )}
       {pattern === '*' && (
         <p className="text-xs text-warning">
           <I18nText text="* matches every command. Write a command prefix." />
@@ -262,6 +286,30 @@ function ShellTool({
   // `shell: true` would allow every command: only an object is edited.
   const shell: Record<string, unknown> | null =
     value === undefined ? {} : isPlainObject(value) ? value : null;
+  const byList: Record<PatternList, string[] | null> = {
+    allow: patternsOf(shell?.allow),
+    deny: patternsOf(shell?.deny),
+  };
+  // The loader needs a non-empty allow list: no edit writes a shell
+  // without one.
+  const allowed = (byList.allow ?? []).length > 0;
+  const removal = (
+    list: PatternList,
+    patterns: string[],
+    index: number
+  ): FieldChange[] => {
+    if (patterns.length > 1) {
+      return [{ path: [...SHELL_KEYS, list, index], value: undefined }];
+    }
+    // The last allowed pattern goes with the whole shell entry, since only
+    // empty lists remain. The last denied one takes its list along.
+    return [
+      {
+        path: list === 'allow' ? [...SHELL_KEYS] : [...SHELL_KEYS, list],
+        value: undefined,
+      },
+    ];
+  };
   return (
     <li className="space-y-1" data-field-path={SHELL_PATH}>
       <div className="flex items-center gap-2">
@@ -275,7 +323,7 @@ function ShellTool({
       ) : (
         <>
           {LISTS.map(({ list, title, input, add }, at) => {
-            const patterns = patternsOf(shell[list]);
+            const patterns = byList[list];
             const issues = issuesAt(fieldIssues, lists[at]!);
             if (patterns === null) {
               return (
@@ -285,7 +333,7 @@ function ShellTool({
                 </div>
               );
             }
-            const path = [TOOLS_PROPERTY, 'builtin', 'shell', list];
+            const path = [...SHELL_KEYS, list];
             return (
               <Patterns
                 key={list}
@@ -296,19 +344,20 @@ function ShellTool({
                 patterns={patterns}
                 readOnly={readOnly}
                 issues={issues}
+                addBlocked={
+                  list === 'deny' && !allowed
+                    ? 'Add an allowed command before a denied one.'
+                    : undefined
+                }
+                removeBlocked={
+                  list === 'allow' && byList.deny?.length !== 0
+                    ? 'Remove the denied commands before the last allowed one.'
+                    : undefined
+                }
                 onAdd={(pattern) =>
                   edit([{ path: [...path, patterns.length], value: pattern }])
                 }
-                // The last pattern takes its list along, and the maps that
-                // the removal empties.
-                onRemove={(index) =>
-                  edit([
-                    {
-                      path: patterns.length === 1 ? path : [...path, index],
-                      value: undefined,
-                    },
-                  ])
-                }
+                onRemove={(index) => edit(removal(list, patterns, index))}
               />
             );
           })}

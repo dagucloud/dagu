@@ -1671,6 +1671,10 @@ export const baseFrench = {
   'Add denied command': 'Ajouter une commande interdite',
   '* matches every command. Write a command prefix.':
     '* correspond à toutes les commandes. Écrivez un préfixe de commande.',
+  'Add an allowed command before a denied one.':
+    'Ajoutez une commande autorisée avant une commande interdite.',
+  'Remove the denied commands before the last allowed one.':
+    'Supprimez les commandes interdites avant la dernière commande autorisée.',
   'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
     'Un motif est un préfixe de commande. Un * final accepte tous les arguments. Un motif interdit l’emporte sur un motif autorisé.',
   'Choose an agent CLI to pick its built-in tools.':

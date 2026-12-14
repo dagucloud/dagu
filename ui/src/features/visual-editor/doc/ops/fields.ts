@@ -263,6 +263,46 @@ export function stepFieldShared(
 }
 
 /**
+ * Whether a merge key of the map that holds the field at path of the step
+ * also gives the field: removing the field would bring the merged value
+ * back.
+ */
+export function stepFieldMerged(
+  text: string,
+  key: StepKey,
+  path: (string | number)[]
+): boolean {
+  const doc = parseDocumentAsServer(text);
+  const entry = findStep(doc, key)?.node;
+  const last = path[path.length - 1];
+  if (!isMap(entry) || last === undefined) return false;
+  const holder =
+    path.length === 1 ? entry : entry.getIn(path.slice(0, -1), true);
+  return (
+    isMap(holder) &&
+    holder.items.some(
+      (item) => isMergePair(item) && mergeGives(doc, item.value, last)
+    )
+  );
+}
+
+/**
+ * Whether the value of a merge key can give key: a source that is not a
+ * map, or that merges a map itself, counts as one that can.
+ */
+function mergeGives(
+  doc: Document,
+  value: unknown,
+  key: string | number
+): boolean {
+  const sources = isSeq(value) ? value.items : [value];
+  return sources.some((source) => {
+    const map = isAlias(source) ? source.resolve(doc) : source;
+    return !isMap(map) || map.has(key) || map.items.some(isMergePair);
+  });
+}
+
+/**
  * Sets (or, with an undefined value, removes) one field of a step entry.
  * Missing maps on the path are created and new keys go last. A string that
  * replaces a string keeps the quote or block style of the old scalar. A

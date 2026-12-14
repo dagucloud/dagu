@@ -180,6 +180,103 @@ describe.skipIf(!realSchema)('built-in tools of an agent step', () => {
     expect(tools()).toBeUndefined();
   });
 
+  // The loader needs a non-empty allow list beside any deny list.
+  it('waits for an allowed command before a denied one', () => {
+    const { tools } = setup(agent('claude'));
+
+    addPattern('denied', 'git push');
+    expect(tools()).toBeUndefined();
+    expect(
+      within(block()).getByRole('button', { name: 'Add denied command' })
+    ).toBeDisabled();
+    expect(
+      within(block()).getByText('Add an allowed command before a denied one.')
+    ).toBeVisible();
+  });
+
+  it('keeps the last allowed command while denied ones remain', () => {
+    const before = agent(
+      'claude',
+      'tools: { builtin: { shell: { allow: [git *], deny: [git push] } } }'
+    );
+    const { text } = setup(before);
+
+    const remove = within(block()).getByRole('button', {
+      name: 'Remove git *',
+    });
+    expect(remove).toBeDisabled();
+    expect(
+      within(block()).getByText(
+        'Remove the denied commands before the last allowed one.'
+      )
+    ).toBeVisible();
+    fireEvent.click(remove);
+    expect(text()).toBe(before);
+  });
+
+  it('removes the shell with its last allowed command', () => {
+    const { tools } = setup(
+      agent(
+        'claude',
+        'tools:',
+        '  builtin:',
+        '    read: true',
+        '    shell: { allow: [git *], deny: [] }'
+      )
+    );
+
+    fireEvent.click(
+      within(block()).getByRole('button', { name: 'Remove git *' })
+    );
+    expect(tools()).toEqual({ builtin: { read: true } });
+  });
+
+  it.each([
+    ['allow', '{ allow: null }'],
+    ['deny', '{ allow: [git *], deny: null }'],
+  ])('leaves %s: null to the YAML editor, with its error', (list, shell) => {
+    const field = `with.tools.builtin.shell.${list}`;
+    const message = `${list} must be a list of command patterns`;
+    setup(agent('claude', `tools: { builtin: { shell: ${shell} } }`), {
+      fieldIssues: { [field]: [issue(field, message)] },
+    });
+
+    const box = block().querySelector<HTMLElement>(
+      `[data-field-path="${field}"]`
+    )!;
+    expect(within(box).getByText('Edit this in YAML')).toBeVisible();
+    expect(within(box).getByRole('alert')).toHaveTextContent(message);
+    expect(within(box).queryByRole('textbox')).toBeNull();
+  });
+
+  // Without its local tool map, the step would take the merged one.
+  it('leaves a local tool map over merged tools to the YAML editor', () => {
+    const before = [
+      'x-defaults: &defaults',
+      '  tools: { builtin: { write: true } }',
+      'steps:',
+      '  - name: s',
+      '    action: agent.run',
+      '    with:',
+      '      <<: *defaults',
+      '      provider: claude',
+      '      prompt: hi',
+      '      tools: { builtin: { read: true } }',
+      '',
+    ].join('\n');
+    const { text } = setup(before);
+
+    expect(
+      within(block()).getByText(
+        'These built-in tools share YAML through an anchor or alias. Edit them in YAML.'
+      )
+    ).toBeVisible();
+    expect(
+      within(block()).queryByRole('checkbox', { name: 'read' })
+    ).toBeNull();
+    expect(text()).toBe(before);
+  });
+
   // Each edit touches its own key: comments and other keys stay.
   it('keeps comments and the rest of the tool map', () => {
     const before = agent(

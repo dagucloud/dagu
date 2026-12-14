@@ -28,7 +28,7 @@ import type {
   JSONSchema,
   ModelDefaults,
 } from '../../contracts';
-import { stepFieldShared } from '../../doc';
+import { stepFieldMerged, stepFieldShared } from '../../doc';
 import { FieldIssues } from '../FieldIssues';
 import { diffFormData, sameValue, toFieldOps } from '../formDiff';
 import { issuesUnder } from '../issues';
@@ -332,7 +332,9 @@ export function ParametersSection({
     () =>
       showsBuiltinTools &&
       docText !== undefined &&
-      stepFieldShared(docText, step.key, ['with', TOOLS_PROPERTY]),
+      // Removing the last local tool would bring merged tools back.
+      (stepFieldShared(docText, step.key, ['with', TOOLS_PROPERTY]) ||
+        stepFieldMerged(docText, step.key, ['with', TOOLS_PROPERTY])),
     [showsBuiltinTools, docText, step.key]
   );
 

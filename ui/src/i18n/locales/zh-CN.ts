@@ -1574,6 +1574,10 @@ export const baseChinese = {
   'Add denied command': '添加禁止命令',
   '* matches every command. Write a command prefix.':
     '* 会匹配所有命令。请写一个命令前缀。',
+  'Add an allowed command before a denied one.':
+    '请先添加允许命令，再添加禁止命令。',
+  'Remove the denied commands before the last allowed one.':
+    '请先删除禁止命令，再删除最后一个允许命令。',
   'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
     '模式是命令前缀。末尾的 * 表示任意参数。禁止模式优先于允许模式。',
   'Choose an agent CLI to pick its built-in tools.':

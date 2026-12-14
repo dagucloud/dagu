@@ -1616,6 +1616,10 @@ export const baseEnglish = {
   'Add denied command': 'Add denied command',
   '* matches every command. Write a command prefix.':
     '* matches every command. Write a command prefix.',
+  'Add an allowed command before a denied one.':
+    'Add an allowed command before a denied one.',
+  'Remove the denied commands before the last allowed one.':
+    'Remove the denied commands before the last allowed one.',
   'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
     'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.',
   'Choose an agent CLI to pick its built-in tools.':

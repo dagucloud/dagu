@@ -1649,6 +1649,10 @@ export const baseGerman = {
   'Add denied command': 'Verbotenen Befehl hinzufügen',
   '* matches every command. Write a command prefix.':
     '* passt auf jeden Befehl. Schreibe einen Befehlspräfix.',
+  'Add an allowed command before a denied one.':
+    'Füge vor einem verbotenen Befehl einen erlaubten hinzu.',
+  'Remove the denied commands before the last allowed one.':
+    'Entferne die verbotenen Befehle vor dem letzten erlaubten.',
   'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
     'Ein Muster ist ein Befehlspräfix. Ein abschließendes * steht für beliebige Argumente. Ein Verbotsmuster hat Vorrang vor einem Erlaubnismuster.',
   'Choose an agent CLI to pick its built-in tools.':

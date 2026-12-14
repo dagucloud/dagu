@@ -1635,6 +1635,10 @@ export const baseJapanese = {
   'Add denied command': '拒否コマンドを追加',
   '* matches every command. Write a command prefix.':
     '* はすべてのコマンドに一致します。コマンドの接頭辞を書いてください。',
+  'Add an allowed command before a denied one.':
+    '拒否コマンドの前に許可コマンドを追加してください。',
+  'Remove the denied commands before the last allowed one.':
+    '最後の許可コマンドを削除する前に、拒否コマンドを削除してください。',
   'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
     'パターンはコマンドの接頭辞です。末尾の * は任意の引数を表します。拒否パターンは許可パターンより優先されます。',
   'Choose an agent CLI to pick its built-in tools.':
