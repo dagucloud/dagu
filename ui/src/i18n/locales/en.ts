@@ -6,6 +6,7 @@ import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
+import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -1582,6 +1583,17 @@ export const baseEnglish = {
   "Couldn't load the model choices.": "Couldn't load the model choices.",
   'Each entry of the model list names its own connection.':
     'Each entry of the model list names its own connection.',
+  'MCP servers': 'MCP servers',
+  'Add an MCP server': 'Add an MCP server',
+  'Run without a person': 'Run without a person',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    '{action} steps cannot use MCP servers in this version of Dagu.',
+  'Edit this in YAML': 'Edit this in YAML',
+  'Entry {number}': 'Entry {number}',
+  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
+    'Only the agent CLI claude can use MCP servers in this version of Dagu.',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    'These MCP servers share YAML through an anchor or alias. Edit them in YAML.',
   Routes: 'Routes',
   'Add entry': 'Add entry',
   Targets: 'Targets',
@@ -3582,6 +3594,7 @@ export const english = {
   ...connectionMessages.en,
   ...projectMessages.en,
   ...libraryMessages.en,
+  ...skillMessages.en,
   ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;

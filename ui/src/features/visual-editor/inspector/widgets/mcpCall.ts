@@ -3,7 +3,7 @@
 
 import type { FieldProps, UiSchema } from '@rjsf/utils';
 import { useEffect } from 'react';
-import { ConnectionProviderName } from '@/api/v1/schema';
+import { ConnectionGrant, ConnectionProviderName } from '@/api/v1/schema';
 import {
   CONNECTION_PROPERTY,
   connectionFits,
@@ -86,10 +86,6 @@ function toolsOf(
   switch (tools.state) {
     case 'none':
       return NONE;
-    case 'unlisted':
-      // A static mcp connection serves no mcp.call, which the step check
-      // reports at the connection.
-      return PLAIN;
     case 'unread':
     case 'loading':
       return LOADING;
@@ -137,7 +133,12 @@ export function mcpCallOf(
     ...call,
     connection,
     // A call with a url calls that endpoint, which the list does not hold.
-    tools: call.url ? PLAIN : toolsOf(connection, connections.refresh),
+    // A static mcp connection serves no mcp.call, which the step check
+    // reports at the connection.
+    tools:
+      call.url || connection.grant === ConnectionGrant.static
+        ? PLAIN
+        : toolsOf(connection, connections.refresh),
   };
 }
 
@@ -149,8 +150,11 @@ export function mcpCallOf(
 export function useMcpCall(props: FieldProps): McpCall {
   const connections = contextConnections(props.registry.formContext);
   const call = mcpCallOf(useObjectData(), connections);
+  // A static mcp connection serves no mcp.call, so its tools stay unread.
   const unread =
-    connections.state === 'ready' && call.connection?.tools.state === 'unread'
+    connections.state === 'ready' &&
+    call.connection?.tools.state === 'unread' &&
+    call.connection.grant !== ConnectionGrant.static
       ? call.connection.name
       : '';
   useEffect(() => {

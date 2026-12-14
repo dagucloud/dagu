@@ -11796,6 +11796,11 @@ export interface components {
             refreshTokenExpiresAt?: string;
             /** Format: date-time */
             refreshedAt?: string;
+            /**
+             * Format: int64
+             * @description Increases each time the connection's credential is replaced, as by a connect, a reconnect, or a rotation. Absent before the connection has a credential.
+             */
+            generation?: number;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
