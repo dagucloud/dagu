@@ -443,6 +443,8 @@ func TestAgentRunModelKeys(t *testing.T) {
 		{"{ provider: claude, connection: cle1, prompt: hello }", []string{"with.model", "needs a model"}},
 		{"{ provider: claude, effort: extreme, prompt: hello }", []string{"with.effort", "effort must be one of low, medium, high, xhigh, max"}},
 		{"{ provider: claude, effort: High, prompt: hello }", []string{"with.effort", "effort must be one of"}},
+		// qwen accepts no effort level on any protocol.
+		{"{ provider: qwen, connection: qwen-team, model: m, effort: high, prompt: hello }", []string{"with.effort", `effort_unsupported: the provider "qwen" accepts no effort level`}},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), tc.with)
 		require.Error(t, err, tc.with)

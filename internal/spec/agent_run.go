@@ -312,6 +312,13 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	add(err)
 	run.Effort, _, err = src.enum("effort", effortLevels...)
 	add(err)
+	// The protocol of the connection, which can narrow the levels, is known
+	// only at admission.
+	if run.Effort != "" && provider.Model() != nil {
+		if err := harnessEffortError(provider.Name, run.Effort); err != nil {
+			add(ir.NewValidationError(src.field("effort"), nil, err))
+		}
+	}
 	if number, present, err := src.integer("max_tool_iterations", 1); present {
 		add(err)
 		run.MaxToolIterations = &number
