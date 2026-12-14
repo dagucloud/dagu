@@ -64,24 +64,6 @@ func (d *DAG) HasSandboxedStep() bool {
 	return found
 }
 
-// NeedsSandbox reports whether a run of the DAG needs a worker with a
-// sandbox: the DAG or one of its local DAGs, which a child run may start in
-// the same process, has an agent.run step with sandbox: true.
-func (d *DAG) NeedsSandbox() bool {
-	if d == nil {
-		return false
-	}
-	if d.HasSandboxedStep() {
-		return true
-	}
-	for _, child := range d.LocalDAGs {
-		if child.HasSandboxedStep() {
-			return true
-		}
-	}
-	return false
-}
-
 // StepSecretScope tells which secrets of the run a step gets.
 type StepSecretScope struct {
 	// Scoped is false when the step gets each secret of the run, as in Spec 069.

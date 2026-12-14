@@ -134,7 +134,7 @@ service CoordinatorService {
 
   // FetchSkillFiles sends every file of a skill that a step of the caller's
   // attempt names, as the skills directory of the run's project holds it
-  // now (Spec 092). It sends no file when the skill has a version that the
+  // now (Spec 091). It sends no file when the skill has a version that the
   // request names.
   rpc FetchSkillFiles (FetchSkillFilesRequest) returns (stream SkillFileChunk);
 
@@ -167,9 +167,8 @@ message PollRequest {
   // worker that sends none claims only tasks of the default project's own
   // DAGs.
   bool projects = 6;
-  // The worker's sandbox.mode: "user", or empty when it has no sandbox.
-  // Only a worker with "user" claims a task that needs_sandbox.
-  string sandbox_mode = 7;
+  reserved 7;
+  reserved "sandbox_mode";
 }
 
 // Response message for polling a task.
@@ -287,15 +286,13 @@ message Task {
   // Skills that the steps of the definition list, as JSON: the snapshot the
   // run received when it was admitted. Empty when no step lists a skill.
   string skills_json = 53;
-  // Set by the coordinator when the definition or a local DAG has an
-  // agent.run step with sandbox: true, so only a worker with a sandbox
-  // claims the task.
-  bool needs_sandbox = 54;
+  reserved 54;
+  reserved "needs_sandbox";
   // Values of the secrets of the parent run that params, passed_envs or
   // previous_status carry. The child masks each, and its agent.run steps
   // never get one.
   repeated string parent_secrets = 55;
-  // Set by a coordinator that runs agent.run on a worker (Spec 092) on each
+  // Set by a coordinator that runs agent.run on a worker (Spec 091) on each
   // task that it hands to a worker. A worker refuses the agent.run steps of
   // a task without it.
   bool agent_run = 56;
@@ -413,7 +410,8 @@ message HeartbeatRequest {
   HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
   repeated string connection_consumers = 9; // As PollRequest.connection_consumers
   bool projects = 10; // As PollRequest.projects
-  string sandbox_mode = 11; // As PollRequest.sandbox_mode
+  reserved 11;
+  reserved "sandbox_mode";
 }
 
 // A reading of the resources of the machine a worker runs on, or of its

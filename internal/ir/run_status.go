@@ -126,18 +126,6 @@ func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
-// NoSandboxWorkerConditions are the conditions a run of a DAG with an
-// agent.run step with sandbox: true waits under when no healthy matching
-// worker has a sandbox. The scheduler's queue and the coordinator write the same pair.
-func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
-	return []DAGRunCondition{
-		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoSandboxWorkerRunnableMessage, checkedAt),
-		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoSandboxWorkerReadyMessage, checkedAt),
-	}
-}
-
 // NoAgentRunWorkerConditions are the conditions a run of a DAG with an
 // agent.run step on a model connection waits under when its matching workers
 // run every other consumer of its connections but not agent.run, as a worker
@@ -156,12 +144,6 @@ func NoAgentRunWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 const (
 	NoAgentRunWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker runs agent.run. Upgrade the matching workers."
 	NoAgentRunWorkerReadyMessage    = "No healthy matching worker runs agent.run. Upgrade the matching workers."
-)
-
-// Messages of NoSandboxWorkerConditions.
-const (
-	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step with sandbox: true, and no healthy matching worker reports sandbox.mode user. Set the block sandbox in the configuration of a worker that runs in a container."
-	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user. Set the block sandbox in the configuration of a worker that runs in a container."
 )
 
 // Messages of NoProjectWorkerConditions.

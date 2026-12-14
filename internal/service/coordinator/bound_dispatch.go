@@ -121,8 +121,7 @@ func (h *Handler) boundWorkerGone(ctx context.Context, node string, lastSeen, no
 // boundWorkerCannotServe reports whether the last heartbeat record of the
 // worker node the task is bound to says that it cannot take the task, and
 // the run error that says why: it has no projects, for a task of another
-// project, it does not run a connection consumer that the task uses, or it
-// reported no sandbox mode, for a task that needs one.
+// project, or it does not run a connection consumer that the task uses.
 func boundWorkerCannotServe(task *dispatch.DispatchTask, record dispatch.WorkerHeartbeatRecord) (string, bool) {
 	node := task.BoundNode
 	record = withLegacyConsumers(record)
@@ -133,8 +132,6 @@ func boundWorkerCannotServe(task *dispatch.DispatchTask, record dispatch.WorkerH
 	case !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, task.ConnectionConsumers):
 		shortfall := connectionShortfall([]dispatch.WorkerHeartbeatRecord{record}, nil, "", task.ConnectionConsumers)
 		return fmt.Sprintf("worker node %q: %v", node, shortfall), true
-	case !dispatch.MeetsSandboxNeed(record.SandboxMode, task.NeedsSandbox):
-		return fmt.Sprintf("worker node %q: %v", node, errNoSandboxWorkers), true
 	}
 	return "", false
 }
@@ -152,7 +149,7 @@ func (h *Handler) lastHeartbeat(ctx context.Context, workerID string) (*dispatch
 		}
 		return &dispatch.WorkerHeartbeatRecord{
 			WorkerID: workerID, Projects: info.projects, Version: info.version,
-			ConnectionConsumers: info.connectionConsumers, SandboxMode: info.sandboxMode,
+			ConnectionConsumers: info.connectionConsumers,
 		}, info.lastHeartbeatAt, nil
 	}
 	record, err := h.workerHeartbeatStore.Get(ctx, workerID)
