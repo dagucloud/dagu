@@ -152,7 +152,8 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 }
 
 // startTestBridge starts a bridge for the local DAGs lookup, quiet and boom,
-// as the tools of an agent step. The entry lookup fixes the input ID.
+// as the tools of an agent step. The entry lookup fixes the input ID and
+// leaves QUERY to the agent.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
 	bridge, _ := startTestBridgeWith(t, runs, 0, "", nil)
@@ -165,7 +166,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 	t.Helper()
 
 	locals := map[string]*ir.DAG{
-		"lookup": definedDAG("lookup", "Look up a ticket", "ID"),
+		"lookup": definedDAG("lookup", "Look up a ticket", "ID", "QUERY"),
 		"boom":   definedDAG("boom", "Always fails"),
 		"quiet":  definedDAG("quiet", "Publishes nothing"),
 	}
@@ -178,7 +179,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 	ctx = sandbox.WithStep(ctx, step)
 
 	registry, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{
-		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}}},
+		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}, "QUERY": {FromAI: true}}},
 		dagEntry("boom"),
 		dagEntry("quiet"),
 	}, skills)
@@ -273,14 +274,17 @@ func TestBridgeAuth(t *testing.T) {
 	assert.Empty(t, lastSession, "the bridge keeps no session")
 }
 
-// tools/list returns the catalog with no input, since the entries fix every
-// input. A call runs the DAG that the catalog checked as a child run outside
-// the sandbox, in a work directory of its own, with the fixed inputs, and
-// returns the outputs as JSON, {} for none. An unknown tool, a call with
-// arguments and a failed child run give a result with isError true that holds
-// no secret, and the bridge keeps serving.
+// tools/list returns the catalog with the inputs that the entries leave to
+// the agent. A call runs the DAG that the catalog checked as a child run
+// outside the sandbox, in a work directory of its own, with the fixed inputs
+// and the arguments of the agent as its params, and returns the outputs as
+// JSON, {} for none. An unknown tool, an argument for a fixed input and a
+// failed child run give a result with isError true that holds no secret, and
+// the bridge keeps serving. A call whose arguments hold a secret of the
+// run or of the attempt is refused before it reaches a child run.
 func TestBridgeCallsTheTools(t *testing.T) {
 	t.Parallel()
+	const refusedSecret = "tool call refused: the arguments hold a secret of the run or of the attempt"
 
 	runs := &childRuns{}
 	bridge := startTestBridge(t, runs)
@@ -301,8 +305,9 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	schema, err := json.Marshal(lookup.InputSchema)
 	require.NoError(t, err)
 	assert.NotContains(t, string(schema), `"ID"`, "a fixed input is not in the schema")
+	assert.Contains(t, string(schema), `"QUERY"`, "an input left to the agent is in the schema")
 
-	text, isError := call(t, ctx, session, "lookup", nil)
+	text, isError := call(t, ctx, session, "lookup", map[string]any{"QUERY": "refund"})
 	assert.False(t, isError)
 	assert.JSONEq(t, `{"answer":"42"}`, text)
 	text, isError = call(t, ctx, session, "quiet", map[string]any{})
@@ -315,7 +320,10 @@ func TestBridgeCallsTheTools(t *testing.T) {
 		want       string
 	}{
 		{"unknown tool", "hidden", nil, `tool "hidden" not found`},
-		{"arguments", "lookup", map[string]any{"ID": "other"}, "tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"},
+		{"fixed input", "lookup", map[string]any{"ID": "other"}, `tool "lookup" has no input "ID"`},
+		{"bridge secret", "lookup", map[string]any{"QUERY": bridge.Secret()}, refusedSecret},
+		{"relay secret in a name", "lookup", map[string]any{"x" + relaySecret: "1"}, refusedSecret},
+		{"relay secret deep in a value", "lookup", map[string]any{"QUERY": map[string]any{"q": relaySecret}}, refusedSecret},
 		{"failed child run", "boom", nil, "Tool execution failed with status: failed"},
 	} {
 		text, isError := call(t, ctx, session, tc.tool, tc.args)
@@ -328,7 +336,7 @@ func TestBridgeCallsTheTools(t *testing.T) {
 
 	recorded := runs.recorded()
 	require.Len(t, recorded, 3, "a refused call starts no child run")
-	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, outsideStep: true, parentWorkDir: testWorkDir,
+	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUERY":"refund"}`, outsideStep: true, parentWorkDir: testWorkDir,
 		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
 
@@ -337,6 +345,21 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	runs.mu.Unlock()
 	assert.Equal(t, []ir.SubDAGRun{{DAGRunID: ids[0], DAGName: "lookup"}, {DAGRunID: ids[1], DAGName: "quiet"}, {DAGRunID: ids[2], DAGName: "boom"}},
 		bridge.SubRuns(), "the record names the child run of each call, with no input value")
+
+	// The check reads the decoded arguments and the params of the child run,
+	// so the layout of the JSON text does not change it: a secret that only
+	// a layout spells refuses neither layout.
+	bridge.masker.Add(" : ")
+	callRaw := func(raw string) *mcpsdk.CallToolResult {
+		t.Helper()
+		result, err := bridge.handleCall(ctx, &mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Name: "lookup", Arguments: json.RawMessage(raw)}})
+		require.NoError(t, err, raw)
+		return result
+	}
+	for _, raw := range []string{`{"QUERY":"t-1"}`, `{"QUERY" : "t-1"}`} {
+		assert.False(t, callRaw(raw).IsError, raw)
+	}
+	assert.True(t, callRaw(`{"QUERY":"t : 1"}`).IsError, "a decoded value that holds the secret is refused")
 }
 
 // The bridge serves the tools of skills after the DAG tools. A call reads the

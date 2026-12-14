@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -54,9 +54,9 @@ type BridgeOptions struct {
 	// MaxToolCalls is the number of calls that the attempt can make. Zero
 	// means the default of 100.
 	MaxToolCalls int
-	// Secrets are the values that a result must not hold, such as the secrets
-	// of the run and the relay secret of the attempt. The bridge adds its own
-	// secret.
+	// Secrets are the values that a result and the arguments of a call must
+	// not hold, such as the secrets of the run and the secrets of the relay
+	// and of the MCP gateway of the attempt. The bridge adds its own secret.
 	Secrets []string
 	// DAGRunID and Step name what the secret is bound to, for the log.
 	DAGRunID string
@@ -222,7 +222,7 @@ func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 }
 
 // handleCall runs one tool call, after each call admitted before it. A call
-// over the limit, an unknown tool, a call of a DAG tool with arguments, a
+// over the limit, an unknown tool, a call whose arguments hold a secret, a
 // failed child run and a failed read of a skill give a result with isError
 // true; the attempt goes on.
 func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -259,14 +259,11 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	if _, ok := b.known[name]; !ok {
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
-	// A tool of skills reads the skill and the file from its arguments.
-	var arguments string
-	skillTool := b.executor.registry.isSkillTool(name)
-	if skillTool {
-		arguments = string(req.Params.Arguments)
-	} else if hasArguments(req.Params.Arguments) {
-		return b.errorResult("tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"), nil
+	// A refused call never reaches the log of the call or a child run.
+	if b.holdsSecret(name, req.Params.Arguments) {
+		return b.errorResult("tool call refused: the arguments hold a secret of the run or of the attempt"), nil
 	}
+	skillTool := b.executor.registry.isSkillTool(name)
 
 	// The call runs under the context of the step, as a child run outside the
 	// sandbox. A request that the client cancels ends the call too.
@@ -278,7 +275,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	results := b.executor.ExecuteToolCalls(callCtx, []llmpkg.ToolCall{{
 		ID:       "bridge",
 		Type:     "function",
-		Function: llmpkg.ToolCallFunction{Name: name, Arguments: arguments},
+		Function: llmpkg.ToolCallFunction{Name: name, Arguments: string(req.Params.Arguments)},
 	}})
 	call := results[0]
 	if call.Started {
@@ -299,14 +296,43 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}, nil
 }
 
-// hasArguments reports whether a call sends arguments: anything but nothing,
-// null or an empty object.
-func hasArguments(arguments json.RawMessage) bool {
+// holdsSecret reports whether the arguments of a call of the tool name hold
+// a secret of the bridge: in a decoded name or value at any depth, or in the
+// params that the child run would get. Arguments that do not decode hold
+// none, since the call fails before it starts a child run.
+func (b *Bridge) holdsSecret(name string, arguments json.RawMessage) bool {
 	var args map[string]any
-	if err := json.Unmarshal(arguments, &args); err != nil {
-		return len(strings.TrimSpace(string(arguments))) > 0
+	if len(arguments) > 0 {
+		if err := json.Unmarshal(arguments, &args); err != nil {
+			return false
+		}
 	}
-	return len(args) > 0
+	if holdsMatch(args, b.masker.Matches) {
+		return true
+	}
+	var fixed map[string]string
+	if info, ok := b.executor.registry.tools[name]; ok {
+		fixed = info.Fixed
+	}
+	return b.masker.Matches(buildParamString(applyFixedArgs(args, fixed)))
+}
+
+// holdsMatch reports whether matches finds a key or a value of value, a
+// decoded JSON value, at any depth.
+func holdsMatch(value any, matches func(string) bool) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, item := range v {
+			if matches(key) || holdsMatch(item, matches) {
+				return true
+			}
+		}
+		return false
+	case []any:
+		return slices.ContainsFunc(v, func(item any) bool { return holdsMatch(item, matches) })
+	default:
+		return matches(formatArgValue(v))
+	}
 }
 
 // resultText masks the secrets in text and cuts it at the result limit.

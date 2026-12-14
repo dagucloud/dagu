@@ -385,6 +385,16 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	defer conn.close(ctx)
 	secrets = append(secrets, conn.relay.Secret())
+	// The gateway and its listener end with the attempt. It starts first, so
+	// that the bridge refuses a call whose arguments hold its secret.
+	gateway, closeGateway, err := a.startGateway(ctx, registry, conn.stepLog)
+	if err != nil {
+		return err
+	}
+	defer closeGateway()
+	if gateway != nil {
+		secrets = append(secrets, gateway.Secret())
+	}
 	// The bridge, its listener and its child runs end with the attempt.
 	bridge, err := a.startBridge(ctx, registry, secrets)
 	if err != nil {
@@ -396,15 +406,6 @@ func (a *agentHarness) run(ctx context.Context) error {
 			a.subRuns = bridge.SubRuns()
 		}()
 		secrets = append(secrets, bridge.Secret())
-	}
-	// The gateway and its listener end with the attempt.
-	gateway, closeGateway, err := a.startGateway(ctx, registry, conn.stepLog)
-	if err != nil {
-		return err
-	}
-	defer closeGateway()
-	if gateway != nil {
-		secrets = append(secrets, gateway.Secret())
 	}
 	masker := masking.NewValueMasker(secrets)
 	// The system text lists the skills that the bridge serves, as the system

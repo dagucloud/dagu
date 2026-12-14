@@ -136,7 +136,6 @@ CLI agent also has its own tools. The author selects them in the category
 - [Spec 095: MCP Servers](095-mcp-servers.md)
 - [Spec 096: Skills](096-skills.md)
 - [Spec 102: Projects](102-projects.md)
-- [Spec 104: References to Agent Output](104-agent-output.md)
 
 ## Terms
 
@@ -287,8 +286,6 @@ The error gives the path of the key. An empty list is valid.
 
 To offer an action to a model, write a DAG with one step that runs the action.
 Then list the DAG in `dags`. The inputs of the action are the params of the DAG.
-On an `agent.run` step, the DAG reads an input that the model sets only in the
-forms of [Spec 104](104-agent-output.md#the-two-allowed-forms).
 
 The DAG is a DAG of the DAGs directory, or a DAG of the same file. A DAG that
 Dagu cannot find fails the step when it starts. The error names the DAG. The
@@ -301,12 +298,6 @@ A call runs the DAG as a child run, as
 [Spec 059](059-chat-completion.md#tool-calling) states for a DAG of the list
 form. The fixed inputs of the entry join the arguments of the model in the
 params of the child run.
-
-A tool DAG must not evaluate text that the model sets.
-[Spec 059](059-chat-completion.md#tool-calling) states the check of a
-`chat.completion` step. [Spec 104](104-agent-output.md#when-dagu-checks)
-states the check of an `agent.run` step: an input that the model sets is
-agent data.
 
 ### params
 
@@ -494,13 +485,6 @@ The schema is as follows.
   [Spec 032](032-agent-dag.md).
 - For any other step, the tool has no arguments.
 
-A tool step must not evaluate text that the model sets: an input of this
-schema. The target step fails when it starts if the template of the custom
-action puts such an input into a command, a script, a precondition or an
-`eval`. An env entry of the template whose value holds such an input counts
-as an input, as in [Spec 059](059-chat-completion.md#tool-calling). The child DAG of a `dag.run` tool step gets the check of a tool DAG in
-[Spec 059](059-chat-completion.md#tool-calling).
-
 A call resets the step and runs it. One call is one run, the retries and
 repeats of the step included. Calls to one tool step run one at a time,
 from one target or from several: a call made while the step runs waits for
@@ -642,8 +626,7 @@ The editor shows a note on a step with the list form of `tools`. It writes the
 key `dags` when the author first adds or removes a DAG tool.
 
 The editor shows the `params` of an entry of `dags` read-only, with the action
-"Edit this in YAML". The form does not edit `params` until D03 (#4189) decides
-`from_ai` on `agent.run`.
+"Edit this in YAML".
 
 The editor offers the skills that the API of
 [Spec 096](096-skills.md#the-api) lists. A pick writes the name in
@@ -690,7 +673,6 @@ These cases fail the step at run time.
 
 - a DAG of an entry of `dags` that Dagu cannot find
 - a `params` key that the schema does not declare
-- a tool DAG or a tool step that evaluates text that the model sets
 - an inline entry whose `url` or `headers` value holds a reference with no
   value. The error names the reference.
 - an inline entry on an `agent.run` or `harness.run` step whose `url` or
