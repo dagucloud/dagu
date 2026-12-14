@@ -1476,7 +1476,7 @@ The built-in agent CLIs. A CLI with protocols has a model adapter: it uses them 
 
 | CLI | `agent.run` | Protocols | `effort` | Built-in tools | `skills` | `harness.run` skills | Keys not taken |
 |-----|-------------|-----------|----------|----------------|----------|----------------------|----------------|
-| `aider` | text | None | None | None | None | No | `system`, `dags`, `max_tool_calls`, `tools`, `skills`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
+| `aider` | text | `openai-chat`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; None on `anthropic-messages`; None on `gemini-generate-content` | None | None | No | `system`, `dags`, `max_tool_calls`, `tools`, `skills`, `max_tool_iterations`, `mcp_servers`, `output_schema` |
 | `amp` | text | None | None | None | None | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `skills`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
 | `claude` | driven | `anthropic-messages` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search`, `shell` | Folders | Yes | None |
 | `cline` | driven | `anthropic-messages`, `openai-chat`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh` | `read`, `write+edit`, `search` | Folders | Yes | `output_schema` |

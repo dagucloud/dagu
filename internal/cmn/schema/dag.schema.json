@@ -7455,7 +7455,7 @@
       "allOf": [
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*aider[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*amp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },

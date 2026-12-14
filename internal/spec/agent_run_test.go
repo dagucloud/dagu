@@ -117,7 +117,7 @@ func TestAgentRunProvider(t *testing.T) {
 	}{
 		{"claude", "", "provider: claude", ir.AgentDriven, ""},
 		{"codex", "", "provider: codex", ir.AgentDriven, ""},
-		{"CLI with no driver", "", "provider: aider", ir.AgentText, ""},
+		{"CLI with no driver", "", "provider: cursor", ir.AgentText, ""},
 		{"harnesses entry", harnesses, "provider: my-cli", ir.AgentCustom, ""},
 		{"ACP entry", harnesses, "provider: acp-agent", ir.AgentACP, ""},
 		{"harnesses entry named claude", "harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", ir.AgentCustom, ""},
@@ -654,7 +654,7 @@ func TestAgentRunNeeds(t *testing.T) {
 		{"aider", "skills: []", "skills", "a skill delivery"},
 		{"aider", "skills: [missing]", "skills", "a skill delivery"},
 		{"aider", "max_tool_iterations: 3", "max_tool_iterations", "a turn limit"},
-		{"aider", "connection: openai-team", "connection", "a model adapter"},
+		{"cursor", "connection: openai-team", "connection", "a model adapter"},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: "+tc.provider+"\n      "+tc.with)
 		require.ErrorContains(t, err, fmt.Sprintf("with.%s': the provider %q lacks %s, which %s needs", tc.key, tc.provider, tc.capability, tc.key), tc.with)
