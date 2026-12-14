@@ -686,15 +686,15 @@ func openStatusFileWithRetry(path string) (*os.File, error) {
 
 func retryTransientStatusRead(op func() error) error {
 	err := op()
-	if err == nil || !isTransientStatusReadError(err) {
+	if err == nil || !isTransientStatusReadError(err, 0) {
 		return err
 	}
 
 	wait := 10 * time.Millisecond
-	for range 12 {
+	for retries := 1; retries <= 12; retries++ {
 		time.Sleep(wait)
 		err = op()
-		if err == nil || !isTransientStatusReadError(err) {
+		if err == nil || !isTransientStatusReadError(err, retries) {
 			return err
 		}
 		wait *= 2
@@ -706,12 +706,22 @@ func retryTransientStatusRead(op func() error) error {
 	return err
 }
 
-func isTransientStatusReadError(err error) bool {
+// statusMissingRetries bounds how often a status read on Windows tries again
+// to open a file that is not found.
+const statusMissingRetries = 4
+
+// isTransientStatusReadError reports whether a status read that failed with
+// err, after the given number of retries, may succeed when tried again.
+func isTransientStatusReadError(err error, retries int) bool {
 	if runtime.GOOS != "windows" || err == nil {
 		return false
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return false
+		// Replacing a file is not atomic for readers on Windows: while a
+		// compaction renames a new status file over the old one, an open can
+		// find no file at that name. A file that is really missing costs
+		// only these few short retries.
+		return retries < statusMissingRetries
 	}
 
 	msg := strings.ToLower(err.Error())

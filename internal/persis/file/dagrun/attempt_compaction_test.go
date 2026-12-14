@@ -148,6 +148,39 @@ func TestAttempt_CompactionKeepsReadersWhole(t *testing.T) {
 	assert.Less(t, info.Size(), int64(testMaxSize+4*len(pad)))
 }
 
+// Replacing a file is not atomic for readers on Windows: a read there can
+// find the status file missing while a compaction renames a new one over it,
+// so it opens the file again a few times before it fails. Elsewhere the
+// rename is atomic, and a missing file fails the read at once.
+func TestStatusReadRetriesMissingFile(t *testing.T) {
+	t.Parallel()
+
+	missing := &os.PathError{Op: "open", Path: "status.dat", Err: os.ErrNotExist}
+	tries := 0
+	err := retryTransientStatusRead(func() error {
+		tries++
+		if tries <= statusMissingRetries {
+			return missing
+		}
+		return nil
+	})
+	if runtime.GOOS != "windows" {
+		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.Equal(t, 1, tries)
+		return
+	}
+	require.NoError(t, err)
+
+	// A file that stays missing fails the read after those few retries.
+	tries = 0
+	err = retryTransientStatusRead(func() error {
+		tries++
+		return missing
+	})
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Equal(t, statusMissingRetries+1, tries)
+}
+
 // A record larger than the limit is not compacted at each write.
 func TestAttempt_CompactionSkipsSingleBigRecord(t *testing.T) {
 	t.Parallel()
