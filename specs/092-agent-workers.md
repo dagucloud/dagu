@@ -38,8 +38,8 @@ On main:
   other users, as [When isolation is lost](#when-isolation-is-lost) states.
 - On a worker, a `harness.run` attempt with a model connection sends its requests through the relay
   to the gateway in the coordinator, within the limits of [Spec 094](094-ai-gateway.md#status).
-- A worker reports the status of each step, with its child runs, to the coordinator. A task names
-  each skill of its DAG by its name, its description and its hash, and holds no file of a skill.
+- A worker reports the status of each step, with its child runs, to the coordinator. In a task, the
+  DAG names each skill by its name, its description and its hash, and holds no file of a skill.
 - A coordinator sends an attempt on a worker the files of a skill, from the skills directory of the
   run's project, as [The contract](#the-contract) states, also to a step of a child DAG of the same
   file that runs in the process of the worker.
@@ -336,8 +336,9 @@ The contract adds to what main has, the status of each step and the names of the
   ([Spec 090](090-agent-tools.md#skill-list)). A `claude` step mounts them under the access rules of
   [Spec 091](091-agent-node.md#skills-of-claude), with or without the sandbox. The coordinator sends
   an attempt only a skill that a step of its DAG, or of a DAG of the same file, names, and only while
-  the attempt runs. A skill that the worker cannot get whole fails the step, and a `claude` step
-  with `skills_mount`. The worker keeps the files of each version of a skill for the attempt in a
+  the attempt runs. It reads no skill outside the DAG directory of the run's project, also through a
+  link. A skill that the worker cannot get whole fails the step, and an `agent.run`
+  step with `skills_mount`. The worker keeps the files of each version of a skill for the attempt in a
   folder that only the worker user can write. When the skill still has a version that the worker
   keeps, the coordinator sends no file, and the step reads that folder after it checks the version
   again. The coordinator sends each version of a skill to an attempt at most three times: once, and

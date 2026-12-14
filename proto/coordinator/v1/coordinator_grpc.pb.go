@@ -164,8 +164,8 @@ type CoordinatorServiceClient interface {
 	RemoveWorker(ctx context.Context, in *RemoveWorkerRequest, opts ...grpc.CallOption) (*RemoveWorkerResponse, error)
 	// FetchSkillFiles sends every file of a skill that a step of the caller's
 	// attempt names, as the skills directory of the run's project holds it
-	// now (Spec 092). It sends no chunk when the skill still has the version
-	// that the request names.
+	// now (Spec 092). It sends no file when the skill has a version that the
+	// request names.
 	FetchSkillFiles(ctx context.Context, in *FetchSkillFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SkillFileChunk], error)
 	// ListMCPTools answers one page of the tools of an mcp connection that a
 	// step of the caller's attempt names in mcp_servers: those that every step
@@ -689,8 +689,8 @@ type CoordinatorServiceServer interface {
 	RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error)
 	// FetchSkillFiles sends every file of a skill that a step of the caller's
 	// attempt names, as the skills directory of the run's project holds it
-	// now (Spec 092). It sends no chunk when the skill still has the version
-	// that the request names.
+	// now (Spec 092). It sends no file when the skill has a version that the
+	// request names.
 	FetchSkillFiles(*FetchSkillFilesRequest, grpc.ServerStreamingServer[SkillFileChunk]) error
 	// ListMCPTools answers one page of the tools of an mcp connection that a
 	// step of the caller's attempt names in mcp_servers: those that every step

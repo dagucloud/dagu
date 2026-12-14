@@ -7,10 +7,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -43,6 +46,9 @@ const (
 	// attempt, so it fetches each once, and again only after a transfer that
 	// failed.
 	maxSkillFetchesPerAttempt = 3
+	// maxHeldSkillVersions bounds the versions of a skill that one request
+	// names as held by the worker.
+	maxHeldSkillVersions = 64
 	// maxSkillLedgers bounds the attempts whose transfers the coordinator
 	// counts. A full ledger refuses a new attempt.
 	maxSkillLedgers = 1024
@@ -56,17 +62,18 @@ const (
 var errSkillLedgerFull = status.Errorf(codes.ResourceExhausted, "%s: the coordinator counts the transfers of %d attempts already", skillFilesDenied, maxSkillLedgers)
 
 // skillTransfer is an authorized transfer of the files of one skill. Its
-// skill is nil when the caller holds the version already.
+// skill is nil when the caller holds the version already, which held names.
 type skillTransfer struct {
 	id      relayIdentity
 	attempt dagrun.Attempt
 	skill   *skill.Skill
+	held    string
 }
 
 // FetchSkillFiles sends every file of a skill that a step of the caller's
 // attempt names, as the skills directory of the run's project holds it now.
-// It sends no file when the skill still has the version that the caller
-// holds.
+// When the skill has a version that the caller holds, it sends no file and
+// names that version.
 func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, stream coordinatorv1.CoordinatorService_FetchSkillFilesServer) error {
 	ctx, cancel := context.WithTimeout(stream.Context(), skillTransferTimeout)
 	defer cancel()
@@ -74,8 +81,11 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 	if release != nil {
 		defer release()
 	}
-	if err != nil || t.skill == nil {
+	if err != nil {
 		return err
+	}
+	if t.skill == nil {
+		return stream.Send(&coordinatorv1.SkillFileChunk{HeldHash: t.held})
 	}
 	interval := h.relayRecheckInterval
 	if interval <= 0 {
@@ -123,6 +133,9 @@ func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.Fe
 	if req.GetStepName() == "" || req.GetSkillName() == "" {
 		return nil, nil, status.Error(codes.InvalidArgument, "step_name and skill_name are required")
 	}
+	if len(req.GetSkillHashes()) > maxHeldSkillVersions {
+		return nil, nil, status.Errorf(codes.InvalidArgument, "skill_hashes names more than %d versions", maxHeldSkillVersions)
+	}
 	id := relayIdentity{
 		workerID: req.GetWorkerId(), attemptKey: req.GetAttemptKey(), attemptID: req.GetAttemptId(),
 		claimToken: req.GetClaimToken(), dagName: req.GetDagName(), stepName: req.GetStepName(),
@@ -147,13 +160,14 @@ func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.Fe
 	if err != nil {
 		return nil, nil, err
 	}
-	t, err := h.authorizeSkill(ctx, id, lease, req.GetSkillName(), req.GetSkillHash())
+	t, err := h.authorizeSkill(ctx, id, lease, req.GetSkillName(), req.GetSkillHashes())
 	return t, release, err
 }
 
 // authorizeSkill runs the checks of authorizeSkillFiles that read the
-// attempt, its DAG and the skill. held is the version that the caller holds.
-func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *dispatch.DAGRunLease, name, held string) (*skillTransfer, error) {
+// attempt, its DAG and the skill. held are the versions that the caller
+// holds.
+func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *dispatch.DAGRunLease, name string, held []string) (*skillTransfer, error) {
 	attempt, err := h.authorizedAttempt(ctx, lease, skillFilesDenied)
 	if err != nil {
 		return nil, err
@@ -182,7 +196,11 @@ func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *d
 		return nil, status.Errorf(codes.PermissionDenied, "%s: the step %q of the DAG %q does not name the skill %q",
 			skillFilesDenied, id.stepName, stepDAG.Name, name)
 	}
-	sk, err := skill.NewStore(h.stores(ctx).SkillsDir).ReadValid(ctx, name)
+	store, err := projectSkills(h.stores(ctx).SkillsDir, name)
+	if err != nil {
+		return nil, err
+	}
+	sk, err := store.ReadValid(ctx, name)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, status.FromContextError(ctx.Err()).Err()
@@ -190,7 +208,8 @@ func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *d
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	t := &skillTransfer{id: id, attempt: attempt}
-	if sk.Hash == held {
+	if slices.Contains(held, sk.Hash) {
+		t.held = sk.Hash
 		return t, nil
 	}
 	if !h.skillTransfers.fetch(id.attemptKey, name+"@"+sk.Hash) {
@@ -199,6 +218,24 @@ func (h *Handler) authorizeSkill(ctx context.Context, id relayIdentity, lease *d
 	}
 	t.skill = sk
 	return t, nil
+}
+
+// projectSkills returns the store of the skills directory dir of a project
+// with its links resolved. It refuses a directory that its links take out of
+// the DAG directory that holds it, so a project never reads the skills of
+// another. The skill folder and its files cannot be links.
+func projectSkills(dir, name string) (*skill.Store, error) {
+	resolved, err := fileutil.ResolveExistingPathWithinBase(filepath.Dir(dir), filepath.Base(dir))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, status.Errorf(codes.FailedPrecondition, "skill %q no longer exists in the skills directory", name)
+	case errors.Is(err, fileutil.ErrPathEscapesBase):
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"skill %q: the skills directory of the run's project links outside the DAG directory of the project", name)
+	case err != nil:
+		return nil, status.Errorf(codes.FailedPrecondition, "skill %q: the skills directory of the run's project cannot be read", name)
+	}
+	return skill.NewStore(resolved), nil
 }
 
 // recheckSkillFiles runs the identity checks 1 to 3 again for an open

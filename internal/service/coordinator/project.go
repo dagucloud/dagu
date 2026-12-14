@@ -46,7 +46,8 @@ type ProjectStores struct {
 	// EventService records the events of the project's runs.
 	EventService *eventstore.Service
 	// SkillsDir is the skills directory of the project whose runs these are
-	// (Spec 090, "Skill files"). Empty serves no skill.
+	// (Spec 090, "Skill files"), a folder of its DAG directory, which holds
+	// every read of a skill. Empty serves no skill.
 	SkillsDir string
 }
 

@@ -12217,7 +12217,7 @@ type FetchSkillFilesRequest struct {
 	DagName       string                 `protobuf:"bytes,5,opt,name=dag_name,json=dagName,proto3" json:"dag_name,omitempty"`          // The attempt's DAG or a local DAG of its file
 	StepName      string                 `protobuf:"bytes,6,opt,name=step_name,json=stepName,proto3" json:"step_name,omitempty"`       // The step that names the skill
 	SkillName     string                 `protobuf:"bytes,7,opt,name=skill_name,json=skillName,proto3" json:"skill_name,omitempty"`
-	SkillHash     string                 `protobuf:"bytes,8,opt,name=skill_hash,json=skillHash,proto3" json:"skill_hash,omitempty"` // The version that the worker holds; empty when none
+	SkillHashes   []string               `protobuf:"bytes,8,rep,name=skill_hashes,json=skillHashes,proto3" json:"skill_hashes,omitempty"` // The versions that the worker holds, at most 64
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12296,11 +12296,11 @@ func (x *FetchSkillFilesRequest) GetSkillName() string {
 	return ""
 }
 
-func (x *FetchSkillFilesRequest) GetSkillHash() string {
+func (x *FetchSkillFilesRequest) GetSkillHashes() []string {
 	if x != nil {
-		return x.SkillHash
+		return x.SkillHashes
 	}
-	return ""
+	return nil
 }
 
 func (x *FetchSkillFilesRequest) SetWorkerId(v string) {
@@ -12331,21 +12331,21 @@ func (x *FetchSkillFilesRequest) SetSkillName(v string) {
 	x.SkillName = v
 }
 
-func (x *FetchSkillFilesRequest) SetSkillHash(v string) {
-	x.SkillHash = v
+func (x *FetchSkillFilesRequest) SetSkillHashes(v []string) {
+	x.SkillHashes = v
 }
 
 type FetchSkillFilesRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	WorkerId   string
-	AttemptKey string
-	AttemptId  string
-	ClaimToken string
-	DagName    string
-	StepName   string
-	SkillName  string
-	SkillHash  string
+	WorkerId    string
+	AttemptKey  string
+	AttemptId   string
+	ClaimToken  string
+	DagName     string
+	StepName    string
+	SkillName   string
+	SkillHashes []string
 }
 
 func (b0 FetchSkillFilesRequest_builder) Build() *FetchSkillFilesRequest {
@@ -12359,18 +12359,21 @@ func (b0 FetchSkillFilesRequest_builder) Build() *FetchSkillFilesRequest {
 	x.DagName = b.DagName
 	x.StepName = b.StepName
 	x.SkillName = b.SkillName
-	x.SkillHash = b.SkillHash
+	x.SkillHashes = b.SkillHashes
 	return m0
 }
 
 // One part of the files of a skill. A chunk with a path starts the file of
 // that path and size; its data and that of the chunks without a path that
-// follow are the content of the file, in order, until it has its size.
+// follow are the content of the file, in order, until it has its size. When
+// the skill has a version that the worker holds, the stream is one chunk
+// with held_hash alone.
 type SkillFileChunk struct {
 	state         protoimpl.MessageState `protogen:"hybrid.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // Relative to the skill folder, with / separators
 	Size          int64                  `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
-	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"` // At most 65536 bytes
+	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`                         // At most 65536 bytes
+	HeldHash      string                 `protobuf:"bytes,4,opt,name=held_hash,json=heldHash,proto3" json:"held_hash,omitempty"` // The version that the worker holds and the skill has now
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12421,6 +12424,13 @@ func (x *SkillFileChunk) GetData() []byte {
 	return nil
 }
 
+func (x *SkillFileChunk) GetHeldHash() string {
+	if x != nil {
+		return x.HeldHash
+	}
+	return ""
+}
+
 func (x *SkillFileChunk) SetPath(v string) {
 	x.Path = v
 }
@@ -12436,12 +12446,17 @@ func (x *SkillFileChunk) SetData(v []byte) {
 	x.Data = v
 }
 
+func (x *SkillFileChunk) SetHeldHash(v string) {
+	x.HeldHash = v
+}
+
 type SkillFileChunk_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Path string
-	Size int64
-	Data []byte
+	Path     string
+	Size     int64
+	Data     []byte
+	HeldHash string
 }
 
 func (b0 SkillFileChunk_builder) Build() *SkillFileChunk {
@@ -12451,6 +12466,7 @@ func (b0 SkillFileChunk_builder) Build() *SkillFileChunk {
 	x.Path = b.Path
 	x.Size = b.Size
 	x.Data = b.Data
+	x.HeldHash = b.HeldHash
 	return m0
 }
 
@@ -14037,7 +14053,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x14RemoveWorkerResponse\x128\n" +
 	"\x05state\x18\x01 \x01(\x0e2\".coordinator.v1.WorkerRemovalStateR\x05state\x12'\n" +
 	"\x0fcertificate_ids\x18\x02 \x03(\tR\x0ecertificateIds\x12\x1b\n" +
-	"\tworker_id\x18\x03 \x01(\tR\bworkerId\"\x8c\x02\n" +
+	"\tworker_id\x18\x03 \x01(\tR\bworkerId\"\x90\x02\n" +
 	"\x16FetchSkillFilesRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
@@ -14049,13 +14065,13 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\bdag_name\x18\x05 \x01(\tR\adagName\x12\x1b\n" +
 	"\tstep_name\x18\x06 \x01(\tR\bstepName\x12\x1d\n" +
 	"\n" +
-	"skill_name\x18\a \x01(\tR\tskillName\x12\x1d\n" +
-	"\n" +
-	"skill_hash\x18\b \x01(\tR\tskillHash\"L\n" +
+	"skill_name\x18\a \x01(\tR\tskillName\x12!\n" +
+	"\fskill_hashes\x18\b \x03(\tR\vskillHashes\"i\n" +
 	"\x0eSkillFileChunk\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data\"\xc1\x01\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\x12\x1b\n" +
+	"\theld_hash\x18\x04 \x01(\tR\bheldHash\"\xc1\x01\n" +
 	"\tMCPCaller\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +

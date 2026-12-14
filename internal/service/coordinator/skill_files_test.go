@@ -62,8 +62,11 @@ type skillRun struct {
 
 // skillRunOptions change the run of a test.
 type skillRunOptions struct {
-	project   dispatch.ProjectScope
-	runStatus ir.Status
+	project dispatch.ProjectScope
+	// linkedSkills makes the skills directory of the project a link to a
+	// folder outside its DAG directory.
+	linkedSkills bool
+	runStatus    ir.Status
 	// guide replaces the files of guide.
 	guide map[string]string
 	// leases wraps the lease store of the coordinator.
@@ -129,8 +132,15 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 		cfg.DAGRunRepository = runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{})
 		cfg.SkillsDir = t.TempDir()
 		cfg.ProjectsEnabled = true
+		projectSkills := skillsDir
+		if opts.linkedSkills {
+			projectSkills = filepath.Join(t.TempDir(), "skills")
+			if err := os.Symlink(skillsDir, projectSkills); err != nil {
+				t.Skipf("this system cannot make a link: %v", err)
+			}
+		}
 		cfg.Projects = oneProject{scope: opts.project, stores: &coordinator.ProjectStores{
-			Name: "weather", DAGRunRepository: repo, SkillsDir: skillsDir,
+			Name: "weather", DAGRunRepository: repo, SkillsDir: projectSkills,
 		}}
 	}
 	handler := coordinator.NewHandler(cfg)
@@ -207,9 +217,10 @@ func readSkill(t *testing.T, files runctx.SkillFiles, dagName, stepName, name st
 
 // A step on a worker gets every file of a skill that it names, with its
 // original bytes, and the worker keeps them for the attempt. A later read
-// gets no file again while the skill keeps its version, and gets the new
-// version after an edit. A step of a local DAG of the attempt's file gets
-// the skills that it names (Spec 092).
+// gets no file again while the skill has a version that the worker keeps,
+// also after edits that go back and forth between two versions, and gets
+// the new version after an edit. A step of a local DAG of the attempt's file
+// gets the skills that it names (Spec 092).
 func TestFetchSkillFiles(t *testing.T) {
 	t.Parallel()
 	r := newSkillRun(t, skillRunOptions{})
@@ -227,10 +238,17 @@ func TestFetchSkillFiles(t *testing.T) {
 		assert.Equal(t, guideSkill, got)
 	}
 
-	require.NoError(t, os.WriteFile(filepath.Join(r.skillsDir, "guide", "scripts", "run.sh"), []byte("echo bye\n"), 0o600))
-	got, err = readSkill(t, files, "agent-dag", "review", "guide")
-	require.NoError(t, err)
-	assert.Equal(t, "echo bye\n", got["scripts/run.sh"])
+	// Each version is sent once, so the reverts go beyond the fetches that
+	// the coordinator allows an attempt for each version.
+	script := filepath.Join(r.skillsDir, "guide", "scripts", "run.sh")
+	for range 4 {
+		for _, content := range []string{"echo bye\n", guideSkill["scripts/run.sh"]} {
+			require.NoError(t, os.WriteFile(script, []byte(content), 0o600))
+			got, err = readSkill(t, files, "agent-dag", "review", "guide")
+			require.NoError(t, err)
+			assert.Equal(t, content, got["scripts/run.sh"])
+		}
+	}
 
 	got, err = readSkill(t, files, "child", "review", "tone")
 	require.NoError(t, err)
@@ -238,13 +256,20 @@ func TestFetchSkillFiles(t *testing.T) {
 }
 
 // A run of a project other than the default one gets the skills of the
-// skills directory of its project.
+// skills directory of its project, and none through a skills directory that
+// links outside the DAG directory of the project.
 func TestFetchSkillFilesOfAProject(t *testing.T) {
 	t.Parallel()
-	r := newSkillRun(t, skillRunOptions{project: dispatch.ProjectScope{ID: "p1"}})
+	project := dispatch.ProjectScope{ID: "p1"}
+	r := newSkillRun(t, skillRunOptions{project: project})
 	got, err := readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", "guide")
 	require.NoError(t, err)
 	assert.Equal(t, guideSkill, got)
+
+	r = newSkillRun(t, skillRunOptions{project: project, linkedSkills: true})
+	got, err = readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", "guide")
+	require.ErrorContains(t, err, `skill "guide": the skills directory of the run's project links outside the DAG directory of the project`)
+	assert.Empty(t, got)
 }
 
 // The coordinator serves a skill only to the worker that holds the fresh
@@ -543,7 +568,8 @@ func TestFetchSkillFilesBrokenStream(t *testing.T) {
 // The worker does not trust the coordinator: it keeps only files at paths
 // that a skill can hold, that differ from the others by more than case or
 // Unicode normalization, whatever the file system, and within the limits of
-// a skill, and only a valid skill. A refused transfer leaves no file behind. The test sets the temporary folder, so it does not
+// a skill, and only a valid skill or a version that it keeps. A refused
+// transfer leaves no file behind. The test sets the temporary folder, so it does not
 // run in parallel.
 func TestFetchSkillFilesUntrusted(t *testing.T) {
 	skillMD := guideSkill["SKILL.md"]
@@ -587,6 +613,14 @@ func TestFetchSkillFilesUntrusted(t *testing.T) {
 		},
 		"too many files": {chunks: many, want: "more than 256 files"},
 		"no file":        {want: `skill "guide": the coordinator sent no file of the skill`},
+		"version not kept": {
+			chunks: []*coordinatorv1.SkillFileChunk{{HeldHash: strings.Repeat("a", 64)}},
+			want:   `skill "guide": the coordinator named a version that the worker does not keep`,
+		},
+		"files with a held version": {
+			chunks: with(&coordinatorv1.SkillFileChunk{HeldHash: strings.Repeat("a", 64)}),
+			want:   "the coordinator sent files with a version that the worker holds",
+		},
 		"invalid skill": {
 			chunks: []*coordinatorv1.SkillFileChunk{file("SKILL.md", "No front matter.\n")},
 			want:   `the files that the coordinator sent: skill "guide" is refused`,
