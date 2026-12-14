@@ -6,8 +6,8 @@ import type { ReactElement } from 'react';
 import { Switch } from '@/components/ui/switch';
 
 /**
- * A switch for a boolean whose default is false: on writes true, and off
- * removes the key.
+ * A switch for a boolean. It writes the value either way, so that off
+ * overrides a true that a merge key gives.
  */
 export function SwitchWidget({
   id,
@@ -21,7 +21,7 @@ export function SwitchWidget({
       id={id}
       checked={value === true}
       disabled={disabled || readonly}
-      onCheckedChange={(on) => onChange(on ? true : undefined)}
+      onCheckedChange={(on) => onChange(on)}
     />
   );
 }

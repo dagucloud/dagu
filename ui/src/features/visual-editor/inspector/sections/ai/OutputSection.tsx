@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useId, useMemo, useState, type ReactElement } from 'react';
-import { stringify } from 'yaml';
+import { isAlias, isMap, isNode, stringify, visit } from 'yaml';
 import { Switch } from '@/components/ui/switch';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
-import { parseDocumentAsServer, stepFieldShared } from '../../../doc';
+import {
+  parseDocumentAsServer,
+  stepFieldShared,
+  stepFieldYaml,
+} from '../../../doc';
 import { FieldIssues } from '../../FieldIssues';
-import { sameValue } from '../../formDiff';
 import { issuesUnder } from '../../issues';
 import { MonacoField } from '../../MonacoField';
 import { isPlainObject } from '../../paramsForm';
@@ -35,26 +38,34 @@ interface SchemaError {
   column?: number;
 }
 
-/** The schema of the editor's text: one YAML mapping, or its error. */
-function parseSchemaText(
-  text: string
-): { value: Record<string, unknown> } | { error: SchemaError } {
+/**
+ * The error of the editor's text, or null when it is one YAML mapping
+ * without anchors or aliases, which would reach outside the field.
+ */
+function schemaTextError(text: string): SchemaError | null {
   const doc = parseDocumentAsServer(text);
   const [first] = doc.errors;
   if (first) {
     const position = first.linePos?.[0];
     return {
-      error: {
-        message: first.message.split('\n')[0]!,
-        line: position?.line,
-        column: position?.col,
-      },
+      message: first.message.split('\n')[0]!,
+      line: position?.line,
+      column: position?.col,
     };
   }
-  const value: unknown = doc.toJS();
-  return isPlainObject(value)
-    ? { value }
-    : { error: { message: 'The output format must be a YAML mapping.' } };
+  if (!isMap(doc.contents)) {
+    return { message: 'The output format must be a YAML mapping.' };
+  }
+  let shares = false;
+  visit(doc.contents, (_, node) => {
+    if (isAlias(node) || (isNode(node) && node.anchor !== undefined)) {
+      shares = true;
+      return visit.BREAK;
+    }
+  });
+  return shares
+    ? { message: 'Edit the anchors and aliases of the output format in YAML.' }
+    : null;
 }
 
 export interface OutputSectionProps extends SectionProps {
@@ -64,10 +75,10 @@ export interface OutputSectionProps extends SectionProps {
 
 /**
  * The step key `output_schema` of an AI step: a switch adds a schema or
- * removes it, and the schema is YAML in a code field that writes it whole
- * on blur. A text with a syntax error shows the error and writes nothing.
- * A schema that is not a mapping, or that shares YAML nodes, is edited in
- * YAML.
+ * removes it, and the schema is YAML in a code field that writes its text,
+ * comments included, on blur. A text with an error shows the error and
+ * writes nothing. A schema that is not a mapping, and a step that shares
+ * YAML nodes, are edited in YAML.
  */
 export function OutputSection({
   step,
@@ -87,10 +98,14 @@ export function OutputSection({
     [docText, step.key]
   );
   const editable = isPlainObject(schema) && !shared;
-  const text = useMemo(
-    () => (editable ? stringify(schema).trimEnd() : ''),
-    [editable, schema]
-  );
+  const text = useMemo(() => {
+    if (!editable) return '';
+    const source =
+      docText === undefined
+        ? undefined
+        : stepFieldYaml(docText, step.key, [OUTPUT_SCHEMA_KEY]);
+    return source ?? stringify(schema).trimEnd();
+  }, [editable, docText, step.key, schema]);
   const [error, setError] = useState<SchemaError | null>(null);
   const write = (value: unknown) =>
     onEdit({
@@ -100,9 +115,14 @@ export function OutputSection({
       value,
     });
 
+  // The field path names the code field when it shows, so that an issue
+  // inside the schema focuses it.
   return (
-    <div className="space-y-2" data-field-path={OUTPUT_SCHEMA_KEY}>
-      <div className="flex items-center justify-between gap-2">
+    <div className="space-y-2">
+      <div
+        className="flex items-center justify-between gap-2"
+        data-field-path={on && editable ? undefined : OUTPUT_SCHEMA_KEY}
+      >
         <label
           htmlFor={switchId}
           className="text-xs font-medium text-muted-foreground"
@@ -112,7 +132,7 @@ export function OutputSection({
         <Switch
           id={switchId}
           checked={on}
-          disabled={readOnly || (on && !editable)}
+          disabled={readOnly || shared || (on && !editable)}
           onCheckedChange={(checked) => {
             setError(null);
             write(checked ? STARTER_SCHEMA : undefined);
@@ -123,7 +143,7 @@ export function OutputSection({
         <I18nText text="The answer takes the shape of a JSON schema, written as YAML." />
       </p>
       {on && editable && (
-        <div className="space-y-1">
+        <div className="space-y-1" data-field-path={OUTPUT_SCHEMA_KEY}>
           <MonacoField
             value={text}
             language="yaml"
@@ -132,11 +152,15 @@ export function OutputSection({
             ariaLabel={ts('Output format')}
             onChange={() => setError(null)}
             onCommit={(next) => {
-              const check = parseSchemaText(next);
-              if ('error' in check) {
-                setError(check.error);
-              } else if (!sameValue(check.value, schema)) {
-                write(check.value);
+              const failure = schemaTextError(next);
+              setError(failure);
+              if (!failure) {
+                onEdit({
+                  kind: 'setStepFieldYaml',
+                  step: step.key,
+                  path: [OUTPUT_SCHEMA_KEY],
+                  yaml: next,
+                });
               }
             }}
           />
@@ -153,7 +177,7 @@ export function OutputSection({
           )}
         </div>
       )}
-      {on && !editable && (
+      {(shared || (on && !editable)) && (
         <p className="text-xs text-muted-foreground">
           <I18nText text="Edit this in YAML" />
         </p>

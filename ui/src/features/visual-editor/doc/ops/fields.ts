@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  Document as YamlDocument,
   Scalar,
   YAMLMap,
   YAMLSeq,
@@ -297,6 +298,45 @@ export function opSetStepFields(
       }
     })
   );
+}
+
+/**
+ * Sets one field of a step entry, as `opSetStepField` does, to the node
+ * that `op.yaml` holds, with the comments of its text.
+ */
+export function opSetStepFieldYaml(
+  text: string,
+  op: Extract<DagEditOp, { kind: 'setStepFieldYaml' }>
+): EditResult {
+  const parsed = parseDocumentAsServer(op.yaml, { intAsBigInt: true });
+  const error = parsed.errors[0];
+  if (error) {
+    const first = error.message.split('\n')[0] ?? error.message;
+    return { ok: false, code: 'invalidYaml', message: first.replace(/:$/, '') };
+  }
+  return editDocument(
+    text,
+    guarded((doc) =>
+      setField(doc, op.step, op.path, parsed.contents ?? undefined)
+    )
+  );
+}
+
+/**
+ * The YAML text of the field at path of the step with key, with its
+ * comments, or undefined when the step lacks the field.
+ */
+export function stepFieldYaml(
+  text: string,
+  key: StepKey,
+  path: (string | number)[]
+): string | undefined {
+  const entry = findStep(parseDocumentAsServer(text), key)?.node;
+  const node = isMap(entry) ? entry.getIn(path, true) : undefined;
+  if (!isNode(node)) return undefined;
+  const fragment = new YamlDocument();
+  fragment.contents = node.clone();
+  return String(fragment).trimEnd();
 }
 
 function setField(

@@ -278,7 +278,35 @@ describe.skipIf(!realSchema)('AI step sections', () => {
 
     fireEvent.click(sandbox);
     fireEvent.blur(sandbox);
-    expect(step().with).not.toHaveProperty('sandbox');
+    expect(step().with).toMatchObject({ sandbox: false });
+  });
+
+  // Off overrides the sandbox that a merge key also gives.
+  it('turns off a sandbox that a merge key gives', () => {
+    const { step, text } = setup(
+      [
+        'x-sandboxed: &sandboxed',
+        '  sandbox: true',
+        'steps:',
+        '  - name: s',
+        '    action: agent.run',
+        '    with:',
+        '      <<: *sandboxed',
+        '      provider: claude',
+        '      prompt: hi',
+        '      sandbox: true',
+        '',
+      ].join('\n')
+    );
+    const sandbox = within(sectionOf('Limits')).getByRole('switch', {
+      name: 'sandbox',
+    });
+    expect(sandbox).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(sandbox);
+    fireEvent.blur(sandbox);
+    expect(step().with).toMatchObject({ sandbox: false });
+    expect(text()).toContain('      <<: *sandboxed\n');
   });
 
   it('edits output_schema of the step', async () => {
@@ -319,6 +347,104 @@ describe.skipIf(!realSchema)('AI step sections', () => {
 
     fireEvent.click(toggle);
     expect(step()).not.toHaveProperty('output_schema');
+  });
+
+  // The comments of the schema, and those typed in the field, stay.
+  it('keeps the comments of output_schema', async () => {
+    const { text } = setup(
+      [
+        'steps:',
+        '  - name: s',
+        '    action: agent.run',
+        '    with: { provider: claude, prompt: hi }',
+        '    output_schema:',
+        '      type: object',
+        '      properties:',
+        '        score:',
+        '          type: number # from 0 to 1',
+        '        note:',
+        '          type: string',
+        '      additionalProperties: false',
+        '',
+      ].join('\n')
+    );
+    const editor = await findFieldEditor();
+    expect(editor).toHaveValue(
+      [
+        'type: object',
+        'properties:',
+        '  score:',
+        '    type: number # from 0 to 1',
+        '  note:',
+        '    type: string',
+        'additionalProperties: false',
+      ].join('\n')
+    );
+
+    fireEvent.change(editor, {
+      target: {
+        value: [
+          'type: object',
+          'properties:',
+          '  score:',
+          '    type: number # from 0 to 1',
+          '  note:',
+          '    type: string # one line',
+          'additionalProperties: false',
+        ].join('\n'),
+      },
+    });
+    fireEvent.blur(editor);
+
+    expect(text()).toContain('type: number # from 0 to 1\n');
+    expect(text()).toContain('type: string # one line\n');
+  });
+
+  it('refuses an alias in output_schema', async () => {
+    const before = agent();
+    const { text } = setup(before);
+    fireEvent.click(
+      within(sectionOf('Output')).getByRole('switch', {
+        name: 'Require a specific output format',
+      })
+    );
+    const written = text();
+    expect(written).not.toBe(before);
+
+    const editor = await findFieldEditor();
+    fireEvent.change(editor, {
+      target: { value: 'type: object\nproperties: *missing' },
+    });
+    fireEvent.blur(editor);
+
+    expect(within(sectionOf('Output')).getByRole('alert')).toHaveTextContent(
+      'Edit the anchors and aliases of the output format in YAML.'
+    );
+    expect(text()).toBe(written);
+  });
+
+  // A schema added to an anchored step would reach the steps that merge it.
+  it('leaves output_schema of a shared step to the YAML editor', () => {
+    setup(
+      [
+        'steps:',
+        '  - &base',
+        '    name: s',
+        '    action: agent.run',
+        '    with: { provider: claude, prompt: hi }',
+        '  - <<: *base',
+        '    name: t',
+        '',
+      ].join('\n')
+    );
+    const output = sectionOf('Output');
+
+    expect(
+      within(output).getByRole('switch', {
+        name: 'Require a specific output format',
+      })
+    ).toBeDisabled();
+    expect(within(output).getByText('Edit this in YAML')).toBeVisible();
   });
 
   it('counts the issues of each section', () => {
@@ -362,6 +488,35 @@ describe.skipIf(!realSchema)('AI step sections', () => {
     expect(document.activeElement).toHaveRole('switch');
   });
 
+  it('focuses an issue path from Settings', async () => {
+    setup(
+      agent('colour: red') +
+        [
+          '    output_schema:',
+          '      type: object',
+          '      properties: { tool_calls: { type: string } }',
+          '',
+        ].join('\n')
+    );
+    const segment = (name: RegExp) =>
+      within(
+        screen.getByRole('group', { name: 'Part of the form to show' })
+      ).getByRole('button', { name });
+
+    fireEvent.click(segment(/^Settings/));
+    focusPath('with.colour');
+    expect(segment(/^Parameters/)).toHaveAttribute('aria-pressed', 'true');
+    expect(document.activeElement).toHaveAttribute(
+      'data-field-path',
+      'with.colour'
+    );
+
+    fireEvent.click(segment(/^Settings/));
+    focusPath('output_schema.properties.tool_calls');
+    expect(segment(/^Parameters/)).toHaveAttribute('aria-pressed', 'true');
+    expect(document.activeElement).toBe(await findFieldEditor());
+  });
+
   it('routes the paths of an AI step to its sections', () => {
     expect(sectionOfPath('with.sandbox', 'agent.run')).toBe('limits');
     expect(sectionOfPath('with.dags[0].name', 'agent.run')).toBe('tools');
@@ -369,7 +524,7 @@ describe.skipIf(!realSchema)('AI step sections', () => {
     expect(sectionOfPath('with.messages[1]', 'chat.completion')).toBe('prompt');
     expect(sectionOfPath('with', 'chat.completion')).toBe('prompt');
     expect(sectionOfPath('output_schema', 'agent.run')).toBe('output');
-    expect(sectionOfPath('with.colour', 'agent.run')).toBeNull();
+    expect(sectionOfPath('with.colour', 'agent.run')).toBe('parameters');
     expect(sectionOfPath('name', 'agent.run')).toBe('general');
     expect(sectionOfPath('with.url')).toBe('parameters');
   });

@@ -1554,7 +1554,6 @@ export const baseChinese = {
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     '这些 MCP 服务器通过锚点或别名共享 YAML。请在 YAML 中编辑。',
   'System message': '系统消息',
-  Tools: '工具',
   Skills: '技能',
   Limits: '限制',
   Options: '选项',
@@ -1567,6 +1566,8 @@ export const baseChinese = {
     '回答采用以 YAML 编写的 JSON Schema 的结构。',
   'Output format': '输出格式',
   'The output format must be a YAML mapping.': '输出格式必须是 YAML 映射。',
+  'Edit the anchors and aliases of the output format in YAML.':
+    '请在 YAML 中编辑输出格式的锚点和别名。',
   Routes: '路由',
   'Add entry': '添加条目',
   Targets: '目标',

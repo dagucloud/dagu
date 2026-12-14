@@ -1648,7 +1648,6 @@ export const baseFrench = {
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'Ces serveurs MCP partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
   'System message': 'Message système',
-  Tools: 'Outils',
   Skills: 'Compétences',
   Limits: 'Limites',
   Options: 'Options',
@@ -1662,6 +1661,8 @@ export const baseFrench = {
   'Output format': 'Format de sortie',
   'The output format must be a YAML mapping.':
     'Le format de sortie doit être un mappage YAML.',
+  'Edit the anchors and aliases of the output format in YAML.':
+    'Modifiez les ancres et les alias du format de sortie en YAML.',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
   Targets: 'Cibles',

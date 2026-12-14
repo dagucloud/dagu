@@ -28,7 +28,6 @@ const LONG_TEXT_NAMES = new Set([
   'query',
   'script',
   'sql',
-  'system',
   'template',
 ]);
 const LONG_TEXT_DESCRIPTION = /multi-?line|request body|script|template/i;
@@ -207,6 +206,8 @@ function modelSectionUiSchema(
 
 /** The key of agent.run that runs its CLI in the sandbox (Spec 103). */
 const SANDBOX_PROPERTY = 'sandbox';
+/** The key of the system message of agent.run and chat.completion. */
+const SYSTEM_PROPERTY = 'system';
 
 /**
  * Builds the uiSchema of a flat `with` schema: a connection field, which
@@ -220,7 +221,8 @@ const SANDBOX_PROPERTY = 'sandbox';
  * the select widgets of the theme. Nested objects, and the objects of
  * arrays, get their own entries. The config of a model step, by action,
  * gets its Model section (`modelSectionUiSchema`), whose titles translate
- * renders in the reader's language, and the sandbox key of agent.run is a
+ * renders in the reader's language. The system message of agent.run and
+ * chat.completion is a text area, and the sandbox key of agent.run is a
  * switch.
  */
 export function buildUiSchema(
@@ -254,6 +256,12 @@ export function buildUiSchema(
       uiSchema,
       modelSectionUiSchema(action, properties, uiSchema, translate)
     );
+  }
+  if (
+    (action === 'agent.run' || action === 'chat.completion') &&
+    properties.includes(SYSTEM_PROPERTY)
+  ) {
+    uiSchema[SYSTEM_PROPERTY] = { 'ui:widget': 'textarea' };
   }
   if (action === 'agent.run' && properties.includes(SANDBOX_PROPERTY)) {
     uiSchema[SANDBOX_PROPERTY] = {

@@ -1614,7 +1614,6 @@ export const baseJapanese = {
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'これらの MCP サーバーはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
   'System message': 'システムメッセージ',
-  Tools: 'ツール',
   Skills: 'スキル',
   Limits: '制限',
   Options: 'オプション',
@@ -1628,6 +1627,8 @@ export const baseJapanese = {
   'Output format': '出力形式',
   'The output format must be a YAML mapping.':
     '出力形式は YAML のマッピングにしてください。',
+  'Edit the anchors and aliases of the output format in YAML.':
+    '出力形式のアンカーとエイリアスは YAML で編集してください。',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',

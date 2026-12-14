@@ -1595,7 +1595,6 @@ export const baseEnglish = {
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'These MCP servers share YAML through an anchor or alias. Edit them in YAML.',
   'System message': 'System message',
-  Tools: 'Tools',
   Skills: 'Skills',
   Limits: 'Limits',
   Options: 'Options',
@@ -1609,6 +1608,8 @@ export const baseEnglish = {
   'Output format': 'Output format',
   'The output format must be a YAML mapping.':
     'The output format must be a YAML mapping.',
+  'Edit the anchors and aliases of the output format in YAML.':
+    'Edit the anchors and aliases of the output format in YAML.',
   Routes: 'Routes',
   'Add entry': 'Add entry',
   Targets: 'Targets',

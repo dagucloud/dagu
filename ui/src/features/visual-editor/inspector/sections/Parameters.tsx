@@ -234,7 +234,7 @@ function formChanges(
   ];
 }
 
-/** The keys of `with` that the schema lacks, read-only. */
+/** The keys of `with` that the schema lacks, read-only, each a focus target. */
 export function OtherKeys({
   entries,
 }: {
@@ -250,7 +250,7 @@ export function OtherKeys({
       </div>
       <ul className="space-y-0.5 text-xs">
         {entries.map(([key, value]) => (
-          <li key={key} className="flex gap-1">
+          <li key={key} className="flex gap-1" data-field-path={`with.${key}`}>
             <span className="font-mono text-foreground">{key}</span>
             <span className="truncate text-muted-foreground">
               {JSON.stringify(value)}

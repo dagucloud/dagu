@@ -27,6 +27,7 @@ import { AiSections } from './sections/ai/AiSections';
 import {
   aiActionOf,
   aiSectionOfPath,
+  aiSections,
   OUTPUT_SCHEMA_KEY,
   type AiAction,
   type AiSectionId,
@@ -53,7 +54,7 @@ type SectionId = 'general' | 'action' | 'parameters' | 'flow' | AiSectionId;
 /**
  * The section that shows a field path relative to the step, or null. A
  * step of an AI action, ai, has the sections of its action in place of
- * Parameters.
+ * Parameters, which keeps the keys of `with` that no section shows.
  */
 export function sectionOfPath(
   path: string,
@@ -62,10 +63,8 @@ export function sectionOfPath(
   const head = path.split(/[.[]/)[0] ?? '';
   if (GENERAL_FIELDS.includes(head)) return 'general';
   if (ACTION_FIELDS.includes(head)) return 'action';
-  if (ai) {
-    const section = aiSectionOfPath(ai, path);
-    if (section || head === 'with') return section;
-  }
+  const section = ai ? aiSectionOfPath(ai, path) : null;
+  if (section) return section;
   if (head === 'with') return 'parameters';
   if (FLOW_FIELDS.includes(head)) return 'flow';
   return null;
@@ -239,7 +238,11 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
     if (view.focusPath !== null) return;
     view.setSegment('parameters');
     setReveal((last) => ({
-      sections: ['general', 'parameters'],
+      sections: [
+        'general',
+        'parameters',
+        ...(ai ? aiSections(ai).map((section) => section.id) : []),
+      ],
       path: null,
       seq: (last?.seq ?? 0) + 1,
       naming:
@@ -247,7 +250,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
           ? 'id'
           : 'name',
     }));
-  }, [memory, props.model, step, split, view]);
+  }, [memory, props.model, step, split, view, ai]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -260,9 +263,6 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
   }, [reveal]);
   const revealKey = (section: SectionId) =>
     reveal?.sections.includes(section) ? reveal.seq : undefined;
-  // A new step opens every section of its parameters.
-  const aiRevealKey = (section: AiSectionId) =>
-    revealKey(section) ?? revealKey('parameters');
 
   const closeButton = (
     <Button
@@ -348,7 +348,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
   const parametersSection =
     hasAction &&
     (ai ? (
-      <AiSections {...parametersProps} action={ai} revealKey={aiRevealKey} />
+      <AiSections {...parametersProps} action={ai} revealKey={revealKey} />
     ) : (
       <Section
         title={<I18nText text="Parameters" />}

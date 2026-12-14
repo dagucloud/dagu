@@ -476,7 +476,7 @@ export function McpServersSection({
     <div className="space-y-1" data-field-path={`with.${MCP_SERVERS_PROPERTY}`}>
       <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
         <I18nText text="MCP servers" />
-        <KindBadge kind="mcp" />
+        {action !== 'harness.run' && <KindBadge kind="mcp" />}
       </div>
       {body}
       <FieldIssues issues={issues} />
