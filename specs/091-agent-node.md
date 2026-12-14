@@ -1756,6 +1756,161 @@ the event `session.error`, whose `errorType` tells the failure, and exits with 1
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
+## The provider `deepseek`
+
+`deepseek` runs `dsh`, the DeepSeek Harness, in its profile `headless`. It has every capability of
+[Capabilities](#capabilities) but the system channel and a schema input, and the built-in tools
+`read`, `write`, `edit` and `search`.
+
+Dagu mounts the whole folder of each skill of the step, as for `claude`, in
+`<agent directory>/skills/<name>/`, the only folder where the CLI looks for skills. dsh lists each
+skill with its description to the model, and its tool `skill` gives the text of `SKILL.md`. The
+model reads the other files of a skill with the tool `read`, when the step has it.
+
+For `max_tool_iterations` set to N, the relay of the attempt counts the model requests of the CLI,
+as for [`pi`](#the-provider-pi). dsh does not mark a compaction of the history, so every request
+counts. The attempt fails with the kind `error` and the reason `max_tool_iterations` after N
+requests.
+
+This version does not give `deepseek`:
+
+- `system`: dsh reads its system text as a template in which `{{name}}` has no escape, so it cannot
+  take the text of a step as written.
+- `output_schema`: dsh has no structured output, and Dagu never reads JSON from free text.
+- the built-in tool `shell`: the shell tool of dsh runs every command, and no pattern of `allow` or
+  `deny` limits it.
+- `mcp_servers` in `harness.run`: dsh calls a tool without asking only with `--approval-policy
+  never`, an option of its profile, and `harness.run` puts the arguments of the MCP gateway before
+  the profile.
+- `effort: max` on the protocol `gemini-generate-content`: dsh has no level above `xhigh` for the
+  Gemini API, and the attempt fails with the reason `turn_failed` before its first model request.
+
+### Command of `deepseek`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | stdin, after the arguments `-- -`. |
+| `connection` | No flag. The adapter of `deepseek` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `agent-default-model` of the patch layer of the adapter. |
+| `effort` | `reasoningEffort` of `agent-default-model`. |
+| `tools.builtin` | The patch layer of the attempt: `read`, `write` and `edit` are the tools of dsh of the same name, and `search` is its tools `glob` and `grep`. |
+| `dags` | The tool bridge, as the server `dagu`. See [Tool bridge of `deepseek`](#tool-bridge-of-deepseek). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu_gateway`. See [Tool bridge of `deepseek`](#tool-bridge-of-deepseek). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `skills` | The folder `skills` of the agent directory, and the tool `skill` of dsh. |
+| `max_tool_iterations` | No flag. The relay of the attempt refuses a model turn over the limit. |
+| `timeout_sec` | Dagu stops the step. |
+
+Dagu runs `dsh --profile headless`, then `--patch <file>` with the MCP servers of an attempt with a
+tool bridge or an MCP gateway, then `--patch <file>` with the settings of the attempt, then
+`--approval-policy never --json -- -`. The launcher of dsh reads `--patch` only before the first
+option of the profile. The CLI runs in the folder of [Working directory](#working-directory), with
+the prompt on stdin.
+
+| Arguments | Effect |
+| --- | --- |
+| `--profile headless` | The CLI runs one task with no terminal. |
+| `--patch <file>` | A patch layer: rows that change the entries of the profile, which dsh applies after the patch layer of `DSH_HOME`. Dagu writes it as JSON, which dsh reads as YAML with no tag. |
+| `--approval-policy never` | The CLI runs each call of a tool and asks no one. |
+| `--json` | The CLI writes one JSON event per line. |
+| `-- -` | The CLI reads the prompt from stdin, so a prompt that starts with `-` is not an option. |
+
+The patch layer of the attempt sets these entries of the profile:
+
+| Entry | Setting |
+| --- | --- |
+| `tool-fs` | The tools `read`, `write` and `edit` that the step has, and no `read_image` or `apply_patch`. |
+| `tool-fs-search` | Off unless the step has `search`. |
+| `skill-filesystem` | The folder `skills` of the agent directory, and no other folder of skills, so no skill of the user, of `DSH_HOME`, or of the project loads. |
+| `tool-skill` | Off for a step with no skills. |
+| `agent-instructions` | Off: no instruction file, such as `AGENTS.md`, reaches the model. |
+| `session-title-llm` | Off: the CLI sends no model request for the title of its session. |
+| `tool-bash`, `tool-pwsh`, `tool-jobs`, `tool-web`, `tool-todo`, `tool-goal`, `tool-subagent`, `tool-subagent-fork`, `tool-subagent-control`, `tool-agent-team`, `tool-workflow`, `mcp-resources` | Off: no tool that a key of [Spec 090](090-agent-tools.md) does not name. |
+
+dsh ignores a row whose entry it does not know, so the settings hold for the version that [Spec
+093](093-model-connections.md#clis) names. The config folder of the attempt is the `DSH_HOME` of
+dsh ([Spec 093](093-model-connections.md#clis)). It holds the patch layer of the adapter, and dsh
+keeps its profiles and sessions there. So no configuration, sign-in, MCP server, instruction file
+or skill of the user loads.
+
+#### Tool bridge of `deepseek`
+
+An attempt with a tool bridge or an MCP gateway gives the CLI its servers in a patch layer that only
+the user of the CLI can read:
+
+```json
+[{"insert":[{"id":"mcp-dagu","name":"@deepseek-ai/dsh-mcp-client","config":{"serverName":"dagu","transport":"streamable-http","url":"<url>","headers":{"Authorization":"Bearer <secret>"},"failOnStartupError":true,"toolCallTimeoutMs":<milliseconds>}}]}]
+```
+
+| Part | Effect |
+| --- | --- |
+| `url`, `headers` | The address of the server, and the secret of the attempt for it. |
+| `failOnStartupError` | The CLI writes a server that it cannot reach to stderr. It runs on without it either way. |
+| `toolCallTimeoutMs` | The time limit of the CLI for one call: `timeout_sec` of the step, rounded up to a millisecond, or 2147483647, about 24.8 days, the longest limit that dsh keeps, for a step with no `timeout_sec` or a longer one. |
+
+The CLI runs each call of a tool of a server and asks no one. dsh names a tool
+`mcp__<server>__<tool>`, with `_` for each character other than an ASCII letter, a digit, `_` or
+`-`, and ends a name that this changes with `_` and a hash of the server and the tool. It takes at
+most 64 characters for that name, so a tool of the bridge or of the MCP gateway with a longer name
+fails the step when it starts.
+
+**Check at start.** dsh connects to its MCP servers when it starts. It runs on without a server
+that it cannot reach, and can exit 0. When the bridge got no request with the secret of the attempt
+before the CLI ended, the attempt fails with the kind `error` and the reason `bridge_unavailable`,
+also when the CLI answered. The same holds for the MCP gateway, with the reason
+`gateway_unavailable`. A failure of the kind `auth_required` or `rate_limited` of the gateway of
+Spec 094 keeps its kind.
+
+### Stream of `deepseek`
+
+**Extraction.** The CLI writes one JSON event per line, and the event `final` last. Dagu ignores a
+line that is not JSON. The text result is the `text` of the event `final`. When that event does not
+decode, or a line after it is longer than Dagu reads or an object that does not decode, the answer
+is lost: the attempt fails with `no_result`.
+
+**tool_calls.** Each event `tool_call` is a call, in the order of the stream. A call that dsh
+refused, such as one of a tool that the attempt does not have, is in the list. A call of a tool of
+the bridge or of the MCP gateway stands for the first call that the server admitted, and that no
+earlier event stood for, whose tool dsh names as the event does. It takes the name of that call. A
+call that a server admitted and the stream does not list comes last.
+
+| Call | Name |
+| --- | --- |
+| `mcp__dagu__<name>` | The tool name of the admitted call, or `<name>` for a call that reached no server |
+| `mcp__dagu_gateway__<tool>` | The name that the MCP gateway gives the tool of the admitted call, or `<tool>` for a call that reached no server |
+| `read`, `write`, `edit` | `read`, `write`, `edit` |
+| `glob`, `grep` | `search` |
+| Any other name | The name that dsh gave |
+
+**Token counts.** The step records the `usage` of each event `status` of the phase `step_end`, one
+model request each. Its input tokens are `inputTokens`, `cacheReadTokens` and `cacheWriteTokens`,
+and its output tokens `outputTokens`, reasoning included.
+
+**Detection with deepseek.** The event `final` ends the turn of the CLI with a `reason`. dsh exits
+with 0 only for a completed turn, but also when a signal stops it, with no event `final`.
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, and the event `final` has the reason `completed`. |
+| `auth_required` | The reason of the event `final` has the error code `AUTH`. |
+| `rate_limited` | The reason of the event `final` has the error code `RATE_LIMIT`. dsh does not send a failed model request again. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| `turn_failed` | The event `final` has another reason, such as an error with another code. |
+| `exit` | The CLI exited with a code other than 0, and wrote no event `final` or one with the reason `completed`. A failed start writes no event `final`. |
+| `no_result` | The CLI exited with the code 0 and wrote no event `final`, or one that ended no turn, or Dagu lost the answer. |
+| `max_tool_iterations` | The relay of the attempt refused a model turn over the limit. See [The provider `deepseek`](#the-provider-deepseek). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `deepseek`](#tool-bridge-of-deepseek). |
+| `command`, `mcp_config`, `stdout` | Dagu could not write a patch layer or the result. |
+| `skills_mount` | Dagu could not mount a skill. See [Skills](#skills). |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
+
+The reason of an attempt of the kind `auth_required` or `rate_limited` is the name of the kind.
+
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section, for each [provider](#provider)
