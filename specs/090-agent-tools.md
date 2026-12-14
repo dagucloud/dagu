@@ -82,10 +82,14 @@ Implemented:
 - The slots of the canvas beside a step of the main lane, in their places
   for each direction of the graph, and the card of a slot with an entry,
   with the label of each kind of tool.
+- The inline entry of [MCP servers](#mcp-servers) on `chat.completion`,
+  and on `agent.run` and `harness.run` of `claude`, in a local run and on
+  a worker, with its errors of [Errors](#errors). The editor shows an
+  inline entry by its place, read-only, with "Edit this in YAML".
 
 Not implemented yet: the store of the versions of a skill; the key
-`tool_for`; the inline entry of `mcp_servers`; and the rest of the
-[UI contract](#ui-contract): the slots of a handler step. Each change that
+`tool_for`; and the rest of the [UI contract](#ui-contract): the slots of
+a handler step. Each change that
 implements a part of this spec updates this status.
 
 ## Scope
@@ -395,14 +399,17 @@ and the name `dagu`, which belongs to the tool bridge of Spec 091, are
 validation errors.
 
 Dagu resolves `url` and the `headers` values when the step starts. A value can
-hold a value reference, such as a secret. Dagu does not write a header value
-in a log or in a record.
+hold a value reference, such as a secret that the step gets
+([Spec 103](103-agent-sandbox.md#step-secrets)). Dagu does not write a header
+value in a log or in a record.
 
 The [MCP gateway](095-mcp-servers.md#mcp-gateway) of Spec 095 serves an
-inline entry. It sends the header values only to `url`, follows no redirect,
-and removes the values from what the server returns, so the agent never sees
-them. RFC 026 counts each tool of an inline entry as a write tool, as for a
-static connection. The gateway lists the tools when the step starts. A
+inline entry, in the process of the step, also on a worker. It sends the
+header values only to `url`, follows no redirect, and removes the values, and
+`url` past its host, from what the server returns, as for a static
+connection, so the agent never sees them. RFC 026 counts each tool of an
+inline entry as a write tool, as for a static connection. The gateway lists
+the tools when the step starts. A
 failed listing, or one of more than 1,000 tools or 1,000 pages, fails the step,
 as for a tool catalog of [Spec 107](107-connections.md#tool-catalog).
 
