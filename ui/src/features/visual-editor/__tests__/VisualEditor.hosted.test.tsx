@@ -2169,11 +2169,11 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Add a tool to ask' }));
     expect(document.activeElement).toBe(
-      control('with.dags', 'button', /Add Item/)
+      control('with.dags', 'button', /^Add a DAG$/)
     );
     fireEvent.click(screen.getByRole('button', { name: 'Add a skill to ask' }));
     expect(document.activeElement).toBe(
-      control('with.skills', 'button', /Add Item/)
+      control('with.skills', 'button', /^Add a skill$/)
     );
   });
 });
