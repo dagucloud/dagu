@@ -34,9 +34,9 @@ import (
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 )
 
-// fakeCLI builds testdata/<name>.go, with the MCP client of the tool bridge
-// that every fake shares, once for every test.
-func fakeCLI(name string) func() ([]byte, error) {
+// fakeCLI builds the fake CLI name from the files sources of testdata, once
+// for every test.
+func fakeCLI(name string, sources ...string) func() ([]byte, error) {
 	return sync.OnceValues(func() ([]byte, error) {
 		dir, err := os.MkdirTemp("", "spec091-"+name+"-")
 		if err != nil {
@@ -44,7 +44,11 @@ func fakeCLI(name string) func() ([]byte, error) {
 		}
 		defer func() { _ = fileutil.RemoveAll(dir) }()
 		path := filepath.Join(dir, name)
-		output, err := exec.Command("go", "build", "-o", path, "testdata/"+name+".go", "testdata/bridge_client.go").CombinedOutput()
+		args := []string{"build", "-o", path}
+		for _, source := range sources {
+			args = append(args, "testdata/"+source)
+		}
+		output, err := exec.Command("go", args...).CombinedOutput()
 		if err != nil {
 			return nil, fmt.Errorf("build the fake %s: %w\n%s", name, err, output)
 		}
@@ -62,8 +66,12 @@ func skipCodexLaunch(t *testing.T) {
 	}
 }
 
-// fakeCLIs are the fake CLIs of the agent providers.
-var fakeCLIs = map[string]func() ([]byte, error){"claude": fakeCLI("claude"), "codex": fakeCLI("codex")}
+// fakeCLIs are the fake CLIs of the agent providers, each with the MCP client
+// of the tool bridge that every fake shares.
+var fakeCLIs = map[string]func() ([]byte, error){
+	"claude": fakeCLI("claude", "claude.go", "bridge_client.go"),
+	"codex":  fakeCLI("codex", "codex.go", "bridge_client.go"),
+}
 
 // project is a project with the fake claude and codex first in the PATH of
 // dagu, and in workspace ops of its own home the model connections
@@ -232,26 +240,41 @@ func (p *project) stream(node *ir.Node) string {
 }
 
 // expectNotInFiles fails when a file of the project or of the home holds
-// text. It passes over a file that a running service removes during the
-// walk, and lock files, which Windows does not let others read.
+// text.
 func (p *project) expectNotInFiles(text string) {
 	p.t.Helper()
 	require.NotEmpty(p.t, text)
-	for _, dir := range []string{p.home, p.dagu.ProjectPath(".")} {
-		require.NoError(p.t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") {
-				return err
-			}
-			data, err := fileutil.ReadFile(path)
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			require.NoError(p.t, err)
-			require.NotContains(p.t, string(data), text, path)
-			return nil
-		}))
+	expectNotInDirs(p.t, text, p.home, p.dagu.ProjectPath("."))
+}
+
+// expectNotInDirs fails when a file under one of dirs holds text.
+func expectNotInDirs(t *testing.T, text string, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		eachFile(t, dir, func(path, data string) {
+			require.NotContains(t, data, text, path)
+		})
 	}
+}
+
+// eachFile calls visit with each file under dir and its text. It passes over
+// a file that a running service removes during the walk, and lock files,
+// which Windows does not let others read while a service holds the lock.
+func eachFile(t *testing.T, dir string, visit func(path, text string)) {
+	t.Helper()
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") {
+			return err
+		}
+		data, err := fileutil.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		require.NoError(t, err)
+		visit(path, string(data))
+		return nil
+	}))
 }
