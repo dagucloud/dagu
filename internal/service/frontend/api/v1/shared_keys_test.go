@@ -281,10 +281,10 @@ func TestSharedKeyInProjects(t *testing.T) {
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &conn)
 		return conn.Status
 	}
-	catalog := func(name string) apigen.ModelCatalog {
+	catalog := func(project, name string) apigen.ModelCatalog {
 		t.Helper()
 		var models apigen.ModelCatalog
-		server.Client().Get("/api/v1/connections/"+name+"/models?project=infra").WithBearerToken(token).
+		server.Client().Get("/api/v1/connections/"+name+"/models?project="+project).WithBearerToken(token).
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &models)
 		return models
 	}
@@ -307,6 +307,7 @@ func TestSharedKeyInProjects(t *testing.T) {
 	post("/api/v1/connections/local-team/models/reload?project=infra", nil, http.StatusOK, &reloaded)
 	require.Len(t, reloaded.Models, 1)
 	assert.Equal(t, "llama-4", reloaded.Models[0].Id)
+	assert.Equal(t, reloaded.Models, catalog("default", "local-team").Models, "the other project reads the key's one catalog")
 	var choices apigen.ModelChoiceListResponse
 	server.Client().Get(modelChoicesPath("infra", "report", "chat.completion")).WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &choices)
@@ -353,7 +354,7 @@ func TestSharedKeyInProjects(t *testing.T) {
 	// read, and for the one of the key created below, keeps them from
 	// writing after the test ends.
 	require.Eventually(t, func() bool {
-		refreshed := catalog("local-team").RefreshedAt
+		refreshed := catalog("infra", "local-team").RefreshedAt
 		return refreshed != nil && refreshed.After(rotatedAt)
 	}, 5*time.Second, 20*time.Millisecond)
 
@@ -373,5 +374,5 @@ func TestSharedKeyInProjects(t *testing.T) {
 
 	server.Client().Delete("/api/v1/oauth-apps/" + app.Id).WithBearerToken(token).ExpectStatus(http.StatusConflict).Send(t)
 	// The provider refuses the key of everyone.
-	require.Eventually(t, func() bool { return catalog("everyone").Error != nil }, 5*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return catalog("infra", "everyone").Error != nil }, 5*time.Second, 20*time.Millisecond)
 }

@@ -540,6 +540,6 @@ func invalidRequestBodyError() *Error {
 // that only an admin may create or change.
 var errServiceAccountNeedsAdmin = &Error{
 	Code:       api.ErrorCodeForbidden,
-	Message:    "Only an admin can manage a service account with a server-wide role, a workspace grant, or a grant on a project the caller does not manage",
+	Message:    "Only an admin can manage a service account with a server-wide role, or a grant on a project the caller does not manage",
 	HTTPStatus: http.StatusForbidden,
 }

@@ -11408,7 +11408,7 @@ export interface components {
         ShareOAuthAppRequest: {
             /** @description The projects that get a connection on the shared key. */
             projects?: string[];
-            /** @description Shares the key with every project, and with each project created later. Only while projects are on. */
+            /** @description Shares the key with every project, and with each project created later. */
             all?: boolean;
         };
         OAuthAppShares: {
