@@ -58,18 +58,20 @@ func TestAgentRunCodex(t *testing.T) {
 	args := run.file(t, "args")
 	match := codexBaseURL.FindStringSubmatch(args)
 	require.NotNil(t, match, args)
+	argv := strings.Split(strings.TrimSuffix(args, "\n"), "\n")
+	catalog := codexCatalogSetting.FindString(args)
+	require.NotEmpty(t, catalog, args)
 	assert.Equal(t, []string{
 		"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config",
+		"--cd", argv[6],
 		"--model", "gpt-5",
 		"--config", `model_reasoning_effort="high"`,
 		"--config", `model_provider="dagu"`,
 		"--config", `model_providers.dagu={name="dagu",base_url="` + match[1] + `",env_key="MODEL_RELAY_API_KEY",wire_api="responses"}`,
-		"--config", `approval_policy="never"`,
-		"--config", `sandbox_mode="read-only"`,
+		"--config", catalog,
 		"--config", `web_search="disabled"`,
 		"--config", `project_doc_max_bytes=0`,
 		"--config", `check_for_update_on_startup=false`,
-		"--config", `features.shell_tool=false`,
 		"--config", `features.view_image=false`,
 		"--config", `features.goals=false`,
 		"--config", `features.sleep_tool=false`,
@@ -84,22 +86,24 @@ func TestAgentRunCodex(t *testing.T) {
 		"--config", `otel.metrics_exporter="none"`,
 		"--config", `history.persistence="none"`,
 		"--config", `project_root_markers=[]`,
+		"--config", `approval_policy="never"`,
 		"--config", `default_permissions="dagu"`,
-		"--config", `permissions.dagu.filesystem={"/"="deny"}`,
+		"--config", `permissions.dagu.filesystem={":root"="deny"}`,
 		// The system text is one TOML string, also with a quote, a line end
 		// and a control character.
 		"--config", `developer_instructions="Be \"brief\".\n\tNo\u0001 nits."`,
 		"--", "-",
-	}, strings.Split(strings.TrimSuffix(args, "\n"), "\n"))
+	}, argv)
 	assert.Equal(t, "-p Review.", run.file(t, "stdin"), "the prompt is the whole stdin, which ends")
 	secret := env["MODEL_RELAY_API_KEY"]
 	assert.NotContains(t, args, secret)
 	assert.Empty(t, run.file(t, "config"), "CODEX_HOME holds no login and no config")
 	assert.Equal(t, env["CODEX_HOME"], env["HOME"], "HOME is the empty folder of the attempt")
 	// A step with no built-in tool runs the CLI in an empty folder of the
-	// attempt (Spec 091, "Working directory").
+	// attempt, which --cd names (Spec 091, "Working directory").
 	workDir := strings.TrimSpace(run.file(t, "pwd"))
 	assert.True(t, strings.HasPrefix(filepath.Base(workDir), "dagu-codex-work-"), workDir)
+	assert.Equal(t, filepath.Base(workDir), filepath.Base(argv[6]))
 
 	run.finish(t, `{"type":"thread.started","thread_id":"t-1"}
 {"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for gpt-5 not found."}}
@@ -229,6 +233,10 @@ func newCodexBridgeRun(t *testing.T, maxToolCalls int, timeout time.Duration, na
 	return cli
 }
 
+// codexCatalogSetting matches the setting of the model catalog of an
+// attempt, a file that the attempt writes.
+var codexCatalogSetting = regexp.MustCompile(`(?m)^model_catalog_json=".+"$`)
+
 // codexBridgeServer matches the setting of the server of the tool bridge,
 // and gives its URL and the time limit of a call.
 var codexBridgeServer = regexp.MustCompile(`^mcp_servers\.dagu=\{url="(http://127\.0\.0\.1:[0-9]+/mcp)",bearer_token_env_var="TOOL_BRIDGE_AUTH",required=true,default_tools_approval_mode="approve",tool_timeout_sec=([0-9]+)\}$`)
@@ -245,7 +253,7 @@ func bridgeOfCodex(t *testing.T, run *cliRun, callTimeout string) string {
 	require.NotNil(t, match, "the server of the bridge in %q", tail)
 	assert.Equal(t, callTimeout, match[2], "the time limit of a call")
 	assert.Equal(t, []string{
-		"--config", `permissions.dagu.filesystem={"/"="deny"}`,
+		"--config", `permissions.dagu.filesystem={":root"="deny"}`,
 		"--config", tail[3],
 		"--config", `developer_instructions="Be brief."`,
 		"--", "-",

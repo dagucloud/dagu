@@ -9,54 +9,82 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // codexSettings are the --config arguments that every attempt of codex gets
-// after those of its adapter (Spec 091 §The provider codex).
-var codexSettings = []string{
-	"--config", `approval_policy="never"`,
-	"--config", `sandbox_mode="read-only"`,
-	"--config", `web_search="disabled"`,
-	"--config", `project_doc_max_bytes=0`,
-	"--config", `check_for_update_on_startup=false`,
-	"--config", `features.shell_tool=false`,
-	"--config", `features.view_image=false`,
-	"--config", `features.goals=false`,
-	"--config", `features.sleep_tool=false`,
-	"--config", `features.plugins=false`,
-	"--config", `features.statsig_gates=false`,
-	"--config", `agents.enabled=false`,
-	"--config", `tools.experimental_request_user_input.enabled=false`,
-	"--config", `skills.include_instructions=false`,
-	"--config", `skills.bundled.enabled=false`,
-	"--config", `analytics.enabled=false`,
-	"--config", `feedback.enabled=false`,
-	"--config", `otel.metrics_exporter="none"`,
-	"--config", `history.persistence="none"`,
-	"--config", `project_root_markers=[]`,
-	"--config", `default_permissions="dagu"`,
-	"--config", `permissions.dagu.filesystem={"/"="deny"}`,
-}
+// after its model catalog, and codexNoTools those of an attempt with no
+// built-in tool after them (Spec 091 §The provider codex).
+var (
+	codexSettings = []string{
+		"--config", `web_search="disabled"`,
+		"--config", `project_doc_max_bytes=0`,
+		"--config", `check_for_update_on_startup=false`,
+		"--config", `features.view_image=false`,
+		"--config", `features.goals=false`,
+		"--config", `features.sleep_tool=false`,
+		"--config", `features.plugins=false`,
+		"--config", `features.statsig_gates=false`,
+		"--config", `agents.enabled=false`,
+		"--config", `tools.experimental_request_user_input.enabled=false`,
+		"--config", `skills.include_instructions=false`,
+		"--config", `skills.bundled.enabled=false`,
+		"--config", `analytics.enabled=false`,
+		"--config", `feedback.enabled=false`,
+		"--config", `otel.metrics_exporter="none"`,
+		"--config", `history.persistence="none"`,
+		"--config", `project_root_markers=[]`,
+	}
+	codexNoTools = []string{
+		"--config", `approval_policy="never"`,
+		"--config", `default_permissions="dagu"`,
+		"--config", `permissions.dagu.filesystem={":root"="deny"}`,
+	}
+)
 
-// codexArgs returns the arguments of an attempt of codex with model, the
-// --config arguments of the adapter in args, and extra after the settings.
+// codexArgs returns the arguments of an attempt of codex with no built-in
+// tool, with model, the working directory, the --config arguments of the
+// adapter and the model catalog in args, and extra after the settings.
 func codexArgs(t *testing.T, args []string, model string, effort bool, extra ...string) []string {
 	t.Helper()
-	at := slices.IndexFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "model_providers.dagu=") })
-	require.Positive(t, at, "the provider dagu in %q", args)
-	want := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config", "--model", model}
+	provider := slices.IndexFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "model_providers.dagu=") })
+	require.Positive(t, provider, "the provider dagu in %q", args)
+	catalog := slices.IndexFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "model_catalog_json=") })
+	require.Positive(t, catalog, "the model catalog in %q", args)
+	want := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config", "--cd", flagValue(t, args, "--cd"), "--model", model}
 	if effort {
 		want = append(want, "--config", `model_reasoning_effort="high"`)
 	}
-	want = append(want, "--config", `model_provider="dagu"`, "--config", args[at])
-	want = append(append(want, codexSettings...), extra...)
+	want = append(want, "--config", `model_provider="dagu"`, "--config", args[provider], "--config", args[catalog])
+	want = slices.Concat(want, codexSettings, codexNoTools, extra)
 	return append(want, "--", "-")
+}
+
+// codexModel is the entry of the model catalog of an attempt that decides
+// its tools.
+type codexModel struct {
+	Slug               string  `json:"slug"`
+	ToolMode           string  `json:"tool_mode"`
+	ShellType          string  `json:"shell_type"`
+	ApplyPatchToolType *string `json:"apply_patch_tool_type"`
+}
+
+// catalogModel returns the one model of the catalog that attempt 1 got.
+func catalogModel(t *testing.T, p *project) codexModel {
+	t.Helper()
+	var catalog struct {
+		Models []codexModel `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(p.file("catalog.1.txt")), &catalog))
+	require.Len(t, catalog.Models, 1)
+	return catalog.Models[0]
 }
 
 // The command of codex runs codex exec with JSON events, every setting of the
@@ -74,6 +102,8 @@ func TestCodexTextResult(t *testing.T) {
 
 	argv := p.argv(1)
 	require.Equal(t, codexArgs(t, argv, "gpt-5", true, "--config", `developer_instructions="Be brief."`), argv)
+	require.Equal(t, codexModel{Slug: "gpt-5", ToolMode: "direct", ShellType: "disabled"}, catalogModel(t, p),
+		"the catalog gives the model no tool of the CLI")
 	require.Equal(t, "text", p.file("stdin.1.txt"))
 	require.Equal(t, "0", p.file("home.1.txt"), "CODEX_HOME holds no login and no config")
 	home := p.file("codex_home.1.txt")
@@ -255,6 +285,68 @@ func TestCodexHomeOfEachAttempt(t *testing.T) {
 		require.NoDirExists(t, home, "CODEX_HOME ends with the attempt")
 	}
 	p.dagu.ExpectTextFileContent("review.out", "done\n")
+}
+
+// The shell tool gives the model the shell of codex: its working directory,
+// the working directory of the step, is an untrusted project of codex, so
+// the CLI runs only a command that a rule of CODEX_HOME allows. A deny
+// pattern forbids. The catalog gives no patch tool (Spec 091 §Built-in
+// tools of codex).
+func TestCodexShell(t *testing.T) {
+	t.Parallel()
+	skipCodexLaunch(t)
+	p := newProject(t)
+	p.start("codex_shell.yaml").ExpectExitCode(0)
+
+	argv := p.argv(1)
+	dir := flagValue(t, argv, "--cd")
+	require.Equal(t, p.file("workdir.1.txt"), dir, "the CLI runs in the working directory of the step")
+	require.Contains(t, argv, "projects={"+strconv.Quote(dir)+`={trust_level="untrusted"}}`)
+	require.Contains(t, argv, `sandbox_mode="read-only"`)
+	require.Equal(t, codexModel{Slug: "gpt-5", ToolMode: "direct", ShellType: "unified_exec"}, catalogModel(t, p))
+	require.Equal(t, `prefix_rule(pattern=["git","status"], decision="allow")
+prefix_rule(pattern=["git","diff"], decision="allow")
+prefix_rule(pattern=["git","diff","--cached"], decision="forbidden")
+`, p.file("rules.1.txt"))
+	p.dagu.ExpectTextFileContent("review.out", "done\n")
+}
+
+// write and edit give the model the patch tool of codex, with no sandbox and
+// no approval, and no shell (Spec 091 §Built-in tools of codex).
+func TestCodexPatchTool(t *testing.T) {
+	t.Parallel()
+	skipCodexLaunch(t)
+	p := newProject(t)
+	p.start("codex_patch.yaml").ExpectExitCode(0)
+
+	argv := p.argv(1)
+	require.Contains(t, argv, `approval_policy="never"`)
+	require.Contains(t, argv, `sandbox_mode="danger-full-access"`)
+	freeform := "freeform"
+	require.Equal(t, codexModel{Slug: "gpt-5", ToolMode: "direct", ShellType: "disabled", ApplyPatchToolType: &freeform}, catalogModel(t, p))
+	p.dagu.ExpectTextFileContent("review.out", "done\n")
+}
+
+// codex cannot turn on shell with write and edit, and has no read or search:
+// dagu validate names each such tool. A shell pattern with a "*" that is not
+// its final word fails the step before the CLI starts, since codex matches
+// no wildcard there (Spec 091 §Built-in tools of codex).
+func TestCodexBuiltinRefused(t *testing.T) {
+	t.Parallel()
+	result := harness.NewRunner(t).Run("validate", "invalid_codex_tools.yaml")
+	result.ExpectNonZeroExitCode()
+	output := result.Stdout() + result.Stderr()
+	require.Contains(t, output, `with.tools.builtin.write': the provider "codex" cannot turn on the built-in tool "write" with "shell"`)
+	require.Contains(t, output, `with.tools.builtin.edit': the provider "codex" cannot turn on the built-in tool "edit" with "shell"`)
+
+	skipCodexLaunch(t)
+	p := newProject(t)
+	result = p.start("codex_shell_wildcard.yaml")
+	result.ExpectNonZeroExitCode()
+	output = result.Stdout() + result.Stderr()
+	require.Contains(t, output, "agent attempt ended error (command)")
+	require.Contains(t, output, `"git * --force"`)
+	require.Zero(t, p.attempts(), "the CLI did not start")
 }
 
 // On Windows, a step of codex on a valid model connection fails before its

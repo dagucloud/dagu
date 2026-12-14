@@ -34,7 +34,7 @@ func TestValidateRejects(t *testing.T) {
 		{"invalid_harness_named_claude.yaml", []string{`with.connection': the provider "claude" lacks a model adapter, which connection needs`}},
 		{"invalid_provider_reference.yaml", []string{"field 'with.provider': provider must be a literal name, not a reference"}},
 		{"invalid_codex_builtin.yaml", []string{`with.tools.builtin.read': the provider "codex" has no built-in tool "read"`}},
-		{"invalid_mcp_servers.yaml", []string{`with.mcp_servers': the provider "codex" lacks an MCP gateway, which mcp_servers needs`}},
+		{"invalid_mcp_servers.yaml", []string{`with.mcp_servers': the provider "my-cli" lacks an MCP gateway, which mcp_servers needs`}},
 		{"invalid_mcp_servers_inline.yaml", []string{`with.mcp_servers[0].name': the name "dagu" belongs to the tool bridge`}},
 		{"invalid_tools_list.yaml", []string{"field 'with.tools': the list form of tools is valid on chat.completion only, and it is deprecated; an agent.run step lists its DAG tools in the key dags"}},
 		{"invalid_unknown_key.yaml", []string{`with.api_tokn: unknown field "api_tokn"`}},
