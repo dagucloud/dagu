@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -40,6 +41,22 @@ func (c *storeConnectionChecker) MCPGateway() runtime.MCPGateway {
 	return storeMCPGateway{checker: c}
 }
 
+// NewMCPGateway returns an MCP gateway that reads the connections of every
+// workspace and project from the store open returns, as the gateway of a
+// local run of a checker of NewStoreConnectionChecker does, and opens each
+// connection to a server with dial. A coordinator serves the steps on
+// workers with it (Spec 095 "On a Worker").
+func NewMCPGateway(
+	open func() (connection.Store, error),
+	locks connection.Locks,
+	catalogLocks connection.CatalogLocks,
+	onStatusChange func(context.Context, broker.StatusChange),
+	dial func(ctx context.Context, network, addr string) (net.Conn, error),
+) runtime.MCPGateway {
+	c := &storeConnectionChecker{open: open, locks: locks, catalogLocks: catalogLocks, onStatusChange: onStatusChange, dial: dial}
+	return c.MCPGateway()
+}
+
 // toolCatalog returns the reader of the tool catalogs, made on first use.
 func (c *storeConnectionChecker) toolCatalog() (*toolcatalog.Reader, *broker.Broker, error) {
 	if err := c.load(); err != nil {
@@ -55,8 +72,12 @@ func (c *storeConnectionChecker) toolCatalog() (*toolcatalog.Reader, *broker.Bro
 		if c.catalogErr != nil {
 			return
 		}
-		c.staticMCP = toolcatalog.NewStaticMCPLister(c.liveTokens, mcpprobe.New(nil))
-		c.gatewayMCP = toolcatalog.NewGatewayMCPLister(c.liveTokens, mcpprobe.New(nil))
+		probe := mcpprobe.New(nil)
+		if c.dial != nil {
+			probe = probe.WithDial(c.dial)
+		}
+		c.staticMCP = toolcatalog.NewStaticMCPLister(c.liveTokens, probe)
+		c.gatewayMCP = toolcatalog.NewGatewayMCPLister(c.liveTokens, probe)
 		c.catalog, c.catalogErr = toolcatalog.New(toolcatalog.Config{
 			Store:           c.store,
 			Locks:           c.catalogLocks,
@@ -79,7 +100,7 @@ type storeMCPGateway struct {
 func (storeMCPGateway) Admit(context.Context) error { return nil }
 
 // Attempt starts the gateway of one attempt of a step.
-func (g storeMCPGateway) Attempt() runtime.MCPAttempt {
+func (g storeMCPGateway) Attempt(string) runtime.MCPAttempt {
 	return &storeMCPAttempt{checker: g.checker, released: make(map[string]func())}
 }
 

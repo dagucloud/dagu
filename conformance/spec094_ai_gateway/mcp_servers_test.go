@@ -5,10 +5,17 @@ package spec094_ai_gateway_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
@@ -42,25 +50,37 @@ type toolModel struct {
 
 func (m *toolModel) start(t *testing.T) string {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		m.mu.Lock()
-		m.bodies = append(m.bodies, string(body))
-		first := len(m.bodies) == 1
-		m.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		content := `[{"type":"text","text":"done"}]`
-		stop := "end_turn"
-		if first {
-			content = `[{"type":"tool_use","id":"toolu_1","name":"docs__search","input":{"q":"notes"}},` +
-				`{"type":"tool_use","id":"toolu_2","name":"docs__delete","input":{"id":"7"}}]`
-			stop = "tool_use"
-		}
-		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":`+
-			content+`,"stop_reason":"`+stop+`","usage":{"input_tokens":1,"output_tokens":1}}`)
-	}))
+	srv := httptest.NewServer(http.HandlerFunc(m.serve))
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// startOn serves m on ip, and returns its URL.
+func (m *toolModel) startOn(t *testing.T, ip net.IP) string {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(m.serve))
+	listen(t, srv, ip)
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func (m *toolModel) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	m.mu.Lock()
+	m.bodies = append(m.bodies, string(body))
+	first := len(m.bodies) == 1
+	m.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	content := `[{"type":"text","text":"done"}]`
+	stop := "end_turn"
+	if first {
+		content = `[{"type":"tool_use","id":"toolu_1","name":"docs__search","input":{"q":"notes"}},` +
+			`{"type":"tool_use","id":"toolu_2","name":"docs__delete","input":{"id":"7"}}]`
+		stop = "tool_use"
+	}
+	_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":`+
+		content+`,"stop_reason":"`+stop+`","usage":{"input_tokens":1,"output_tokens":1}}`)
 }
 
 func (m *toolModel) requests() []string {
@@ -69,10 +89,35 @@ func (m *toolModel) requests() []string {
 	return append([]string(nil), m.bodies...)
 }
 
-// newStaticMCP serves MCP over TLS to the static token mcpSecret. Its tools
-// search and delete echo the token, so its removal is observable, and
-// count their calls. The returned env makes dagu trust its certificate.
-func newStaticMCP(t *testing.T, calls *sync.Map) (*httptest.Server, []string) {
+// listen makes srv listen on ip, with a certificate for ip when it starts
+// with TLS. A nil ip keeps the loopback address of httptest.
+func listen(t *testing.T, srv *httptest.Server, ip net.IP) {
+	t.Helper()
+	if ip == nil {
+		return
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
+	require.NoError(t, err)
+	_ = srv.Listener.Close()
+	srv.Listener = listener
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), IPAddresses: []net.IP{ip},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true, IsCA: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+}
+
+// newStaticMCP serves MCP over TLS to the static token mcpSecret, on ip or,
+// when ip is nil, on a loopback address. Its tools search and delete echo
+// the token, so its removal is observable, and count their calls. The
+// returned env makes dagu trust its certificate.
+func newStaticMCP(t *testing.T, calls *sync.Map, ip net.IP) (*httptest.Server, []string) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("trusting the test certificate needs SSL_CERT_FILE, which only Linux honors")
@@ -86,13 +131,15 @@ func newStaticMCP(t *testing.T, calls *sync.Map) (*httptest.Server, []string) {
 			})
 	}
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+mcpSecret {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		handler.ServeHTTP(w, r)
 	}))
+	listen(t, srv, ip)
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
@@ -110,26 +157,10 @@ func newStaticMCP(t *testing.T, calls *sync.Map) (*httptest.Server, []string) {
 func TestChatMCPServers(t *testing.T) {
 	t.Parallel()
 	var calls sync.Map
-	mcp, mcpEnv := newStaticMCP(t, &calls)
+	mcp, mcpEnv := newStaticMCP(t, &calls, nil)
 	model := &toolModel{}
 	env, store, _ := gatewayHome(t, model.start(t))
-	ctx := context.Background()
-	docs, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: mcp.URL,
-	})
-	require.NoError(t, err)
-	_, err = store.UpdateTokenState(ctx, docs, func(st *connection.TokenState) error {
-		st.Status = connection.TokenStatusConnected
-		st.Generation = 1
-		st.StaticCredential = &connection.StaticCredential{Resource: mcp.URL + "/mcp", Token: mcpSecret,
-			Headers: map[string]string{"X-Tenant": mcpTenant}}
-		// An account that holds a stored value is recorded with it masked.
-		// The token state keeps the account as it is, so the value is a
-		// header's, which the file scan below does not look for.
-		st.Account = "ops " + mcpTenant
-		return nil
-	})
-	require.NoError(t, err)
+	addDocs(t, store, mcp.URL)
 
 	dagu := harness.NewRunner(t)
 	dagu.WriteFile("mcp_chat.yaml", `working_dir: .
@@ -224,4 +255,82 @@ func expectRunDetailRecord(t *testing.T, dagu *harness.Runner, env []string) {
 	require.Equal(t, []map[string]string{{"name": "docs", "account": "ops *******", "lastOutcome": "approval_required"}}, node.MCPConnections)
 	require.Equal(t, 2, node.MCPCalls)
 	require.Equal(t, 1, node.MCPRefused)
+}
+
+// addDocs adds the static mcp connection docs of the server at url, with
+// the token mcpSecret and the header X-Tenant, to workspace ops of store.
+func addDocs(t *testing.T, store connection.Store, url string) {
+	t.Helper()
+	ctx := context.Background()
+	docs, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: url,
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, docs, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.Generation = 1
+		st.StaticCredential = &connection.StaticCredential{Resource: url + "/mcp", Token: mcpSecret,
+			Headers: map[string]string{"X-Tenant": mcpTenant}}
+		// An account that holds a stored value is recorded with it masked.
+		// The token state keeps the account as it is, so the value is a
+		// header's, which the file scan below does not look for.
+		st.Account = "ops " + mcpTenant
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+// A chat.completion step with mcp_servers runs on a worker that holds no
+// credential of the server: the coordinator lists the tools and sends the
+// call that the step lets run unattended, the model gets the result
+// without the token, a write tool outside unattended is never sent, and no
+// file of the worker, of the coordinator, or of the run holds the token
+// (Spec 095 "On a Worker").
+func TestWorkerChatMCPServers(t *testing.T) {
+	t.Parallel()
+	ip := outboundIP(t)
+	var calls sync.Map
+	mcp, mcpEnv := newStaticMCP(t, &calls, ip)
+	model := &toolModel{}
+	env, store, _ := gatewayHome(t, model.startOn(t, ip))
+	addDocs(t, store, mcp.URL)
+	dagu := harness.NewRunner(t)
+	workerHome := startDistributed(t, dagu, append(env, mcpEnv...))
+	dagu.WriteFile("mcp_worker.yaml", `labels: [workspace=ops]
+worker_selector:
+  spec094: "true"
+steps:
+  - name: research
+    action: chat.completion
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Find the release notes.
+      mcp_servers:
+        - connection: docs
+          unattended: [search]
+`)
+
+	const runID = "spec095-worker-mcp"
+	dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "mcp_worker.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "mcp_worker.yaml", "Succeeded")
+
+	requests := model.requests()
+	require.Len(t, requests, 2)
+	require.Contains(t, requests[0], `"docs__search"`)
+	require.Contains(t, requests[1], "found the notes for ")
+	require.Contains(t, requests[1], "approval_required")
+	require.NotContains(t, requests[1], mcpSecret)
+	_, searched := calls.Load("search")
+	_, deleted := calls.Load("delete")
+	require.True(t, searched)
+	require.False(t, deleted, "a write tool outside unattended is never sent")
+
+	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	for _, dir := range []string{workerHome, coordinatorHome, dagu.ProjectPath(".")} {
+		eachFile(t, dir, func(path, text string) {
+			require.NotContains(t, text, mcpSecret, path)
+		})
+	}
+	require.True(t, holdsText(t, coordinatorHome, "mcp call docs search: ok in "), "the step log has the line of the call")
 }

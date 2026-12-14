@@ -433,7 +433,7 @@ func TestMCPGatewayPending(t *testing.T) {
 	require.NoError(t, err)
 
 	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
-	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt()
+	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt("ask")
 	defer attempt.End()
 	_, err = attempt.Tools(ctx, conn)
 	require.ErrorIs(t, err, broker.ErrReconnectRequired)
@@ -478,7 +478,7 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 
 	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
 	gateway := checker.(agent.MCPGatewaySource).MCPGateway()
-	attempt := gateway.Attempt()
+	attempt := gateway.Attempt("ask")
 	defer attempt.End()
 	_, err = attempt.Call(ctx, conn, 1, "search", json.RawMessage(`{}`))
 	var cerr *runctx.MCPCallError
@@ -489,7 +489,7 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 	_, err = attempt.Account(ctx, conn, 1)
 	require.ErrorContains(t, err, "connection_changed")
 
-	next := gateway.Attempt()
+	next := gateway.Attempt("ask")
 	defer next.End()
 	account, err := next.Account(ctx, conn, 2)
 	require.NoError(t, err)

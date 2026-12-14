@@ -28,6 +28,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -280,9 +282,17 @@ func newCoordinator(
 		connections connection.Store
 		tokens      broker.Source
 		models      *aigateway.Gateway
+		mcp         runctx.MCPGateway
 	)
 	if cfg.ConnectionsEnabled {
 		connections, tokens, models = coordinatorConnections(ctx)
+		if connections != nil {
+			// The MCP gateway of steps on workers reads the same store, and
+			// dials no address of the coordinator's host (Spec 095).
+			mcp = agent.NewMCPGateway(ctx.serverStores.ConnectionStore, ctx.serverStores.ConnectionLocks(),
+				ctx.serverStores.ConnectionCatalogLocks(),
+				ctx.connectionStatusRecorder(eventstore.SourceServiceCoordinator).Record, coordinator.DialMCPServer)
+		}
 	}
 	// Create the handler with DAG-run status persistence and streamed log storage.
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
@@ -303,6 +313,7 @@ func newCoordinator(
 		ConnectionTokens:          tokens,
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
 		ModelGateway:              models,
+		MCPGateway:                mcp,
 		SkillsDir:                 ctx.projectSkillsDir(),
 		Projects:                  coordinatorProjectSource(cfg, projects),
 		ProjectsEnabled:           cfg.ProjectsEnabled,

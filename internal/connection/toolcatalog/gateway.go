@@ -268,6 +268,24 @@ func (c *TokenCall) Rejected(ctx context.Context) error {
 	return nil
 }
 
+// Account returns the account that state, the token state of conn, names,
+// with each stored value of state and conn's resource masked, as the MCP
+// gateway removes them from what a server returns (Spec 095 Credentials).
+func Account(conn *connection.Connection, state *connection.TokenState) string {
+	if state == nil || state.Account == "" {
+		return ""
+	}
+	cred := connection.StaticCredential{Resource: conn.Resource}
+	if state.StaticCredential != nil {
+		cred.Token, cred.Headers = state.StaticCredential.Token, state.StaticCredential.Headers
+	}
+	tokens := []string{state.RefreshToken}
+	for _, access := range state.AccessTokens {
+		tokens = append(tokens, access.Token)
+	}
+	return newTokenScrubber(cred, append(tokens, cred.Token)).mask(state.Account)
+}
+
 // newTokenScrubber returns a scrubber of cred's resource and of each token
 // in tokens.
 func newTokenScrubber(cred connection.StaticCredential, tokens []string) *scrubber {
@@ -297,6 +315,8 @@ func listingFailure(result mcpprobe.Result) error {
 		if result.Status >= 500 {
 			return fmt.Errorf("%w: %s", errUpstreamUnavailable, result.Reason())
 		}
+	case mcpprobe.AddressRefused:
+		return mcpprobe.ErrAddressRefused
 	case mcpprobe.Rejected, mcpprobe.Redirect, mcpprobe.NotMCP, mcpprobe.InsufficientScope:
 	}
 	return errors.New(result.Reason())

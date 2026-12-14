@@ -74,10 +74,9 @@ Implemented so far:
   and the end of the attempt one line of each for the calls past it. A run
   in which the gateway is not available fails the step with
   `gateway_unavailable`, and a child DAG that runs in the process of its
-  parent on a worker with `connection_forbidden`. No worker reports the
-  consumer `mcp_servers` yet, so no worker runs such a DAG. The
-  coordinator answers a connection that a DAG names only in
-  `mcp_servers` to a check-only request alone, as Spec 107
+  parent on a worker with `connection_forbidden`. The coordinator
+  answers a connection that a DAG names only in `mcp_servers` to a
+  check-only request alone, as Spec 107
   [Workers](107-connections.md#workers) states.
 - The node status of such a step records each connection of its
   `mcp_servers`, with its account and the outcome of its last call, and
@@ -93,8 +92,7 @@ Implemented so far:
   the limits of a request of [Limits](#limits) and `tool_not_offered`.
   The check at start of Spec 091
   [Stream of claude](091-agent-node.md#stream-of-claude) applies, and the
-  node status has the same record. As for `chat.completion`, no worker
-  runs such a DAG.
+  node status has the same record. No worker runs such a DAG yet.
 - The [Step Forms](#step-forms) of `chat.completion`, `agent.run`, and
   `harness.run`. The MCP servers of a `chat.completion` step, and of an
   `agent.run` step of `claude`, list the project's `mcp` connections, and
@@ -110,13 +108,36 @@ Implemented so far:
   across the step's `fallback` attempts. An attempt that exits with 0
   before the gateway accepted a request with its secret fails the step
   with `gateway_unavailable`. The node status has the same record, of the
-  final attempt. As for `chat.completion`, no worker runs such a DAG.
+  final attempt. No worker runs such a DAG yet.
+- `mcp_servers` on `chat.completion` on a worker, as [On a
+  Worker](#on-a-worker) states: the worker applies the policy of the
+  step, and the coordinator lists the tools in pages of at most 4 MiB
+  and sends each call, under its checks of the caller, the lease, the
+  attempt, and the steps of the name. A listing offers the tools that
+  every step of the name offers, unattended where every one lets them
+  run so. A request waits up to 10 seconds for the worker's report that
+  a step of the name runs, since that report follows the start. A call
+  is checked again when its turn comes and every 10 seconds while it
+  runs. Before each call the worker asks the coordinator whether the
+  connection and its generation still hold. The coordinator dials only
+  the addresses of a server's name that are not loopback or unspecified
+  addresses, and refuses one that has no other with
+  `connection_forbidden`. A worker reports the consumer `mcp_servers`,
+  and a coordinator that serves the gateway states it with each task.
+  Under another coordinator, admission asks nothing for a connection
+  that the DAG names only in `mcp_servers`, and a step with
+  `mcp_servers` fails when it starts with `gateway_unavailable`. As in a
+  local run, the gateway opens a session with the server for each call,
+  and closes it when the call ends. The coordinator keeps the state of an
+  attempt, which removes the tokens it sent from later answers, until the
+  attempt reports its end or its lease is gone. It writes the
+  process-log line of each call that it receives, and the worker writes
+  one for each call as in a local run.
 
-`mcp_servers` on `codex` and on ACP agents, `chat.completion` and the CLIs
-on a worker, and the [Connections Page](#connections-page) come later.
-Until then `dagu validate` refuses `mcp_servers` on `codex` `agent.run`
-steps, and on `harness.run` steps with an attempt of a provider other than
-`claude`.
+`mcp_servers` on `codex` and on ACP agents, the CLIs on a worker, and the
+[Connections Page](#connections-page) come later. Until then
+`dagu validate` refuses `mcp_servers` on `codex` `agent.run` steps, and on
+`harness.run` steps with an attempt of a provider other than `claude`.
 
 The gateway comes in this order, each step working on its own:
 
@@ -131,8 +152,7 @@ The gateway comes in this order, each step working on its own:
    when the step starts. Implemented.
 3. The calls of `chat.completion` in a local run. Implemented.
 4. The [Records](#records), `agent.run` of `claude` in a local run, and
-   `chat.completion` on a worker. The Records and `agent.run` of `claude`
-   in a local run are implemented.
+   `chat.completion` on a worker. All three are implemented.
 5. `harness.run` of `claude` in a local run, and the user interface. The
    step forms, and `harness.run` of `claude` in a local run, are
    implemented.
@@ -458,6 +478,8 @@ gateway in its process. A CLI reaches it through the
 
 ### Calls
 
+- The gateway opens a session with the server for each call, and closes
+  it when the call ends. This holds in a local run and on a worker.
 - The agent sees only tools. The gateway answers `initialize`, `ping`,
   and `tools/list` itself, from the pinned tools, and says that the list
   does not change. It passes `tools/call` on to the server. It refuses
@@ -585,7 +607,7 @@ The removal has limits:
 | One request to the server: connect, TLS, answer, and stream | 30 seconds |
 | An answer of the server to a call, decoded | 8 MiB |
 | Calls in flight to one server | 1. Later calls wait, in order |
-| The close of a server's session at the end of the attempt | 5 seconds, best effort |
+| The close of a server's session at the end of a call | 5 seconds, best effort |
 
 - `max_tool_calls` of Spec 091 does not limit the gateway, and the
   gateway's budget does not count the calls of the tool bridge.
@@ -667,12 +689,11 @@ A CLI step reaches the gateway of its attempt through one listener.
   `unattended` does not name, with `approval_required`. While a call
   runs, it checks the lease, the attempt, and the step again every 10
   seconds, and ends the call when a check fails.
-- The coordinator keeps one session with the server for each attempt,
-  step, connection, and credential generation, and at most 128 sessions
-  at a time. A session closes after 5 minutes without a call, and when
-  the lease of its attempt ends. A call that needs a new session while
-  128 are open gets `gateway_busy`. A call that an open session serves
-  never does.
+- The coordinator keeps the state of an attempt from its first listing
+  or call: the tokens it sent, which stay removed from its answers, and
+  the order of the calls to each server. It frees the state when the
+  attempt reports its end or its lease is gone, so it holds one per
+  running attempt that uses the gateway.
 - A call that the worker sends to the coordinator holds the attempt with
   the proof of its dispatch, the step, the connection, the tool's name on
   the server, and the arguments, at most 1 MiB in all. Its answer holds
@@ -680,7 +701,8 @@ A CLI step reaches the gateway of its attempt through one listener.
   8 MiB in all. A catalog comes in pages of at most
   4 MiB, and no listing mixes pages of two catalogs or of two credential
   generations. The answer to a listing names the account of the
-  connection.
+  connection's credential of that generation, with every stored value
+  removed.
 - A call whose answer the worker does not get within the 35 seconds of
   [Limits](#limits) gets `upstream_unavailable`. The worker cannot tell
   whether the server got the call, so the call counts as a call and not
@@ -804,7 +826,6 @@ the step goes on.
 | `auth_rejected` | Call | The server rejected the retried credential, and the connection stays `connected` |
 | `insufficient_scope` | Call | The server answered 403 with `insufficient_scope`. The error names the scope |
 | `upstream_unavailable` | Listing, call | A network failure, a timeout, a 5xx, or a refresh that failed for a reason that may pass. On a worker, also a call whose answer the worker never got from the coordinator |
-| `gateway_busy` | Call | On a worker, the call needs a new session while 128 are open. A call that an open session serves never gets it |
 | `request_too_large` | Call | On `chat.completion`, the arguments are over 1 MiB. On a worker, the request to the coordinator would be over 1 MiB, and the worker does not send it. A CLI's request over a limit of the listener gets the status 413 instead, with no MCP result |
 | `invalid_arguments` | Call | On `chat.completion`, the arguments are not a JSON object. The gateway does not send them |
 | `upstream_error` | Call | The server answered with an HTTP status that has no outcome of its own, such as 400 or 404, or did not answer as an MCP server, or its answer holds a stored value where removal would change the result ([Credentials](#credentials)) |
@@ -869,7 +890,10 @@ steps:
   `chat.completion` step of a local run calls a tool of a static
   connection through the gateway, a write tool outside `unattended` gets
   `approval_required` and is never sent, each call has its line in the
-  step log, and no file of the run holds the stored value.
+  step log, and no file of the run holds the stored value. In
+  `TestWorkerChatMCPServers` the step runs on a worker: the coordinator
+  lists the tools and sends the call, and no file of the worker, of the
+  coordinator, or of the run holds the stored value.
 - `conformance/spec091_agent_node/gateway_test.go`: an `agent.run` step
   of `claude` in a local run gets the server `dagu_gateway` with a new
   secret for each attempt and the allow rule of each offered tool, an

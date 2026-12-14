@@ -19,6 +19,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -27,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/oauthrefresh"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -59,7 +61,10 @@ type remoteConnections struct {
 	// inParentProcess marks the run of a child DAG in the process of its
 	// parent, whose steps cannot use the MCP gateway.
 	inParentProcess bool
-	now             func() time.Time
+	// servesMCP is set when the coordinator stated, with the task, that it
+	// serves the MCP gateway of steps on workers.
+	servesMCP bool
+	now       func() time.Time
 
 	mu    sync.Mutex
 	gates map[tokenKey]*oauthrefresh.Gate
@@ -82,13 +87,18 @@ type tokenKey struct {
 // again for the same token.
 const coordinatorTTLMargin = 2 * time.Second
 
-// errNoModelRelay fails a model connection whose binding comes from a
-// coordinator that does not relay the model requests of workers, so the step
-// fails before any request and uses no other credential.
 // errChildMCPServers fails a step with mcp_servers in a child DAG that runs
 // in the process of its parent on a worker (Spec 095 "On a Worker").
 var errChildMCPServers = errors.New("connection_forbidden: a step with mcp_servers cannot run in a child DAG that runs in the process of its parent on a worker; dispatch the child DAG to a worker of its own, such as with worker_selector")
 
+// errMCPCoordinatorUpgrade fails a step with mcp_servers under a
+// coordinator that does not serve the MCP gateway of steps on workers.
+var errMCPCoordinatorUpgrade = &runctx.MCPCallError{Outcome: runctx.MCPGatewayUnavailable,
+	Text: "the coordinator does not serve the MCP gateway of steps on workers; upgrade the coordinator"}
+
+// errNoModelRelay fails a model connection whose binding comes from a
+// coordinator that does not relay the model requests of workers, so the step
+// fails before any request and uses no other credential.
 var errNoModelRelay = aigateway.Fail(aigateway.ReasonRelayUnavailable,
 	"the coordinator does not relay the model requests of workers; upgrade the coordinator")
 
@@ -165,41 +175,325 @@ func (c *remoteConnections) ModelGateway(_, dagName string) runtime.ModelGateway
 	return relayGateway{relay: coordinator.NewModelRelay(client, c.owner, c.run, c.claimToken), run: c.run, dagName: dagName}
 }
 
-// MCPGateway returns the MCP gateway of the run: none for the run of a
-// dispatched attempt, as no worker serves the gateway yet, and for a child
-// DAG in the process of its parent one that refuses every step with
-// connection_forbidden.
+// MCPGateway returns the MCP gateway of the run: the coordinator's, which
+// holds the credentials, for the run of a dispatched attempt (Spec 095 "On a
+// Worker"). Under a coordinator that does not serve it, and for a child DAG
+// in the process of its parent, it refuses every step.
 func (c *remoteConnections) MCPGateway() runtime.MCPGateway {
 	if c.inParentProcess {
-		return childMCPGateway{}
+		return refusedMCPGateway{err: errChildMCPServers}
 	}
-	return nil
+	client, ok := c.client.(coordinator.MCPGatewayClient)
+	if !ok || !c.servesMCP {
+		return refusedMCPGateway{err: errMCPCoordinatorUpgrade}
+	}
+	return &remoteMCPGateway{conns: c, client: client}
 }
 
-// childMCPGateway is the MCP gateway of a child DAG that runs in the
-// process of its parent, and of each of its attempts.
-type childMCPGateway struct{}
+// refusedMCPGateway is an MCP gateway, and each of its attempts, that fails
+// every step with err.
+type refusedMCPGateway struct{ err error }
 
-func (childMCPGateway) Admit(context.Context) error { return errChildMCPServers }
+func (g refusedMCPGateway) Admit(context.Context) error { return g.err }
 
-func (g childMCPGateway) Attempt() runtime.MCPAttempt { return g }
+func (g refusedMCPGateway) Attempt(string) runtime.MCPAttempt { return g }
 
-func (childMCPGateway) End() {}
+func (refusedMCPGateway) End() {}
 
-func (childMCPGateway) Tools(context.Context, *connection.Connection) (*connection.Catalog, error) {
-	return nil, errChildMCPServers
+func (g refusedMCPGateway) Tools(context.Context, *connection.Connection) (*connection.Catalog, error) {
+	return nil, g.err
 }
 
-func (childMCPGateway) Account(context.Context, *connection.Connection, int64) (string, error) {
-	return "", errChildMCPServers
+func (g refusedMCPGateway) Account(context.Context, *connection.Connection, int64) (string, error) {
+	return "", g.err
 }
 
-func (childMCPGateway) Check(context.Context, *connection.Connection, int64) error {
-	return errChildMCPServers
+func (g refusedMCPGateway) Check(context.Context, *connection.Connection, int64) error {
+	return g.err
 }
 
-func (childMCPGateway) Call(context.Context, *connection.Connection, int64, string, json.RawMessage) (*runtime.MCPResult, error) {
-	return nil, errChildMCPServers
+func (g refusedMCPGateway) Call(context.Context, *connection.Connection, int64, string, json.RawMessage) (*runtime.MCPResult, error) {
+	return nil, g.err
+}
+
+// maxMCPListRestarts bounds how often a listing starts again because the
+// catalog changed between its pages.
+const maxMCPListRestarts = 3
+
+// remoteMCPGateway is the MCP gateway of a run on a worker. The worker
+// applies the policy of each step, and the coordinator lists the tools and
+// calls the servers, so no credential reaches the worker.
+type remoteMCPGateway struct {
+	conns  *remoteConnections
+	client coordinator.MCPGatewayClient
+}
+
+func (*remoteMCPGateway) Admit(context.Context) error { return nil }
+
+func (g *remoteMCPGateway) Attempt(step string) runtime.MCPAttempt {
+	return &remoteMCPAttempt{gateway: g, step: step, pins: make(map[string]remoteMCPPin)}
+}
+
+// remoteMCPAttempt is the gateway of one attempt of a step on a worker.
+type remoteMCPAttempt struct {
+	gateway *remoteMCPGateway
+	step    string
+
+	mu sync.Mutex
+	// pins holds, by connection name, the catalog that the attempt started
+	// with.
+	pins map[string]remoteMCPPin
+}
+
+var _ runctx.MCPAttendedTools = (*remoteMCPAttempt)(nil)
+
+// remoteMCPPin is the connection and the credential generation of the
+// catalog that an attempt started with, the account that the coordinator
+// listed with it, the tools of the last listing that need an approval, and
+// lost, the outcome that holds for the rest of the attempt once a listing
+// or a check showed that the connection changed.
+type remoteMCPPin struct {
+	id         string
+	generation int64
+	account    string
+	attended   map[string]bool
+	lost       *runctx.MCPCallError
+}
+
+// remoteMCPListing is a catalog as the coordinator listed it, of the
+// connection with the ID id, and the account of its credential.
+type remoteMCPListing struct {
+	catalog  *connection.Catalog
+	id       string
+	account  string
+	attended map[string]bool
+}
+
+func (a *remoteMCPAttempt) caller() *coordinatorv1.MCPCaller {
+	c := a.gateway.conns
+	return &coordinatorv1.MCPCaller{
+		WorkerId: c.run.WorkerID, AttemptKey: c.run.AttemptKey, AttemptId: c.run.AttemptID,
+		ClaimToken: c.claimToken, DagName: c.run.DAGName, StepName: a.step,
+	}
+}
+
+// Tools lists conn's catalog through the coordinator, page by page. The
+// first listing of the attempt pins the connection and its generation; a
+// later one that shows another, or fails with connection_changed or
+// reconnect_required, makes Check fail.
+func (a *remoteMCPAttempt) Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error) {
+	listing, err := a.list(ctx, conn.Name)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	pin, pinned := a.pins[conn.Name]
+	switch {
+	case err != nil:
+		if pinned {
+			a.lose(conn.Name, pin, err)
+		}
+		return nil, err
+	case !pinned:
+		pin = remoteMCPPin{id: listing.id, generation: listing.catalog.Generation, account: listing.account}
+	case pin.id != listing.id || pin.generation != listing.catalog.Generation:
+		pin.lost = &runctx.MCPCallError{Outcome: runctx.MCPConnectionChanged,
+			Text: fmt.Sprintf("connection %q was rotated, reconnected, removed, or replaced since the attempt started", conn.Name)}
+	}
+	pin.attended = listing.attended
+	a.pins[conn.Name] = pin
+	return listing.catalog, nil
+}
+
+// lose keeps err in pin when it is a connection_changed or
+// reconnect_required, which holds for the rest of the attempt. The caller
+// holds a.mu.
+func (a *remoteMCPAttempt) lose(name string, pin remoteMCPPin, err error) {
+	var cerr *runctx.MCPCallError
+	if errors.As(err, &cerr) && (cerr.Outcome == runctx.MCPConnectionChanged || cerr.Outcome == runctx.MCPReconnectRequired) {
+		pin.lost = cerr
+		a.pins[name] = pin
+	}
+}
+
+// Attended reports whether the coordinator's last listing of conn showed
+// tool as one that some step of the name does not let run unattended.
+func (a *remoteMCPAttempt) Attended(conn *connection.Connection, tool string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.pins[conn.Name].attended[tool]
+}
+
+// list reads every page of the catalog of the connection named name, and
+// starts again when the catalog changes between pages.
+func (a *remoteMCPAttempt) list(ctx context.Context, name string) (*remoteMCPListing, error) {
+	for restarts := 0; ; restarts++ {
+		listing, restart, err := a.listOnce(ctx, name)
+		if !restart {
+			return listing, err
+		}
+		if restarts == maxMCPListRestarts {
+			return nil, &runctx.MCPCallError{Outcome: runctx.MCPUpstreamUnavailable,
+				Text: fmt.Sprintf("the tools of connection %q changed during each of %d listings", name, maxMCPListRestarts+1)}
+		}
+	}
+}
+
+func (a *remoteMCPAttempt) listOnce(ctx context.Context, name string) (*remoteMCPListing, bool, error) {
+	c := a.gateway.conns
+	var listing *remoteMCPListing
+	cursor := ""
+	for {
+		resp, err := a.gateway.client.ListMCPTools(ctx, c.owner, &coordinatorv1.ListMCPToolsRequest{
+			Caller: a.caller(), Connection: name, Cursor: cursor,
+		})
+		switch {
+		case err != nil:
+			return nil, false, mcpRPCError(err)
+		case resp.GetError() != nil:
+			return nil, false, mcpGatewayError(resp.GetError(), c.now())
+		case resp.GetRestart():
+			return nil, true, nil
+		}
+		if listing == nil {
+			listing = &remoteMCPListing{
+				id: resp.GetConnectionId(),
+				catalog: &connection.Catalog{
+					Generation: resp.GetGeneration(),
+					ListedAt:   c.now().Add(-time.Duration(resp.GetAgeMs()) * time.Millisecond),
+				},
+				account:  resp.GetAccount(),
+				attended: make(map[string]bool),
+			}
+			if account := resp.GetAccount(); account != "" {
+				c.mu.Lock()
+				c.accounts[name] = account
+				c.mu.Unlock()
+			}
+		}
+		for _, tool := range resp.GetTools() {
+			listing.catalog.Tools = append(listing.catalog.Tools, connection.Tool{
+				Name: tool.GetName(), Description: tool.GetDescription(),
+				InputSchema: tool.GetInputSchema(), Annotations: tool.GetAnnotations(), Hash: tool.GetHash(),
+			})
+			if !tool.GetUnattended() {
+				listing.attended[tool.GetName()] = true
+			}
+		}
+		if cursor = resp.GetNextCursor(); cursor == "" {
+			return listing, false, nil
+		}
+	}
+}
+
+// Account returns the account that the coordinator listed with the catalog
+// that the attempt started with, masked by the coordinator. It fails once
+// a listing or a check showed that conn or generation changed.
+func (a *remoteMCPAttempt) Account(_ context.Context, conn *connection.Connection, generation int64) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	pin, pinned := a.pins[conn.Name]
+	switch {
+	case pin.lost != nil:
+		return "", pin.lost
+	case !pinned || pin.generation != generation:
+		return "", &runctx.MCPCallError{Outcome: runctx.MCPConnectionChanged,
+			Text: fmt.Sprintf("connection %q was rotated, reconnected, removed, or replaced since the attempt started", conn.Name)}
+	}
+	return pin.account, nil
+}
+
+// Check asks the coordinator whether conn and the generation that the
+// attempt started with still hold, reading the stored state and sending
+// nothing to the server, and keeps a connection_changed or
+// reconnect_required for the rest of the attempt.
+func (a *remoteMCPAttempt) Check(ctx context.Context, conn *connection.Connection, generation int64) error {
+	a.mu.Lock()
+	pin := a.pins[conn.Name]
+	a.mu.Unlock()
+	if pin.lost != nil {
+		return pin.lost
+	}
+	c := a.gateway.conns
+	resp, err := a.gateway.client.CallMCPTool(ctx, c.owner, &coordinatorv1.CallMCPToolRequest{
+		Caller: a.caller(), Connection: conn.Name, ConnectionId: pin.id, Generation: generation, CheckOnly: true,
+	})
+	switch {
+	case err != nil:
+		err = mcpRPCError(err)
+	case resp.GetError() != nil:
+		err = mcpGatewayError(resp.GetError(), c.now())
+	default:
+		return nil
+	}
+	a.mu.Lock()
+	a.lose(conn.Name, a.pins[conn.Name], err)
+	a.mu.Unlock()
+	return err
+}
+
+// Call sends one tool call through the coordinator, which checks it again
+// and sends it to the server.
+func (a *remoteMCPAttempt) Call(ctx context.Context, conn *connection.Connection, generation int64, tool string, args json.RawMessage) (*runtime.MCPResult, error) {
+	a.mu.Lock()
+	pin := a.pins[conn.Name]
+	a.mu.Unlock()
+	req := &coordinatorv1.CallMCPToolRequest{
+		Caller: a.caller(), Connection: conn.Name, ConnectionId: pin.id, Generation: generation,
+		Tool: tool, Arguments: args,
+	}
+	if proto.Size(req) > coordinator.MaxMCPCallBytes {
+		return nil, &runctx.MCPCallError{Outcome: runctx.MCPRequestTooLarge,
+			Text: fmt.Sprintf("the call is over %d MiB", coordinator.MaxMCPCallBytes>>20)}
+	}
+	c := a.gateway.conns
+	resp, err := a.gateway.client.CallMCPTool(ctx, c.owner, req)
+	switch {
+	case err != nil:
+		err = mcpRPCError(err)
+		// The coordinator may have sent the call before its answer was lost.
+		var cerr *runctx.MCPCallError
+		if errors.As(err, &cerr) {
+			cerr.Dispatched = true
+		}
+		return nil, err
+	case resp.GetError() != nil:
+		return nil, mcpGatewayError(resp.GetError(), c.now())
+	}
+	res := &runtime.MCPResult{Text: resp.GetText(), IsError: resp.GetIsError()}
+	if structured := resp.GetStructuredContent(); len(structured) > 0 {
+		res.Structured = structured
+	}
+	return res, nil
+}
+
+// End ends the attempt. The coordinator frees its state of the attempt
+// when the attempt reports its end or its lease ends.
+func (*remoteMCPAttempt) End() {}
+
+// mcpRPCError returns the outcome of a listing or a call that got no answer
+// from the coordinator.
+func mcpRPCError(err error) error {
+	if status.Code(err) == codes.Unimplemented {
+		return errMCPCoordinatorUpgrade
+	}
+	return &runctx.MCPCallError{Outcome: runctx.MCPUpstreamUnavailable, Text: "the coordinator did not answer"}
+}
+
+// mcpGatewayError returns the error of the coordinator's answer e, received
+// at now.
+func mcpGatewayError(e *coordinatorv1.MCPGatewayError, now time.Time) error {
+	if e.GetOutcome() == "" {
+		return errors.New(e.GetMessage())
+	}
+	cerr := &runctx.MCPCallError{
+		Outcome:    runctx.MCPOutcome(e.GetOutcome()),
+		Text:       strings.TrimPrefix(e.GetMessage(), e.GetOutcome()+": "),
+		RetryAfter: e.GetRetryAfter(),
+		Dispatched: e.GetDispatched(),
+	}
+	if cerr.RetryAfter != "" {
+		cerr.RetryAt = now.Add(time.Duration(e.GetRetryAfterMs()) * time.Millisecond)
+	}
+	return cerr
 }
 
 // relayGateway is the model gateway of a run on a worker.
@@ -220,6 +514,12 @@ func (g relayGateway) Transport(step string, conn *connection.Connection, protoc
 // also comes from. Under a coordinator that cannot check connections, the
 // check is skipped, and a step that uses ref fails when it asks for a token.
 func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref ir.ConnectionRef) error {
+	// A coordinator that does not serve the MCP gateway denies a connection
+	// that the DAG names only in mcp_servers, so it is not asked; each step
+	// that names it fails when it starts.
+	if !c.servesMCP && slices.Equal(ref.Consumers, []string{connection.ConsumerMCPServers}) {
+		return nil
+	}
 	// The binding fails for a model connection that the coordinator does not
 	// relay, so the run ends before a step can use another credential.
 	_, err := c.Connection(ctx, ref.Name)
