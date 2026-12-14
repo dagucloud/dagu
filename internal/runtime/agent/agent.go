@@ -556,7 +556,7 @@ type Options struct {
 	// SkillsDir, such as from the coordinator on a worker.
 	SkillFiles runtime.SkillFiles
 	// AgentRunOnWorker reports that the coordinator of a run on a worker runs
-	// agent.run there (Spec 092).
+	// agent.run there (Spec 091).
 	AgentRunOnWorker bool
 	// DAGRunLogDir is the base log directory used for child DAG runs created by executors.
 	DAGRunLogDir string

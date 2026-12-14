@@ -560,7 +560,7 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 // A run of a DAG with an agent.run step on a model connection waits under
 // the agent.run conditions while the only ready worker runs every other
 // consumer of the run but not agent.run, as a worker of an earlier release
-// does, and goes to a worker that runs agent.run (Spec 092).
+// does, and goes to a worker that runs agent.run (Spec 091).
 func TestQueueProcessorAgentRunWaitsForAgentRunWorker(t *testing.T) {
 	t.Parallel()
 

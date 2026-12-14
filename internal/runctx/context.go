@@ -102,7 +102,7 @@ type Context struct {
 	// SkillsDir.
 	SkillFiles SkillFiles
 	// AgentRunOnWorker reports that the coordinator of a run on a worker
-	// runs agent.run there (Spec 092). Without it, an agent.run step of a
+	// runs agent.run there (Spec 091). Without it, an agent.run step of a
 	// run whose logs go to a coordinator fails before its CLI starts.
 	AgentRunOnWorker bool
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
@@ -773,7 +773,7 @@ func WithSkillsDir(dir string) ContextOption {
 	}
 }
 
-// SkillFiles gives a step the files of a skill (Spec 092).
+// SkillFiles gives a step the files of a skill (Spec 091).
 type SkillFiles interface {
 	// SkillsDir returns a skills directory that holds the current version of
 	// the skill name, for the step stepName of the DAG dagName. The caller

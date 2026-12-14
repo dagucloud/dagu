@@ -14,7 +14,7 @@ import (
 
 // ErrAgentRunWithoutCoordinator refuses agent.run on a worker whose
 // coordinator does not state that it runs agent.run there, as one of an
-// older release (Spec 092).
+// older release (Spec 091).
 var ErrAgentRunWithoutCoordinator = errors.New("the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator")
 
 // Type aliases for execution package types.

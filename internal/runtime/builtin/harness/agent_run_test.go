@@ -696,7 +696,7 @@ func (nopWriteCloser) Close() error { return nil }
 
 // An agent.run step fails before its CLI starts on a worker whose
 // coordinator does not state that it runs agent.run there, whatever the
-// worker's ID (Spec 092), and sets up on one whose coordinator does; and
+// worker's ID (Spec 091), and sets up on one whose coordinator does; and
 // when its resolved prompt or system text holds a secret of the run, since
 // the arguments of the CLI hold no secret (Spec 091).
 func TestAgentRunClaudeRefused(t *testing.T) {

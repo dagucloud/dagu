@@ -33,7 +33,7 @@ import (
 // A step on a worker mounts each skill that it names from the files that the
 // coordinator sends over gRPC, byte for byte, binary and large files
 // included. A later mount in the attempt gets the skill as the coordinator
-// holds it then (Spec 092).
+// holds it then (Spec 091).
 func TestMountSkillsFromCoordinator(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

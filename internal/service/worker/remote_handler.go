@@ -1115,7 +1115,7 @@ func (h *remoteTaskHandler) profileResolver(
 
 // checkAgentRunCoordinator fails a run whose DAG or a local DAG of it has an
 // agent.run step before any step runs, when the coordinator that sent task
-// does not state that it runs agent.run on a worker (Spec 092).
+// does not state that it runs agent.run on a worker (Spec 091).
 func checkAgentRunCoordinator(dag *ir.DAG, task *coordinatorv1.Task) error {
 	if dag == nil || task.AgentRun {
 		return nil
