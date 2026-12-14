@@ -1462,13 +1462,13 @@ steps:
 
 - `connection` is a literal name; a `${...}` reference fails validation. `model` may be a reference. Set `model` beside `connection`, unless `llm.connection` names the same connection and `llm.model` gives one model.
 - `effort` (`low`, `medium`, `high`, `xhigh`, `max`; `pi` stops at `xhigh`) applies to `agent.run` and `harness.run`; `chat.completion` keeps `thinking`.
-- `llm.connection` is the default of every `chat.completion` step that sets neither `provider`, `connection`, nor a model list, and of every `agent.run` step without `connection`. In a project's base config it is the project's default model. `harness.run` takes it only when the server sets `ai.require_connections: true`.
+- `llm.connection` is the default of every `chat.completion` step that sets neither `provider`, `connection`, nor a model list, and of every `agent.run` step without `connection`; such a step keeps its own `model` and takes `llm.model` only when it sets none. In a project's base config it is the project's default model. A `harness.run` attempt of `claude`, `codex`, `opencode`, or `pi` without `connection` takes it only when the process that runs the step (a worker's configuration on a worker) sets `ai.require_connections: true`; the run then fails with `connection_required` when that connection is missing, is not a model connection, or serves none of the CLI's protocols.
 - A `chat.completion` step with `connection` sets no `provider`, `base_url`, or `api_key_name`, and no model list. To fall back across connections, give `with.model` entries of `{connection, name}` instead.
 - `harness.run` takes `connection` on `claude`, `codex`, `opencode`, and `pi`, on the step and on each `fallback` entry. Another built-in CLI fails validation with `adapter_missing`; a local custom harness gets `connection` as a CLI flag, and a remote ACP harness refuses it. A harness step on a connection cannot run in a container or set an option that changes the CLI's provider or credential (`option_conflict`).
 - The connection must serve a protocol of its consumer: `chat.completion` uses `anthropic-messages` or `openai-chat`, `claude` needs `anthropic-messages`, `codex` needs `openai-responses`, `opencode` uses `anthropic-messages` or `openai-chat`, and `pi` uses any of the three. Otherwise the run fails at start with `protocol_mismatch`.
 - Without a connection, `harness.run` uses the CLI's own sign-in and `chat.completion` its `provider` keys. With `ai.require_connections: true` in the server configuration, both fail with `connection_required`.
 - A run on a worker cannot use a connection whose base URL is a loopback address, such as the default of the `ollama` preset.
-- At run time, a model outside the connection's allowed models fails with `model_not_allowed`, and a key the provider rejects fails with `key_rejected` until a manager rotates it (`dagu connection rotate`).
+- At run time, a model outside the connection's allowed models fails with `model_not_allowed`. A key the provider rejects (401) fails that request with `key_rejected`, and later requests fail with `reconnect_required` until a manager rotates the key (`dagu connection rotate`).
 
 **MCP servers.** `mcp_servers` lists `mcp` connections of the project: an OAuth sign-in (`dagu connection add mcp`), or a static URL with a token or headers (Connections page, or `POST /connections` with `grant: static`). The step reaches each server through Dagu's MCP gateway and never sees its token.
 
@@ -1505,22 +1505,36 @@ description: Rules for refunding an order and when to ask a manager
 Refund an order within 30 days. Ask a manager above 100 euros.
 ```
 
+With that file at `skills/refund-policy/SKILL.md`, a step names the skill:
+
+```yaml
+steps:
+  - id: answer
+    action: chat.completion
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: May I get a refund for an order from 40 days ago?
+      skills: [refund-policy]
+```
+
 - `name` equals the folder name: lowercase letters, digits, and single `-`. `description` is required. Other allowed keys are `license`, `compatibility`, `metadata` (string values only), and `allowed-tools`; any other key refuses the skill.
 - Besides `SKILL.md`, the folder may hold only `references/`, `scripts/`, and `assets/`. Symlinks, hidden files other than `.gitkeep`, and non-UTF-8 text in `SKILL.md`, `references/`, or `scripts/` refuse the skill. `dagu validate` reports a missing or refused skill, naming the rule.
 - The model of a `chat.completion` or `codex` step reads a skill with the tools `load_skill` and `read_skill_file`; a `claude` step gets the folders for its `Skill` tool. Dagu never runs a script of a skill and never expands `${...}` in it, so keep secrets out.
-- The run pins each skill's version when it starts. Manage skills on the Skills page or through `/skills` of the REST API.
+- Manage skills on the Skills page or through `/skills` of the REST API.
 - `harness.run` has a different `with.skills`: entries of `{source, name}` that install skills from GitHub. See `references/harnesses.md`.
 
-The visual editor's form for an AI step (Model, Tools, Skills, and Limits sections) writes these same keys. It shows `params` of a `dags` entry read-only, so edit them in YAML.
+The visual editor's form for an AI step (Model, Tools, Skills, and Limits sections) writes these same keys. It shows `params` of a `dags` entry read-only, and it does not edit `mcp_servers` of a `harness.run` step, so set those in YAML.
 
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `connection`, `model`, `system`, `dags`, `skills`, `mcp_servers`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely, except that a step setting neither `provider`, `connection`, nor a model list still takes `llm.connection` and its `llm.model`. `with.model` can be a list of `{provider, name}` or `{connection, name}` entries tried in order. See the section above for `connection`, `mcp_servers`, and `skills`.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `connection`, `model`, `system`, `dags`, `skills`, `mcp_servers`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely, except that a step setting neither `provider`, `connection`, nor a model list still takes `llm.connection`, and `llm.model` when it sets no `model`. `with.model` can be a list of `{provider, name}` or `{connection, name}` entries tried in order. See the section above for `connection`, `mcp_servers`, and `skills`.
 
 `with.dags` offers other DAGs to the model as tools. Each entry has `name` and optional `params`; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`, at most 64 characters. The tool's description is the DAG's `description`, and its input schema comes from the DAG's declared params. In `params`, a plain value is a fixed input the model never sees, and `{from_ai: true}` or `{from_ai: {description: ...}}` leaves an input to the model; an input not named stays open to the model. A tool DAG is a DAG of the DAGs directory or of the same file. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both. A fixed input must not reference a secret, since the params of a child run are not masked.
 
 ```yaml
-params: [TICKET]
+params:
+  - TICKET: T-1001
 
 steps:
   - id: triage
@@ -1528,8 +1542,7 @@ steps:
     with:
       connection: anthropic-main
       model: claude-sonnet-4-6
-      prompt: Handle ticket ${params.TICKET}.
-      skills: [refund-policy]
+      prompt: The order of ticket ${params.TICKET} arrived broken. Refund its 40 euros.
       dags:
         - name: refund
           params:
@@ -1544,8 +1557,12 @@ description: Refund an amount on a ticket
 params: [TICKET, AMOUNT]
 steps:
   - id: refund
-    run: ./refund.sh "$TICKET" "$AMOUNT"
+    with:
+      shell: sh
+    run: printf 'refunded %s euros on %s\n' "$AMOUNT" "$TICKET"
 ```
+
+The model sets `AMOUNT`, so the tool DAG reads it only as a quoted shell variable, never interpolated into the command.
 
 `max_tools` (default 64) limits the catalog: DAG tools, MCP tools, and `load_skill`/`read_skill_file` together; a larger catalog fails the step. `tool_result_max_bytes` (default 524288) cuts each tool result. The server's `agent_tools` configuration block sets both defaults.
 
@@ -1616,42 +1633,48 @@ Structured output behavior:
 Run a coding-agent CLI, `claude` or `codex`, as one step, with only the tools, skills, and MCP servers the step names. The CLI reads none of its own settings, sign-in, servers, or skills, so the step always needs a model connection. Use `harness.run` for other CLIs or for a CLI's own sign-in.
 
 ```yaml
+params:
+  - NOTE: The order of customer c-42 arrived broken. They ask for a refund of 40 euros.
+
 steps:
-  - id: fix
+  - id: triage
     action: agent.run
-    timeout_sec: 1800
+    timeout_sec: 600
     retry_policy: {limit: 3, interval_sec: 60, exit_code: [75]}
     with:
       provider: claude
       connection: anthropic-main
       model: claude-sonnet-4-6
       effort: high
-      system: Keep the change minimal.
-      prompt: Fix the failing test in the auth package.
-      max_tool_iterations: 40
+      system: Answer only from the note.
+      prompt: |
+        Write a two-line summary of this support note to summary.txt,
+        then classify it.
+
+        ${params.NOTE}
+      max_tool_iterations: 10
       tools:
         builtin:
-          read: true
-          edit: true
-          search: true
+          write: true
           shell:
-            allow: ["go test *", "git diff *"]
-            deny: ["git push *"]
+            allow: ["wc -l *"]
+            deny: ["rm *"]
     output_schema:
       type: object
       additionalProperties: false
       properties:
-        fixed: {type: boolean}
-        summary: {type: string}
-      required: [fixed, summary]
+        category: {type: string, enum: [refund, complaint, question]}
+        amount: {type: number, description: "Euros the note asks for, or 0"}
+      required: [category, amount]
 
-  - id: gate
-    depends: [fix]
+  - id: report
+    depends: [triage]
     env:
-      - FIXED: ${steps.fix.outputs.fixed}
+      - CATEGORY: ${steps.triage.outputs.category}
+      - AMOUNT: ${steps.triage.outputs.amount}
     with:
-      shell: bash
-    run: test "$FIXED" = true
+      shell: sh
+    run: printf 'category=%s amount=%s\n' "$CATEGORY" "$AMOUNT"
 ```
 
 `with` is closed: `prompt` and `provider` are required, and the other keys are `system`, `connection`, `model`, `effort`, `dags`, `tools`, `skills`, `mcp_servers`, `max_tool_iterations`, `max_tool_calls`, and `sandbox`.
@@ -1659,17 +1682,19 @@ steps:
 - `provider` is the literal `claude` or `codex`. A DAG must not define a `harnesses:` entry of that name.
 - The model comes from `connection` and `model`, or from `llm.connection` and `llm.model`. Without one, `dagu validate` fails with `connection_required`. See the AI Steps section above.
 - `tools.builtin` picks the CLI's own tools; it is the only key of `tools`. `claude` has `read`, `write`, `edit`, and `search` (each `true`) and `shell`, which takes `allow`, a non-empty list of command prefixes where a final ` *` means any arguments, and an optional `deny` that wins over `allow`. `shell: true` and a `*` pattern are invalid. `codex` has no built-in tools. A tool the step does not name has no effect.
-- `dags` offers DAGs as tools, as on `chat.completion`, through a local MCP bridge of each attempt; `max_tool_calls` (default 100) caps the calls in one attempt. For now a tool DAG takes no input from the agent: fix every declared param in `params` (no `from_ai`). Its steps must be command steps on this host (no container, SSH, `approval`, or sub-DAG), it cannot be `type: agent`, and its child run must stay local (`worker_selector: local` under distributed execution). Put it in the step's file, or alone in its own file; on a worker, only a tool DAG in the step's file works.
+- `dags` offers DAGs as tools, as on `chat.completion`, through a local MCP bridge of each attempt; `max_tool_calls` (default 100) caps the calls in one attempt. For now a tool DAG takes no input from the agent: fix every declared param in `params` (no `from_ai`). Its steps must be command steps on this host (no container, SSH, `approval`, or sub-DAG), it cannot be `type: agent`, and its child run must stay local (`worker_selector: local` under distributed execution). Put it in the step's file so the DAG runs anywhere. A tool DAG alone in its own file also works, but a worker refuses one it would fetch from the coordinator; only a copy in the worker's own DAGs directory runs there.
 - `skills` and `mcp_servers` are as in the AI Steps section; `mcp_servers` works on `claude` only.
-- `max_tool_iterations` caps model turns. Reaching it fails the attempt, unlike on `chat.completion`.
+- `max_tool_iterations` caps model turns. Reaching it fails the attempt, as on a `chat.completion` step with `output_schema`; an unstructured `chat.completion` step still succeeds there.
 - `output_schema` must be closed: `type: object` with `properties`, `additionalProperties: false` on every object, each `required` name listed, top-level property names of a letter followed by letters, digits, or `_`, and no property named `tool_calls`. It cannot be combined with `stdout.outputs`, object-form `output:`, or an `outputs:` entry of the same name. Each property becomes `${steps.<id>.outputs.<name>}`. Without it, the step's stdout is the agent's text reply.
 - Every successful attempt publishes `${steps.<id>.outputs.tool_calls}`, a JSON array of the names of the tools the agent called.
-- A later step reads agent output only as the whole value of a step `env` entry, then as `"$NAME"` in a `run` with `with.shell: sh` or `bash` on the Dagu host, as `gate` does above. `dagu validate` rejects any other reference, and any reference to agent output in `prompt`, `system`, or a fixed input of `dags`.
-- Exit code 77 means the provider rejected the credential; it is never retried. Exit code 75 means rate limited; retry it with `retry_policy.exit_code: [75]` as above.
+- Read agent output as `report` does above: the whole value of a step `env` entry, then `"$NAME"` in a `run` that `sh` or `bash` runs on the Dagu host (set by `with.shell` or the DAG's `shell`). `dagu validate` rejects any other reference to it in a field that runs as a command (`run`, `script`, `command` and their arguments, `shell` and its arguments, a container `command`, a `preconditions` or `repeat_policy` condition without `expected`, `eval`), and any reference in `prompt`, `system`, or a fixed input of `dags`. Other fields are not checked yet; do not pass agent output through them either.
+- Exit code 77 is `auth_required`, such as a rejected key (`key_rejected`) or one waiting for rotation (`reconnect_required`); it is never retried. Exit code 75 means rate limited; retry it with `retry_policy.exit_code: [75]` as above.
 - An agent step gets no secret: `secrets` on the step, and a secret reference in `prompt` or `system`, fail validation, and a variable whose value holds a secret does not reach the CLI.
 - Not allowed: `container` (step or DAG level), an `agent.run` step in a `foreach` body or in a `type: agent` DAG. `codex` does not run on Windows.
 
-`with.sandbox: true` runs the CLI as a restricted user of the host, isolated from the Dagu user's files; the value is a literal. It needs Linux and `sandbox: {mode: user}` in the configuration file of the process that runs the step, with Dagu running as root with the capabilities that `dagu sandbox check` verifies. On a host without one, the step fails before the CLI starts; with distributed execution, the run goes only to a worker with a sandbox. Without the sandbox, the agent runs as the Dagu user and can read Dagu's data directory. The DAG tools of a sandboxed step still run as the Dagu user. Either way, a DAG tool or later step that runs files the agent changed, such as a test command, runs agent code as the Dagu user; run such checks inside the agent step or in a separate run.
+`with.sandbox: true` runs the CLI as a restricted Unix user of the host; the value is a literal. That user owns the step's work directory (`.git` stays read-only to it) and gets a private `HOME` and `TMPDIR`, but keeps the ordinary Unix access of any user: it can read whatever files and folders are readable by others. The step runs alone in its run. It needs Linux and `sandbox: {mode: user}` in the configuration file of the process that runs the step, with Dagu running as root with the capabilities that `dagu sandbox check` verifies. On a host without one, the step fails before the CLI starts; with distributed execution, the run goes only to a worker with a sandbox. Without the sandbox, the agent runs as the Dagu user and can read Dagu's data directory.
+
+The DAG tools of a sandboxed step, and every later step, run as the Dagu user. A DAG tool or step that runs files the agent changed, such as a test command, runs agent code with the Dagu user's rights, and so does another run of the same files. Run such a check inside the agent step, or under an isolation of its own, such as a container that sees only a copy of the files.
 
 `agent.run` steps also run on workers, which need the CLI on their `PATH`. The coordinator relays their model requests and MCP calls, so a worker never holds a key.
 

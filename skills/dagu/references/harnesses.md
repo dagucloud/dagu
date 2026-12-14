@@ -257,7 +257,7 @@ steps:
           model: gpt-5
 ```
 
-- With `connection`, Dagu passes `model` and `effort` (`low` to `max`; `pi` to `xhigh`) to the CLI itself, points the CLI at a relay of the attempt, and starts it without its stored login, so the CLI never holds the connection's key. `claude` and `codex` also lose every `ANTHROPIC_`, `OPENAI_`, and `CODEX_` variable; for `opencode` and `pi`, Dagu removes only their own settings variables, and other provider variables of the step stay.
+- With `connection`, Dagu passes `model` and `effort` (`low` to `max`; `pi` to `xhigh`) to the CLI itself, points the CLI at a relay of the attempt, and starts it without its stored login, so the CLI never holds the connection's key. Each adapter removes only its own CLI's variables from the step environment: `claude` every `ANTHROPIC_` and `CLAUDE_CODE_USE_` variable and `CLAUDE_CODE_OAUTH_TOKEN`; `codex` every `OPENAI_` and `CODEX_` variable; `opencode` its `OPENCODE_` variables except `OPENCODE_PERMISSION`; `pi` `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`. Other variables, another provider's keys included, stay visible to the CLI.
 - Another built-in provider fails validation with `adapter_missing`; a local custom `harnesses:` provider gets `connection` as a CLI flag, and a remote ACP provider refuses it. A step whose `provider` is a reference cannot set `connection`.
 - A step on a connection cannot run in a container or set an option that changes the CLI's provider, endpoint, or credential, such as `cloud: true` for `codex` or `managed: true` and `attach` for `opencode` (`option_conflict`). An `opencode` step on a connection runs the one-shot CLI, not a managed session.
 - A harness step takes the DAG's `llm.connection` only when the server sets `ai.require_connections: true`; that setting also refuses an attempt on a CLI's own sign-in.
@@ -266,7 +266,7 @@ See the AI Steps section of `references/steptypes.md` for protocols, errors, and
 
 ## MCP Servers
 
-`with.mcp_servers` gives a `claude` step the MCP servers of `mcp` connections, through Dagu's MCP gateway, in a local run and on a worker:
+`with.mcp_servers` gives a `claude` step the MCP servers of `mcp` connections, through Dagu's MCP gateway, in a local run and on a worker. The visual editor does not edit it on `harness.run`; set it in YAML:
 
 ```yaml
 steps:
@@ -274,6 +274,8 @@ steps:
     action: harness.run
     with:
       provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
       prompt: Answer the question from the docs.
       mcp_servers:
         - connection: docs
