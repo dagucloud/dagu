@@ -29,10 +29,11 @@ import (
 const modelKey = "sk-ant-conformance-gateway-key"
 
 // provider is a fake provider that records the key of each request, in
-// x-api-key or as a bearer key, and answers with status, or with a stream
-// whose text echoes the key.
+// x-api-key or as a bearer key, and answers with status, with answer, or
+// with a stream whose text echoes the key.
 type provider struct {
 	status int
+	answer http.HandlerFunc
 
 	mu   sync.Mutex
 	keys []string
@@ -55,6 +56,10 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 	p.mu.Unlock()
 	if p.status != 0 {
 		http.Error(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`, p.status)
+		return
+	}
+	if p.answer != nil {
+		p.answer(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

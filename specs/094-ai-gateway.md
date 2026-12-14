@@ -749,10 +749,14 @@ a model connection in a local run against a fake provider. It asserts that
 the provider gets the key and that no answer, output, log, or file of the
 run holds it, that a model outside `allowed_models` fails the step with
 `model_not_allowed` and sends no request, and that a 401 fails the step
-with `key_rejected` and makes the connection `needs_reconnect`. It runs
-the same step on a worker with a Dagu home of its own, and asserts that
-the provider gets the key through the coordinator, that the run keeps the
-masked answer, and that no file of the worker or of the coordinator holds
+with `key_rejected` and makes the connection `needs_reconnect`. With
+`allowed_models`, a body that repeats `model` or has a key that differs
+from it only in letter case fails with `model_not_allowed`. A key echoed
+JSON-escaped is masked, an encoded answer and a redirect fail with
+`upstream_error`, and one large event and many small ones reach a CLI
+step whole and in order. It runs the chat step on a worker with a Dagu
+home of its own, and asserts that the provider gets the key through the
+coordinator, that the run keeps the masked answer, and that no file of the worker or of the coordinator holds
 the key, and that a connection with a loopback base URL fails a run on a
 worker before any request. Each change
 that implements a part of this spec adds its tests here and updates

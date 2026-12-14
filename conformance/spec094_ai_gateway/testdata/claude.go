@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,7 +15,8 @@ import (
 // adapter sets or removes, and its arguments, to cli.txt in its working
 // directory, prints the relay secret to stderr, and sends one message
 // request with the model of --model to ANTHROPIC_BASE_URL, with
-// ANTHROPIC_API_KEY as its key. It prints the answer to stdout, and exits 1
+// ANTHROPIC_API_KEY as its key, or the body of body.json when its working
+// directory holds that file. It prints the answer to stdout, and exits 1
 // when the answer is not 200. With --output-format stream-json, as an
 // agent.run step runs it, it prints the answer as the result message of a
 // stream that starts with the event system/init instead, and adds a line to
@@ -53,8 +55,11 @@ func main() {
 			model = os.Args[i+1]
 		}
 	}
-	req, err := http.NewRequest(http.MethodPost, os.Getenv("ANTHROPIC_BASE_URL")+"/v1/messages",
-		strings.NewReader(`{"model":"`+model+`","max_tokens":16,"messages":[{"role":"user","content":"Review."}]}`))
+	request := []byte(`{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"Review."}]}`)
+	if data, err := os.ReadFile("body.json"); err == nil {
+		request = data
+	}
+	req, err := http.NewRequest(http.MethodPost, os.Getenv("ANTHROPIC_BASE_URL")+"/v1/messages", bytes.NewReader(request))
 	if err != nil {
 		fail(err)
 	}
