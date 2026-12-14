@@ -367,7 +367,7 @@ steps:
       fallback: [{provider: claude, model: opus}]
 `, want: []string{spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude}},
 		// A provider that is a reference names its CLI only when the step
-		// starts.
+		// starts, so the DAG needs a worker that runs every MCP adapter.
 		{name: "MCPServersOnProviderReference", yaml: `
 params:
   - PROVIDER: claude
@@ -377,7 +377,7 @@ steps:
       provider: "${PROVIDER}"
       prompt: Review.
       mcp_servers: [docs]
-`, want: []string{spec.ConnectionConsumerMCPServers}},
+`, want: []string{spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

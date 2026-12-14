@@ -183,9 +183,14 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 			}
 			if step.MCPServers() != nil {
 				add(ConnectionConsumerMCPServers)
-				// A provider that is a reference names its CLI only when
-				// the step starts, so it adds no consumer.
 				for _, provider := range mcpServerCLIs(step) {
+					// A provider that is a reference names its CLI only
+					// when the step starts, so it needs every adapter.
+					if strings.Contains(provider, "${") {
+						for _, consumer := range mcpAdapterConsumers {
+							add(consumer)
+						}
+					}
 					if consumer, ok := mcpAdapterConsumers[provider]; ok {
 						add(consumer)
 					}
