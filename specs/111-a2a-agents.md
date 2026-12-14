@@ -136,7 +136,7 @@ paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
 - **Runs and tasks.** A publishing file's `dag` is looked up in the project's DAG directory, then in the library, as `dag.run` does. A run an agent starts belongs to the agent's project and waits in its queue. `GetTask` and `CancelTask` find tasks in the agent's project alone, so the same message to the agents of two projects makes two tasks. Audit entries name the agent's project.
 - **Library DAGs.** A publishing file whose `dag` is a library DAG is invalid, since a library DAG's runs cannot be queued: it answers HTTP 404, as a missing DAG does, and the server log says the DAG is a library DAG.
 - **Agent Card.** The card's JSON-RPC URL is `public_url` + `/a2a/agents/{project}/{id}`, with the project's name as Dagu stores it, also for a card read at a path without `{project}`. The card is otherwise unchanged.
-- **AI Catalog.** The catalog lists the agents of every project the caller may run, ordered by project name, then by agent ID, and each entry's URLs name the project. A project marked deleting, or whose stores are not open yet, is left out. Each request reads the publishing folder of each project the caller can see once, a few projects at a time.
+- **AI Catalog.** The catalog lists the agents of every project the caller may run, ordered by project name, then by agent ID, and each entry's URLs name the project. A project marked deleting, or whose stores are not open yet, is left out. A project whose publishing folder cannot be read is left out too, and the server logs why, so it does not hide the agents of other projects. Each request reads the publishing folder of each project the caller can see once, a few projects at a time.
 
 ## Failure Answers
 
