@@ -152,6 +152,9 @@ jobs:
           fi
 
           changed_files="$(git diff --name-only "${base_sha}" "${GITHUB_SHA}")"
+          # A renamed generated file lists only its destination above; the
+          # source path keeps the llms check running.
+          changed_files+=$'\n'"$(git diff --name-only --no-renames "${base_sha}" "${GITHUB_SHA}" -- llms.txt llms-full.txt)"
           printf '%s\n' "${changed_files}"
 
           # The Go packages the change touches: a file's directory, or the

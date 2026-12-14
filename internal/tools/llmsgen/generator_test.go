@@ -18,8 +18,8 @@ const rawBase = "https://raw.githubusercontent.com/dagucloud/dagu/main/"
 func TestGenerateFull(t *testing.T) {
 	t.Parallel()
 
-	files := generate(t, writeSkillTree(t))
-	output := string(files.Full)
+	_, full := generate(t, writeSkillTree(t))
+	output := string(full)
 	for _, want := range []string{
 		"# Dagu",
 		"Dagu is a self-contained workflow orchestration engine for running DAGs defined in YAML.",
@@ -68,8 +68,8 @@ func TestGenerateFull(t *testing.T) {
 func TestGenerateIndex(t *testing.T) {
 	t.Parallel()
 
-	files := generate(t, writeSkillTree(t))
-	output := string(files.Index)
+	index, _ := generate(t, writeSkillTree(t))
+	output := string(index)
 
 	assertOrder(t, output,
 		"# Dagu\n\n> Dagu is a self-contained workflow orchestration engine",
@@ -101,7 +101,7 @@ func TestGenerateFailsWhenRequiredReferenceIsMissing(t *testing.T) {
 		t.Fatalf("remove context reference: %v", err)
 	}
 
-	_, err := llmsgen.Generate(llmsgen.Options{
+	_, _, err := llmsgen.Generate(llmsgen.Options{
 		SourceDir:    sourceDir,
 		SourcePrefix: "skills/dagu",
 	})
@@ -137,7 +137,7 @@ func TestGenerateFailsWithoutGuideDescription(t *testing.T) {
 				t.Fatalf("write SKILL.md: %v", err)
 			}
 
-			_, err = llmsgen.Generate(llmsgen.Options{
+			_, _, err = llmsgen.Generate(llmsgen.Options{
 				SourceDir:    sourceDir,
 				SourcePrefix: "skills/dagu",
 			})
@@ -166,7 +166,7 @@ func TestWriteFiles(t *testing.T) {
 		t.Fatalf("WriteFiles() error = %v", err)
 	}
 
-	want, err := llmsgen.Generate(opts)
+	wantIndex, wantFull, err := llmsgen.Generate(opts)
 	if err != nil {
 		t.Fatalf("Generate() error = %v", err)
 	}
@@ -174,7 +174,7 @@ func TestWriteFiles(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		wantPerm = 0o666
 	}
-	for path, content := range map[string][]byte{indexPath: want.Index, fullPath: want.Full} {
+	for path, content := range map[string][]byte{indexPath: wantIndex, fullPath: wantFull} {
 		got, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
@@ -208,17 +208,17 @@ func TestWriteFilesRejectsSamePath(t *testing.T) {
 	}
 }
 
-func generate(t *testing.T, sourceDir string) llmsgen.Files {
+func generate(t *testing.T, sourceDir string) (index, full []byte) {
 	t.Helper()
 
-	files, err := llmsgen.Generate(llmsgen.Options{
+	index, full, err := llmsgen.Generate(llmsgen.Options{
 		SourceDir:    sourceDir,
 		SourcePrefix: "skills/dagu",
 	})
 	if err != nil {
 		t.Fatalf("Generate() error = %v", err)
 	}
-	return files
+	return index, full
 }
 
 func writeSkillTree(t *testing.T) string {

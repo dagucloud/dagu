@@ -51,14 +51,6 @@ type Options struct {
 	SourcePrefix string
 }
 
-// Files holds the generated content for the bundled Dagu skill.
-type Files struct {
-	// Index is llms.txt: a short index that links each source file.
-	Index []byte
-	// Full is llms-full.txt: every source file in one document.
-	Full []byte
-}
-
 // indexLink is one source file as the index lists it.
 type indexLink struct {
 	title       string
@@ -66,9 +58,10 @@ type indexLink struct {
 	description string
 }
 
-// Generate returns the generated llms.txt and llms-full.txt content for the
-// bundled Dagu skill.
-func Generate(opts Options) (Files, error) {
+// Generate returns the generated content for the bundled Dagu skill: index
+// is llms.txt, a short index that links each source file, and full is
+// llms-full.txt, every source file in one document.
+func Generate(opts Options) (index, full []byte, err error) {
 	sourceDir := opts.SourceDir
 	if sourceDir == "" {
 		sourceDir = filepath.Join("skills", "dagu")
@@ -79,11 +72,11 @@ func Generate(opts Options) (Files, error) {
 		prefix = filepath.ToSlash(filepath.Clean(sourceDir))
 	}
 
-	var full bytes.Buffer
-	full.WriteString("# Dagu\n\n")
-	full.WriteString(summary + "\n\n")
-	full.WriteString("Use this compact reference " + audience + " ")
-	full.WriteString("It summarizes repository-local workflow and CLI references.\n")
+	var buf bytes.Buffer
+	buf.WriteString("# Dagu\n\n")
+	buf.WriteString(summary + "\n\n")
+	buf.WriteString("Use this compact reference " + audience + " ")
+	buf.WriteString("It summarizes repository-local workflow and CLI references.\n")
 
 	var guide map[string]string
 	links := make([]indexLink, 0, len(sourceFiles))
@@ -91,32 +84,32 @@ func Generate(opts Options) (Files, error) {
 		label := joinLabel(prefix, file)
 		data, err := os.ReadFile(filepath.Join(sourceDir, file)) //nolint:gosec // sourceDir is the skill directory the developer passes in
 		if err != nil {
-			return Files{}, fmt.Errorf("read %s: %w", label, err)
+			return nil, nil, fmt.Errorf("read %s: %w", label, err)
 		}
 
 		frontMatter, content := splitFrontMatter(string(data))
-		full.WriteString("\n---\n\n")
-		full.WriteString(content)
+		buf.WriteString("\n---\n\n")
+		buf.WriteString(content)
 		if !strings.HasSuffix(content, "\n") {
-			full.WriteByte('\n')
+			buf.WriteByte('\n')
 		}
 
 		title := firstHeading(content)
 		if title == "" {
-			return Files{}, fmt.Errorf("%s has no top-level heading", label)
+			return nil, nil, fmt.Errorf("%s has no top-level heading", label)
 		}
 
 		var description string
 		if file == skillFile {
 			if description, err = frontMatterDescription(frontMatter); err != nil {
-				return Files{}, fmt.Errorf("%s: %w", label, err)
+				return nil, nil, fmt.Errorf("%s: %w", label, err)
 			}
 			guide = parseGuide(content)
 		} else if when := guide[filepath.ToSlash(file)]; when != "" {
 			description = "Load " + when
 		}
 		if description == "" {
-			return Files{}, fmt.Errorf("%s has no description: list it in the %s reference guide", label, skillFile)
+			return nil, nil, fmt.Errorf("%s has no description: list it in the %s reference guide", label, skillFile)
 		}
 
 		links = append(links, indexLink{
@@ -126,10 +119,7 @@ func Generate(opts Options) (Files, error) {
 		})
 	}
 
-	return Files{
-		Index: renderIndex(links, full.Len()),
-		Full:  full.Bytes(),
-	}, nil
+	return renderIndex(links, buf.Len()), buf.Bytes(), nil
 }
 
 // WriteFiles writes the generated llms.txt content to indexPath and the
@@ -143,14 +133,14 @@ func WriteFiles(indexPath, fullPath string, opts Options) error {
 		return fmt.Errorf("index and full output both name %s", indexPath)
 	}
 
-	files, err := Generate(opts)
+	index, full, err := Generate(opts)
 	if err != nil {
 		return err
 	}
-	if err := writeFile(indexPath, files.Index); err != nil {
+	if err := writeFile(indexPath, index); err != nil {
 		return err
 	}
-	return writeFile(fullPath, files.Full)
+	return writeFile(fullPath, full)
 }
 
 func samePath(a, b string) (bool, error) {
