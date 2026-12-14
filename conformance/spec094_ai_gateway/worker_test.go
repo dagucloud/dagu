@@ -138,6 +138,18 @@ func TestWorkerLoopback(t *testing.T) {
 // own, which it returns.
 func startDistributed(t *testing.T, dagu *harness.Runner, env []string, workerEnv ...string) string {
 	t.Helper()
+	_, coordinatorPort := startServices(t, dagu, env)
+	workerHome := t.TempDir()
+	startWorker(t, dagu, coordinatorPort, append([]string{
+		"DAGU_HOME=" + workerHome, "DAGU_PEER_TOKEN=" + peerToken, "DAGU_EXPERIMENTAL_CONNECTIONS=true",
+	}, workerEnv...))
+	return workerHome
+}
+
+// startServices starts the services with a coordinator in env's home and the
+// peer token, and returns them and the coordinator's port once it listens.
+func startServices(t *testing.T, dagu *harness.Runner, env []string) (*harness.Process, int) {
+	t.Helper()
 	env = append(env, "DAGU_PEER_TOKEN="+peerToken)
 	coordinatorPort := harness.FreePort(t)
 	services := dagu.StartWithEnv(env,
@@ -155,11 +167,14 @@ func startDistributed(t *testing.T, dagu *harness.Runner, env []string, workerEn
 	t.Cleanup(services.Stop)
 	logOnFailure(t, "services", services)
 	waitForListener(t, services, fmt.Sprintf("127.0.0.1:%d", coordinatorPort))
+	return services, coordinatorPort
+}
 
-	workerHome := t.TempDir()
-	worker := dagu.StartWithEnv(append([]string{
-		"DAGU_HOME=" + workerHome, "DAGU_PEER_TOKEN=" + peerToken, "DAGU_EXPERIMENTAL_CONNECTIONS=true",
-	}, workerEnv...),
+// startWorker starts the worker spec094-worker with the label spec094=true
+// and env, under the coordinator at coordinatorPort.
+func startWorker(t *testing.T, dagu *harness.Runner, coordinatorPort int, env []string) {
+	t.Helper()
+	worker := dagu.StartWithEnv(env,
 		"worker",
 		"--worker.id=spec094-worker",
 		"--worker.health-port=0",
@@ -168,15 +183,20 @@ func startDistributed(t *testing.T, dagu *harness.Runner, env []string, workerEn
 	)
 	t.Cleanup(worker.Stop)
 	logOnFailure(t, "worker", worker)
-	return workerHome
 }
 
 // startOn serves p on ip, and returns its URL.
 func startOn(t *testing.T, p *provider, ip net.IP) string {
 	t.Helper()
+	return serveOn(t, http.HandlerFunc(p.serve), ip)
+}
+
+// serveOn serves handler on ip, and returns its URL.
+func serveOn(t *testing.T, handler http.Handler, ip net.IP) string {
+	t.Helper()
 	listener, err := net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
 	require.NoError(t, err)
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(p.serve))
+	srv := httptest.NewUnstartedServer(handler)
 	_ = srv.Listener.Close()
 	srv.Listener = listener
 	srv.Start()
