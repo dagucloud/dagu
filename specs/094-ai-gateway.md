@@ -12,8 +12,9 @@ Implemented so far:
   run is the gateway, and a chat step sends its requests to it in the
   process, with no relay. The gateway serves the
   [Allowed Requests](#allowed-requests) of `anthropic-messages`,
-  `openai-chat`, and `openai-responses`, with the `background` rule of
-  `POST /responses`, applies [Answers](#answers), the
+  `openai-chat`, `openai-responses`, and `gemini-generate-content`, with
+  the `background` rule of `POST /responses`, applies
+  [Answers](#answers), the
   [Failure Reasons](#failure-reasons) with their kinds, the defaults of
   [Configuration](#configuration) as fixed limits: the stream limits
   count every run of the process together, and each run, a child DAG run
@@ -230,10 +231,11 @@ process.
   [Choosing the Protocol](093-model-connections.md#choosing-the-protocol).
 - The relay secret is 32 random bytes from the system random generator.
   The adapter gives it to the CLI, as Spec 093 Adapters states.
-- The relay takes the secret in the header `x-api-key`, or in the header
-  `authorization` with the scheme `Bearer`. It compares the secret in
-  constant time. A wrong or missing secret, and a secret in both headers,
-  get `relay_unauthorized`.
+- The relay takes the secret in the header `x-api-key` or
+  `x-goog-api-key`, in the header `authorization` with the scheme
+  `Bearer`, or in the query parameter `key`. It compares the secret in
+  constant time. A wrong or missing secret, and a secret in more than one
+  place, get `relay_unauthorized`. It passes none of these on.
 - It serves the origin form only. It refuses a request in absolute form, a
   `CONNECT` request, and a `Host` header other than `127.0.0.1:<port>` or
   `localhost:<port>`, with `host_not_allowed`.
@@ -242,10 +244,13 @@ process.
 - It copies the body, and caches nothing.
 - The relay of an `agent.run` attempt with a limit of model turns
   ([Spec 091](091-agent-node.md#the-provider-codex), for a CLI with no
-  limit of its own) counts each `POST` with the secret that asks the model
-  for a turn, once the gateway has accepted its whole body under the
-  limits and timeouts of [Limits and Timeouts](#limits-and-timeouts) and
-  before the call to the provider. A request that the gateway refuses
+  limit of its own) counts each request with the secret that asks the
+  model for a turn, by an operation that asks for an answer: `messages`,
+  `chat_completions`, `responses`, `generate_content`, or
+  `stream_generate_content` of [Audit](#audit). It counts it once the
+  gateway has accepted its whole body under the limits and timeouts of
+  [Limits and Timeouts](#limits-and-timeouts) and before the call to the
+  provider. A request that the gateway refuses
   before then counts no turn. The relay refuses each turn after the limit
   with `max_tool_iterations`, so no provider gets it. That refusal stays
   the reason of the attempt.
@@ -268,9 +273,13 @@ adapter gives the CLI the relay address as its base URL.
 | `openai-chat` | `GET /models`, `GET /models/{id}` | None |
 | `openai-responses` | `POST /responses` | None |
 | `openai-responses` | `GET /models`, `GET /models/{id}` | None |
+| `gemini-generate-content` | `POST /v1beta/models/{model}:generateContent` | None |
+| `gemini-generate-content` | `POST /v1beta/models/{model}:streamGenerateContent` | `alt` only |
+| `gemini-generate-content` | `POST /v1beta/models/{model}:countTokens` | None |
 
 - An `{id}` has at most 200 characters from `A-Za-z0-9._:/-`, and no
-  `..`. The query has at most 2048 bytes.
+  `..`. A `{model}` follows the same rule, with no `/`. The query has at
+  most 2048 bytes.
 - The gateway appends the path to the protocol's `base_url`. The path
   `/chat/completions` and the base URL `https://api.groq.com/openai/v1`
   give `https://api.groq.com/openai/v1/chat/completions`.
@@ -290,8 +299,10 @@ adapter gives the CLI the relay address as its base URL.
   may read a value that is not a boolean as `true`.
 - With a non-empty `allowed_models`, a `POST` body whose top-level `model`
   is not a string in the list, or that has a top-level `models` or
-  `fallbacks` field, gets `model_not_allowed`. A `GET` of the models list
-  passes.
+  `fallbacks` field, gets `model_not_allowed`. For a path that names a
+  `{model}`, that model is checked in place of the body's, and a body
+  with a top-level `model` gets `model_not_allowed` too. A `GET` of the
+  models list passes.
 
 ### Answers
 
@@ -321,7 +332,9 @@ adapter gives the CLI the relay address as its base URL.
   request with `upstream_error`.
 - The gateway passes the status of every other answer unchanged. It
   records a reason for the attempt that sent the request:
-  - 401: `key_rejected`. The gateway reports the rejected key to the
+  - 401, and a `gemini-generate-content` error whose `ErrorInfo` reason
+    is `API_KEY_INVALID`, which Gemini sends with 400: `key_rejected`.
+    The gateway reports the rejected key to the
     broker, and the connection changes status as Spec 093
     [Connection Status](093-model-connections.md#connection-status)
     states. There is no refresh and no retry.
@@ -513,6 +526,7 @@ method, the path, and the reason.
 | --- | --- |
 | `anthropic-messages` | `{"type":"error","error":{"type":"dagu_relay_error","message":"<reason>: <text>"}}` |
 | `openai-chat`, `openai-responses` | `{"error":{"message":"<reason>: <text>","type":"dagu_relay_error","code":"<reason>"}}` |
+| `gemini-generate-content` | `{"error":{"code":<status>,"message":"<reason>: <text>","status":"<google.rpc.Code of the status>"}}` |
 
 A refusal has the header `cache-control: no-store`. A refusal with the
 status 401 also has `www-authenticate: Bearer realm="dagu"`.
@@ -525,7 +539,7 @@ output.
 
 | Reason | Status | Kind | Case |
 | --- | --- | --- | --- |
-| `relay_unauthorized` | 401 | `error` | The relay secret is missing or wrong, or is in two headers |
+| `relay_unauthorized` | 401 | `error` | The relay secret is missing or wrong, or is in more than one place |
 | `host_not_allowed` | 403 | `error` | The `Host` header is not allowed, or the request is in absolute form or is a `CONNECT` |
 | `request_not_allowed` | 400 | `error` | The request has a `content-encoding`, asks for a response that outlives its stream, or is a `POST /responses` body that the key rule refuses |
 | `path_not_allowed` | 404 | `error` | The path or the query is not in the list of the protocol |
@@ -550,7 +564,7 @@ the attempt these reasons, as [Answers](#answers) states:
 
 | Answer | Reason | Kind |
 | --- | --- | --- |
-| 401 | `key_rejected` | `auth_required` |
+| 401, or a Gemini error of `API_KEY_INVALID` | `key_rejected` | `auth_required` |
 | 404 to a request that names a model | `model_unknown` | `error` |
 | 429 | `rate_limited` | `rate_limited` |
 
@@ -607,7 +621,8 @@ The line has:
 - the run ID, the DAG name, the step name, and the worker ID
 - the connection name and its project
 - the method and the name of the route (`messages`, `count_tokens`,
-  `chat_completions`, `responses`, or `models`), not the raw path
+  `chat_completions`, `responses`, `generate_content`,
+  `stream_generate_content`, or `models`), not the raw path
 - the HTTP status, or the reason of a refusal
 - the bytes of the request and of the answer
 - the time to the first byte of the answer (`first_byte_ms`) and the total
@@ -676,7 +691,7 @@ Failure Reasons give.
 ```text
 connection "anthropic-main": connection_unavailable: the process cannot decrypt the key
 connection "openai-team": model_not_allowed: model "gpt-5" is not in allowed_models
-connection "anthropic-main": key_rejected: the provider rejected the key (401); a manager can rotate it on the Connections page
+connection "anthropic-main": key_rejected: the provider rejected the key; a manager can rotate it on the Connections page
 ```
 
 ## Examples
