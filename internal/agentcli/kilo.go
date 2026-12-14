@@ -11,7 +11,10 @@ func init() {
 		Name: "kilo",
 		Harness: Invocation{
 			Binary: "kilo", PrefixArgs: []string{"run"},
-			Prompt:   Prompt{Mode: ir.HarnessPromptModeArg},
+			// The CLI quotes a prompt argument that holds a space, and takes
+			// one that starts with "-" as an option. It takes an argument
+			// after "--" as written.
+			Prompt:   Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "--", Position: ir.HarnessPromptPositionAfterFlags},
 			Defaults: map[string]any{"auto": true},
 		},
 		SkillAgent: &SkillAgent{ID: "kilo"},

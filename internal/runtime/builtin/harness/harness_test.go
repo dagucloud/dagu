@@ -58,7 +58,7 @@ func TestBuiltinProviderInvocations(t *testing.T) {
 		{"droid", map[string]any{"provider": "droid"}, "droid", []string{"exec", "hello\n\ncontext"}, ""},
 		{"amp", map[string]any{"provider": "amp"}, "amp", []string{"-x", "hello"}, "context"},
 		{"deepseek", map[string]any{"provider": "deepseek", "patch": "overlay.yml", "json": true}, "dsh", []string{"--profile", "headless", "--patch", "overlay.yml", "--json", "--", "hello\n\ncontext"}, ""},
-		{"kilo", map[string]any{"provider": "kilo"}, "kilo", []string{"run", "hello", "--auto"}, "context"},
+		{"kilo", map[string]any{"provider": "kilo"}, "kilo", []string{"run", "--auto", "--", "hello"}, "context"},
 	}
 
 	for _, tt := range tests {
