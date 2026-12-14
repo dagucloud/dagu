@@ -245,7 +245,7 @@ In short:
 
 - A sandboxed agent step runs alone in its run, as the restricted user.
 - The restricted user owns the work directory during the step. `.git` stays read-only to it.
-- When Dagu cannot clean up after the step, the run stops.
+- When Dagu cannot clean up after the step, the run stops as Aborted.
 
 The life of a sandboxed agent step:
 
@@ -347,8 +347,8 @@ In short:
 - `sandbox.size` sets how many restricted users a host has. The default is 128.
 - A sandboxed agent step takes a free user when it starts and gives it back when it ends.
 - A run holds no user between its sandboxed agent steps.
-- When Dagu cannot clean up after a step, the run fails, and that user stays out of use until the
-  process restarts.
+- When Dagu cannot clean up after a step, the step fails, the run stops as Aborted, and that user
+  stays out of use until the process restarts.
 
 ### The range
 
@@ -389,8 +389,8 @@ of use, the step fails at once, and the error names those IDs, `sandbox.uid` and
 
 | What fails | Result |
 | --- | --- |
-| Dagu cannot stop the processes of the user, before the step or at its end, or cannot remove the private `HOME` and `TMPDIR` of the step. | The run fails. The user is out of use. |
-| Dagu cannot take the work directory back, or cannot undo a step that failed to start. | The run fails. The user is out of use. The work directory keeps its marker file ([The handoff](#the-handoff)), and no later sandboxed agent step gets access to the folder of that run. |
+| Dagu cannot stop the processes of the user, before the step or at its end, or cannot remove the private `HOME` and `TMPDIR` of the step. | The step fails and the run stops as Aborted. The user is out of use. |
+| Dagu cannot take the work directory back, or cannot undo a step that failed to start. | The step fails and the run stops as Aborted. The user is out of use. The work directory keeps its marker file ([The handoff](#the-handoff)), and no later sandboxed agent step gets access to the folder of that run. |
 
 A user that is out of use is not given to any step until the process that marked it exits. Other
 Dagu processes on the host see it as held. Dagu keeps no record of it across a restart or a crash;
