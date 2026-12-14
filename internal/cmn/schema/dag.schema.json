@@ -5892,11 +5892,11 @@
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max; pi accepts low to xhigh."
+          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
         }
       },
       "additionalProperties": {
@@ -5930,18 +5930,18 @@
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max; pi accepts low to xhigh."
+          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
         },
         "skills": {
           "$ref": "#/definitions/harnessSkills"
         },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
-          "description": "MCP servers that the CLI reaches through the MCP gateway of each attempt, each an mcp connection (Spec 095). Declare them on the step, not in harness defaults or fallback providers. This version runs them for claude in a local run, outside a container."
+          "description": "MCP servers that the CLI reaches through the MCP gateway of each attempt, each an mcp connection (Spec 095). Declare them on the step, not in harness defaults or fallback providers. A built-in CLI with an MCP adapter for harness.run takes them, outside a container (Spec 095 \"CLIs\")."
         }
       },
       "additionalProperties": {
@@ -7399,10 +7399,10 @@
         },
         "provider": {
           "anyOf": [
-            { "type": "string", "enum": ["claude", "codex"] },
-            { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*(claude|codex)[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" }
+            { "type": "string", "enum": ["aider", "amp", "claude", "cline", "codex", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "opencode", "pi", "qwen"], "description": "Built-in CLI." },
+            { "type": "string", "pattern": "\\S", "not": { "pattern": "\\$\\{" }, "description": "An entry of harnesses." }
           ],
-          "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude, and runs codex with each key and with a tools map with no built-in tool; dagu validate refuses tools.builtin of a codex step. The step needs a provider."
+          "description": "The agent provider: an entry of harnesses, which comes before a built-in CLI of the same name, or a built-in CLI (Spec 091 \"Provider\"). The value is a literal name, not a reference. A key that needs a capability that the provider lacks is a validation error. The step needs a provider."
         },
         "connection": {
           "type": "string",
@@ -7422,7 +7422,7 @@
         },
         "tools": {
           "$ref": "#/definitions/agentRunToolMap",
-          "description": "Other tools of the agent: a map with the category builtin. The provider claude has read, write, edit, search and shell; codex has no built-in tool."
+          "description": "Other tools of the agent: a map with the category builtin, of the built-in tools that the provider has (Spec 091 \"Built-in tools\")."
         },
         "skills": {
           "type": "array",
@@ -7433,7 +7433,7 @@
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
-          "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). This version runs them for claude in a local run; dagu validate refuses them on a codex step."
+          "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). The provider needs an MCP gateway (Spec 091 \"Capabilities\")."
         }
       },
       "required": ["prompt", "provider"],
@@ -7442,18 +7442,62 @@
           "if": { "required": ["connection"] },
           "then": { "required": ["model"] }
         },
+        { "$ref": "#/definitions/agentRunProviderRules" }
+      ],
+      "description": "Configuration for action: agent.run. The action runs the CLI agent of an agent provider (Spec 091). Each key has the same meaning for every agent provider, and a key that needs a capability that the provider lacks is a validation error."
+    },
+    "agentRunProviderRules": {
+      "allOf": [
         {
-          "if": {
-            "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" } },
-            "required": ["provider"]
-          },
-          "then": {
-            "properties": { "tools": { "not": { "required": ["builtin"] } } },
-            "not": { "required": ["mcp_servers"] }
-          }
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*aider[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*amp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cline[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false } } } } } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*copilot[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cursor[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*deepseek[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "system": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*droid[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*goose[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false, "shell": false } } } } } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kiro[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "skills": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*pi[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }
+        },
+        {
+          "if": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*qwen[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] },
+          "then": { "properties": { "tools": { "properties": { "builtin": { "properties": { "search": false } } } } } }
         }
       ],
-      "description": "Configuration for action: agent.run. The action runs a CLI agent of an agent provider, claude or codex (Spec 091). Each key has the same meaning for every agent provider. This version runs claude, and runs codex with each key and with a tools map with no built-in tool; dagu validate refuses tools.builtin of a codex step."
+      "description": "The keys and the built-in tools of agent.run that each built-in CLI lacks (Spec 091 \"Capabilities\"), refused when the provider names the CLI, with the white space around it that the loader removes. An entry of harnesses that takes the name of a built-in CLI lacks them too. make schema writes allOf from the definitions of the CLIs."
     },
     "agentRunOutputSchema": {
       "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],

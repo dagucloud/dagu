@@ -274,6 +274,11 @@ jobs:
           make llms
           git diff --exit-code -- llms.txt llms-full.txt || (echo "llms.txt or llms-full.txt is stale. Please run 'make llms'" && exit 1)
 
+      - name: Check dag.schema.json is current
+        run: |
+          make schema
+          git diff --exit-code -- internal/cmn/schema/dag.schema.json || (echo "internal/cmn/schema/dag.schema.json is stale. Please run 'make schema'" && exit 1)
+
       # The linter is built from this module's requirements, as make lint
       # does, so it reads the export data of this module's Go; a release
       # binary, or one built from the linter's own go.mod, cannot. It is
