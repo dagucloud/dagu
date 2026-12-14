@@ -30,8 +30,7 @@ import (
 
 // sandboxDAG is an agent.run step of claude with sandbox: true and the
 // prompt %q, which runs on a worker with the label spec092=true.
-const sandboxDAG = `labels: [workspace=ops]
-worker_selector:
+const sandboxDAG = `worker_selector:
   spec092: "true"
 steps:
   - name: code
