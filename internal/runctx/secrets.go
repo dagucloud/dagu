@@ -35,9 +35,34 @@ func (e Context) StepContext(step ir.Step) Context {
 	}
 	e = e.withSecretScope(e.DAG.SecretScopeOf(step))
 	if step.AgentRun == nil && e.AgentStepRan() {
-		e.EnvScope = e.EnvScope.WithEntries(sandbox.GitSafetyEntries(e.EnvScope.Get), cmnvalue.EnvSourceDAGEnv)
+		e.EnvScope = withGitSafety(e.EnvScope)
 	}
 	return e
+}
+
+// replacedSecretPrefix starts the label of a secret value that the git
+// setting extended, in the masked set of the scope.
+const replacedSecretPrefix = "replaced-secret:" //nolint:gosec // A mask label prefix, not a credential.
+
+// withGitSafety returns scope with the git setting of Spec 103, "Protections
+// for later steps". A variable that the setting extends, such as
+// GIT_CONFIG_PARAMETERS, keeps its source, so a secret stays a secret, and
+// its value before the setting stays masked.
+func withGitSafety(scope *cmnvalue.EnvScope) *cmnvalue.EnvScope {
+	var entries []cmnvalue.EnvEntry
+	replaced := make(map[string]string)
+	for key, value := range sandbox.GitSafetyEntries(scope.Get) {
+		entry, ok := scope.GetEntry(key)
+		switch {
+		case !ok:
+			entry = cmnvalue.EnvEntry{Key: key, Source: cmnvalue.EnvSourceDAGEnv}
+		case entry.Source == cmnvalue.EnvSourceSecret:
+			replaced[replacedSecretPrefix+key] = entry.Value
+		}
+		entry.Value = value
+		entries = append(entries, entry)
+	}
+	return scope.WithEnvEntries(entries).WithMaskedSecrets(replaced)
 }
 
 // SharedContext returns the context of the run for a DAG-level value that

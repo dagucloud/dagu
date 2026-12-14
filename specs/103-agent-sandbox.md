@@ -338,7 +338,8 @@ Its log names the folder and the fix: keep `HOME` where only the Dagu user can w
 
 **Bare repositories.** Every process of such a step, and every process of an agent step, gets the
 git setting `safe.bareRepository=explicit`, appended to `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and
-`GIT_CONFIG_VALUE_<n>`, and to `GIT_CONFIG_PARAMETERS` when it is set.
+`GIT_CONFIG_VALUE_<n>`, and to `GIT_CONFIG_PARAMETERS` when it is set. A variable that holds a secret
+stays a secret when the setting is appended to it.
 
 ## Pool of restricted users
 

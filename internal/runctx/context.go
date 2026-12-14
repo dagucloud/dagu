@@ -1031,7 +1031,7 @@ func NewContext(
 	// in StepContext once an agent.run step has started.
 	hasAgentStep := dag.HasAgentRunStep()
 	if _, childOfAgent := sandbox.ParentWorkDir(ctx); childOfAgent {
-		scope = scope.WithEntries(sandbox.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
+		scope = withGitSafety(scope)
 	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)
 
