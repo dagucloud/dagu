@@ -1189,7 +1189,9 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 }
 
 // A bound run whose worker restarts without a connection consumer the run
-// uses fails, rather than waiting for a claim the worker never makes.
+// uses fails, rather than waiting for a claim the worker never makes. A
+// certificate worker whose record an older coordinator wrote with only the
+// token flag runs the consumers of an older worker, so its run waits.
 func TestBoundDispatchFailsWhenWorkerLosesConsumer(t *testing.T) {
 	t.Parallel()
 
@@ -1202,6 +1204,12 @@ func TestBoundDispatchFailsWhenWorkerLosesConsumer(t *testing.T) {
 
 	now := time.Now().Add(2 * holdWait)
 	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(), ConnectionTokens: true, CertificateID: "cert-a",
+	}))
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-bound").Status)
+
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
 		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(),
 		ConnectionTokens: true, ConnectionConsumers: []string{spec.ConnectionConsumerSecret},
