@@ -160,9 +160,9 @@ func TestMCPGateway(t *testing.T) {
 
 // A harness.run step of claude with mcp_servers in a local run reaches the
 // tools of its MCP connections through the MCP gateway, as an agent.run step
-// does (Spec 067 "MCP servers"). Each attempt gets --strict-mcp-config, the
-// server dagu_gateway with a new secret, and the allow rule of each offered
-// tool. The first execution exits with 0 without a request to the gateway,
+// does (Spec 067 "MCP servers"). Each attempt starts with --strict-mcp-config,
+// the server dagu_gateway with a new secret, and the allow rule of each
+// offered tool. The first execution exits with 0 without a request to the gateway,
 // so it fails with gateway_unavailable and starts no fallback attempt; the
 // retry calls the tools under the policy of the gateway.
 func TestHarnessRunMCPGateway(t *testing.T) {
@@ -178,11 +178,12 @@ func TestHarnessRunMCPGateway(t *testing.T) {
 
 	for n := 1; n <= 2; n++ {
 		args := p.argv(n)
-		at := slices.Index(args, "--strict-mcp-config")
-		require.GreaterOrEqual(t, at, 0, "the MCP flags in %q", args)
-		require.Equal(t, "--mcp-config", args[at+1])
-		require.Equal(t, "--allowedTools", args[at+3])
-		require.ElementsMatch(t, []string{"mcp__dagu_gateway__docs__search", "mcp__dagu_gateway__docs__delete"}, args[at+4:])
+		end := slices.Index(args, "-p")
+		require.Equal(t, 6, end, "the MCP flags go before every other argument in %q", args)
+		require.Equal(t, "--strict-mcp-config", args[0])
+		require.Equal(t, "--mcp-config", args[1])
+		require.Equal(t, "--allowedTools", args[3])
+		require.ElementsMatch(t, []string{"mcp__dagu_gateway__docs__search", "mcp__dagu_gateway__docs__delete"}, args[4:end])
 	}
 	first, second := gatewaySecret(t, p, 1), gatewaySecret(t, p, 2)
 	require.NotEqual(t, first, second, "each attempt has its own secret")

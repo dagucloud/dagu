@@ -24,6 +24,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -34,18 +35,31 @@ const gatewayConnection = "docs"
 
 // fakeMCPGateway is the MCP gateway of a run whose connection docs lists
 // tools, and of each of its attempts. A call answers with the tool and its
-// arguments. With listing set, the catalog is cold: a read closes listing
-// and waits for the end of its context.
+// arguments, or with rate_limited until limitUntil when it is set. With
+// listing set, the catalog is cold: a read closes listing and waits for the
+// end of its context. attempted, when set, runs at the start of attempt n.
 type fakeMCPGateway struct {
-	tools   []string
-	listing chan struct{}
-	mu      sync.Mutex
-	ended   int
+	tools      []string
+	listing    chan struct{}
+	limitUntil time.Time
+	attempted  func(n int)
+	mu         sync.Mutex
+	started    int
+	ended      int
 }
 
 func (g *fakeMCPGateway) Admit(context.Context) error { return nil }
 
-func (g *fakeMCPGateway) Attempt() runtime.MCPAttempt { return g }
+func (g *fakeMCPGateway) Attempt() runtime.MCPAttempt {
+	g.mu.Lock()
+	g.started++
+	n := g.started
+	g.mu.Unlock()
+	if g.attempted != nil {
+		g.attempted(n)
+	}
+	return g
+}
 
 func (g *fakeMCPGateway) End() {
 	g.mu.Lock()
@@ -79,6 +93,9 @@ func (g *fakeMCPGateway) Account(context.Context, *connection.Connection, int64)
 func (g *fakeMCPGateway) Check(context.Context, *connection.Connection, int64) error { return nil }
 
 func (g *fakeMCPGateway) Call(_ context.Context, _ *connection.Connection, _ int64, tool string, args json.RawMessage) (*runtime.MCPResult, error) {
+	if !g.limitUntil.IsZero() {
+		return nil, &runctx.MCPCallError{Outcome: runctx.MCPRateLimited, Text: "slow down", RetryAfter: "600", RetryAt: g.limitUntil, Dispatched: true}
+	}
 	return &runtime.MCPResult{Text: tool + " answered " + string(args)}, nil
 }
 
@@ -391,12 +408,17 @@ func newGatewayHarnessRun(t *testing.T, gateway *fakeMCPGateway, config map[stri
 	if gateway != nil {
 		opts = append(opts, runtime.WithMCPGateway(gateway))
 	}
-	return setUpStep(t, "claude", ir.Step{
+	return setUpStep(t, "claude", gatewayHarnessStep(config), nil, opts...)
+}
+
+// gatewayHarnessStep returns the step of newGatewayHarnessRun.
+func gatewayHarnessStep(config map[string]any) ir.Step {
+	return ir.Step{
 		Name:              "review",
 		Commands:          []ir.CommandEntry{{Command: "Review."}},
 		ExecutorConfig:    ir.ExecutorConfig{Type: "harness", Config: config},
 		HarnessMCPServers: []ir.MCPServer{{Connection: gatewayConnection, Unattended: []string{"search"}}},
-	}, nil, opts...)
+	}
 }
 
 // A harness.run attempt of claude gets the gateway as its only MCP server, in
@@ -413,11 +435,11 @@ func TestHarnessRunClaudeMCPGateway(t *testing.T) {
 	env, done := run.start(t, run.ctx)
 
 	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
-	at := slices.Index(args, "--strict-mcp-config")
-	require.GreaterOrEqual(t, at, 0, "%q", args)
-	mcpConfig := args[at+2]
+	require.GreaterOrEqual(t, len(args), 6, "%q", args)
+	mcpConfig := args[2]
 	assert.Equal(t, []string{"--strict-mcp-config", "--mcp-config", mcpConfig, "--allowedTools",
-		"mcp__dagu_gateway__docs__search", "mcp__dagu_gateway__docs__delete"}, args[at:])
+		"mcp__dagu_gateway__docs__search", "mcp__dagu_gateway__docs__delete", "-p"}, args[:7],
+		"the gateway flags go before every other argument")
 	url, secret := gatewayServer(t, run)
 	assert.NotContains(t, strings.Join(args, "\n"), secret, "the secret is in no argument")
 	for name, value := range env {
@@ -477,10 +499,76 @@ func TestHarnessRunClaudeGatewayUnreached(t *testing.T) {
 	}
 }
 
+// The node records the use of mcp_servers of the last attempt of a
+// harness.run step, and the fallback attempt keeps only the holds of a 429
+// of the primary: the primary's call gets rate_limited from the server and
+// the primary fails, and the fallback's call is refused before it is sent,
+// as the server is still held (Spec 107 "Run Records").
+func TestHarnessRunMCPRecordPerAttempt(t *testing.T) {
+	t.Parallel()
+	config := map[string]any{"provider": "claude", "fallback": []any{map[string]any{"provider": "claude"}}}
+	gateway := &fakeMCPGateway{tools: []string{"search"}, limitUntil: time.Now().Add(10 * time.Minute)}
+	run, err := newGatewayHarnessRun(t, gateway, config)
+	require.NoError(t, err)
+	// The fallback's CLI waits for an exit code of its own, and writes its
+	// MCP config and env again when it starts; the copy of the config is
+	// read-only.
+	fallback := make(chan struct{})
+	gateway.attempted = func(n int) {
+		if n == 2 {
+			for _, name := range []string{"exit", "env", "mcp.json"} {
+				assert.NoError(t, os.Remove(filepath.Join(run.out, name)))
+			}
+			close(fallback)
+		}
+	}
+	node := runtime.NewNode(gatewayHarnessStep(config), runtime.NodeState{})
+	require.NoError(t, node.Prepare(run.ctx, t.TempDir(), "run-1"))
+	ctx, cancel := context.WithCancel(run.ctx)
+	var runErr error
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		runErr = runtime.NewStepExecutor().Execute(ctx, node)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-finished
+	})
+	callSearch := func() string {
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(filepath.Join(run.out, "env"))
+			return err == nil
+		}, 20*time.Second, 20*time.Millisecond, "the CLI of the attempt starts")
+		url, secret := gatewayServer(t, run)
+		callCtx, session := connectGateway(t, url, secret)
+		result, err := session.CallTool(callCtx, &mcpsdk.CallToolParams{Name: "docs__search"})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		return result.Content[0].(*mcpsdk.TextContent).Text
+	}
+
+	assert.Contains(t, callSearch(), "slow down")
+	run.exit(t, "3")
+	<-fallback
+	assert.Contains(t, callSearch(), "wait before the next call")
+	run.exit(t, "0")
+	<-finished
+	require.NoError(t, runErr)
+
+	state := node.State()
+	assert.Equal(t, []ir.NodeMCPConnection{
+		{Name: gatewayConnection, Account: "ops@example.com", LastOutcome: string(runctx.MCPRateLimited)},
+	}, state.MCPConnections)
+	assert.Equal(t, 1, state.MCPCalls)
+	assert.Equal(t, 1, state.MCPRefused)
+}
+
 // The step fails before any CLI starts when an attempt has an option that
-// sets the MCP servers or tool permissions of claude, runs a provider without
-// an MCP adapter, or the step runs in a container, and when the run has no
-// MCP gateway (Spec 067 "MCP servers").
+// can set the MCP servers or tool permissions of claude, by its name, as a
+// bare "--", or by a value or prompt that claude would read as an option,
+// runs a provider without an MCP adapter, or the step runs in a container,
+// and when the run has no MCP gateway (Spec 067 "MCP servers").
 func TestHarnessRunMCPRefusedBeforeLaunch(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -490,6 +578,9 @@ func TestHarnessRunMCPRefusedBeforeLaunch(t *testing.T) {
 		"allowed_tools":         {config: map[string]any{"allowed_tools": "Bash"}, want: `option "allowed_tools"`},
 		"allowedTools":          {config: map[string]any{"allowedTools": "Bash"}, want: `option "allowedTools"`},
 		"mcp-config with value": {config: map[string]any{"--mcp-config=x": true}, want: `option "--mcp-config=x"`},
+		"end of options":        {config: map[string]any{"--": true}, want: `option "--"`},
+		"switch value":          {config: map[string]any{"verbose": "--dangerously-skip-permissions"}, want: `option "verbose" starts with "-"`},
+		"switch in list":        {config: map[string]any{"add-dir": []any{"src", "--mcp-config"}}, want: `option "add-dir" starts with "-"`},
 		"fallback option": {
 			config: map[string]any{"fallback": []any{map[string]any{"provider": "claude", "disallowed-tools": "Bash"}}},
 			want:   `option "disallowed-tools"`,
@@ -507,6 +598,16 @@ func TestHarnessRunMCPRefusedBeforeLaunch(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
+
+	t.Run("switch prompt", func(t *testing.T) {
+		t.Parallel()
+		_, err := setUpStep(t, "claude", ir.Step{
+			Name: "review", Commands: []ir.CommandEntry{{Command: "--mcp-config=evil.json"}},
+			ExecutorConfig:    ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}},
+			HarnessMCPServers: []ir.MCPServer{{Connection: gatewayConnection}},
+		}, nil, runtime.WithMCPGateway(&fakeMCPGateway{}))
+		require.ErrorContains(t, err, `the prompt starts with "-"`)
+	})
 
 	t.Run("container", func(t *testing.T) {
 		t.Parallel()

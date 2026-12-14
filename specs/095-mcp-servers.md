@@ -109,8 +109,8 @@ Implemented so far:
   [Loopback Listener](#loopback-listener), and the hold of a 429 lasts
   across the step's `fallback` attempts. An attempt that exits with 0
   before the gateway accepted a request with its secret fails the step
-  with `gateway_unavailable`. The node status has the same record. As for
-  `chat.completion`, no worker runs such a DAG.
+  with `gateway_unavailable`. The node status has the same record, of the
+  final attempt. As for `chat.completion`, no worker runs such a DAG.
 
 `mcp_servers` on `codex` and on ACP agents, `chat.completion` and the CLIs
 on a worker, and the [Connections Page](#connections-page) come later.

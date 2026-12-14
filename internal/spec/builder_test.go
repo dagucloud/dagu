@@ -3887,6 +3887,42 @@ steps:
 	}
 }
 
+// A child handler that overrides a base handler with mcp_servers keeps the
+// base list when it has no key, and replaces it with its own list, an empty
+// one included.
+func TestHarnessMCPServersInheritedHandler(t *testing.T) {
+	t.Parallel()
+
+	const base = `
+handler_on:
+  exit:
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Summarize the run
+      mcp_servers: [github]
+`
+	for name, tc := range map[string]struct {
+		servers string
+		want    []ir.MCPServer
+	}{
+		"Inherited": {want: []ir.MCPServer{{Connection: "github"}}},
+		"Own":       {servers: "      mcp_servers: [docs]\n", want: []ir.MCPServer{{Connection: "docs"}}},
+		"Cleared":   {servers: "      mcp_servers: []\n", want: []ir.MCPServer{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			child := "handler_on:\n  exit:\n    action: harness.run\n    with:\n      provider: claude\n      prompt: Report\n" +
+				tc.servers + "steps:\n  - run: echo done\n"
+			dag, err := spec.Load(context.Background(), createTempYAMLFile(t, child), spec.WithBaseConfig(createTempYAMLFile(t, base)))
+			require.NoError(t, err)
+			require.NotNil(t, dag.HandlerOn.Exit)
+			assert.Equal(t, tc.want, dag.HandlerOn.Exit.HarnessMCPServers)
+		})
+	}
+}
+
 // TestHarnessMCPServersRefused covers each attempt of a harness.run step with
 // mcp_servers that cannot reach the MCP gateway, or could change the CLI's
 // MCP servers or tool permissions, and mcp_servers outside the step itself.
@@ -4021,6 +4057,36 @@ steps:
       prompt: Review this repository
       "--mcp-config=x": true
       mcp_servers: [github]
+`,
+		},
+		{
+			name:  "EndOfOptions",
+			field: "with.--",
+			want:  `option_conflict: option "--"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      "--": true
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "SwitchValue",
+			field: "with.fallback[0].add-dir",
+			want:  `option_conflict: a value of option "add-dir" starts with "-"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+      fallback:
+        - provider: claude
+          add-dir: [src, --dangerously-skip-permissions]
 `,
 		},
 		{

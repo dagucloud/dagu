@@ -291,16 +291,17 @@ func HarnessMCPProviderError(provider string, def *HarnessDefinition) error {
 
 // HarnessMCPRefusedOptions returns the sorted keys of attempt, an attempt of
 // the built-in provider in a harness.run step with mcp_servers, that name a
-// setting of the CLI's MCP servers or tool permissions. A key names the
-// option of its flag without leading dashes, an "=" and what follows it,
-// letter case, "-", and "_". An option set to false is refused too.
+// setting of the CLI's MCP servers or tool permissions, or no option at all,
+// as a bare "--" that ends the options does. A key names the option of its
+// flag without leading dashes, an "=" and what follows it, letter case, "-",
+// and "_". An option set to false is refused too.
 func HarnessMCPRefusedOptions(provider string, attempt map[string]any) []string {
 	refused := harnessMCPRefusedOptions[provider]
 	var keys []string
 	for key := range attempt {
 		name, _, _ := strings.Cut(strings.TrimLeft(strings.TrimSpace(key), "-"), "=")
 		name = strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
-		if slices.Contains(refused, name) {
+		if name == "" || slices.Contains(refused, name) {
 			keys = append(keys, key)
 		}
 	}
@@ -311,7 +312,44 @@ func HarnessMCPRefusedOptions(provider string, attempt map[string]any) []string 
 // HarnessMCPOptionConflict is the option_conflict error of the option key of
 // an attempt in a harness.run step with mcp_servers.
 func HarnessMCPOptionConflict(key string) error {
-	return fmt.Errorf("option_conflict: option %q sets the MCP servers or the tool permissions of the CLI, which mcp_servers decides", key)
+	return fmt.Errorf("option_conflict: option %q can change the MCP servers or the tool permissions of the CLI, which mcp_servers decides", key)
+}
+
+// HarnessMCPSwitchValues returns the sorted keys of attempt, an attempt in a
+// harness.run step with mcp_servers, with a string value, or a string in a
+// list, that starts with "-". The CLI would read such a value as an option
+// of its own when the option of the key takes no value.
+func HarnessMCPSwitchValues(attempt map[string]any) []string {
+	switchLike := func(value any) bool {
+		text, ok := value.(string)
+		return ok && strings.HasPrefix(text, "-")
+	}
+	var keys []string
+	for key, value := range attempt {
+		switch v := value.(type) {
+		case []any:
+			if slices.ContainsFunc(v, switchLike) {
+				keys = append(keys, key)
+			}
+		case []string:
+			if slices.ContainsFunc(v, func(text string) bool { return switchLike(text) }) {
+				keys = append(keys, key)
+			}
+		default:
+			if switchLike(v) {
+				keys = append(keys, key)
+			}
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// HarnessMCPSwitchValue is the option_conflict error of the option key of an
+// attempt in a harness.run step with mcp_servers whose value starts with
+// "-".
+func HarnessMCPSwitchValue(key string) error {
+	return fmt.Errorf("option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that changes the MCP servers or the tool permissions, which mcp_servers decides", key)
 }
 
 // HarnessModelConnection is the model connection that one attempt of a

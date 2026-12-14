@@ -534,7 +534,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		return nil, err
 	}
 	if gateway != nil {
-		args = append(args, gateway.args()...)
+		args = append(gateway.args(), args...)
 	}
 
 	stdout, err := newStdoutSpool()
@@ -1198,9 +1198,6 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 	dropInheritedRemoteOptions(&configs[0], step.ExecutorConfig.Metadata)
-	if err := checkMCPServers(step, env.DAG, configs); err != nil {
-		return nil, err
-	}
 	for _, use := range uses {
 		cliAdapters[use.Provider].options(&configs[use.Attempt], use)
 	}
@@ -1216,6 +1213,9 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 			}
 		}
 		prompt = skillPrompt(prompt, skills)
+	}
+	if err := checkMCPServers(step, env.DAG, configs, prompt); err != nil {
+		return nil, err
 	}
 
 	e := &harnessExecutor{

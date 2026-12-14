@@ -271,11 +271,11 @@ installer and puts it on the `PATH` of the steps that declare skills only.
 `with.mcp_servers` names MCP servers, as
 [Spec 095](095-mcp-servers.md#one-key) states. Dagu points the CLI of each
 attempt at the MCP gateway of that attempt through the CLI's adapter
-([Spec 095](095-mcp-servers.md#clis)). A `claude` attempt gets
-`--strict-mcp-config`, `--mcp-config` with the file of the attempt, and
-`--allowedTools` with the rule `mcp__dagu_gateway__<tool>` of each tool
-that the gateway offers, as for `agent.run`
-([Spec 091](091-agent-node.md#flags-of-the-claude-provider)).
+([Spec 095](095-mcp-servers.md#clis)). The arguments of a `claude`
+attempt start with `--strict-mcp-config`, `--mcp-config` with the file of
+the attempt, and `--allowedTools` with the rule
+`mcp__dagu_gateway__<tool>` of each tool that the gateway offers, as for
+`agent.run` ([Spec 091](091-agent-node.md#flags-of-the-claude-provider)).
 
 Only the step itself takes `mcp_servers`. `dagu validate` refuses it in a
 `fallback` entry, and in DAG-level `harness:` defaults or a base config
@@ -293,7 +293,14 @@ The step fails before its first attempt starts when:
   `option_flags` maps it to. It drops leading dashes and any `=` with what
   follows, and compares the rest without case, `-`, or `_`. For `claude`,
   the refused names are `mcpconfig`, `strictmcpconfig`, `allowedtools`,
-  `disallowedtools`, and `permissionprompttool`.
+  `disallowedtools`, and `permissionprompttool`. A bare `--` is refused
+  too, since it ends the options of the CLI.
+- a string value of an option of an attempt, or a string in its list,
+  starts with `-`, or the prompt does, since the CLI can read it as an
+  option of its own
+
+`dagu validate` checks the option values as written, and the step checks
+them again, with the prompt, after references resolve.
 
 In this version only the adapter of `claude` is implemented; `codex` and a
 local ACP agent come later, as Spec 095 [Status](095-mcp-servers.md#status)

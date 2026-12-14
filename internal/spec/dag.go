@@ -1147,8 +1147,9 @@ func harnessWorkingDirWarnings(dag *ir.DAG) []string {
 // handler that the DAG keeps, with the harness defaults merged in (Spec 067
 // "MCP servers"). Only the step itself holds the key, never a fallback entry
 // or the defaults. Each attempt of a step with the key runs a CLI that
-// reaches the MCP gateway, outside a container, with no option that sets the
-// CLI's MCP servers or tool permissions. A provider that is a reference is
+// reaches the MCP gateway, outside a container, with no option that can set
+// the CLI's MCP servers or tool permissions, by its name or by a value that
+// the CLI would read as an option. A provider that is a reference is
 // checked when the step starts, and a missing one fails elsewhere. The errors carry no value.
 func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
@@ -1179,6 +1180,9 @@ func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 			}
 			for _, key := range ir.HarnessMCPRefusedOptions(provider, attempt) {
 				add(prefix+key, ir.HarnessMCPOptionConflict(key))
+			}
+			for _, key := range ir.HarnessMCPSwitchValues(attempt) {
+				add(prefix+key, ir.HarnessMCPSwitchValue(key))
 			}
 		}
 		if step.HarnessMCPServers != nil && (step.Container != nil || dag.Container != nil) {
@@ -4109,8 +4113,9 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 	if err := merge(dest, src); err != nil {
 		return inherited, err
 	}
-	// Unlike an omitted key, an explicitly empty skills list clears
-	// inherited skills. Preserve this distinction across zero-value merges.
+	// Unlike an omitted key, an explicitly empty skills or mcp_servers list
+	// clears the inherited one. Preserve this distinction across zero-value
+	// merges.
 	for _, pair := range [][2]*ir.Step{
 		{current.Init, dest.HandlerOn.Init},
 		{current.Failure, dest.HandlerOn.Failure},
@@ -4122,6 +4127,9 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 		authored, effective := pair[0], pair[1]
 		if authored == nil || effective == nil || authored.ExecutorConfig.Type != "harness" {
 			continue
+		}
+		if authored.HarnessMCPServers != nil && len(authored.HarnessMCPServers) == 0 {
+			effective.HarnessMCPServers = authored.HarnessMCPServers
 		}
 		raw, ok := authored.ExecutorConfig.Config["skills"]
 		if !ok {

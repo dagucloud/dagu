@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
@@ -82,6 +84,9 @@ func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServe
 	startCtx, cancel := context.WithCancel(ctx)
 	e.gatewayCancel = cancel
 	e.mu.Unlock()
+	// The node records the last attempt, and the session of the attempt
+	// keeps only the holds of the earlier ones.
+	runtime.MCPRecordFrom(ctx).Restart()
 	session, err := agenttools.StartMCP(startCtx, servers, sources, gatewayToolPrefix, stepLog)
 	stopped := err != nil && ctx.Err() == nil && startCtx.Err() != nil
 	cancel()
@@ -149,10 +154,12 @@ func (e noFallbackError) Error() string { return e.err.Error() }
 func (e noFallbackError) Unwrap() error { return e.err }
 
 // checkMCPServers fails a harness.run step with mcp_servers before its first
-// attempt when it runs in a container, or when an attempt of configs runs a
-// CLI that does not reach the MCP gateway or has an option that sets the
-// CLI's MCP servers or tool permissions (Spec 067 "MCP servers").
-func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig) error {
+// attempt when it runs in a container, when an attempt of configs runs a CLI
+// that does not reach the MCP gateway or has an option that can set the
+// CLI's MCP servers or tool permissions, by its name or by a value that the
+// CLI would read as an option, or when prompt, the resolved prompt, starts
+// with "-" for the same reason (Spec 067 "MCP servers").
+func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig, prompt string) error {
 	if step.HarnessMCPServers == nil {
 		return nil
 	}
@@ -166,9 +173,18 @@ func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig) error 
 		if keys := ir.HarnessMCPRefusedOptions(cfg.name, cfg.flags); len(keys) > 0 {
 			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessMCPOptionConflict(keys[0]))
 		}
+		if keys := ir.HarnessMCPSwitchValues(cfg.flags); len(keys) > 0 {
+			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessMCPSwitchValue(keys[0]))
+		}
+	}
+	if strings.HasPrefix(prompt, "-") {
+		return fmt.Errorf("step %q: %w", step.Name, errMCPPromptSwitch)
 	}
 	return nil
 }
+
+// errMCPPromptSwitch refuses a prompt that the CLI would read as an option.
+var errMCPPromptSwitch = errors.New(`option_conflict: the prompt starts with "-", which the CLI can read as an option that changes the MCP servers or the tool permissions, which mcp_servers decides`)
 
 // attemptGateway is the MCP gateway of one attempt of a harness.run step,
 // and the MCP config that points claude at it.
@@ -198,7 +214,9 @@ func (e *harnessExecutor) startAttemptGateway(ctx context.Context, stepLog io.Wr
 }
 
 // args returns the arguments that give claude the gateway as its only MCP
-// server, with the allow rule of each tool that the gateway offers.
+// server, with the allow rule of each tool that the gateway offers. They go
+// before every other argument, so that no value of the step and no "--" can
+// take them or end the options before them.
 func (g *attemptGateway) args() []string {
 	args := []string{"--strict-mcp-config", "--mcp-config", g.config}
 	if rules := gatewayAllowRules(g.listener); len(rules) > 0 {
