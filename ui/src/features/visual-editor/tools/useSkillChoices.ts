@@ -4,7 +4,6 @@
 import { useMemo } from 'react';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
-import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
 import { skillChoices, type SkillChoice } from './skills';
 
 /**
@@ -18,15 +17,20 @@ export type SkillChoicesState =
   | { state: 'ready'; skills: SkillChoice[]; truncated: boolean };
 
 /**
- * Reads the skills of the project of the page on the node of the page,
- * once for every caller, and not again on focus.
+ * Reads the skills of the project of the page on the node of the page.
+ * Callers that mount together share one read; a form that opens later
+ * reads the list again, so a skill made elsewhere shows up.
  */
 export function useSkillChoices(): SkillChoicesState {
   const remoteNode = useRemoteNode();
   const { data, error } = useQuery(
     '/skills',
     { params: { query: { remoteNode } } },
-    { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+    }
   );
   return useMemo(() => {
     if (data) {
