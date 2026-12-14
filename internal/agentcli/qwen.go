@@ -4,7 +4,13 @@
 package agentcli
 
 import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -23,6 +29,25 @@ func init() {
 			Conflicts: []string{qwenAuthTypeFlag, "openai-api-key", "openai-base-url"},
 			Use:       useQwenConnection,
 			Environ:   qwenEnvironment,
+		},
+		MCP: &MCP{
+			Prefix: mcpToolPrefix,
+			// qwen renames a tool whose name, prefix included, is longer.
+			MaxToolName: 63,
+			Deliver:     qwenMCPConfig,
+		},
+		Agent: &Driver{
+			Build:         qwenCommand,
+			Read:          parseQwenStream,
+			Watch:         qwenWatch,
+			System:        &SystemInput{},
+			Tools:         qwenTools,
+			Skills:        SkillTools{},
+			Schema:        &SchemaInput{File: true},
+			Turns:         CLITurns{},
+			BridgeMissed:  qwenBridgeMissed,
+			GatewayMissed: qwenGatewayMissed,
+			ToolCalls:     qwenToolCalls,
 		},
 	})
 }
@@ -82,4 +107,155 @@ func qwenEnvironment(env []string, baseURL, secret, home string) []string {
 	}
 	out = LoopbackNoProxy(out)
 	return append(out, qwenHomeEnv+"="+home, qwenBaseURLEnv+"="+baseURL, qwenAPIKeyEnv+"="+secret)
+}
+
+// The qwen driver of Spec 091, "The provider qwen": a bare run of qwen reads
+// the prompt from stdin and writes one JSON event per line. It takes the
+// loopback MCP servers of the attempt from a file of its arguments. The tool
+// bridge also serves the skills of the step, which the system text lists.
+
+// qwenTools are the built-in tools of a bare run for each tool of Spec 090.
+// The tool edit also writes a new file, so write and edit turn on together.
+var qwenTools = ToolControl{
+	"read": {qwenReadTool}, "write": {qwenEditTool}, "edit": {qwenEditTool}, "shell": {qwenShellTool},
+}
+
+// The built-in tools of a bare run that a step can turn on.
+const (
+	qwenReadTool  = "read_file"
+	qwenEditTool  = "edit"
+	qwenShellTool = "run_shell_command"
+)
+
+// qwenBareTools are the built-in tools that a bare run offers the model.
+// Each one that the step does not turn on is excluded.
+var qwenBareTools = []string{qwenReadTool, qwenEditTool, "notebook_edit", qwenShellTool, "get_goal", "update_goal"}
+
+// qwenAgentEnv are the variables of every attempt beyond those of the
+// adapter. The CLI sets a variable from a .env file only while it is unset,
+// so no such file changes them.
+var qwenAgentEnv = []string{
+	// A model request that keeps failing ends the run after the retries of
+	// the CLI, instead of a wait for capacity with no end.
+	"QWEN_CODE_UNATTENDED_RETRY=0",
+	// The CLI sends no usage statistics and fetches no model catalog.
+	"QWEN_USAGE_STATISTICS_ENABLED=false",
+	"QWEN_CODE_MODELS_DEV_REFRESH=off",
+}
+
+// qwenCommand is the Command of qwen: the command of an attempt for in, with
+// the prompt as its stdin, so a prompt that starts with "-" is never an
+// option. The MCP config and the schema are files of the attempt.
+func qwenCommand(in Input) (Command, error) {
+	tools, err := qwenToolArgs(in.Tools)
+	if err != nil {
+		return Command{}, err
+	}
+	args := []string{
+		"--output-format", "stream-json",
+		"--" + qwenAuthTypeFlag, qwenAuthType,
+		"--" + qwenBareFlag,
+		"--chat-recording=false",
+	}
+	if in.Model != "" {
+		args = append(args, "--model", in.Model)
+	}
+	if in.System != "" {
+		args = append(args, "--append-system-prompt", in.System)
+	}
+	args = append(args, tools...)
+	args = append(args, in.MCP.Args...)
+	if in.MaxTurns != nil {
+		args = append(args, "--max-session-turns", strconv.Itoa(*in.MaxTurns))
+	}
+	if in.SchemaFile != "" {
+		args = append(args, "--json-schema", "@"+in.SchemaFile)
+	}
+	// The CLI reads the .env files of its home, so the home is the empty
+	// config folder of the attempt. Node takes the home from USERPROFILE
+	// on Windows.
+	env := append(slices.Clone(qwenAgentEnv), "HOME="+in.ConfigDir, "USERPROFILE="+in.ConfigDir)
+	return Command{Args: args, Env: env, Stdin: strings.NewReader(in.Prompt)}, nil
+}
+
+// qwenToolArgs returns --exclude-tools with each tool of qwenBareTools that
+// tools does not turn on and the deny rules of the shell, then
+// --allowed-tools with the allow rules, which the tool edit and the shell
+// need in a run that asks no one. Each rule is one argument. The shell tool
+// is allowed only through its patterns. qwen splits a rule at each comma, so
+// a pattern with a comma is an error.
+func qwenToolArgs(tools *ir.AgentCLIConfig) ([]string, error) {
+	var on, allow, deny []string
+	if tools != nil && tools.Builtin != nil {
+		b := tools.Builtin
+		on = qwenTools.Settings(b)
+		if slices.Contains(on, qwenEditTool) {
+			allow = append(allow, qwenEditTool)
+		}
+		if b.Shell != nil {
+			for _, pattern := range slices.Concat(b.Shell.Allow, b.Shell.Deny) {
+				if strings.Contains(pattern, ",") {
+					return nil, fmt.Errorf("qwen splits its tool rules at commas, so it cannot take the shell pattern %q", pattern)
+				}
+			}
+			for _, pattern := range b.Shell.Allow {
+				allow = append(allow, qwenShellTool+"("+pattern+")")
+			}
+			for _, pattern := range b.Shell.Deny {
+				deny = append(deny, qwenShellTool+"("+pattern+")")
+			}
+		}
+	}
+	exclude := slices.DeleteFunc(slices.Clone(qwenBareTools), func(tool string) bool { return slices.Contains(on, tool) })
+	args := append([]string{"--exclude-tools"}, append(exclude, deny...)...)
+	if len(allow) > 0 {
+		args = append(append(args, "--allowed-tools"), allow...)
+	}
+	return args, nil
+}
+
+// qwenMCPServer is a server of the MCP config of an attempt.
+type qwenMCPServer struct {
+	HTTPURL string            `json:"httpUrl"`
+	Headers map[string]string `json:"headers"`
+	// Trust lets the CLI run each call of a tool of the server without
+	// asking.
+	Trust bool `json:"trust"`
+	// Timeout is the time limit of the CLI for one request to the server,
+	// in milliseconds.
+	Timeout int64 `json:"timeout"`
+}
+
+// qwenMaxCallTimeout is the longest time limit of a call that the CLI keeps,
+// the longest timer of Node.js: a longer one ends the call at once.
+const qwenMaxCallTimeout = math.MaxInt32 * time.Millisecond
+
+// qwenMCPConfig is the Deliver of qwen: the MCP config of an attempt with
+// servers, which the CLI reads from the file of --mcp-config. A bare run
+// takes no other MCP server and expands no variable in the config, so the
+// secret of each server is in the file, and nowhere else. The time limit of
+// a call is the CallTimeout of its server, or qwenMaxCallTimeout for none.
+func qwenMCPConfig(servers []Server, files Files) (Delivery, error) {
+	config := make(map[string]qwenMCPServer, len(servers))
+	for _, server := range servers {
+		limit := server.CallTimeout
+		if limit <= 0 || limit > qwenMaxCallTimeout {
+			limit = qwenMaxCallTimeout
+		}
+		config[server.Name] = qwenMCPServer{
+			HTTPURL: server.URL,
+			Headers: map[string]string{"Authorization": "Bearer " + server.Secret},
+			Trust:   true,
+			Timeout: int64((limit + time.Millisecond - 1) / time.Millisecond),
+		}
+	}
+	content, err := json.Marshal(map[string]any{"mcpServers": config})
+	if err != nil {
+		return Delivery{}, err
+	}
+	path, err := files.ReadOnly("mcp.json", content)
+	if err != nil {
+		return Delivery{}, err
+	}
+	return Delivery{Args: []string{"--mcp-config", path}}, nil
 }
