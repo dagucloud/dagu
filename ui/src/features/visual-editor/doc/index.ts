@@ -13,6 +13,7 @@ import { salvageText } from './salvage';
 import type { Salvage } from './salvage';
 import { opConvertStepsToExplicitForm } from './ops/convert';
 import {
+  opConvertToolsListForm,
   opReplaceStepYaml,
   opRenameStep,
   opRenameStepField,
@@ -147,6 +148,8 @@ function applyStrict(
       return opReplaceStepYaml(text, op, options);
     case 'setStepFieldYaml':
       return opSetStepFieldYaml(text, op);
+    case 'convertToolsListForm':
+      return opConvertToolsListForm(text, op);
     case 'setRouteTargets':
       return opSetRouteTargets(text, op, options);
     case 'convertStepsToExplicitForm':

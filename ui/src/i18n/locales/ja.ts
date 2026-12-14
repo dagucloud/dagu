@@ -1609,6 +1609,18 @@ export const baseJapanese = {
     'このバージョンの Dagu では、{action} ステップは MCP サーバーを使えません。',
   'Edit this in YAML': 'YAML で編集してください',
   'Entry {number}': 'エントリー {number}',
+  'DAG tools': 'DAG ツール',
+  'Add a DAG': 'DAG を追加',
+  'Search DAGs': 'DAG を検索',
+  'No matching DAGs': '一致する DAG がありません',
+  'Loading DAGs…': 'DAG を読み込み中…',
+  "Couldn't load the DAGs.": 'DAG を読み込めませんでした。',
+  'Type to find more DAGs.': '入力すると他の DAG を検索できます。',
+  'Set by the model': 'モデルが設定',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'tools のリスト形式は非推奨です。ここで変更すると dags に書き換えます。',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    'これらの DAG ツールはアンカー、エイリアスまたはマージキーで YAML を共有しています。YAML で編集してください。',
   'Only the agent CLI claude can use MCP servers in this version of Dagu.':
     'このバージョンの Dagu で MCP サーバーを使えるのはエージェント CLI claude だけです。',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':

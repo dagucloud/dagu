@@ -1590,6 +1590,18 @@ export const baseEnglish = {
     '{action} steps cannot use MCP servers in this version of Dagu.',
   'Edit this in YAML': 'Edit this in YAML',
   'Entry {number}': 'Entry {number}',
+  'DAG tools': 'DAG tools',
+  'Add a DAG': 'Add a DAG',
+  'Search DAGs': 'Search DAGs',
+  'No matching DAGs': 'No matching DAGs',
+  'Loading DAGs…': 'Loading DAGs…',
+  "Couldn't load the DAGs.": "Couldn't load the DAGs.",
+  'Type to find more DAGs.': 'Type to find more DAGs.',
+  'Set by the model': 'Set by the model',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'The list form of tools is deprecated. A change here rewrites it as dags.',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.',
   'Only the agent CLI claude can use MCP servers in this version of Dagu.':
     'Only the agent CLI claude can use MCP servers in this version of Dagu.',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':

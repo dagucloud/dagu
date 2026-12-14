@@ -230,6 +230,19 @@ function isMergePair(item: unknown): boolean {
   );
 }
 
+/** Whether node, or a node under it, is an alias, has an anchor or is a merge key. */
+function holdsSharedNode(node: unknown): boolean {
+  if (!isNode(node)) return false;
+  let shared = false;
+  visit(node, (_, item) => {
+    if (sharesNode(item) || isMergePair(item)) {
+      shared = true;
+      return visit.BREAK;
+    }
+  });
+  return shared;
+}
+
 /**
  * Whether the field at path of the step with key, the step, or a node
  * between them or under the field is an alias or has an anchor, or a
@@ -251,15 +264,7 @@ export function stepFieldShared(
     }
     node = isMap(node) || isSeq(node) ? node.get(part, true) : undefined;
   }
-  if (!isNode(node)) return false;
-  let shared = false;
-  visit(node, (_, item) => {
-    if (sharesNode(item) || isMergePair(item)) {
-      shared = true;
-      return visit.BREAK;
-    }
-  });
-  return shared;
+  return holdsSharedNode(node);
 }
 
 /**
@@ -338,15 +343,26 @@ export function opSetStepFields(
 ): EditResult {
   return editDocument(
     text,
-    guarded((doc) => {
-      for (const { path, value } of op.fields) {
-        const outcome = setField(doc, op.step, path, value);
-        if (outcome && !outcome.ok && outcome.code !== 'noop') {
-          return outcome;
-        }
-      }
-    })
+    guarded((doc) => setFields(doc, op.step, op.fields))
   );
+}
+
+/**
+ * Sets the fields of a step in order. A removed field that the step lacks
+ * is skipped.
+ */
+function setFields(
+  doc: Document,
+  stepKey: StepKey,
+  fields: { path: (string | number)[]; value: unknown }[]
+): MutateOutcome {
+  for (const { path, value } of fields) {
+    const outcome = setField(doc, stepKey, path, value);
+    if (outcome && !outcome.ok && outcome.code !== 'noop') {
+      return outcome;
+    }
+  }
+  return;
 }
 
 /**
@@ -412,6 +428,104 @@ export function stepFieldYaml(
   const node = isMap(entry) ? entry.getIn(path, true) : undefined;
   if (!isNode(node)) return undefined;
   return String(new YamlDocument(node.clone())).trimEnd();
+}
+
+/**
+ * Rewrites the list form of `with.tools` of a step to entries of
+ * `with.dags`, then sets the fields of the op. The key `dags` takes the
+ * place and the comments of `tools`, or the names go in front of the
+ * entries of a `dags` list, which takes the comments of `tools`. An item
+ * that is not a string stays as it is, for the validation to report.
+ */
+export function opConvertToolsListForm(
+  text: string,
+  op: Extract<DagEditOp, { kind: 'convertToolsListForm' }>
+): EditResult {
+  return editDocument(
+    text,
+    guarded((doc) => {
+      convertToolsList(doc, requireStep(doc, op.step));
+      return setFields(doc, op.step, op.fields);
+    })
+  );
+}
+
+function convertToolsList(doc: Document, step: IndexedStep): void {
+  const withMap = entryMap(step, false)?.get('with', true);
+  const pairOf = (name: string) =>
+    isMap(withMap)
+      ? withMap.items.find((item) => keyText(item.key) === name)
+      : undefined;
+  const pair = pairOf('tools');
+  const list = pair?.value;
+  if (!isMap(withMap) || !pair || !isSeq(list)) {
+    throw new OpError('invalidYaml', 'The step has no list form of tools.');
+  }
+  // An alias of the key would read the new name, or none.
+  if (isNode(pair.key) && pair.key.anchor) {
+    throw new OpError('anchoredKey', 'The key "tools" has an anchor.');
+  }
+  const dagsPair = pairOf('dags');
+  const dags = dagsPair?.value;
+  if (!isNullScalar(dags) && !isSeq(dags)) {
+    throw new OpError('invalidYaml', 'The dags of the step are not a list.');
+  }
+  // Another step or another key would change too, or a merged value would
+  // come back.
+  const merged = withMap.items.some(
+    (item) =>
+      isMergePair(item) &&
+      (mergeGives(doc, item.value, 'tools') ||
+        mergeGives(doc, item.value, 'dags'))
+  );
+  if (
+    sharesNode(step.node) ||
+    sharesNode(withMap) ||
+    merged ||
+    holdsSharedNode(list) ||
+    holdsSharedNode(dags)
+  ) {
+    throw new OpError(
+      'invalidYaml',
+      'The tools of the step share YAML through an anchor, alias or merge key.'
+    );
+  }
+  const entries = list.items.map((item) => {
+    if (!isScalar(item) || typeof item.value !== 'string') return item;
+    const entry = new YAMLMap();
+    // The comment above an item belongs to its entry.
+    entry.commentBefore = item.commentBefore;
+    entry.spaceBefore = item.spaceBefore;
+    item.commentBefore = undefined;
+    item.spaceBefore = undefined;
+    entry.items.push(doc.createPair('name', item));
+    return entry;
+  });
+  if (dagsPair) {
+    // The entries join the list of `dags`, which keeps its comments and
+    // takes those of `tools`.
+    const seq = isSeq(dags) ? dags : new YAMLSeq();
+    const key = isNode(pair.key) ? pair.key : undefined;
+    const empty = isNode(dags) ? dags : undefined;
+    seq.commentBefore = [
+      key?.commentBefore,
+      list.commentBefore,
+      empty?.commentBefore,
+      empty?.comment,
+    ].reduce(joinComments, seq.commentBefore ?? undefined);
+    seq.comment = joinComments(seq.comment, list.comment);
+    seq.items.unshift(...entries);
+    dagsPair.value = seq;
+    withMap.items.splice(withMap.items.indexOf(pair), 1);
+    return;
+  }
+  const seq = new YAMLSeq();
+  seq.commentBefore = list.commentBefore;
+  seq.comment = list.comment;
+  seq.items.push(...entries);
+  if (isScalar(pair.key)) setScalarString(pair.key, 'dags');
+  else pair.key = new Scalar('dags');
+  pair.value = seq;
 }
 
 function setField(
