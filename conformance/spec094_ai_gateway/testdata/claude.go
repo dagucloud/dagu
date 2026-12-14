@@ -9,6 +9,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // claude is a fake Claude Code CLI. It writes the variables that the
@@ -56,7 +58,7 @@ func main() {
 		}
 	}
 	request := []byte(`{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"Review."}]}`)
-	if data, err := os.ReadFile("body.json"); err == nil {
+	if data, err := fileutil.ReadFile("body.json"); err == nil {
 		request = data
 	}
 	req, err := http.NewRequest(http.MethodPost, os.Getenv("ANTHROPIC_BASE_URL")+"/v1/messages", bytes.NewReader(request))

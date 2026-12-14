@@ -41,14 +41,15 @@ func streamAnswer(chunks []string) http.HandlerFunc {
 	}
 }
 
-// expectAnswerHolds fails unless answer.txt, the stdout of the fake claude,
-// holds want, the whole answer of the provider as the CLI read it.
-func expectAnswerHolds(t *testing.T, dagu *harness.Runner, want string) {
+// expectAnswer fails unless answer.txt, the stdout of the fake claude, is
+// want, the whole answer of the provider as the CLI read it, once.
+func expectAnswer(t *testing.T, dagu *harness.Runner, want string) {
 	t.Helper()
 	data, err := fileutil.ReadFile(dagu.ProjectPath("answer.txt"))
 	require.NoError(t, err)
-	require.True(t, strings.Contains(string(data), want),
-		"answer.txt holds %d bytes, and not the %d bytes of the answer in order", len(data), len(want))
+	// A plain comparison keeps a failure from printing megabytes of diff.
+	require.True(t, string(data) == want+"\n",
+		"answer.txt holds %d bytes, not the %d bytes of the answer in order", len(data), len(want)+1)
 }
 
 // With allowed_models, a body that repeats the top-level key model, or has a
@@ -94,7 +95,7 @@ func TestAllowedModelsBodyKeys(t *testing.T) {
 func TestEscapedKeyMasked(t *testing.T) {
 	t.Parallel()
 	// Hex digits of either case escape the same character.
-	escaped := strings.ReplaceAll(modelKey, "-", `-`)
+	escaped := strings.ReplaceAll(modelKey, "-", `\u002D`)
 	nested := strings.ReplaceAll(modelKey, "-", `\\u002d`)
 	fake := &provider{answer: streamAnswer([]string{sseDelta("done " + escaped + " " + nested), sseStop})}
 	env, _, _ := gatewayHome(t, fake.start(t))
@@ -180,7 +181,7 @@ func TestLargeChunk(t *testing.T) {
 	result.ExpectExitCode(0)
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
-	expectAnswerHolds(t, dagu, stream)
+	expectAnswer(t, dagu, stream)
 }
 
 // An answer of many small events, each flushed alone, with the key split
@@ -208,6 +209,6 @@ func TestManyChunks(t *testing.T) {
 	result.ExpectExitCode(0)
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
-	expectAnswerHolds(t, dagu, strings.Join(chunks(strings.Repeat("*", len(modelKey))), ""))
+	expectAnswer(t, dagu, strings.Join(chunks(strings.Repeat("*", len(modelKey))), ""))
 	expectNoKey(t, dagu.ProjectPath("."), strings.TrimPrefix(env[0], "DAGU_HOME="))
 }
