@@ -1032,6 +1032,187 @@ failure kind, so a failed attempt has the kind `error` unless the relay of the a
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
+## The provider `gemini`
+
+`gemini` has every capability of [Capabilities](#capabilities) but a schema input, and the built-in
+tools `read`, `write`, `edit`, `search` and `shell`. `write` and `edit` turn on only together, since
+the edit tool of the CLI also writes a new file.
+
+The skills of the step reach the agent through the tools `load_skill` and `read_skill_file` of the
+tool bridge, as for [`codex`](#the-provider-codex).
+
+For `max_tool_iterations` set to N, Dagu passes N as the setting `model.maxSessionTurns`. The CLI
+counts each model turn of the agent, and not a request of its own. It ends before turn N+1 with the
+exit code 53 and a failed `result` event. The attempt then fails with the kind `error` and the
+reason `max_tool_iterations`, and the step exit code is 53.
+
+This version does not give:
+
+- `output_schema`: gemini has no structured output, and Dagu never reads JSON from free text.
+- a call of a tool of the tool bridge or of the MCP gateway with the input `wait_for_previous`: the
+  CLI adds that input to each tool that the model sees, and passes it to the server when the model
+  sets it. The tool bridge refuses a call with an input that its tool does not have, and the model
+  gets the error.
+
+### Command of `gemini`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The whole stdin of the CLI. Dagu ends stdin after the prompt, so a prompt that starts with `-` is never an option. The CLI reads at most 8 MiB of stdin, so a longer prompt fails the attempt before the CLI starts, with the reason `command`. |
+| `system` | The file `.gemini/GEMINI.md` of the home of the attempt. The CLI keeps its own system prompt and adds the text after it. |
+| `connection` | No flag. The adapter of `gemini` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model`. Each model request of the CLI, its own requests included, names this model ([Spec 093](093-model-connections.md#clis)). |
+| `effort` | The thinking level of each model request of the agent ([Spec 093](093-model-connections.md#clis)). |
+| `tools.builtin` | The setting `tools.core`. See the table below. |
+| `dags` | The tool bridge, as the server `dagu` of the setting `mcpServers`. See [Tool bridge of `gemini`](#tool-bridge-of-gemini). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu-gateway`. See [Tool bridge of `gemini`](#tool-bridge-of-gemini). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `skills` | The tools `load_skill` and `read_skill_file` of the tool bridge. The file `GEMINI.md` lists the skills as the section `Skills` of [Spec 090](090-agent-tools.md#use-at-run-time), after the text of `system`. |
+| `max_tool_iterations` | The setting `model.maxSessionTurns`. |
+| `timeout_sec` | Dagu stops the step. |
+
+Dagu runs `gemini --output-format stream-json --skip-trust --model <model>`, with the prompt on
+stdin. The CLI runs in the folder of [Working directory](#working-directory). The CLI reads one
+settings file of the user, so its `GEMINI_CLI_HOME` is a folder of its own in the config folder of
+the attempt. Its folder `.gemini` holds the settings, `GEMINI.md` and the policy file of the
+attempt, and the CLI keeps its own state there. The settings are those of the adapter of `gemini`
+([Spec 093](093-model-connections.md#clis)), and these:
+
+| Setting | Effect |
+| --- | --- |
+| `tools.core` | The model gets only these tools: the built-in tools of the step, then `mcp_dagu_*` and `mcp_dagu-gateway_*` for the loopback servers of the attempt. The CLI runs each of them and asks no one, and refuses a call of any other tool. An empty list when there is none: the model gets no tool. |
+| `mcpServers` | The loopback servers of the attempt, and no other. |
+| `model.disableLoopDetection=true` | The CLI does not stop a run that it takes for a loop, which it would end as a success with no answer. |
+| `skills.enabled=false` | No skill of the CLI, the home or the working directory loads. |
+| `context.memoryBoundaryMarkers=[]` | No `GEMINI.md` of a folder above the working directory loads. |
+
+| Arguments and variables | Effect |
+| --- | --- |
+| `--output-format stream-json` | The CLI writes one JSON event per line. |
+| `--skip-trust` | The CLI trusts the working directory for this run, without which it does not run, and loads no settings of the folder `.gemini` there. |
+| `GEMINI_SYSTEM_MD=false` | The CLI keeps its own system prompt. |
+
+The CLI also reads the first `.gemini/.env` or `.env` file in its working directory or a folder
+above it, and the `.env` files of its home. A variable from such a file applies only when the
+environment of the CLI does not set it, so no such file changes a variable of this section or of
+the adapter.
+
+| Neutral entry | CLI value |
+| --- | --- |
+| `read` | `read_file` |
+| `write`, `edit` | `write_file` and `replace` |
+| `search` | `grep_search` and `glob` |
+| `shell` | `run_shell_command`, with the rules of the policy file `.gemini/policies/dagu.toml` of the home. |
+
+The policy file has a rule that denies the `deny` patterns, then a rule that allows the `allow`
+patterns, then a rule that denies every other command of the shell, each above the next. Each
+pattern is a `commandPrefix` of the CLI, without its final ` *`. The CLI decides if a command
+matches: a prefix matches with any arguments after it, and the CLI checks each command of a chain
+such as `a && b`. The CLI replaces a variable such as `$HOME` in its settings and not in a policy
+file, so each pattern reaches the CLI as the step wrote it. A policy file of the host, in
+`/etc/gemini-cli/policies`, `/Library/Application Support/GeminiCli/policies` on macOS, or
+`C:\ProgramData\gemini-cli\policies` on Windows, ranks above these rules. The operator controls the
+host, as [Spec 093](093-model-connections.md#clis) states.
+
+Some text of the prompt, the system text and the working directory changes what reaches the
+model:
+
+- The CLI gives the model the names of the files and folders under its working directory, and the
+  file `GEMINI.md` of the working directory.
+- `@<path>` in the prompt puts the content of that file of the working directory in the prompt.
+- A prompt that starts with `/` and the name of a command of the CLI, such as one of the folder
+  `.gemini/commands` of the working directory, runs that command first. When the command gives a
+  prompt, the model gets that prompt in place of the prompt of the step. A command whose result a
+  run without a terminal cannot use fails the attempt.
+- A word of `GEMINI.md` of the home that starts with `@` and then a letter, `.` or `/`, outside
+  backticks, is an import: the CLI puts in its place the file of that name of the folder `.gemini`
+  of the home, which holds no secret, or a note that the import failed. Such a word of `system`, or
+  of a skill in the section `Skills`, reaches the model as written only in backticks.
+
+With no built-in tool, the working directory is a new, empty folder, so none of these reads a file
+of the step.
+
+#### Tool bridge of `gemini`
+
+An attempt with a tool bridge or an MCP gateway gives the CLI its servers in the setting
+`mcpServers`:
+
+```json
+{"mcpServers":{"dagu":{"httpUrl":"<url>","headers":{"Authorization":"Bearer $TOOL_BRIDGE_AUTH"},"timeout":<milliseconds>}}}
+```
+
+| Part | Effect |
+| --- | --- |
+| `httpUrl` | The address of the server. |
+| `headers` | The CLI reads the secret of the server from a variable of its environment, which Dagu sets for the attempt: `TOOL_BRIDGE_AUTH` for `dagu`, and `MCP_GATEWAY_AUTH` for `dagu-gateway`. The file holds no secret. |
+| `timeout` | The time limit of the CLI for one call: `timeout_sec` of the step, rounded up to a millisecond, or 2147483647, the longest that the CLI keeps, for a step with no `timeout_sec` or a longer one. |
+
+The model reaches each tool of the bridge as `mcp_dagu_<name>`, and each tool of the MCP gateway as
+`mcp_dagu-gateway_<tool>`. With the server name `dagu_gateway`, a tool `gateway_<x>` of the bridge
+would have the name of the tool `<x>` of the MCP gateway, and the CLI would keep only one. The CLI
+cuts a name that is longer than 63 characters, so a
+tool of the bridge with a name of more than 54 characters, or a tool of the MCP gateway with a name
+of more than 46 characters, fails the step when it starts.
+
+**Check at start.** gemini connects to its MCP servers before its first model request. It runs on
+without a server that it cannot reach or that refuses its secret, and writes no event about it.
+When the bridge got no request with the secret of the attempt before the CLI ended, the attempt
+fails with the kind `error` and the reason `bridge_unavailable`, also when the CLI answered. The
+same holds for the MCP gateway, with the reason `gateway_unavailable`. A failure of the kind
+`auth_required` or `rate_limited` of the gateway of Spec 094 keeps its kind.
+
+### Stream of `gemini`
+
+**Extraction.** The CLI writes one JSON event per line. Dagu ignores a line that is not a JSON
+object. The CLI writes the answer of the model in parts, each the `content` of an event `message`
+of the role `assistant`. The text result joins the parts after the last event `tool_result`. When a
+line after that event is a message or a `result` that does not decode, or is longer than Dagu
+reads, the final answer is lost: the attempt fails with `no_result`, and no earlier part stands in
+for it.
+
+**tool_calls.** The list has each event `tool_use` of the stream, in its order. A call that the
+CLI refused is in the list.
+
+| Call | Name |
+| --- | --- |
+| `mcp_dagu_<name>` | `<name>` |
+| `mcp_dagu-gateway_<tool>` | `<tool>`, the name that the MCP gateway gives the tool |
+| `read_file` | `read` |
+| `write_file` | `write` |
+| `replace` | `edit` |
+| `grep_search`, `glob` | `search` |
+| `run_shell_command` | `shell` |
+| Any other name | The name that the CLI gave |
+
+**Token counts.** The step records the `stats` of the event `result`, the sums of the model requests
+of the attempt: its input tokens are `input_tokens`, of which `cached` came from the cache, and its
+output tokens `output_tokens`. The CLI reports neither the thinking tokens of the model nor the
+number of requests, so the step records neither.
+
+**Detection with gemini.** The CLI tells the failure of a model request only by its exit code: the
+HTTP status of the request modulo 256. It exits with 0 also when the model ended a turn with no
+answer. The CLI does not send a failed model request again.
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, the event `result` has the status `success`, and Dagu read the final answer. |
+| `auth_required` | The event `result` has the status `error`, and the exit code is 145, for the status 401. |
+| `rate_limited` | The event `result` has the status `error`, and the exit code is 173, for the status 429. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| `turn_failed` | The CLI exited with the code 0, and the event `result` has the status `error` and no `error`, such as when the stream of the model ended with no finish reason. |
+| `max_tool_iterations` | The `error` of the event `result` has the type `FatalTurnLimitedError`. See [The provider `gemini`](#the-provider-gemini). |
+| `exit` | The CLI exited with a code other than 0 and wrote no event `result`, or the event `result` and the exit code fit no other case. A failed start writes no event. |
+| `no_result` | The CLI exited with the code 0 and wrote no event `result`, or Dagu lost the final answer. |
+| `command` | Dagu could not write the files of the home, or the prompt is longer than the CLI reads. See [Command of `gemini`](#command-of-gemini). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `gemini`](#tool-bridge-of-gemini). |
+| `stdout` | Dagu could not write the result. |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
+
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section, for each [provider](#provider)
