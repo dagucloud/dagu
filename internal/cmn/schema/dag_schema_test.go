@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	// Registers the built-in actions the parser checks steps against.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -2965,7 +2965,7 @@ func TestDAGSchemaHarnessProvidersMatchRuntime(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(DAGSchemaJSON, &doc))
 	require.NotEmpty(t, doc.Definitions.HarnessProvider.AnyOf)
-	require.Equal(t, ir.BuiltinCLIHarnessProviderNames(), doc.Definitions.HarnessProvider.AnyOf[0].Enum)
+	require.Equal(t, agentcli.Names(), doc.Definitions.HarnessProvider.AnyOf[0].Enum)
 }
 
 func TestDAGSchemaRepoCopyMatchesEmbeddedSchema(t *testing.T) {

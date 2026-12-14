@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -55,14 +55,19 @@ var _ executor.SecretMaskerAware = (*harnessExecutor)(nil)
 const failedStdoutTailLimit = 1024
 
 type providerConfig struct {
-	name       string
-	provider   *providerDescriptor
+	name string
+	// cli is the built-in CLI of the attempt, or nil for an entry of
+	// harnesses, which definition holds.
+	cli        *agentcli.CLI
 	definition *ir.HarnessDefinition
 	flags      map[string]any
+	// args go after the prefix arguments of the CLI: the adapter of a model
+	// connection can add them.
+	args       []string
 	managed    bool
 	required   bool
 	modeReason string
-	skillAgent string
+	skillAgent *agentcli.SkillAgent
 	// connection is the model connection of an attempt of a CLI with an
 	// adapter, or "".
 	connection string
@@ -1085,87 +1090,6 @@ func (e *harnessExecutor) stderrWriter() io.Writer {
 	return e.stderr
 }
 
-// reservedKeys are config keys consumed by the harness executor itself, not passed as CLI flags.
-var reservedKeys = map[string]bool{
-	"provider":       true,
-	"fallback":       true,
-	"skills":         true,
-	"managed":        true,
-	acpPermissionKey: true,
-}
-
-// configToFlags converts config map entries into CLI flags.
-// Keys become --key, values are type-dependent:
-//   - string → --key value
-//   - bool true → --key (false is omitted)
-//   - number → --key N
-//   - []any → --key v1 --key v2 (repeated)
-//
-// Reserved keys are skipped. Built-in providers normalize snake_case keys to
-// kebab-case. Keys are sorted for deterministic output.
-func configToFlags(cfg map[string]any, definition *ir.HarnessDefinition) []string {
-	keys := make([]string, 0, len(cfg))
-	for k := range cfg {
-		if reservedKeys[k] {
-			continue
-		}
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	var args []string
-	for _, key := range keys {
-		flag := flagTokenForKey(key, definition)
-		switch v := cfg[key].(type) {
-		case bool:
-			if v {
-				args = append(args, flag)
-			}
-		case string:
-			if v != "" {
-				args = append(args, flag, v)
-			}
-		case int:
-			args = append(args, flag, strconv.Itoa(v))
-		case int8:
-			args = append(args, flag, strconv.FormatInt(int64(v), 10))
-		case int16:
-			args = append(args, flag, strconv.FormatInt(int64(v), 10))
-		case int32:
-			args = append(args, flag, strconv.FormatInt(int64(v), 10))
-		case int64:
-			args = append(args, flag, strconv.FormatInt(v, 10))
-		case uint:
-			args = append(args, flag, strconv.FormatUint(uint64(v), 10))
-		case uint8:
-			args = append(args, flag, strconv.FormatUint(uint64(v), 10))
-		case uint16:
-			args = append(args, flag, strconv.FormatUint(uint64(v), 10))
-		case uint32:
-			args = append(args, flag, strconv.FormatUint(uint64(v), 10))
-		case uint64:
-			args = append(args, flag, strconv.FormatUint(v, 10))
-		case float32:
-			args = append(args, flag, strconv.FormatFloat(float64(v), 'f', -1, 32))
-		case float64:
-			if v == float64(int(v)) {
-				args = append(args, flag, strconv.Itoa(int(v)))
-			} else {
-				args = append(args, flag, strconv.FormatFloat(v, 'f', -1, 64))
-			}
-		case []string:
-			for _, item := range v {
-				args = append(args, flag, item)
-			}
-		case []any:
-			for _, item := range v {
-				args = append(args, flag, fmt.Sprint(item))
-			}
-		}
-	}
-	return args
-}
-
 func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if err := validatePromptCommand(step); err != nil {
 		return nil, err
@@ -1253,7 +1177,7 @@ func dropInheritedRemoteOptions(cfg *providerConfig, metadata map[string]any) {
 		}
 	}
 	for _, key := range keys {
-		if !reservedKeys[key] {
+		if !agentcli.IsReservedKey(key) {
 			delete(cfg.flags, key)
 		}
 	}
@@ -1282,8 +1206,8 @@ func buildProviderConfigs(cfg map[string]any, defs ir.HarnessDefinitions) ([]pro
 			}
 			return nil, fmt.Errorf("harness: invalid fallback[%d]: %w", i-1, err)
 		}
-		resolved.flags = mergeProviderDefaultConfig(resolved.provider, attempts[i])
-		if resolved.name == "opencode" && resolved.definition == nil {
+		resolved.flags = mergeProviderDefaultConfig(resolved.cli, attempts[i])
+		if resolved.cli == agentcli.OpenCode {
 			mode, managedErr := opencodehost.Mode(resolved.flags)
 			if managedErr != nil {
 				if i == 0 {
@@ -1345,33 +1269,22 @@ func resolveProvider(cfg map[string]any, defs ir.HarnessDefinitions) (providerCo
 	if isTemplatedValue(providerName) {
 		return providerConfig{}, fmt.Errorf("harness: unresolved provider template %q", providerName)
 	}
-	if defs != nil {
-		if def, ok := defs[providerName]; ok && def != nil {
-			return providerConfig{
-				name:       providerName,
-				definition: cloneDefinition(def),
-			}, nil
-		}
-	}
-	if ir.IsBuiltinCLIHarnessProvider(providerName) {
-		provider, err := getProvider(providerName)
-		if err != nil {
-			return providerConfig{}, err
-		}
-		return providerConfig{
-			name:     provider.name,
-			provider: provider,
-		}, nil
+	provider := agentcli.Resolve(providerName, defs)
+	switch {
+	case provider.Definition != nil:
+		return providerConfig{name: providerName, definition: cloneDefinition(provider.Definition)}, nil
+	case provider.CLI != nil:
+		return providerConfig{name: providerName, cli: provider.CLI}, nil
 	}
 	return providerConfig{}, fmt.Errorf("harness: unknown provider %q; registered: %v", providerName, knownProviders(defs))
 }
 
-func mergeProviderDefaultConfig(provider *providerDescriptor, cfg map[string]any) map[string]any {
+func mergeProviderDefaultConfig(cli *agentcli.CLI, cfg map[string]any) map[string]any {
 	merged := cloneConfigMap(cfg)
-	if provider == nil {
+	if cli == nil {
 		return merged
 	}
-	defaults := maps.Clone(provider.defaultConfig)
+	defaults := maps.Clone(cli.Harness.Defaults)
 	if len(defaults) == 0 {
 		return merged
 	}
@@ -1591,92 +1504,26 @@ func validateProviderConfig(cfg map[string]any, allowFallback bool) error {
 	return nil
 }
 
+// invocation returns how the attempt runs its CLI.
+func (cfg providerConfig) invocation() agentcli.Invocation {
+	return agentcli.Provider{Name: cfg.name, Definition: cfg.definition, CLI: cfg.cli}.Invocation()
+}
+
 func (cfg providerConfig) binaryName() string {
-	if cfg.provider != nil {
-		return cfg.provider.binary
-	}
-	if cfg.definition != nil {
-		return cfg.definition.Binary
-	}
-	return ""
+	return cfg.invocation().Binary
 }
 
 func (cfg providerConfig) buildInvocation(prompt, script string) ([]string, io.Reader, error) {
-	if cfg.provider != nil {
-		return cfg.provider.buildInvocation(cfg.flags, prompt, script)
+	args, stdin, err := cfg.invocation().Args(agentcli.Attempt{Options: cfg.flags, Args: cfg.args}, prompt, script)
+	if err != nil {
+		return nil, nil, fmt.Errorf("harness: %w for provider %q", err, cfg.name)
 	}
-
-	if cfg.definition == nil {
-		return nil, nil, fmt.Errorf("harness: provider %q is not configured", cfg.name)
-	}
-
-	args := append([]string(nil), cfg.definition.PrefixArgs...)
-	flags := configToFlags(cfg.flags, cfg.definition)
-
-	switch cfg.definition.PromptMode {
-	case ir.HarnessPromptModeArg:
-		promptArgs := []string{prompt}
-		if cfg.definition.PromptPosition == ir.HarnessPromptPositionAfterFlags {
-			args = append(args, flags...)
-			args = append(args, promptArgs...)
-		} else {
-			args = append(args, promptArgs...)
-			args = append(args, flags...)
-		}
-		if script == "" {
-			return args, nil, nil
-		}
-		return args, strings.NewReader(script), nil
-	case ir.HarnessPromptModeFlag:
-		promptArgs := []string{cfg.definition.PromptFlag, prompt}
-		if cfg.definition.PromptPosition == ir.HarnessPromptPositionAfterFlags {
-			args = append(args, flags...)
-			args = append(args, promptArgs...)
-		} else {
-			args = append(args, promptArgs...)
-			args = append(args, flags...)
-		}
-		if script == "" {
-			return args, nil, nil
-		}
-		return args, strings.NewReader(script), nil
-	case ir.HarnessPromptModeStdin:
-		args = append(args, flags...)
-		return args, strings.NewReader(promptAndScript(prompt, script)), nil
-	default:
-		return nil, nil, fmt.Errorf("harness: unsupported prompt_mode %q for provider %q", cfg.definition.PromptMode, cfg.name)
-	}
-}
-
-func flagTokenForKey(key string, definition *ir.HarnessDefinition) string {
-	if definition != nil && definition.OptionFlags != nil {
-		if token, ok := definition.OptionFlags[key]; ok && strings.TrimSpace(token) != "" {
-			return token
-		}
-	}
-	if definition == nil {
-		key = strings.ReplaceAll(key, "_", "-")
-	}
-	if definition != nil && definition.FlagStyle == ir.HarnessFlagStyleSingleDash {
-		return "-" + key
-	}
-	return "--" + key
-}
-
-func promptAndScript(prompt, script string) string {
-	switch {
-	case prompt == "":
-		return script
-	case script == "":
-		return prompt
-	default:
-		return prompt + "\n\n" + script
-	}
+	return args, stdin, nil
 }
 
 func knownProviders(defs ir.HarnessDefinitions) []string {
 	known := make(map[string]struct{})
-	for _, name := range ir.BuiltinCLIHarnessProviderNames() {
+	for _, name := range agentcli.Names() {
 		known[name] = struct{}{}
 	}
 	for name, def := range defs {

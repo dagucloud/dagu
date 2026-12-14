@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -4084,7 +4085,7 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 			return nil
 		}
 	}
-	if ir.IsBuiltinCLIHarnessProvider(providerName) {
+	if _, ok := agentcli.Lookup(providerName); ok {
 		return nil
 	}
 	return fmt.Errorf("harness: unknown provider %q", providerName)

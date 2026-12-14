@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
@@ -2415,7 +2416,7 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 	if effectiveProvider == "" && dagHarness != nil {
 		effectiveProvider = harnessProviderName(dagHarness.Config)
 	}
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		stepConfig = ir.NormalizeBuiltinHarnessFlagKeys(stepConfig)
 	}
 
@@ -2430,7 +2431,7 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 
 	def := defs[effectiveProvider]
 	dagConfig := dagHarness.Config
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		dagConfig = ir.NormalizeBuiltinHarnessFlagKeys(dagConfig)
 	}
 	// Remote ACP agents accept no CLI options, so DAG-level options meant for

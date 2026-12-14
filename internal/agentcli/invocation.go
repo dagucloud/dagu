@@ -1,0 +1,203 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agentcli
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+// Invocation is how harness.run runs a CLI: its binary, the arguments before
+// its options, where its prompt goes, and how a key of the step becomes an
+// option of the CLI.
+type Invocation struct {
+	Binary     string
+	PrefixArgs []string
+	Prompt     Prompt
+	// Defaults are options of every attempt, below those of the step.
+	Defaults map[string]any
+	// FoldScript passes the script of the step after the prompt, for a CLI
+	// that does not read it from stdin.
+	FoldScript bool
+	// WorkDirOption names the option that sets the working directory of the
+	// CLI, or is empty. With skills, it may name only the working directory
+	// of the step, where the skills are installed.
+	WorkDirOption string
+	// flag returns the flag of a key. Nil spells a key --key, with each "_"
+	// as "-".
+	flag func(key string) string
+}
+
+// Prompt is where a CLI takes its prompt.
+type Prompt struct {
+	Mode ir.HarnessPromptMode
+	// Flag precedes the prompt in the mode flag.
+	Flag string
+	// Position puts the prompt before or after the options. The default is
+	// before.
+	Position ir.HarnessPromptPosition
+}
+
+// Attempt is one attempt of a CLI in a harness.run step.
+type Attempt struct {
+	// Options are the keys of the attempt, the defaults of the CLI included.
+	Options map[string]any
+	// Args go after the prefix arguments of the CLI, before every other
+	// argument.
+	Args []string
+}
+
+// Custom returns the invocation of def, an entry of harnesses that runs a
+// CLI. The entry spells its options with its option flags and flag style.
+func Custom(def *ir.HarnessDefinition) Invocation {
+	return Invocation{
+		Binary:     def.Binary,
+		PrefixArgs: def.PrefixArgs,
+		Prompt:     Prompt{Mode: def.PromptMode, Flag: def.PromptFlag, Position: def.PromptPosition},
+		flag: func(key string) string {
+			if token := def.OptionFlags[key]; strings.TrimSpace(token) != "" {
+				return token
+			}
+			if def.FlagStyle == ir.HarnessFlagStyleSingleDash {
+				return "-" + key
+			}
+			return "--" + key
+		},
+	}
+}
+
+// Args returns the arguments and the stdin of the CLI for attempt a with the
+// prompt and the script of the step. The script is the stdin unless the CLI
+// folds it after the prompt; a CLI that reads its prompt from stdin gets both
+// there. stdin is nil when the CLI gets nothing on it.
+func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, io.Reader, error) {
+	if inv.FoldScript || inv.Prompt.Mode == ir.HarnessPromptModeStdin {
+		prompt, script = FoldScript(prompt, script), ""
+	}
+	args := slices.Concat(inv.PrefixArgs, a.Args)
+	flags := inv.Flags(a.Options)
+	var promptArgs []string
+	switch inv.Prompt.Mode {
+	case ir.HarnessPromptModeArg:
+		promptArgs = []string{prompt}
+	case ir.HarnessPromptModeFlag:
+		promptArgs = []string{inv.Prompt.Flag, prompt}
+	case ir.HarnessPromptModeStdin:
+		return append(args, flags...), strings.NewReader(prompt), nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported prompt_mode %q", inv.Prompt.Mode)
+	}
+	if inv.Prompt.Position == ir.HarnessPromptPositionAfterFlags {
+		args = append(append(args, flags...), promptArgs...)
+	} else {
+		args = append(append(args, promptArgs...), flags...)
+	}
+	if script == "" {
+		return args, nil, nil
+	}
+	return args, strings.NewReader(script), nil
+}
+
+// Flags returns the options as arguments of the CLI, in the order of their
+// keys. A key that Dagu reads itself passes nothing. Each value becomes:
+//   - true: the flag alone; false: nothing
+//   - a string: the flag and the string; "": nothing
+//   - a number: the flag and the number
+//   - a list: the flag and each item, once for each item
+func (inv Invocation) Flags(options map[string]any) []string {
+	keys := make([]string, 0, len(options))
+	for key := range options {
+		if !IsReservedKey(key) {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+
+	var args []string
+	for _, key := range keys {
+		flag := inv.flagOf(key)
+		switch v := options[key].(type) {
+		case bool:
+			if v {
+				args = append(args, flag)
+			}
+		case string:
+			if v != "" {
+				args = append(args, flag, v)
+			}
+		case int:
+			args = append(args, flag, strconv.Itoa(v))
+		case int8:
+			args = append(args, flag, strconv.FormatInt(int64(v), 10))
+		case int16:
+			args = append(args, flag, strconv.FormatInt(int64(v), 10))
+		case int32:
+			args = append(args, flag, strconv.FormatInt(int64(v), 10))
+		case int64:
+			args = append(args, flag, strconv.FormatInt(v, 10))
+		case uint:
+			args = append(args, flag, strconv.FormatUint(uint64(v), 10))
+		case uint8:
+			args = append(args, flag, strconv.FormatUint(uint64(v), 10))
+		case uint16:
+			args = append(args, flag, strconv.FormatUint(uint64(v), 10))
+		case uint32:
+			args = append(args, flag, strconv.FormatUint(uint64(v), 10))
+		case uint64:
+			args = append(args, flag, strconv.FormatUint(v, 10))
+		case float32:
+			args = append(args, flag, strconv.FormatFloat(float64(v), 'f', -1, 32))
+		case float64:
+			if v == float64(int(v)) {
+				args = append(args, flag, strconv.Itoa(int(v)))
+			} else {
+				args = append(args, flag, strconv.FormatFloat(v, 'f', -1, 64))
+			}
+		case []string:
+			for _, item := range v {
+				args = append(args, flag, item)
+			}
+		case []any:
+			for _, item := range v {
+				args = append(args, flag, fmt.Sprint(item))
+			}
+		}
+	}
+	return args
+}
+
+func (inv Invocation) flagOf(key string) string {
+	if inv.flag != nil {
+		return inv.flag(key)
+	}
+	return "--" + strings.ReplaceAll(key, "_", "-")
+}
+
+// reservedKeys are the keys of a harness.run attempt that Dagu reads itself.
+var reservedKeys = []string{"provider", "fallback", "skills", "managed", "acp_permission"}
+
+// IsReservedKey reports whether key is a key of a harness.run attempt that
+// Dagu reads itself, which never becomes an option of the CLI.
+func IsReservedKey(key string) bool {
+	return slices.Contains(reservedKeys, key)
+}
+
+// FoldScript returns the prompt followed by the script, a blank line apart,
+// as an agent gets them that does not read the script from stdin.
+func FoldScript(prompt, script string) string {
+	switch {
+	case prompt == "":
+		return script
+	case script == "":
+		return prompt
+	default:
+		return prompt + "\n\n" + script
+	}
+}

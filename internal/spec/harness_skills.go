@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -78,10 +79,11 @@ func validateSkillProvider(defs ir.HarnessDefinitions, cfg map[string]any) error
 	if strings.Contains(provider, "${") {
 		return nil
 	}
-	if _, ok := ir.HarnessSkillAgent(provider); !ok || !ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs) {
+	cli := agentcli.Resolve(provider, defs).CLI
+	if cli == nil || cli.SkillAgent == nil {
 		return fmt.Errorf("harness skills are not supported for provider %q; use a supported built-in host-local CLI provider", provider)
 	}
-	if provider == "opencode" && cfg["managed"] == true {
+	if cli == agentcli.OpenCode && cfg["managed"] == true {
 		return fmt.Errorf("harness skills do not support managed OpenCode; set managed: false")
 	}
 	return nil

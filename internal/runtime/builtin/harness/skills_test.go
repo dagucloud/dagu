@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -98,7 +99,7 @@ func TestSkillPrompt(t *testing.T) {
 	prompt := skillPrompt("Implement", []ir.HarnessSkill{{Name: "test-driven-development"}})
 	require.Contains(t, prompt, "Implement")
 	require.Contains(t, prompt, "test-driven-development")
-	require.Empty(t, configToFlags(map[string]any{"skills": []any{"ignored"}}, nil))
+	require.Empty(t, agentcli.Invocation{}.Flags(map[string]any{"skills": []any{"ignored"}}))
 }
 
 func TestSkillProviderMapping(t *testing.T) {
@@ -111,15 +112,33 @@ func TestSkillProviderMapping(t *testing.T) {
 		"pi": "pi", "qwen": "qwen-code",
 	} {
 		t.Run(provider, func(t *testing.T) {
-			cfg := providerConfig{name: provider}
+			cfg := cliConfig(t, provider)
 			require.NoError(t, configureSkillProvider(&cfg))
-			require.Equal(t, agent, cfg.skillAgent)
+			require.Equal(t, agent, cfg.skillAgent.ID)
 		})
 	}
-	require.Error(t, configureSkillProvider(&providerConfig{name: "aider"}))
-	require.Error(t, configureSkillProvider(&providerConfig{name: "deepseek"}))
+	for _, provider := range []string{"aider", "deepseek"} {
+		cfg := cliConfig(t, provider)
+		require.Error(t, configureSkillProvider(&cfg))
+	}
 	require.Error(t, configureSkillProvider(&providerConfig{name: "claude", definition: &ir.HarnessDefinition{}}))
-	require.Error(t, configureSkillProvider(&providerConfig{name: "opencode", required: true}))
+	managed := cliConfig(t, "opencode")
+	managed.required = true
+	require.Error(t, configureSkillProvider(&managed))
+}
+
+// cliConfig returns the attempt of the built-in CLI provider.
+func cliConfig(t *testing.T, provider string) providerConfig {
+	t.Helper()
+	cfg, err := resolveProvider(map[string]any{"provider": provider}, nil)
+	require.NoError(t, err)
+	return cfg
+}
+
+// skillAgent returns the skills installer agent of the built-in CLI provider.
+func skillAgent(t *testing.T, provider string) *agentcli.SkillAgent {
+	t.Helper()
+	return cliConfig(t, provider).cli.SkillAgent
 }
 
 func TestStagedSkillRoots(t *testing.T) {
@@ -430,7 +449,8 @@ func TestSkillWorkingDirectory(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"opencode", "dir"}, {"cursor", "workspace"}} {
-				cfg := providerConfig{name: provider.name, flags: map[string]any{provider.key: tc.cd}}
+				cfg := cliConfig(t, provider.name)
+				cfg.flags = map[string]any{provider.key: tc.cd}
 				err := validateSkillWorkingDirectory(cfg, workDir)
 				if tc.fail {
 					require.ErrorContains(t, err, "working_dir")
@@ -505,7 +525,8 @@ func TestSkillWorkingDirectoryWindowsVolumeCase(t *testing.T) {
 		t.Skip("requires a drive-letter path")
 	}
 	for _, spelling := range []string{strings.ToLower(volume), strings.ToUpper(volume)} {
-		cfg := providerConfig{name: "codex", flags: map[string]any{"cd": spelling + workDir[len(volume):]}}
+		cfg := cliConfig(t, "codex")
+		cfg.flags = map[string]any{"cd": spelling + workDir[len(volume):]}
 		require.NoError(t, validateSkillWorkingDirectory(cfg, workDir))
 	}
 }
@@ -514,7 +535,8 @@ func TestSkillWorkingDirectoryNormalizesProviderOverride(t *testing.T) {
 	t.Parallel()
 	workDir := t.TempDir()
 	for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"opencode", "dir"}, {"cursor", "workspace"}} {
-		cfg := providerConfig{name: provider.name, flags: map[string]any{provider.key: "link/.."}}
+		cfg := cliConfig(t, provider.name)
+		cfg.flags = map[string]any{provider.key: "link/.."}
 		require.NoError(t, validateSkillWorkingDirectory(cfg, workDir))
 		require.Equal(t, workDir, cfg.flags[provider.key])
 	}

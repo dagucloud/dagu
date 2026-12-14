@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -524,7 +525,7 @@ func readAgentRunConnection(src agentRunSource) (string, error) {
 // The error does not print the value, which can hold a secret.
 func checkAgentRunProvider(provider string, defs ir.HarnessDefinitions) error {
 	names := ir.AgentProviderNames()
-	if slices.Contains(names, provider) && ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs) {
+	if slices.Contains(names, provider) && agentcli.Resolve(provider, defs).CLI != nil {
 		return nil
 	}
 	quoted := make([]string, len(names))
