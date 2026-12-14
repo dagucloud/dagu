@@ -16,8 +16,7 @@ type Action string
 const (
 	// ActionWorkflowsList lists the workflows of a project with each one's
 	// schedule, labels and latest run, and lists their labels, tags,
-	// activity and webhooks, and the built-in CLI providers that their
-	// steps can name.
+	// activity and webhooks.
 	ActionWorkflowsList Action = "workflows.list"
 	// ActionWorkflowsSearch searches the definitions of every workflow of a
 	// project, or of every project when asked on the server: it reads the
@@ -179,8 +178,8 @@ const (
 	// license and changes its settings.
 	ActionLicenseWrite Action = "license.write"
 
-	// ActionServerRead reads the server: its OpenAPI document and the
-	// status of its services and of upgrades.
+	// ActionServerRead reads the server: its OpenAPI document, its built-in
+	// CLIs, and the status of its services and of upgrades.
 	ActionServerRead Action = "server.read"
 	// ActionServerUpgrade upgrades the server binary.
 	ActionServerUpgrade Action = "server.upgrade"

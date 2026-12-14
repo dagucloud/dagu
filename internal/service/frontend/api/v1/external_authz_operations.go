@@ -74,7 +74,6 @@ var externalOperations = map[string][]externalCheck{
 	"GetDAGListActivity": {{extauthz.ActionWorkflowsList, scopeProject}},
 	"ListServiceDAGs":    {{extauthz.ActionWorkflowsList, scopeProject}},
 	"ListWebhooks":       {{extauthz.ActionWorkflowsList, scopeProject}},
-	"ListCliProviders":   {{extauthz.ActionWorkflowsList, scopeProject}},
 
 	"SearchDAGs":    {{extauthz.ActionWorkflowsSearch, scopeProject}},
 	"SearchDAGFeed": {{extauthz.ActionWorkflowsSearch, scopeProject}},
@@ -503,6 +502,7 @@ var externalOperations = map[string][]externalCheck{
 	"RenameLicenseServer":            {{extauthz.ActionLicenseWrite, scopeServer}},
 
 	"GetOpenapiJson":         {{extauthz.ActionServerRead, scopeServer}},
+	"ListCliProviders":       {{extauthz.ActionServerRead, scopeServer}},
 	"GetSchedulerStatus":     {{extauthz.ActionServerRead, scopeServer}},
 	"GetSchedulerPauseState": {{extauthz.ActionServerRead, scopeServer}},
 	"GetCoordinatorStatus":   {{extauthz.ActionServerRead, scopeServer}},
