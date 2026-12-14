@@ -50,6 +50,9 @@ type Driver struct {
 	// for a CLI that cannot turn its own tools off: the CLI keeps them, and
 	// a step cannot choose them.
 	Tools ToolControl
+	// ToolConflicts lists the pairs of built-in tools of Tools that the CLI
+	// cannot turn on together.
+	ToolConflicts [][2]string
 	// Skills is how the CLI gets the skills of a step.
 	Skills SkillDelivery
 	// Schema gives the CLI the output_schema of a step, and the CLI returns
