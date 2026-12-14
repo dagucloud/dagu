@@ -135,6 +135,17 @@ service CoordinatorService {
   // FetchSkillFiles sends every file of one version of a skill that a step
   // of the caller's attempt names (Spec 092), so the worker can mount it.
   rpc FetchSkillFiles (FetchSkillFilesRequest) returns (stream SkillFileChunk);
+
+  // ListMCPTools answers one page of the tools of an mcp connection that a
+  // step of the caller's attempt names in mcp_servers: those that every step
+  // of the name offers, with every stored value removed (Spec 095 "On a
+  // Worker").
+  rpc ListMCPTools (ListMCPToolsRequest) returns (ListMCPToolsResponse);
+
+  // CallMCPTool sends one tool call of such a step to the connection's MCP
+  // server and answers the result, with every stored value removed, or
+  // only checks the connection. No message carries a credential.
+  rpc CallMCPTool (CallMCPToolRequest) returns (CallMCPToolResponse);
 }
 
 // Request message for polling a task.
@@ -285,6 +296,10 @@ message Task {
   // task that it hands to a worker. A worker refuses the agent.run steps of
   // a task without it.
   bool agent_run = 56;
+  // Set by a coordinator that serves the MCP gateway of steps on workers
+  // (Spec 095) on each task that it hands to a worker. A worker fails the
+  // steps with mcp_servers of a task without it when they start.
+  bool mcp_gateway = 57;
 }
 
 // ProjectScope addresses the runs of one project: those of its own DAGs, or
@@ -1183,4 +1198,82 @@ message SkillFileChunk {
   string path = 1;  // Relative to the skill folder, with / separators
   int64 size = 2;
   bytes data = 3;   // At most 65536 bytes
+}
+
+// MCPCaller names the step of an attempt dispatched to the calling worker
+// that uses the MCP gateway.
+message MCPCaller {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
+  string claim_token = 4;  // Empty when the worker certificate proves the dispatch
+  string dag_name = 5;     // The attempt's DAG
+  string step_name = 6;
+}
+
+// MCPGatewayError is an outcome of Spec 095 Errors that refused or failed a
+// listing or a call. Its message names no endpoint and holds no stored
+// value.
+message MCPGatewayError {
+  string outcome = 1;
+  string message = 2;
+  // The valid Retry-After of a rate_limited answer, masked, as the agent may
+  // see it; empty otherwise.
+  string retry_after = 3;
+  // Time from the answer until that Retry-After passes, at least 0.
+  int64 retry_after_ms = 4;
+  // Set when the server may have received the tools/call of a failed call.
+  bool dispatched = 5;
+}
+
+message ListMCPToolsRequest {
+  MCPCaller caller = 1;
+  string connection = 2;
+  string cursor = 3;  // next_cursor of the previous page; empty for the first
+}
+
+// ListMCPToolsResponse is one page of at most 4 MiB, all fields included.
+// Every page of a listing comes from one catalog of one credential
+// generation.
+message ListMCPToolsResponse {
+  MCPGatewayError error = 1;  // Set alone when the listing failed
+  repeated MCPTool tools = 2;
+  string next_cursor = 3;     // Empty on the last page
+  // Set alone when the catalog changed since the cursor's page: the listing
+  // starts again from the first page.
+  bool restart = 4;
+  string connection_id = 5;   // ID of the connection that the catalog belongs to
+  int64 generation = 6;       // Credential generation of the catalog
+  int64 age_ms = 7;           // Age of the catalog when the page was answered
+  string account = 8;         // Account the connection acts as
+}
+
+message MCPTool {
+  string name = 1;
+  string description = 2;
+  bytes input_schema = 3;  // JSON
+  bytes annotations = 4;   // JSON; empty for none
+  string hash = 5;         // Of the description, input schema, and annotations
+  bool unattended = 6;     // Every step of the name lets it run unattended
+}
+
+// CallMCPToolRequest is at most 1 MiB.
+message CallMCPToolRequest {
+  MCPCaller caller = 1;
+  string connection = 2;
+  string connection_id = 3;  // From the listing that the attempt started with
+  int64 generation = 4;      // From the listing that the attempt started with
+  string tool = 5;           // The tool's name on the server
+  bytes arguments = 6;       // A JSON object
+  // Set to check only that the connection and its generation still hold, as
+  // before a call; tool and arguments are then empty, and nothing is sent.
+  bool check_only = 7;
+}
+
+// CallMCPToolResponse is at most 8 MiB.
+message CallMCPToolResponse {
+  MCPGatewayError error = 1;    // Set alone when the call was refused or failed
+  string text = 2;              // Text content, and a line for each other item
+  bytes structured_content = 3; // JSON; empty for none
+  bool is_error = 4;            // The server answered with a tool error
 }

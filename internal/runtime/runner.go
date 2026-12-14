@@ -314,7 +314,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			logger.Debug(ctx, "Init handler execution started",
 				tag.Handler(initNode.Name()),
 			)
-			if err := r.runEventHandler(ctx, plan, initNode, nil); err != nil {
+			if err := r.runEventHandler(ctx, plan, initNode, nil, progressCh); err != nil {
 				r.setLastError(err)
 				r.setCanceled() // Fail the DAG if init fails
 			}
@@ -408,7 +408,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 			if err := r.runEventHandler(handlerCtx, plan, handlerNode, map[string]string{
 				runenv.EnvKeyDAGWaitingSteps: waitingSteps,
-			}); err != nil {
+			}, progressCh); err != nil {
 				// Log error but don't fail - notification failure shouldn't block Wait status
 				logger.Error(handlerCtx, "onWait handler failed", tag.Error(err))
 			}
@@ -449,7 +449,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		logger.Debug(handlerCtx, "Handler execution started",
 			tag.Handler(handlerNode.Name()),
 		)
-		if err := r.runEventHandler(handlerCtx, plan, handlerNode, nil); err != nil {
+		if err := r.runEventHandler(handlerCtx, plan, handlerNode, nil, progressCh); err != nil {
 			r.setLastError(err)
 		}
 
@@ -466,7 +466,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			logger.Debug(handlerCtx, "Handler execution started",
 				tag.Handler(failureHandler.Name()),
 			)
-			if err := r.runEventHandler(handlerCtx, plan, failureHandler, nil); err != nil {
+			if err := r.runEventHandler(handlerCtx, plan, failureHandler, nil, progressCh); err != nil {
 				r.setLastError(err)
 			}
 
@@ -1878,7 +1878,7 @@ func isReady(ctx context.Context, plan *Plan, node *Node) bool {
 	return true
 }
 
-func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, extraEnvs map[string]string) error {
+func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, extraEnvs map[string]string, progressCh chan ProgressUpdate) error {
 	defer node.Finish()
 
 	// A handler reports on the run, so it reads outputs stored masked as they
@@ -1914,6 +1914,9 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 	}
 
 	node.SetStatus(ir.NodeRunning)
+	// The start is reported before the handler runs, as a step's is, so a
+	// handler on a worker is known to run before it uses the coordinator.
+	r.report(ctx, progressCh, node)
 
 	if err := r.stepExecutor.Execute(ctx, node); err != nil {
 		node.SetStatus(ir.NodeFailed)

@@ -447,12 +447,49 @@ func TestMCPGatewayPending(t *testing.T) {
 	require.NoError(t, err)
 
 	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
-	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt()
+	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt("ask")
 	defer attempt.End()
 	_, err = attempt.Tools(ctx, conn)
 	require.ErrorIs(t, err, broker.ErrReconnectRequired)
 	_, err = store.Catalog(ctx, conn, "mcp-gateway")
 	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+}
+
+// A check of the MCP gateway reads the stored state alone: a token near its
+// expiry is not refreshed by it.
+func TestMCPGatewayCheckRefreshesNothing(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Authorize: provider.AuthorizeURL(), Token: provider.TokenURL()},
+	})
+	require.NoError(t, err)
+	conn, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.Generation = 1
+		st.RefreshToken = "rt-1"
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-1", ExpiresAt: time.Now().Add(time.Minute)}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
+	attempt := checker.(agent.MCPGatewaySource).MCPGateway().Attempt("ask")
+	defer attempt.End()
+	require.NoError(t, attempt.Check(ctx, conn, 1))
+	require.Zero(t, provider.TokenCalls())
 }
 
 // A token that a reconnect stored after the attempt pinned its generation
@@ -492,7 +529,7 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 
 	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), stores.ConnectionCatalogLocks(), nil)
 	gateway := checker.(agent.MCPGatewaySource).MCPGateway()
-	attempt := gateway.Attempt()
+	attempt := gateway.Attempt("ask")
 	defer attempt.End()
 	_, err = attempt.Call(ctx, conn, 1, "search", json.RawMessage(`{}`))
 	var cerr *runctx.MCPCallError
@@ -503,7 +540,7 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 	_, err = attempt.Account(ctx, conn, 1)
 	require.ErrorContains(t, err, "connection_changed")
 
-	next := gateway.Attempt()
+	next := gateway.Attempt("ask")
 	defer next.End()
 	account, err := next.Account(ctx, conn, 2)
 	require.NoError(t, err)

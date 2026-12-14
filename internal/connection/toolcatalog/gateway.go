@@ -55,54 +55,68 @@ type GatewayMCPLister struct {
 	client *mcpprobe.Client
 
 	mu sync.Mutex
-	// holds counts, by connection ID, the attempts that hold the
-	// connection, and sent lists the tokens sent to it while one does.
-	holds map[string]int
-	sent  map[string][]string
+	// holds keeps, by connection ID, the live holds of the connection.
+	holds map[string]map[*gatewayHold]struct{}
+}
+
+// gatewayHold is one attempt's hold of a connection, with the tokens sent
+// to the connection while it lasted.
+type gatewayHold struct {
+	sent []string
 }
 
 // NewGatewayMCPLister returns a lister that takes tokens from source and
 // sends requests with client.
 func NewGatewayMCPLister(source broker.Source, client *mcpprobe.Client) *GatewayMCPLister {
-	return &GatewayMCPLister{source: source, client: client, holds: make(map[string]int), sent: make(map[string][]string)}
+	return &GatewayMCPLister{source: source, client: client, holds: make(map[string]map[*gatewayHold]struct{})}
 }
 
 // Hold keeps each token that a listing or a call sends to conn removed
 // from the answers of the later ones until release, which an attempt of a
-// step calls when it ends. The tokens are kept while any hold of conn
-// lasts.
+// step calls when it ends. A token stays removed until every hold that
+// lasted while it was sent is released.
 func (l *GatewayMCPLister) Hold(conn *connection.Connection) (release func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.holds[conn.ID]++
+	h := &gatewayHold{}
+	if l.holds[conn.ID] == nil {
+		l.holds[conn.ID] = make(map[*gatewayHold]struct{})
+	}
+	l.holds[conn.ID][h] = struct{}{}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			l.mu.Lock()
 			defer l.mu.Unlock()
-			if l.holds[conn.ID]--; l.holds[conn.ID] == 0 {
+			delete(l.holds[conn.ID], h)
+			if len(l.holds[conn.ID]) == 0 {
 				delete(l.holds, conn.ID)
-				delete(l.sent, conn.ID)
 			}
 		})
 	}
 }
 
-// record records token as sent to conn, while a hold of conn lasts.
+// record records token as sent to conn, in each hold of conn that lasts.
 func (l *GatewayMCPLister) record(conn *connection.Connection, token string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.holds[conn.ID] > 0 && !slices.Contains(l.sent[conn.ID], token) {
-		l.sent[conn.ID] = append(l.sent[conn.ID], token)
+	for h := range l.holds[conn.ID] {
+		if !slices.Contains(h.sent, token) {
+			h.sent = append(h.sent, token)
+		}
 	}
 }
 
 // scrubberOf returns a scrubber of conn's resource, of each token in
-// tokens, the last one current, and of every token that the holds of conn
-// recorded.
+// tokens, the last one current, and of every token that a live hold of
+// conn recorded.
 func (l *GatewayMCPLister) scrubberOf(conn *connection.Connection, tokens []string) *scrubber {
 	l.mu.Lock()
-	all := append(slices.Clone(l.sent[conn.ID]), tokens...)
+	var all []string
+	for h := range l.holds[conn.ID] {
+		all = append(all, h.sent...)
+	}
+	all = append(all, tokens...)
 	l.mu.Unlock()
 	return newTokenScrubber(connection.StaticCredential{Resource: conn.Resource, Token: tokens[len(tokens)-1]}, all)
 }
@@ -297,6 +311,8 @@ func listingFailure(result mcpprobe.Result) error {
 		if result.Status >= 500 {
 			return fmt.Errorf("%w: %s", errUpstreamUnavailable, result.Reason())
 		}
+	case mcpprobe.AddressRefused:
+		return mcpprobe.ErrAddressRefused
 	case mcpprobe.Rejected, mcpprobe.Redirect, mcpprobe.NotMCP, mcpprobe.InsufficientScope:
 	}
 	return errors.New(result.Reason())

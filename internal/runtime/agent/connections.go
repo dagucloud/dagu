@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"sync"
 	"time"
@@ -128,6 +129,8 @@ type storeConnectionChecker struct {
 	staticMCP  *toolcatalog.StaticMCPLister
 	gatewayMCP *toolcatalog.GatewayMCPLister
 	catalogErr error
+	// dial, when set, opens each connection of the MCP gateway to a server.
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func (c *storeConnectionChecker) load() error {

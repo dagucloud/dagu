@@ -880,7 +880,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 	connections := func(current *ir.DAG, child bool) rtagent.ConnectionChecker {
 		return h.connectionChecker(current, run.owner, coordinator.WorkerAttempt{
 			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
-		}, task.ClaimToken, child)
+		}, task.ClaimToken, child, task.McpGateway)
 	}
 	childConnections := func(current *ir.DAG) rtagent.ConnectionChecker { return connections(current, true) }
 	// Each run reads the nodes of its own DAG, so a child run gets its own.
@@ -1071,9 +1071,10 @@ func (h *remoteTaskHandler) secretReferenceResolver(dag *ir.DAG, owner servicere
 
 // connectionChecker returns the checker of the connections that dag
 // declares, or nil when the coordinator client cannot ask for them.
-// claimToken is the claim token of the run's task, and child marks a child
-// DAG that runs in the process of its parent.
-func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string, child bool) rtagent.ConnectionChecker {
+// claimToken is the claim token of the run's task, child marks a child DAG
+// that runs in the process of its parent, and servesMCP that the coordinator
+// serves the MCP gateway.
+func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string, child, servesMCP bool) rtagent.ConnectionChecker {
 	client, ok := h.coordinatorClient.(coordinator.ConnectionTokenClient)
 	if !ok {
 		return nil
@@ -1082,7 +1083,7 @@ func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry
 		run.DAGName = dag.Name
 	}
 	c := newRemoteConnections(client, owner, run, claimToken)
-	c.inParentProcess = child
+	c.inParentProcess, c.servesMCP = child, servesMCP
 	return c
 }
 
