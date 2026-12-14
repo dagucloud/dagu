@@ -1098,7 +1098,7 @@ func TestProjectValidateLinkedPublishingFolder(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	for _, arg := range []string{folder, filepath.Join(folder, "agent.yaml")} {
+	for _, arg := range []string{folder, folder + string(filepath.Separator), filepath.Join(folder, "agent.yaml")} {
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", arg)
 		require.NoError(t, err, stderr)
 	}

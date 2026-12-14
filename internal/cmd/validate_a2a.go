@@ -53,7 +53,9 @@ func splitA2AArgs(ctx *Context, args []string) (a2a []publishingArg, dags []stri
 // it when it is another existing path.
 func folderOf(arg string) (string, bool) {
 	if info, err := os.Stat(arg); err == nil && info.IsDir() {
-		return arg, true
+		// Without a trailing separator, the directory holding the folder is
+		// its parent, not the folder itself.
+		return filepath.Clean(arg), true
 	}
 	// A name that is no existing path stays a DAG name.
 	if _, err := os.Lstat(arg); err != nil {
