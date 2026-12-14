@@ -13,17 +13,13 @@ import (
 
 // claude is a fake Claude Code CLI for an agent.run step on a worker. It
 // refuses an ANTHROPIC_BASE_URL that is not a loopback relay, so that no test
-// reaches a real model. It writes its arguments to cli.txt in its working
-// directory, sends one message request with the model of --model to
-// ANTHROPIC_BASE_URL, with ANTHROPIC_API_KEY as its key, and prints a stream
-// that starts with the event system/init and ends with the answer as its
-// result message. It exits 1 when the answer is not 200.
+// reaches a real model. It sends one message request with the model of
+// --model to ANTHROPIC_BASE_URL, with ANTHROPIC_API_KEY as its key, and
+// prints a stream that starts with the event system/init and ends with the
+// answer as its result message. It exits 1 when the answer is not 200.
 func main() {
 	baseURL := os.Getenv("ANTHROPIC_BASE_URL")
 	if err := requireLoopback(baseURL); err != nil {
-		fail(err)
-	}
-	if err := os.WriteFile("cli.txt", []byte("args="+strings.Join(os.Args[1:], " ")+"\n"), 0o600); err != nil {
 		fail(err)
 	}
 	fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[]}`)

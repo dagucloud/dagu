@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -66,18 +67,42 @@ func skipCodexLaunch(t *testing.T) {
 	}
 }
 
-// fakeCLIs are the fake CLIs of the agent providers, each with the MCP client
-// of the tool bridge that every fake shares.
-var fakeCLIs = map[string]func() ([]byte, error){
-	"claude": fakeCLI("claude", "claude.go", "bridge_client.go"),
-	"codex":  fakeCLI("codex", "codex.go", "bridge_client.go"),
+// fakeCLIs are the fakes of the CLIs that agent.run drives, by name: each
+// builds testdata/<name>.go with testdata/fake.go, the runtime that every
+// fake shares.
+var fakeCLIs = func() map[string]func() ([]byte, error) {
+	fakes := map[string]func() ([]byte, error){}
+	for _, cli := range drivenCLIs() {
+		fakes[cli.Name] = fakeCLI(cli.Name, cli.Name+".go", "fake.go")
+	}
+	return fakes
+}()
+
+// drivenCLIs returns the built-in CLIs that agent.run drives.
+func drivenCLIs() []*agentcli.CLI {
+	var clis []*agentcli.CLI
+	for _, cli := range agentcli.All() {
+		if cli.Agent != nil {
+			clis = append(clis, cli)
+		}
+	}
+	return clis
 }
 
-// project is a project with the fake claude and codex first in the PATH of
-// dagu, and in workspace ops of its own home the model connections
-// anthropic-main, which serves anthropic-messages, and openai-main, which
-// serves openai-responses. The model API of the connections is a stub that
-// fails the test when called: the fake CLIs never call it.
+// modelConnections are the model connections of a project, by the protocol
+// that each serves.
+var modelConnections = map[connection.Protocol]string{
+	connection.ProtocolAnthropicMessages: "anthropic-main",
+	connection.ProtocolOpenAIResponses:   "openai-main",
+	connection.ProtocolOpenAIChat:        "openai-chat-main",
+}
+
+// project is a project with the fake of each CLI that agent.run drives first
+// in the PATH of dagu, and in workspace ops of its own home a model
+// connection of modelConnections for each protocol. The model API of the
+// connections is a stub that fails the test when called, unless the project
+// answers model requests: the fake CLIs call it only in the contract
+// scenarios auth and turns.
 type project struct {
 	t    *testing.T
 	dagu *harness.Runner
@@ -94,11 +119,23 @@ func newProject(t *testing.T) *project {
 // host. A run on a worker needs one that is not local to the coordinator.
 func newProjectOn(t *testing.T, host string) *project {
 	t.Helper()
+	return newProjectWith(t, host, 0)
+}
+
+// newProjectWith is newProjectOn with a model API that answers each request
+// with status, or fails the test for status 0.
+func newProjectWith(t *testing.T, host string, status int) *project {
+	t.Helper()
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	require.NoError(t, err)
 	stub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("the model API got %s %s", r.Method, r.URL.Path)
-		w.WriteHeader(http.StatusInternalServerError)
+		if status == 0 {
+			t.Errorf("the model API got %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("{}"))
 	}))
 	_ = stub.Listener.Close()
 	stub.Listener = listener
@@ -110,13 +147,10 @@ func newProjectOn(t *testing.T, host string) *project {
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
-	for name, endpoint := range map[string]connection.Protocol{
-		"anthropic-main": connection.ProtocolAnthropicMessages,
-		"openai-main":    connection.ProtocolOpenAIResponses,
-	} {
-		auth := connection.AuthXAPIKey
-		if endpoint == connection.ProtocolOpenAIResponses {
-			auth = connection.AuthBearer
+	for endpoint, name := range modelConnections {
+		auth := connection.AuthBearer
+		if endpoint == connection.ProtocolAnthropicMessages {
+			auth = connection.AuthXAPIKey
 		}
 		endpoints := map[connection.Protocol]connection.ModelEndpoint{endpoint: {BaseURL: stub.URL, Auth: auth}}
 		conn, err := store.Create(ctx, &connection.Connection{

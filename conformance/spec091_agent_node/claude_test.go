@@ -6,6 +6,7 @@ package spec091_agent_node_test
 import (
 	"encoding/json"
 	"maps"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -21,9 +22,10 @@ import (
 // --bare, and the MCP config of an attempt with no DAG tool has no server,
 // only its owner reads it, and it ends with the attempt. A step with
 // output_schema writes the typed result to stdout as one line of JSON, and
-// publishes its properties and tool_calls. The saved step is the agent.run
-// step with its template, compiled to harness.run (Spec 091 §Flags of the
-// claude provider, §Typed result, §The action).
+// publishes its properties and tool_calls. A step with a built-in tool runs
+// the CLI in its working directory. The saved step is the agent.run step
+// with its template, compiled to harness.run (Spec 091 §Flags of the claude
+// provider, §Typed result, §Working directory, §The action).
 func TestClaudeFlags(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
@@ -52,6 +54,11 @@ func TestClaudeFlags(t *testing.T) {
 		require.Equal(t, "-r--------", p.file("mcp.1.mode"))
 	}
 	require.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
+	project, err := os.Stat(p.dagu.ProjectPath("."))
+	require.NoError(t, err)
+	workDir, err := os.Stat(p.file("workdir.1.txt"))
+	require.NoError(t, err)
+	require.True(t, os.SameFile(project, workDir), "the CLI runs in the working directory of the step")
 
 	p.dagu.ExpectTextFileContent("review.out", `{"verdict":"accept"}`+"\n")
 	p.dagu.ExpectTextFileContent("check.out", `accept ["search"]`+"\n")

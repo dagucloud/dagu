@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,50 +14,84 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// codex is a fake Codex CLI for Spec 091. It never calls the model API. It
-// writes its files in the project, the parent of the folder of its
-// executable, since it runs in a folder of the attempt. Each run is one
-// attempt n, counted by the lines of calls.txt. It writes its arguments as a
-// JSON array to argv.<n>.json, the sorted names of its environment to
-// env.<n>.txt, the path of its CODEX_HOME to codex_home.<n>.txt and the
-// number of entries in it to home.<n>.txt, whether its working directory is
-// that folder to cwd.<n>.txt, its HOME to user_home.<n>.txt, and its stdin,
-// which it reads to the end, to stdin.<n>.txt. It then plays the scenario that the first word of
-// the prompt names, with attempt n. The scenario bridge calls the tool bridge
-// of its arguments, as the fake claude does, and the scenario skills calls
-// the tools of the skills there. The typed scenarios copy the file of
-// --output-schema to schema.<n>.json.
-func main() {
-	cwd, err := os.Stat(".")
+// cli is the fake of the Codex CLI. Beyond the records of every fake, it
+// writes the path of its CODEX_HOME to codex_home.<n>.txt and the number of
+// entries in it to home.<n>.txt, its HOME to user_home.<n>.txt, and its
+// stdin, which it reads to the end, to stdin.<n>.txt. Its prompt is its
+// stdin. The scenario bridge calls the tool bridge, as the fake claude does,
+// and the scenario skills calls the tools of the skills there. The typed
+// scenarios copy the file of --output-schema to schema.<n>.json.
+var cli dialect = codex{}
+
+// codex is the dialect of the Codex CLI: the tool bridge is a setting of its
+// arguments with its secret in a variable, the relay is the base_url of the
+// provider dagu with the key of its env_key, and the stream is that of
+// exec --json.
+type codex struct{}
+
+func (codex) start(n int) string {
+	home := os.Getenv("CODEX_HOME")
+	entries, err := os.ReadDir(home)
 	check(err)
-	home, err := os.Stat(os.Getenv("CODEX_HOME"))
-	check(err)
-	exe, err := os.Executable()
-	check(err)
-	check(os.Chdir(filepath.Dir(filepath.Dir(exe))))
-	n := countAttempt()
-	check(os.WriteFile(fmt.Sprintf("cwd.%d.txt", n), []byte(fmt.Sprint(os.SameFile(cwd, home))), 0o600))
-	check(os.WriteFile(fmt.Sprintf("user_home.%d.txt", n), []byte(os.Getenv("HOME")), 0o600))
-	data, err := json.Marshal(os.Args[1:])
-	check(err)
-	check(os.WriteFile(fmt.Sprintf("argv.%d.json", n), data, 0o600))
-	var names []string
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	check(os.WriteFile(fmt.Sprintf("env.%d.txt", n), []byte(strings.Join(names, "\n")+"\n"), 0o600))
-	entries, err := os.ReadDir(os.Getenv("CODEX_HOME"))
-	check(err)
-	check(os.WriteFile(fmt.Sprintf("home.%d.txt", n), []byte(fmt.Sprint(len(entries))), 0o600))
-	check(os.WriteFile(fmt.Sprintf("codex_home.%d.txt", n), []byte(os.Getenv("CODEX_HOME")), 0o600))
+	record(n, "home", fmt.Sprint(len(entries)))
+	record(n, "codex_home", home)
+	record(n, "user_home", os.Getenv("HOME"))
 	prompt, err := io.ReadAll(os.Stdin)
 	check(err)
-	check(os.WriteFile(fmt.Sprintf("stdin.%d.txt", n), prompt, 0o600))
-	scenario, _, _ := strings.Cut(strings.TrimPrefix(string(prompt), "-"), " ")
-	play(scenario, n)
+	record(n, "stdin", string(prompt))
+	return strings.TrimPrefix(string(prompt), "-")
 }
+
+func (codex) server(name string) (string, headers) {
+	if name != "dagu" {
+		check(fmt.Errorf("codex takes no MCP server %q", name))
+	}
+	url, secret := bridgeServer()
+	return url, headers{"Authorization": "Bearer " + secret}
+}
+
+func (codex) send() int {
+	var baseURL, keyEnv string
+	for _, arg := range os.Args {
+		if m := providerConfig.FindStringSubmatch(arg); m != nil {
+			baseURL, keyEnv = m[1], m[2]
+		}
+	}
+	if baseURL == "" {
+		check(fmt.Errorf("no provider dagu in %q", os.Args[1:]))
+	}
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+os.Getenv(keyEnv))
+	return post(baseURL+"/responses", header, map[string]any{
+		"model": argValue("--model"), "input": "contract",
+		"client_metadata": map[string]string{"x-codex-turn-metadata": `{"request_kind":"turn"}`},
+	})
+}
+
+func (codex) answer(text string, calls []toolCall) {
+	fmt.Println(started)
+	fmt.Println(turn)
+	for n, call := range calls {
+		for _, event := range []struct{ name, status string }{{"item.started", "in_progress"}, {"item.completed", "completed"}} {
+			fmt.Printf(`{"type":%q,"item":{"id":"call_%d","type":"mcp_tool_call","server":%q,"tool":%q,"status":%q}}`+"\n",
+				event.name, n, call.server, call.tool, event.status)
+		}
+	}
+	emit(0, message("item_1", text), completed)
+}
+
+func (codex) failed(status int) {
+	emit(1, started, turn, fmt.Sprintf(`{"type":"turn.failed","error":{"message":"unexpected status %d"}}`, status))
+}
+
+// turns sends model turns until the relay refuses one: codex keeps no limit
+// of its own.
+func (codex) turns() { relayTurns() }
+
+func (codex) play(scenario string, n int) { play(scenario, n) }
+
+// providerConfig reads base_url and env_key of the provider dagu.
+var providerConfig = regexp.MustCompile(`^model_providers\.dagu=\{.*base_url="([^"]*)".*env_key="([^"]*)"`)
 
 // Lines of the stream.
 const (
@@ -205,31 +239,4 @@ func copySchema(n int) {
 	data, err := fileutil.ReadFile(os.Args[at+1])
 	check(err)
 	check(os.WriteFile(fmt.Sprintf("schema.%d.json", n), data, 0o600))
-}
-
-// emit prints lines and exits with code.
-func emit(code int, lines ...string) {
-	for _, line := range lines {
-		fmt.Println(line)
-	}
-	os.Exit(code)
-}
-
-// countAttempt adds a line to calls.txt and returns the number of lines.
-func countAttempt() int {
-	file, err := os.OpenFile("calls.txt", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	check(err)
-	_, err = fmt.Fprintln(file, "call")
-	check(err)
-	check(file.Close())
-	data, err := fileutil.ReadFile("calls.txt")
-	check(err)
-	return strings.Count(string(data), "\n")
-}
-
-func check(err error) {
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
 }

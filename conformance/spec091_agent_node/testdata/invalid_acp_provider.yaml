@@ -8,3 +8,4 @@ steps:
     with:
       provider: acp-agent
       prompt: hi
+      system: Be brief.
