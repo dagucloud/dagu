@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -66,7 +67,8 @@ const (
 // agentHarness runs an agent.run step.
 type agentHarness struct {
 	*harnessExecutor
-	// dialect is the dialect of the step's provider.
+	// cli is the CLI of the step's provider, and dialect its dialect.
+	cli     *agentcli.CLI
 	dialect agentDialect
 	// schema checks the typed result. It is nil when the step has no
 	// output_schema.
@@ -92,18 +94,6 @@ type agentDialect struct {
 	check func() error
 	// launch returns the command of the CLI for one attempt.
 	launch func(in agentInvocation) agentCommand
-	// bridgeConfig writes what tells the CLI about bridge and gateway, or
-	// about none when they are nil, either in configDir, the config
-	// directory of the attempt that the adapter made, or in a new temp
-	// folder. It returns what launch passes to the CLI, or "" for nothing,
-	// with the func that removes what it wrote. That func may be nil when
-	// the dialect has nothing to remove, such as a file in configDir, which
-	// the adapter removes.
-	bridgeConfig func(configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error)
-	// bridgeToolPrefix starts the name that the CLI gives a tool of the
-	// bridge, and maxToolNameLen is the longest such name that it accepts.
-	bridgeToolPrefix string
-	maxToolNameLen   int
 	// mountSkills reads the skills of the step stepName and mounts them in a
 	// new folder of the attempt.
 	mountSkills func(ctx context.Context, stepName string, skills []ir.SkillEntry) (skillMount, error)
@@ -137,15 +127,12 @@ type agentDialect struct {
 // agentDialects are the dialects of this version, by agent provider.
 var agentDialects = map[string]agentDialect{
 	"claude": {
-		launch: claudeLaunch, bridgeConfig: writeMCPConfig,
-		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
-		mountSkills: mountSkills, parse: parseClaudeStream, serversUnreached: serversUnreached,
+		launch: claudeLaunch, mountSkills: mountSkills, parse: parseClaudeStream, serversUnreached: serversUnreached,
 		bridgeMissed: claudeBridgeMissed, gatewayMissed: claudeGatewayMissed, toolCalls: claudeToolCalls,
 	},
 	"codex": {
-		check: checkCodexHost, launch: codexLaunch, bridgeConfig: codexBridgeConfig,
-		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCodexToolNameLen,
-		mountSkills: codexNoSkills, parse: parseCodexStream, bridgeMissed: codexBridgeMissed, toolCalls: codexToolCalls,
+		check: checkCodexHost, launch: codexLaunch, mountSkills: codexNoSkills,
+		parse: parseCodexStream, bridgeMissed: codexBridgeMissed, toolCalls: codexToolCalls,
 		schemaFile: true, turnRequest: codexTurnRequest,
 	},
 }
@@ -181,12 +168,12 @@ type agentInvocation struct {
 	// tools holds the tool keys of the step. It is nil when the step has
 	// none.
 	tools *ir.AgentCLIConfig
-	// bridge is the tool bridge of the attempt, or nil when it has none,
-	// gateway the listener of its MCP gateway, or nil when it has none, and
-	// bridgeConfig what the dialect's bridgeConfig returned.
-	bridge       *agenttools.Bridge
-	gateway      *agenttools.MCPListener
-	bridgeConfig string
+	// bridge is the tool bridge of the attempt, or nil when it has none.
+	bridge *agenttools.Bridge
+	// servers are the loopback MCP servers of the attempt, the bridge before
+	// the gateway, and mcp what delivers them to the CLI.
+	servers []agentcli.Server
+	mcp     agentcli.Delivery
 	// agentDir is the agent directory of the mounted skills. It is empty
 	// when the step has no skill.
 	agentDir string
@@ -251,7 +238,7 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 	if !ok {
 		return nil, fmt.Errorf("step %q: agent.run does not run the provider %q", base.step.Name, base.step.AgentRun.Provider)
 	}
-	agent := &agentHarness{harnessExecutor: base, dialect: dialect}
+	agent := &agentHarness{harnessExecutor: base, cli: base.configs[0].cli, dialect: dialect}
 	if base.step.HasOutputSchema() {
 		schema, err := agentrun.NewResultSchema(base.step.OutputSchema)
 		if err != nil {
@@ -408,12 +395,21 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 
-	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(conn.configDir, bridge, gateway)
-	if err != nil {
-		return executor.NewAgentError(ir.AgentKindError, 1, reasonMCPConfig, err)
+	var servers []agentcli.Server
+	if bridge != nil {
+		servers = append(servers, mcpServer(agentcli.BridgeServer, bridge))
 	}
-	if removeBridgeConfig != nil {
-		defer func() { _ = removeBridgeConfig() }()
+	if gateway != nil {
+		servers = append(servers, mcpServer(agentcli.GatewayServer, gateway))
+	}
+	var delivery agentcli.Delivery
+	if a.cli.MCP.Deliver != nil {
+		var removeDelivery func()
+		delivery, removeDelivery, err = deliverMCP(a.cli, servers)
+		if err != nil {
+			return executor.NewAgentError(ir.AgentKindError, 1, reasonMCPConfig, err)
+		}
+		defer removeDelivery()
 	}
 	var schemaFile string
 	if a.dialect.schemaFile && jsonSchema != nil {
@@ -456,10 +452,11 @@ func (a *agentHarness) run(ctx context.Context) error {
 	cfg.flags = conn.flags(cfg.flags)
 	command := a.dialect.launch(agentInvocation{
 		attempt: cfg, configDir: conn.configDir, prompt: prompt, model: model, effort: run.Effort, system: system,
-		tools: run.CLI, bridge: bridge, gateway: gateway, bridgeConfig: bridgeConfig,
+		tools: run.CLI, bridge: bridge, servers: servers, mcp: delivery,
 		agentDir: mount.dir, timeout: a.step.Timeout, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 		schemaFile: schemaFile,
 	})
+	command.env = append(command.env, delivery.Env...)
 	// An argument is checked as the CLI gets it: an encoding, such as a TOML
 	// string, can spell a secret that the text it encodes does not.
 	for _, arg := range command.args {
@@ -470,10 +467,10 @@ func (a *agentHarness) run(ctx context.Context) error {
 	var watched []string
 	if a.dialect.serversUnreached != nil {
 		if bridge != nil {
-			watched = append(watched, agenttools.BridgeServerName)
+			watched = append(watched, agentcli.BridgeServer)
 		}
 		if gateway != nil {
-			watched = append(watched, agenttools.MCPGatewayServerName)
+			watched = append(watched, agentcli.GatewayServer)
 		}
 	}
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watched, conn)
@@ -630,6 +627,31 @@ func writeTempFile(pattern, name string, content []byte) (string, func() error, 
 		return "", nil, err
 	}
 	return path, remove, nil
+}
+
+// deliverMCP writes what gives cli the MCP servers servers of an attempt,
+// each file in a new temp folder, and returns the delivery with the func
+// that removes the files.
+func deliverMCP(cli *agentcli.CLI, servers []agentcli.Server) (agentcli.Delivery, func(), error) {
+	var removes []func() error
+	removeAll := func() {
+		for _, remove := range removes {
+			_ = remove()
+		}
+	}
+	delivery, err := cli.MCP.Deliver(servers, func(name string, content []byte) (string, error) {
+		path, remove, err := writeTempFile("dagu-"+cli.Name+"-mcp-", name, content)
+		if err != nil {
+			return "", err
+		}
+		removes = append(removes, remove)
+		return path, nil
+	})
+	if err != nil {
+		removeAll()
+		return agentcli.Delivery{}, nil, err
+	}
+	return delivery, removeAll, nil
 }
 
 // outputLimit returns the most bytes that a step of the run can publish.

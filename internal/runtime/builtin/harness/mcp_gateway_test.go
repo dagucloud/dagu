@@ -22,11 +22,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -125,7 +125,7 @@ func gatewayServer(t *testing.T, run *cliRun) (url, secret string) {
 		} `json:"mcpServers"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(run.file(t, "mcp.json")), &config))
-	server, ok := config.MCPServers[agenttools.MCPGatewayServerName]
+	server, ok := config.MCPServers[agentcli.GatewayServer]
 	require.True(t, ok, "the MCP config has the server dagu_gateway")
 	assert.Equal(t, "http", server.Type)
 	secret, ok = strings.CutPrefix(server.Headers["Authorization"], "Bearer ")

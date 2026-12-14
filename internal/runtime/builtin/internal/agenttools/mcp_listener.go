@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,9 +23,6 @@ import (
 // gateway.
 
 const (
-	// MCPGatewayServerName is the name of the server of the gateway in the
-	// MCP config of the CLI.
-	MCPGatewayServerName = "dagu_gateway"
 	// maxGatewayRequestBytes bounds the body of one request of the CLI, and
 	// maxGatewayHeaderBytes its headers.
 	maxGatewayRequestBytes = 1 << 20
@@ -69,7 +67,7 @@ func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int) (
 		})
 	}
 	// The list of tools never changes within the attempt.
-	l.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: MCPGatewayServerName, Version: "v1"},
+	l.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: agentcli.GatewayServer, Version: "v1"},
 		&mcpsdk.ServerOptions{Capabilities: &mcpsdk.ServerCapabilities{Tools: &mcpsdk.ToolCapabilities{}}})
 	l.server.AddReceivingMiddleware(l.route)
 	l.ctx, l.cancel = context.WithCancel(ctx)

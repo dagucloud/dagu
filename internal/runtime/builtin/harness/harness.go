@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -513,7 +514,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 			stderr = &lockedWriter{w: stderr}
 		}
 		var err error
-		if gateway, err = e.startAttemptGateway(ctx, stderr); err != nil {
+		if gateway, err = e.startAttemptGateway(ctx, cfg, stderr); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
@@ -538,7 +539,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		return nil, err
 	}
 	if gateway != nil {
-		args = append(gateway.args(), args...)
+		args = slices.Concat(gateway.args, args)
 	}
 
 	stdout, err := newStdoutSpool()
@@ -559,7 +560,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		cmd.Env = conn.environ(cmd.Env)
 	}
 	if gateway != nil {
-		cmd.Env = agentcli.LoopbackNoProxy(cmd.Env)
+		cmd.Env = agentcli.LoopbackNoProxy(append(cmd.Env, gateway.env...))
 	}
 
 	if cmd.Dir != "" {
@@ -1503,9 +1504,14 @@ func validateProviderConfig(cfg map[string]any, allowFallback bool) error {
 	return nil
 }
 
+// provider returns the provider of the attempt.
+func (cfg providerConfig) provider() agentcli.Provider {
+	return agentcli.Provider{Name: cfg.name, Definition: cfg.definition, CLI: cfg.cli}
+}
+
 // invocation returns how the attempt runs its CLI.
 func (cfg providerConfig) invocation() agentcli.Invocation {
-	return agentcli.Provider{Name: cfg.name, Definition: cfg.definition, CLI: cfg.cli}.Invocation()
+	return cfg.provider().Invocation()
 }
 
 func (cfg providerConfig) binaryName() string {

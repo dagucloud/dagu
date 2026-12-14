@@ -554,7 +554,7 @@ func TestDispatchClaudeMCPServersTaskToAdapterWorker(t *testing.T) {
 	f.pollNoneWith(t, &coordinatorv1.PollRequest{
 		WorkerId: "worker-chat", PollerId: "p-chat", Labels: gpu, ConnectionTokens: true,
 		ConnectionConsumers: slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
-			return consumer == spec.ConnectionConsumerMCPServersClaude
+			return consumer == "mcp_servers.claude"
 		}),
 	})
 

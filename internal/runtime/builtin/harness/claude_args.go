@@ -25,13 +25,11 @@ type claudeInvocation struct {
 	// tools holds the tool keys of the step. It is nil when the step has
 	// none.
 	tools *ir.AgentCLIConfig
-	// bridgeRules are the allow rules of the tools of the tool bridge, and
-	// gatewayRules those of the MCP gateway. Each is nil when the attempt
-	// has no such server.
-	bridgeRules  []string
-	gatewayRules []string
-	// mcpConfig is the path of the MCP config of the attempt.
-	mcpConfig string
+	// serverRules are the allow rules of the tools of the loopback MCP
+	// servers of the attempt, and mcp the arguments that give the CLI those
+	// servers.
+	serverRules []string
+	mcp         []string
 	// agentDir is the agent directory of the mounted skills. It is empty
 	// when the step has no skill.
 	agentDir string
@@ -46,10 +44,16 @@ type claudeInvocation struct {
 // needs no variable beyond those of its adapter and no stdin, and runs in
 // the working directory of the step.
 func claudeLaunch(in agentInvocation) agentCommand {
+	var rules []string
+	for _, server := range in.servers {
+		for _, tool := range server.Tools {
+			rules = append(rules, in.attempt.cli.MCP.Prefix(server.Name)+tool)
+		}
+	}
 	return agentCommand{args: claudeInvocation{
 		prompt: in.prompt, model: in.model, effort: in.effort, system: in.system,
-		tools: in.tools, bridgeRules: bridgeAllowRules(in.bridge), gatewayRules: gatewayAllowRules(in.gateway),
-		mcpConfig: in.bridgeConfig, agentDir: in.agentDir, maxTurns: in.maxTurns, jsonSchema: in.jsonSchema,
+		tools: in.tools, serverRules: rules, mcp: in.mcp.Args,
+		agentDir: in.agentDir, maxTurns: in.maxTurns, jsonSchema: in.jsonSchema,
 	}.args()}
 }
 
@@ -74,7 +78,7 @@ func (c claudeInvocation) args() []string {
 		args = append(args, "--append-system-prompt", c.system)
 	}
 	args = append(args, c.toolArgs()...)
-	args = append(args, "--strict-mcp-config", "--mcp-config", c.mcpConfig)
+	args = append(args, c.mcp...)
 	if c.agentDir != "" {
 		args = append(args, "--add-dir", c.agentDir)
 	}
@@ -88,8 +92,8 @@ func (c claudeInvocation) args() []string {
 }
 
 // toolArgs returns --tools with the built-in tools of the step, then the
-// allow rules of those tools, of the tool bridge and of the MCP gateway, and
-// the deny rules
+// allow rules of those tools and of the loopback MCP servers, and the deny
+// rules
 // (Spec 091, "Flags of the claude provider"). Each rule is one argument. The
 // shell tool is allowed only through its patterns.
 func (c claudeInvocation) toolArgs() []string {
@@ -125,7 +129,7 @@ func (c claudeInvocation) toolArgs() []string {
 		names = append(names, claudeSkillTool)
 		allow = append(allow, claudeSkillTool)
 	}
-	allow = append(append(allow, c.bridgeRules...), c.gatewayRules...)
+	allow = append(allow, c.serverRules...)
 	args := []string{"--tools", strings.Join(names, ",")}
 	if len(allow) > 0 {
 		args = append(append(args, "--allowedTools"), allow...)

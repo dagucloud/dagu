@@ -217,52 +217,9 @@ func HasAgentMCPGateway(provider string) bool {
 // servers (Spec 067 "MCP servers"). It never becomes a CLI flag.
 const HarnessMCPServersKey = "mcp_servers"
 
-// harnessMCPRefusedOptions lists, for each built-in CLI whose harness.run
-// attempts reach the MCP gateway in this version, the names of the options
-// that set its MCP servers or tool permissions, which mcp_servers decides.
-var harnessMCPRefusedOptions = map[string][]string{
-	"claude": {"mcpconfig", "strictmcpconfig", "allowedtools", "disallowedtools", "permissionprompttool"},
-}
-
 // ErrHarnessMCPContainer refuses mcp_servers on a harness.run step that runs
 // in a container, its own or the DAG's.
 var ErrHarnessMCPContainer = errors.New("a harness.run step with mcp_servers cannot run in a container")
-
-// HarnessMCPProviderError returns the error of an attempt of provider in a
-// harness.run step with mcp_servers, or nil when its CLI reaches the MCP
-// gateway in this version. def is the harnesses entry of provider, or nil
-// for a built-in provider.
-func HarnessMCPProviderError(provider string, def *HarnessDefinition) error {
-	switch {
-	case def != nil && def.IsRemote():
-		return fmt.Errorf("harness provider %q cannot use mcp_servers: a remote ACP agent cannot reach the MCP gateway; remove mcp_servers, or use claude", provider)
-	case def != nil && def.Protocol == HarnessProtocolACP, def == nil && provider == "codex":
-		return fmt.Errorf("harness provider %q cannot use mcp_servers in this version of Dagu yet; remove mcp_servers, or use claude", provider)
-	case def != nil || harnessMCPRefusedOptions[provider] == nil:
-		return fmt.Errorf("harness provider %q cannot use mcp_servers: Dagu has no MCP adapter for %s; remove mcp_servers, or use claude", provider, provider)
-	}
-	return nil
-}
-
-// HarnessMCPRefusedOptions returns the sorted keys of attempt, an attempt of
-// the built-in provider in a harness.run step with mcp_servers, that name a
-// setting of the CLI's MCP servers or tool permissions, or no option at all,
-// as a bare "--" that ends the options does. A key names the option of its
-// flag without leading dashes, an "=" and what follows it, letter case, "-",
-// and "_". An option set to false is refused too.
-func HarnessMCPRefusedOptions(provider string, attempt map[string]any) []string {
-	refused := harnessMCPRefusedOptions[provider]
-	var keys []string
-	for key := range attempt {
-		name, _, _ := strings.Cut(strings.TrimLeft(strings.TrimSpace(key), "-"), "=")
-		name = strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
-		if name == "" || slices.Contains(refused, name) {
-			keys = append(keys, key)
-		}
-	}
-	slices.Sort(keys)
-	return keys
-}
 
 // HarnessMCPOptionConflict is the option_conflict error of the option key of
 // an attempt in a harness.run step with mcp_servers.

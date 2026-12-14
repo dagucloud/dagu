@@ -21,11 +21,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -539,19 +539,22 @@ func TestAgentRunClaudeTypedResult(t *testing.T) {
 	assert.Equal(t, map[string]any{"tool_calls": []string{"search"}}, run.exec.(executor.OutputsProvider).GetOutputs())
 }
 
-// A dialect that writes its bridge config in the config directory of the
-// attempt, which the adapter removes, returns no cleanup of its own.
+// A CLI whose MCP delivery writes no file of the step leaves the attempt
+// nothing to remove.
 func TestAgentRunNoBridgeCleanup(t *testing.T) {
 	t.Parallel()
 	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
-	run.exec.(*agentHarness).dialect.bridgeConfig = func(configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
-		content, err := claudeMCPConfig(bridge, gateway)
-		if err != nil {
-			return "", nil, err
-		}
-		path := filepath.Join(configDir, "mcp.json")
-		return path, nil, os.WriteFile(path, content, 0o600)
+	agent := run.exec.(*agentHarness)
+	cli, mcp, dir := *agent.cli, *agent.cli.MCP, t.TempDir()
+	deliver := mcp.Deliver
+	mcp.Deliver = func(servers []agentcli.Server, _ agentcli.WriteFile) (agentcli.Delivery, error) {
+		return deliver(servers, func(name string, content []byte) (string, error) {
+			path := filepath.Join(dir, name)
+			return path, os.WriteFile(path, content, 0o600)
+		})
 	}
+	cli.MCP = &mcp
+	agent.cli = &cli
 	_, done := run.start(t, run.ctx)
 	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"done"}`, "0")
 	require.NoError(t, <-done)
@@ -832,7 +835,7 @@ func TestClaudeArgsTools(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			args := claudeInvocation{prompt: "Review.", system: "Be brief.", tools: tc.tools, mcpConfig: "/tmp/mcp.json"}.args()
+			args := claudeInvocation{prompt: "Review.", system: "Be brief.", tools: tc.tools, mcp: []string{"--strict-mcp-config", "--mcp-config", "/tmp/mcp.json"}}.args()
 			start := slices.Index(args, "--append-system-prompt") + 2
 			end := slices.Index(args, "--strict-mcp-config")
 			assert.Equal(t, tc.want, args[start:end])
@@ -843,7 +846,7 @@ func TestClaudeArgsTools(t *testing.T) {
 // The system text passes as written, its white space included.
 func TestClaudeArgsSystem(t *testing.T) {
 	t.Parallel()
-	args := claudeInvocation{prompt: "Review.", system: " Be brief.\n\n", mcpConfig: "/tmp/mcp.json"}.args()
+	args := claudeInvocation{prompt: "Review.", system: " Be brief.\n\n", mcp: []string{"--strict-mcp-config", "--mcp-config", "/tmp/mcp.json"}}.args()
 	i := slices.Index(args, "--append-system-prompt")
 	require.GreaterOrEqual(t, i, 0)
 	assert.Equal(t, " Be brief.\n\n", args[i+1])

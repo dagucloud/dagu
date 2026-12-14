@@ -29,6 +29,8 @@ type CLI struct {
 	// Model runs the CLI on a model connection, or is nil when the CLI has
 	// no adapter for one (Spec 093 "CLIs").
 	Model *ModelAdapter
+	// MCP gives the CLI loopback MCP servers, or is nil when it takes none.
+	MCP *MCP
 }
 
 // SkillAgent is the agent of a CLI in the pinned skills installer.
@@ -60,6 +62,10 @@ func define(c CLI) *CLI {
 	if m := c.Model; m != nil && (len(m.Protocols) == 0 || m.Use == nil || m.Environ == nil ||
 		m.File != nil && (m.File.Env == "" || m.File.Content == nil)) {
 		panic(fmt.Sprintf("agentcli: the model adapter of CLI %q is incomplete", c.Name))
+	}
+	if m := c.MCP; m != nil && (m.Prefix == nil || m.MaxToolName <= 0 ||
+		m.Harness != nil && (m.Deliver == nil || m.Harness.Approve == nil)) {
+		panic(fmt.Sprintf("agentcli: the MCP of CLI %q is incomplete", c.Name))
 	}
 	if _, dup := registry[c.Name]; dup {
 		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))

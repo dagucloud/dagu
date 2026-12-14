@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
@@ -27,13 +28,6 @@ import (
 // reasonBridgeUnavailable is the reason of an attempt whose CLI cannot reach
 // the tool bridge, or whose bridge cannot start.
 const reasonBridgeUnavailable = "bridge_unavailable"
-
-// maxCLIToolNameLen is the longest name that the CLI accepts for a tool. The
-// CLI names a tool of the bridge mcp__dagu__<name>.
-const maxCLIToolNameLen = 64
-
-// bridgeToolPrefix starts the name that the CLI gives a tool of the bridge.
-const bridgeToolPrefix = "mcp__" + agenttools.BridgeServerName + "__"
 
 // bridgeCatalog builds the effective catalog of the DAG tools of the step,
 // with the tools of its skills for a provider that reads them through tools.
@@ -74,16 +68,16 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 			return nil, fmt.Errorf("agent.run: a tool or DAG name of with.dags[%d] holds the value of a secret of the run, which Dagu never records or passes to the CLI", i)
 		}
 	}
-	prefix, limit := a.dialect.bridgeToolPrefix, a.dialect.maxToolNameLen
+	naming := toolNaming(a.cli, agentcli.BridgeServer)
 	tools := registry.ToLLMTools()
 	if err := checkServedTools(tools, secrets); err != nil {
 		return nil, err
 	}
 	for _, tool := range tools {
 		// Dagu does not cut the name: the author uses a DAG with a shorter name.
-		if name := tool.Function.Name; len(prefix+name) > limit {
+		if name := tool.Function.Name; len(naming.Prefix+name) > naming.Max {
 			return nil, fmt.Errorf("agent.run: the tool %q is too long for the tool bridge: the CLI takes at most %d characters for %s<name>",
-				name, limit, prefix)
+				name, naming.Max, naming.Prefix)
 		}
 	}
 	return registry, nil
@@ -161,62 +155,6 @@ func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.Too
 		a.maskSecrets(bridge.Secret())
 	}
 	return bridge, nil
-}
-
-// claudeMCPServer is a server of the MCP config of an attempt.
-type claudeMCPServer struct {
-	Type    string            `json:"type"`
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers,omitempty"`
-}
-
-// claudeMCPConfig returns the MCP config of an attempt: the server of bridge
-// and the server of gateway, each when it is not nil. A header carries a
-// secret of the attempt, so the config goes to its file and nowhere else.
-// The servers are in the order of their names.
-func claudeMCPConfig(bridge *agenttools.Bridge, gateway *agenttools.MCPListener) ([]byte, error) {
-	servers := map[string]claudeMCPServer{}
-	if bridge != nil {
-		servers[agenttools.BridgeServerName] = claudeMCPServer{
-			Type:    "http",
-			URL:     bridge.URL(),
-			Headers: map[string]string{"Authorization": "Bearer " + bridge.Secret()},
-		}
-	}
-	if gateway != nil {
-		servers[agenttools.MCPGatewayServerName] = claudeMCPServer{
-			Type:    "http",
-			URL:     gateway.URL(),
-			Headers: map[string]string{"Authorization": "Bearer " + gateway.Secret()},
-		}
-	}
-	return json.Marshal(map[string]any{"mcpServers": servers})
-}
-
-// writeMCPConfig writes the MCP config of an attempt, with the servers of
-// bridge and gateway that are not nil, in a new temp folder, and not in the
-// config directory of the attempt. It returns the path of the file with the
-// func that removes the folder.
-func writeMCPConfig(_ string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
-	config, err := claudeMCPConfig(bridge, gateway)
-	if err != nil {
-		return "", nil, err
-	}
-	return writeTempFile("dagu-claude-mcp-", "mcp.json", config)
-}
-
-// bridgeAllowRules returns the allow rule of each tool of bridge, or nil when
-// bridge is nil.
-func bridgeAllowRules(bridge *agenttools.Bridge) []string {
-	if bridge == nil {
-		return nil
-	}
-	names := bridge.ToolNames()
-	rules := make([]string, 0, len(names))
-	for _, name := range names {
-		rules = append(rules, bridgeToolPrefix+name)
-	}
-	return rules
 }
 
 // claudeBridgeMissed is the bridgeMissed of claude, which tells in its event
