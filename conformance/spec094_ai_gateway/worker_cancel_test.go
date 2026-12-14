@@ -157,10 +157,10 @@ func TestWorkerStop(t *testing.T) {
 
 	held.expectOpen(t)
 	dagu.RunWithEnv(env, "stop", "--run-id="+runID, "chat_worker.yaml").ExpectExitCode(0)
-	waitClosed(t, held.ended, "the call to the provider outlived the stop")
-	waitForLine(t, services, "action=model_relay_request", "run_id="+runID, "reason=canceled")
 	dagu.WaitForStatus(env, runID, "chat_worker.yaml", "Aborted")
 	require.Zero(t, held.activeRequests(), "the provider still serves a request of the aborted run")
+	waitClosed(t, held.ended, "the call to the provider outlived the stop")
+	waitForLine(t, services, "action=model_relay_request", "run_id="+runID, "reason=canceled")
 }
 
 // waitClosed waits until ch is closed, and fails the test with message when

@@ -150,7 +150,8 @@ func startDistributed(t *testing.T, dagu *harness.Runner, env []string, workerEn
 // peer token, and returns them and the coordinator's port once it listens.
 func startServices(t *testing.T, dagu *harness.Runner, env []string) (*harness.Process, int) {
 	t.Helper()
-	env = append(env, "DAGU_PEER_TOKEN="+peerToken)
+	// No update check: a test reaches no service outside the host.
+	env = append(env, "DAGU_PEER_TOKEN="+peerToken, "DAGU_CHECK_UPDATES=false")
 	coordinatorPort := harness.FreePort(t)
 	services := dagu.StartWithEnv(env,
 		"start-all",
