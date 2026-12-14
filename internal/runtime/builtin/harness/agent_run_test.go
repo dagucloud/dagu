@@ -70,8 +70,8 @@ func (r *cliRun) finish(t *testing.T, stream, code string) {
 
 // An attempt runs claude with the flags of Spec 091 on the relay of its
 // attempt. The text of the result is the stdout of the step, the stream goes
-// to the file next to the stdout log with the relay secret masked, and the
-// step publishes the normalized tool calls.
+// to the file next to the stdout log masked as a step log is, and the step
+// publishes the normalized tool calls.
 func TestAgentRunClaude(t *testing.T) {
 	t.Parallel()
 	turns := 3
@@ -111,7 +111,7 @@ func TestAgentRunClaude(t *testing.T) {
 	assert.Equal(t, connectionKey, <-run.keys, "the provider gets the connection's key")
 
 	run.finish(t, `{"type":"system","subtype":"init","apiKeySource":"`+secret+`"}
-not json
+not json `+googleToken+`
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"},{"type":"tool_use","name":"mcp__dagu__lookup"},{"type":"tool_use","name":"`+secret+`"}]}}
 {"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0")
 	require.NoError(t, <-done)
@@ -128,7 +128,12 @@ not json
 	assert.Contains(t, string(stream), `"result":"Looks good."`)
 	assert.True(t, strings.HasSuffix(string(stream), "\n"), "the stream of the attempt ends its last line")
 	assert.NotContains(t, string(stream), secret)
+	assert.NotContains(t, string(stream), googleToken, "the stream masks provider tokens as a step log does")
 }
+
+// googleToken has the format of a Google access token, which a step log masks
+// though no secret of the run holds it.
+const googleToken = "ya29.a0AfB_byC3dEfGhIjKlMnOpQrStUvWx"
 
 // toolDAGs loads the tool DAGs of a run by name.
 type toolDAGs map[string]*ir.DAG
