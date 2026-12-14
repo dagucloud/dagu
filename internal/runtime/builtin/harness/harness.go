@@ -749,16 +749,6 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 		e.mu.Unlock()
 		return nil, err
 	}
-	if stdin != nil {
-		// Client.Run has no stdin. The script + container combination is rejected
-		// earlier at validation (validateHarnessStep); this guards the remaining
-		// stdin source — a custom harness with prompt_mode: stdin — which can only
-		// be known after provider resolution. The CLI providers we containerize
-		// (claude/codex/copilot) pass the prompt as argv, not stdin.
-		e.exitCode = 1
-		e.mu.Unlock()
-		return nil, fmt.Errorf("harness: containerized harness does not support stdin input (prompt_mode: stdin); use a provider that passes the prompt as arguments")
-	}
 
 	expanded, err := dockerexec.EvalContainerFields(ctx, *e.step.Container)
 	if err != nil {
@@ -860,7 +850,7 @@ func (e *harnessExecutor) runContainerOnce(ctx context.Context, cfg providerConf
 	// cancel branch waits for it to unwind rather than stopping the container here.
 	runDone := make(chan containerRunResult, 1)
 	go func() {
-		ec, re := cli.Run(runCtx, runCmd, nil, stdout, tw)
+		ec, re := cli.Run(runCtx, runCmd, stdin, stdout, tw)
 		runDone <- containerRunResult{exitCode: ec, err: re}
 	}()
 
@@ -929,11 +919,6 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 		e.mu.Unlock()
 		return nil, err
 	}
-	if stdin != nil {
-		e.exitCode = 1
-		e.mu.Unlock()
-		return nil, fmt.Errorf("harness: containerized harness does not support stdin input (prompt_mode: stdin); use a provider that passes the prompt as arguments")
-	}
 
 	cli := dockerexec.GetContainerClient(ctx)
 	if cli == nil {
@@ -961,7 +946,7 @@ func (e *harnessExecutor) runSharedContainerOnce(ctx context.Context, cfg provid
 	}()
 
 	runCmd := append([]string{cfg.binaryName()}, args...)
-	exitCode, runErr := cli.Exec(runCtx, runCmd, nil, stdout, tw, dockerexec.ExecOptions{
+	exitCode, runErr := cli.Exec(runCtx, runCmd, stdin, stdout, tw, dockerexec.ExecOptions{
 		Env:               sharedContainerHarnessEnv(env.UserEnvsMap()),
 		Direct:            true,
 		TerminateOnCancel: true,
@@ -1432,16 +1417,6 @@ func extractPrompt(step ir.Step) string {
 func validateHarnessStep(step ir.Step) error {
 	if err := validatePromptCommand(step); err != nil {
 		return err
-	}
-	// A containerized harness step runs the agent via the Moby SDK Client.Run,
-	// which has no stdin; script input is piped to stdin only on the host
-	// subprocess path. Reject the script + container combination at validation
-	// time (fail fast at DAG load) instead of letting it pass and fail at run
-	// time, since the executor advertises both Script and Container capability.
-	// Use container.exec or drop script: to run a scripted harness in a container.
-	if step.Container != nil && strings.TrimSpace(step.Script) != "" {
-		return ir.NewValidationError("script", nil,
-			fmt.Errorf("action %q does not support script with a container; the containerized agent has no stdin", "harness"))
 	}
 	cfg := step.ExecutorConfig.Config
 	if cfg == nil {
