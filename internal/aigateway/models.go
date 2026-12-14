@@ -55,9 +55,7 @@ func NewModelsReader(keys KeySource) (*ModelsReader, error) {
 	if keys == nil {
 		return nil, errors.New("models reader: the key source cannot be nil")
 	}
-	transport := newTransport(defaultLimits())
-	transport.DisableKeepAlives = true
-	return &ModelsReader{keys: keys, client: newUpstreamClient(transport)}, nil
+	return &ModelsReader{keys: keys, client: newUpstreamClient(newTransport(defaultLimits()))}, nil
 }
 
 // ReadModels reads the models of conn, a model connection with a models
