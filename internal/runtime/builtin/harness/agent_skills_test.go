@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -217,6 +218,9 @@ func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 	}
 }
 
+// claudeSkillFiles is how claude reads the skills of a step.
+var claudeSkillFiles = agentcli.SkillFiles{Dir: ".claude/skills"}
+
 // skillsContext returns the context of a run whose skills directory is dir.
 func skillsContext(base context.Context, dir string, opts ...runtime.ContextOption) context.Context {
 	return runtime.NewContext(base, &ir.DAG{Name: "release"}, "run-1", "", append(opts, runtime.WithSkillsDir(dir))...)
@@ -233,7 +237,7 @@ func TestMountSkillsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(skillsContext(context.Background(), skillsDir))
 	cancel()
 
-	mount, err := mountSkills(ctx, nil, "review", []ir.SkillEntry{guide})
+	mount, err := mountSkills(ctx, nil, "review", "claude", claudeSkillFiles, []ir.SkillEntry{guide})
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoError(t, mount.remove())
 	entries, err := os.ReadDir(tmp)
@@ -274,7 +278,7 @@ func TestAgentRunClaudeSkillsFromSource(t *testing.T) {
 	source := &fakeSkillFiles{dir: kept}
 
 	child := runtime.NewContext(context.Background(), &ir.DAG{Name: "child"}, "run-2", "", runtime.WithSkillFiles(source))
-	mount, err := mountSkills(child, nil, "review", []ir.SkillEntry{guide})
+	mount, err := mountSkills(child, nil, "review", "claude", claudeSkillFiles, []ir.SkillEntry{guide})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, mount.remove()) }()
 	data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", "scripts", "run.sh"))
@@ -304,7 +308,7 @@ func TestMountSkillsLocalCaseAliases(t *testing.T) {
 	}
 	guide := writeSkillFolder(t, skillsDir, "guide", files)
 
-	mount, err := mountSkills(skillsContext(context.Background(), skillsDir), nil, "review", []ir.SkillEntry{guide})
+	mount, err := mountSkills(skillsContext(context.Background(), skillsDir), nil, "review", "claude", claudeSkillFiles, []ir.SkillEntry{guide})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, mount.remove()) }()
 	for rel, content := range files {

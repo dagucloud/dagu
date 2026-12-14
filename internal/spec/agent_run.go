@@ -18,8 +18,8 @@ import (
 
 // Spec 091 defines the action agent.run. The loader checks a step with this
 // action, compiles it into harness.run and keeps an ir.AgentRun with the step.
-// This version runs a step of the built-in providers claude and codex. The
-// loader then refuses a step that uses a part of the action that this version
+// This version runs a step of a built-in provider whose CLI has an agent
+// driver (agentcli.Driver). The loader then refuses a step that uses a part of the action that this version
 // checks and does not run yet (agentRunRefusals). dagu validate shows every
 // error of the step, and no DAG with such a step is saved, queued or run.
 
@@ -360,7 +360,17 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 // of the agent provider: mcp_servers only for a provider whose CLI reaches
 // the MCP gateway.
 func agentRunReads(provider, key string) bool {
-	return key == mcpServersKey && ir.HasAgentMCPGateway(provider)
+	cli := agentCLI(provider)
+	return key == mcpServersKey && cli != nil && cli.Agent.GatewayMissed != nil
+}
+
+// agentCLI returns the built-in CLI named provider when agent.run runs it,
+// or nil.
+func agentCLI(provider string) *agentcli.CLI {
+	if cli, ok := agentcli.Lookup(provider); ok && cli.Agent != nil {
+		return cli
+	}
+	return nil
 }
 
 // compileAgentRunToolKeys checks the keys dags, tools and skills of a step,
@@ -370,6 +380,7 @@ func agentRunReads(provider, key string) bool {
 // the step takes.
 func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) ir.ErrorList {
 	var errs ir.ErrorList
+	agent := agentCLI(run.Provider)
 	cli := &ir.AgentCLIConfig{}
 	if raw, present := src.raw["dags"]; present {
 		dags, err := parseDAGEntries(raw, src.field("dags"))
@@ -380,7 +391,7 @@ func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.A
 			errs = append(errs, err)
 		}
 		for i, entry := range cli.Tools {
-			if name := entry.ToolName(); ir.IsAgentReservedToolName(run.Provider, name) {
+			if name := entry.ToolName(); agent != nil && slices.Contains(agent.MCP.Reserved, name) {
 				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
 					fmt.Errorf("the tool name %q is reserved for a tool of the provider %q", name, run.Provider)))
 			}
@@ -398,7 +409,11 @@ func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.A
 	if err != nil {
 		errs = append(errs, err)
 	}
-	if len(skills) > 0 && ir.HasAgentSkillTools(run.Provider) {
+	var skillTools bool
+	if agent != nil {
+		_, skillTools = agent.Agent.Skills.(agentcli.SkillTools)
+	}
+	if len(skills) > 0 && skillTools {
 		for i, entry := range cli.Tools {
 			if name := entry.ToolName(); name == ir.LoadSkillToolName || name == ir.ReadSkillFileToolName {
 				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
@@ -421,9 +436,13 @@ func checkAgentRunBuiltinTools(src agentRunSource, provider string, tools any) i
 	}
 	toolMap, _ := tools.(map[string]any)
 	builtin, _ := toolMap[toolCategoryBuiltin].(map[string]any)
+	var has []string
+	if cli := agentCLI(provider); cli != nil {
+		has = cli.Agent.BuiltinTools
+	}
 	var errs ir.ErrorList
 	for _, name := range builtinToolKeys {
-		if _, named := builtin[name]; named && !ir.HasAgentBuiltinTool(provider, name) {
+		if _, named := builtin[name]; named && !slices.Contains(has, name) {
 			errs = append(errs, ir.NewValidationError(src.field("tools."+toolCategoryBuiltin+"."+name), nil,
 				fmt.Errorf("the provider %q has no built-in tool %q", provider, name)))
 		}
@@ -519,13 +538,14 @@ func readAgentRunConnection(src agentRunSource) (string, error) {
 // that no harnesses entry of defs takes its name (Spec 091, "Provider").
 // The error does not print the value, which can hold a secret.
 func checkAgentRunProvider(provider string, defs ir.HarnessDefinitions) error {
-	names := ir.AgentProviderNames()
-	if slices.Contains(names, provider) && agentcli.Resolve(provider, defs).CLI != nil {
+	if agentCLI(provider) != nil && agentcli.Resolve(provider, defs).CLI != nil {
 		return nil
 	}
-	quoted := make([]string, len(names))
-	for i, name := range names {
-		quoted[i] = strconv.Quote(name)
+	var quoted []string
+	for _, cli := range agentcli.All() {
+		if cli.Agent != nil {
+			quoted = append(quoted, strconv.Quote(cli.Name))
+		}
 	}
 	return fmt.Errorf("agent.run runs the agent providers %s", strings.Join(quoted, " and "))
 }

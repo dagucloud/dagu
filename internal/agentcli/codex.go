@@ -4,7 +4,15 @@
 package agentcli
 
 import (
+	"cmp"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,9 +38,28 @@ func init() {
 			RelayOptions: codexRelayOptions,
 			Environ:      codexEnvironment,
 		},
-		// codex does not cut a tool name of an MCP server of up to 128
-		// characters.
-		MCP: &MCP{Prefix: mcpToolPrefix, MaxToolName: 128},
+		MCP: &MCP{
+			Prefix: mcpToolPrefix,
+			// codex does not cut a tool name of an MCP server of up to 128
+			// characters.
+			MaxToolName: 128,
+			Deliver:     codexDeliver,
+			// codex reports its MCP resource tools under the name of each MCP
+			// server, as it reports a tool of that server (Spec 091 "Tool
+			// bridge of codex").
+			Reserved: []string{"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"},
+		},
+		Agent: &Driver{
+			Preflight:    checkCodexHost,
+			EmptyWorkDir: true,
+			Command:      codexCommand,
+			Parse:        parseCodexStream,
+			Skills:       SkillTools{},
+			SchemaFile:   true,
+			TurnRequest:  codexTurnRequest,
+			BridgeMissed: codexBridgeMissed,
+			ToolCalls:    codexToolCalls,
+		},
 	})
 }
 
@@ -101,4 +128,242 @@ func codexEnvironment(env []string, _, secret, home string) []string {
 	}
 	out = LoopbackNoProxy(out)
 	return append(out, codexHomeEnv+"="+home, relayKeyEnv+"="+secret)
+}
+
+// The codex driver of Spec 091, "The provider codex": `codex exec --json`
+// reads the prompt from stdin and writes one JSON event per line. The CLI
+// takes the loopback MCP servers of the attempt as settings of its
+// arguments. The tool bridge also serves the skills of the step, which the
+// system text lists.
+
+// codexAgentSettings are the settings of every attempt of codex beyond those
+// of its adapter. They leave the model no tool with an effect and keep the
+// CLI from loading instructions, skills or plugins of the host, and from
+// sending analytics. Each one is a --config argument, which ranks above
+// every config file of the CLI.
+var codexAgentSettings = []string{
+	`approval_policy="never"`,
+	`sandbox_mode="read-only"`,
+	`web_search="disabled"`,
+	`project_doc_max_bytes=0`,
+	`check_for_update_on_startup=false`,
+	`features.shell_tool=false`,
+	`features.view_image=false`,
+	`features.goals=false`,
+	`features.sleep_tool=false`,
+	`features.plugins=false`,
+	`features.statsig_gates=false`,
+	`agents.enabled=false`,
+	`tools.experimental_request_user_input.enabled=false`,
+	`skills.include_instructions=false`,
+	`skills.bundled.enabled=false`,
+	`analytics.enabled=false`,
+	`feedback.enabled=false`,
+	`otel.metrics_exporter="none"`,
+	`history.persistence="none"`,
+	// No folder above the working directory counts as a project, so the CLI
+	// loads no skill or configuration of a repository around it.
+	`project_root_markers=[]`,
+	// The permission profile of every tool denies each read, so a tool that
+	// reads a file, such as the verification of a patch, answers alike for
+	// every path, whether the file exists or not.
+	`default_permissions="` + codexPermissionProfile + `"`,
+	`permissions.` + codexPermissionProfile + `.filesystem={"/"="deny"}`,
+}
+
+// codexPermissionProfile names the permission profile of an attempt.
+const codexPermissionProfile = "dagu"
+
+// codexUserHomeEnv names the home directory of the user for codex on Unix,
+// below which it looks for skills.
+const codexUserHomeEnv = "HOME"
+
+// codexServerAuthEnv names, for each loopback MCP server that codex takes,
+// the variable from which the CLI reads the secret of the server. A name
+// that starts with DAGU_ would not reach the process of an agent step.
+var codexServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH"}
+
+// codexCallCeilingSec is the time limit of the CLI for one call of a tool
+// of a loopback MCP server with no CallTimeout: one year.
+const codexCallCeilingSec = 365 * 24 * 60 * 60
+
+// errCodexOnWindows refuses a step of codex in a process on Windows, where
+// this version has not shown that the settings of the attempt hold.
+var errCodexOnWindows = errors.New(`agent.run: this version of Dagu does not run the provider "codex" on Windows`)
+
+// codexHostConfigs are the files of the host from which codex loads a
+// configuration of the system, a managed configuration that ranks above its
+// arguments, or requirements that can name a provider, a model catalog or a
+// config server, and the folder of the skills of the system.
+var codexHostConfigs = []string{
+	"/etc/codex/config.toml", "/etc/codex/managed_config.toml", "/etc/codex/requirements.toml", "/etc/codex/skills",
+}
+
+// codexHostConfigPatterns returns the patterns of the configuration files
+// and the skill folders of the host that codex reads on this OS, whatever
+// its CODEX_HOME. The skills of the user are below HOME, which the attempt
+// sets.
+func codexHostConfigPatterns() []string {
+	if runtime.GOOS != "darwin" {
+		return codexHostConfigs
+	}
+	// A configuration profile delivers the managed preferences of the domain
+	// com.openai.codex as these files.
+	return append(slices.Clone(codexHostConfigs),
+		"/Library/Managed Preferences/com.openai.codex.plist",
+		"/Library/Managed Preferences/*/com.openai.codex.plist")
+}
+
+// checkCodexHost fails a step of codex before its CLI starts on Windows, and
+// while the host has a configuration file or a skill folder that codex reads
+// beside its arguments. Such a file can add an MCP server, change the model
+// route, rank above the settings of the attempt or give the model a skill,
+// and no argument removes it.
+func checkCodexHost() error {
+	if runtime.GOOS == "windows" {
+		return errCodexOnWindows
+	}
+	path, err := firstCodexHostConfig(codexHostConfigPatterns())
+	if err != nil {
+		return fmt.Errorf("agent.run: check the configuration of codex on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("agent.run: codex reads %s of the host, which can change the model route, the tools or the skills of the CLI; a codex step does not run while it exists", path)
+	}
+	return nil
+}
+
+// firstCodexHostConfig returns the first file of paths that exists, or "".
+// A path with "*" is a pattern of filepath.Glob; any other path is literal.
+// A file whose presence cannot be read counts as present.
+func firstCodexHostConfig(paths []string) (string, error) {
+	for _, path := range paths {
+		if strings.Contains(path, "*") {
+			matches, err := filepath.Glob(path)
+			if err != nil {
+				return "", err
+			}
+			if len(matches) > 0 {
+				return matches[0], nil
+			}
+			continue
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return path, nil
+		}
+	}
+	return "", nil
+}
+
+// codexCommand is the Command of codex: the command of an attempt for in,
+// with the prompt as its stdin. The CLI reads the prompt from stdin, so a
+// prompt that starts with "-" is never an option, and it waits for the end
+// of stdin, so the reader ends. The CLI runs in the empty config directory
+// of the attempt, which is also its home directory, so it finds no skill of
+// the user or of a repository. With isolation, it runs in the empty working
+// directory that the isolation made, and the isolation gives it a private
+// HOME. The settings of the loopback MCP servers follow those of the
+// attempt.
+func codexCommand(in Input) Command {
+	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config"}
+	if in.Model != "" {
+		args = append(args, "--model", in.Model)
+	}
+	// The adapter's settings point the CLI at the relay and map effort.
+	adapter, _ := in.Attempt.Options[codexConfigFlag].([]string)
+	for _, setting := range append(slices.Clone(adapter), codexAgentSettings...) {
+		args = append(args, "--"+codexConfigFlag, setting)
+	}
+	args = append(args, in.MCP.Args...)
+	if in.System != "" {
+		args = append(args, "--"+codexConfigFlag, "developer_instructions="+tomlString(in.System))
+	}
+	if in.SchemaFile != "" {
+		args = append(args, "--output-schema", in.SchemaFile)
+	}
+	return Command{
+		Args:  append(args, "--", "-"),
+		Env:   []string{codexUserHomeEnv + "=" + in.ConfigDir},
+		Stdin: strings.NewReader(in.Prompt),
+		Dir:   cmp.Or(in.WorkDir, in.ConfigDir),
+	}
+}
+
+// codexDeliver is the Deliver of codex: a setting of its arguments for each
+// of servers, with the secret of the server in the variable that the
+// setting names. The CLI fails to start when it cannot reach a server, and
+// runs each call of its tools without asking anyone. Its time limit for a
+// call is the CallTimeout of the server, or codexCallCeilingSec for none.
+func codexDeliver(servers []Server, _ WriteFile) (Delivery, error) {
+	var delivery Delivery
+	for _, server := range servers {
+		authEnv, ok := codexServerAuthEnv[server.Name]
+		if !ok {
+			return Delivery{}, fmt.Errorf("codex takes no MCP server %q", server.Name)
+		}
+		limit := int64(codexCallCeilingSec)
+		if server.CallTimeout > 0 {
+			limit = int64(math.Ceil(server.CallTimeout.Seconds()))
+		}
+		delivery.Args = append(delivery.Args, "--"+codexConfigFlag, fmt.Sprintf(
+			`mcp_servers.%s={url=%s,bearer_token_env_var=%s,required=true,default_tools_approval_mode="approve",tool_timeout_sec=%d}`,
+			server.Name, tomlString(server.URL), tomlString(authEnv), limit))
+		delivery.Env = append(delivery.Env, authEnv+"="+server.Secret)
+	}
+	return delivery, nil
+}
+
+// tomlString returns text as a TOML basic string, the value form of a
+// --config argument. A byte that is not valid UTF-8 becomes U+FFFD.
+func tomlString(text string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range strings.ToValidUTF8(text, "�") {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// codexTurnMetadataKey is the key of client_metadata of a Responses request
+// of codex that holds the metadata of its turn as a JSON text.
+const codexTurnMetadataKey = "x-codex-turn-metadata"
+
+// codexNonTurnKinds are the request_kind values of that metadata for a
+// request that asks the model for no turn of the agent loop.
+var codexNonTurnKinds = []string{"compaction", "prewarm", "memory"}
+
+// codexTurnRequest is the TurnRequest of codex. The CLI marks each model
+// request with a kind: turn for a request of the agent loop, and one of
+// codexNonTurnKinds for a request that asks for no turn. Every other
+// request counts as a turn, one with an unknown kind or with no kind that
+// Dagu can read included, so no request escapes the limit.
+func codexTurnRequest(body []byte) bool {
+	var request struct {
+		ClientMetadata map[string]string `json:"client_metadata"`
+	}
+	if json.Unmarshal(body, &request) != nil {
+		return true
+	}
+	var metadata struct {
+		RequestKind string `json:"request_kind"`
+	}
+	if json.Unmarshal([]byte(request.ClientMetadata[codexTurnMetadataKey]), &metadata) != nil {
+		return true
+	}
+	return !slices.Contains(codexNonTurnKinds, metadata.RequestKind)
 }

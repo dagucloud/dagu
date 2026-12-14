@@ -158,61 +158,6 @@ type HarnessDefinitions map[string]*HarnessDefinition
 // passes it to its CLI as a flag (Spec 093 "Keys").
 const HarnessConnectionKey = "connection"
 
-// agentProviderBuiltinTools lists the agent providers of an agent.run step,
-// each with the names of the category builtin of tools that it has (Spec
-// 091 "Built-in tools").
-var agentProviderBuiltinTools = map[string][]string{
-	"claude": {"read", "write", "edit", "search", "shell"},
-	"codex":  nil,
-}
-
-// AgentProviderNames returns the agent providers that an agent.run step can
-// name, sorted.
-func AgentProviderNames() []string {
-	return slices.Sorted(maps.Keys(agentProviderBuiltinTools))
-}
-
-// HasAgentBuiltinTool reports whether the agent provider has the built-in
-// tool name.
-func HasAgentBuiltinTool(provider, name string) bool {
-	return slices.Contains(agentProviderBuiltinTools[provider], name)
-}
-
-// agentProviderReservedTools lists, for an agent provider, the tools of its
-// CLI that its stream reports under the server of the tool bridge, as it
-// reports a tool of the bridge: the MCP resource tools of codex (Spec 091
-// "Tool bridge of codex").
-var agentProviderReservedTools = map[string][]string{
-	"codex": {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"},
-}
-
-// IsAgentReservedToolName reports whether the tool name is reserved for a
-// tool of the CLI of the agent provider, so no tool of the bridge takes it.
-func IsAgentReservedToolName(provider, name string) bool {
-	return slices.Contains(agentProviderReservedTools[provider], name)
-}
-
-// agentSkillToolProviders lists the agent providers whose skills reach the
-// agent through the tools load_skill and read_skill_file of the tool bridge,
-// and not through files that the CLI reads (Spec 091 "The provider codex").
-var agentSkillToolProviders = []string{"codex"}
-
-// HasAgentSkillTools reports whether the tool bridge of the agent provider
-// serves the skills of a step through tools.
-func HasAgentSkillTools(provider string) bool {
-	return slices.Contains(agentSkillToolProviders, provider)
-}
-
-// agentMCPGatewayProviders lists the agent providers whose CLI this version
-// connects to the MCP gateway of Spec 095.
-var agentMCPGatewayProviders = []string{"claude"}
-
-// HasAgentMCPGateway reports whether an agent.run step of the agent provider
-// takes mcp_servers in this version.
-func HasAgentMCPGateway(provider string) bool {
-	return slices.Contains(agentMCPGatewayProviders, provider)
-}
-
 // HarnessMCPServersKey is the key of a harness.run step that names its MCP
 // servers (Spec 067 "MCP servers"). It never becomes a CLI flag.
 const HarnessMCPServersKey = "mcp_servers"

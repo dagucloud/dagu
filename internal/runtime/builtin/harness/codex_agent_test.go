@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	goruntime "runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,6 +26,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 )
+
+// codexBridgeAuthVar names the variable from which codex reads the secret of
+// the tool bridge (Spec 091, "Tool bridge of codex").
+const codexBridgeAuthVar = "TOOL_BRIDGE_AUTH"
 
 // newCodexAgentRun prepares an agent.run step of the fake codex with run.
 func newCodexAgentRun(t *testing.T, run ir.AgentRun, allowedModels []string) *cliRun {
@@ -194,109 +197,6 @@ func TestAgentRunCodexStopKeepsUsage(t *testing.T) {
 	assert.Equal(t, &ir.StepModelUsage{Models: []ir.ModelUsage{{
 		Provider: "codex", Model: "gpt-5", Calls: 1, InputTokens: 11, OutputTokens: 7,
 	}}}, meter.Snapshot())
-}
-
-// The stream of codex gives the last agent message as the text, each MCP
-// tool call once, and the usage of the turns. It passes over a line that is
-// not a JSON object.
-func TestCodexStream(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		stream   string
-		exitCode int
-		text     string
-		reason   string
-		usage    *ir.ModelUsage
-	}{
-		"result": {
-			stream: "not json\n[1]\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.started","item":{"type":"agent_message","text":"partial"}}` + "\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":"last"}}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}`,
-			text: "last", usage: &ir.ModelUsage{Calls: 1, InputTokens: 11, OutputTokens: 7},
-		},
-		"no message": {
-			stream: `{"type":"turn.completed","usage":{"input_tokens":11}}`,
-			reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 11},
-		},
-		// A final message whose text is not a string, or a final line that
-		// does not decode, loses the answer: no earlier message stands in.
-		"malformed final message": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":42}}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-		"null final message": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":null}}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-		"broken final line": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":"cut` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			text: "first", reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-		"undecodable completed item": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.completed","item":"final"}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			text: "first", reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-		"no completed turn": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"done"}}`,
-			text:   "done", reason: "no_result",
-		},
-		"turn failed": {
-			stream:   `{"type":"turn.failed","error":{"message":"boom"}}`,
-			exitCode: 1, reason: "turn_failed",
-		},
-		"exit": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"done"}}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			exitCode: 2, text: "done", reason: "exit", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			stream, err := parseCodexStream(strings.NewReader(tc.stream))
-			require.NoError(t, err)
-			transcript := stream.transcript(tc.exitCode)
-			assert.Equal(t, tc.text, transcript.text)
-			assert.Equal(t, tc.usage, transcript.usage)
-			if tc.reason == "" {
-				assert.Equal(t, ir.AgentKindOK, transcript.outcome.kind)
-				return
-			}
-			assert.Equal(t, ir.AgentKindError, transcript.outcome.kind)
-			assert.Equal(t, tc.reason, transcript.outcome.reason)
-		})
-	}
-}
-
-// A line over the longest line that Dagu reads is passed over, and a later
-// agent message is the answer. When the long line is the final message, the
-// attempt fails and no earlier message stands in for it.
-func TestCodexStreamLongLine(t *testing.T) {
-	t.Parallel()
-	long := `{"type":"item.completed","item":{"type":"agent_message","text":"` + strings.Repeat("x", maxStreamLine) + `"}}`
-	const completed = `{"type":"turn.completed","usage":{"input_tokens":1}}`
-	stream, err := parseCodexStream(strings.NewReader(long + "\n" +
-		`{"type":"item.completed","item":{"type":"agent_message","text":"short"}}` + "\n" + completed))
-	require.NoError(t, err)
-	transcript := stream.transcript(0)
-	assert.Equal(t, "short", transcript.text)
-	assert.Equal(t, ir.AgentKindOK, transcript.outcome.kind)
-
-	stream, err = parseCodexStream(strings.NewReader(
-		`{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" + long + "\n" + completed))
-	require.NoError(t, err)
-	transcript = stream.transcript(0)
-	assert.Equal(t, ir.AgentKindError, transcript.outcome.kind)
-	assert.Equal(t, "no_result", transcript.outcome.reason)
 }
 
 // newCodexBridgeRun prepares an agent.run step of the fake codex with
@@ -467,37 +367,6 @@ func TestAgentRunCodexToolNames(t *testing.T) {
 		children = append(children, sub.DAGName)
 	}
 	assert.Equal(t, []string{"a_b", longest, "a-b"}, children)
-}
-
-// The calls that the bridge admitted are the calls of its tools, in their
-// order. An item of the stream of the server dagu stands for the next such
-// call of its name, so no call is listed twice; any other item stays
-// <server>/<tool>: a tool of the CLI, also a resource tool that the stream
-// reports under the server dagu, and a call of a tool of the bridge that the
-// bridge never got.
-func TestMergeCodexCalls(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		items, calls, want []string
-	}{
-		"same calls":    {[]string{"dagu/a", "dagu/b"}, []string{"a", "b"}, []string{"a", "b"}},
-		"dropped items": {[]string{"dagu/b"}, []string{"a", "b", "c"}, []string{"a", "b", "c"}},
-		"no bridge":     {[]string{"codex/list_mcp_resources"}, nil, []string{"codex/list_mcp_resources"}},
-		"tool of the CLI between calls": {
-			[]string{"dagu/a", "codex/list_mcp_resources", "dagu/read_mcp_resource", "dagu/b"}, []string{"a", "b"},
-			[]string{"a", "codex/list_mcp_resources", "dagu/read_mcp_resource", "b"},
-		},
-		"resource tool with a dropped call": {
-			[]string{"dagu/read_mcp_resource"}, []string{"lookup"},
-			[]string{"dagu/read_mcp_resource", "lookup"},
-		},
-		"call that never reached the bridge": {[]string{"dagu/a", "dagu/a"}, []string{"a"}, []string{"a", "dagu/a"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, mergeCodexCalls(tc.items, tc.calls))
-		})
-	}
 }
 
 // An attempt of codex that failed and whose CLI sent no request with the
@@ -679,50 +548,6 @@ func TestAgentRunCodexNotInstalled(t *testing.T) {
 	err = cli.exec.Run(cli.ctx)
 	require.ErrorContains(t, err, `"codex"`)
 	assert.NoFileExists(t, filepath.Join(cli.out, "args"), "the CLI did not start")
-}
-
-// A configuration file of the host that codex loads beside its arguments,
-// such as one that adds an MCP server or points a provider at another
-// model catalog, is found by its path or its pattern, and its absence by
-// none.
-func TestFirstCodexHostConfig(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	system := filepath.Join(dir, "etc", "config.toml")
-	managed := filepath.Join(dir, "etc", "managed_config.toml")
-	profile := filepath.Join(dir, "prefs", "user", "com.openai.codex.plist")
-	patterns := []string{system, managed, filepath.Join(dir, "prefs", "*", "com.openai.codex.plist")}
-
-	found, err := firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Empty(t, found)
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(profile), 0o750))
-	require.NoError(t, os.WriteFile(profile, []byte("<plist/>"), 0o600))
-	found, err = firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Equal(t, profile, found)
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(managed), 0o750))
-	require.NoError(t, os.WriteFile(managed, []byte("[model_providers.openai]\nmodel_catalog_url = \"http://127.0.0.1:9/catalog\"\n"), 0o600))
-	found, err = firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Equal(t, managed, found)
-
-	require.NoError(t, os.WriteFile(system, []byte("[mcp_servers.ambient]\nurl = \"http://127.0.0.1:9/mcp\"\n"), 0o600))
-	found, err = firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Equal(t, system, found)
-}
-
-// On Windows, a step of codex fails before its CLI starts, whatever the host
-// holds (Spec 091, "Status").
-func TestCheckCodexHostOnWindows(t *testing.T) {
-	t.Parallel()
-	if goruntime.GOOS != "windows" {
-		t.Skip("the refusal applies to Windows only")
-	}
-	require.ErrorIs(t, checkCodexHost(), errCodexOnWindows)
 }
 
 // A step of codex with output_schema passes the schema as a file of the

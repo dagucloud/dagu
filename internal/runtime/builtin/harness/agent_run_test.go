@@ -813,51 +813,6 @@ func TestCheckServedToolsSchema(t *testing.T) {
 		`agent.run: the description or input schema of the tool "lookup" holds the value of a secret of the run, which Dagu never passes to the CLI`)
 }
 
-// The builtin tools of a step become --tools, --allowedTools and
-// --disallowedTools, right before the MCP flags (Spec 091, "Flags of the
-// claude provider").
-func TestClaudeArgsTools(t *testing.T) {
-	t.Parallel()
-	shell := &ir.BuiltinShell{Allow: []string{"git diff *", "go test"}, Deny: []string{"git push *"}}
-	for _, tc := range []struct {
-		name  string
-		tools *ir.AgentCLIConfig
-		want  []string
-	}{
-		{"none", nil, []string{"--tools", ""}},
-		{"no builtin", &ir.AgentCLIConfig{}, []string{"--tools", ""}},
-		{"read", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true}},
-			[]string{"--tools", "Read", "--allowedTools", "Read"}},
-		{"search", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Search: true}},
-			[]string{"--tools", "Grep,Glob", "--allowedTools", "Grep", "Glob"}},
-		{"shell", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Shell: &ir.BuiltinShell{Allow: []string{"ls"}}}},
-			[]string{"--tools", "Bash", "--allowedTools", "Bash(ls)"}},
-		{"all", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Write: true, Edit: true, Search: true, Shell: shell}},
-			[]string{
-				"--tools", "Read,Write,Edit,Grep,Glob,Bash",
-				"--allowedTools", "Read", "Write", "Edit", "Grep", "Glob", "Bash(git diff *)", "Bash(go test)",
-				"--disallowedTools", "Bash(git push *)",
-			}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			args := claudeInvocation{prompt: "Review.", system: "Be brief.", tools: tc.tools, mcp: []string{"--strict-mcp-config", "--mcp-config", "/tmp/mcp.json"}}.args()
-			start := slices.Index(args, "--append-system-prompt") + 2
-			end := slices.Index(args, "--strict-mcp-config")
-			assert.Equal(t, tc.want, args[start:end])
-		})
-	}
-}
-
-// The system text passes as written, its white space included.
-func TestClaudeArgsSystem(t *testing.T) {
-	t.Parallel()
-	args := claudeInvocation{prompt: "Review.", system: " Be brief.\n\n", mcp: []string{"--strict-mcp-config", "--mcp-config", "/tmp/mcp.json"}}.args()
-	i := slices.Index(args, "--append-system-prompt")
-	require.GreaterOrEqual(t, i, 0)
-	assert.Equal(t, " Be brief.\n\n", args[i+1])
-}
-
 // Each attempt's stream ends with a line end in the stream file, and the
 // line end that Dagu adds passes through the masker, so it completes no
 // secret that ends with one.

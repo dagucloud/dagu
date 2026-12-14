@@ -59,6 +59,8 @@ type BridgeOptions struct {
 	// DAGRunID and Step name what the secret is bound to, for the log.
 	DAGRunID string
 	Step     string
+	// Calls records each call that the bridge admits, or is nil.
+	Calls *CallLog
 }
 
 // Bridge serves the catalog of one attempt as an MCP server on the loopback
@@ -91,8 +93,8 @@ type Bridge struct {
 	attempted, serving int
 	// subRuns records the child run of each call, in the order of the calls.
 	subRuns []ir.SubDAGRun
-	// called records the tool name of each admitted call, in its order.
-	called []string
+	// log records each admitted call, in its order.
+	log *CallLog
 
 	closeOnce sync.Once
 	closeErr  error
@@ -129,6 +131,7 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 		masker:         masking.NewValueMasker(append(append([]string(nil), opts.Secrets...), srv.secret)),
 		maxCalls:       maxCalls,
 		serving:        1,
+		log:            opts.Calls,
 	}
 	b.turn = sync.NewCond(&b.mu)
 	b.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: agentcli.BridgeServer, Version: "v1"}, nil)
@@ -162,15 +165,6 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 
 // ToolNames lists the tools of the bridge in the order of the catalog.
 func (b *Bridge) ToolNames() []string { return append([]string(nil), b.names...) }
-
-// Calls lists the tool name of each call that the bridge admitted, in the
-// order of arrival: a refused call, a failed one and one of an unknown tool
-// included.
-func (b *Bridge) Calls() []string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]string(nil), b.called...)
-}
 
 // SubRuns lists the child run of each call whose run exists, in the order of
 // the calls. Each names the run and its DAG, and holds no input value.
@@ -232,7 +226,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	b.calls.Add(1)
 	b.attempted++
 	place := b.attempted
-	b.called = append(b.called, req.Params.Name)
+	b.log.add(agentcli.BridgeServer, req.Params.Name)
 	for b.serving != place && !b.closed.Load() {
 		b.turn.Wait()
 	}
