@@ -28,13 +28,18 @@ type dagParamPlan struct {
 	schema           *jsonschema.Resolved
 	schemaOrder      []string
 	schemaProperties map[string]*jsonschema.Schema
-	// schemaPatterns holds the patternProperties patterns of an inline
+	// schemaPatterns holds the patternProperties patterns of a params
 	// schema, also when the load skips schema validation.
 	schemaPatterns []string
-	schemaClosed   bool
+	// schemaOpen marks a schema whose additionalProperties admits names
+	// beyond its properties.
+	schemaOpen bool
 	// inheritedNames holds the named params the base config declares and the
 	// DAG does not. Overrides of them pass through without validation.
 	inheritedNames map[string]struct{}
+	// namesUnread marks a plan that stands in for an external schema the
+	// load did not read. It does not know the declared names.
+	namesUnread bool
 }
 
 type dagParamEntry struct {
@@ -77,7 +82,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 		if plan.schema == nil {
 			finalPairs = defaultPairs
 			if resolveRuntimeParams {
-				finalPairs, err = resolveLegacyRuntimePairs(plan.entries, plan.inheritedNames, ctx.opts.Parameters, ctx.opts.ParametersList)
+				finalPairs, err = resolveLegacyRuntimePairs(plan, ctx.opts.Parameters, ctx.opts.ParametersList)
 				if err != nil {
 					return nil, err
 				}
@@ -314,7 +319,12 @@ func paramPlanHasEval(plan *dagParamPlan) bool {
 func buildDAGParamPlan(ctx buildContext, d *dag) (*dagParamPlan, error) {
 	if decl, ok := extractParamsSchemaDeclaration(d.Params); ok {
 		if ctx.opts.Has(buildFlagSkipSchemaValidation) {
-			return buildLegacyParamPlan(extractSchemaValues(d.Params))
+			plan, err := buildLegacyParamPlan(extractSchemaValues(d.Params))
+			if err != nil {
+				return nil, err
+			}
+			plan.namesUnread = true
+			return plan, nil
 		}
 		if _, isRef := decl.(string); isRef && ctx.opts.Has(buildFlagNoSchemaFetch) {
 			return &dagParamPlan{kind: dagParamKindExternalSchema}, nil
@@ -478,6 +488,8 @@ func buildExternalSchemaParamPlan(input any, workingDir, dagLocation string) (*d
 		schema:           resolvedSchema,
 		schemaOrder:      schemaOrder,
 		schemaProperties: schemaProperties,
+		schemaPatterns:   schemaPatternKeys(root),
+		schemaOpen:       schemaAdmitsAdditionalProperties(root),
 		entries:          entries,
 	}
 

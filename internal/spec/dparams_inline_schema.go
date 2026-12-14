@@ -79,10 +79,8 @@ func buildInlineSchemaParamPlan(input any, skipValidation bool) (*dagParamPlan, 
 
 	schemaOrder := topLevelSchemaOrder(root)
 	schemaProperties := map[string]*jsonschema.Schema{}
-	var schemaPatterns []string
 	if root != nil {
 		maps.Copy(schemaProperties, root.Properties)
-		schemaPatterns = slices.Collect(maps.Keys(root.PatternProperties))
 	}
 
 	typedDefaults := explicitInlineSchemaDefaults(root)
@@ -98,8 +96,8 @@ func buildInlineSchemaParamPlan(input any, skipValidation bool) (*dagParamPlan, 
 		schema:           resolved,
 		schemaOrder:      schemaOrder,
 		schemaProperties: schemaProperties,
-		schemaPatterns:   schemaPatterns,
-		schemaClosed:     schemaDisallowsAdditionalProperties(root),
+		schemaPatterns:   schemaPatternKeys(root),
+		schemaOpen:       schemaAdmitsAdditionalProperties(root),
 		entries:          entriesFromTypedMap(typedDefaults, schemaOrder),
 	}
 
@@ -191,38 +189,35 @@ func resolveInlineSchemaEntriesNoValidation(plan *dagParamPlan, rawParams string
 		if pair.Name == "" {
 			return nil, fmt.Errorf("positional parameters are not supported for schema-backed params")
 		}
-		if plan.schemaClosed {
-			if _, ok := plan.schemaProperties[pair.Name]; !ok {
-				accepted := slices.Clone(plan.schemaOrder)
-				sortStrings(accepted)
-				return nil, fmt.Errorf(
-					"unknown parameter(s): %s; accepted parameters are: %s",
-					quotedNames([]string{pair.Name}),
-					strings.Join(accepted, ", "),
-				)
-			}
-		}
+	}
+	if err := plan.rejectUndeclaredParams(overridePairs); err != nil {
+		return nil, err
+	}
+	for _, pair := range overridePairs {
 		values[pair.Name] = pair.Value
 	}
 
 	return appendPassThroughEntries(entriesFromTypedMap(values, plan.schemaOrder), passThroughPairs), nil
 }
 
-func schemaDisallowsAdditionalProperties(root *jsonschema.Schema) bool {
+// schemaAdmitsAdditionalProperties reports whether a params schema sets
+// additionalProperties to admit names beyond its properties. A schema that
+// leaves it out admits none, so a run passes only the params it declares.
+func schemaAdmitsAdditionalProperties(root *jsonschema.Schema) bool {
 	if root == nil || root.AdditionalProperties == nil {
 		return false
 	}
 	ap := root.AdditionalProperties
-	return ap.Not != nil && isEmptySchema(ap.Not)
+	return ap.Not == nil || !isEmptySchema(ap.Not)
+}
+
+func schemaPatternKeys(root *jsonschema.Schema) []string {
+	if root == nil {
+		return nil
+	}
+	return slices.Collect(maps.Keys(root.PatternProperties))
 }
 
 func isEmptySchema(s *jsonschema.Schema) bool {
 	return s != nil && reflect.ValueOf(*s).IsZero()
-}
-
-func sortStrings(values []string) {
-	if len(values) < 2 {
-		return
-	}
-	slices.Sort(values)
 }

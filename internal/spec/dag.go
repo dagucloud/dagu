@@ -876,7 +876,7 @@ func (s *dagBuildState) validateScheduleParams() {
 		switch plan.kind {
 		case dagParamKindLegacy:
 			if plan.schema == nil {
-				_, err = resolveLegacyRuntimePairs(plan.entries, plan.inheritedNames, input, nil)
+				_, err = resolveLegacyRuntimePairs(plan, input, nil)
 			} else {
 				_, err = resolveLegacyEntries(ctx, plan, input, nil, true)
 			}
