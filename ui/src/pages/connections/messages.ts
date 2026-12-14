@@ -433,6 +433,11 @@ export const connectionMessages = defineMessages({
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
       'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.',
     'Create and share': 'Create and share',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      'A project already has a connection on this key, so Share picks projects one by one.',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.',
+    'Each project created later': 'Each project created later',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -847,6 +852,11 @@ export const connectionMessages = defineMessages({
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
       'Dagu 已创建共享密钥 {name}。请选择共享范围，或关闭后从“共享密钥”中再共享。',
     'Create and share': '创建并共享',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      '已有项目在此密钥上有连接，因此只能逐个选择项目共享。',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      '含大写字母的工作区不能拥有连接，因为 DAG 的工作区标签会转为小写。',
+    'Each project created later': '之后创建的每个项目',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1280,6 +1290,11 @@ export const connectionMessages = defineMessages({
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
       '共有キー {name} を作成しました。共有先を選ぶか、閉じて後で「共有キー」から共有してください。',
     'Create and share': '作成して共有',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      'このキーの接続を持つプロジェクトがあるため、共有先はプロジェクトを個別に選びます。',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      '大文字を含むワークスペースは接続を持てません。DAG のワークスペースラベルは小文字になるためです。',
+    'Each project created later': '今後作成される各プロジェクト',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1722,6 +1737,11 @@ export const connectionMessages = defineMessages({
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
       'Dagu hat den geteilten Schlüssel {name} erstellt. Wählen Sie, mit wem Sie ihn teilen, oder schließen Sie und teilen Sie ihn später unter Geteilte Schlüssel.',
     'Create and share': 'Erstellen und teilen',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      'Ein Projekt hat bereits eine Verbindung auf diesem Schlüssel, daher wählt Teilen Projekte einzeln.',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      'Ein Arbeitsbereich mit Großbuchstaben kann keine Verbindungen haben, da DAG-Arbeitsbereichslabels kleingeschrieben werden.',
+    'Each project created later': 'Jedes später erstellte Projekt',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -2165,5 +2185,10 @@ export const connectionMessages = defineMessages({
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
       'Dagu a créé la clé partagée {name}. Choisissez avec qui la partager, ou fermez et partagez-la plus tard depuis Clés partagées.',
     'Create and share': 'Créer et partager',
+    'A project already has a connection on this key, so Share picks projects one by one.':
+      'Un projet a déjà une connexion sur cette clé, le partage choisit donc les projets un par un.',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      'Un espace de travail avec des majuscules ne peut pas avoir de connexions, car les libellés d’espace de travail des DAG sont en minuscules.',
+    'Each project created later': 'Chaque projet créé plus tard',
   },
 });

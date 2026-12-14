@@ -221,7 +221,10 @@ function renderAt(path: string, projects?: ProjectContextValue) {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaces: [{ id: 'w1', name: 'ops' }],
+            workspaces: [
+              { id: 'w1', name: 'ops' },
+              { id: 'w2', name: 'Ops' },
+            ],
           } as never
         }
       >
@@ -268,9 +271,10 @@ function expectModelReadTimeout(route: string) {
 async function startWizard(
   user: ReturnType<typeof userEvent.setup>,
   preset: string,
-  projects?: ProjectContextValue
+  projects?: ProjectContextValue,
+  path = '/connections?workspace=ops'
 ) {
-  renderAt('/connections?workspace=ops', projects);
+  renderAt(path, projects);
   await user.click(
     await screen.findByRole('button', { name: 'New connection' })
   );
@@ -779,7 +783,7 @@ describe('shared keys', () => {
         'All projects, and each project created later'
       )
     );
-    expect(within(dialog).getByLabelText('Research')).toBeChecked();
+    expect(within(dialog).getByLabelText('Research (research)')).toBeChecked();
     await user.type(within(dialog).getByLabelText('API key'), KEY);
     await user.click(
       within(dialog).getByRole('button', { name: 'Create and share' })
@@ -791,6 +795,67 @@ describe('shared keys', () => {
     expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
       { all: true },
     ]);
+  });
+
+  // The target cannot change while the create is pending, and the key
+  // leaves its field as soon as the create settles, before Share starts.
+  it('locks the target while the key is created', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
+    let created!: () => void;
+    mocks.routes['POST /oauth-apps'] = () =>
+      new Promise((resolve) => {
+        created = () => resolve(sharedKey());
+      });
+    let keyAtShare: string | undefined;
+    mocks.routes['POST /oauth-apps/{appId}/shares'] = () => {
+      keyAtShare = (document.getElementById('model-key') as HTMLInputElement)
+        .value;
+      return { projects: ['global'] };
+    };
+
+    const dialog = await startWizard(user, 'openai');
+    await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
+    await user.type(within(dialog).getByLabelText('API key'), KEY);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create and share' })
+    );
+
+    await waitFor(() => expect(created).toBeDefined());
+    expect(within(dialog).getByLabelText('ops')).toBeDisabled();
+    expect(within(dialog).getByLabelText('Global')).toBeDisabled();
+    created();
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(keyAtShare).toBe('');
+    expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
+      { projects: ['ops'] },
+    ]);
+  });
+
+  // The API takes no workspace with uppercase letters, so the picker
+  // neither offers one nor picks it for its own page.
+  it('never shares with a workspace the API refuses', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
+
+    const dialog = await startWizard(
+      user,
+      'openai',
+      undefined,
+      '/connections?workspace=Ops'
+    );
+    await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
+    await user.type(within(dialog).getByLabelText('API key'), KEY);
+
+    const upper = within(dialog).getByLabelText('Ops');
+    expect(upper).toBeDisabled();
+    expect(upper).not.toBeChecked();
+    expect(
+      within(dialog).getByRole('button', { name: 'Create and share' })
+    ).toBeDisabled();
   });
 
   it('offers no shared key to a manager', async () => {
@@ -842,7 +907,7 @@ describe('shared keys', () => {
 
     await user.click(name);
     const dialog = await screen.findByRole('dialog');
-    expect(await within(dialog).findByText('global, ops')).toBeVisible();
+    expect(await within(dialog).findByText('Global, ops')).toBeVisible();
 
     await user.click(
       within(dialog).getByRole('button', { name: 'Rotate key' })
@@ -891,17 +956,24 @@ describe('shared keys', () => {
     renderAt('/connections', PROJECTS_ON);
     await user.click(await screen.findByRole('button', { name: 'llm' }));
     const dialog = await screen.findByRole('dialog');
-    await within(dialog).findByText(
-      'All projects, and each project created later'
-    );
-    await user.click(within(dialog).getByRole('button', { name: 'Share' }));
-    expect(within(dialog).getByLabelText('Main')).toBeDisabled();
+    // The recipients are the projects that hold a connection; the flag
+    // only adds the projects created later.
+    expect(await within(dialog).findByText('Main (default)')).toBeVisible();
     expect(
-      within(dialog).queryByLabelText(
+      within(dialog).getByText('Each project created later')
+    ).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Share' }));
+    expect(within(dialog).getByLabelText('Main (default)')).toBeDisabled();
+    // A project on the key already would refuse all projects.
+    expect(
+      within(dialog).getByLabelText(
         'All projects, and each project created later'
       )
-    ).toBeNull();
-    await user.click(within(dialog).getByLabelText('Research'));
+    ).toBeDisabled();
+    expect(
+      within(dialog).getByText(/already has a connection on this key/)
+    ).toBeVisible();
+    await user.click(within(dialog).getByLabelText('Research (research)'));
     await user.click(within(dialog).getByRole('button', { name: 'Share' }));
 
     await waitFor(() =>

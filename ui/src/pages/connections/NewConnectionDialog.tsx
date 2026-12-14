@@ -74,7 +74,7 @@ import {
   sharedKeyRequest,
 } from './model';
 import { fitsOAuth2, splitList, splitScopes } from './oauth2';
-import { SharePicker, useShareKey } from './SharedKeys';
+import { SharePicker, shareable, useShareKey } from './SharedKeys';
 import {
   type Connection,
   CopyableValue,
@@ -258,7 +258,10 @@ export function NewConnectionDialog({
   const here = projectsEnabled ? requestProject : workspace;
   // Until the person picks, a shared key goes to this owner alone.
   const [pickedTarget, setShareTarget] = useState<ShareTarget | null>(null);
-  const shareTarget = pickedTarget ?? { all: false, projects: [here] };
+  const shareTarget = pickedTarget ?? {
+    all: false,
+    projects: shareable(here) ? [here] : [],
+  };
   // A shared key that the dialog created and has not yet shared, which a
   // retry shares rather than creating it again.
   const [unsharedKey, setUnsharedKey] = useState<OAuthApp | null>(null);
@@ -390,10 +393,17 @@ export function NewConnectionDialog({
     try {
       let app = unsharedKey;
       if (!app) {
-        const { data, error: apiError } = await client.POST('/oauth-apps', {
-          params: { query: { remoteNode: LOCAL_NODE } },
-          body: sharedKeyRequest(name, model, keyRef.current?.value ?? ''),
-        });
+        const { data, error: apiError } = await client
+          .POST('/oauth-apps', {
+            params: { query: { remoteNode: LOCAL_NODE } },
+            body: sharedKeyRequest(name, model, keyRef.current?.value ?? ''),
+          })
+          .finally(() => {
+            // The key has been sent once the create settles, so it leaves
+            // the field before Share starts.
+            if (keyRef.current) keyRef.current.value = '';
+            setKeyEntered(false);
+          });
         if (apiError || !data) {
           throw new Error(
             apiError?.message || ts('Could not create the shared key.')
@@ -413,9 +423,6 @@ export function NewConnectionDialog({
       );
     } finally {
       setCreating(false);
-      // Each request clears the key field, so a retry asks for the key.
-      if (keyRef.current) keyRef.current.value = '';
-      setKeyEntered(false);
     }
   }
 
@@ -667,7 +674,11 @@ export function NewConnectionDialog({
                   { name: unsharedKey.name }
                 )}
               </p>
-              <SharePicker target={shareTarget} onTarget={setShareTarget} />
+              <SharePicker
+                target={shareTarget}
+                onTarget={setShareTarget}
+                disabled={creating}
+              />
             </>
           )}
           {modelWizard && modelPresets && !unsharedKey && (
@@ -684,7 +695,11 @@ export function NewConnectionDialog({
               onKeyEntered={setKeyEntered}
               share={
                 isAdmin && onShared ? (
-                  <SharePicker target={shareTarget} onTarget={setShareTarget} />
+                  <SharePicker
+                    target={shareTarget}
+                    onTarget={setShareTarget}
+                    disabled={creating}
+                  />
                 ) : undefined
               }
             />

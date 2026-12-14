@@ -66,38 +66,61 @@ export function useShareKey(): (
 }
 
 /**
+ * Whether Share can name owner. The connections API takes no workspace
+ * with uppercase letters, since DAG workspace labels are lowercased.
+ */
+export function shareable(owner: string): boolean {
+  return owner === owner.toLowerCase();
+}
+
+/**
+ * Names an owner of connections as the picker and the share list show it:
+ * a project by its display name and its unique name, a workspace by its
+ * name.
+ */
+function useOwnerLabel(): (name: string) => string {
+  const { ts } = useI18n();
+  const { enabled: projectsEnabled, projects } = useProjects();
+  return (name) => {
+    if (!projectsEnabled)
+      return name === GLOBAL_WORKSPACE ? ts('Global') : name;
+    const display = projects.find(
+      (project) => project.name === name
+    )?.displayName;
+    // Two projects may share a display name, never a name.
+    return display && display !== name ? `${display} (${name})` : name;
+  };
+}
+
+/**
  * Picks where Share attaches a shared key: projects, or all of them, or
  * workspaces while projects are off. The owners in shared already have a
- * connection on the key, so they show picked and cannot change. allShared
- * says the key is already shared with all projects, so only a project
- * whose connection was removed can be picked.
+ * connection on the key, so they show picked and cannot change, and all
+ * projects, which would conflict with them, cannot be picked.
  */
 export function SharePicker({
   target,
   onTarget,
   shared = [],
-  allShared = false,
+  disabled = false,
 }: {
   target: ShareTarget;
   onTarget: (target: ShareTarget) => void;
   shared?: string[];
-  allShared?: boolean;
+  /** Set while a request sends the target, which must not change. */
+  disabled?: boolean;
 }): React.ReactElement {
   const { ts } = useI18n();
   const { enabled: projectsEnabled, projects } = useProjects();
   const appBarContext = useContext(AppBarContext);
-  const owners: { name: string; label: string }[] = projectsEnabled
-    ? projects.map((project) => ({
-        name: project.name,
-        label: project.displayName || project.name,
-      }))
+  const label = useOwnerLabel();
+  const owners = projectsEnabled
+    ? projects.map((project) => project.name)
     : [
-        { name: GLOBAL_WORKSPACE, label: ts('Global') },
-        ...(appBarContext.workspaces ?? []).map((workspace) => ({
-          name: workspace.name,
-          label: workspace.name,
-        })),
+        GLOBAL_WORKSPACE,
+        ...(appBarContext.workspaces ?? []).map((workspace) => workspace.name),
       ];
+  const unshareable = owners.some((owner) => !shareable(owner));
 
   function toggle(owner: string, picked: boolean) {
     const rest = target.projects.filter((name) => name !== owner);
@@ -105,47 +128,64 @@ export function SharePicker({
   }
 
   return (
-    <fieldset className="space-y-1.5">
+    <fieldset className="space-y-1.5" disabled={disabled}>
       <legend className="mb-1 font-medium">{ts('Share with')}</legend>
       {/* All projects includes those created later, which workspaces lack. */}
-      {projectsEnabled && !allShared && (
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="share-all"
-            checked={target.all}
-            onCheckedChange={(checked) =>
-              onTarget({ ...target, all: checked === true })
-            }
-          />
-          <Label htmlFor="share-all">
-            {ts('All projects, and each project created later')}
-          </Label>
+      {projectsEnabled && (
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="share-all"
+              checked={target.all}
+              disabled={disabled || shared.length > 0}
+              onCheckedChange={(checked) =>
+                onTarget({ ...target, all: checked === true })
+              }
+            />
+            <Label htmlFor="share-all">
+              {ts('All projects, and each project created later')}
+            </Label>
+          </div>
+          {shared.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {ts(
+                'A project already has a connection on this key, so Share picks projects one by one.'
+              )}
+            </p>
+          )}
         </div>
       )}
       <div className="grid gap-1 sm:grid-cols-2">
         {owners.map((owner) => {
-          const already = shared.includes(owner.name);
+          const already = shared.includes(owner);
           // Apart from share-all, since a project may be named all.
-          const id = `share-owner-${owner.name}`;
+          const id = `share-owner-${owner}`;
           return (
-            <div key={owner.name} className="flex items-center gap-2">
+            <div key={owner} className="flex items-center gap-2">
               <Checkbox
                 id={id}
                 checked={
-                  already || target.all || target.projects.includes(owner.name)
+                  already || target.all || target.projects.includes(owner)
                 }
-                disabled={already || target.all}
-                onCheckedChange={(checked) =>
-                  toggle(owner.name, checked === true)
+                disabled={
+                  disabled || already || target.all || !shareable(owner)
                 }
+                onCheckedChange={(checked) => toggle(owner, checked === true)}
               />
               <Label htmlFor={id} className="break-all">
-                {owner.label}
+                {label(owner)}
               </Label>
             </div>
           );
         })}
       </div>
+      {unshareable && (
+        <p className="text-xs text-muted-foreground">
+          {ts(
+            'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.'
+          )}
+        </p>
+      )}
       <p className="text-xs text-muted-foreground">
         {projectsEnabled
           ? ts(
@@ -279,6 +319,7 @@ function SharedKeyDialog({
   const client = useClient();
   const { ts } = useI18n();
   const shareKey = useShareKey();
+  const label = useOwnerLabel();
   const { enabled: projectsEnabled } = useProjects();
   const params = { path: { appId: app.id }, query: { remoteNode: LOCAL_NODE } };
   const {
@@ -407,14 +448,19 @@ function SharedKeyDialog({
                     ? ts('Could not read where the key is shared.')
                     : ts('Loading...')}
                 </span>
-              ) : shares.all ? (
-                ts('All projects, and each project created later')
-              ) : shares.projects.length > 0 ? (
-                shares.projects.join(', ')
               ) : (
-                <span className="text-muted-foreground">
-                  {ts('Not shared yet.')}
-                </span>
+                <>
+                  {shares.projects.length > 0 ? (
+                    <p>{shares.projects.map(label).join(', ')}</p>
+                  ) : (
+                    <p className="text-muted-foreground">
+                      {ts('Not shared yet.')}
+                    </p>
+                  )}
+                  {/* The removed connection of a project stays removed, so
+                      the list above, not this flag, names the recipients. */}
+                  {shares.all && <p>{ts('Each project created later')}</p>}
+                </>
               )}
             </dd>
           </dl>
@@ -423,7 +469,7 @@ function SharedKeyDialog({
               target={target}
               onTarget={setTarget}
               shared={shares.projects}
-              allShared={shares.all}
+              disabled={busy}
             />
           )}
         </div>
