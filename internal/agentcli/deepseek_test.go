@@ -6,6 +6,7 @@ package agentcli
 import (
 	"encoding/json"
 	"io"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -111,7 +112,9 @@ func TestDeepseekCommand(t *testing.T) {
 		configs[row.ID], disabled[row.ID] = string(row.Config), row.Disabled
 	}
 	assert.JSONEq(t, `{"read":true,"readImage":false,"write":false,"edit":false,"applyPatch":false}`, configs["tool-fs"])
-	assert.JSONEq(t, `{"includeDefaultRoots":false,"watch":false,"customSkillDirs":["/attempt/agent/skills"]}`, configs["skill-filesystem"])
+	skillDirs, err := json.Marshal([]string{filepath.Join("/attempt/agent", "skills")})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"includeDefaultRoots":false,"watch":false,"customSkillDirs":`+string(skillDirs)+`}`, configs["skill-filesystem"])
 	assert.False(t, disabled["tool-fs-search"] || disabled["tool-skill"])
 	assert.True(t, disabled["tool-bash"] && disabled["tool-web"] && disabled["session-title-llm"])
 

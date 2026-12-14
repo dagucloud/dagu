@@ -6,6 +6,7 @@ package agentcli
 import (
 	"encoding/json"
 	"io"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -38,8 +39,8 @@ func TestGeminiEnvironment(t *testing.T) {
 		"GOOGLE_GENAI_API_VERSION=v1beta",
 		"GEMINI_API_KEY=the-secret",
 		"GEMINI_CLI_CUSTOM_HEADERS=",
-		"GEMINI_CLI_SYSTEM_SETTINGS_PATH=/tmp/config/system-settings.json",
-		"GEMINI_CLI_SYSTEM_DEFAULTS_PATH=/tmp/config/system-defaults.json",
+		"GEMINI_CLI_SYSTEM_SETTINGS_PATH=" + filepath.Join("/tmp/config", "system-settings.json"),
+		"GEMINI_CLI_SYSTEM_DEFAULTS_PATH=" + filepath.Join("/tmp/config", "system-defaults.json"),
 	}, env)
 }
 
@@ -118,7 +119,7 @@ func TestGeminiCommand(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"--output-format", "stream-json", "--skip-trust", "--model", "gemini-3-pro-preview"}, command.Args)
-	assert.Equal(t, []string{"GEMINI_CLI_HOME=/config/agent", "GEMINI_SYSTEM_MD=false"}, command.Env)
+	assert.Equal(t, []string{"GEMINI_CLI_HOME=" + filepath.Join("/config", "agent"), "GEMINI_SYSTEM_MD=false"}, command.Env)
 	prompt, err := io.ReadAll(command.Stdin)
 	require.NoError(t, err)
 	assert.Equal(t, "-review $HOME", string(prompt))
