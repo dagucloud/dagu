@@ -651,7 +651,7 @@ func TestStepMockReplacesChildRuns(t *testing.T) {
 	t.Parallel()
 
 	localDAGs := map[string]*ir.DAG{
-		"deploy":     {Name: "deploy", YamlData: []byte("name: deploy\nsteps:\n  - run: ./deploy.sh\n")},
+		"deploy":     {Name: "deploy", YamlData: []byte("name: deploy\nparams:\n  - ENV\nsteps:\n  - run: ./deploy.sh\n")},
 		"deploy-one": deployOneDAG(),
 	}
 	parallel := func(step *ir.Step) {
@@ -803,7 +803,7 @@ func TestStepMockCollectsOutputsAsRealRun(t *testing.T) {
 	t.Parallel()
 
 	localDAGs := map[string]*ir.DAG{
-		"deploy": {Name: "deploy", YamlData: []byte("name: deploy\nsteps:\n  - run: ./deploy.sh\n")},
+		"deploy": {Name: "deploy", YamlData: []byte("name: deploy\nparams:\n  - ENV\nsteps:\n  - run: ./deploy.sh\n")},
 	}
 	outputs := map[string]any{"version": "v1.2.3"}
 	// collected runs step and returns the outputs the run collects from it. A

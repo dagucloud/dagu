@@ -495,7 +495,7 @@ func TestBuildParamsJSON(t *testing.T) {
 		{
 			name: "PreservesRawJSONInput",
 			ctx:  testBuildContextWithOpts(buildOpts{Parameters: `{"alpha":"one","beta":2}`}),
-			dag:  &dag{},
+			dag:  &dag{Params: "alpha=x beta=y"},
 			want: `{"alpha":"one","beta":2}`,
 		},
 		{
@@ -4200,15 +4200,14 @@ func TestResolveQueue(t *testing.T) {
 				wantErr: ir.ErrQueueNameUndeclaredParam,
 			},
 			{
-				// Without named params, a run may pass any name.
-				name: "AnyParamWithoutNamedParams",
-				yaml: "queue: \"bench-${params.DEVICE}\"\n",
-				opts: []LoadOption{WithoutEval()},
-				want: "bench-${params.DEVICE}",
+				name:    "UndeclaredParamRejectedWithoutNamedParams",
+				yaml:    "queue: \"bench-${params.DEVICE}\"\n",
+				opts:    []LoadOption{WithoutEval()},
+				wantErr: ir.ErrQueueNameUndeclaredParam,
 			},
 			{
 				name: "AnyParamWithOpenSchema",
-				yaml: "params:\n  type: object\n  properties:\n    DEVICE_ID:\n      type: string\nqueue: \"bench-${params.DEVICE}\"\n",
+				yaml: "params:\n  type: object\n  additionalProperties: true\n  properties:\n    DEVICE_ID:\n      type: string\nqueue: \"bench-${params.DEVICE}\"\n",
 				opts: []LoadOption{WithoutEval()},
 				want: "bench-${params.DEVICE}",
 			},

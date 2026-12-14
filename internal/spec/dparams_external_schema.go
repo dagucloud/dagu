@@ -138,6 +138,11 @@ func resolveExternalSchemaEntries(plan *dagParamPlan, rawParams string, paramsLi
 		if pair.Name == "" {
 			return nil, fmt.Errorf("positional parameters are not supported for schema-backed params")
 		}
+	}
+	if err := plan.rejectUndeclaredParams(overridePairs); err != nil {
+		return nil, err
+	}
+	for _, pair := range overridePairs {
 		value, err := coerceSchemaPairValue(pair.Name, pair.Value, plan.schemaProperties[pair.Name], true)
 		if err != nil {
 			return nil, err
