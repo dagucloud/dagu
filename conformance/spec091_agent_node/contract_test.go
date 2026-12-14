@@ -118,7 +118,8 @@ var contractCases = []contractCase{
 	},
 	{
 		// max_tool_iterations ends an agent that runs past it with the kind
-		// error and the reason max_tool_iterations.
+		// error and the reason max_tool_iterations. The step exit code is
+		// that of the CLI, which differs from CLI to CLI.
 		name:   "turns",
 		with:   []string{"max_tool_iterations: 1"},
 		status: http.StatusOK,
@@ -128,9 +129,8 @@ var contractCases = []contractCase{
 			}
 			return ""
 		},
-		check: func(t *testing.T, p *project, _ *agentcli.CLI, output string) {
+		check: func(t *testing.T, _ *project, _ *agentcli.CLI, output string) {
 			require.Contains(t, output, "agent attempt ended error (max_tool_iterations)")
-			p.dagu.ExpectTextFileContent("code.txt", "1\n")
 		},
 	},
 }
