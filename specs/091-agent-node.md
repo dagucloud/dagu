@@ -1389,6 +1389,182 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
+## The provider `cline`
+
+`cline` has every capability of [Capabilities](#capabilities) but a schema input. It has the
+built-in tools `read`, `write`, `edit` and `search`. `write` and `edit` are one tool of the CLI, so
+either one turns on both.
+
+The skills of the step reach the agent as files: see [Skills of `cline`](#skills-of-cline).
+
+For `max_tool_iterations` set to N, the relay of the attempt counts the model requests of the CLI,
+which has no limit of turns for one prompt. Every request counts, a retry of a turn and a
+compaction of the history included. The relay passes N requests and refuses each later one with
+the reason `max_tool_iterations` of [Spec 094](094-ai-gateway.md#failure-reasons), so no provider
+gets it. The CLI then fails, and the attempt fails with the kind `error` and that reason.
+
+This version does not give:
+
+- `output_schema`: cline has no structured output, and Dagu never reads JSON from free text.
+- the built-in tool `shell`: the shell tool of cline runs every command, and no pattern of `allow` or
+  `deny` limits it.
+- a call of an MCP tool longer than one hour: the CLI takes no longer time limit.
+- a switch for what [`cline` always does](#what-cline-always-does): the CLI has none.
+
+The settings of the attempt that decide the model route, the tools and the MCP servers are files
+of the private folder of the attempt, which hold no setting of the user. No secret and no system
+text is in the arguments of the CLI.
+
+### Command of `cline`
+
+| Key | CLI value |
+| --- | --- |
+| `prompt` | The whole stdin of the CLI. Dagu ends stdin after the prompt, so a prompt that starts with `-` is never an option. The CLI trims the whitespace around it. |
+| `system` | A rule of the home folder of the attempt, which the CLI adds after its own instructions. See below. |
+| `connection` | No flag. The adapter of `cline` points the CLI at the relay of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model`. |
+| `effort` | `--thinking`. |
+| `dags` | The tool bridge, as the server `dagu` of the MCP settings. See [Tool bridge of `cline`](#tool-bridge-of-cline). |
+| `mcp_servers` | The MCP gateway of the step, as the server `dagu_gateway` of the MCP settings ([Spec 095](095-mcp-servers.md#clis)). |
+| `max_tool_calls` | The tool bridge refuses a call over the limit. |
+| `tools.builtin` | The tools that the settings of the attempt leave on. |
+| `skills` | Files in the agent directory, the config folder of the CLI. See [Skills of `cline`](#skills-of-cline). |
+| `max_tool_iterations` | No flag. The relay of the attempt refuses a model turn over the limit. |
+| `timeout_sec` | Dagu stops the step. It also sets the time limit of the CLI for one call of an MCP tool. |
+
+Dagu runs `cline " " --json --act --auto-approve true --config <config folder> --data-dir <data
+folder>`, then `--model`, then `--thinking` for a step with `effort`, with the prompt on stdin. The
+CLI reads stdin only with a prompt argument, and `" "` adds nothing to the prompt. `--act` ends the
+run when the model answers with text. `--auto-approve true` runs each call of a tool that the
+settings leave on without asking anyone. The CLI runs in the folder of [Working
+directory](#working-directory).
+
+| Folder | Value |
+| --- | --- |
+| Home folder: `HOME`, and `USERPROFILE` on Windows | The private folder of the attempt. `OneDrive`, `OneDriveConsumer` and `OneDriveCommercial` are empty, since the CLI also reads rules from the `Documents` folder of each. |
+| Config folder: `--config` | The agent directory of a step with skills, and the private folder otherwise. |
+| Data folder: `--data-dir` | The folder `data` of the private folder, which holds the provider of the adapter ([Spec 093](093-model-connections.md#clis)). |
+
+So no setting, sign-in, rule, skill, hook or MCP server of the user loads. These files of the
+data folder hold the settings of the attempt. The CLI rewrites them as it runs, so they are not
+read-only; they are in folders of mode 0700, which only the user of the CLI can open.
+
+| File | Content |
+| --- | --- |
+| `settings/global-settings.json` | `disabledTools`: each tool of cline 3.0.76 that the step does not turn on. `tools.web_search.enabled` is `false`, which turns off the web search of the provider that the CLI gives a model it knows. |
+| `settings/cline_mcp_settings.json` | The server of the [tool bridge](#tool-bridge-of-cline) and the server of the MCP gateway, or no server. |
+
+| Neutral entry | CLI value |
+| --- | --- |
+| `read` | `read_files` |
+| `write`, `edit` | `editor`, and `apply_patch`, which the CLI gives some models in its place |
+| `search` | `search_codebase` |
+| A mounted skill | `skills` |
+
+Every other tool of the CLI stays off: `run_commands`, `fetch_web_content`, `ask_question`,
+`submit_and_exit`, `spawn_agent`, `ux_verifier` and the tools whose names start with `team_`. The
+CLI refuses a call of a tool that is off before it runs it, and the call fails.
+
+The system text is the file `Documents/Cline/Rules/system.md` of the home folder, mode 0600: a
+frontmatter with `name: system`, then the text. The CLI adds it to its own instructions as the
+rule `system` of the section `# Rules`, without the whitespace around it. A text that starts with a
+frontmatter of its own passes as written. A step with no system text, or with only whitespace,
+has no rule.
+
+#### Tool bridge of `cline`
+
+An attempt with a tool bridge gives the CLI the server `dagu` in its MCP settings:
+
+```json
+{"mcpServers":{"dagu":{"type":"streamableHttp","url":"<url>","headers":{"Authorization":"Bearer <secret>"},"timeout":<seconds>}}}
+```
+
+| Part | Effect |
+| --- | --- |
+| `headers` | The secret of the bridge, as written: the CLI expands no variable in a header. |
+| `timeout` | The time limit of the CLI for one request to the server: `timeout_sec` of the step, rounded up to a second, and at most 3600, the longest that the CLI takes. A step with no `timeout_sec` gets 3600. |
+
+The MCP gateway is the server `dagu_gateway` of the same form. The CLI runs each call of a tool of
+the servers and asks no one. The model reaches each tool as `<server>__<tool>`, such as
+`dagu__lookup`. The CLI cuts a name of more than 64 characters, so a tool of the bridge with a name
+of more than 58 characters, or a tool of the gateway with a name of more than 50, fails the step
+when it starts.
+
+**Check at start.** The CLI connects to its MCP servers before its first model request. When it
+cannot connect to one, it runs on without its tools and writes nothing of it. So when the bridge
+got no request with the secret of the attempt before the CLI ended, the attempt fails with the
+kind `error` and the reason `bridge_unavailable`, also when the CLI completed the run. The same
+holds for the MCP gateway, with the reason `gateway_unavailable`. A failure of the kind
+`auth_required` or `rate_limited` keeps its kind.
+
+#### Skills of `cline`
+
+Dagu mounts the whole folder of each skill, as the step reads it when the attempt starts ([Spec
+090](090-agent-tools.md#skill-list)), in `<agent directory>/skills/<name>/`, with the original bytes
+of every file. Each directory has the mode 0700 and each file the mode 0400. The agent directory is
+the config folder of the CLI, and the tool `skills` is on. The model sees the name of each skill in
+the description of that tool, which gives it the text of `SKILL.md`. The agent reads the other
+files of a skill only with the tool `read`. Dagu deletes the directory at the end of the attempt.
+
+#### What `cline` always does
+
+cline 3.0.76 has no setting that turns these off:
+
+- It loads `AGENTS.md`, the rules of `.cline/rules` and `.clinerules`, and the skills of
+  `.cline/skills`, `.clinerules/skills`, `.claude/skills` and `.agents/skills` of its working
+  directory, and runs the hooks of `.cline/hooks` and `.clinerules/hooks` there. A step with no
+  built-in tool runs the CLI in an empty folder, which holds none of them.
+- It writes a checkpoint of its working directory, untracked files included, as a ref
+  `refs/cline/checkpoints/<id>` into the git repository that holds the folder.
+- It asks `data.cline.bot` for its feature flags.
+- In the prompt, `@<path>` adds the content of the file at the path, whatever the tools of the step,
+  and a prompt that starts with `/team` asks for a team of agents, whose tools are off.
+
+### Stream of `cline`
+
+**Extraction.** The CLI writes one JSON object per line and ends the run with the line
+`run_result`. Dagu ignores a line that is not a JSON object. The text result is the field `text`
+of `run_result` with the finish reason `completed`.
+
+**tool_calls.** Each event `content_start` of a tool is a call, once for each call ID, in the order
+of the stream. A call that the CLI refused is in the list.
+
+| Name of the CLI | Name |
+| --- | --- |
+| `dagu__<name>` | `<name>` |
+| `dagu_gateway__<tool>` | `<tool>`, the name that the MCP gateway gives the tool |
+| `read_files` | `read` |
+| `editor`, `apply_patch` | `edit` |
+| `search_codebase` | `search` |
+| Any other | The name of the CLI, such as `run_commands` |
+
+**Token counts.** Each event `usage` is one model request. The step records its `inputTokens`,
+which count the cache tokens, its `cacheReadTokens` and `cacheWriteTokens`, and its `outputTokens`
+with its `reasoningTokenCount` added.
+
+**Detection with cline.** The CLI exits with the code 0 also for a run that it aborted, so the
+finish reason of `run_result` decides. The CLI tells no rate limit apart, so a failure has the kind
+`error` unless it is one of authentication or the relay of the attempt gives another kind
+([Failure kinds](#failure-kinds)).
+
+| Kind | Case |
+| --- | --- |
+| `ok` | Exit code 0, and `run_result` with the finish reason `completed` and a text. |
+| `auth_required` | `run_result` with the finish reason `error` after an error event of the class `auth`, which the CLI gives the status 401 and 403. |
+| `error` | Any other case. |
+
+| Reason | Case |
+| --- | --- |
+| `turn_failed` | `run_result` with the finish reason `error`, after another error. |
+| `aborted` | `run_result` with a finish reason other than `completed` and `error`, such as `aborted` at the limit of consecutive mistakes of the CLI. |
+| `exit` | No `run_result` and an exit code other than 0, or the finish reason `completed` with such a code. A failed start writes no `run_result`. |
+| `no_result` | No `run_result` and the exit code 0, or the finish reason `completed` with no text. |
+| `max_tool_iterations` | The relay of the attempt refused a model turn over the limit. See [The provider `cline`](#the-provider-cline). |
+| `interrupted` | A stop or a timeout of the step ended the CLI. |
+| `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `cline`](#tool-bridge-of-cline). |
+| `stdout` | Dagu could not write the result. |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
+
 ## `agent.run` on a worker
 
 A worker reports whether it supports the contract of this section, for each [provider](#provider)
