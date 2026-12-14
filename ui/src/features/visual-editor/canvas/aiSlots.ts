@@ -70,10 +70,11 @@ export function withAiSlots(graph: CanvasGraph, adds: boolean): CanvasGraph {
     add('model', 'model');
     if (adds && !ai.hasSkills) add('skills', 'add');
     if (adds && !ai.hasTools) add('tools', 'add');
-    nodes.push(
-      { ...node, subRow: subs.map((sub) => sub.item) },
-      ...subs.map((sub) => sub.node)
-    );
+    const owner: CanvasNodeWithRoutes = {
+      ...node,
+      subRow: subs.map((sub) => sub.item),
+    };
+    nodes.push(owner, ...subs.map((sub) => sub.node));
   }
   return nodes.length === graph.nodes.length ? graph : { ...graph, nodes };
 }
