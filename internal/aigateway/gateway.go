@@ -185,8 +185,11 @@ func newTransport(limits Limits) *http.Transport {
 		TLSHandshakeTimeout:   limits.ConnectTimeout,
 		ResponseHeaderTimeout: limits.ResponseHeaderTimeout,
 		DisableCompression:    true,
-		DisableKeepAlives:     true,
-		ForceAttemptHTTP2:     true,
+		// -1 closes each HTTP/1.1 connection after its answer. Unlike
+		// DisableKeepAlives, it sends no "connection: close", with which a
+		// provider can miss that a canceled call ended.
+		MaxIdleConnsPerHost: -1,
+		ForceAttemptHTTP2:   true,
 	}
 }
 
