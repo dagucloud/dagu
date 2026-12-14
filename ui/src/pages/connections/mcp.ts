@@ -35,13 +35,31 @@ const CIMD_REFUSALS = [
 ];
 
 /**
+ * How a new mcp connection authenticates: by signing in with OAuth, or
+ * with a static credential of a token, headers, or none.
+ */
+export enum MCPCredential {
+  signIn = 'signIn',
+  token = 'token',
+  headers = 'headers',
+  none = 'none',
+}
+
+/**
  * The problem with raw as an MCP server URL, or null when it is HTTPS and
  * holds no credential or fragment. The rules are those of CanonicalResource
- * in internal/connection/endpoint.go; the server stays the judge.
+ * in internal/connection/endpoint.go; the server stays the judge. A static
+ * connection stores its URL encrypted, so its query may hold a credential.
  */
-export function resourceProblem(raw: string): EndpointProblem | null {
+export function resourceProblem(
+  raw: string,
+  credential: MCPCredential = MCPCredential.signIn
+): EndpointProblem | null {
   const problem = endpointProblem(raw);
-  if (problem) return problem;
+  const queryAllowed =
+    problem === EndpointProblem.secretQuery &&
+    credential !== MCPCredential.signIn;
+  if (problem && !queryAllowed) return problem;
   // endpointProblem lets plain HTTP to a loopback address through, but a
   // connection's token goes only over HTTPS.
   return new URL(raw.trim()).protocol === 'https:'

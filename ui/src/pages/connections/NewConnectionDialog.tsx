@@ -62,7 +62,7 @@ import {
   defaultGrant,
   oauth2DraftReady,
 } from './OAuth2Steps';
-import { MCPClientChoice } from './mcp';
+import { MCPClientChoice, MCPCredential } from './mcp';
 import {
   EMPTY_MODEL_DRAFT,
   type ModelDraft,
@@ -75,6 +75,7 @@ import {
 } from './model';
 import { fitsOAuth2, splitList, splitScopes } from './oauth2';
 import { SharePicker, shareable, useShareKey } from './SharedKeys';
+import { useStaticCredential } from './StaticCredential';
 import {
   type Connection,
   CopyableValue,
@@ -212,7 +213,8 @@ function clientFileType(text: string): OAuthClientType | null {
  * one step. Once created, the dialog closes and hands the connection to
  * onCreated, whose Consent and Done steps run in the connect dialog. A
  * client credentials connection fetches its token as it is created
- * instead, and a model connection holds its key once created. With
+ * instead, a model connection holds its key once created, and a static
+ * mcp connection holds its credential and has its tools listed. With
  * onShared, an admin may also create a shared key and share it, after
  * which the dialog closes and hands onShared its name and whether the
  * workspace got a connection on it.
@@ -248,6 +250,8 @@ export function NewConnectionDialog({
   const [appId, setAppId] = useState<string | null>(null);
   const [oauth2, setOAuth2] = useState<OAuth2Draft>(EMPTY_OAUTH2_DRAFT);
   const [mcp, setMCP] = useState<MCPDraft>(EMPTY_MCP_DRAFT);
+  // A static mcp credential stays in its fields until it is sent.
+  const staticCredential = useStaticCredential();
   const [model, setModel] = useState<ModelDraft>(EMPTY_MODEL_DRAFT);
   // The model key stays in its field, out of any state, until it is sent.
   const keyRef = useRef<HTMLInputElement>(null);
@@ -289,7 +293,10 @@ export function NewConnectionDialog({
     '/oauth-apps',
     whenEnabled(
       open &&
-        (oauth2Wizard || (mcpWizard && mcp.client === MCPClientChoice.app)),
+        (oauth2Wizard ||
+          (mcpWizard &&
+            mcp.credential === MCPCredential.signIn &&
+            mcp.client === MCPClientChoice.app)),
       QUERY
     )
   );
@@ -321,10 +328,12 @@ export function NewConnectionDialog({
   const nameValid = NAME_PATTERN.test(name);
   // A shared key may skip this workspace, so only Share refuses its name.
   const taken = !sharing && existing.includes(name);
-  // A client credentials connection has its token once created, and a
-  // model connection its key, so no sign-in follows.
+  // A client credentials connection has its token once created, a model
+  // connection its key, and a static mcp connection its credential, so no
+  // sign-in follows.
   const signsIn =
     !modelWizard &&
+    (!mcpWizard || mcp.credential === MCPCredential.signIn) &&
     (!oauth2Wizard ||
       oauth2.grant !== CreateConnectionRequestGrant.client_credentials);
 
@@ -342,6 +351,7 @@ export function NewConnectionDialog({
     setAppId(null);
     setOAuth2(EMPTY_OAUTH2_DRAFT);
     setMCP(EMPTY_MCP_DRAFT);
+    staticCredential.reset();
     setModel(EMPTY_MODEL_DRAFT);
     setKeyEntered(false);
     setShareTarget(null);
@@ -359,7 +369,9 @@ export function NewConnectionDialog({
 
   /** The wizard's create request, with draft as the MCP wizard's. */
   function request(draft: MCPDraft): CreateConnectionRequest | null {
-    if (mcpWizard) return mcpRequest(name, draft);
+    if (mcpWizard) {
+      return mcpRequest(name, draft, staticCredential.values(draft.credential));
+    }
     if (modelWizard) {
       return modelRequest(name, model, keyRef.current?.value ?? '');
     }
@@ -467,9 +479,10 @@ export function NewConnectionDialog({
       );
     } finally {
       setCreating(false);
-      // Each request clears the key field, so a retry asks for the key.
+      // Each request clears the key fields, so a retry asks for the key.
       if (keyRef.current) keyRef.current.value = '';
       setKeyEntered(false);
+      staticCredential.clear();
     }
   }
 
@@ -495,7 +508,8 @@ export function NewConnectionDialog({
         nameValid &&
         !taken &&
         !!providers &&
-        mcpDraftReady(mcp, appList?.apps, providers.redirects),
+        mcpDraftReady(mcp, appList?.apps, providers.redirects) &&
+        staticCredential.ready(mcp.credential),
     },
     model: {
       ready:
@@ -589,6 +603,7 @@ export function NewConnectionDialog({
                 setAppId(null);
                 setOAuth2(EMPTY_OAUTH2_DRAFT);
                 setMCP(EMPTY_MCP_DRAFT);
+                staticCredential.reset();
                 setModel(EMPTY_MODEL_DRAFT);
                 setKeyEntered(false);
                 go(start);
@@ -660,6 +675,7 @@ export function NewConnectionDialog({
               onName={setName}
               draft={mcp}
               onDraft={setMCP}
+              credential={staticCredential}
               apps={appList?.apps}
               appsError={appsError}
               onRetryApps={() => void reloadApps()}
@@ -768,7 +784,7 @@ function Gallery({
       'Any OAuth 2.0 server, by its endpoints, scopes, and hosts.'
     ),
     [ConnectionProviderName.mcp]: ts(
-      'Any remote MCP server that follows the MCP authorization spec, by its URL.'
+      'Any remote MCP server, by its URL, with a sign-in, a token, or headers.'
     ),
     [ConnectionProviderName.model]: ts(
       'Anthropic, OpenAI, a local model, and more, by API key.'

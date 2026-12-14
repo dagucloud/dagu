@@ -3,6 +3,7 @@
 
 import {
   CreateConnectionRequestClient,
+  CreateConnectionRequestGrant,
   type components,
 } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
@@ -14,7 +15,12 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import React, { useState } from 'react';
 import { ScopeList } from './ConnectDialog';
 import { Field, describedBy } from './OAuth2Steps';
-import { MCPClientChoice, fitsMCP, resourceProblem } from './mcp';
+import {
+  MCPClientChoice,
+  MCPCredential,
+  fitsMCP,
+  resourceProblem,
+} from './mcp';
 import {
   EndpointProblem,
   invalidScopes,
@@ -22,6 +28,12 @@ import {
   splitScopes,
 } from './oauth2';
 import { NameField, TokenReadWarning } from './shared';
+import {
+  CredentialChoice,
+  StaticCredentialFields,
+  type StaticCredentialForm,
+  type StaticValues,
+} from './StaticCredential';
 
 type OAuthApp = components['schemas']['OAuthApp'];
 type ConnectionRedirect = components['schemas']['ConnectionRedirect'];
@@ -30,6 +42,7 @@ type CreateConnectionRequest = components['schemas']['CreateConnectionRequest'];
 /** What the MCP wizard collects besides the connection's name. */
 export type MCPDraft = {
   url: string;
+  credential: MCPCredential;
   client: MCPClientChoice;
   scopes: string;
   /** The mcp app an admin added, when client is app. */
@@ -38,6 +51,7 @@ export type MCPDraft = {
 
 export const EMPTY_MCP_DRAFT: MCPDraft = {
   url: '',
+  credential: MCPCredential.signIn,
   client: MCPClientChoice.auto,
   scopes: '',
   app: null,
@@ -45,27 +59,45 @@ export const EMPTY_MCP_DRAFT: MCPDraft = {
 
 /**
  * Whether draft is a connection the server would take. apps are those the
- * server lists, so an app no longer listed is never the one sent.
+ * server lists, so an app no longer listed is never the one sent. The
+ * client and scopes count only for a sign-in.
  */
 export function mcpDraftReady(
   draft: MCPDraft,
   apps: OAuthApp[] | undefined,
   redirects: ConnectionRedirect[]
 ): boolean {
+  if (
+    draft.url.trim() === '' ||
+    resourceProblem(draft.url, draft.credential) !== null
+  ) {
+    return false;
+  }
+  if (draft.credential !== MCPCredential.signIn) return true;
   return (
-    draft.url.trim() !== '' &&
-    resourceProblem(draft.url) === null &&
     invalidScopes(splitScopes(draft.scopes)).length === 0 &&
     (draft.client !== MCPClientChoice.app ||
       !!apps?.some((app) => app.id === draft.app && fitsMCP(app, redirects)))
   );
 }
 
-/** The create request of an mcp connection named name. */
+/**
+ * The create request of an mcp connection named name, with values as its
+ * static credential when it has one.
+ */
 export function mcpRequest(
   name: string,
-  draft: MCPDraft
+  draft: MCPDraft,
+  values: StaticValues
 ): CreateConnectionRequest {
+  if (draft.credential !== MCPCredential.signIn) {
+    return {
+      name,
+      grant: CreateConnectionRequestGrant.static,
+      resource: draft.url.trim(),
+      ...values,
+    };
+  }
   const scopes = splitScopes(draft.scopes);
   const request: CreateConnectionRequest = {
     name,
@@ -85,8 +117,9 @@ export function mcpRequest(
 }
 
 /**
- * Names a new mcp connection and its MCP server's URL. Advanced settings
- * pick the kind of client and the scopes in place of the server's choice.
+ * Names a new mcp connection, its MCP server's URL, and its credential: a
+ * sign-in, whose advanced settings pick the kind of client and the scopes
+ * in place of the server's choice, or a static token or headers, or none.
  */
 export function MCPConnectionStep({
   workspace,
@@ -96,6 +129,7 @@ export function MCPConnectionStep({
   onName,
   draft,
   onDraft,
+  credential,
   apps,
   appsError,
   onRetryApps,
@@ -108,6 +142,8 @@ export function MCPConnectionStep({
   onName: (name: string) => void;
   draft: MCPDraft;
   onDraft: (draft: MCPDraft) => void;
+  /** The value fields of a static credential. */
+  credential: StaticCredentialForm;
   /** Every app the server lists, or undefined until they load. */
   apps: OAuthApp[] | undefined;
   appsError: unknown;
@@ -118,7 +154,11 @@ export function MCPConnectionStep({
   const [advanced, setAdvanced] = useState(
     () => draft.client !== MCPClientChoice.auto || draft.scopes !== ''
   );
-  const problem = draft.url.trim() === '' ? null : resourceProblem(draft.url);
+  const signIn = draft.credential === MCPCredential.signIn;
+  const problem =
+    draft.url.trim() === ''
+      ? null
+      : resourceProblem(draft.url, draft.credential);
   const scopes = splitScopes(draft.scopes);
   const badScopes = invalidScopes(scopes);
   const commaScopes = scopesWithComma(scopes);
@@ -184,9 +224,15 @@ export function MCPConnectionStep({
         id="mcp-url"
         label={ts('MCP server URL')}
         error={problem ? problemText[problem] : undefined}
-        hint={ts(
-          'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.'
-        )}
+        hint={
+          signIn
+            ? ts(
+                'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.'
+              )
+            : ts(
+                'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.'
+              )
+        }
       >
         <Input
           id="mcp-url"
@@ -200,21 +246,39 @@ export function MCPConnectionStep({
         />
       </Field>
 
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        aria-expanded={advanced}
-        onClick={() => setAdvanced(!advanced)}
-      >
-        {advanced ? (
-          <ChevronDown className="h-4 w-4" />
-        ) : (
-          <ChevronRight className="h-4 w-4" />
-        )}
-        {ts('Advanced settings')}
-      </Button>
-      {advanced && (
+      <CredentialChoice
+        kinds={[
+          MCPCredential.signIn,
+          MCPCredential.token,
+          MCPCredential.headers,
+          MCPCredential.none,
+        ]}
+        value={draft.credential}
+        onChange={(kind) => {
+          // A value typed for another choice is never sent.
+          credential.clear();
+          onDraft({ ...draft, credential: kind });
+        }}
+      />
+      <StaticCredentialFields kind={draft.credential} form={credential} />
+
+      {signIn && (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-expanded={advanced}
+          onClick={() => setAdvanced(!advanced)}
+        >
+          {advanced ? (
+            <ChevronDown className="h-4 w-4" />
+          ) : (
+            <ChevronRight className="h-4 w-4" />
+          )}
+          {ts('Advanced settings')}
+        </Button>
+      )}
+      {signIn && advanced && (
         <div className="space-y-3 rounded-md border border-border p-2">
           <fieldset className="space-y-1.5">
             <legend className="mb-1 font-medium">{ts('OAuth client')}</legend>
