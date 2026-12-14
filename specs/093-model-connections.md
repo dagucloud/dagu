@@ -91,11 +91,11 @@ Implemented so far:
   `connected` and each base URL is on its bound hosts. It fails with
   `reconnect_required` while the connection is not `connected`, with
   `key_missing` without a key, and with `connection_unavailable` for a
-  base URL off its bound hosts. A 401 to the stored key
+  base URL off its bound hosts. A rejection of the stored key
   sets `needs_reconnect` as [Connection Status](#connection-status)
   states, and its one `connection.needs_attention` notification says
   "Key rejected" and points to Rotate. The gateway of a local run
-  reports a 401.
+  reports a rejection.
 - The [Models List](#models-list) of a connection whose preset gives a
   checked models URL, which `deepseek`'s is not yet, and of a `custom`
   connection with `models_url`: the [Read](#read),
@@ -185,8 +185,8 @@ Implemented so far:
   projects are off, a share picks workspaces. A connection on the key is
   `connected` at once, shows the key's name and status, and serves the
   key lookup, its catalog, which all its connections share, Test, and
-  `GET /model-choices`. A 401 to the key sets the app's status, and a
-  new key sets it back.
+  `GET /model-choices`. A rejection of the key sets the app's status, and
+  a new key sets it back.
 
 Not implemented yet: the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 beyond an `agent.run` step of
@@ -325,6 +325,7 @@ A protocol is the form of a model API: its paths, headers, and bodies.
 | `anthropic-messages` | Anthropic Messages: `POST /v1/messages` |
 | `openai-chat` | OpenAI Chat Completions: `POST /chat/completions` |
 | `openai-responses` | OpenAI Responses: `POST /responses` |
+| `gemini-generate-content` | Gemini API: `POST /v1beta/models/{model}:generateContent` and `:streamGenerateContent` |
 
 A preset is a row group of [Presets](#presets). It gives one provider's
 defaults.
@@ -352,16 +353,16 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 | --- | --- |
 | `preset` | A preset ID, or `custom`. Fixed at creation |
 | `protocols` | A map from a protocol to its `base_url` and `auth`. At least one entry. A preset fills it, and a person may remove an entry. `custom` sets each entry |
-| `models_url` | `custom` only. A URL and the one protocol of the connection whose auth and response form a read uses. See [Models List](#models-list) |
+| `models_url` | `custom` only. A URL and the one protocol of the connection whose auth and response form a read uses, other than `gemini-generate-content`. See [Models List](#models-list) |
 | `allowed_models` | Optional. Model IDs as the provider receives them, matched exactly. Empty means every model. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character |
 
 - `base_url` is an `https` URL with no user information, query, or
   fragment. A local-model preset and `custom` also accept `http`, and the
   UI warns that the key crosses the network unencrypted. `models_url`
   follows the rules of a `base_url` of `custom`, `http` included.
-- `auth` is `x-api-key` or `bearer`, forms of
-  [Key injection](105-egress-proxy.md#key-injection). Both send an API
-  key: a model connection holds no subscription token.
+- `auth` is `x-api-key`, `x-goog-api-key`, or `bearer`: the key in the
+  header of that name, or in `authorization: Bearer <key>`. Each sends an
+  API key: a model connection holds no subscription token.
 - `grant` is `api_key` or `none`. `app` names a shared key, and is empty
   otherwise. See [Credentials](#credentials). Spec 107 lists the provider
   `model` and these grants.
@@ -402,19 +403,19 @@ This spec adds these transitions to Spec 107, for the grants `api_key` and
 | From | To | When |
 | --- | --- | --- |
 | none | `connected` | The connection is created |
-| `connected` | `needs_reconnect` | The provider answers 401 to a model request of a step that carried the stored key. A catalog read's 401 is only a catalog error |
+| `connected` | `needs_reconnect` | The provider rejects the stored key in its answer to a model request of a step that carried it: a 401, or a Gemini API error whose `ErrorInfo` reason is `API_KEY_INVALID`. A catalog read's 401 is only a catalog error |
 | `needs_reconnect` | `connected` | The key is rotated |
 
-- A 401 causes no refresh and no retry, since a key has no refresh. It
-  changes the status only when the rejected key, with its URLs and auth,
-  is still the stored one, so a late 401 from before a change does
-  nothing.
+- A rejection causes no refresh and no retry, since a key has no refresh.
+  It changes the status only when the rejected key, with its URLs and
+  auth, is still the stored one, so a late rejection from before a change
+  does nothing.
 - A 403 changes no status. It can deny one model and allow others.
-- For a connection on a shared key, the 401 sets the app's status to
+- For a connection on a shared key, the rejection sets the app's status to
   `invalid` in place of the connection's, and a rotation of the app sets
   it back to `ok`. Every connection on the app shows the status.
 - The change records the event `connection.needs_attention` of Spec 107,
-  once, however many runs see the 401. The UI calls this status "Key
+  once, however many runs see the rejection. The UI calls this status "Key
   rejected". The event points to Rotate on the Connections page, not to
   a reconnect.
 
@@ -475,7 +476,8 @@ serves all of them with one key.
 | `anthropic` | `anthropic-messages` | `https://api.anthropic.com` | `x-api-key` | `https://api.anthropic.com/v1/models` |
 | `openai` | `openai-responses` | `https://api.openai.com/v1` | `bearer` | `https://api.openai.com/v1/models` |
 | | `openai-chat` | `https://api.openai.com/v1` | `bearer` | |
-| `google-gemini` | `openai-chat` | `https://generativelanguage.googleapis.com/v1beta/openai` | `bearer` | `https://generativelanguage.googleapis.com/v1beta/openai/models` |
+| `google-gemini` | `gemini-generate-content` | `https://generativelanguage.googleapis.com` | `x-goog-api-key` | |
+| | `openai-chat` | `https://generativelanguage.googleapis.com/v1beta/openai` | `bearer` | `https://generativelanguage.googleapis.com/v1beta/openai/models` |
 | `mistral` | `openai-chat` | `https://api.mistral.ai/v1` | `bearer` | `https://api.mistral.ai/v1/models` |
 | `deepseek` | `openai-chat` | `https://api.deepseek.com` | `bearer` | To verify: `https://api.deepseek.com/models` |
 | | `anthropic-messages` | `https://api.deepseek.com/anthropic` | `x-api-key` | |
@@ -510,8 +512,8 @@ serves all of them with one key.
   connection that changed it that way, or removed the protocol, has no
   models URL, so the key never goes to a host that a person did not set.
 - The contributor of #3730 checked each value not marked "To verify"
-  against the provider's documentation on 2026-11-04. The native Gemini
-  API is not a protocol of this spec.
+  against the provider's documentation on 2026-11-04. The row of
+  `gemini-generate-content` follows the requests of gemini CLI 0.73.0.
 
 ## Models List
 
@@ -753,12 +755,15 @@ conformance test confirms them.
   holds only the relay secret of its attempt.
 - It forwards only the API operations of the step's protocol. No other
   method or path carries the key, so no upstream can echo it back.
-- The gateway removes the client headers `x-api-key`, `authorization`, and
-  `proxy-authorization`, and sets the header of the protocol's `auth`.
+- The gateway removes the client headers `x-api-key`, `x-goog-api-key`,
+  `authorization`, and `proxy-authorization`, and the query parameter
+  `key`, and sets the header of the protocol's `auth`.
 - It sends a request only to a bound host, and only for the step's
   connection.
 - It refuses a request whose model is not in a non-empty
-  `allowed_models`, with `model_not_allowed`. The list holds the IDs that
+  `allowed_models`, with `model_not_allowed`. A request's model is the
+  one its path names, as in the Gemini API, or else the one its body
+  names. The list holds the IDs that
   reach the provider, so a CLI alias such as `sonnet` passes only when
   the ID it resolves to is listed. A CLI that sends some requests with a
   second model, such as a small model for titles, needs that ID too. The
@@ -766,7 +771,8 @@ conformance test confirms them.
   request that can select a model it cannot check, such as through the
   `models` or `fallbacks` fields of OpenRouter.
 - It maps the provider's answer to an unknown model to `model_unknown`,
-  and a 401 to `key_rejected`.
+  and a rejection of the key, as
+  [Connection Status](#connection-status) states, to `key_rejected`.
 - For a step on a worker, it runs in the coordinator, as Specs
   [091](091-agent-node.md#agentrun-on-a-worker) and
   [094](094-ai-gateway.md#where-the-gateway-runs) state.
@@ -931,11 +937,11 @@ A step fails at run time with:
 
 - `model_not_allowed`: a request's model is not in `allowed_models`
 - `model_unknown`: the provider does not know the model
-- `key_rejected`: the provider answered 401 to the stored key
+- `key_rejected`: the provider rejected the stored key
 
 ```text
 codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses
-connection "anthropic-main": the provider rejected the key (401); a manager can rotate it on the Connections page
+connection "anthropic-main": the provider rejected the key; a manager can rotate it on the Connections page
 model "claude-sonet-4-6" is not a model of connection "anthropic-main"; did you mean "claude-sonnet-4-6"? (models read at 2026-11-05T09:14:02Z)
 ```
 
