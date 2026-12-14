@@ -95,8 +95,8 @@ type testCLI struct {
 var testCLIs = map[string]testCLI{
 	"claude": {protocol: connection.ProtocolAnthropicMessages, auth: connection.AuthXAPIKey, configEnv: "CLAUDE_CONFIG_DIR"},
 	"codex":  {protocol: connection.ProtocolOpenAIResponses, auth: connection.AuthBearer, configEnv: "CODEX_HOME"},
-	// opencode keeps its config and its login below XDG_CONFIG_HOME and
-	// XDG_DATA_HOME, which name the same folder of the attempt.
+	// opencode keeps its login below XDG_DATA_HOME, a folder of the
+	// attempt.
 	"opencode": {protocol: connection.ProtocolOpenAIChat, auth: connection.AuthBearer, configEnv: "XDG_DATA_HOME"},
 	"pi":       {protocol: connection.ProtocolOpenAIResponses, auth: connection.AuthBearer, configEnv: "PI_CODING_AGENT_DIR"},
 }

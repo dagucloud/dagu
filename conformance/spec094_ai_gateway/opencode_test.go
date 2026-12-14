@@ -5,6 +5,7 @@ package spec094_ai_gateway_test
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,26 +31,32 @@ func openCodeEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
 
 // expectOpenCodeCLI checks what the fake opencode saw: the relay as the
 // base URL of the provider dagu, its only provider, in anthropic-messages,
-// the relay secret as its only key, no project config, an empty data home
-// of the attempt that is gone once it ends, and no key or login of the
-// environment. It returns the relay secret.
+// the relay secret as its only key, no project config and nothing of Claude
+// Code, homes in an empty folder of the attempt that is gone once it ends,
+// no key or login of the environment, and the effort after the model. It
+// returns the relay secret.
 func expectOpenCodeCLI(t *testing.T, dagu *harness.Runner) string {
 	t.Helper()
 	cli := cliValues(t, dagu)
 	secret := cli["secret"]
 	require.True(t, strings.HasPrefix(cli["base_url"], "http://127.0.0.1:"), cli["base_url"])
 	require.True(t, strings.HasSuffix(cli["base_url"], "/v1"), cli["base_url"])
-	require.Equal(t, "dagu", cli["enabled_providers"])
-	require.Equal(t, "@ai-sdk/anthropic", cli["npm"])
+	require.JSONEq(t, `[{"action":"provider.use","resource":"*","effect":"deny"},{"action":"provider.use","resource":"dagu","effect":"allow"}]`,
+		cli["policies"])
+	require.Equal(t, "@ai-sdk/anthropic", cli["package"])
 	require.Len(t, secret, 43, "the relay secret, not a key of the environment")
 	require.Empty(t, cli["OPENCODE_API_KEY"])
 	require.Empty(t, cli["OPENCODE_AUTH_CONTENT"])
 	require.Equal(t, "1", cli["OPENCODE_DISABLE_PROJECT_CONFIG"])
+	require.Equal(t, "1", cli["OPENCODE_DISABLE_CLAUDE_CODE"])
 	require.NotEqual(t, dagu.ProjectPath("user-data"), cli["XDG_DATA_HOME"])
-	require.Equal(t, cli["XDG_DATA_HOME"], cli["XDG_CONFIG_HOME"])
-	require.Equal(t, "0", cli["config_entries"], "the data home holds no login and no config")
-	require.NoDirExists(t, cli["XDG_DATA_HOME"], "the data home ends with the attempt")
-	require.Equal(t, "run Review the change. --model dagu/claude-sonnet-4-6 --variant high", cli["args"])
+	home := filepath.Dir(cli["XDG_DATA_HOME"])
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+		require.Equal(t, home, filepath.Dir(cli[name]), name)
+	}
+	require.Equal(t, "0", cli["home_entries"], "the homes hold no login and no config")
+	require.NoDirExists(t, home, "the homes end with the attempt")
+	require.Equal(t, "run Review the change. --model dagu/claude-sonnet-4-6#high --standalone --title dagu", cli["args"])
 	return secret
 }
 
