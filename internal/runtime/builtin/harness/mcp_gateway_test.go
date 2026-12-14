@@ -71,6 +71,10 @@ func (g *fakeMCPGateway) Tools(ctx context.Context, _ *connection.Connection) (*
 	return catalog, nil
 }
 
+func (g *fakeMCPGateway) Account(context.Context, *connection.Connection, int64) (string, error) {
+	return "ops@example.com", nil
+}
+
 func (g *fakeMCPGateway) Check(context.Context, *connection.Connection, int64) error { return nil }
 
 func (g *fakeMCPGateway) Call(_ context.Context, _ *connection.Connection, _ int64, tool string, args json.RawMessage) (*runtime.MCPResult, error) {
