@@ -5,7 +5,12 @@ package agentcli
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
+	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -32,6 +37,23 @@ func init() {
 			RelayOptions: deepseekRelayOptions,
 			Environ:      deepseekEnvironment,
 			Files:        deepseekConfig,
+		},
+		MCP: &MCP{
+			Prefix: mcpToolPrefix,
+			// dsh cuts a longer tool name and adds a hash to it.
+			MaxToolName: 64,
+			Deliver:     deepseekDeliver,
+		},
+		Agent: &Driver{
+			Build: deepseekCommand,
+			Read:  parseDeepseekStream,
+			// dsh has a shell, but no allow or deny list of its commands.
+			Tools:         deepseekTools,
+			Skills:        SkillFiles{Dir: deepseekSkillsDir},
+			Turns:         RelayTurns{IsTurn: deepseekTurn},
+			BridgeMissed:  deepseekBridgeMissed,
+			GatewayMissed: deepseekGatewayMissed,
+			ToolCalls:     deepseekToolCalls,
 		},
 	})
 }
@@ -203,4 +225,189 @@ func deepseekEnvironment(env []string, _, secret, configDir string) []string {
 	}
 	out = LoopbackNoProxy(out)
 	return append(out, deepseekHomeEnv+"="+configDir, deepseekKeyEnv+"=", relayKeyEnv+"="+secret)
+}
+
+// The driver of Spec 091 "The provider deepseek": an attempt runs the
+// headless profile with a patch layer of its own, which turns on only the
+// tools of the step and loads no instructions or skills of the user or the
+// project.
+
+// deepseekFileTools is the config of the file tools of dsh. Each field
+// turns one tool on.
+type deepseekFileTools struct {
+	Read       bool `json:"read"`
+	ReadImage  bool `json:"readImage"`
+	Write      bool `json:"write"`
+	Edit       bool `json:"edit"`
+	ApplyPatch bool `json:"applyPatch"`
+}
+
+// deepseekSkillRoots is the config of the folders where dsh finds skills.
+type deepseekSkillRoots struct {
+	// IncludeDefaultRoots adds the skill folders of the user, of DSH_HOME,
+	// and of the project.
+	IncludeDefaultRoots bool     `json:"includeDefaultRoots"`
+	Watch               bool     `json:"watch"`
+	CustomSkillDirs     []string `json:"customSkillDirs"`
+}
+
+// deepseekMCPClient is the config of the client of one MCP server of dsh.
+type deepseekMCPClient struct {
+	ServerName string            `json:"serverName"`
+	Transport  string            `json:"transport"`
+	URL        string            `json:"url"`
+	Headers    map[string]string `json:"headers"`
+	// FailOnStartupError reports a failed connection to the server on
+	// stderr. The CLI runs on without the server either way.
+	FailOnStartupError bool  `json:"failOnStartupError"`
+	ToolCallTimeoutMs  int64 `json:"toolCallTimeoutMs"`
+}
+
+const (
+	// deepseekAttemptPatch and deepseekMCPPatch are the files of the patch
+	// layers of an attempt.
+	deepseekAttemptPatch = "dagu.yml"
+	deepseekMCPPatch     = "mcp.yml"
+	// deepseekSkillsDir is the folder of the agent directory that holds the
+	// skills of the step.
+	deepseekSkillsDir = "skills"
+	// deepseekMCPClientName is the plugin of a client of an MCP server.
+	deepseekMCPClientName = "@deepseek-ai/dsh-mcp-client"
+	// deepseekMaxCallMs is the longest time limit of a call of an MCP tool
+	// that dsh keeps, the longest delay of a timer of Node.js. A longer one
+	// ends the call at once.
+	deepseekMaxCallMs = math.MaxInt32
+)
+
+// deepseekTools are the tools of dsh that turn on each built-in tool of
+// Spec 090.
+var deepseekTools = ToolControl{
+	"read": {"read"}, "write": {"write"}, "edit": {"edit"}, "search": {"glob", "grep"},
+}
+
+// deepseekOff are the entries of the headless profile that every attempt
+// turns off: the request for the title of the session, the instruction
+// files of the user and the project, and each tool that no key of Spec 090
+// names, among them the shell, the web tools, and the resource tools of the
+// MCP servers. The shell of Windows is tool-pwsh.
+var deepseekOff = []string{
+	"session-title-llm", "agent-instructions",
+	"tool-bash", "tool-pwsh", "tool-jobs", "tool-web", "tool-todo", "tool-goal",
+	"tool-subagent", "tool-subagent-fork", "tool-subagent-control", "tool-agent-team", "tool-workflow",
+	"mcp-resources",
+}
+
+// deepseekCommand is the Build of dsh: the headless profile with the patch
+// layers of the MCP servers and of the attempt, then the options of the
+// headless app, then "-- -", so the CLI reads the prompt from stdin and a
+// prompt that starts with "-" is never an option. The launcher of dsh reads
+// --patch only before the first option of the app. The CLI asks no one to
+// approve a call.
+func deepseekCommand(in Input) (Command, error) {
+	content, err := json.Marshal(deepseekAttemptRows(in))
+	if err != nil {
+		return Command{}, err
+	}
+	patch, err := in.Files.ReadOnly(deepseekAttemptPatch, content)
+	if err != nil {
+		return Command{}, fmt.Errorf("write the patch layer of the attempt: %w", err)
+	}
+	return Command{
+		Args: slices.Concat(deepseekProfile, in.MCP.Args,
+			[]string{"--" + deepseekPatchFlag, patch, "--approval-policy", "never", "--json", "--", "-"}),
+		Stdin: strings.NewReader(in.Prompt),
+	}, nil
+}
+
+// deepseekAttemptRows returns the patch layer of the attempt of in: the
+// file tools and the search of the step on, the skill tool on for a step
+// with skills, which come only from the agent directory of the attempt, and
+// each entry of deepseekOff off.
+func deepseekAttemptRows(in Input) []deepseekRow {
+	var builtin *ir.BuiltinTools
+	if in.Tools != nil {
+		builtin = in.Tools.Builtin
+	}
+	tools := deepseekTools.Settings(builtin)
+	skills := deepseekSkillRoots{CustomSkillDirs: []string{}}
+	off := slices.Clone(deepseekOff)
+	if in.AgentDir != "" {
+		skills.CustomSkillDirs = []string{filepath.Join(in.AgentDir, deepseekSkillsDir)}
+	} else {
+		off = append(off, "tool-skill")
+	}
+	if !slices.Contains(tools, "glob") {
+		off = append(off, "tool-fs-search")
+	}
+	rows := []deepseekRow{
+		{ID: "tool-fs", Config: deepseekFileTools{
+			Read: slices.Contains(tools, "read"), Write: slices.Contains(tools, "write"), Edit: slices.Contains(tools, "edit"),
+		}},
+		{ID: "skill-filesystem", Config: skills},
+	}
+	for _, id := range off {
+		rows = append(rows, deepseekRow{ID: id, Disabled: true})
+	}
+	return rows
+}
+
+// deepseekDeliver is the Deliver of dsh: a patch layer that adds a client
+// of each of servers, with the secret of the server in its header, in a
+// file that only the user of the CLI can read. dsh runs each call of an MCP
+// tool without asking anyone. Its time limit for a call is the CallTimeout
+// of the server, or deepseekMaxCallMs for none. With no server, the
+// attempt reaches none: its DSH_HOME holds no MCP server.
+func deepseekDeliver(servers []Server, files Files) (Delivery, error) {
+	if len(servers) == 0 {
+		return Delivery{}, nil
+	}
+	clients := make([]deepseekEntry, 0, len(servers))
+	for _, server := range servers {
+		clients = append(clients, deepseekEntry{ID: "mcp-" + server.Name, Name: deepseekMCPClientName, Config: deepseekMCPClient{
+			ServerName: server.Name, Transport: "streamable-http", URL: server.URL,
+			Headers:            map[string]string{"Authorization": "Bearer " + server.Secret},
+			FailOnStartupError: true, ToolCallTimeoutMs: deepseekCallTimeout(server.CallTimeout),
+		}})
+	}
+	content, err := json.Marshal([]deepseekRow{{Insert: clients}})
+	if err != nil {
+		return Delivery{}, err
+	}
+	path, err := files.ReadOnly(deepseekMCPPatch, content)
+	if err != nil {
+		return Delivery{}, err
+	}
+	return Delivery{Args: []string{"--" + deepseekPatchFlag, path}}, nil
+}
+
+// deepseekCallTimeout returns the time limit of dsh for one call of a tool
+// of a server whose CallTimeout is timeout, in milliseconds rounded up.
+func deepseekCallTimeout(timeout time.Duration) int64 {
+	ms := (timeout + time.Millisecond - 1).Milliseconds()
+	if timeout <= 0 || ms > deepseekMaxCallMs {
+		return deepseekMaxCallMs
+	}
+	return ms
+}
+
+// deepseekBridgeMissed is the BridgeMissed of dsh. The CLI connects each
+// MCP server when it starts. It reports no server that it cannot reach,
+// answers without its tools, and can exit 0. So the bridge decides, whatever
+// the outcome: the attempt missed it when it got no request with the secret
+// of the attempt.
+func deepseekBridgeMissed(_ Transcript, reached bool) string {
+	return deepseekMissed("tool bridge", reached)
+}
+
+// deepseekGatewayMissed is the GatewayMissed of dsh, which the MCP gateway
+// decides as the bridge decides deepseekBridgeMissed.
+func deepseekGatewayMissed(_ Transcript, reached bool) string {
+	return deepseekMissed("MCP gateway", reached)
+}
+
+func deepseekMissed(server string, reached bool) string {
+	if reached {
+		return ""
+	}
+	return "the CLI sent no request with the secret of the attempt to the " + server
 }

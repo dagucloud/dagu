@@ -4,12 +4,16 @@
 package agentcli
 
 import (
+	"encoding/json"
+	"io"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // The environment of the deployment can hold a home, a route, and a key of
@@ -68,4 +72,51 @@ func TestDeepseekHarnessPrompt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, stdin)
 	assert.Equal(t, []string{"--profile", "headless", "--json", "--", "-fix the build"}, args)
+}
+
+// An attempt passes its patch layers before the options of the headless
+// app, since the launcher of dsh reads --patch only there, and its prompt
+// on stdin after "-- -". The layer of the attempt turns on the file tools
+// and the search of the step and the skills of its agent directory, and the
+// layer of the MCP servers gives each its secret and its time limit.
+func TestDeepseekCommand(t *testing.T) {
+	t.Parallel()
+	files := memFiles{}
+	servers := []Server{{Name: BridgeServer, URL: "http://127.0.0.1:1/mcp", Secret: "s1", CallTimeout: 90*time.Second + 1}}
+	delivery, err := deepseekDeliver(servers, files)
+	require.NoError(t, err)
+
+	command, err := deepseekCommand(Input{
+		Files: files, Prompt: "-review {{ x }}", AgentDir: "/attempt/agent",
+		Tools:   &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Search: true}},
+		Servers: servers, MCP: delivery,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"--profile", "headless", "--patch", "/read-only/mcp.yml", "--patch", "/read-only/dagu.yml",
+		"--approval-policy", "never", "--json", "--", "-",
+	}, command.Args)
+	prompt, err := io.ReadAll(command.Stdin)
+	require.NoError(t, err)
+	assert.Equal(t, "-review {{ x }}", string(prompt))
+
+	var rows []struct {
+		ID       string          `json:"id"`
+		Config   json.RawMessage `json:"config"`
+		Disabled bool            `json:"disabled"`
+	}
+	require.NoError(t, json.Unmarshal(files["dagu.yml"], &rows))
+	configs, disabled := map[string]string{}, map[string]bool{}
+	for _, row := range rows {
+		configs[row.ID], disabled[row.ID] = string(row.Config), row.Disabled
+	}
+	assert.JSONEq(t, `{"read":true,"readImage":false,"write":false,"edit":false,"applyPatch":false}`, configs["tool-fs"])
+	assert.JSONEq(t, `{"includeDefaultRoots":false,"watch":false,"customSkillDirs":["/attempt/agent/skills"]}`, configs["skill-filesystem"])
+	assert.False(t, disabled["tool-fs-search"] || disabled["tool-skill"])
+	assert.True(t, disabled["tool-bash"] && disabled["tool-web"] && disabled["session-title-llm"])
+
+	assert.JSONEq(t, `[{"insert":[{"id":"mcp-dagu","name":"@deepseek-ai/dsh-mcp-client","config":{
+		"serverName":"dagu","transport":"streamable-http","url":"http://127.0.0.1:1/mcp",
+		"headers":{"Authorization":"Bearer s1"},"failOnStartupError":true,"toolCallTimeoutMs":90001}}]}]`,
+		string(files["mcp.yml"]))
 }
