@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -278,7 +279,9 @@ func (l followingLifecycle) SetDisplayName(ctx context.Context, id, displayName 
 	return l.ProjectLifecycle.SetDisplayName(ctx, id, displayName)
 }
 
-func (l followingLifecycle) Delete(ctx context.Context, name string, grantsLock sync.Locker) (project.Project, error) {
+func (l followingLifecycle) Delete(
+	ctx context.Context, name string, grantsLock sync.Locker,
+) (project.Project, []authmodel.ServiceAccount, error) {
 	defer l.follow(ctx)
 	return l.ProjectLifecycle.Delete(ctx, name, grantsLock)
 }

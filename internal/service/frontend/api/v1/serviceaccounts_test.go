@@ -274,6 +274,42 @@ func TestServiceAccounts_Audit(t *testing.T) {
 	}
 }
 
+// Deleting a project deletes an account whose only role was its grant
+// there, and writes the account's service_account_delete entry as the user
+// who deleted the project, with no entry for the account's keys.
+func TestServiceAccounts_ProjectDeleteAudit(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }, "payments")
+	admin := getAdminToken(t, server)
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{
+		Name:            "payments-bot",
+		Role:            api.UserRoleViewer,
+		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
+		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+	})
+	key := createServiceAccountKey(t, server, admin, account.Id, "payments-bot-1")
+
+	server.Client().Delete("/api/v1/projects/payments").WithBearerToken(admin).
+		ExpectStatus(http.StatusNoContent).Send(t)
+
+	resp := server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	var logs api.AuditLogsResponse
+	resp.Unmarshal(t, &logs)
+	var deletes []api.AuditEntry
+	for _, entry := range logs.Entries {
+		assert.NotEqual(t, "api_key_delete", entry.Action)
+		if entry.Action == "service_account_delete" {
+			deletes = append(deletes, entry)
+		}
+	}
+	require.Len(t, deletes, 1)
+	assert.Equal(t, "admin", deletes[0].Username)
+	require.NotNil(t, deletes[0].Details)
+	assert.Contains(t, *deletes[0].Details, account.Id)
+	assert.Contains(t, *deletes[0].Details, "payments-bot")
+	assert.NotContains(t, resp.Body, key.Key)
+}
+
 // createServiceAccountKey creates a key named name on the account with the
 // given ID through /service-accounts.
 func createServiceAccountKey(t *testing.T, server test.Server, token, accountID, name string) api.CreateAPIKeyResponse {

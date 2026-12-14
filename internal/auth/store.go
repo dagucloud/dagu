@@ -320,10 +320,11 @@ type ServiceAccountStore interface {
 	// required, and may be called again for the same account, so it must
 	// succeed when some or all of the keys are already gone. No other write
 	// of the account runs between deleteKeys and its deletion. Each account
-	// changes only as read last, so a change made meanwhile is kept.
+	// changes only as read last, so a change made meanwhile is kept. It
+	// returns the accounts it deleted, also when it fails.
 	RemoveProjectGrants(
 		ctx context.Context, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
-	) error
+	) ([]ServiceAccount, error)
 }
 
 // WebhookStore defines the interface for webhook persistence operations.

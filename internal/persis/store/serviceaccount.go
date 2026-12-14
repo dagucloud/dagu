@@ -359,57 +359,70 @@ func (s *ServiceAccountStore) Delete(
 // given ID, and deletes each account left with no project grant and no
 // server-wide role once deleteKeys has deleted its keys. An account is
 // written or deleted only if no write changed it since it was read, and is
-// read again otherwise.
+// read again otherwise. It returns the accounts it deleted, also when it
+// fails.
 func (s *ServiceAccountStore) RemoveProjectGrants(
 	ctx context.Context, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
-) error {
+) ([]auth.ServiceAccount, error) {
 	recs, err := listAll(ctx, s.col, persis.ListQuery{})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var deleted []auth.ServiceAccount
 	for _, rec := range recs {
 		var stored auth.ServiceAccount
 		if persis.Decode(rec, &stored) != nil || !hasProjectGrant(stored.ProjectGrants, projectID) {
 			continue
 		}
+		var gone *auth.ServiceAccount
 		if err := retryConflict(ctx, func(ctx context.Context) error {
-			return s.removeProjectGrant(ctx, rec.ID, projectID, deleteKeys)
+			var err error
+			gone, err = s.removeProjectGrant(ctx, rec.ID, projectID, deleteKeys)
+			return err
 		}); err != nil {
-			return fmt.Errorf("service account store: remove the project grant of %s: %w", stored.Name, err)
+			return deleted, fmt.Errorf("service account store: remove the project grant of %s: %w", stored.Name, err)
+		}
+		if gone != nil {
+			deleted = append(deleted, *gone)
 		}
 	}
-	return nil
+	return deleted, nil
 }
 
 // removeProjectGrant removes account id's grant on projectID, or its keys
 // and then the account when that leaves it no role, and returns
-// [persis.ErrConflict] when the account changed before the write.
+// [persis.ErrConflict] when the account changed before the write. It
+// returns the account when it deleted it.
 func (s *ServiceAccountStore) removeProjectGrant(
 	ctx context.Context, id, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
-) error {
-	return s.lock.Do(ctx, func(held func() error) error {
-		return s.removeProjectGrantHeld(ctx, id, projectID, deleteKeys, held)
+) (*auth.ServiceAccount, error) {
+	var deleted *auth.ServiceAccount
+	err := s.lock.Do(ctx, func(held func() error) error {
+		var err error
+		deleted, err = s.removeProjectGrantHeld(ctx, id, projectID, deleteKeys, held)
+		return err
 	})
+	return deleted, err
 }
 
 // removeProjectGrantHeld is removeProjectGrant while the caller holds lock.
 func (s *ServiceAccountStore) removeProjectGrantHeld(
 	ctx context.Context, id, projectID string,
 	deleteKeys func(ctx context.Context, accountID string) error, held func() error,
-) error {
+) (*auth.ServiceAccount, error) {
 	rec, err := s.col.Get(ctx, id)
 	if errors.Is(err, persis.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var stored auth.ServiceAccount
 	if err := persis.Decode(rec, &stored); err != nil {
-		return err
+		return nil, err
 	}
 	if !hasProjectGrant(stored.ProjectGrants, projectID) {
-		return nil
+		return nil, nil
 	}
 	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
 	if hasNoRole(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants) {
@@ -417,33 +430,36 @@ func (s *ServiceAccountStore) removeProjectGrantHeld(
 		// stopped in between finds it again, and no key names a deleted
 		// account.
 		if err := held(); err != nil {
-			return err
+			return nil, err
 		}
 		if err := deleteKeys(ctx, id); err != nil {
-			return err
+			return nil, err
 		}
 		if err := held(); err != nil {
-			return err
+			return nil, err
 		}
 		err := s.col.CompareAndDelete(ctx, rec)
 		if errors.Is(err, persis.ErrNotFound) {
-			return nil
+			return nil, nil
 		}
-		return err
+		if err != nil {
+			return nil, err
+		}
+		return &stored, nil
 	}
 	stored.UpdatedAt = time.Now().UTC()
 	data, err := persis.Encode(&stored)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := held(); err != nil {
-		return err
+		return nil, err
 	}
 	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
 	if errors.Is(err, persis.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
-	return err
+	return nil, err
 }
 
 // checkNameFree returns [auth.ErrServiceAccountNameTaken] when an account

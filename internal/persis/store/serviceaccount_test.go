@@ -426,17 +426,20 @@ func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 	require.NoError(t, s.Create(ctx, only))
 
 	failKeys := errors.New("keys not deleted")
-	err := s.RemoveProjectGrants(ctx, "p1", func(context.Context, string) error { return failKeys })
+	_, err := s.RemoveProjectGrants(ctx, "p1", func(context.Context, string) error { return failKeys })
 	require.ErrorIs(t, err, failKeys)
 	got, err := s.GetByID(ctx, only.ID)
 	require.NoError(t, err)
 	assert.Equal(t, only.ProjectGrants, got.ProjectGrants)
 
 	var keysOf []string
-	require.NoError(t, s.RemoveProjectGrants(ctx, "p1", func(_ context.Context, id string) error {
+	deleted, err := s.RemoveProjectGrants(ctx, "p1", func(_ context.Context, id string) error {
 		keysOf = append(keysOf, id)
 		return nil
-	}))
+	})
+	require.NoError(t, err)
+	require.Len(t, deleted, 1)
+	assert.Equal(t, only.ID, deleted[0].ID)
 
 	got, err = s.GetByID(ctx, both.ID)
 	require.NoError(t, err)
@@ -444,6 +447,35 @@ func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 	_, err = s.GetByID(ctx, only.ID)
 	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 	assert.Equal(t, []string{only.ID}, keysOf)
+}
+
+// A removal that fails after it deleted an account still returns that
+// account, so the caller can record its deletion.
+func TestServiceAccountRemoveProjectGrantsPartial(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	for _, name := range []string{"first", "second"} {
+		account := newServiceAccount(name)
+		account.Role = auth.RoleViewer
+		account.WorkspaceAccess = &auth.WorkspaceAccess{}
+		account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleOperator}}
+		require.NoError(t, s.Create(ctx, account))
+	}
+
+	failKeys := errors.New("keys not deleted")
+	var keysOf []string
+	deleted, err := s.RemoveProjectGrants(ctx, "p1", func(_ context.Context, id string) error {
+		keysOf = append(keysOf, id)
+		if len(keysOf) > 1 {
+			return failKeys
+		}
+		return nil
+	})
+	require.ErrorIs(t, err, failKeys)
+	require.Len(t, deleted, 1)
+	assert.Equal(t, keysOf[0], deleted[0].ID)
+	_, err = s.GetByID(ctx, keysOf[0])
+	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }
 
 // Another process's write of an account whose keys are being deleted, as
@@ -460,7 +492,7 @@ func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
 	require.NoError(t, s.Create(ctx, account))
 
 	var updateErr, deleteErr error
-	require.NoError(t, s.RemoveProjectGrants(ctx, "p1", func(ctx context.Context, _ string) error {
+	_, err := s.RemoveProjectGrants(ctx, "p1", func(ctx context.Context, _ string) error {
 		granted := *account
 		granted.ProjectGrants = append(granted.ProjectGrants, auth.ProjectGrant{ProjectID: "p2", Role: auth.RoleViewer})
 		wait := func(write func(ctx context.Context) error) error {
@@ -471,10 +503,11 @@ func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
 		updateErr = wait(func(ctx context.Context) error { return other.Update(ctx, &granted) })
 		deleteErr = wait(func(ctx context.Context) error { return other.Delete(ctx, account.ID, nil) })
 		return nil
-	}))
+	})
+	require.NoError(t, err)
 
 	require.ErrorIs(t, updateErr, context.DeadlineExceeded, "the update waits for the deletion")
 	require.ErrorIs(t, deleteErr, context.DeadlineExceeded, "the delete waits for the deletion")
-	_, err := s.GetByID(ctx, account.ID)
+	_, err = s.GetByID(ctx, account.ID)
 	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }

@@ -73,6 +73,10 @@ type DeleteProjectOptions struct {
 	// GrantsLock, when set, is held while the grants, service accounts, and
 	// API keys change, so that other writes do not overwrite them.
 	GrantsLock sync.Locker
+	// ServiceAccountDeleted, when set, is called with each service account
+	// the delete deletes, also when the delete then fails. It runs while
+	// GrantsLock is held.
+	ServiceAccountDeleted func(account auth.ServiceAccount)
 }
 
 // ProjectWiki is the part of the default wiki directory and its stores
@@ -621,7 +625,13 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 		return fmt.Errorf("remove the user grants: %w", err)
 	}
 	accounts := server.ServiceAccountStore()
-	if err := accounts.RemoveProjectGrants(ctx, id, accountKeysDeleter(keys)); err != nil {
+	deleted, err := accounts.RemoveProjectGrants(ctx, id, accountKeysDeleter(keys))
+	if opts.ServiceAccountDeleted != nil {
+		for _, account := range deleted {
+			opts.ServiceAccountDeleted(account)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("remove the service account grants: %w", err)
 	}
 	// An account that survives keeps its keys, whatever their copies hold.

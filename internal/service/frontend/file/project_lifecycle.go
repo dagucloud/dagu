@@ -105,10 +105,15 @@ func (l *projectLifecycle) SetDisplayName(ctx context.Context, id, displayName s
 	return l.registry.SetDisplayName(ctx, id, displayName)
 }
 
-func (l *projectLifecycle) Delete(ctx context.Context, name string, grantsLock sync.Locker) (project.Project, error) {
+func (l *projectLifecycle) Delete(
+	ctx context.Context, name string, grantsLock sync.Locker,
+) (project.Project, []authmodel.ServiceAccount, error) {
 	opts := l.delete
 	opts.GrantsLock = grantsLock
-	return persisfile.DeleteProject(ctx, l.cfg, l.server, l.registry, name, opts)
+	var accounts []authmodel.ServiceAccount
+	opts.ServiceAccountDeleted = func(account authmodel.ServiceAccount) { accounts = append(accounts, account) }
+	deleted, err := persisfile.DeleteProject(ctx, l.cfg, l.server, l.registry, name, opts)
+	return deleted, accounts, err
 }
 
 func (l *projectLifecycle) State(ctx context.Context, p project.Project) (api.ProjectState, error) {
