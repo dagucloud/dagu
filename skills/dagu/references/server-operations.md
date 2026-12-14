@@ -29,7 +29,10 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 
 - **Endpoint:** find the server's listen address from its configuration or process (listener check from step 4). Do not dump a process environment; it may hold secrets.
 - **Credential:** check by name only, never print the value. MCP and REST take `Authorization: Bearer <key>`, or a username and password when the server uses `auth.mode: basic`. API keys can be limited to surfaces (`rest_api`, `mcp`, `a2a`), so a REST-only key can be rejected by MCP.
-- **Key owner:** an API key belongs to a service account or to a user and acts as its owner. A service account's key has the account's role and workspace access. A user's key has its own role, capped at what its owner has now, so it can read but not run when the owner is only a `viewer`. An unknown key, an expired key, and a key of a disabled account or user all answer 401 alike; report it and do not try another key.
+- **Key owner:** an API key belongs to a service account or to a user. It acts as its owner.
+  - A service account's key has the account's role and workspace access.
+  - A user's key has its own role, but never more than its owner has now. A `developer` key of a `viewer` can read but not run.
+  - An unknown key, an expired key, and a key of a disabled account or user all answer 401. Report it. Do not try another key.
 - **Reachability:** MCP `initialize` then `tools/list`; REST `GET /api/v1/health` (no auth) and `GET /api/v1/dags`. Close any MCP session you open with `DELETE` and the session id.
 - **Remote context:** `dagu context list`. Creating one changes CLI state, so ask first. Use `dagu context add <name> --server <url>/api/v1` and let the CLI prompt for the key instead of passing it in argv. The prompt needs an interactive terminal; without one the command fails with `--api-key is required`, so ask the user to run it.
 - **Write permission:** a successful read does not prove writes are allowed, and `dagu_change` with `mode=preview` never writes. Write permission is known only when an apply succeeds; report an authorization error as is.
@@ -63,20 +66,51 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 - For create and update, preview, check `valid`, apply, then read the DAG back.
 - Report a run's `statusLabel` (such as `succeeded`), not the numeric `status`.
 - Pass the key to `curl` through a config file on stdin (`-K -`) so it stays out of argv and output.
-- A key's secret appears only in the response that creates it (`key`). Hand it to the user once; never log, store, or repeat it.
-- A service account holds the role and workspace access; its keys only prove the caller is the account. It holds at most 10 keys (the 11th answers 409). Without a paid license, a server holds at most 2 API keys in total (403). `"disabled": true` on the account stops all its keys until it is enabled again.
-- `expiresAt` (RFC 3339) on create or `PATCH` makes a key fail from that time; `null` removes it. Answers carry `expired: true` once it passes. To rotate a service account's key, `POST /service-accounts/{id}/keys` with the old key's `allowedSurfaces`, then `PATCH` the old key's `expiresAt` to a near time (the Web UI's Rotate uses 7 days). Both keys work until then.
+- A new key's secret is in the create response (`key`) only. Hand it to the user once. Never log, store, or repeat it.
+- A service account holds the role and workspace access. Its keys only prove the caller is the account.
+- Key limits: at most 10 keys per account (the 11th answers 409). Without a paid license, at most 2 keys on the server in total (403).
+- `PATCH /service-accounts/{id}` with `"disabled": true` stops all the account's keys. `false` restores them.
+- `expiresAt` (RFC 3339) on create or `PATCH` makes a key fail from that time. `null` removes it. Answers show `expired: true` once it passes.
+- To rotate a service account's key:
+  1. `POST /service-accounts/{id}/keys` with the old key's `allowedSurfaces`.
+  2. `PATCH /service-accounts/{id}/keys/{oldKeyId}` with an `expiresAt` a few days ahead. The Web UI's Rotate uses 7 days.
+  3. Both keys work until then. Hand over the new secret once.
 - An invite from `POST /workers/invites` appears only in that response. Hand it to the user for the worker host; never log, store, or repeat it. Take `certificateId` for a removal from `GET /workers`.
 
 ## Publish a DAG as an A2A agent
 
 A server can serve DAGs to other agents over A2A 1.0 JSON-RPC. It is off by default.
 
-- Turn it on in the server configuration with `a2a.enabled: true` and `public_url`, then restart. Without `public_url` the server refuses to start; agent URLs are built from it. `a2a.max_wait` (default `30s`) bounds how long a blocking `SendMessage` waits before it answers the task as it is.
-- Publish one agent per YAML file in `paths.a2a_dir` (default `<dags_dir>/a2a`). The base name is the agent ID: letters, digits, `_` and `-`, at most 64, extension `.yaml`. Fields: `dag` (required, the DAG name), optional `name`, `description`, `tags`, `text_param` (the param a plain-text message fills), and `retired: true` (refuses new messages, keeps existing tasks). Unknown keys make the file invalid. Files are read on demand, so adding, editing, or deleting one needs no restart; deleting it revokes the agent.
-- Check files with `dagu validate <paths.a2a_dir>` or a file path. Callers get 404 for an invalid file, never its error.
-- Callers send `Authorization: Bearer <key>` with a key that accepts the `a2a` surface, usually a service account's key whose role can run the DAG (`operator`). The `a2a` surface does not open REST or MCP.
-- Under `public_url`: Agent Card `GET /a2a/agents/<id>/.well-known/agent-card.json`, JSON-RPC `POST /a2a/agents/<id>` (`SendMessage`, `GetTask`, `CancelTask`), and the catalog of agents the key may run `GET /.well-known/ai-catalog.json`. A data part becomes the DAG's params; a completed task's `outputs` artifact holds the DAG's root `outputs`. Another Dagu DAG calls it with `a2a.send` and `a2a.get_task` (`steptypes.md`).
+1. Set `a2a.enabled: true` and `public_url` in the server configuration, then restart. Without `public_url` the server refuses to start. Agent URLs are built from it.
+2. Add one YAML file per agent to `paths.a2a_dir` (default `<dags_dir>/a2a`). No restart is needed. Deleting the file removes the agent.
+3. Check the files with `dagu validate <paths.a2a_dir>`. Callers get only 404 for an invalid file.
+4. Give the caller a key that accepts the `a2a` surface. Usually a service account's key with a role that can run the DAG (`operator`). The `a2a` surface does not open REST or MCP.
+
+Publishing file fields:
+
+| Field | Meaning |
+|---|---|
+| file name | Agent ID: letters, digits, `_`, `-`, at most 64. Extension `.yaml`. |
+| `dag` | Required. The DAG name. |
+| `name`, `description` | Shown to callers. Default to the DAG's. |
+| `tags` | List of strings shown to callers. |
+| `text_param` | The param a plain-text message fills. |
+| `retired` | `true` refuses new messages. Existing tasks stay readable. |
+
+Unknown fields make the file invalid.
+
+Endpoints, under `public_url`:
+
+| Path | Purpose |
+|---|---|
+| `GET /a2a/agents/<id>/.well-known/agent-card.json` | Agent Card |
+| `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `GetTask`, `CancelTask` |
+| `GET /.well-known/ai-catalog.json` | Agents this key may run |
+
+- A message's data part becomes the DAG's params. A text part fills `text_param`.
+- A completed task's `outputs` artifact holds the DAG's root `outputs`.
+- `a2a.max_wait` (default `30s`) bounds a blocking `SendMessage`. Then it answers the task as it is; poll `GetTask`.
+- Another Dagu DAG calls the agent with `a2a.send` and `a2a.get_task` (`steptypes.md`).
 
 ## Ask first
 
