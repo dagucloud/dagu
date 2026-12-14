@@ -280,6 +280,8 @@ func newMCPRun(t *testing.T, opts mcpRunOptions) *mcpRun {
 		cfg.MCPGateway = run.gateway
 	}
 	run.handler = coordinator.NewHandler(cfg)
+	// The handler keeps open the attempts it opens, and Windows removes no open file.
+	t.Cleanup(func() { run.handler.Close(context.Background()) })
 	if opts.recheck > 0 {
 		coordinator.SetRelayRecheckIntervalForTest(run.handler, opts.recheck)
 	}

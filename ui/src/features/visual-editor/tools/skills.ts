@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components } from '@/api/v1/schema';
+import { trimPattern } from './builtin';
 
 type SkillSummary = components['schemas']['SkillSummary'];
 
@@ -41,9 +42,9 @@ export interface SkillChoice {
 
 /**
  * The skill names of `with.skills` of a step, trimmed as the loader trims
- * them: an empty list when `with` or the key is absent, and null when it
- * is not a list of names, `null` included, or `with` is not a map, which
- * only the YAML editor edits.
+ * them (`trimPattern`): an empty list when `with` or the key is absent,
+ * and null when it is not a list of names, `null` included, or `with` is
+ * not a map, which only the YAML editor edits.
  */
 export function readStepSkills(withValue: unknown): string[] | null {
   if (withValue === undefined || withValue === null) return [];
@@ -58,7 +59,7 @@ export function readStepSkills(withValue: unknown): string[] | null {
   ) {
     return null;
   }
-  return value.map((name) => name.trim());
+  return value.map(trimPattern);
 }
 
 /** The choices of a list of skills: a skill with an error stays, unusable. */

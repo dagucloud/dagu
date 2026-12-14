@@ -49,17 +49,6 @@ export interface DagToolsProps {
   edit(changes: FieldChange[], listForm: boolean): void;
 }
 
-/**
- * Whether the DAG tools show the step's `tools`: a chat step takes only
- * its list form, and an agent step shows it here while it holds one.
- */
-export function dagToolsShowTools(action: string, value: unknown): boolean {
-  return (
-    action === 'chat.completion' ||
-    (isRecord(value) && Array.isArray(value[TOOLS_KEY]))
-  );
-}
-
 /** A param of an entry is left to the model with `from_ai` (Spec 090). */
 function isFromAi(value: unknown): boolean {
   return (
@@ -118,8 +107,9 @@ function EntryCard({
   const params = entry.kind === 'dag' ? entry.params : undefined;
   return (
     <li
-      className="space-y-1 rounded-md border border-border p-2"
+      className="space-y-1 rounded-md border border-border p-2 outline-none focus:ring-2 focus:ring-ring"
       data-field-path={entry.path}
+      data-field-entry
     >
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-foreground">

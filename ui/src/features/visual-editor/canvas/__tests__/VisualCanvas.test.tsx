@@ -22,7 +22,12 @@ import { buildCanvasGraph } from '../graph';
 import { CANVAS_DETAILS_KEY } from '../useCanvasDetails';
 import { statusCardClass } from '../statusStyle';
 import { agentColumns } from '../layout';
-import { SUB_ICON_SIZE, SUB_LEAF_HEIGHT, SUB_LEAF_WIDTH } from '../subRow';
+import {
+  SLOT_CARD_LINE,
+  SUB_ICON_SIZE,
+  SUB_LEAF_HEIGHT,
+  SUB_LEAF_WIDTH,
+} from '../subRow';
 import { AUTO_FIT_SETTLE_MS } from '../useAutoFit';
 import { neighbourStep } from '../neighbours';
 import type { CanvasKeyHandlers } from '../useCanvasKeymap';
@@ -2539,6 +2544,171 @@ describe('VisualCanvas AI slots', () => {
     expect(nodeCard(key).firstElementChild).toBe(
       screen.getByTestId('ve-model-icon')
     );
+  });
+
+  /** A graph of one agent step `ask` with these keys in its `with`. */
+  function askGraph(values: Record<string, unknown>) {
+    const model = makeModel([
+      makeStep({
+        key: 'steps[0]',
+        explicitName: 'ask',
+        kind: 'action',
+        action: 'agent.run',
+        value: {
+          name: 'ask',
+          action: 'agent.run',
+          with: { provider: 'claude', ...values },
+        },
+      }),
+    ]);
+    return buildCanvasGraph({
+      model,
+      names: makeNames(model),
+      issues: { byStep: {}, dag: [] },
+    });
+  }
+
+  const toolGraph = askGraph({
+    dags: [{ name: 'lookup' }],
+    mcp_servers: ['github'],
+    tools: { builtin: { read: true } },
+    skills: ['review'],
+  });
+
+  const opened = (focus: string) => ({
+    kind: 'openInspector',
+    step: 'steps[0]',
+    focus,
+  });
+
+  // Spec 090 UI contract: one label for each kind of tool.
+  it('lists the tools by kind and opens the form at a row', () => {
+    const { props } = renderCanvas({ graph: toolGraph });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    expect(
+      within(tools)
+        .getAllByTestId('ve-slot-heading')
+        .map((heading) => heading.textContent)
+    ).toEqual(['DAG', 'MCP', 'Built-in']);
+    fireEvent.click(within(tools).getByRole('button', { name: 'github' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(
+      opened('with.mcp_servers[0]')
+    );
+    fireEvent.click(within(tools).getByRole('button', { name: 'read' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(
+      opened('with.tools.builtin.read')
+    );
+
+    const skills = screen.getByRole('group', { name: 'Skills of ask' });
+    expect(within(skills).queryByTestId('ve-slot-heading')).toBeNull();
+    fireEvent.click(within(skills).getByRole('button', { name: 'review' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.skills[0]'));
+    expect(document.querySelector('[data-shape="add"]')).toBeNull();
+  });
+
+  it('shows the label of a single kind in the header', () => {
+    renderCanvas({ graph: askGraph({ dags: [{ name: 'lookup' }] }) });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    expect(within(tools).queryByTestId('ve-slot-heading')).toBeNull();
+    expect(within(tools).getByText('DAG')).toBeInTheDocument();
+  });
+
+  it('opens the first entry it does not list from "+N more"', () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const { props } = renderCanvas({ graph: askGraph({ skills: names }) });
+    const skills = screen.getByRole('group', { name: 'Skills of ask' });
+    expect(within(skills).getAllByTestId('ve-slot-row')).toHaveLength(5);
+    expect(within(skills).getByTestId('ve-slot-count')).toHaveTextContent('7');
+    fireEvent.click(within(skills).getByRole('button', { name: '+2 more' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.skills[5]'));
+  });
+
+  it('marks an agent step that runs with the sandbox', () => {
+    const { unmount } = renderCanvas({ graph: askGraph({ sandbox: true }) });
+    expect(
+      screen.getByRole('img', { name: 'Runs in the sandbox' })
+    ).toBeInTheDocument();
+    unmount();
+    renderCanvas({ graph: agentGraph });
+    expect(screen.queryByTestId('ve-node-sandbox')).toBeNull();
+  });
+
+  // The run view opens the read-only form of the step at the row.
+  it('draws the same cards in a read-only view', () => {
+    const { props } = renderCanvas({ graph: toolGraph, readOnly: true });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    fireEvent.click(within(tools).getByRole('button', { name: 'lookup' }));
+    expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.dags[0]'));
+    expect(
+      screen.getByRole('group', { name: 'Skills of ask' })
+    ).toBeInTheDocument();
+  });
+
+  // A frozen view of a run is frozen too.
+  it.each([
+    ['edit', false],
+    ['run', true],
+  ])('keeps the cards of a frozen %s view and opens nothing', (_, readOnly) => {
+    const { props, unmount } = renderCanvas({
+      graph: toolGraph,
+      frozen: true,
+      readOnly,
+    });
+    const row = within(
+      screen.getByRole('group', { name: 'Tools of ask' })
+    ).getByRole('button', { name: 'lookup' });
+    expect(row).toBeDisabled();
+    fireEvent.click(row);
+    unmount();
+
+    window.localStorage.setItem(CANVAS_DETAILS_KEY, '0');
+    try {
+      renderCanvas({ ...props, graph: toolGraph });
+      const tile = screen.getByRole('button', { name: 'Tools of ask' });
+      expect(tile).toBeDisabled();
+      fireEvent.click(tile);
+    } finally {
+      window.localStorage.removeItem(CANVAS_DETAILS_KEY);
+    }
+    expect(props.onCommand).not.toHaveBeenCalled();
+  });
+
+  it('shows no raw value of an MCP entry that is not a connection', () => {
+    renderCanvas({
+      graph: askGraph({ mcp_servers: ['https://u:secret@h/mcp'] }),
+    });
+    const tools = screen.getByRole('group', { name: 'Tools of ask' });
+    expect(tools.outerHTML).not.toContain('secret');
+    expect(
+      within(tools).getByRole('button', { name: 'Edit this in YAML' })
+    ).toBeEnabled();
+  });
+
+  // A card that gets a line on a mounted canvas is laid out again: the
+  // Skills card keeps clear of the Tools card under it.
+  it('lays out a card again when it grows', () => {
+    const top = (key: string) =>
+      Number(
+        /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(
+          nodeWrapper(key).style.transform
+        )![2]
+      );
+    const skills = 'slot:steps[0]:skills';
+    const tools = 'slot:steps[0]:tools';
+    const graphWith = (names: string[]) =>
+      askGraph({ dags: [{ name: 'lookup' }], skills: names });
+    const { rerender, props } = renderCanvas({
+      graph: graphWith(['a']),
+      direction: 'TB',
+    });
+    const gap = top(tools) - top(skills);
+
+    rerender(
+      <UserPreferencesProvider>
+        <VisualCanvas {...props} graph={graphWith(['a', 'b'])} />
+      </UserPreferencesProvider>
+    );
+    expect(top(tools) - top(skills)).toBe(gap + SLOT_CARD_LINE);
   });
 
   // On a canvas of a run, node keys are step names.

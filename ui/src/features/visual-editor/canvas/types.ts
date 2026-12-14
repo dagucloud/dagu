@@ -6,8 +6,10 @@ import type { CanvasEdge, CanvasNode, GhostLook, StepKey } from '../contracts';
 import type { LauncherState, LauncherStatus } from '../launchers/model';
 import type { EdgeBundleData } from './bundles';
 import type { RetryFacts } from './retryPolicy';
+import type { ToolKind } from '../tools/kinds';
 import type { FlowEdge, FlowNode, Waypoint } from './engine';
 import type { SubItem, SubLink, SubSlot } from './subRow';
+import type { SlotLine } from './toolGroups';
 
 /** Node type names of the canvas. */
 export type CanvasNodeType =
@@ -18,6 +20,7 @@ export type CanvasNodeType =
   | 'tool'
   | 'submodel'
   | 'subadd'
+  | 'subcard'
   | 'launcher'
   | 'ghost';
 
@@ -25,6 +28,7 @@ export type CanvasNodeType =
 export const SUB_NODE_TYPES: ReadonlySet<string> = new Set<CanvasNodeType>([
   'submodel',
   'subadd',
+  'subcard',
 ]);
 
 /** Key of the agent node of an agent DAG. It is not a step of the YAML. */
@@ -91,28 +95,45 @@ export interface StepModelFacts {
   more: number;
 }
 
+/** An entry of the Tools or Skills slot of a step, as a row of its card. */
+export interface SlotEntry {
+  kind: ToolKind | 'skill';
+  /** The name; empty for an entry that only the YAML editor shows. */
+  name: string;
+  /**
+   * The field path of the entry, relative to the step. An entry that the
+   * step takes from the `llm` block of the DAG has none.
+   */
+  path?: string;
+}
+
 /** What the slots of a chat or agent step show (Spec 091 UI contract). */
 export interface AiStepFacts {
   model: StepModelFacts;
-  /** The step names a DAG tool, an MCP server or a built-in tool. */
-  hasTools: boolean;
-  hasSkills: boolean;
+  /** The DAG tools, then the MCP servers, then the built-in tools. */
+  tools: SlotEntry[];
+  skills: SlotEntry[];
   /**
    * The step takes the whole `llm` block of the DAG, its tools and skills
    * included: an entry of its own would replace that block.
    */
   inherited: boolean;
+  /** The step is an agent step that runs with the sandbox. */
+  sandbox: boolean;
 }
 
 /**
- * A sub-node of a chat or agent step: its Model node, or the "+" of an empty
- * slot. It is not a step: the canvas adds it for the layout and the drawing.
+ * A sub-node of a chat or agent step: its Model node, the "+" of an empty
+ * slot, or the card of a slot with entries. It is not a step: the canvas
+ * adds it for the layout and the drawing.
  */
 export interface SubNodeData {
   owner: StepKey;
   slot: SubSlot;
   /** Set on the Model node. */
   model?: StepModelFacts;
+  /** Set on a card: the lines that it draws. */
+  card?: SlotLine[];
 }
 
 /**

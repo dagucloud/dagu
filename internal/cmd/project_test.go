@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -78,9 +79,15 @@ func (h projectsHome) command(t *testing.T, name, projectName string) *cobra.Com
 
 func (h projectsHome) file(t *testing.T, rel string) string {
 	t.Helper()
+	return h.write(t, rel, "steps:\n  - run: echo ok\n")
+}
+
+// write writes content to the file at rel in the dags directory.
+func (h projectsHome) write(t *testing.T, rel, content string) string {
+	t.Helper()
 	path := filepath.Join(h.dags, rel)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
-	require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: echo ok\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	return path
 }
 
@@ -998,16 +1005,64 @@ func TestProjectValidateSkipsPublishingFolder(t *testing.T) {
 func TestProjectValidatePublishingResolvesDefaultDAGs(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t)
-	write := func(rel, content string) string {
-		path := filepath.Join(h.dags, rel)
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
-		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-		return path
-	}
-	write("work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
-	write("projects/weather/work.yaml", "steps:\n  - run: echo ok\n")
-	agent := write("a2a/agent.yaml", "dag: work\ntext_param: PROMPT\n")
+	h.write(t, "work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
+	h.write(t, "projects/weather/work.yaml", "steps:\n  - run: echo ok\n")
+	agent := h.write(t, "a2a/agent.yaml", "dag: work\ntext_param: PROMPT\n")
 
 	_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=weather", agent)
 	require.NoError(t, err, stderr)
+}
+
+// A project's a2a folder publishes that project's agents, so its files are
+// checked as publishing files against the project's DAGs, whatever project
+// the command addresses. One that names a library DAG is invalid.
+func TestProjectValidatePublishingFolder(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t)
+	h.write(t, "work.yaml", "steps:\n  - run: echo ok\n")
+	h.write(t, "projects/weather/work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
+	library, err := filepath.EvalSymlinks(h.file(t, "library/shared.yaml"))
+	require.NoError(t, err)
+	agent := h.write(t, "projects/weather/a2a/agent.yaml", "dag: work\ntext_param: PROMPT\n")
+	shared := h.write(t, "projects/weather/a2a/shared.yaml", "dag: shared\n")
+	validate := func(args ...string) (string, error) {
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, append([]string{"validate"}, args...)...)
+		return stderr, err
+	}
+
+	for _, args := range [][]string{{agent}, {"--project=intraday", agent}} {
+		stderr, err := validate(args...)
+		require.NoError(t, err, stderr)
+	}
+
+	stderr, err := validate(filepath.Dir(agent))
+	require.Error(t, err)
+	assert.Contains(t, stderr, shared+`: dag "shared": `+a2apub.LibraryDAGError(library).Error())
+	assert.NotContains(t, stderr, agent+":")
+	assert.Contains(t, stderr, "DAGs: 1 valid, 1 invalid")
+}
+
+// A project's a2a folder may link to a directory outside the DAG roots,
+// which the server reads through the link; it is still that project's
+// publishing folder, also when named by the link's target, as from a
+// shell that changed into the folder.
+func TestProjectValidateLinkedPublishingFolder(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t)
+	h.write(t, "projects/weather/work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
+	target := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(target, "agent.yaml"), []byte("dag: work\ntext_param: PROMPT\n"), 0o600))
+	folder := filepath.Join(h.dags, "projects", "weather", "a2a")
+	if err := os.Symlink(target, folder); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	args := []string{
+		folder, folder + string(filepath.Separator), filepath.Join(folder, "agent.yaml"),
+		target, filepath.Join(target, "agent.yaml"),
+	}
+	for _, arg := range args {
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", arg)
+		require.NoError(t, err, stderr)
+	}
 }
