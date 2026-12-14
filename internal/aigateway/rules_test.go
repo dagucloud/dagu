@@ -201,6 +201,28 @@ func TestMaskURLEchoes(t *testing.T) {
 	}
 }
 
+// A secret path with a long run of encoded backslashes, whose forms have
+// several lengths each, masks an answer that starts the path and goes on
+// with backslashes in time linear in its length.
+func TestMaskBackslashRun(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "/gw/"+strings.Repeat(`\`, 4096))
+	}))
+	defer upstream.Close()
+	src := sourceFor(upstream.URL+"/gw/"+strings.Repeat("%5C", 40)+"x", connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	done := make(chan *aigateway.Failure, 1)
+	go func() {
+		done <- failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
+	}()
+	select {
+	case failure := <-done:
+		require.Nil(t, failure)
+	case <-time.After(5 * time.Second):
+		t.Fatal("masking took more than 5s")
+	}
+}
+
 // A path of one segment is masked only with its leading slash, so an answer
 // keeps the same word elsewhere.
 func TestMaskOneSegmentPath(t *testing.T) {

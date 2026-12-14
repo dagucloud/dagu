@@ -102,10 +102,14 @@ func (m *masker) empty() bool { return len(m.secrets) == 0 }
 // final on, which keep their original value.
 func (m *masker) mask(buf []byte, carry int, more bool) (final, nextCarry int) {
 	covered := carry
+	memos := make([]map[matchState]matchResult, len(m.secrets))
 	for i := range buf {
 		end, partial := -1, false
-		for _, secret := range m.secrets {
-			n, part := matchAtoms(buf, i, secret)
+		for s, secret := range m.secrets {
+			if memos[s] == nil {
+				memos[s] = map[matchState]matchResult{}
+			}
+			n, part := matchAtoms(buf, i, secret, 0, memos[s])
 			end, partial = max(end, n), partial || part
 		}
 		if partial && more {
@@ -119,17 +123,37 @@ func (m *masker) mask(buf []byte, carry int, more bool) (final, nextCarry int) {
 	return len(buf), max(0, covered-len(buf))
 }
 
-// matchAtoms returns the end of the longest form of atoms that starts at p in
-// buf, or -1. partial reports that buf ends inside a form that more bytes
-// could complete.
-func matchAtoms(buf []byte, p int, atoms []atom) (int, bool) {
-	if len(atoms) == 0 {
+// matchState is a point of a match of a secret: the offset in the text and
+// the index of the next atom.
+type matchState struct{ offset, atom int }
+
+// matchResult is what matchAtoms returns for a matchState.
+type matchResult struct {
+	end     int
+	partial bool
+}
+
+// matchAtoms returns the end of the longest form of atoms[k:] that starts at
+// p in buf, or -1. partial reports that buf ends inside a form that more bytes
+// could complete. memo keeps the result of each state of atoms in buf, so an
+// atom whose forms have several lengths, such as a backslash, costs one pass
+// per state rather than one per path to it.
+func matchAtoms(buf []byte, p int, atoms []atom, k int, memo map[matchState]matchResult) (int, bool) {
+	if k == len(atoms) {
 		return p, false
 	}
+	// The first atom starts each match once, so only later states are kept.
+	state := matchState{offset: p, atom: k}
+	if r, ok := memo[state]; ok && k > 0 {
+		return r.end, r.partial
+	}
 	end, partial := -1, false
-	for _, e := range atomForms(buf, p, atoms[0], &partial) {
-		n, part := matchAtoms(buf, e, atoms[1:])
+	for _, e := range atomForms(buf, p, atoms[k], &partial) {
+		n, part := matchAtoms(buf, e, atoms, k+1, memo)
 		end, partial = max(end, n), partial || part
+	}
+	if k > 0 {
+		memo[state] = matchResult{end: end, partial: partial}
 	}
 	return end, partial
 }
