@@ -805,6 +805,8 @@ func TestErrorBody(t *testing.T) {
 	assert.JSONEq(t, `{"type":"error","error":{"type":"dagu_relay_error","message":"path_not_allowed: no"}}`, string(body))
 	_, body = aigateway.ErrorBody(connection.ProtocolOpenAIChat, aigateway.Fail(aigateway.ReasonPathNotAllowed, "no"))
 	assert.JSONEq(t, `{"error":{"message":"path_not_allowed: no","type":"dagu_relay_error","code":"path_not_allowed"}}`, string(body))
+	_, body = aigateway.ErrorBody(connection.ProtocolGeminiGenerateContent, aigateway.Fail(aigateway.ReasonPathNotAllowed, "no"))
+	assert.JSONEq(t, `{"error":{"code":404,"message":"path_not_allowed: no","status":"NOT_FOUND"}}`, string(body))
 }
 
 // failureOnly returns the failure of a call of Do.

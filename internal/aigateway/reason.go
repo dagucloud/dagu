@@ -207,6 +207,11 @@ func errorBody(protocol connection.Protocol, f *Failure) (string, []byte) {
 		body = map[string]any{"type": "error", "error": map[string]any{
 			"type": "dagu_relay_error", "message": message,
 		}}
+	case connection.ProtocolGeminiGenerateContent:
+		status := f.Reason.Status()
+		body = map[string]any{"error": map[string]any{
+			"code": status, "message": message, "status": googleCode(status),
+		}}
 	default:
 		body = map[string]any{"type": "error", "error": map[string]any{
 			"type": "dagu_relay_error", "message": message,

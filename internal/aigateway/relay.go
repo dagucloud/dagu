@@ -16,6 +16,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,15 @@ import (
 
 // relaySecretBytes is the size of the secret of one attempt.
 const relaySecretBytes = 32
+
+// keyHeaders are the headers that carry the secret as it is, as a key of
+// the Anthropic and the Gemini APIs. The header authorization carries it
+// with the scheme Bearer.
+var keyHeaders = []string{"X-Api-Key", "X-Goog-Api-Key"}
+
+// keyParam is the query parameter that carries the secret, as a key of the
+// Gemini API.
+const keyParam = "key"
 
 // RelayTransport carries one request of a relay to the model gateway.
 type RelayTransport interface {
@@ -73,8 +83,8 @@ type Relay struct {
 type TurnLimit struct {
 	// Max is the number of model turns that the relay passes.
 	Max int
-	// IsTurn reports whether a POST request with header and body asks the
-	// model for a turn.
+	// IsTurn reports whether a request with header and body, of an
+	// operation that asks the model for an answer, asks for a turn.
 	IsTurn func(header http.Header, body []byte) bool
 }
 
@@ -181,15 +191,19 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	// The answer can start while the body still arrives, so a refusal reaches
 	// a client that stopped sending its body.
 	_ = rc.EnableFullDuplex()
+	// The secret goes no further than the relay.
 	header := req.Header.Clone()
-	header.Del("X-Api-Key")
+	for _, name := range keyHeaders {
+		header.Del(name)
+	}
 	header.Del("Authorization")
 	ctx := req.Context()
-	if r.turns != nil && req.Method == http.MethodPost {
+	if r.turns != nil && asksForAnswer(r.protocol, req.Method, req.URL.Path) {
 		ctx = withAdmit(ctx, func(body []byte) *Failure { return r.countTurn(req.Header, body) })
 	}
 	out := req.Clone(ctx)
 	out.Header = header
+	_, out.URL.RawQuery = cutKeyParam(req.URL.RawQuery)
 	// The server closes the request body after the answer, so no unread
 	// byte of it is read before a refusal goes out.
 	out.Body = io.NopCloser(req.Body)
@@ -235,9 +249,10 @@ func (r *Relay) enter() bool {
 	return true
 }
 
-// countTurn is the Admit of a POST of an attempt with a limit of model
-// turns. It counts a body that the gateway accepted when it asks the model
-// for a turn, and refuses a turn over the limit, so no provider gets it.
+// countTurn is the Admit of an answer request of an attempt with a limit
+// of model turns. It counts a body that the gateway accepted when it asks
+// the model for a turn, and refuses a turn over the limit, so no provider
+// gets it.
 func (r *Relay) countTurn(header http.Header, body []byte) *Failure {
 	if !r.turns.IsTurn(header, body) {
 		return nil
@@ -266,7 +281,8 @@ func (r *Relay) setFailure(err error) {
 
 // check refuses a request in absolute form, a CONNECT, a Host header other
 // than 127.0.0.1:<port> or localhost:<port>, and a request without the
-// secret in exactly one of x-api-key and authorization: Bearer.
+// secret in exactly one of x-api-key, x-goog-api-key, authorization: Bearer,
+// and the query parameter key.
 func (r *Relay) check(req *http.Request) *Failure {
 	if req.Method == http.MethodConnect {
 		return Fail(ReasonHostNotAllowed, "the method CONNECT is not allowed")
@@ -286,26 +302,47 @@ func (r *Relay) check(req *http.Request) *Failure {
 }
 
 // authorized reports whether the request carries the secret as its only
-// credential: one x-api-key, or one authorization with the scheme Bearer,
-// and no other line of either header. The comparison takes the same time
-// for each wrong value.
+// credential: one line of a key header, one authorization with the scheme
+// Bearer, or one query parameter key, and no other credential of these
+// forms. The comparison takes the same time for each wrong value.
 func (r *Relay) authorized(req *http.Request) bool {
-	keys, auths := req.Header.Values("X-Api-Key"), req.Header.Values("Authorization")
-	var candidate string
-	switch {
-	case len(keys) == 1 && len(auths) == 0:
-		candidate = keys[0]
-	case len(keys) == 0 && len(auths) == 1:
-		scheme, token, ok := strings.Cut(auths[0], " ")
+	candidates, _ := cutKeyParam(req.URL.RawQuery)
+	for _, name := range keyHeaders {
+		candidates = append(candidates, req.Header.Values(name)...)
+	}
+	for _, auth := range req.Header.Values("Authorization") {
+		scheme, token, ok := strings.Cut(auth, " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") {
 			return false
 		}
-		candidate = strings.TrimSpace(token)
-	default:
+		candidates = append(candidates, strings.TrimSpace(token))
+	}
+	if len(candidates) != 1 {
 		return false
 	}
-	sum := sha256.Sum256([]byte(candidate))
+	sum := sha256.Sum256([]byte(candidates[0]))
 	return subtle.ConstantTimeCompare(sum[:], r.secretSum[:]) == 1
+}
+
+// cutKeyParam returns the values of the parameter key of the query raw, and
+// raw without that parameter. The other parameters stay as sent, so the
+// gateway's check of the query still refuses a malformed one.
+func cutKeyParam(raw string) (values []string, rest string) {
+	if raw == "" {
+		return nil, ""
+	}
+	var kept []string
+	for param := range strings.SplitSeq(raw, "&") {
+		name, value, _ := strings.Cut(param, "=")
+		if decoded, err := url.QueryUnescape(name); err != nil || decoded != keyParam {
+			kept = append(kept, param)
+			continue
+		}
+		// A value that does not decode becomes "", which no secret is.
+		value, _ = url.QueryUnescape(value)
+		values = append(values, value)
+	}
+	return values, strings.Join(kept, "&")
 }
 
 // refuse answers a refusal of the relay in the error format of its protocol.

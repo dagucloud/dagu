@@ -28,7 +28,7 @@ import (
 // URLs and auth forms saved with it. *broker.Broker implements it.
 type KeySource interface {
 	ModelKey(ctx context.Context, conn *connection.Connection) (broker.ModelKey, error)
-	// ModelKeyRejected reports that the provider answered 401 to the key of
+	// ModelKeyRejected reports that the provider rejected the key of
 	// generation.
 	ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error
 }
@@ -256,7 +256,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		}
 	}
 	if req.Method == http.MethodPost && req.Connection.Model != nil {
-		if failure := checkModels(req.Connection.Name, req.Connection.Model.AllowedModels, body); failure != nil {
+		if failure := checkModels(req.Connection.Name, req.Connection.Model.AllowedModels, route, body); failure != nil {
 			return "", failure
 		}
 	}
@@ -279,9 +279,14 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		return "", failure
 	}
 
-	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, newMasker(maskedSecrets(key.Credential)), sink, &record)
+	// Gemini rejects a key with a 400 whose body names the cause.
+	var errorAnswer *prefixWriter
+	if req.Protocol == connection.ProtocolGeminiGenerateContent {
+		errorAnswer = &prefixWriter{limit: maxGeminiErrorBytes}
+	}
+	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, newMasker(maskedSecrets(key.Credential)), sink, &record, errorAnswer)
 	switch {
-	case record.Status == http.StatusUnauthorized:
+	case record.Status == http.StatusUnauthorized, errorAnswer != nil && geminiKeyInvalid(errorAnswer.buf):
 		// A late 401 to a rotated key changes nothing: the broker compares the
 		// generation that the request read.
 		if err := g.keys.ModelKeyRejected(context.WithoutCancel(ctx), req.Connection, key.Generation); err != nil {
@@ -326,8 +331,9 @@ func maskedSecrets(cred connection.ModelCredential) []string {
 // sink, with each secret of masker masked in its headers and body. It does not
 // follow a redirect, and it takes no encoded answer, since masking reads the
 // bytes as sent: either is an upstream_error. It sets the status and the
-// number of response bytes in the audit record.
-func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelFunc, httpReq *http.Request, masker *masker, sink ResponseSink, record *auditRecord) *Failure {
+// number of response bytes in the audit record. With errorAnswer, it also
+// writes there the masked body of an answer with an error status.
+func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelFunc, httpReq *http.Request, masker *masker, sink ResponseSink, record *auditRecord, errorAnswer *prefixWriter) *Failure {
 	origin := httpReq.URL.Scheme + "://" + httpReq.URL.Host
 	resp, err := g.client.Do(httpReq)
 	if err != nil {
@@ -348,7 +354,11 @@ func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelF
 		return g.classify(ctx, callCtx, origin, err)
 	}
 
-	total, failure := g.copyResponse(ctx, callCtx, cancel, origin, maskBody(resp.Body, masker), &firstByteSink{ResponseSink: sink, record: record})
+	body := maskBody(resp.Body, masker)
+	if errorAnswer != nil && resp.StatusCode >= http.StatusBadRequest {
+		body = io.TeeReader(body, errorAnswer)
+	}
+	total, failure := g.copyResponse(ctx, callCtx, cancel, origin, body, &firstByteSink{ResponseSink: sink, record: record})
 	record.ResponseBytes = total
 	return failure
 }
@@ -572,6 +582,8 @@ func setCredential(header http.Header, auth connection.Auth, key string) {
 	switch auth {
 	case connection.AuthXAPIKey:
 		header.Set("X-Api-Key", key)
+	case connection.AuthXGoogAPIKey:
+		header.Set("X-Goog-Api-Key", key)
 	case connection.AuthBearer:
 		header.Set("Authorization", "Bearer "+key)
 	}
