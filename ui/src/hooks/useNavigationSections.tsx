@@ -127,6 +127,11 @@ export function useNavigationSections(): {
         ]
       : []),
     {
+      to: '/skills',
+      text: t('navigation.skills'),
+      icon: <Sparkles size={16} />,
+    },
+    {
       to: '/dag-runs',
       text: t('navigation.executions'),
       icon: <History size={16} />,
@@ -218,11 +223,6 @@ export function useNavigationSections(): {
           to: '/base-config',
           text: t('navigation.baseConfig'),
           icon: <FileCog size={16} />,
-        },
-        {
-          to: '/skills',
-          text: t('navigation.skills'),
-          icon: <Sparkles size={16} />,
         },
         {
           to: '/calendars',

@@ -382,7 +382,6 @@ describe('sidebar menu', () => {
       ['Profiles & Secrets', '/profiles'],
       ['Integrations', '/integrations'],
       ['Base Config', '/base-config'],
-      ['Skills', '/skills'],
       ['Nodes', '/nodes'],
       ['Git Sync', '/git-sync'],
       ['Administration', '/administration'],
