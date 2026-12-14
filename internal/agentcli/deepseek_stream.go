@@ -5,12 +5,15 @@ package agentcli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -57,7 +60,7 @@ type deepseekUsage struct {
 
 // deepseekStream is what Dagu takes from the events of an attempt of dsh.
 type deepseekStream struct {
-	// calls are the names of the tool_call events, as tool_calls names them.
+	// calls are the names of the tools of the tool_call events.
 	calls []string
 	// usage sums the usage of each step_end that has one.
 	usage ir.ModelUsage
@@ -94,7 +97,7 @@ func (s *deepseekStream) readLine(line []byte) {
 	}
 	switch event.Type {
 	case "tool_call":
-		s.calls = append(s.calls, deepseekToolName(event.Tool))
+		s.calls = append(s.calls, event.Tool)
 	case "status":
 		if event.Phase == "step_end" && event.Usage != nil {
 			s.addUsage(*event.Usage)
@@ -167,10 +170,37 @@ func (s *deepseekStream) outcome(exitCode int) Outcome {
 	return Outcome{Kind: ir.AgentKindError, Reason: "turn_failed", Detail: detail}
 }
 
-// deepseekToolName returns the name in tool_calls of the tool that the CLI
-// named: a tool of a loopback MCP server without the prefix of its server,
-// glob and grep as search, and any other tool as the CLI named it.
-func deepseekToolName(name string) string {
+// deepseekToolCalls is the ToolCalls of dsh, whose stream names each call
+// that the model made, in order, one that the CLI refused included. A call
+// of a tool of a loopback MCP server takes the name of the call that the
+// server admitted: the first one not yet taken that dsh names as the stream
+// does. A call that a server admitted and the stream does not list comes
+// last.
+func deepseekToolCalls(t Transcript, calls []Call) []string {
+	taken := make([]bool, len(calls))
+	names := make([]string, 0, len(t.Calls)+len(calls))
+	for _, name := range t.Calls {
+		names = append(names, deepseekCallName(name, calls, taken))
+	}
+	for i, call := range calls {
+		if !taken[i] {
+			names = append(names, call.Tool)
+		}
+	}
+	return names
+}
+
+// deepseekCallName returns the name in tool_calls of a call of the tool
+// that dsh names name, and marks in taken the call of calls that it stands
+// for. A call that reached no server drops the prefix of its server, and
+// glob and grep are search.
+func deepseekCallName(name string, calls []Call, taken []bool) string {
+	for i, call := range calls {
+		if !taken[i] && deepseekPublicName(call) == name {
+			taken[i] = true
+			return call.Tool
+		}
+	}
 	for _, server := range []string{BridgeServer, GatewayServer} {
 		if tool, ok := strings.CutPrefix(name, mcpToolPrefix(server)); ok {
 			return tool
@@ -182,10 +212,28 @@ func deepseekToolName(name string) string {
 	return name
 }
 
-// deepseekToolCalls is the ToolCalls of dsh: the stream names each call
-// that the model made, in order, one the CLI refused included.
-func deepseekToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
+// deepseekPublicName returns the name that dsh gives the tool of call: its
+// name with the prefix of its server, with "_" for each UTF-16 unit that is
+// not an ASCII letter, a digit, "_", or "-". When that changes the name, or
+// it is longer than deepseekMaxToolName, dsh cuts it to end with "_" and a
+// hash of the server and the tool.
+func deepseekPublicName(call Call) string {
+	joined := mcpToolPrefix(call.Server) + call.Tool
+	var name strings.Builder
+	for _, r := range joined {
+		if r == '_' || r == '-' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' {
+			name.WriteRune(r)
+		} else {
+			name.WriteString(strings.Repeat("_", utf16.RuneLen(r)))
+		}
+	}
+	plain := name.String()
+	if plain == joined && len(plain) <= deepseekMaxToolName {
+		return plain
+	}
+	sum := sha256.Sum256([]byte(call.Server + "\x00" + call.Tool))
+	hash := hex.EncodeToString(sum[:])[:12]
+	return plain[:min(len(plain), deepseekMaxToolName-len(hash)-1)] + "_" + hash
 }
 
 // deepseekTurn is the IsTurn of dsh: each model request of an attempt asks

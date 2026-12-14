@@ -39,9 +39,8 @@ func init() {
 			Files:        deepseekConfig,
 		},
 		MCP: &MCP{
-			Prefix: mcpToolPrefix,
-			// dsh cuts a longer tool name and adds a hash to it.
-			MaxToolName: 64,
+			Prefix:      mcpToolPrefix,
+			MaxToolName: deepseekMaxToolName,
 			Deliver:     deepseekDeliver,
 		},
 		Agent: &Driver{
@@ -277,6 +276,9 @@ const (
 	// that dsh keeps, the longest delay of a timer of Node.js. A longer one
 	// ends the call at once.
 	deepseekMaxCallMs = math.MaxInt32
+	// deepseekMaxToolName is the longest name that dsh gives a tool of an
+	// MCP server. dsh cuts a longer name and ends it with a hash.
+	deepseekMaxToolName = 64
 )
 
 // deepseekTools are the tools of dsh that turn on each built-in tool of

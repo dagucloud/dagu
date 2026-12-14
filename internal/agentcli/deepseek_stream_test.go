@@ -100,3 +100,18 @@ func TestParseDeepseekStreamOutcome(t *testing.T) {
 		assert.Equal(t, tc.want, transcript.Outcome, name)
 	}
 }
+
+// dsh renames a tool of an MCP server whose name has a character other
+// than an ASCII letter, a digit, "_" or "-", so a call of it takes the name
+// of the call that the server admitted. A call that the server admitted and
+// the stream lost comes last. The names are those that dsh 0.3.0-rc.2 gave.
+func TestDeepseekToolCalls(t *testing.T) {
+	t.Parallel()
+	transcript := Transcript{Calls: []string{"mcp__dagu__dot_name-x_f22a26d7d74c", "read", "mcp__dagu______08744a8f5a2c"}}
+	calls := []Call{
+		{Server: BridgeServer, Tool: "dot.name-x"},
+		{Server: BridgeServer, Tool: "é😀"},
+		{Server: GatewayServer, Tool: "docs__search"},
+	}
+	assert.Equal(t, []string{"dot.name-x", "read", "é😀", "docs__search"}, deepseekToolCalls(transcript, calls))
+}
