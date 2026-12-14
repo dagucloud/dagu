@@ -38,6 +38,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/incident-policies': 'navigation.incidentRouting',
   '/dags': 'navigation.workflows',
   '/library': 'navigation.library',
+  '/skills': 'navigation.skills',
   '/search': 'navigation.search',
   '/base-config': 'navigation.baseConfig',
   '/calendars': 'navigation.calendars',
@@ -191,6 +192,17 @@ export function getBreadcrumbItems(
       items.push({
         label: decodePathSegment(segments[1]),
         to: `/library/${segments[1]}`,
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'skills') {
+    items.push({ label: t('navigation.skills'), to: '/skills' });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/skills/${segments[1]}`,
       });
     }
     return items;

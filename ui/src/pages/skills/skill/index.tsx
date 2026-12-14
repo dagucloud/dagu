@@ -1,0 +1,620 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import {
+  ArrowLeft,
+  Download,
+  FilePlus,
+  Save,
+  Trash2,
+  TriangleAlert,
+  Undo2,
+  Upload,
+} from 'lucide-react';
+import React from 'react';
+import { Link, useHref, useNavigate, useParams } from 'react-router-dom';
+import {
+  InlineLoadError,
+  LoadErrorState,
+  NotFoundState,
+  PageLoading,
+} from '@/components/PageStates';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { CopyButton } from '@/components/ui/copy-button';
+import { useErrorModal } from '@/components/ui/error-modal';
+import Title from '@/components/ui/title';
+import { AppBarContext } from '@/contexts/AppBarContext';
+import { useCanWrite } from '@/contexts/AuthContext';
+import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
+import { useLeaveGuardLinks } from '@/features/workflow-workspace/settings/useLeaveGuardLinks';
+import { useSettingsLeaveGuard } from '@/features/workflow-workspace/settings/useSettingsLeaveGuard';
+import { useClient, useQuery } from '@/hooks/api';
+import { useI18n } from '@/i18n/I18nProvider';
+import { formatBytes } from '@/lib/formatBytes';
+import { isNotFoundQueryError } from '@/lib/queryErrors';
+import { cn } from '@/lib/utils';
+import {
+  deleteSkill,
+  deleteSkillFile,
+  downloadSkills,
+  readSkillFile,
+  SKILL_FILE,
+  writeSkill,
+  writeSkillFile,
+  type SkillIssue,
+  type SkillTarget,
+  type WriteFailure,
+} from '../api';
+import { SKILLS_PATH, skillPath } from '../paths';
+import { RefusedBadge, SkillIssues } from '../SkillIssues';
+import { FileDialog } from './FileDialog';
+
+// Monaco is large: the list of skills never loads it.
+const MarkdownEditor = React.lazy(
+  () => import('@/components/editors/MarkdownEditor')
+);
+
+/** The text of a file and the hash of the skill version that holds it. */
+interface Loaded {
+  text: string;
+  hash: string;
+}
+
+/** Unsaved text, with the hash of the version that the edit started from. */
+interface Draft {
+  text: string;
+  base: string;
+}
+
+/**
+ * Shows one skill: SKILL.md, its files and its issues. A user who may write
+ * edits a text file, adds, replaces and deletes files, and deletes the skill.
+ */
+export default function SkillPage(): React.ReactElement {
+  const { name = '' } = useParams();
+  // Another skill starts with no draft.
+  return <Skill key={name} name={name} />;
+}
+
+function Skill({ name }: { name: string }): React.ReactElement {
+  const { t, ts } = useI18n();
+  const appBar = React.useContext(AppBarContext);
+  const remoteNode = appBar.selectedRemoteNode || 'local';
+  const client = useClient();
+  const navigate = useNavigate();
+  const { showError } = useErrorModal();
+  const canWrite = useCanWrite();
+  const target = React.useMemo<SkillTarget>(
+    () => ({ name, remoteNode }),
+    [name, remoteNode]
+  );
+
+  const { setTitle } = appBar;
+  React.useEffect(() => {
+    setTitle(t('navigation.skills'));
+  }, [setTitle, t]);
+
+  const detail = useQuery('/skills/{name}', {
+    params: { path: { name }, query: { remoteNode } },
+  });
+  const data = detail.data;
+
+  const [open, setOpen] = React.useState(SKILL_FILE);
+  const [draft, setDraft] = React.useState<Draft | null>(null);
+  // Set when a write met another version: no write until a reload.
+  const [conflict, setConflict] = React.useState(false);
+  const [failure, setFailure] = React.useState<{
+    message: string;
+    issues: SkillIssue[];
+  } | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [fileDialog, setFileDialog] = React.useState<{ path?: string } | null>(
+    null
+  );
+  // The file to delete, or the skill when path is absent.
+  const [deleting, setDeleting] = React.useState<{ path?: string } | null>(
+    null
+  );
+  const [reloads, setReloads] = React.useState(0);
+
+  const files = React.useMemo(
+    () => (data?.files ?? []).filter((file) => file.path !== SKILL_FILE),
+    [data?.files]
+  );
+  const openFile = files.find((file) => file.path === open);
+  const [fileText, primeFileText] = useSkillFileText(
+    target,
+    openFile?.text ? open : null,
+    `${data?.hash ?? ''}:${reloads}`
+  );
+
+  // A file that a reload or another writer removed closes.
+  React.useEffect(() => {
+    if (data && open !== SKILL_FILE && !openFile && !draft) {
+      setOpen(SKILL_FILE);
+    }
+  }, [data, open, openFile, draft]);
+
+  let loaded: Loaded | null = null;
+  if (data && open === SKILL_FILE) {
+    loaded = { text: data.content, hash: data.hash };
+  } else if (fileText && 'text' in fileText) {
+    loaded = fileText;
+  }
+  const dirty = draft !== null && draft.text !== loaded?.text;
+  const editable = canWrite && !busy && !conflict && loaded !== null;
+  // Other writes wait until the draft is saved or discarded, so that the
+  // draft keeps the version it started from.
+  const canChange = canWrite && !busy && !conflict && !dirty && !!data;
+
+  const { setDirty, guard, confirmDialog } = useSettingsLeaveGuard();
+  React.useEffect(() => {
+    setDirty('page', dirty);
+    return () => setDirty('page', false);
+  }, [dirty, setDirty]);
+  const register = useLeaveGuardHost()?.register;
+  React.useEffect(() => register?.(guard), [register, guard]);
+  const baseHref = useHref(skillPath(name)).replace(/\/+$/, '');
+  useLeaveGuardLinks({ dirty, baseHref, guard });
+
+  const fail = (outcome: WriteFailure) => {
+    if (outcome.kind === 'conflict') {
+      setConflict(true);
+      return;
+    }
+    setFailure({
+      message: outcome.message,
+      issues: outcome.kind === 'invalid' ? outcome.issues : [],
+    });
+  };
+
+  const save = async () => {
+    if (!draft || !dirty || !editable) return;
+    const path = open;
+    const text = draft.text;
+    setBusy(true);
+    setFailure(null);
+    const fallback = ts('The change was not saved.');
+    const outcome =
+      path === SKILL_FILE
+        ? await writeSkill(client, target, text, { hash: draft.base }, fallback)
+        : await writeSkillFile(
+            client,
+            target,
+            path,
+            new Blob([text]),
+            draft.base,
+            fallback
+          );
+    if (outcome.ok) {
+      if (path !== SKILL_FILE) {
+        primeFileText(path, `${outcome.result.hash}:${reloads}`, {
+          text,
+          hash: outcome.result.hash,
+        });
+      }
+      await detail.mutate();
+      setDraft(null);
+    } else {
+      fail(outcome);
+    }
+    setBusy(false);
+  };
+
+  const reload = async () => {
+    setDraft(null);
+    setConflict(false);
+    setFailure(null);
+    setReloads((count) => count + 1);
+    await detail.mutate();
+  };
+
+  const openPath = (path: string) => {
+    if (path === open) return;
+    guard(() => {
+      setDraft(null);
+      setFailure(null);
+      setOpen(path);
+    });
+  };
+
+  const writeFile = async (path: string, content: Blob) => {
+    const outcome = await writeSkillFile(
+      client,
+      target,
+      path,
+      content,
+      data?.hash ?? '',
+      ts('The file was not saved.')
+    );
+    if (outcome.ok) {
+      setFileDialog(null);
+      setFailure(null);
+      await detail.mutate();
+      setOpen(path);
+    } else if (outcome.kind === 'conflict') {
+      setFileDialog(null);
+      setConflict(true);
+    }
+    return outcome;
+  };
+
+  const confirmDelete = async () => {
+    if (!data || !deleting) return;
+    const path = deleting.path;
+    setBusy(true);
+    setFailure(null);
+    if (path === undefined) {
+      const outcome = await deleteSkill(
+        client,
+        target,
+        data.hash,
+        ts('The skill was not deleted.')
+      );
+      setBusy(false);
+      setDeleting(null);
+      if (outcome.ok) {
+        navigate(SKILLS_PATH, { replace: true });
+      } else {
+        fail(outcome);
+      }
+      return;
+    }
+    const outcome = await deleteSkillFile(
+      client,
+      target,
+      path,
+      data.hash,
+      ts('The file was not deleted.')
+    );
+    setDeleting(null);
+    if (outcome.ok) {
+      if (open === path) setOpen(SKILL_FILE);
+      await detail.mutate();
+    } else {
+      fail(outcome);
+    }
+    setBusy(false);
+  };
+
+  const download = async () => {
+    try {
+      await downloadSkills(client, remoteNode, [name]);
+    } catch (error) {
+      showError(
+        (error instanceof Error && error.message) || ts('The download failed'),
+        undefined,
+        ts('The download failed')
+      );
+    }
+  };
+
+  if (!data && detail.error) {
+    return isNotFoundQueryError(detail.error) ? (
+      <NotFoundState
+        title={ts('Skill not found')}
+        description={ts('This project has no skill named {name}.', { name })}
+        action={{ to: SKILLS_PATH, label: ts('Back to skills') }}
+      />
+    ) : (
+      <LoadErrorState
+        title={ts("Couldn't load the skill")}
+        error={detail.error}
+        onRetry={() => void detail.mutate()}
+      />
+    );
+  }
+  if (!data) return <PageLoading />;
+
+  const issues = [...data.errors, ...data.warnings];
+
+  let body: React.ReactNode;
+  if (open !== SKILL_FILE && openFile && !openFile.text) {
+    body = (
+      <p className="p-4 text-sm text-muted-foreground">
+        {ts('This file is not shown as text. Size: {size}.', {
+          size: formatBytes(openFile.size),
+        })}
+      </p>
+    );
+  } else if (fileText && 'error' in fileText) {
+    body = (
+      <div className="p-4">
+        <InlineLoadError
+          error={{ message: fileText.error }}
+          onRetry={() => setReloads((count) => count + 1)}
+        />
+      </div>
+    );
+  } else if (!loaded && !draft) {
+    body = <PageLoading />;
+  } else {
+    body = (
+      <React.Suspense fallback={<PageLoading />}>
+        <MarkdownEditor
+          value={draft?.text ?? loaded?.text ?? ''}
+          readOnly={!editable}
+          onChange={(value) => {
+            if (value === undefined || !loaded) return;
+            const base = loaded;
+            setDraft((previous) =>
+              previous
+                ? { ...previous, text: value }
+                : value === base.text
+                  ? null
+                  : { text: value, base: base.hash }
+            );
+          }}
+        />
+      </React.Suspense>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-64 space-y-1">
+          <Link
+            to={SKILLS_PATH}
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="size-3" />
+            {ts('Back to skills')}
+          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Title>{name}</Title>
+            {!data.summary.valid && <RefusedBadge />}
+          </div>
+          {data.summary.description && (
+            <p className="break-words text-sm text-muted-foreground">
+              {data.summary.description}
+            </p>
+          )}
+        </div>
+        <div className="flex gap-2">
+          <Button size="sm" onClick={() => void download()}>
+            <Download />
+            {ts('Download')}
+          </Button>
+          {canWrite && (
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={!canChange}
+              onClick={() => setDeleting({})}
+            >
+              <Trash2 />
+              {ts('Delete skill')}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {!canWrite && (
+        <p className="text-xs text-muted-foreground">
+          {ts('Read-only: your role cannot change skills.')}
+        </p>
+      )}
+
+      {conflict && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm"
+        >
+          <TriangleAlert className="size-4 shrink-0 text-warning" />
+          <span className="min-w-0 flex-1">
+            {ts(
+              'The skill changed on the server after you opened it. Nothing was saved. Reload to see the current version; this discards your change.'
+            )}
+          </span>
+          {draft && (
+            <CopyButton
+              size="sm"
+              text={draft.text}
+              label={ts('Copy my change')}
+            />
+          )}
+          <Button size="sm" onClick={() => void reload()}>
+            {ts('Reload')}
+          </Button>
+        </div>
+      )}
+
+      {failure && (
+        <div
+          role="alert"
+          className="space-y-1 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2"
+        >
+          <p className="text-sm text-destructive">
+            {failure.issues.length > 0
+              ? ts('The server refused the change.')
+              : failure.message}
+          </p>
+          <SkillIssues issues={failure.issues} />
+        </div>
+      )}
+
+      <SkillIssues issues={issues} />
+
+      <div className="grid gap-4 md:grid-cols-[240px_minmax(0,1fr)]">
+        <nav aria-label={ts('Files')} className="flex flex-col gap-1">
+          {[{ path: SKILL_FILE, size: undefined }, ...files].map((file) => (
+            <button
+              key={file.path}
+              type="button"
+              aria-current={file.path === open ? 'page' : undefined}
+              onClick={() => openPath(file.path)}
+              className={cn(
+                'flex items-center justify-between gap-2 rounded-md px-2 py-1 text-left font-mono text-xs hover:bg-muted',
+                file.path === open && 'bg-muted font-medium'
+              )}
+            >
+              <span className="min-w-0 break-all">{file.path}</span>
+              {file.size !== undefined && (
+                <span className="shrink-0 text-muted-foreground">
+                  {formatBytes(file.size)}
+                </span>
+              )}
+            </button>
+          ))}
+          {canWrite && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="justify-start"
+              disabled={!canChange}
+              onClick={() => setFileDialog({})}
+            >
+              <FilePlus />
+              {ts('Add a file')}
+            </Button>
+          )}
+        </nav>
+
+        <section className="card-obsidian flex min-w-0 flex-col">
+          <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+            <span className="min-w-0 flex-1 break-all font-mono text-xs">
+              {open}
+            </span>
+            {canWrite && (
+              <>
+                {dirty && (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => setDraft(null)}
+                  >
+                    <Undo2 />
+                    {ts('Discard')}
+                  </Button>
+                )}
+                {(open === SKILL_FILE || openFile?.text) && (
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    disabled={!dirty || !editable}
+                    onClick={() => void save()}
+                  >
+                    <Save />
+                    {ts('Save')}
+                  </Button>
+                )}
+                {open !== SKILL_FILE && openFile && (
+                  <>
+                    <Button
+                      size="xs"
+                      disabled={!canChange}
+                      onClick={() => setFileDialog({ path: open })}
+                    >
+                      <Upload />
+                      {ts('Replace')}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={!canChange}
+                      onClick={() => setDeleting({ path: open })}
+                    >
+                      <Trash2 />
+                      {ts('Delete file')}
+                    </Button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+          <div className="h-[60vh] min-h-[320px]">{body}</div>
+        </section>
+      </div>
+
+      {fileDialog && (
+        <FileDialog
+          path={fileDialog.path}
+          existing={new Set(files.map((file) => file.path))}
+          onWrite={writeFile}
+          onClose={() => setFileDialog(null)}
+        />
+      )}
+      <ConfirmDialog
+        title={
+          deleting?.path === undefined
+            ? ts('Delete skill {name}?', { name })
+            : ts('Delete {path}?', { path: deleting.path })
+        }
+        buttonText={ts('Delete')}
+        visible={deleting !== null}
+        dismissModal={() => !busy && setDeleting(null)}
+        cancelDisabled={busy}
+        submitDisabled={busy}
+        onSubmit={() => void confirmDelete()}
+        initialFocus="cancel"
+      >
+        {deleting?.path === undefined
+          ? ts('This deletes the folder of the skill {name} with every file.', {
+              name,
+            })
+          : ts('This deletes {path} from the skill {name}.', {
+              path: deleting.path,
+              name,
+            })}
+      </ConfirmDialog>
+      {confirmDialog}
+    </div>
+  );
+}
+
+/**
+ * Reads the text of a file of the skill once for each version, and lets a
+ * write set the text that it wrote, so the editor does not read it back.
+ */
+function useSkillFileText(
+  target: SkillTarget,
+  path: string | null,
+  version: string
+): [
+  Loaded | { error: string } | null,
+  (path: string, version: string, value: Loaded) => void,
+] {
+  const { ts } = useI18n();
+  const client = useClient();
+  const [state, setState] = React.useState<{
+    key: string;
+    value: Loaded | { error: string };
+  } | null>(null);
+  const key = path === null ? '' : `${path}\0${version}`;
+
+  // The key of a text that a write set; it is not read back.
+  const primed = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (path === null || primed.current === key) return;
+    const controller = new AbortController();
+    readSkillFile(client, target, path, controller.signal).then(
+      (value) => setState({ key, value }),
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        setState({
+          key,
+          value: {
+            error:
+              (error instanceof Error && error.message) ||
+              ts('The file could not be read.'),
+          },
+        });
+      }
+    );
+    return () => controller.abort();
+  }, [client, target, path, key, ts]);
+
+  const prime = React.useCallback(
+    (primedPath: string, primedVersion: string, value: Loaded) => {
+      const primedKey = `${primedPath}\0${primedVersion}`;
+      primed.current = primedKey;
+      setState({ key: primedKey, value });
+    },
+    []
+  );
+  return [state?.key === key ? state.value : null, prime];
+}
