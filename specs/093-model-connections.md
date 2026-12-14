@@ -1034,11 +1034,12 @@ model entry, a provider beside the connection, or a key of the
 environment. For a `harness.run` step with its own connection, one that
 it takes from `llm`, and one whose provider is a
 reference: `dagu validate` takes them and rejects a CLI with no adapter,
-`codex` fails admission on an `anthropic-messages` connection, and a
-local run fails the step before a fake CLI starts, with a provider key in
-the environment. With `ai.require_connections`, `dagu validate` rejects a
-`chat.completion` step on the old keys and a `harness.run` step on the
-CLI's own sign-in, and a run of them fails admission with
+`codex` fails admission on an `anthropic-messages` connection, and in a
+local run the fake CLI sends its requests through the relay, so the
+provider gets the connection's key and never a provider key of the
+environment (`conformance/spec094_ai_gateway`). With
+`ai.require_connections`, `dagu validate` rejects a `chat.completion`
+step on the old keys and a `harness.run` step on the CLI's own sign-in, and a run of them fails admission with
 `connection_required` before the first step. A value of the block `ai` out
 of range stops Dagu at start, an unknown key is a warning, and `dagu config
 --values` prints each key with its value and source. Each change that implements a part of this spec adds its
