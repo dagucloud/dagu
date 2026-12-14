@@ -136,20 +136,17 @@ func TestLocalAgentRunKeyRejected(t *testing.T) {
 		fixture, connection string
 		home                func(t *testing.T, baseURL string) []string
 		cli                 func(t *testing.T, dagu *harness.Runner, env []string) []string
-		codex               bool
 	}{
 		{"agent_run_retry.yaml", "anthropic-main", func(t *testing.T, baseURL string) []string {
 			env, _, _ := gatewayHome(t, baseURL)
 			return env
-		}, claudeEnv, false},
+		}, claudeEnv},
 		{"agent_run_codex_retry.yaml", "openai-team", func(t *testing.T, baseURL string) []string {
 			return codexHome(t, baseURL)
-		}, codexEnv, true},
+		}, codexEnv},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
-			if tc.codex {
-			}
 			fake := &provider{status: http.StatusUnauthorized}
 			env := tc.home(t, fake.start(t))
 			dagu := harness.NewRunner(t)
