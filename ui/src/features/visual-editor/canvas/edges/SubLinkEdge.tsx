@@ -2,10 +2,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { memo } from 'react';
-import { BaseEdge, useNodeBoxes, type EdgeProps } from '../engine';
+import {
+  BaseEdge,
+  useNodeBoxes,
+  type EdgeProps,
+  type NodeBox,
+} from '../engine';
 import type { SubPoint, SubSide } from '../subRow';
 import type { CanvasFlowEdge } from '../types';
 import { DASHED } from './dash';
+
+// The boxes by node id, built once for each set of boxes that all the links
+// share, so that a drag costs each link two lookups, not two scans.
+const byId = new WeakMap<readonly NodeBox[], Map<string, NodeBox>>();
+
+function boxIndex(boxes: readonly NodeBox[]): Map<string, NodeBox> {
+  let index = byId.get(boxes);
+  if (!index) {
+    index = new Map(boxes.map((box) => [box.id, box]));
+    byId.set(boxes, index);
+  }
+  return index;
+}
 
 /**
  * A smooth S from the side of the step that faces the sub-node to its entry.
@@ -31,10 +49,10 @@ export function subLinkPath(
  * no arrow and no button, and the pointer goes through it.
  */
 function SubLinkEdgeComponent({ id, data }: EdgeProps<CanvasFlowEdge>) {
-  const boxes = useNodeBoxes();
+  const boxes = boxIndex(useNodeBoxes());
   const link = data?.link;
-  const owner = boxes.find((box) => box.id === data?.edge.source);
-  const sub = boxes.find((box) => box.id === data?.edge.target);
+  const owner = data && boxes.get(data.edge.source);
+  const sub = data && boxes.get(data.edge.target);
   if (!link || !owner || !sub) {
     return null;
   }
