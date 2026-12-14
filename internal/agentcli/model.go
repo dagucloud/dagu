@@ -44,17 +44,11 @@ type ModelAdapter struct {
 	// for the relay at baseURL, which serves protocol, and options, the
 	// attempt's options. The CLI's environment gets them after Environ.
 	Config func(protocol connection.Protocol, baseURL string, options map[string]any) []string
-	// File, when set, is a file of the CLI's config.
-	File *ConfigFile
-}
-
-// ConfigFile is a file of the config of a CLI on a model connection. It is
-// the only file of a new folder that the variable Env names to the CLI.
-type ConfigFile struct {
-	Env string
-	// Content returns the name and the content of the file for the relay at
-	// baseURL, which serves protocol, and options, the attempt's options.
-	Content func(protocol connection.Protocol, baseURL string, options map[string]any) (name string, content []byte)
+	// Files, when set, returns the files of the CLI's config by name, for
+	// the relay at baseURL, which serves protocol, and options, the
+	// attempt's options. They go in the config directory of the attempt,
+	// where the CLI can also write.
+	Files func(protocol connection.Protocol, baseURL string, options map[string]any) map[string][]byte
 }
 
 // relayKeyEnv holds the relay secret for a CLI whose config names the

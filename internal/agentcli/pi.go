@@ -25,24 +25,25 @@ func init() {
 			Conflicts: []string{"api-key", "approve", "extension"},
 			Use:       usePiConnection,
 			Environ:   piEnvironment,
-			File:      &ConfigFile{Env: piAgentDirEnv, Content: piModels},
+			Files:     piConfig,
 		},
 	})
 }
 
 // The pi adapter of Spec 093 "Adapters": an attempt of pi on a model
-// connection selects the provider dagu of a models.json in a new
-// PI_CODING_AGENT_DIR of the attempt, which holds no login and no
-// settings. The provider points at the relay of the attempt and reads the
-// relay secret from a variable. The CLI keeps its sessions in the
-// attempt's config directory and loads no project-local files.
+// connection selects the provider dagu of a models.json in the config
+// directory of the attempt, its PI_CODING_AGENT_DIR, which holds no login
+// and no other settings. The provider points at the relay of the attempt
+// and reads the relay secret from a variable. The CLI keeps its state and
+// its sessions in that folder and loads no project-local files.
 
 const (
 	// piProvider is the provider of models.json that points at the relay.
 	piProvider = "dagu"
-	// piAgentDirEnv names the folder of pi's login, settings, and models.
+	// piAgentDirEnv names the folder of pi's login, settings, models, and
+	// sessions.
 	piAgentDirEnv = "PI_CODING_AGENT_DIR"
-	// piSessionDirEnv names the folder where pi writes its sessions.
+	// piSessionDirEnv names another folder where pi writes its sessions.
 	piSessionDirEnv = "PI_CODING_AGENT_SESSION_DIR"
 	// piPackageDirEnv names the package folder of pi, whose package.json
 	// can rename the variable of the agent folder.
@@ -91,14 +92,15 @@ func usePiConnection(a *Attempt, model string) {
 	a.Args = append(a.Args, "--provider", piProvider)
 }
 
-// piModels returns models.json with the provider dagu as its only
-// provider, which sends the requests of the model of options to the relay
-// at baseURL in protocol, with the secret of relayKeyEnv as its key. The
-// model reasons, and accepts every level up to xhigh, when options set a
-// thinking level, since pi lowers a level that the model does not declare.
-// pi expands variables and runs commands in the key and the headers only,
-// so the model ID, which a run can set, reaches the CLI as written.
-func piModels(protocol connection.Protocol, baseURL string, options map[string]any) (string, []byte) {
+// piConfig returns the config of pi in its agent folder: models.json with
+// the provider dagu as its only provider, which sends the requests of the
+// model of options to the relay at baseURL in protocol, with the secret of
+// relayKeyEnv as its key. The model reasons, and accepts every level up to
+// xhigh, when options set a thinking level, since pi lowers a level that
+// the model does not declare. pi expands variables and runs commands in the
+// key and the headers only, so the model ID, which a run can set, reaches
+// the CLI as written.
+func piConfig(protocol connection.Protocol, baseURL string, options map[string]any) map[string][]byte {
 	model, _ := options[piModelFlag].(string)
 	entry := map[string]any{"id": model}
 	if _, ok := options[piThinkingFlag]; ok {
@@ -111,16 +113,16 @@ func piModels(protocol connection.Protocol, baseURL string, options map[string]a
 		"apiKey":  "$" + relayKeyEnv,
 		"models":  []any{entry},
 	}}})
-	return piModelsFile, content
+	return map[string][]byte{piModelsFile: content}
 }
 
 // piEnvironment returns env with the relay secret as the only credential
-// of pi and sessionDir as its session folder. It drops PI_CODING_AGENT_DIR,
+// of pi and configDir as its agent folder. It drops PI_CODING_AGENT_DIR,
 // PI_CODING_AGENT_SESSION_DIR, and PI_PACKAGE_DIR, in any letter case, as
 // Windows reads them: the first names another login and other settings,
-// and the last can rename the first. The adapter's PI_CODING_AGENT_DIR and
-// the relay's address in its models.json follow.
-func piEnvironment(env []string, _, secret, sessionDir string) []string {
+// the second other sessions, and the last can rename the first. The
+// relay's address is in the models.json of configDir.
+func piEnvironment(env []string, _, secret, configDir string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
@@ -131,5 +133,5 @@ func piEnvironment(env []string, _, secret, sessionDir string) []string {
 		out = append(out, entry)
 	}
 	out = LoopbackNoProxy(out)
-	return append(out, piSessionDirEnv+"="+sessionDir, relayKeyEnv+"="+secret)
+	return append(out, piAgentDirEnv+"="+configDir, relayKeyEnv+"="+secret)
 }

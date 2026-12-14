@@ -43,8 +43,8 @@ func parsePiModels(t *testing.T, content []byte) piProviders {
 }
 
 // An attempt of pi on a model connection selects the provider dagu of the
-// models.json of a PI_CODING_AGENT_DIR of its own, which holds nothing
-// else, and keeps its sessions in another empty folder of its own. dagu
+// models.json of a PI_CODING_AGENT_DIR of its own, which holds only its
+// config and where the CLI can write its state and its sessions. dagu
 // points at the relay of the attempt and reads the relay secret from a
 // variable. The attempt gets the model of the DAG's llm block, its effort
 // as the thinking level, no project-local files, and no connection or
@@ -58,15 +58,12 @@ func TestPiConnection(t *testing.T) {
 
 	agentDir, secret := env["PI_CODING_AGENT_DIR"], env["MODEL_RELAY_API_KEY"]
 	assert.NotEqual(t, "/home/user/.pi/agent", agentDir)
-	assert.Equal(t, "models.json\n", run.file(t, "config"), "the folder holds no login and no settings")
-	sessionDir := env["PI_CODING_AGENT_SESSION_DIR"]
-	assert.NotEqual(t, "/home/user/.pi/sessions", sessionDir)
-	assert.NotEqual(t, agentDir, sessionDir, "the CLI writes no file beside its models.json")
-	assert.DirExists(t, sessionDir)
+	assert.Equal(t, "models.json\n", run.file(t, "config"), "the folder holds no login and no other settings")
+	assert.NotContains(t, env, "PI_CODING_AGENT_SESSION_DIR", "the sessions stay in the folder")
 	modelsPath := filepath.Join(agentDir, "models.json")
 	info, err := os.Stat(modelsPath)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o400), info.Mode().Perm())
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	content, err := os.ReadFile(modelsPath) //nolint:gosec // the test's own folder
 	require.NoError(t, err)
 	models := parsePiModels(t, content)
@@ -107,7 +104,6 @@ func TestPiConnection(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.True(t, closedByRelay(relayed), "the relay ends with the attempt")
 	assert.NoDirExists(t, agentDir)
-	assert.NoDirExists(t, sessionDir)
 	assert.NotContains(t, run.stdout.String()+run.stderr.String(), connectionKey)
 }
 
