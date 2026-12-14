@@ -171,7 +171,8 @@ func (a *storeMCPAttempt) Check(ctx context.Context, conn *connection.Connection
 	if conn.Grant == connection.GrantStatic {
 		_, err = tokens.StaticCredential(ctx, conn)
 	} else {
-		_, _, err = tokens.Token(ctx, conn, "", broker.StepMinTTL)
+		// A call gets its token when it is sent, so a check refreshes none.
+		err = tokens.Connected(ctx, conn)
 	}
 	if err != nil {
 		return callFailure(conn, toolcatalog.CredentialFailure(conn, err))

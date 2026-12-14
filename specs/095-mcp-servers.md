@@ -523,7 +523,8 @@ gateway in its process. A CLI reaches it through the
 - Before a catalog is saved, and before anything that the server returns
   reaches a worker, a model, a CLI, or a log, the gateway removes from it
   the static values, `resource` past its host, and each OAuth token that
-  it holds or mints. Of `resource`, the whole path past the host and the
+  it holds or mints. A token stays removed until every attempt that used
+  the connection while the token was sent has ended. Of `resource`, the whole path past the host and the
   whole query count where they end at a token boundary: the end of the
   text, or a byte other than a letter, a digit, or one of `-._~:`. Each
   segment of the path and each value of the query, as written and
@@ -679,11 +680,19 @@ A CLI step reaches the gateway of its attempt through one listener.
   - connections are on;
   - the attempt has not ended, and the step is a step of the DAG of the
     attempt's dispatched snapshot that has started and has not ended, by
-    the status that the worker reports;
+    the status that the worker reports. A worker reports a handler as
+    running before the handler runs. The status of a foreach item stays
+    on the worker, so a step of a foreach body counts as running while
+    its foreach step runs;
   - the connection resolves in the run's project, and the step names it
     in `mcp_servers`. When several steps of that DAG have the step's name,
     each of them names it, and the step gets only the tools and the
     `unattended` names that all of them allow.
+- A call or a check whose connection was removed, or replaced by another
+  of its name, since the attempt started gets `connection_changed`, before
+  any check of the connection that now has the name.
+- A check-only request reads the stored state alone: the connection, its
+  credential generation, and its status. It never refreshes a token.
 - The coordinator refuses a call of a tool that the step does not offer,
   with `tool_not_offered`, and of a write tool that the step's
   `unattended` does not name, with `approval_required`. While a call
@@ -693,20 +702,23 @@ A CLI step reaches the gateway of its attempt through one listener.
   or call: the tokens it sent, which stay removed from its answers, and
   the order of the calls to each server. It frees the state when the
   attempt reports its end or its lease is gone, so it holds one per
-  running attempt that uses the gateway.
+  running attempt that uses the gateway. A failed read of the storage
+  ends a call but frees no state.
 - A call that the worker sends to the coordinator holds the attempt with
   the proof of its dispatch, the step, the connection, the tool's name on
   the server, and the arguments, at most 1 MiB in all. Its answer holds
   the result after removal, or an error of [Errors](#errors), at most
   8 MiB in all. A catalog comes in pages of at most
-  4 MiB, and no listing mixes pages of two catalogs or of two credential
-  generations. The answer to a listing names the account of the
-  connection's credential of that generation, with every stored value
-  removed.
+  4 MiB, all fields included, and no listing mixes pages of two catalogs
+  or of two credential generations. A listing whose account or one tool
+  cannot fit in a page gets `result_too_large`. The answer to a listing
+  names the account of the connection's credential of that generation,
+  with every stored value removed.
 - A call whose answer the worker does not get within the 35 seconds of
   [Limits](#limits) gets `upstream_unavailable`. The worker cannot tell
   whether the server got the call, so the call counts as a call and not
-  as refused.
+  as refused. A failure that the coordinator answers states whether the
+  server may have received the call, and counts as in a local run.
 - A step uses the gateway on a worker only in the DAG of its own
   dispatched attempt. A step of a child DAG that runs in the process of
   its parent fails when it starts with `connection_forbidden`, and the
@@ -830,7 +842,7 @@ the step goes on.
 | `invalid_arguments` | Call | On `chat.completion`, the arguments are not a JSON object. The gateway does not send them |
 | `upstream_error` | Call | The server answered with an HTTP status that has no outcome of its own, such as 400 or 404, or did not answer as an MCP server, or its answer holds a stored value where removal would change the result ([Credentials](#credentials)) |
 | `tool_error` | Call | The server answered the call with an MCP error, which the agent gets after removal ([Calls](#calls)). An HTTP or transport failure keeps its own outcome |
-| `result_too_large` | Call | The answer is over 8 MiB, or its `structuredContent` is over the result limit |
+| `result_too_large` | Listing, call | The answer is over 8 MiB, or its `structuredContent` is over the result limit. On a worker, also a listing whose account or one tool does not fit in a page of 4 MiB |
 | `confirmation_required` | Call | The server sent a confirmation request, which the gateway declined. The error names the rule and the ways to let the action through that Spec 107 [Confirmation Requests](107-connections.md#confirmation-requests) lists for `mcp.call` |
 
 ## Examples
