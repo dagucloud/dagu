@@ -154,45 +154,50 @@ func TestAttempt_CompactionKeepsReadersWhole(t *testing.T) {
 }
 
 // Replacing a file is not atomic for readers on Windows: a read there can
-// find the status file missing while a compaction renames a new one over it,
-// so it looks for the file again a few times before it fails, unless the
-// attempt directory is gone too. Elsewhere the rename is atomic, and a
-// missing file fails the read at once.
+// find the status file missing while a compaction renames its temporary file
+// over it. The read looks again while that temporary file is there, and once
+// more after it is gone, without waiting. Elsewhere the rename is atomic, and
+// a missing file fails the read at once.
 func TestStatusReadRetriesMissingFile(t *testing.T) {
 	t.Parallel()
 
-	file := filepath.Join(t.TempDir(), JSONLStatusFile)
-	// read reports how often a read of path that finds no file the first
+	dir := t.TempDir()
+	file := filepath.Join(dir, JSONLStatusFile)
+	// read reports how often a read of file that finds no file the first
 	// failures times is tried, and how it ends.
-	read := func(path string, failures int) (int, error) {
+	read := func(failures int) (int, error) {
 		tries := 0
-		err := retryTransientStatusRead(path, func() error {
+		err := retryReplacedStatusRead(file, func() error {
 			tries++
 			if tries <= failures {
-				return &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
+				return &os.PathError{Op: "open", Path: file, Err: os.ErrNotExist}
 			}
 			return nil
 		})
 		return tries, err
 	}
 
-	tries, err := read(file, statusMissingRetries)
+	tries, err := read(1)
 	if runtime.GOOS != "windows" {
 		require.ErrorIs(t, err, os.ErrNotExist)
 		assert.Equal(t, 1, tries)
 		return
 	}
+	// A compaction that ended since the miss left the new file in place.
 	require.NoError(t, err)
+	tries, err = read(2)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Equal(t, 2, tries)
 
-	// A file that stays missing fails the read after those few retries.
-	tries, err = read(file, statusMissingRetries+1)
+	// While the temporary file of a compaction is there, the read looks
+	// again a few times.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "compact_1.tmp"), nil, 0o600))
+	tries, err = read(statusMissingRetries)
+	require.NoError(t, err)
+	assert.Equal(t, statusMissingRetries+1, tries)
+	tries, err = read(statusMissingRetries + 1)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Equal(t, statusMissingRetries+1, tries)
-
-	// A file whose attempt directory is gone fails the read at once.
-	tries, err = read(filepath.Join(filepath.Dir(file), "removed", JSONLStatusFile), 1)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	assert.Equal(t, 1, tries)
 }
 
 // A record larger than the limit is not compacted at each write.
