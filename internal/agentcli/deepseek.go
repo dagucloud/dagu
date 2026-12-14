@@ -12,7 +12,9 @@ func init() {
 		Name: "deepseek",
 		Harness: Invocation{
 			Binary: "dsh", PrefixArgs: []string{"--profile", "headless"}, FoldScript: true,
-			Prompt: Prompt{Mode: ir.HarnessPromptModeArg, Position: ir.HarnessPromptPositionAfterFlags},
+			// The prompt follows "--", so a prompt that starts with "-" is
+			// never an option.
+			Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "--", Position: ir.HarnessPromptPositionAfterFlags},
 		},
 	})
 }
