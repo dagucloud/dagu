@@ -160,10 +160,10 @@ var allowedRequestHeaders = []string{
 }
 
 // filterRequestHeaders returns the headers of the allowed list. A request with
-// content-encoding, on any of its lines, gives a failure. It returns the size
-// of the kept headers, names and values, for the limit.
+// a content-encoding field, even an empty one, gives a failure. It returns the
+// size of the kept headers, names and values, for the limit.
 func filterRequestHeaders(in http.Header) (http.Header, int, *Failure) {
-	if slices.ContainsFunc(in.Values("Content-Encoding"), func(v string) bool { return strings.TrimSpace(v) != "" }) {
+	if len(in.Values("Content-Encoding")) > 0 {
 		return nil, 0, Fail(ReasonRequestNotAllowed, "a request with content-encoding is not allowed")
 	}
 	out := http.Header{}
