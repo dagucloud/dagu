@@ -262,6 +262,22 @@ describe('APIKeysPage', () => {
     return JSON.parse(init.body as string);
   }
 
+  /**
+   * Opens the service-account picker of a form. The picker stays disabled
+   * until the account list answers, and a click on it before then opens
+   * nothing.
+   */
+  async function openAccountPicker(
+    user: ReturnType<typeof userEvent.setup>,
+    form: HTMLElement
+  ) {
+    const picker = within(form).getByRole('combobox', {
+      name: 'Service account',
+    });
+    await waitFor(() => expect(picker).toBeEnabled());
+    await user.click(picker);
+  }
+
   // A service account's key takes the account's access, so the form asks
   // for the account instead of access and an owner.
   it('creates a key for a service account', async () => {
@@ -297,9 +313,7 @@ describe('APIKeysPage', () => {
       within(dialog).getByRole('button', { name: 'Service account' })
     );
     expect(within(dialog).queryByLabelText('Owner User ID')).toBeNull();
-    await user.click(
-      within(dialog).getByRole('combobox', { name: 'Service account' })
-    );
+    await openAccountPicker(user, dialog);
     await user.click(await screen.findByRole('option', { name: 'ci-bot' }));
     expect(within(dialog).getByText('operator')).toBeVisible();
     fireEvent.change(within(dialog).getByLabelText('Name'), {
@@ -357,9 +371,7 @@ describe('APIKeysPage', () => {
     await user.click(
       within(form).getByRole('button', { name: 'Service account' })
     );
-    await user.click(
-      within(form).getByRole('combobox', { name: 'Service account' })
-    );
+    await openAccountPicker(user, form);
     await user.click(await screen.findByRole('option', { name: 'ci-bot' }));
     await user.click(
       within(form).getByRole('button', { name: 'New service account' })
@@ -431,9 +443,7 @@ describe('APIKeysPage', () => {
     let answer: (value: unknown) => void = () => undefined;
     client.POST.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     const form = await openServiceAccountKeyForm(user);
-    await user.click(
-      within(form).getByRole('combobox', { name: 'Service account' })
-    );
+    await openAccountPicker(user, form);
     await user.click(await screen.findByRole('option', { name: 'ci-bot' }));
     await user.click(within(form).getByRole('button', { name: 'Create key' }));
 
