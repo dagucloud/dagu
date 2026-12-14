@@ -160,6 +160,7 @@ export function MCPConnectionStep({
   onDraft,
   urlRef,
   credential,
+  credentials,
   apps,
   appsError,
   onRetryApps,
@@ -176,6 +177,8 @@ export function MCPConnectionStep({
   urlRef: React.RefObject<HTMLInputElement | null>;
   /** The value fields of a static credential. */
   credential: StaticCredentialForm;
+  /** The credentials offered; a choice shows only when there are several. */
+  credentials: readonly MCPCredential[];
   /** Every app the server lists, or undefined until they load. */
   apps: OAuthApp[] | undefined;
   appsError: unknown;
@@ -248,20 +251,17 @@ export function MCPConnectionStep({
         }
       />
 
-      <CredentialChoice
-        kinds={[
-          MCPCredential.signIn,
-          MCPCredential.token,
-          MCPCredential.headers,
-          MCPCredential.none,
-        ]}
-        value={draft.credential}
-        onChange={(kind) => {
-          // A value typed for another choice is never sent.
-          credential.clear();
-          onDraft({ ...draft, credential: kind });
-        }}
-      />
+      {credentials.length > 1 && (
+        <CredentialChoice
+          kinds={credentials}
+          value={draft.credential}
+          onChange={(kind) => {
+            // A value typed for another choice is never sent.
+            credential.clear();
+            onDraft({ ...draft, credential: kind });
+          }}
+        />
+      )}
       <StaticCredentialFields kind={draft.credential} form={credential} />
 
       {signIn && (

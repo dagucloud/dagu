@@ -63,7 +63,7 @@ import {
   defaultGrant,
   oauth2DraftReady,
 } from './OAuth2Steps';
-import { MCPClientChoice, MCPCredential } from './mcp';
+import { MCPClientChoice, MCPCredential, MCP_CREDENTIALS } from './mcp';
 import {
   EMPTY_MODEL_DRAFT,
   type ModelDraft,
@@ -224,6 +224,7 @@ export function NewConnectionDialog({
   workspace,
   existing,
   offers = EVERY_PROVIDER,
+  mcpCredentials = MCP_CREDENTIALS,
   open,
   onClose,
   onCreated,
@@ -234,6 +235,11 @@ export function NewConnectionDialog({
   existing: string[];
   /** Whether the gallery offers provider; every provider by default. */
   offers?: (provider: ConnectionProviderName) => boolean;
+  /**
+   * The credentials that the MCP wizard offers, which include Sign in, its
+   * first choice; every one by default.
+   */
+  mcpCredentials?: readonly MCPCredential[];
   open: boolean;
   onClose: () => void;
   /** Called with the connection as the server created it, once closed. */
@@ -691,6 +697,7 @@ export function NewConnectionDialog({
               onDraft={setMCP}
               urlRef={urlRef}
               credential={staticCredential}
+              credentials={mcpCredentials}
               apps={appList?.apps}
               appsError={appsError}
               onRetryApps={() => void reloadApps()}

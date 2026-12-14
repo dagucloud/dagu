@@ -51,7 +51,7 @@ import {
 import { KeyState } from './ModelSettings';
 import { NewConnectionDialog } from './NewConnectionDialog';
 import { SharedKeyList } from './SharedKeys';
-import { StaticSummary } from './StaticMCP';
+import { StaticSummary, toolListingFetch } from './StaticMCP';
 import { worksWith } from './model';
 
 const COLUMN_COUNT = 4;
@@ -121,6 +121,8 @@ function ConnectionList(): React.ReactElement {
             path: { name: created.name },
             query: { workspace: created.workspace, remoteNode: LOCAL_NODE },
           },
+          // The row reads the catalog once the listing has stored it.
+          fetch: toolListingFetch,
         })
         .catch(() => undefined);
     }

@@ -133,6 +133,9 @@ function ConnectionDetails(): React.ReactElement {
   if (!data) return <PageLoading />;
   return (
     <ConnectionView
+      // Another connection's page starts afresh, so no dialog, field, or
+      // result of the last one carries over.
+      key={`${data.workspace}/${data.name}`}
       connection={data}
       onChanged={() => void mutate()}
       // A failed read keeps the last data, so a removed connection is
@@ -255,16 +258,18 @@ function ConnectionView({
         }))
       );
       if (isModel) models.refresh();
-      if (isStatic) {
-        setReconnects((count) => count + 1);
-        onChanged();
-      }
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : ts('The test failed.')
       );
     } finally {
       setTesting(false);
+      // A static connection's test may change its status, also when it
+      // fails, as after a rejected credential.
+      if (isStatic) {
+        setReconnects((count) => count + 1);
+        onChanged();
+      }
     }
   }
 
@@ -541,8 +546,9 @@ function ConnectionView({
         <RotateCredentialsDialog
           connection={connection}
           onClose={() => setRotatingCredentials(false)}
-          onRotated={() => {
-            // The rotation listed the tools with the new values.
+          onSettled={() => {
+            // A rotation that wrote the values changed the status, also
+            // when its answer is an error.
             setReconnects((count) => count + 1);
             onChanged();
           }}

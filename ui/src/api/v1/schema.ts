@@ -11816,7 +11816,7 @@ export interface components {
              * @description When the stored catalog was listed.
              */
             listedAt?: string;
-            /** @description Why the last listing of the catalog failed, while this server process holds the failure, for 30 seconds. */
+            /** @description Why the last listing of the catalog failed, while this server process holds the failure, for 30 seconds: a fixed text of the outcome for a static connection, and one fixed text for an OAuth connection, which holds no text of the server. */
             error?: string;
         };
         ConnectionHeader: {

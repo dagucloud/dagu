@@ -288,9 +288,15 @@ type Summary struct {
 	ListedAt time.Time
 	Tools    int
 	// Error is why the catalog's last listing failed, while this process
-	// holds the failure.
+	// holds the failure: the fixed text of a static connection's outcome,
+	// and one fixed text for any other connection, whose server's own text
+	// could hold its token.
 	Error string
 }
+
+// listingFailed stands for the held failure of an OAuth connection's
+// listing in a Summary.
+const listingFailed = "the last listing of the tools failed; list them again to see why"
 
 // Summarize returns the summary of the catalog that the readers of conn,
 // an mcp connection, share. generation is the credential generation in
@@ -318,7 +324,10 @@ func (r *Reader) Summarize(ctx context.Context, conn *connection.Connection, gen
 		s.Listed, s.ListedAt, s.Tools = true, catalog.ListedAt, len(catalog.Tools)
 	}
 	if err := r.heldFailure(conn, t); err != nil {
-		s.Error = err.Error()
+		s.Error = listingFailed
+		if t.static {
+			s.Error = err.Error()
+		}
 	}
 	return s, nil
 }

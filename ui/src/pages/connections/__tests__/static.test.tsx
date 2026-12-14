@@ -26,6 +26,9 @@ const URL_WITH_KEY = 'https://mcp.example.com/mcp?api_key=k1';
 const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
   bodies: {} as Record<string, unknown[]>,
+  // The fetch that each request asked the client to use in place of its
+  // own, by route.
+  fetches: {} as Record<string, unknown>,
   role: 'manager',
 }));
 
@@ -38,9 +41,13 @@ class ApiFailure {
 }
 
 function call(method: string) {
-  return async (path: string, init: { params?: unknown; body?: unknown }) => {
+  return async (
+    path: string,
+    init: { params?: unknown; body?: unknown; fetch?: unknown }
+  ) => {
     const key = `${method} ${path}`;
     (mocks.bodies[key] ??= []).push(init?.body);
+    if (init?.fetch) mocks.fetches[key] = init.fetch;
     const handler = mocks.routes[key];
     if (!handler) {
       return {
@@ -193,6 +200,7 @@ beforeEach(() => {
     'GET /connections': () => ({ connections: [] }),
   };
   mocks.bodies = {};
+  mocks.fetches = {};
   mocks.role = UserRole.manager;
 });
 
@@ -281,6 +289,8 @@ describe('static MCP wizard', () => {
     expect(await within(row).findByText(/3 tools/)).toBeVisible();
     expect(row).toHaveTextContent('Connected');
     expect(mocks.bodies['GET /connections/{name}/tools']).toHaveLength(1);
+    // The listing waits for the server's own deadline, not the default.
+    expect(mocks.fetches['GET /connections/{name}/tools']).toBeDefined();
   });
 
   // The server's refusal shows as it came, and the token leaves its field,
@@ -377,6 +387,38 @@ describe('static MCP connection page', () => {
   // Rotation asks for every value again: the header rows keep the current
   // names with empty values, and a rotation to a token sends an empty set
   // of headers, which removes them.
+  // A rotation that the server refuses after it wrote the values still
+  // changed the status: the page reads it again behind the dialog, which
+  // keeps the error.
+  it('reads the connection again after a refused rotation', async () => {
+    const user = userEvent.setup();
+    const refusal = 'the server rejected the new credential';
+    let record = staticConnection({ tokenSet: true });
+    mocks.routes['GET /connections/{name}'] = () => record;
+    mocks.routes['GET /connections/{name}/tools'] = () => tools('search');
+    mocks.routes['PATCH /connections/{name}'] = () => {
+      record = staticConnection({
+        tokenSet: true,
+        status: ConnectionStatus.needs_reconnect,
+      });
+      return new ApiFailure(409, { code: 'conflict', message: refusal });
+    };
+    renderAt('/connections/tracker?workspace=ops');
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Rotate credentials' })
+    );
+    const dialog = await screen.findByRole('dialog');
+    await fill(user, within(dialog).getByLabelText('Token'), 'tok-2');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Rotate credentials' })
+    );
+
+    expect(await within(dialog).findByText(refusal)).toBeVisible();
+    expect(await screen.findByText('Credential rejected')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Token')).toHaveValue('');
+  });
+
   it('rotates a rejected credential', async () => {
     const user = userEvent.setup();
     let record = staticConnection({
@@ -456,5 +498,31 @@ describe('static MCP connection page', () => {
     expect(mocks.bodies['PATCH /connections/{name}']).toEqual([
       { headers: {}, resource: URL_WITH_KEY },
     ]);
+  });
+
+  // A Test that the server refuses may still have changed the status, as
+  // after a 401, so the page reads the connection again and keeps the
+  // error.
+  it('reads the connection again after a failed Test', async () => {
+    const user = userEvent.setup();
+    const refusal =
+      'connection "tracker": the server rejected the stored credential; rotate the credentials';
+    let record = staticConnection({ tokenSet: true });
+    mocks.routes['GET /connections/{name}'] = () => record;
+    mocks.routes['GET /connections/{name}/tools'] = () => tools('search');
+    mocks.routes['POST /connections/{name}/test'] = () => {
+      record = staticConnection({
+        tokenSet: true,
+        status: ConnectionStatus.needs_reconnect,
+      });
+      return new ApiFailure(409, { code: 'conflict', message: refusal });
+    };
+    renderAt('/connections/tracker?workspace=ops');
+
+    await user.click(await screen.findByRole('button', { name: 'Test' }));
+
+    expect(await screen.findByText('Credential rejected')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(refusal);
+    expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
   });
 });

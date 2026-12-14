@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { fetchWithTimeout } from '@/lib/requestTimeout';
 import { Loader2 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { BLANK_URL, ServerURLField } from './MCPSteps';
@@ -29,6 +30,15 @@ const ROTATION_KINDS = [
   MCPCredential.headers,
   MCPCredential.none,
 ] as const;
+
+// The server ends a listing of the tools within two minutes, waits for
+// another listing included; a request waits a little longer.
+const TOOL_LISTING_TIMEOUT_MS = (120 + 10) * 1000;
+
+/** The fetch of a request that may list a connection's tools. */
+export function toolListingFetch(request: Request): Promise<Response> {
+  return fetchWithTimeout(request, undefined, TOOL_LISTING_TIMEOUT_MS);
+}
 
 function headerNames(connection: Connection): string[] {
   return (connection.headers ?? []).map((header) => header.name);
@@ -132,11 +142,12 @@ export function StaticSettings({
 export function RotateCredentialsDialog({
   connection,
   onClose,
-  onRotated,
+  onSettled,
 }: {
   connection: Connection;
   onClose: () => void;
-  onRotated: () => void;
+  /** Called once each request settles, whatever its outcome. */
+  onSettled: () => void;
 }): React.ReactElement {
   const client = useClient();
   const { ts } = useI18n();
@@ -192,11 +203,11 @@ export function RotateCredentialsDialog({
       setURL(BLANK_URL);
       setSaving(false);
     }
+    onSettled();
     if (failure) {
       setError(failure);
       return;
     }
-    onRotated();
     onClose();
   }
 

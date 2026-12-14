@@ -45,6 +45,14 @@ export enum MCPCredential {
   none = 'none',
 }
 
+/** Every credential of a new mcp connection, in the order offered. */
+export const MCP_CREDENTIALS: readonly MCPCredential[] = [
+  MCPCredential.signIn,
+  MCPCredential.token,
+  MCPCredential.headers,
+  MCPCredential.none,
+];
+
 /**
  * The problem with raw as an MCP server URL, or null when it is HTTPS and
  * holds no credential or fragment. The rules are those of CanonicalResource
