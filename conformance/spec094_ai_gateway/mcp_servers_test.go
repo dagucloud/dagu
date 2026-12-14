@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -421,7 +422,9 @@ steps:
 	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
 	// The token record of the connection keeps its account as it is, and
 	// only that field may hold the header value.
-	tokenRecord := filepath.Join(coordinatorHome, "data", "connection-tokens", "ops", "docs.json")
+	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(coordinatorHome, "data")}}).ProjectPaths(project.DefaultName)
+	require.NoError(t, err)
+	tokenRecord := filepath.Join(paths.SettingsDir, "connection-tokens", "docs.json")
 	leaked := append([]string{mcpSecret, mcpTenant}, secrets...)
 	var stored []*ir.Node
 	for _, dir := range []string{workerHome, workerTmp, coordinatorHome, dagu.ProjectPath(".")} {
