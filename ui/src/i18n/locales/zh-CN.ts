@@ -1549,6 +1549,18 @@ export const baseChinese = {
     '此版本的 Dagu 中，{action} 步骤无法使用 MCP 服务器。',
   'Edit this in YAML': '请在 YAML 中编辑',
   'Entry {number}': '条目 {number}',
+  'DAG tools': 'DAG 工具',
+  'Add a DAG': '添加 DAG',
+  'Search DAGs': '搜索 DAG',
+  'No matching DAGs': '没有匹配的 DAG',
+  'Loading DAGs…': '正在加载 DAG…',
+  "Couldn't load the DAGs.": '无法加载 DAG。',
+  'Type to find more DAGs.': '输入以查找更多 DAG。',
+  'Set by the model': '由模型设置',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'tools 的列表形式已弃用。在此处修改会将其改写为 dags。',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    '这些 DAG 工具通过锚点、别名或合并键共享 YAML。请在 YAML 中编辑。',
   'Only the agent CLI claude can use MCP servers in this version of Dagu.':
     '此版本的 Dagu 中，只有智能体 CLI claude 可以使用 MCP 服务器。',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':

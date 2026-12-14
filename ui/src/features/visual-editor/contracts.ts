@@ -190,6 +190,18 @@ export type DagEditOp =
       path: (string | number)[];
       yaml: string;
     }
+  /**
+   * Rewrites the deprecated list form of `with.tools`, a list of DAG names,
+   * to entries of `with.dags` in the same order, in front of the entries
+   * that `dags` holds, then sets or removes `fields` as `setStepFields`
+   * does, in one edit. Each name keeps its node, with its quotes and
+   * comments.
+   */
+  | {
+      kind: 'convertToolsListForm';
+      step: StepKey;
+      fields: { path: (string | number)[]; value: unknown }[];
+    }
   | {
       kind: 'setRouteTargets';
       step: StepKey;
