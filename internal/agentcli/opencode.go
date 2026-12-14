@@ -4,10 +4,13 @@
 package agentcli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -39,11 +42,12 @@ func init() {
 			Deliver:     openCodeDeliver,
 		},
 		Agent: &Driver{
-			Build:  openCodeCommand,
-			Read:   parseOpenCodeStream,
-			System: &SystemInput{File: true},
-			Tools:  openCodeTools,
-			Skills: SkillTools{},
+			Preflight: checkOpenCodeHost,
+			Build:     openCodeCommand,
+			Read:      parseOpenCodeStream,
+			System:    &SystemInput{File: true},
+			Tools:     openCodeTools,
+			Skills:    SkillTools{},
 			// The step limit of the CLI ends a run with no sign in its
 			// stream, so the relay keeps the limit.
 			Turns:         RelayTurns{IsTurn: openCodeTurnRequest},
@@ -382,6 +386,40 @@ type openCodeServer struct {
 	Timeout  struct {
 		Execution int64 `json:"execution"`
 	} `json:"timeout"`
+}
+
+// openCodeHostConfigs returns the folder of the configuration of the system
+// that opencode reads on this OS, and the files of its managed preferences
+// on macOS. opencode loads them after the configs of the attempt, so they
+// rank above them, and no switch of the CLI skips them.
+func openCodeHostConfigs() []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{
+			"/Library/Application Support/opencode",
+			"/Library/Managed Preferences/ai.opencode.managed.plist",
+			"/Library/Managed Preferences/*/ai.opencode.managed.plist",
+		}
+	case "windows":
+		drive := filepath.VolumeName(cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`))
+		return []string{filepath.Join(drive+`\`, "ProgramData", "opencode")}
+	}
+	return []string{"/etc/opencode"}
+}
+
+// checkOpenCodeHost fails a step of opencode before its CLI starts while the
+// host has a configuration of the system that opencode reads. Such a
+// configuration can change the model route, add an MCP server, a plugin or
+// a skill, or allow a tool to the agent of the attempt.
+func checkOpenCodeHost() error {
+	path, err := firstCodexHostConfig(openCodeHostConfigs())
+	if err != nil {
+		return fmt.Errorf("agent.run: check the configuration of opencode on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("agent.run: opencode reads %s of the host, which can change the model route, the tools or the skills of the CLI; an opencode step does not run while it exists", path)
+	}
+	return nil
 }
 
 // openCodeCommand is the Command of opencode: the command of an attempt for
