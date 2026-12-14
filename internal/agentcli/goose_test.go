@@ -81,3 +81,29 @@ func TestGooseCommand(t *testing.T) {
 		"response": {"json_schema": {"type": "object", "properties": {"v": {"type": "string", "description": "{{ d }}"}}}}
 	}`, string(recipe))
 }
+
+// The environment of the deployment can give goose another provider, host,
+// key, or config in any letter case. The step drops them, and the key of
+// each provider that the adapter selects is the relay secret.
+func TestGooseEnvironment(t *testing.T) {
+	t.Parallel()
+	env := gooseEnvironment([]string{
+		"PATH=/usr/bin",
+		"GOOSE_PROVIDER=databricks",
+		"goose_lead_model=gpt-4o",
+		"OPENAI_API_KEY=key",
+		"Openai_Host=http://egress-proxy:8080",
+		"ANTHROPIC_API_KEY=key",
+		"HTTPS_PROXY=http://egress-proxy:3128",
+	}, "http://127.0.0.1:4242", "the-secret", "/tmp/root")
+	assert.Equal(t, []string{
+		"PATH=/usr/bin",
+		"HTTPS_PROXY=http://egress-proxy:3128",
+		"NO_PROXY=127.0.0.1,localhost",
+		"no_proxy=127.0.0.1,localhost",
+		"GOOSE_PATH_ROOT=/tmp/root",
+		"GOOSE_DISABLE_KEYRING=1",
+		"ANTHROPIC_API_KEY=the-secret",
+		"OPENAI_API_KEY=the-secret",
+	}, env)
+}
