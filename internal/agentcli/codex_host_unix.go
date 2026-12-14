@@ -30,5 +30,5 @@ func codexHostConfig() (string, error) {
 			"/Library/Managed Preferences/com.openai.codex.plist",
 			"/Library/Managed Preferences/*/com.openai.codex.plist")
 	}
-	return firstCodexHostConfig(paths)
+	return firstHostConfig(paths)
 }

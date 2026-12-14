@@ -44,7 +44,7 @@ func codexHostConfig() (string, error) {
 		programData = `C:\ProgramData`
 	}
 	dir := filepath.Join(programData, "OpenAI", "Codex")
-	return firstCodexHostConfig([]string{
+	return firstHostConfig([]string{
 		filepath.Join(dir, "config.toml"), filepath.Join(dir, "requirements.toml"), filepath.Join(dir, "skills"),
 	})
 }

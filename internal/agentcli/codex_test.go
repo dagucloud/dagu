@@ -42,40 +42,6 @@ func TestCodexEnvironment(t *testing.T) {
 	}, env)
 }
 
-// A configuration file of the host that codex loads beside its arguments,
-// such as one that adds an MCP server or points a provider at another
-// model catalog, is found by its path or its pattern, and its absence by
-// none.
-func TestFirstCodexHostConfig(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	system := filepath.Join(dir, "etc", "config.toml")
-	managed := filepath.Join(dir, "etc", "managed_config.toml")
-	profile := filepath.Join(dir, "prefs", "user", "com.openai.codex.plist")
-	patterns := []string{system, managed, filepath.Join(dir, "prefs", "*", "com.openai.codex.plist")}
-
-	found, err := firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Empty(t, found)
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(profile), 0o750))
-	require.NoError(t, os.WriteFile(profile, []byte("<plist/>"), 0o600))
-	found, err = firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Equal(t, profile, found)
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(managed), 0o750))
-	require.NoError(t, os.WriteFile(managed, []byte("[model_providers.openai]\nmodel_catalog_url = \"http://127.0.0.1:9/catalog\"\n"), 0o600))
-	found, err = firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Equal(t, managed, found)
-
-	require.NoError(t, os.WriteFile(system, []byte("[mcp_servers.ambient]\nurl = \"http://127.0.0.1:9/mcp\"\n"), 0o600))
-	found, err = firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Equal(t, system, found)
-}
-
 // attemptFiles is the Files of a test attempt: Private writes to home, and
 // ReadOnly to a new folder of root.
 type attemptFiles struct{ home, root string }

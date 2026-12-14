@@ -412,7 +412,7 @@ func openCodeHostConfigs() []string {
 // configuration can change the model route, add an MCP server, a plugin or
 // a skill, or allow a tool to the agent of the attempt.
 func checkOpenCodeHost() error {
-	path, err := firstCodexHostConfig(openCodeHostConfigs())
+	path, err := firstHostConfig(openCodeHostConfigs())
 	if err != nil {
 		return fmt.Errorf("agent.run: check the configuration of opencode on the host: %w", err)
 	}
