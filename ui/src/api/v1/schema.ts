@@ -11759,6 +11759,7 @@ export interface components {
             tokenSet?: boolean;
             /** @description static mcp only: the name of each header the connection sends. No response holds a value or a value derived from it. */
             headers?: components["schemas"]["ConnectionHeader"][];
+            catalog?: components["schemas"]["ConnectionCatalogSummary"];
             /** @description model only: the preset ID, or custom. */
             preset?: string;
             /** @description model only: each protocol the connection serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it. */
@@ -11805,6 +11806,18 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /** @description mcp only, in GET /connections, for developer or above in the workspace: the tool catalog that GET /connections/{name}/tools serves, as stored for the connection's current credential. It is read without a request to the MCP server. */
+        ConnectionCatalogSummary: {
+            /** @description The number of tools of the stored catalog. Absent when none is stored, as before the first listing or after a rotation. */
+            toolCount?: number;
+            /**
+             * Format: date-time
+             * @description When the stored catalog was listed.
+             */
+            listedAt?: string;
+            /** @description Why the last listing of the catalog failed, while this server process holds the failure, for 30 seconds: a fixed text of the outcome for a static connection, and one fixed text for an OAuth connection, which holds no text of the server. */
+            error?: string;
         };
         ConnectionHeader: {
             /** @description The header's name, in lower case. */

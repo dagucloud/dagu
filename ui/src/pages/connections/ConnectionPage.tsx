@@ -49,6 +49,7 @@ import {
 } from './ModelSettings';
 import { hasModelsUrl } from './model';
 import { OAuth2Settings } from './OAuth2Settings';
+import { RotateCredentialsDialog, StaticSettings } from './StaticMCP';
 import {
   type Connection,
   type ConnectionPageState,
@@ -132,6 +133,9 @@ function ConnectionDetails(): React.ReactElement {
   if (!data) return <PageLoading />;
   return (
     <ConnectionView
+      // Another connection's page starts afresh, so no dialog, field, or
+      // result of the last one carries over.
+      key={`${data.workspace}/${data.name}`}
       connection={data}
       onChanged={() => void mutate()}
       // A failed read keeps the last data, so a removed connection is
@@ -186,6 +190,7 @@ function ConnectionView({
   const route = connectRoute(connection);
   const fetchToken = useFetchToken();
   const isModel = connection.provider === ConnectionProviderName.model;
+  const isStatic = connection.grant === ConnectionGrant.static;
   // The presets tell whether a model connection has a models URL, which
   // Reload and Test read.
   const { data: providers } = useQuery(
@@ -202,6 +207,16 @@ function ConnectionView({
     : false;
   const models = useModelCatalog(connection, canTest && hasModels === true);
   const [rotating, setRotating] = useState(false);
+  const [rotatingCredentials, setRotatingCredentials] = useState(false);
+  // A model connection's test reads its models, which tells why a rejected
+  // key fails, so it needs a models URL, not connected. A static
+  // connection's test lists its tools, which connects a pending one, while
+  // one whose credential was rejected needs a rotation.
+  const testable = isModel
+    ? hasModels
+    : isStatic
+      ? connected || connection.status === ConnectionStatus.pending
+      : connected;
 
   async function reload() {
     setActionError(null);
@@ -233,14 +248,14 @@ function ConnectionView({
         throw new Error(error?.message || ts('The test failed.'));
       }
       // A model connection's one result is its read of the models, which
-      // also saved the catalog.
+      // also saved the catalog; a static connection's is its listing of
+      // the tools, which may change its status.
+      const unnamed = isModel ? ts('Models') : ts('MCP server');
       setProbes(
-        isModel
-          ? data.services.map((probe) => ({
-              ...probe,
-              service: probe.service || ts('Models'),
-            }))
-          : data.services
+        data.services.map((probe) => ({
+          ...probe,
+          service: probe.service || unnamed,
+        }))
       );
       if (isModel) models.refresh();
     } catch (err) {
@@ -249,6 +264,12 @@ function ConnectionView({
       );
     } finally {
       setTesting(false);
+      // A static connection's test may change its status, also when it
+      // fails, as after a rejected credential.
+      if (isStatic) {
+        setReconnects((count) => count + 1);
+        onChanged();
+      }
     }
   }
 
@@ -276,6 +297,7 @@ function ConnectionView({
           <ConnectionStatusBadge
             status={connection.status}
             provider={connection.provider}
+            grant={connection.grant}
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -314,6 +336,16 @@ function ConnectionView({
                 {ts('Rotate key')}
               </Button>
             )}
+          {canManage && isStatic && (
+            <Button
+              size="sm"
+              variant={connected ? 'default' : 'primary'}
+              onClick={() => setRotatingCredentials(true)}
+            >
+              <KeyRound className="h-4 w-4" />
+              {ts('Rotate credentials')}
+            </Button>
+          )}
           {canTest && hasModels && (
             <Button
               size="sm"
@@ -328,9 +360,7 @@ function ConnectionView({
               {ts('Reload')}
             </Button>
           )}
-          {/* A model connection's test reads its models, which tells why a
-              rejected key fails, so it needs a models URL, not connected. */}
-          {canTest && (isModel ? hasModels : connected) && (
+          {canTest && testable && (
             <Button size="sm" disabled={testing} onClick={() => void test()}>
               {testing ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -418,6 +448,8 @@ function ConnectionView({
           connection={connection}
           onChanged={onChanged}
         />
+      ) : isStatic ? (
+        <StaticSettings connection={connection} />
       ) : connection.provider === ConnectionProviderName.mcp ? (
         <MCPSettings connection={connection} />
       ) : isModel ? (
@@ -510,6 +542,19 @@ function ConnectionView({
         />
       )}
 
+      {canManage && isStatic && rotatingCredentials && (
+        <RotateCredentialsDialog
+          connection={connection}
+          onClose={() => setRotatingCredentials(false)}
+          onSettled={() => {
+            // A rotation that wrote the values changed the status, also
+            // when its answer is an error.
+            setReconnects((count) => count + 1);
+            onChanged();
+          }}
+        />
+      )}
+
       <ConfirmModal
         title={ts('Remove connection')}
         buttonText={ts('Remove')}
@@ -530,6 +575,13 @@ function ConnectionView({
             <p>
               {ts(
                 'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
+                { name: connection.name }
+              )}
+            </p>
+          ) : isStatic ? (
+            <p>
+              {ts(
+                'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.',
                 { name: connection.name }
               )}
             </p>
