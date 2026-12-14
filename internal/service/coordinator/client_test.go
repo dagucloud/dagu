@@ -858,6 +858,34 @@ func TestClientSendsNoProjectCallToRefusedCoordinator(t *testing.T) {
 	assert.Zero(t, olderStatusCalls.Load())
 }
 
+// A client for a worker's attempt of another project names that attempt in
+// its run status reads, so the coordinator can check the caller's lease.
+func TestClientInAttemptSendsCallerWithStatusRead(t *testing.T) {
+	t.Parallel()
+
+	callers := make(chan *coordinatorv1.CallerAttempt, 1)
+	service := &mockCoordinatorService{
+		getRunStatusFunc: func(_ context.Context, req *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			callers <- req.GetCaller()
+			return &coordinatorv1.GetDAGRunStatusResponse{}, nil
+		},
+	}
+	registry, err := coordinator.NewStaticRegistry(startMockServers(t, service))
+	require.NoError(t, err)
+	run := coordinator.WorkerAttempt{
+		WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Project: dispatch.ProjectScope{ID: "weather"},
+	}
+	client := coordinator.InAttempt(coordinator.New(registry, coordinator.DefaultConfig()), run)
+
+	_, err = client.GetDAGRunStatus(guardedContext(t), "forecast", "run-1", nil)
+	require.NoError(t, err)
+	caller := <-callers
+	require.NotNil(t, caller)
+	assert.Equal(t, "worker-1", caller.GetWorkerId())
+	assert.Equal(t, "key-1", caller.GetAttemptKey())
+	assert.Equal(t, "attempt-1", caller.GetAttemptId())
+}
+
 // startMockServers serves each of services and returns their addresses.
 func startMockServers(t *testing.T, services ...*mockCoordinatorService) []string {
 	t.Helper()

@@ -272,6 +272,11 @@ func TestGetDAGRunStatusAuthorizesWorker(t *testing.T) {
 		AttemptKey: "key-1", AttemptID: "attempt-1", WorkerID: "worker-1", CertificateID: "cert-a",
 		DAGRun: ir.NewDAGRunRef("caller", "run-0"), Project: weather, LastHeartbeatAt: time.Now().UnixMilli(),
 	}))
+	// The worker also holds an attempt of the default project.
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: "key-2", AttemptID: "attempt-2", WorkerID: "worker-1", CertificateID: "cert-a",
+		DAGRun: ir.NewDAGRunRef("caller", "run-2"), LastHeartbeatAt: time.Now().UnixMilli(),
+	}))
 	ca, err := LoadOrCreatePeerCA(filepath.Join(t.TempDir(), "peer", "ca.pem"))
 	require.NoError(t, err)
 	h := NewHandler(HandlerConfig{
@@ -297,6 +302,7 @@ func TestGetDAGRunStatusAuthorizesWorker(t *testing.T) {
 		{name: "CertificateWithoutCaller", ctx: withCertificate("cert-a"), refused: true},
 		{name: "AcceptingCertificate", ctx: withCertificate("cert-a"), caller: held},
 		{name: "OtherCertificate", ctx: withCertificate("cert-b"), caller: held, refused: true},
+		{name: "OtherProjectLease", ctx: withCertificate("cert-a"), caller: &coordinatorv1.CallerAttempt{WorkerId: "worker-1", AttemptKey: "key-2", AttemptId: "attempt-2"}, refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, err := h.GetDAGRunStatus(tc.ctx, &coordinatorv1.GetDAGRunStatusRequest{
