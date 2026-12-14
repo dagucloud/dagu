@@ -5,14 +5,17 @@ package agentcli
 
 import (
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // openCodeContent is the part of OPENCODE_CONFIG_CONTENT that the adapter
@@ -124,4 +127,59 @@ func TestOpenCodeConfigModelID(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(content, "{env:"), "only the adapter's own apiKey is a reference")
 		assert.Equal(t, map[string]map[string]any{model: {}}, parseOpenCodeContent(t, content).Providers["dagu"].Models)
 	}
+}
+
+// An attempt of opencode on its model connection runs the agent dagu of the
+// config of the attempt in the process of the CLI, with the prompt as its
+// stdin, so a prompt that starts with "-" is no option. The first rule of
+// the agent denies every action, and later ones allow the tools of the
+// loopback MCP servers and the built-in tools of the step, with the deny
+// patterns of shell after its allow patterns. A call of an MCP tool may
+// last as long as the step, up to the longest delay of a JavaScript timer.
+func TestOpenCodeCommand(t *testing.T) {
+	t.Parallel()
+	servers := []Server{
+		{Name: BridgeServer, URL: "http://127.0.0.1:1/mcp", Secret: "s1", Tools: []string{"lookup"}, CallTimeout: 90*time.Second + 1},
+		{Name: GatewayServer, URL: "http://127.0.0.1:2/mcp", Secret: "s2", Tools: []string{"docs__search"}},
+	}
+	delivery, err := openCodeDeliver(servers, memFiles{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"TOOL_BRIDGE_AUTH=s1", "MCP_GATEWAY_AUTH=s2"}, delivery.Env)
+
+	attempt := Attempt{Options: map[string]any{"effort": "high"}}
+	useOpenCodeConnection(&attempt, "claude-sonnet-4-6")
+	files := memFiles{}
+	command, err := openCodeCommand(Input{
+		Attempt: attempt, Files: files, Prompt: "-review the diff", SystemFile: "/read-only/system.md",
+		Tools: &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Write: true, Edit: true,
+			Shell: &ir.BuiltinShell{Allow: []string{"git diff *"}, Deny: []string{"git diff --output*"}}}},
+		Servers: servers, MCP: delivery,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"run", "--format", "json", "--agent", "dagu", "--model", "dagu/claude-sonnet-4-6#high", "--standalone", "--title", "dagu",
+	}, command.Args)
+	assert.Equal(t, []string{"OPENCODE_CONFIG=/read-only/opencode.json"}, command.Env)
+	stdin, err := io.ReadAll(command.Stdin)
+	require.NoError(t, err)
+	assert.Equal(t, "-review the diff", string(stdin))
+	assert.JSONEq(t, `{
+		"agents": {"dagu": {"mode": "primary", "permissions": [
+			{"action": "*", "resource": "*", "effect": "deny"},
+			{"action": "dagu_lookup", "resource": "*", "effect": "allow"},
+			{"action": "dagu-gateway_docs__search", "resource": "*", "effect": "allow"},
+			{"action": "read", "resource": "*", "effect": "allow"},
+			{"action": "edit", "resource": "*", "effect": "allow"},
+			{"action": "shell", "resource": "git diff *", "effect": "allow"},
+			{"action": "shell", "resource": "git diff --output*", "effect": "deny"}
+		]}},
+		"mcp": {"servers": {
+			"dagu": {"type": "remote", "url": "http://127.0.0.1:1/mcp", "headers": {"Authorization": "Bearer {env:TOOL_BRIDGE_AUTH}"},
+				"oauth": false, "codemode": false, "protocol": "legacy", "timeout": {"execution": 90001}},
+			"dagu-gateway": {"type": "remote", "url": "http://127.0.0.1:2/mcp", "headers": {"Authorization": "Bearer {env:MCP_GATEWAY_AUTH}"},
+				"oauth": false, "codemode": false, "protocol": "legacy", "timeout": {"execution": 2147483647}}
+		}},
+		"instructions": ["/read-only/system.md"],
+		"snapshots": false
+	}`, string(files["opencode.json"]))
 }

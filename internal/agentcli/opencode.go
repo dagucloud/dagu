@@ -5,9 +5,12 @@ package agentcli
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -28,6 +31,25 @@ func init() {
 			Use:       useOpenCodeConnection,
 			Environ:   openCodeEnvironment,
 			Config:    openCodeConfig,
+		},
+		MCP: &MCP{
+			Prefix: openCodeToolPrefix,
+			// opencode passes a tool name of any length to the model.
+			MaxToolName: math.MaxInt,
+			Deliver:     openCodeDeliver,
+		},
+		Agent: &Driver{
+			Build:  openCodeCommand,
+			Read:   parseOpenCodeStream,
+			System: &SystemInput{File: true},
+			Tools:  openCodeTools,
+			Skills: SkillTools{},
+			// The step limit of the CLI ends a run with no sign in its
+			// stream, so the relay keeps the limit.
+			Turns:         RelayTurns{IsTurn: openCodeTurnRequest},
+			BridgeMissed:  openCodeBridgeMissed,
+			GatewayMissed: openCodeGatewayMissed,
+			ToolCalls:     openCodeToolCalls,
 		},
 	})
 }
@@ -263,4 +285,216 @@ func openCodeEnvironment(env []string, _, secret, home string) []string {
 	}
 	return append(out, openCodeNoProjectConfigEnv+"=1", openCodeNoClaudeCodeEnv+"=1", openCodeNoModelsFetchEnv+"=1",
 		relayKeyEnv+"="+secret)
+}
+
+// The opencode driver of Spec 091, "The provider opencode": `opencode run
+// --format json` reads the prompt from stdin and writes one JSON event per
+// line. The config of the attempt, a file that the CLI loads below the
+// config of its adapter, defines the agent dagu that the attempt runs, which
+// may use only the tools of the loopback MCP servers of the attempt and the
+// built-in tools of the step. The tool bridge also serves the skills of the
+// step, which the system text lists.
+
+const (
+	// openCodeConfigEnv names the file of the config of the attempt.
+	openCodeConfigEnv = "OPENCODE_CONFIG"
+	// openCodeAgent is the agent of the config of the attempt.
+	openCodeAgent = "dagu"
+	// openCodeShell is the permission of the shell tool, whose resource is
+	// a command.
+	openCodeShell = "shell"
+	// openCodeMaxCallMillis is the longest time limit of a call of an MCP
+	// tool that the CLI keeps: the longest delay of a JavaScript timer.
+	openCodeMaxCallMillis = math.MaxInt32
+)
+
+// openCodeTools are the permissions of opencode that turn on each built-in
+// tool of Spec 090. The tools write and edit of the CLI share the
+// permission edit.
+var openCodeTools = ToolControl{
+	"read":   {"read"},
+	"write":  {"edit"},
+	"edit":   {"edit"},
+	"search": {"grep", "glob"},
+	"shell":  {openCodeShell},
+}
+
+// openCodeServerEntry is how the config of an attempt names a loopback MCP
+// server, and the variable from which it reads the secret of the server.
+type openCodeServerEntry struct {
+	key     string
+	authEnv string
+}
+
+// openCodeServers are the loopback MCP servers that opencode takes, by
+// their names. opencode names a tool of a server <key>_<tool>, so a key
+// holds no "_": the name of a tool of one server never starts with the
+// prefix of another. A variable whose name starts with DAGU_ would not
+// reach the process of an agent step.
+var openCodeServers = map[string]openCodeServerEntry{
+	BridgeServer:  {key: "dagu", authEnv: "TOOL_BRIDGE_AUTH"},
+	GatewayServer: {key: "dagu-gateway", authEnv: "MCP_GATEWAY_AUTH"},
+}
+
+// openCodeServerOf returns the entry of the loopback MCP server name.
+func openCodeServerOf(name string) (openCodeServerEntry, error) {
+	entry, ok := openCodeServers[name]
+	if !ok {
+		return openCodeServerEntry{}, fmt.Errorf("opencode takes no MCP server %q", name)
+	}
+	return entry, nil
+}
+
+// openCodeAgentConfig is the config of an attempt beyond that of its
+// adapter.
+type openCodeAgentConfig struct {
+	Agents       map[string]openCodeAgentEntry `json:"agents"`
+	MCP          *openCodeMCP                  `json:"mcp,omitempty"`
+	Instructions []openCodeText                `json:"instructions,omitempty"`
+	// Snapshots is false: no one reverts a step of an attempt, and each
+	// snapshot copies the files of the working directory to the data home
+	// of the attempt.
+	Snapshots bool `json:"snapshots"`
+}
+
+// openCodeAgentEntry is the agent dagu of the config of an attempt.
+type openCodeAgentEntry struct {
+	Mode        string         `json:"mode"`
+	Permissions []openCodeRule `json:"permissions"`
+}
+
+// openCodeMCP holds the loopback MCP servers of an attempt.
+type openCodeMCP struct {
+	Servers map[string]openCodeServer `json:"servers"`
+}
+
+// openCodeServer is a loopback MCP server in the config of an attempt.
+type openCodeServer struct {
+	Type    string            `json:"type"`
+	URL     openCodeText      `json:"url"`
+	Headers map[string]string `json:"headers"`
+	// OAuth is false: the server takes the secret of its header only.
+	OAuth bool `json:"oauth"`
+	// Codemode is false, so each tool of the server is a tool of the model.
+	Codemode bool `json:"codemode"`
+	// Protocol is legacy, which starts with the initialize handshake.
+	Protocol string `json:"protocol"`
+	Timeout  struct {
+		Execution int64 `json:"execution"`
+	} `json:"timeout"`
+}
+
+// openCodeCommand is the Command of opencode: the command of an attempt for
+// in, with the options of its adapter and the prompt as its stdin. The CLI
+// reads the prompt from stdin, so a prompt that starts with "-" is never an
+// option. It runs the agent of the config of the attempt, which it reads
+// from a file of the attempt.
+func openCodeCommand(in Input) (Command, error) {
+	config, err := openCodeAttemptConfig(in)
+	if err != nil {
+		return Command{}, err
+	}
+	path, err := in.Files.ReadOnly("opencode.json", config)
+	if err != nil {
+		return Command{}, err
+	}
+	args := slices.Concat([]string{"run", "--format", "json", "--agent", openCodeAgent},
+		in.Attempt.Args, openCodeHarness.Flags(in.Attempt.Options))
+	return Command{
+		Args:  args,
+		Env:   []string{openCodeConfigEnv + "=" + path},
+		Stdin: strings.NewReader(in.Prompt),
+	}, nil
+}
+
+// openCodeAttemptConfig returns the config of the attempt of in: the agent
+// dagu, the loopback MCP servers, and the file of the system text, which
+// the CLI appends to its own.
+func openCodeAttemptConfig(in Input) ([]byte, error) {
+	config := openCodeAgentConfig{
+		Agents: map[string]openCodeAgentEntry{openCodeAgent: {Mode: "primary", Permissions: openCodePermissions(in)}},
+	}
+	for _, server := range in.Servers {
+		known, err := openCodeServerOf(server.Name)
+		if err != nil {
+			return nil, err
+		}
+		entry := openCodeServer{
+			Type: "remote", URL: openCodeText(server.URL), Protocol: "legacy",
+			Headers: map[string]string{"Authorization": "Bearer {env:" + known.authEnv + "}"},
+		}
+		entry.Timeout.Execution = openCodeCallMillis(server.CallTimeout)
+		if config.MCP == nil {
+			config.MCP = &openCodeMCP{Servers: map[string]openCodeServer{}}
+		}
+		config.MCP.Servers[known.key] = entry
+	}
+	if in.SystemFile != "" {
+		config.Instructions = []openCodeText{openCodeText(in.SystemFile)}
+	}
+	return json.Marshal(config)
+}
+
+// openCodePermissions returns the permissions of the agent dagu for in. The
+// first rule denies every action, and each later one allows a tool of a
+// loopback MCP server or a built-in tool of the step. The shell tool is
+// allowed only through the patterns of the step, and the deny patterns come
+// last, so they win.
+func openCodePermissions(in Input) []openCodeRule {
+	rules := []openCodeRule{denyOpenCode("*", "*")}
+	for _, server := range in.Servers {
+		for _, tool := range server.Tools {
+			rules = append(rules, allowOpenCode(openCodeToolPrefix(server.Name)+tool, "*"))
+		}
+	}
+	if in.Tools == nil || in.Tools.Builtin == nil {
+		return rules
+	}
+	b := in.Tools.Builtin
+	for _, action := range openCodeTools.Settings(b) {
+		if action != openCodeShell {
+			rules = append(rules, allowOpenCode(action, "*"))
+		}
+	}
+	if b.Shell != nil {
+		for _, pattern := range b.Shell.Allow {
+			rules = append(rules, allowOpenCode(openCodeShell, pattern))
+		}
+		for _, pattern := range b.Shell.Deny {
+			rules = append(rules, denyOpenCode(openCodeShell, pattern))
+		}
+	}
+	return rules
+}
+
+// openCodeCallMillis returns the time limit of the CLI for one call of a
+// tool of a loopback MCP server whose CallTimeout is timeout, in
+// milliseconds: timeout, or openCodeMaxCallMillis for none or a longer one.
+func openCodeCallMillis(timeout time.Duration) int64 {
+	if timeout <= 0 {
+		return openCodeMaxCallMillis
+	}
+	return min(int64((timeout+time.Millisecond-1)/time.Millisecond), openCodeMaxCallMillis)
+}
+
+// openCodeDeliver is the Deliver of opencode: the secret of each of servers
+// in the variable that the config of the attempt names for it. The command
+// of the attempt writes the servers in that config.
+func openCodeDeliver(servers []Server, _ Files) (Delivery, error) {
+	var delivery Delivery
+	for _, server := range servers {
+		known, err := openCodeServerOf(server.Name)
+		if err != nil {
+			return Delivery{}, err
+		}
+		delivery.Env = append(delivery.Env, known.authEnv+"="+server.Secret)
+	}
+	return delivery, nil
+}
+
+// openCodeToolPrefix is the Prefix of opencode, which names a tool of a
+// server <key>_<tool>, with the key of the server in the config of the
+// attempt.
+func openCodeToolPrefix(server string) string {
+	return openCodeServers[server].key + "_"
 }
