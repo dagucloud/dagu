@@ -317,6 +317,13 @@ without them gets a validation error:
 field 'with.tools.builtin.<name>': the provider "<provider>" turns on the built-in tool "<name>" only with <names>
 ```
 
+When the CLI of a provider cannot turn on two tools together, a step that names both gets a
+validation error:
+
+```text
+field 'with.tools.builtin.<name>': the provider "<provider>" cannot turn on the built-in tool "<name>" with "<other>"
+```
+
 ### Capabilities
 
 A key of the step needs a capability of its provider. The section of each driven provider states
@@ -1831,7 +1838,8 @@ The run view shows the same sections, read-only.
   093](093-model-connections.md#errors), a step whose provider has an adapter and no model
   connection, and with `ai.require_connections: true` a step whose provider has no adapter
   (`connection_required`)
-- a name of `tools.builtin` that the provider does not have, or turns on only with others
+- a name of `tools.builtin` that the provider does not have, turns on only with others, or cannot
+  turn on with another name of the step
 - the list form of `tools`. It is valid on `chat.completion` only.
 - an error of the tool map or of an inline entry of Spec 090, such as the key `if` on an entry, or
   an inline entry named `dagu`

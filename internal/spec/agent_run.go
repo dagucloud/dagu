@@ -554,8 +554,9 @@ func hasToolBridge(p agentcli.Provider, d *agentcli.Driver) bool { return d != n
 func hasModelAdapter(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Model() != nil }
 
 // agentRunNeeds returns an error for each key of run, a step of provider,
-// whose capability the provider lacks, and for each built-in tool of the
-// step that the provider cannot turn on alone or at all. schema reports
+// whose capability the provider lacks, for each built-in tool of the step
+// that the provider cannot turn on alone or at all, and for each pair of its
+// built-in tools that the provider cannot turn on together. schema reports
 // whether the step has output_schema. The field of each error starts with
 // at.
 func agentRunNeeds(at string, run *ir.AgentRun, schema bool, provider agentcli.Provider) ir.ErrorList {
@@ -588,6 +589,12 @@ func agentRunNeeds(at string, run *ir.AgentRun, schema bool, provider agentcli.P
 		}
 		errs = append(errs, ir.NewValidationError(field, nil,
 			fmt.Errorf("the provider %q turns on the built-in tool %q only with %s", provider.Name, name, strings.Join(together, ", "))))
+	}
+	for _, pair := range driver.ToolConflicts {
+		if slices.Contains(names, pair[0]) && slices.Contains(names, pair[1]) {
+			errs = append(errs, ir.NewValidationError(at+"with.tools."+toolCategoryBuiltin+"."+pair[1], nil,
+				fmt.Errorf("the provider %q cannot turn on the built-in tool %q with %q", provider.Name, pair[1], pair[0])))
+		}
 	}
 	return errs
 }
