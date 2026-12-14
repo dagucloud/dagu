@@ -82,9 +82,10 @@ func drivenCLIs() []*agentcli.CLI {
 // modelConnections are the model connections of a project, by the protocol
 // that each serves.
 var modelConnections = map[connection.Protocol]string{
-	connection.ProtocolAnthropicMessages: "anthropic-main",
-	connection.ProtocolOpenAIResponses:   "openai-main",
-	connection.ProtocolOpenAIChat:        "openai-chat-main",
+	connection.ProtocolAnthropicMessages:     "anthropic-main",
+	connection.ProtocolOpenAIResponses:       "openai-main",
+	connection.ProtocolOpenAIChat:            "openai-chat-main",
+	connection.ProtocolGeminiGenerateContent: "gemini-main",
 }
 
 // project is a project with the fake of each CLI that agent.run drives first
