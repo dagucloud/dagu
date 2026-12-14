@@ -418,9 +418,10 @@ func TestAgentRunClaudeGatewayStartFailures(t *testing.T) {
 }
 
 // A tool that declares an input that the CLI adds to each tool for its own
-// use, such as wait_for_previous of gemini, fails the step before the CLI
-// starts, with an error that names the tool and the input: a DAG tool of the
-// tool bridge and a tool of the MCP gateway alike.
+// use, such as wait_for_previous of gemini, as a property or only in its
+// required list, fails the step before the CLI starts, with an error that
+// names the tool and the input: a DAG tool of the tool bridge and a tool of
+// the MCP gateway alike.
 func TestAgentRunAddedInput(t *testing.T) {
 	t.Parallel()
 	step := ir.AgentRun{Connection: "anthropic-main", Model: "gemini-2.5-pro", Prompt: "Review.",
@@ -434,7 +435,7 @@ func TestAgentRunAddedInput(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 
 	step.CLI, step.MCPServers = nil, []ir.MCPServer{{Connection: gatewayConnection}}
-	gateway := &fakeMCPGateway{tools: []string{"search"}, schema: json.RawMessage(`{"type":"object","properties":{"wait_for_previous":{"type":"boolean"}}}`)}
+	gateway := &fakeMCPGateway{tools: []string{"search"}, schema: json.RawMessage(`{"type":"object","required":["wait_for_previous"]}`)}
 	run, err = setUpStep(t, "gemini", agentRunStepOf("gemini", step), nil, runtime.WithMCPGateway(gateway))
 	require.NoError(t, err)
 	require.ErrorContains(t, run.exec.Run(run.ctx), `the tool "search" of mcp:docs declares the input "wait_for_previous", which the CLI adds to each tool for its own use`)

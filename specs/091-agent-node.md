@@ -2398,8 +2398,8 @@ of more than 46 characters, fails the step when it starts.
 
 The CLI adds the input `wait_for_previous` to each tool that the model sees, and passes it in a
 call when the model sets it. The tool bridge and the MCP gateway drop it from each call. A tool of
-the bridge or of the MCP gateway whose input schema declares `wait_for_previous` fails the step when
-it starts, with an error that names the tool and the input.
+the bridge or of the MCP gateway whose input schema has `wait_for_previous` as a property or in its
+`required` list fails the step when it starts, with an error that names the tool and the input.
 
 **Check at start.** gemini connects to its MCP servers before its first model request. It runs on
 without a server that it cannot reach or that refuses its secret, and writes no event about it.

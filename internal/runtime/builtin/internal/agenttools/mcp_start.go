@@ -34,16 +34,29 @@ type ToolForm struct {
 }
 
 // AddedInput returns the input of AddedInputs that schema, the input schema
-// of a tool, declares, or "" for none. The CLI would take such an input as
-// its own, and the loopback MCP servers drop it from each call.
+// of a tool, declares as a property or lists as required, or "" for none.
+// The CLI would take such an input as its own, and the loopback MCP servers
+// drop it from each call.
 func (f ToolForm) AddedInput(schema map[string]any) string {
 	properties, _ := schema["properties"].(map[string]any)
 	for _, input := range f.AddedInputs {
-		if _, ok := properties[input]; ok {
+		if _, ok := properties[input]; ok || requires(schema["required"], input) {
 			return input
 		}
 	}
 	return ""
+}
+
+// requires reports whether required, the required list of an input schema,
+// names input.
+func requires(required any, input string) bool {
+	switch names := required.(type) {
+	case []string:
+		return slices.Contains(names, input)
+	case []any:
+		return slices.Contains(names, any(input))
+	}
+	return false
 }
 
 // StartMCP makes the start checks of servers, the mcp_servers of the step
