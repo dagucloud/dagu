@@ -46,7 +46,7 @@ func (a *agentHarness) startGateway(ctx context.Context, registry *agenttools.To
 	for _, tool := range registry.ToolDefinitions() {
 		sources[tool.Name] = tool.Source
 	}
-	listener, closeGateway, err := a.openGateway(ctx, servers, sources, toolNaming(a.cli, agentcli.GatewayServer), calls, stepLog)
+	listener, closeGateway, err := a.openGateway(ctx, servers, sources, a.cli, calls, stepLog)
 	switch {
 	case errors.Is(err, errGatewayStopped):
 		return nil, nil, executor.NewAgentError(ir.AgentKindError, 1, reasonInterrupted, err)
@@ -75,14 +75,14 @@ var (
 // openGateway makes the start checks of servers and starts the listener of
 // the gateway of the attempt, whose secret the step's logs mask. It returns
 // the listener with the func that ends both. sources maps each other tool
-// name of the step to its source, naming is how the CLI writes the name of
-// a tool of the gateway, calls records each call that the listener admits,
-// or is nil, and stepLog takes a line for each call.
+// name of the step to its source, cli is the CLI of the attempt, calls
+// records each call that the listener admits, or is nil, and stepLog takes a
+// line for each call.
 // The gateway keeps the hold of a 429 of each connection from the gateway
 // of the step's previous attempt. A stop of the step ends the start with
 // errGatewayStopped; the attempt then stops waiting for a catalog, whose
 // shared read goes on.
-func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServer, sources map[string]string, naming agenttools.ToolNaming, calls *agenttools.CallLog, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
+func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServer, sources map[string]string, cli *agentcli.CLI, calls *agenttools.CallLog, stepLog io.Writer) (*agenttools.MCPListener, func(), error) {
 	e.mu.Lock()
 	if e.stopRequested {
 		e.mu.Unlock()
@@ -94,7 +94,7 @@ func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServe
 	// The node records the last attempt, and the session of the attempt
 	// keeps only the holds of the earlier ones.
 	runtime.MCPRecordFrom(ctx).Restart()
-	session, err := agenttools.StartMCP(startCtx, e.step.Name, servers, sources, naming, true, stepLog)
+	session, err := agenttools.StartMCP(startCtx, e.step.Name, servers, sources, toolNaming(cli, agentcli.GatewayServer), true, stepLog)
 	stopped := err != nil && ctx.Err() == nil && startCtx.Err() != nil
 	cancel()
 	e.mu.Lock()
@@ -110,7 +110,7 @@ func (e *harnessExecutor) openGateway(ctx context.Context, servers []ir.MCPServe
 		session.KeepHolds(e.mcpSession)
 	}
 	e.mcpSession = session
-	listener, err := agenttools.StartMCPListener(ctx, session, agenttools.ToolResultMaxBytes(ctx, nil), calls)
+	listener, err := agenttools.StartMCPListener(ctx, session, agenttools.ToolResultMaxBytes(ctx, nil), calls, cli.MCP.AddedInputs)
 	if err != nil {
 		session.Close(ctx)
 		return nil, nil, fmt.Errorf("%w: %w", errGatewayListener, err)
@@ -203,7 +203,7 @@ type attemptGateway struct {
 // it to the CLI of cfg through files, with the approval of each tool that
 // the gateway offers. Its error ends the step with no fallback attempt.
 func (e *harnessExecutor) startAttemptGateway(ctx context.Context, cfg providerConfig, stepLog io.Writer, files *attemptFiles) (*attemptGateway, error) {
-	listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, toolNaming(cfg.cli, agentcli.GatewayServer), nil, stepLog)
+	listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, cfg.cli, nil, stepLog)
 	if err != nil {
 		return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
 	}

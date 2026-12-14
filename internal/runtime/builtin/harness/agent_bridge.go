@@ -147,6 +147,7 @@ func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.Too
 		DAGRunID:       runtime.GetDAGContext(ctx).DAGRunID,
 		Step:           a.step.Name,
 		Calls:          calls,
+		CLIInputs:      a.cli.MCP.AddedInputs,
 	})
 	if err != nil {
 		return nil, executor.NewAgentError(ir.AgentKindError, 1, reasonBridgeUnavailable, err)

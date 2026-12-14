@@ -37,6 +37,8 @@ type MCPListener struct {
 
 	session   *MCPSession
 	resultMax int
+	// cliInputs are the inputs that a call drops.
+	cliInputs []string
 	tools     []*mcpsdk.Tool
 	server    *mcpsdk.Server
 	// log records each admitted call, in its order.
@@ -55,12 +57,14 @@ type MCPListener struct {
 // 127.0.0.1 with a new secret. ctx is the context of the step, and a call
 // ends when the listener closes. A result fits resultMax bytes; 0 sets no
 // limit. calls records each call that the listener admits, or is nil.
-func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int, calls *CallLog) (*MCPListener, error) {
+// cliInputs are the inputs that the CLI adds to each tool, which the
+// listener drops from each call.
+func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int, calls *CallLog, cliInputs []string) (*MCPListener, error) {
 	srv, listener, err := listenLoopback("the MCP gateway")
 	if err != nil {
 		return nil, err
 	}
-	l := &MCPListener{loopbackServer: srv, session: session, resultMax: resultMax, log: calls, tools: []*mcpsdk.Tool{}}
+	l := &MCPListener{loopbackServer: srv, session: session, resultMax: resultMax, cliInputs: cliInputs, log: calls, tools: []*mcpsdk.Tool{}}
 	for _, tool := range session.offered() {
 		l.tools = append(l.tools, &mcpsdk.Tool{
 			Name:        tool.Name,
@@ -146,7 +150,7 @@ func (l *MCPListener) call(ctx context.Context, req *mcpsdk.CallToolRequest) *mc
 	}
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	text, isError := l.session.CallTool(callCtx, req.Params.Name, req.Params.Arguments, l.resultMax)
+	text, isError := l.session.CallTool(callCtx, req.Params.Name, withoutInputs(req.Params.Arguments, l.cliInputs), l.resultMax)
 	return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}}, IsError: isError}
 }
 

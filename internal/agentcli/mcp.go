@@ -37,6 +37,10 @@ type MCP struct {
 	// under the name of a loopback MCP server, as a tool of that server, so
 	// no tool of the server can take them.
 	Reserved []string
+	// AddedInputs are the inputs that the CLI adds to each tool for its own
+	// use and passes in a call that sets them. The loopback MCP servers drop
+	// them from each call.
+	AddedInputs []string
 	// Harness lets a harness.run attempt of the CLI reach the MCP gateway,
 	// or is nil when harness.run refuses mcp_servers for the CLI.
 	Harness *MCPHarness

@@ -513,6 +513,9 @@ gateway in its process. A CLI reaches it through the
   any other request, such as one for resources, prompts, completion, or
   logging.
 - An agent that closes its request cancels the call.
+- The listener drops from each call an input that the CLI adds to each
+  tool for its own use, as the section of the provider in Spec 091
+  states, so the server gets only the inputs of its tool.
 - A `chat.completion` step that calls a name outside its catalog gets the
   result `tool "<name>" not found` of
   [Spec 090](090-agent-tools.md#the-effective-catalog), and the gateway

@@ -141,6 +141,9 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 	return dag
 }
 
+// addedInput is the input that the CLI of the tests adds to each tool.
+const addedInput = "wait_for_previous"
+
 // startTestBridge starts a bridge for the local DAGs lookup, quiet and boom,
 // as the tools of an agent step. The entry lookup fixes the input ID and
 // leaves QUERY to the agent.
@@ -172,7 +175,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 	}, skills)
 	require.NoError(t, err)
 	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, MaxToolCalls: maxToolCalls,
-		Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask", Calls: &CallLog{}})
+		Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask", Calls: &CallLog{}, CLIInputs: []string{addedInput}})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = bridge.Close() })
 	return bridge, locals
@@ -346,6 +349,21 @@ func TestBridgeCallsTheTools(t *testing.T) {
 		assert.False(t, callRaw(raw).IsError, raw)
 	}
 	assert.True(t, callRaw(`{"QUERY":"t : 1"}`).IsError, "a decoded value that holds the secret is refused")
+}
+
+// The CLI can pass an input that it adds to each tool. The bridge drops it,
+// so the call runs with the inputs of its tool.
+func TestBridgeDropsCLIInputs(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{}
+	bridge := startTestBridge(t, runs)
+	ctx, session := connect(t, bridge)
+	text, isError := call(t, ctx, session, "lookup", map[string]any{"QUERY": "refund", addedInput: true})
+	assert.False(t, isError, text)
+	recorded := runs.recorded()
+	require.Len(t, recorded, 1)
+	assert.Equal(t, `{"ID":"c-42","QUERY":"refund"}`, recorded[0].params)
 }
 
 // The bridge serves the tools of skills after the DAG tools. A call reads the

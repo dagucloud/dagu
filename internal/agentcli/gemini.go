@@ -38,6 +38,7 @@ func init() {
 			Prefix:      geminiToolPrefix,
 			MaxToolName: geminiMaxToolName,
 			Deliver:     geminiDeliver,
+			AddedInputs: []string{"wait_for_previous"},
 		},
 		Agent: &Driver{
 			Build:         geminiCommand,

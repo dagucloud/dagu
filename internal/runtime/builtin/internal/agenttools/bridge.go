@@ -59,6 +59,9 @@ type BridgeOptions struct {
 	Step     string
 	// Calls records each call that the bridge admits, or is nil.
 	Calls *CallLog
+	// CLIInputs are the inputs that the CLI adds to each tool, which the
+	// bridge drops from each call.
+	CLIInputs []string
 }
 
 // Bridge serves the catalog of one attempt as an MCP server on the loopback
@@ -72,6 +75,8 @@ type Bridge struct {
 	known    map[string]struct{}
 	masker   *masking.Masker
 	maxCalls int
+	// cliInputs are the inputs that a call drops.
+	cliInputs []string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -128,6 +133,7 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 		known:          make(map[string]struct{}),
 		masker:         masking.NewValueMasker(append(append([]string(nil), opts.Secrets...), srv.secret)),
 		maxCalls:       maxCalls,
+		cliInputs:      opts.CLIInputs,
 		serving:        1,
 		log:            opts.Calls,
 	}
@@ -249,8 +255,9 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	if _, ok := b.known[name]; !ok {
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
+	arguments := withoutInputs(req.Params.Arguments, b.cliInputs)
 	// A refused call never reaches the log of the call or a child run.
-	if b.holdsSecret(name, req.Params.Arguments) {
+	if b.holdsSecret(name, arguments) {
 		return b.errorResult("tool call refused: the arguments hold a secret of the run or of the attempt"), nil
 	}
 	skillTool := b.executor.registry.isSkillTool(name)
@@ -265,7 +272,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	results := b.executor.ExecuteToolCalls(callCtx, []llmpkg.ToolCall{{
 		ID:       "bridge",
 		Type:     "function",
-		Function: llmpkg.ToolCallFunction{Name: name, Arguments: string(req.Params.Arguments)},
+		Function: llmpkg.ToolCallFunction{Name: name, Arguments: string(arguments)},
 	}})
 	call := results[0]
 	if call.Started {

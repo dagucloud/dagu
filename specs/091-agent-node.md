@@ -431,7 +431,9 @@ tool as in Spec 090. The result is the JSON text of the outputs. A tool of skill
 that [Spec 090](090-agent-tools.md#use-at-run-time) defines. A call whose arguments hold a secret
 of the run, or the secret of the bridge, of the relay or of the MCP gateway of the attempt, is
 refused and starts no child run. A failed child run, an unknown tool or a refused call gives a
-result with `isError` true, and the step does not fail.
+result with `isError` true, and the step does not fail. When the CLI adds an input of its own to
+each tool, as the section of its provider states, the bridge drops that input from each call before
+it reads the arguments.
 
 **Names.** Dagu does not cut the name of a tool. When the CLI limits the length of a name, the
 section of the provider states the limit, and a tool with a longer name fails the step when it
@@ -2253,10 +2255,6 @@ reason `max_tool_iterations`, and the step exit code is 53.
 This version does not give:
 
 - `output_schema`: gemini has no structured output, and Dagu never reads JSON from free text.
-- a call of a tool of the tool bridge or of the MCP gateway with the input `wait_for_previous`: the
-  CLI adds that input to each tool that the model sees, and passes it to the server when the model
-  sets it. The tool bridge refuses a call with an input that its tool does not have, and the model
-  gets the error.
 
 ### Command of `gemini`
 
@@ -2357,6 +2355,9 @@ would have the name of the tool `<x>` of the MCP gateway, and the CLI would keep
 cuts a name that is longer than 63 characters, so a
 tool of the bridge with a name of more than 54 characters, or a tool of the MCP gateway with a name
 of more than 46 characters, fails the step when it starts.
+
+The CLI adds the input `wait_for_previous` to each tool that the model sees, and passes it in a
+call when the model sets it. The tool bridge and the MCP gateway drop it from each call.
 
 **Check at start.** gemini connects to its MCP servers before its first model request. It runs on
 without a server that it cannot reach or that refuses its secret, and writes no event about it.
