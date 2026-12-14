@@ -38,13 +38,11 @@ type copilotEventData struct {
 	// Content is the text of an event assistant.message, which must be a
 	// string.
 	Content json.RawMessage `json:"content"`
-	// ToolCallID names the call of an event tool.execution_start and
-	// ToolName its tool. MCPServer and MCPTool name the server and its tool
-	// for a tool of an MCP server.
-	ToolCallID string `json:"toolCallId"`
-	ToolName   string `json:"toolName"`
-	MCPServer  string `json:"mcpServerName"`
-	MCPTool    string `json:"mcpToolName"`
+	// ToolName names the tool of an event tool.execution_start. MCPServer
+	// and MCPTool name the server and its tool for a tool of an MCP server.
+	ToolName  string `json:"toolName"`
+	MCPServer string `json:"mcpServerName"`
+	MCPTool   string `json:"mcpToolName"`
 	// Servers are the MCP servers of an event session.mcp_servers_loaded,
 	// each with the status of the connection of the CLI.
 	Servers []copilotServerStatus `json:"servers"`
@@ -69,9 +67,8 @@ type copilotStream struct {
 	text             string
 	answered, unread bool
 	// toolCalls are the names of the calls, in the order in which they
-	// start, and calls the IDs of those calls.
+	// start.
 	toolCalls []string
-	calls     map[string]bool
 	// connected tells whether the CLI connected each MCP server, by name, in
 	// its first report of them. It is nil with no report.
 	connected map[string]bool
@@ -86,7 +83,7 @@ type copilotStream struct {
 // maxStreamLine counts as unread, and so does an assistant message that does
 // not decode.
 func parseCopilotStream(stdout io.Reader, exitCode int) (Transcript, error) {
-	stream := &copilotStream{calls: map[string]bool{}}
+	stream := &copilotStream{}
 	if err := eachLine(stdout, stream.readLine, func() { stream.unread = true }); err != nil {
 		return Transcript{}, err
 	}
@@ -108,10 +105,7 @@ func (s *copilotStream) readLine(line []byte) {
 	case copilotMessageEvent:
 		s.readMessage(data.Content)
 	case copilotToolEvent:
-		if data.ToolCallID == "" || !s.calls[data.ToolCallID] {
-			s.calls[data.ToolCallID] = true
-			s.toolCalls = append(s.toolCalls, copilotCallName(data))
-		}
+		s.toolCalls = append(s.toolCalls, copilotCallName(data))
 	case copilotServersEvent:
 		if s.connected == nil {
 			s.connected = data.connectedServers()
@@ -123,9 +117,10 @@ func (s *copilotStream) readLine(line []byte) {
 	}
 }
 
-// decode decodes a line that is a JSON object. An assistant message that
-// does not decode, or a line that is no JSON object, counts as unread. A
-// field of an unexpected type in another event is passed over.
+// decode decodes a line that is a JSON object and passes over any other
+// line. A line that is not valid JSON, or an assistant message that does not
+// decode, counts as unread. A field of an unexpected type in another event
+// is passed over.
 func (s *copilotStream) decode(line []byte) (copilotEvent, bool) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] != '{' {
@@ -161,10 +156,12 @@ func (d *copilotEventData) connectedServers() map[string]bool {
 
 // copilotBuiltinNames are the built-in tools of Spec 090 of the tools of the
 // CLI. A model that gets rg in place of grep calls it for search, and
-// apply_patch writes and edits.
+// apply_patch writes and edits. The shell tool of the CLI is bash, or
+// powershell on Windows; the CLI refuses a call of it, which still counts.
 var copilotBuiltinNames = map[string]string{
 	"view": "read", "create": "write", "edit": "edit", copilotPatchTool: "edit",
 	"grep": "search", "rg": "search", "glob": "search",
+	"bash": "shell", "powershell": "shell",
 }
 
 // copilotCallName returns the name in tool_calls of the call of an event
