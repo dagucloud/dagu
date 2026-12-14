@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1389,64 +1388,6 @@ func TestHarnessExecutorRepeatCheckAugmentsPrompt(t *testing.T) {
 	assert.Less(t, strings.Index(prompt, "## Push-back Context"), strings.Index(prompt, "## Repeat Context"))
 }
 
-func TestConfigToFlags(t *testing.T) {
-	t.Run("reserved_keys_skipped", func(t *testing.T) {
-		flags := configToFlags(map[string]any{
-			"provider": "claude",
-			"fallback": []any{
-				map[string]any{"provider": "codex"},
-			},
-			// DAG defaults pass the ACP policy to every step, including CLI ones.
-			"acp_permission": "allow",
-		}, nil)
-		assert.Empty(t, flags)
-	})
-
-	t.Run("bool_number_and_array", func(t *testing.T) {
-		flags := configToFlags(map[string]any{
-			"bare":           true,
-			"max-turns":      20,
-			"max-budget-usd": 5.5,
-			"allow-tool":     []any{"shell(git:*)", "write"},
-		}, nil)
-		assert.Equal(t, []string{
-			"--allow-tool", "shell(git:*)",
-			"--allow-tool", "write",
-			"--bare",
-			"--max-budget-usd", "5.5",
-			"--max-turns", "20",
-		}, flags)
-	})
-
-	t.Run("builtin_flags_normalize_underscores", func(t *testing.T) {
-		flags := configToFlags(map[string]any{
-			"full_auto":           true,
-			"max_turns":           20,
-			"skip_git_repo_check": true,
-		}, nil)
-		assert.Equal(t, []string{
-			"--full-auto",
-			"--max-turns", "20",
-			"--skip-git-repo-check",
-		}, flags)
-	})
-
-	t.Run("definition_overrides_flag_tokens", func(t *testing.T) {
-		flags := configToFlags(map[string]any{
-			"provider":   "gemini",
-			"model":      "gemini-2.5-pro",
-			"allow-tool": []any{"shell(git:*)"},
-		}, &ir.HarnessDefinition{
-			FlagStyle:   ir.HarnessFlagStyleSingleDash,
-			OptionFlags: map[string]string{"allow-tool": "--allowedTool"},
-		})
-		assert.Equal(t, []string{
-			"--allowedTool", "shell(git:*)",
-			"-model", "gemini-2.5-pro",
-		}, flags)
-	})
-}
-
 func TestNormalizeConfigMap(t *testing.T) {
 	cfg := normalizeConfigMap(map[string]any{
 		"provider":    "${PROVIDER}",
@@ -2749,44 +2690,6 @@ func TestExtractPrompt(t *testing.T) {
 		}
 		assert.Equal(t, "analyze --deep src/", extractPrompt(step))
 	})
-}
-
-func TestGetProvider(t *testing.T) {
-	for _, name := range ir.BuiltinCLIHarnessProviderNames() {
-		t.Run(name, func(t *testing.T) {
-			p, err := getProvider(name)
-			require.NoError(t, err)
-			assert.Equal(t, name, p.name)
-		})
-	}
-}
-
-func TestBuiltinCLIProvidersStayInSyncWithCoreList(t *testing.T) {
-	registered := make([]string, 0, len(providers))
-	for name := range providers {
-		registered = append(registered, name)
-	}
-	sort.Strings(registered)
-
-	assert.Equal(t, ir.BuiltinCLIHarnessProviderNames(), registered)
-}
-
-func TestRegisterProviderPanicsOnDuplicate(t *testing.T) {
-	dupName := "duplicate-test-provider"
-	delete(providers, dupName)
-	t.Cleanup(func() {
-		delete(providers, dupName)
-	})
-
-	provider := &providerDescriptor{name: dupName}
-	registerProvider(provider)
-	require.PanicsWithValue(
-		t,
-		`harness: duplicate provider registration "duplicate-test-provider"`,
-		func() {
-			registerProvider(provider)
-		},
-	)
 }
 
 func TestExitCodeFromError(t *testing.T) {

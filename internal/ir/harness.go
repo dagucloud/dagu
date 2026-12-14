@@ -153,41 +153,6 @@ func (d *HarnessDefinition) ValidateConnection() error {
 // Nil values are used internally during base-config merge to delete inherited entries.
 type HarnessDefinitions map[string]*HarnessDefinition
 
-var builtinHarnessCLIProviders = map[string]struct{}{
-	"aider":    {},
-	"amp":      {},
-	"claude":   {},
-	"cline":    {},
-	"codex":    {},
-	"copilot":  {},
-	"cursor":   {},
-	"deepseek": {},
-	"droid":    {},
-	"gemini":   {},
-	"goose":    {},
-	"kiro":     {},
-	"kilo":     {},
-	"opencode": {},
-	"pi":       {},
-	"qwen":     {},
-}
-
-// IsBuiltinCLIHarnessProvider reports whether name selects a built-in CLI
-// harness provider.
-func IsBuiltinCLIHarnessProvider(name string) bool {
-	_, ok := builtinHarnessCLIProviders[name]
-	return ok
-}
-
-// IsEffectiveBuiltinCLIHarnessProvider reports whether name resolves to a
-// built-in provider after applying custom harness definitions.
-func IsEffectiveBuiltinCLIHarnessProvider(name string, defs HarnessDefinitions) bool {
-	if def, ok := defs[name]; ok && def != nil {
-		return false
-	}
-	return IsBuiltinCLIHarnessProvider(name)
-}
-
 // HarnessConnectionKey is the key of a harness attempt that names a model
 // connection. A provider with an adapter reserves it; a custom harness
 // passes it to its CLI as a flag (Spec 093 "Keys").
@@ -200,7 +165,7 @@ var harnessAdapterProviders = []string{"claude", "codex", "opencode", "pi"}
 // HasHarnessAdapter reports whether provider resolves under defs to a
 // built-in CLI that has an adapter for a model connection.
 func HasHarnessAdapter(provider string, defs HarnessDefinitions) bool {
-	return slices.Contains(harnessAdapterProviders, provider) && IsEffectiveBuiltinCLIHarnessProvider(provider, defs)
+	return slices.Contains(harnessAdapterProviders, provider) && defs[provider] == nil
 }
 
 // agentProviderBuiltinTools lists the agent providers of an agent.run step,
@@ -471,16 +436,6 @@ func HarnessAttempts(config map[string]any) []map[string]any {
 		}
 	}
 	return attempts
-}
-
-// BuiltinCLIHarnessProviderNames returns the built-in CLI harness provider names.
-func BuiltinCLIHarnessProviderNames() []string {
-	names := make([]string, 0, len(builtinHarnessCLIProviders))
-	for name := range builtinHarnessCLIProviders {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // NormalizeBuiltinHarnessFlagKeys clones cfg and canonicalizes builtin harness

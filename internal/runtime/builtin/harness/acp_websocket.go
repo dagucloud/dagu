@@ -17,6 +17,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/coder/websocket"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"golang.org/x/net/http/httpguts"
@@ -32,7 +33,7 @@ var acpRemoteDefaultHTTPClient = &http.Client{
 // The working directory is passed to the agent unchanged, never created locally.
 func (e *harnessExecutor) runACPRemote(ctx context.Context, cfg providerConfig, client *acpHarnessClient) error {
 	for key := range cfg.flags {
-		if !reservedKeys[key] {
+		if !agentcli.IsReservedKey(key) {
 			return fmt.Errorf("harness: remote ACP does not accept CLI option %q", key)
 		}
 	}

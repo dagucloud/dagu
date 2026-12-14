@@ -5,7 +5,6 @@ package harness
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -71,10 +70,8 @@ func usePiConnection(cfg *providerConfig, use ir.HarnessModelConnection) {
 	delete(cfg.flags, piEffortKey)
 	cfg.flags[piNoApproveFlag] = true
 	// provider is a key of the step, never one of its flags, so the
-	// attempt's own copy of the CLI passes it before the other arguments.
-	cli := *cfg.provider
-	cli.prefixArgs = append(slices.Clone(cli.prefixArgs), "--provider", piProvider)
-	cfg.provider = &cli
+	// attempt passes it before the other arguments.
+	cfg.args = append(cfg.args, "--provider", piProvider)
 }
 
 // piModels returns models.json with the provider dagu as its only

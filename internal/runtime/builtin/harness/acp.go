@@ -15,6 +15,7 @@ import (
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -96,7 +97,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig) (st
 	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, env.LogEncodingCharset)
 	e.stderrTail = tw
 	args := append([]string(nil), cfg.definition.PrefixArgs...)
-	args = append(args, configToFlags(flags, cfg.definition)...)
+	args = append(args, agentcli.Custom(cfg.definition).Flags(flags)...)
 	cmd, err := e.invocationCommand(ctx, cfg, args, nil, nil, tw)
 	if err != nil {
 		return nil, err
@@ -250,7 +251,7 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	client.mu.Lock()
 	client.conn, client.session = conn, session.SessionId
 	client.mu.Unlock()
-	prompt := promptAndScript(e.effectivePrompt(), e.script)
+	prompt := agentcli.FoldScript(e.effectivePrompt(), e.script)
 	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: session.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	client.mu.Lock()
 	defer client.mu.Unlock()

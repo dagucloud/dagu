@@ -1,0 +1,112 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package agentcli defines each agent CLI that harness.run runs and agent.run
+// drives. One file defines one CLI, and every other view of the CLIs, such
+// as the checks of a step, the worker's consumers, and the schema, derives
+// from those definitions.
+package agentcli
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+// CLI is the definition of one built-in agent CLI. A capability that the CLI
+// lacks is nil.
+type CLI struct {
+	// Name is the provider name of the CLI.
+	Name string
+	// Harness is how harness.run runs the CLI.
+	Harness Invocation
+	// SkillAgent is the agent of the CLI in the pinned skills installer, or
+	// nil when harness.run cannot give the CLI skills (Spec 067 "Skills").
+	SkillAgent *SkillAgent
+}
+
+// SkillAgent is the agent of a CLI in the pinned skills installer.
+type SkillAgent struct {
+	// ID names the agent to the installer.
+	ID string
+	// Root is the project folder where the installer puts the skills of the
+	// agent, when it is not .agents.
+	Root string
+}
+
+// ProjectDir returns the project folder where the installer puts the skills
+// of the agent.
+func (s *SkillAgent) ProjectDir() string {
+	return cmp.Or(s.Root, ".agents")
+}
+
+// registry holds every defined CLI by name.
+var registry = map[string]*CLI{}
+
+// define registers c, the definition of one CLI file, and returns it. It
+// panics when c has no name or no binary, or when another file defines the
+// same name.
+func define(c CLI) *CLI {
+	if c.Name == "" || c.Harness.Binary == "" {
+		panic(fmt.Sprintf("agentcli: CLI %q needs a name and a binary", c.Name))
+	}
+	if _, dup := registry[c.Name]; dup {
+		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))
+	}
+	registry[c.Name] = &c
+	return &c
+}
+
+// Lookup returns the built-in CLI named name.
+func Lookup(name string) (*CLI, bool) {
+	c, ok := registry[name]
+	return c, ok
+}
+
+// All returns every built-in CLI, sorted by name.
+func All() []*CLI {
+	clis := make([]*CLI, 0, len(registry))
+	for _, name := range Names() {
+		clis = append(clis, registry[name])
+	}
+	return clis
+}
+
+// Names returns the names of the built-in CLIs, sorted.
+func Names() []string {
+	return slices.Sorted(maps.Keys(registry))
+}
+
+// Provider is what the provider of a harness.run or agent.run attempt
+// selects: an entry of harnesses, which takes its name before a built-in
+// CLI does, or a built-in CLI. Both are nil for a name that selects neither.
+type Provider struct {
+	Name string
+	// Definition is the entry of harnesses, or nil.
+	Definition *ir.HarnessDefinition
+	// CLI is the built-in CLI, or nil.
+	CLI *CLI
+}
+
+// Resolve returns the provider that name selects under defs.
+func Resolve(name string, defs ir.HarnessDefinitions) Provider {
+	if def := defs[name]; def != nil {
+		return Provider{Name: name, Definition: def}
+	}
+	return Provider{Name: name, CLI: registry[name]}
+}
+
+// Invocation returns how harness.run runs the provider. It is the zero
+// Invocation for a name that selects neither.
+func (p Provider) Invocation() Invocation {
+	switch {
+	case p.Definition != nil:
+		return Custom(p.Definition)
+	case p.CLI != nil:
+		return p.CLI.Harness
+	}
+	return Invocation{}
+}

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -49,12 +50,6 @@ var skillsInstallerID = func() string {
 	return "skills-" + hex.EncodeToString(sum[:8])
 }()
 
-// skillAgentRoots lists the project directory the pinned installer uses for
-// agents outside .agents. It only locates an existing copy before installing.
-var skillAgentRoots = map[string]string{
-	"claude-code": ".claude", "goose": ".goose", "kiro-cli": ".kiro", "qwen-code": ".qwen",
-}
-
 func skillPrompt(prompt string, skills []ir.HarnessSkill) string {
 	names := make([]string, 0, len(skills))
 	for _, skill := range skills {
@@ -65,14 +60,13 @@ func skillPrompt(prompt string, skills []ir.HarnessSkill) string {
 
 // configureSkillProvider validates the effective provider, including fallbacks.
 func configureSkillProvider(cfg *providerConfig) error {
-	agent, ok := ir.HarnessSkillAgent(cfg.name)
-	if !ok || cfg.definition != nil {
+	if cfg.cli == nil || cfg.cli.SkillAgent == nil {
 		return fmt.Errorf("harness: skills are not supported for provider %q; use a supported built-in host-local CLI provider", cfg.name)
 	}
 	if cfg.required {
 		return errors.New("harness: skills do not support managed OpenCode; set managed: false")
 	}
-	cfg.skillAgent = agent
+	cfg.skillAgent = cfg.cli.SkillAgent
 	if cfg.managed {
 		cfg.managed = false
 		cfg.modeReason = "declared skills require the local CLI"
@@ -83,15 +77,8 @@ func configureSkillProvider(cfg *providerConfig) error {
 // validateSkillWorkingDirectory keeps native skill discovery rooted at the
 // Dagu step directory. Provider directory overrides must not change that root.
 func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
-	var key string
-	switch cfg.name {
-	case "codex":
-		key = "cd"
-	case "opencode":
-		key = "dir"
-	case "cursor":
-		key = "workspace"
-	default:
+	key := cfg.cli.Harness.WorkDirOption
+	if key == "" {
 		return nil
 	}
 	raw, ok := cfg.flags[key]
@@ -143,8 +130,8 @@ func sameSkillDirectory(base, other string) bool {
 	return err == nil && otherInfo.IsDir() && os.SameFile(baseInfo, otherInfo)
 }
 
-func (e *harnessExecutor) provisionSkills(ctx context.Context, agent string) error {
-	if agent == "" {
+func (e *harnessExecutor) provisionSkills(ctx context.Context, agent *agentcli.SkillAgent) error {
+	if agent == nil {
 		return errors.New("harness: no skills installer agent configured")
 	}
 	if e.step.Container != nil || e.step.Nodes != nil || rootContainerConfigured(ctx) {
@@ -351,7 +338,7 @@ func skillInstallerEnv(envs map[string]string, binDir string) []string {
 	return append(env, "PATH="+pathValue, "DISABLE_TELEMETRY=1", "DO_NOT_TRACK=1")
 }
 
-func (e *harnessExecutor) installSkill(ctx context.Context, workDir string, installer skillsInstaller, agent string, skill ir.HarnessSkill, envs map[string]string) error {
+func (e *harnessExecutor) installSkill(ctx context.Context, workDir string, installer skillsInstaller, agent *agentcli.SkillAgent, skill ir.HarnessSkill, envs map[string]string) error {
 	staging, err := os.MkdirTemp("", "dagu-skill-")
 	if err != nil {
 		return err
@@ -378,7 +365,7 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir string, inst
 		installSource = checkout
 	}
 
-	cmd := exec.CommandContext(ctx, installer.node, installer.cli, "add", installSource, "--skill", skill.Name, "--agent", agent, "--copy", "--yes") //nolint:gosec // Validated declarative skill and locked installer.
+	cmd := exec.CommandContext(ctx, installer.node, installer.cli, "add", installSource, "--skill", skill.Name, "--agent", agent.ID, "--copy", "--yes") //nolint:gosec // Validated declarative skill and locked installer.
 	cmd.Dir = staging
 	cmd.Env = skillInstallerEnv(envs, installer.nodeDir)
 	// ManagedProcess owns cancellation of the whole process group.
@@ -688,16 +675,12 @@ func publishedSkill(record string, tree map[string]skillFile) bool {
 
 // publishedPinnedSkill reports whether Dagu's unchanged copy for agent came
 // from the same installer and full commit SHA, so it can be reused offline.
-func publishedPinnedSkill(workDir, agent string, skill ir.HarnessSkill) bool {
+func publishedPinnedSkill(workDir string, agent *agentcli.SkillAgent, skill ir.HarnessSkill) bool {
 	_, revision, _ := strings.Cut(skill.Source, "@")
 	if !ir.IsHarnessSkillCommitSHA(revision) {
 		return false
 	}
-	root, ok := skillAgentRoots[agent]
-	if !ok {
-		root = ".agents"
-	}
-	agents := filepath.Join(workDir, root)
+	agents := filepath.Join(workDir, agent.ProjectDir())
 	digest, origin, err := readSkillRecord(skillRecordPath(agents, skill.Name))
 	if err != nil || origin != skillOrigin(skill.Source) {
 		return false

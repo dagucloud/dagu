@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -691,7 +692,7 @@ func DAGUsesManaged(dag *ir.DAG) bool {
 		return false
 	}
 	for _, step := range dag.Steps {
-		if step.ExecutorConfig.Type != "harness" || step.Container != nil || step.ExecutorConfig.Config["provider"] != "opencode" {
+		if step.ExecutorConfig.Type != "harness" || step.Container != nil || step.ExecutorConfig.Config["provider"] != agentcli.OpenCode.Name {
 			continue
 		}
 		// Whether a step takes llm.connection depends on the policy of the

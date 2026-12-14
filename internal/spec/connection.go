@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -549,7 +550,7 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 			} else if err := validateLiteralName(name); err != nil {
 				add(field, err)
 			}
-		case ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs):
+		case agentcli.Resolve(provider, defs).CLI != nil:
 			add(field, adapterMissing(provider))
 		}
 	}

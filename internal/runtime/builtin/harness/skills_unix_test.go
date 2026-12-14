@@ -46,8 +46,8 @@ func TestSkillInstallerInstalledOnce(t *testing.T) {
 	path := nodeDir + string(os.PathListSeparator) + os.Getenv("PATH")
 	e, ctx := newSkillTestExecutor(t, workDir, path, "owner/repo")
 
-	require.NoError(t, e.provisionSkills(ctx, "opencode"))
-	require.NoError(t, e.provisionSkills(ctx, "opencode"))
+	require.NoError(t, e.provisionSkills(ctx, skillAgent(t, "opencode")))
+	require.NoError(t, e.provisionSkills(ctx, skillAgent(t, "opencode")))
 	require.FileExists(t, filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md"))
 	npmRuns := readStubLog(t, filepath.Join(nodeDir, "npm.log"))
 	require.Len(t, npmRuns, 1)
@@ -68,12 +68,12 @@ func TestPinnedSkillReusedOffline(t *testing.T) {
 	// PATH has no npx, so any installation attempt fails.
 	e, ctx := newSkillTestExecutor(t, workDir, t.TempDir(), pin)
 
-	require.NoError(t, e.provisionSkills(ctx, "claude-code"))
-	require.False(t, publishedPinnedSkill(workDir, "claude-code", ir.HarnessSkill{
+	require.NoError(t, e.provisionSkills(ctx, skillAgent(t, "claude")))
+	require.False(t, publishedPinnedSkill(workDir, skillAgent(t, "claude"), ir.HarnessSkill{
 		Source: "owner/repo@" + strings.Repeat("b", 40), Name: "implement",
 	}))
 	require.NoError(t, os.WriteFile(filepath.Join(workDir, ".claude", "skills", "implement", "SKILL.md"), []byte("edited"), 0o600))
-	require.Error(t, e.provisionSkills(ctx, "claude-code"))
+	require.Error(t, e.provisionSkills(ctx, skillAgent(t, "claude")))
 }
 
 // writeNodeStubs models a Node.js directory: npm ci installs an installer
