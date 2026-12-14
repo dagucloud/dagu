@@ -295,7 +295,7 @@ func TestClientRun_StopsContainer_WhenContextCanceled(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, runErr := cli.Run(runCtx, []string{"sleep", "60"}, io.Discard, io.Discard)
+	_, runErr := cli.Run(runCtx, []string{"sleep", "60"}, nil, io.Discard, io.Discard)
 	elapsed := time.Since(start)
 
 	require.Less(t, elapsed, 15*time.Second,
@@ -338,7 +338,7 @@ func TestClientRun_LeavesStoppedContainer_WhenKeepContainerAndCanceled(t *testin
 	defer cancel()
 
 	start := time.Now()
-	_, runErr := cli.Run(runCtx, []string{"sleep", "60"}, io.Discard, io.Discard)
+	_, runErr := cli.Run(runCtx, []string{"sleep", "60"}, nil, io.Discard, io.Discard)
 	elapsed := time.Since(start)
 
 	require.Less(t, elapsed, 15*time.Second, "keep_container timeout must still stop sleep 60 (took %s, err=%v)", elapsed, runErr)
@@ -385,7 +385,7 @@ func TestClientExec_StopsStepProcessAndDescendants_WhenContextCanceled(t *testin
 		"sh",
 		"-c",
 		`trap 'exit 0' TERM; (trap '' TERM; exec sleep 60) & while true; do sleep 1; done`,
-	}, io.Discard, io.Discard, nativeExecOptions())
+	}, nil, io.Discard, io.Discard, nativeExecOptions())
 	elapsed := time.Since(start)
 
 	require.Less(t, elapsed, 15*time.Second, "shared-container exec must return on timeout (took %s, err=%v)", elapsed, runErr)
@@ -456,6 +456,7 @@ func TestClientExec_StopsNonRootStepWithCopiedHelper(t *testing.T) {
 		cli.cli,
 		[]string{keepAliveTargetPath},
 		true,
+		false,
 		func(ctx context.Context, containerID string) error {
 			return copyKeepaliveToContainer(ctx, cli.cli, containerID, cli.platform)
 		},
@@ -494,6 +495,7 @@ func TestStartNewContainer_RemovesReadOnlyContainerWhenHelperCopyFails(t *testin
 		cli.cli,
 		[]string{keepAliveTargetPath},
 		true,
+		false,
 		func(ctx context.Context, containerID string) error {
 			return copyKeepaliveToContainer(ctx, cli.cli, containerID, cli.platform)
 		},
@@ -520,7 +522,7 @@ func TestClientExec_StopsNonRootStepInExternalContainer(t *testing.T) {
 
 	runCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, runErr := cli.Exec(runCtx, []string{"/bin/sleep", "60"}, io.Discard, io.Discard, nativeExecOptions())
+	_, runErr := cli.Exec(runCtx, []string{"/bin/sleep", "60"}, nil, io.Discard, io.Discard, nativeExecOptions())
 	require.ErrorIs(t, runErr, context.DeadlineExceeded)
 	assertNoProcessInContainerTop(t, dockerSDK, name, "/bin/sleep 60")
 
@@ -550,7 +552,7 @@ func TestClientExec_ReturnsCleanupErrorForShelllessExternalContainer(t *testing.
 
 	runCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, runErr := cli.Exec(runCtx, []string{"/bin/sleep", "60"}, io.Discard, io.Discard, nativeExecOptions())
+	_, runErr := cli.Exec(runCtx, []string{"/bin/sleep", "60"}, nil, io.Discard, io.Discard, nativeExecOptions())
 	require.ErrorIs(t, runErr, context.DeadlineExceeded)
 	var joined interface{ Unwrap() []error }
 	require.ErrorAs(t, runErr, &joined)
@@ -753,7 +755,7 @@ func TestClientExec_WaitsForAttachStream_BeforeReadingExitCode(t *testing.T) {
 	}
 	done := make(chan execResult, 1)
 	go func() {
-		exitCode, err := cli.Exec(context.Background(), []string{"sleep", "1"}, io.Discard, io.Discard, nativeExecOptions())
+		exitCode, err := cli.Exec(context.Background(), []string{"sleep", "1"}, nil, io.Discard, io.Discard, nativeExecOptions())
 		done <- execResult{exitCode, err}
 	}()
 
@@ -843,7 +845,7 @@ func TestClientExec_CleansUpWhenCancellationRacesWithAttach(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := cli.Exec(ctx, []string{"sleep", "60"}, io.Discard, io.Discard, nativeExecOptions())
+		_, err := cli.Exec(ctx, []string{"sleep", "60"}, nil, io.Discard, io.Discard, nativeExecOptions())
 		done <- err
 	}()
 	<-attachStarted
@@ -878,7 +880,7 @@ func assertCanceledNonRootExecWithoutShell(t *testing.T, dockerSDK *client.Clien
 
 	runCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, runErr := cli.Exec(runCtx, []string{"/bin/sleep", "60"}, io.Discard, io.Discard, nativeExecOptions())
+	_, runErr := cli.Exec(runCtx, []string{"/bin/sleep", "60"}, nil, io.Discard, io.Discard, nativeExecOptions())
 	require.ErrorIs(t, runErr, context.DeadlineExceeded)
 
 	inspectCtx, inspectCancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -1329,7 +1331,7 @@ func TestRemoveContainerForCleanup_CancelsBlockedRequest(t *testing.T) {
 	assert.Less(t, time.Since(start), 200*time.Millisecond, "blocked cleanup request must respect its deadline")
 }
 
-func TestCleanupFailedHelperInstall_PreservesErrorsAndRetriesOnClose(t *testing.T) {
+func TestCleanupFailedBeforeStart_PreservesErrorsAndRetriesOnClose(t *testing.T) {
 	t.Parallel()
 
 	installErr := errors.New("install failed")
@@ -1351,7 +1353,7 @@ func TestCleanupFailedHelperInstall_PreservesErrorsAndRetriesOnClose(t *testing.
 	}
 	cli.started.Store(true)
 
-	err = cli.cleanupFailedHelperInstall(context.Background(), dockerSDK, "created-container", installErr)
+	err = cli.cleanupFailedBeforeStart(context.Background(), dockerSDK, "created-container", installErr)
 	require.ErrorIs(t, err, installErr)
 	require.ErrorIs(t, err, removeErr)
 	assert.Equal(t, "created-container", cli.containerID, "failed removal must retain container ownership")
