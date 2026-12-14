@@ -70,7 +70,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 
 ### SendMessage
 
-Admission rules: A new message answers `UnsupportedOperationError` while the DAG is a service (`restart_policy`) that already runs, as REST enqueue answers 409, while `queues.enabled` is false, and while Dagu admits no new runs, such as while it stops; the answer then carries the reason REST answers with 503. A caller with no access to the default project is refused as without permission. Admissions of one message are serialized within a server process, so a replay answers only after the first request committed or rolled back its run.
+Admission rules: A new message answers `UnsupportedOperationError` while the DAG is a service (`restart_policy`) that already runs, as REST enqueue answers 409, while `queues.enabled` is false, and while Dagu admits no new runs, such as while it stops; the answer then carries the reason REST answers with 503. Admissions of one message are serialized within a server process, so a replay answers only after the first request committed or rolled back its run.
 
 1. **Validate.** The message has `messageId`, role `ROLE_USER`, and exactly one part. A data part holds a JSON object and becomes the params, as compact JSON. Numbers in a data part pass through the SDK's JSON decoder as 64-bit floats, so an integer beyond 2^53 loses precision; send such values as strings. A text part becomes `{"<text_param>": "<text>"}` and is invalid when the publication has no `text_param`. `taskId` answers `UnsupportedOperationError`. `referenceTaskIds` is ignored. `messageId` and `contextId` are at most 256 characters. Any other failure, including params that fail ordinary enqueue validation, answers `InvalidParamsError` and starts no run. A refusal by ordinary enqueue validation names no cause, since parameter evaluators may print private output.
 2. **Run ID.** The run ID is the base62 form of the UUIDv5 over the JSON array `[subject type, subject ID, messageId]`, 22 characters. Run IDs are scoped to the DAG.
@@ -118,6 +118,26 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 A request refused with HTTP 401 records the entry REST records for its own refusals: `api_key_request_denied` (category `api_key`) when it presented an API key, else `auth_request_denied` (category `system`), with source `a2a`, resource type `a2a_request`, the request path, and the denial reason. A key that validated is named in the entry.
 
+### Projects
+
+While projects are on ([Spec 102](102-projects.md)), each project publishes its own agents from its own folder, and its agents run its DAGs.
+
+```text
+paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
+                                            /a2a/agents/hello
+<projects_dir>/billing/a2a/hello.yaml  ──▶  /a2a/agents/billing/hello
+```
+
+- **Folder.** A project's publishing folder is `a2a` in its DAG directory, so the project's git sync syncs it with the project's DAG files. The default project's is `paths.a2a_dir`, so a configured path keeps working.
+- **Endpoints.** The Agent Card is at `GET /a2a/agents/{project}/{id}/.well-known/agent-card.json`, and JSON-RPC at `POST /a2a/agents/{project}/{id}`. `{project}` matches a project's name without regard to case. The paths without `{project}` reach the default project's agents, so v2 clients keep working. While projects are off, a path with `{project}` answers 404.
+- **IDs.** An agent ID is unique within its project. Two projects may each publish an agent of the same ID; they are two agents with their own tasks.
+- **Access.** A card, a catalog entry, and `SendMessage` need permission to run the DAG in the agent's project: the caller's role there, from a server-wide role or a grant on the project, as REST enqueue checks it for a request that names the project. `GetTask` needs a role in the project. The `a2a` surface of a key reaches the projects the key's access reaches.
+- A project the caller cannot see, one that does not exist, and one marked deleting answer HTTP 404 on every path, as an unknown agent does. A project whose stores are not open yet answers HTTP 503.
+- **Runs and tasks.** A publishing file's `dag` is looked up in the project's DAG directory, then in the library, as `dag.run` does. A run an agent starts belongs to the agent's project and waits in its queue. `GetTask` and `CancelTask` find tasks in the agent's project alone, so the same message to the agents of two projects makes two tasks. Audit entries name the agent's project.
+- **Library DAGs.** A publishing file whose `dag` is a library DAG is invalid, since a library DAG's runs cannot be queued: it answers HTTP 404, as a missing DAG does, and the server log says the DAG is a library DAG.
+- **Agent Card.** The card's JSON-RPC URL is `public_url` + `/a2a/agents/{project}/{id}`, with the project's name as Dagu stores it, also for a card read at a path without `{project}`. The card is otherwise unchanged.
+- **AI Catalog.** The catalog lists the agents of every project the caller may run, ordered by project name, then by agent ID, and each entry's URLs name the project. A project marked deleting, or whose stores are not open yet, is left out. Each request reads the publishing folder of each project the caller can see once, a few projects at a time.
+
 ## Failure Answers
 
 | Case | Answer |
@@ -134,5 +154,5 @@ A request refused with HTTP 401 records the entry REST records for its own refus
 ## Verification
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
-- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
-- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`.
+- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates. With projects on: an agent of a project and its run there, one agent ID in two projects, a project the caller cannot see, and the AI Catalog of the projects a key can see.
+- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`. With projects on: the project endpoints and the paths without a project, a run in the agent's project, a project hidden from a key, the AI Catalog by project, and a library DAG that publishes nothing.
