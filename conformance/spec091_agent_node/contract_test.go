@@ -58,7 +58,7 @@ var contractCases = []contractCase{
 		// A DAG tool runs as a child run through the tool bridge, and
 		// tool_calls records the call.
 		name: "bridge",
-		with: []string{"dags: [lookup]"},
+		with: []string{"dags: [{ name: lookup }]"},
 		skip: func(cli *agentcli.CLI) string {
 			if cli.MCP == nil {
 				return "the CLI takes no MCP server"
