@@ -87,7 +87,8 @@ names or an arbitrary custom CLI wired in through `harnesses:`.
 A harness step is written `action: harness.run` with exactly one of
 `with.prompt` or `with.prompt_files`. The resulting prompt becomes the step's
 command text (equivalent to a `run:` step's command), and `with.stdin`, when set, is piped to the
-process's stdin as a separate script body. `with.provider` selects either
+process's stdin as a separate script body. A built-in CLI provider that does not read stdin
+beside its prompt gets `with.stdin` after the prompt and a blank line instead. `with.provider` selects either
 a built-in CLI provider name or a name defined under the DAG's top-level
 `harnesses:` block; an unknown name fails with `unknown provider`.
 

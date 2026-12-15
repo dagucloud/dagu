@@ -18,7 +18,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 | `gemini` | `gemini` | `gemini -p "<prompt>" [flags]` | Piped to stdin |
 | `goose` | `goose` | `goose run --text "<prompt>" [flags]` | Folded into the prompt |
 | `kilo` | `kilo` | `kilo run --auto [flags] -- "<prompt>"` | Piped to stdin |
-| `kiro` | `kiro-cli` | `kiro-cli chat --no-interactive "<prompt>" [flags]` | Piped to stdin |
+| `kiro` | `kiro-cli` | `kiro-cli chat --no-interactive "<prompt>" [flags]` | Folded into the prompt |
 | `opencode` | `opencode` | Managed session or `opencode run "<prompt>" [flags]` | Piped to stdin on the CLI path |
 | `pi` | `pi` | `pi -p "<prompt>" [flags]` | Piped to stdin |
 | `qwen` | `qwen` | `qwen -p "<prompt>" [flags]` | Piped to stdin |

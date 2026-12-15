@@ -12,6 +12,8 @@ func init() {
 		Harness: Invocation{
 			Binary: "kiro-cli", PrefixArgs: []string{"chat", "--no-interactive"},
 			Prompt: Prompt{Mode: ir.HarnessPromptModeArg},
+			// kiro-cli reads no stdin when it has a prompt argument.
+			FoldScript: true,
 		},
 		SkillAgent: &SkillAgent{ID: "kiro-cli", Root: ".kiro"},
 	})
