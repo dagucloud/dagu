@@ -1613,10 +1613,12 @@ files of a skill only with the tool `read`. Dagu deletes the directory at the en
 
 cline 3.0.76 has no setting that turns these off:
 
-- It loads `AGENTS.md`, the rules of `.cline/rules` and `.clinerules`, and the skills of
-  `.cline/skills`, `.clinerules/skills`, `.claude/skills` and `.agents/skills` of its working
-  directory, and runs the hooks of `.cline/hooks` and `.clinerules/hooks` there. A step with no
-  built-in tool runs the CLI in an empty folder, which holds none of them.
+- It loads `AGENTS.md`, the rules of `.cline/rules` and `.clinerules`, the skills of
+  `.cline/skills`, `.clinerules/skills`, `.claude/skills` and `.agents/skills`, the agents of
+  `.cline/agents`, and the workflows of `.cline/workflows` and `.clinerules/workflows` of its
+  working directory. It runs the hooks of `.cline/hooks` and `.clinerules/hooks` there, and the
+  plugins of `.cline/plugins`, modules of JavaScript or TypeScript, in its own process. A step with
+  no built-in tool runs the CLI in an empty folder, which holds none of them.
 - It writes a checkpoint of its working directory, untracked files included, as a ref
   `refs/cline/checkpoints/<id>` into the git repository that holds the folder.
 - It asks `data.cline.bot` for its feature flags.
@@ -2044,8 +2046,11 @@ against the patterns, and refuses a line that it cannot parse.
 
 The adapter of `opencode` gives the CLI new homes in the config folder of the attempt, and keeps
 out the config of the project and everything of Claude Code ([Spec
-093](093-model-connections.md#clis)). So no configuration, sign-in, agent, plugin, MCP server,
-instruction file or skill of the user or of the repository reaches the model.
+093](093-model-connections.md#clis)). So no configuration, sign-in, agent, plugin, MCP server or
+skill of the user or of the repository reaches the model, and no instruction file loads when the
+CLI starts. When the tool `read` reads a file, the CLI adds to its result each `AGENTS.md` of the
+folders from the folder of that file up to the working directory, the working directory not
+included.
 
 #### Tool bridge of `opencode`
 
@@ -2569,8 +2574,10 @@ the tool `bash` get the same `HOME`.
 The adapter keeps the config of the project out, but kilo still loads its legacy files from its
 working directory: the rules of `.kilo/rules`, `.kilocode/rules` and `.kilocoderules`, which reach
 the system prompt, the MCP servers of `.kilo/mcp.json` and `.kilocode/mcp.json`, which kilo connects
-to and whose commands run, and the legacy modes and workflows. The empty folder of an attempt with
-no built-in tool holds none of them.
+to and whose commands run, and the legacy modes and workflows. When the tool `read` reads a file,
+kilo adds to its result the first `AGENTS.md` or `CONTEXT.md` of each folder from the folder of that
+file up to the working directory, the working directory not included. The empty folder of an
+attempt with no built-in tool holds none of them.
 
 The tools `grep` and `glob` run `rg`. kilo takes the `rg` of the `PATH` of Dagu. When there is
 none, and always on Windows, where kilo ignores the `rg` of the system, it downloads ripgrep from
