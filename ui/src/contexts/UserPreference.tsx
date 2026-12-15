@@ -34,6 +34,8 @@ export type UserPreferences = {
   safeMode: boolean;
   wikiSortField: WikiSortField;
   wikiSortOrder: WikiSortOrder;
+  expandedNavSections: string[];
+  pinnedPages: string[];
   pinnedViewOrder: Record<string, string[]>;
 };
 
@@ -56,6 +58,8 @@ const defaultPreferences: UserPreferences = {
   safeMode: false,
   wikiSortField: 'type',
   wikiSortOrder: 'asc',
+  expandedNavSections: [],
+  pinnedPages: [],
   pinnedViewOrder: {},
 };
 
@@ -114,6 +118,12 @@ function loadPreferences(): UserPreferences {
     const migrated = {
       ...defaultPreferences,
       ...preferences,
+      expandedNavSections: Array.isArray(preferences.expandedNavSections)
+        ? preferences.expandedNavSections
+        : [],
+      pinnedPages: Array.isArray(preferences.pinnedPages)
+        ? preferences.pinnedPages
+        : [],
       logOrder: isLogOrder(preferences.logOrder)
         ? preferences.logOrder
         : defaultPreferences.logOrder,

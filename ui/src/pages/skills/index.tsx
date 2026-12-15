@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Download, Plus, Sparkles } from 'lucide-react';
+import { Download, FileText, Plus } from 'lucide-react';
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { components } from '@/api/v1/schema';
@@ -113,7 +113,7 @@ function Skills(): React.ReactElement {
   } else if (skills.length === 0) {
     content = (
       <EmptyState
-        icon={<Sparkles />}
+        icon={<FileText />}
         title={ts('No skills yet')}
         description={ts(
           'A skill is a folder of the skills directory with a SKILL.md file. Create one here or add the folder to the directory.'

@@ -240,6 +240,7 @@ describe('sidebar menu', () => {
     expect(
       screen.getByRole('button', { name: '收起侧边栏' })
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '配置' }));
     expect(screen.getByRole('link', { name: '集成' })).toHaveAttribute(
       'href',
       '/integrations'
@@ -348,9 +349,11 @@ describe('sidebar menu', () => {
     );
   });
 
-  // No accordion groups hide destinations. Pages that a hub page links to,
-  // such as the audit log behind Events, leave the sidebar to their hub.
-  it('lists pages as direct links in their sections', () => {
+  function toggleGroup(name: string) {
+    fireEvent.click(screen.getByRole('button', { name }));
+  }
+
+  it('keeps the primary pages and Administration visible with groups closed', () => {
     renderMenu();
 
     const expectLinks = (
@@ -370,8 +373,18 @@ describe('sidebar menu', () => {
       ['Workflows', '/dags'],
       ['Executions', '/dag-runs'],
       ['Queues', '/queues'],
+      ['Administration', '/administration'],
+    ]);
+    for (const name of ['Resources', 'Monitor', 'Configure']) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(button);
+      expect(button).toHaveAttribute('aria-expanded', 'true');
+    }
+    expectLinks(screen.getByRole('group', { name: 'Resources' }), [
       ['Artifacts', '/artifacts'],
       ['Wiki', '/wiki'],
+      ['Skills', '/skills'],
     ]);
     expectLinks(screen.getByRole('group', { name: 'Monitor' }), [
       ['System Status', '/system-status'],
@@ -382,9 +395,9 @@ describe('sidebar menu', () => {
       ['Profiles & Secrets', '/profiles'],
       ['Integrations', '/integrations'],
       ['Base Config', '/base-config'],
+      ['Calendars', '/calendars'],
       ['Nodes', '/nodes'],
       ['Git Sync', '/git-sync'],
-      ['Administration', '/administration'],
     ]);
     for (const name of ['Audit Logs', 'Webhooks', 'Users', 'Settings']) {
       expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
@@ -394,13 +407,81 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('remembers manual expansion separately from following the active page', () => {
+    renderMenu('/skills/pdf');
+    expect(screen.getByRole('link', { name: 'Skills' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    toggleGroup('Monitor');
+    fireEvent.click(screen.getByRole('link', { name: 'Events' }));
+    expect(screen.getByRole('button', { name: 'Resources' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    cleanup();
+    renderMenu();
+    expect(screen.getByRole('link', { name: 'Events' })).toBeVisible();
+    toggleGroup('Monitor');
+    cleanup();
+    renderMenu();
+    expect(screen.getByRole('button', { name: 'Monitor' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+  });
+
+  it('pins a page above its group and restores it when unpinned', () => {
+    renderMenu();
+    toggleGroup('Resources');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Skills' }));
+    toggleGroup('Resources');
+    cleanup();
+    renderMenu();
+    const skills = screen.getByRole('link', { name: 'Skills' });
+    expect(skills).toHaveAttribute('href', '/skills');
+    fireEvent.click(skills);
+    expect(skills).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin Skills' }));
+    const resources = screen.getByRole('group', { name: 'Resources' });
+    expect(
+      within(resources).getByRole('link', { name: 'Skills' })
+    ).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('only shows pinned destinations available to the current user', () => {
+    renderMenu('/git-sync');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Git Sync' }));
+    cleanup();
+    useCanAccessGitSyncMock.mockReturnValue(false);
+    renderMenu();
+    toggleGroup('Configure');
+    expect(screen.queryByRole('link', { name: 'Git Sync' })).toBeNull();
+  });
+
+  it('opens a group from the icon rail with the keyboard', async () => {
+    const user = userEvent.setup();
+    renderMenu('/skills/pdf', {}, {}, false);
+    const resources = screen.getByRole('button', { name: 'Resources' });
+    resources.focus();
+    await user.keyboard('{Enter}');
+    expect(resources).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('menuitem', { name: 'Skills' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    await user.keyboard('{Escape}');
+    expect(resources).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('marks Integrations while connections need reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 2,
       refreshTokenExpiring: 0,
       workspaces: ['dev', 'ops'],
     });
-    renderMenu('/cockpit', {}, {}, false);
+    renderMenu();
+    toggleGroup('Configure');
 
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
@@ -416,7 +497,8 @@ describe('sidebar menu', () => {
       refreshTokenExpiring: 3,
       workspaces: ['ops'],
     });
-    renderMenu('/cockpit', {}, {}, false);
+    renderMenu();
+    toggleGroup('Configure');
 
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
@@ -438,7 +520,8 @@ describe('sidebar menu', () => {
       refreshTokenExpiring: 1,
       workspaces: ['ops'],
     });
-    renderMenu('/cockpit', {}, {}, false);
+    renderMenu();
+    toggleGroup('Configure');
 
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
@@ -458,7 +541,13 @@ describe('sidebar menu', () => {
       workspaces: [],
       notificationConnection: 'needs_reconnect',
     });
-    renderMenu('/cockpit', {}, {}, false);
+    renderMenu();
+    expect(screen.getByRole('button', { name: 'Monitor' })).toHaveAttribute(
+      'title',
+      'The notification connection needs reconnecting.'
+    );
+    toggleGroup('Monitor');
+    toggleGroup('Configure');
 
     const link = within(
       screen.getByRole('group', { name: 'Monitor' })
@@ -497,6 +586,7 @@ describe('sidebar menu', () => {
     useCanAccessGitSyncMock.mockReturnValue(false);
 
     renderMenu('/git-sync');
+    toggleGroup('Configure');
 
     expect(
       screen.queryByRole('link', { name: 'Git Sync' })
@@ -528,6 +618,7 @@ describe('sidebar menu', () => {
       useCanManageAPIKeysMock.mockReturnValue(canManage);
 
       renderMenu();
+      toggleGroup('Configure');
 
       const link = screen.queryByRole('link', { name: 'API Keys' });
       if (shown) expect(link).toHaveAttribute('href', '/api-keys');
@@ -874,6 +965,7 @@ describe('sidebar menu', () => {
       permissions: { ...config.permissions, writeDags: false },
     });
 
+    toggleGroup('Monitor');
     expect(
       screen.queryByRole('link', { name: 'Notifications' })
     ).not.toBeInTheDocument();

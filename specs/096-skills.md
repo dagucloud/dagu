@@ -454,7 +454,8 @@ resource ID is the name when it holds one skill.
 
 ## User interface
 
-The sidebar has a page **Skills** next to Library. It works on the skills of the selected project
+The sidebar lists **Skills** under **Resources**. The Skills section of a chat or agent step
+links to the same page in a new tab. The page works on the skills of the selected project
 through the API, also on a remote node.
 
 - The page lists the skills by name, with the description, the errors and the warnings that the API
