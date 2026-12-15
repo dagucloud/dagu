@@ -121,11 +121,14 @@ var clineDroppedEnvPrefixes = []string{"CLINE_", "ANTHROPIC_", "OPENAI_", "GEMIN
 
 // clineAttemptEnv are the variables of cline of every attempt on a
 // connection: the CLI runs the session in its own process, not in a hub
-// daemon that would outlive the attempt with its key, and sends no
-// telemetry and installs no update. The user's own values of these
-// variables go with the other variables of cline.
+// daemon that would outlive the attempt with its key, sends no telemetry,
+// installs no update, and runs in a folder that its new data folder does
+// not list as trusted, which a CLI that asks no one otherwise refuses. The
+// user's own values of these variables go with the other variables of
+// cline.
 var clineAttemptEnv = []string{
 	"CLINE_SESSION_BACKEND_MODE=local", "CLINE_TELEMETRY_DISABLED=1", "CLINE_NO_AUTO_UPDATE=1",
+	"CLINE_TRUST_WORKSPACE=1",
 }
 
 // useClineConnection sets the options of an attempt of cline on route: the
@@ -244,7 +247,9 @@ var clineOneDriveEnv = []string{"OneDrive", "OneDriveConsumer", "OneDriveCommerc
 
 // clineCommand is the Command of cline: the command of an attempt for in,
 // with the prompt as its stdin. The CLI runs the prompt in act mode and
-// approves each call of a tool that its settings leave on. Its config
+// approves each call of a tool that its settings leave on. Act mode needs
+// --act: a prompt with auto-approval and no person otherwise runs in yolo
+// mode, which has no skill tool. Its config
 // folder is the agent directory of the skills, or the private folder, which
 // also holds its data folder and is its home folder, so no setting, rule,
 // skill or hook of the user loads.

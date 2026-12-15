@@ -39,6 +39,7 @@ func TestClineEnvironment(t *testing.T) {
 		"CLINE_SESSION_BACKEND_MODE=local",
 		"CLINE_TELEMETRY_DISABLED=1",
 		"CLINE_NO_AUTO_UPDATE=1",
+		"CLINE_TRUST_WORKSPACE=1",
 		"CLINE_DIR=/tmp/home",
 		"ANTHROPIC_API_KEY=the-secret",
 		"OPENAI_API_KEY=the-secret",
