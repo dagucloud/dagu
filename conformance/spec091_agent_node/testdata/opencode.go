@@ -100,13 +100,13 @@ func (opencode) send() int {
 	key := expandEnv(dagu.Settings.APIKey)
 	header := http.Header{}
 	switch dagu.Package {
-	case "@ai-sdk/anthropic":
+	case "@opencode/ai/providers/anthropic":
 		header.Set("X-Api-Key", key)
 		header.Set("Anthropic-Version", "2023-06-01")
 		return post(dagu.Settings.BaseURL+"/messages", header, map[string]any{
 			"model": model, "max_tokens": 16, "messages": []map[string]string{{"role": "user", "content": "contract"}},
 		})
-	case "@ai-sdk/openai-compatible":
+	case "@opencode/ai/providers/openai-compatible":
 		header.Set("Authorization", "Bearer "+key)
 		return post(dagu.Settings.BaseURL+"/chat/completions", header, map[string]any{
 			"model": model, "messages": []map[string]string{{"role": "user", "content": "contract"}},

@@ -40,21 +40,21 @@ func parseOpenCodeContent(t *testing.T, content string) openCodeContent {
 }
 
 // The provider dagu speaks the protocol that the connection serves for
-// opencode through the AI SDK package of that protocol, at the path that
+// opencode through the provider package of that protocol, at the path that
 // the relay serves its operations under. A model without an effort
 // declares nothing, so opencode keeps its defaults, and a model with one
 // lists it, since opencode applies only an effort that the model lists.
 func TestOpenCodeConfig(t *testing.T) {
 	t.Parallel()
-	tests := map[connection.Protocol]struct{ npm, baseURL string }{
-		connection.ProtocolAnthropicMessages: {npm: "@ai-sdk/anthropic", baseURL: "http://127.0.0.1:4242/v1"},
-		connection.ProtocolOpenAIChat:        {npm: "@ai-sdk/openai-compatible", baseURL: "http://127.0.0.1:4242"},
+	tests := map[connection.Protocol]struct{ pkg, baseURL string }{
+		connection.ProtocolAnthropicMessages: {pkg: "@opencode/ai/providers/anthropic", baseURL: "http://127.0.0.1:4242/v1"},
+		connection.ProtocolOpenAIChat:        {pkg: "@opencode/ai/providers/openai-compatible", baseURL: "http://127.0.0.1:4242"},
 	}
 	for protocol, want := range tests {
 		t.Run(string(protocol), func(t *testing.T) {
 			t.Parallel()
 			dagu := openCodeProviderOf(t, openCodeConfig(Route{Protocol: protocol, BaseURL: "http://127.0.0.1:4242", Model: "claude-sonnet-4-6"}))
-			assert.Equal(t, want.npm, dagu.Package)
+			assert.Equal(t, want.pkg, dagu.Package)
 			assert.Equal(t, want.baseURL, dagu.Settings.BaseURL)
 			assert.Equal(t, map[string]map[string]any{"claude-sonnet-4-6": {}}, dagu.Models)
 		})

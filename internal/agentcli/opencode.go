@@ -242,7 +242,8 @@ type openCodeAdapterConfig struct {
 
 // openCodeProviderEntry is the provider dagu of a config of opencode.
 type openCodeProviderEntry struct {
-	// Package is the AI SDK package that speaks the protocol of the relay.
+	// Package is the provider package of opencode that speaks the protocol
+	// of the relay.
 	Package  string `json:"package"`
 	Settings struct {
 		BaseURL openCodeText `json:"baseURL"`
@@ -277,18 +278,18 @@ func (m openCodeModels) MarshalJSON() ([]byte, error) {
 	return slices.Concat([]byte("{"), key, []byte(":"), value, []byte("}")), nil
 }
 
-// openCodePackage is the AI SDK package of opencode that speaks a protocol,
-// and the path that the package appends its operations to.
+// openCodePackage is the provider package of opencode that speaks a
+// protocol, and the path that the package appends its operations to.
 type openCodePackage struct {
-	npm  string
+	name string
 	path string
 }
 
 // openCodePackages are the packages of the protocols of the opencode
 // consumer (Spec 093 "Choosing the Protocol").
 var openCodePackages = map[connection.Protocol]openCodePackage{
-	connection.ProtocolAnthropicMessages: {npm: "@ai-sdk/anthropic", path: "/v1"},
-	connection.ProtocolOpenAIChat:        {npm: "@ai-sdk/openai-compatible"},
+	connection.ProtocolAnthropicMessages: {name: "@opencode/ai/providers/anthropic", path: "/v1"},
+	connection.ProtocolOpenAIChat:        {name: "@opencode/ai/providers/openai-compatible"},
 }
 
 // useOpenCodeConnection sets the options of an attempt of opencode on
@@ -315,7 +316,7 @@ func useOpenCodeConnection(a *Attempt, route Route) {
 // level of route. The CLI has no skill and no web search.
 func openCodeConfig(route Route) []string {
 	pkg := openCodePackages[route.Protocol]
-	dagu := openCodeProviderEntry{Package: pkg.npm, Models: openCodeModels{id: openCodeText(route.Model), effort: openCodeText(route.Effort)}}
+	dagu := openCodeProviderEntry{Package: pkg.name, Models: openCodeModels{id: openCodeText(route.Model), effort: openCodeText(route.Effort)}}
 	dagu.Settings.BaseURL = openCodeText(route.BaseURL + pkg.path)
 	dagu.Settings.APIKey = "{env:" + relayKeyEnv + "}"
 	content, _ := json.Marshal(openCodeAdapterConfig{

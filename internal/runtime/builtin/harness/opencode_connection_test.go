@@ -88,7 +88,7 @@ func TestOpenCodeConnection(t *testing.T) {
 	dagu := content.Providers["dagu"]
 	baseURL, secret := dagu.Settings.BaseURL, env["MODEL_RELAY_API_KEY"]
 	assert.True(t, strings.HasPrefix(baseURL, "http://127.0.0.1:"), baseURL)
-	assert.Equal(t, "@ai-sdk/openai-compatible", dagu.Package)
+	assert.Equal(t, "@opencode/ai/providers/openai-compatible", dagu.Package)
 	assert.Equal(t, "{env:MODEL_RELAY_API_KEY}", dagu.Settings.APIKey)
 	assert.Equal(t, map[string]map[string]any{"claude-sonnet-4-6": {"capabilities": map[string]any{
 		"reasoning": map[string]any{"supported": true, "effort": []any{"high"}},

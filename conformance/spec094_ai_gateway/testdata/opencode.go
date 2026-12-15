@@ -22,7 +22,7 @@ var envReference = regexp.MustCompile(`^\{env:([^}]+)\}$`)
 // its arguments to cli.txt in its working directory, and prints the relay
 // secret to stderr. It sends one request with the model of --model, less
 // its provider and its effort, to the baseURL of dagu in the protocol of
-// its AI SDK package, with the variable that its apiKey names as the key.
+// its provider package, with the variable that its apiKey names as the key.
 // It prints the answer to stdout, and exits 1 when the answer is not 200.
 func main() {
 	var config struct {
@@ -76,14 +76,14 @@ func main() {
 	}
 	var req *http.Request
 	switch dagu.Package {
-	case "@ai-sdk/anthropic":
+	case "@opencode/ai/providers/anthropic":
 		req, err = http.NewRequest(http.MethodPost, dagu.Settings.BaseURL+"/messages",
 			strings.NewReader(`{"model":"`+model+`","max_tokens":16,"messages":[{"role":"user","content":"Review."}]}`))
 		if err == nil {
 			req.Header.Set("X-Api-Key", secret)
 			req.Header.Set("Anthropic-Version", "2023-06-01")
 		}
-	case "@ai-sdk/openai-compatible":
+	case "@opencode/ai/providers/openai-compatible":
 		req, err = http.NewRequest(http.MethodPost, dagu.Settings.BaseURL+"/chat/completions",
 			strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"Review."}]}`))
 		if err == nil {

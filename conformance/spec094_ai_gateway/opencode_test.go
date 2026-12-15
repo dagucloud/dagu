@@ -43,7 +43,7 @@ func expectOpenCodeCLI(t *testing.T, dagu *harness.Runner) string {
 	require.True(t, strings.HasSuffix(cli["base_url"], "/v1"), cli["base_url"])
 	require.JSONEq(t, `[{"action":"provider.use","resource":"*","effect":"deny"},{"action":"provider.use","resource":"dagu","effect":"allow"}]`,
 		cli["policies"])
-	require.Equal(t, "@ai-sdk/anthropic", cli["package"])
+	require.Equal(t, "@opencode/ai/providers/anthropic", cli["package"])
 	require.Len(t, secret, 43, "the relay secret, not a key of the environment")
 	require.Empty(t, cli["OPENCODE_API_KEY"])
 	require.Empty(t, cli["OPENCODE_AUTH_CONTENT"])
