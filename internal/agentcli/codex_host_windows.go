@@ -6,11 +6,9 @@
 package agentcli
 
 import (
-	"errors"
 	"path/filepath"
 
 	"golang.org/x/sys/windows"
-	winreg "golang.org/x/sys/windows/registry"
 )
 
 // codexRequirementsPolicyKey and codexRequirementsPolicyValue name the
@@ -27,16 +25,8 @@ const (
 // hooks and the command rules of the system in ProgramData. codex on Windows
 // reads no managed configuration of CODEX_HOME.
 func codexHostConfig() (string, error) {
-	key, err := winreg.OpenKey(winreg.LOCAL_MACHINE, codexRequirementsPolicyKey, winreg.QUERY_VALUE|winreg.WOW64_64KEY)
-	switch {
-	case err == nil:
-		_, _, err = key.GetStringValue(codexRequirementsPolicyValue)
-		_ = key.Close()
-		if !errors.Is(err, winreg.ErrNotExist) {
-			return `HKLM\` + codexRequirementsPolicyKey + `\` + codexRequirementsPolicyValue, nil
-		}
-	case !errors.Is(err, winreg.ErrNotExist):
-		return "", err
+	if policy, err := hostPolicy(codexRequirementsPolicyKey, codexRequirementsPolicyValue); policy != "" || err != nil {
+		return policy, err
 	}
 	dir := codexSystemDir()
 	return firstHostConfig([]string{

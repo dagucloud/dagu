@@ -471,11 +471,22 @@ func openCodeHostConfigs() []string {
 	return []string{"/etc/opencode"}
 }
 
+// openCodePolicyKey and openCodePolicyValue name the registry value of a
+// managed config of opencode on Windows, which ranks above every other
+// config of the CLI.
+const (
+	openCodePolicyKey   = `SOFTWARE\Policies\opencode`
+	openCodePolicyValue = "Config"
+)
+
 // checkOpenCodeHost is the HostCheck of opencode: a configuration of the
 // system that opencode reads can change the model route, add an MCP server,
 // a plugin or a skill, or allow a tool to the agent of the attempt.
 func checkOpenCodeHost() error {
-	path, err := firstHostConfig(openCodeHostConfigs())
+	path, err := hostPolicy(openCodePolicyKey, openCodePolicyValue)
+	if path == "" && err == nil {
+		path, err = firstHostConfig(openCodeHostConfigs())
+	}
 	if err != nil {
 		return fmt.Errorf("check the configuration of opencode on the host: %w", err)
 	}

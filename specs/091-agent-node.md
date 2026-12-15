@@ -2090,7 +2090,7 @@ opencode finds them:
 | --- | --- |
 | Linux | `/etc/opencode` |
 | macOS | `/Library/Application Support/opencode`, and the managed preferences of the domain `ai.opencode.managed` in `/Library/Managed Preferences` |
-| Windows | `ProgramData\opencode` on the drive of Windows |
+| Windows | `ProgramData\opencode` on the drive of Windows, and the registry value `HKLM\SOFTWARE\Policies\opencode\Config`, a managed config that ranks above every other config |
 
 A file whose presence Dagu cannot read counts as present.
 
