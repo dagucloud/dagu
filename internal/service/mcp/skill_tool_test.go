@@ -6,6 +6,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -130,6 +132,72 @@ func TestSkillFileReadRefusesBinary(t *testing.T) {
 	require.True(t, result.IsError)
 	assert.Equal(t, readErrorInvalidToolInput, structuredMap(t, result)["code"])
 	assert.Equal(t, readFieldPath, structuredMap(t, result)["field"])
+}
+
+// A preview refuses a new file that the file limit of the skill would refuse
+// on apply.
+func TestSkillFilePreviewChecksQuota(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	session, skillsDir := newSkillMCPTest(t, true)
+	references := filepath.Join(skillsDir, "refund-policy", "references")
+	require.NoError(t, os.MkdirAll(references, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(skillsDir, "refund-policy", "SKILL.md"), []byte(testSkillMarkdown), 0o600))
+	for i := range skill.MaxFiles - 1 {
+		require.NoError(t, os.WriteFile(filepath.Join(references, fmt.Sprintf("note-%d.md", i)), nil, 0o600))
+	}
+
+	output := structuredMap(t, callTool(t, ctx, session, toolChange, map[string]any{
+		"type": changeTypeUpsertSkillFile, "name": "refund-policy", "path": "references/extra.md", "content": "x",
+	}))
+	assert.Equal(t, false, output["valid"])
+	errs := output["errors"].([]any)
+	require.Len(t, errs, 1)
+	assert.Equal(t, skill.RuleTooManyFiles, errs[0].(map[string]any)["rule"])
+}
+
+// A delete preview answers as the delete does for entries that the skill
+// listing does not show as they are: a file inside a folder that breaks the
+// layout, and a folder of the layout that holds only an entry with an issue.
+func TestSkillFileDeletePreview(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	session, skillsDir := newSkillMCPTest(t, true)
+	skillDir := filepath.Join(skillsDir, "refund-policy")
+	require.NoError(t, os.MkdirAll(filepath.Join(skillDir, "references"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(skillDir, "docs"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(testSkillMarkdown), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "references", ".env"), []byte("x"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "docs", "old.md"), []byte("x"), 0o600))
+
+	tests := []struct {
+		name string
+		path string
+		code string // empty for a valid preview
+	}{
+		{"FileInFolderOutsideLayout", "docs/old.md", ""},
+		{"LayoutFolder", "references", changeErrorInvalidToolInput},
+		{"MissingFile", "references/missing.md", changeErrorResourceNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			result := callTool(t, ctx, session, toolChange, map[string]any{
+				"type": changeTypeDeleteSkillFile, "name": "refund-policy", "path": tt.path,
+			})
+			output := structuredMap(t, result)
+			if tt.code == "" {
+				require.False(t, result.IsError, structuredJSON(t, result))
+				assert.Equal(t, true, output["valid"])
+				return
+			}
+			require.True(t, result.IsError)
+			assert.Equal(t, tt.code, output["code"])
+		})
+	}
+	assert.FileExists(t, filepath.Join(skillDir, "docs", "old.md"))
 }
 
 func TestSkillChangeInputErrors(t *testing.T) {

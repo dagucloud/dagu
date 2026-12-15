@@ -278,6 +278,24 @@ func (a *API) GetSkillFileData(ctx context.Context, name, filePath string) ([]by
 	return data, file.hash, nil
 }
 
+// CheckSkillFileDelete returns the error that DeleteSkillFile returns for the
+// entry filePath of the skill name as it is now, apart from the role and the
+// precondition, and deletes nothing.
+func (a *API) CheckSkillFileDelete(ctx context.Context, name, filePath string) error {
+	if !skill.IsSafeFolderName(name) {
+		return errInvalidSkillName
+	}
+	err := a.skillStore().CheckDeleteFile(name, filePath)
+	if err == nil {
+		return nil
+	}
+	failure := a.classifySkillWrite(ctx, name, err)
+	if failure.err != nil {
+		return failure.err
+	}
+	return &Error{Code: failure.body.Code, Message: failure.body.Message, HTTPStatus: failure.status}
+}
+
 // PutSkillFile writes one file of references/, assets/ or scripts/.
 func (a *API) PutSkillFile(ctx context.Context, request api.PutSkillFileRequestObject) (api.PutSkillFileResponseObject, error) {
 	if err := a.requireSkillWrite(ctx); err != nil {

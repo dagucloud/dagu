@@ -342,8 +342,10 @@ func (s *Store) WriteFile(ctx context.Context, name, rel string, data []byte, pr
 		if current == nil && rel != FileName {
 			return fmt.Errorf("%w: create the skill with SKILL.md first", ErrNotFound)
 		}
-		if err := checkQuota(current, rel, int64(len(data))); err != nil {
-			return err
+		if current != nil {
+			if issues := CheckQuota(current.Files, rel, int64(len(data))); len(issues) > 0 {
+				return &InvalidError{Issues: issues}
+			}
 		}
 		if current == nil {
 			if err := os.MkdirAll(s.root, dirPerm); err != nil {
@@ -549,13 +551,12 @@ func retryTransient(op func() error) error {
 	return err
 }
 
-// checkQuota checks the number and the size of the files after a write.
-func checkQuota(current *Skill, rel string, size int64) error {
-	if current == nil {
-		return nil
-	}
+// CheckQuota returns the issue of a write of size bytes at the path rel of a
+// skill that has the files files: too many files, or too many bytes in total,
+// after the write.
+func CheckQuota(files []File, rel string, size int64) []Issue {
 	count, total := 1, size
-	for _, f := range current.Files {
+	for _, f := range files {
 		if f.Path == rel {
 			continue
 		}
@@ -563,12 +564,12 @@ func checkQuota(current *Skill, rel string, size int64) error {
 		total += f.Size
 	}
 	if count > MaxFiles {
-		return &InvalidError{Issues: []Issue{{Severity: SeverityError, Rule: RuleTooManyFiles, File: rel,
-			Message: fmt.Sprintf("the write gives %d files; the limit is %d", count, MaxFiles)}}}
+		return []Issue{{Severity: SeverityError, Rule: RuleTooManyFiles, File: rel,
+			Message: fmt.Sprintf("the write gives %d files; the limit is %d", count, MaxFiles)}}
 	}
 	if total > MaxTotalBytes {
-		return &InvalidError{Issues: []Issue{{Severity: SeverityError, Rule: RuleTotalTooLarge, File: rel,
-			Message: fmt.Sprintf("the write gives %d bytes in total; the limit is %d bytes", total, MaxTotalBytes)}}}
+		return []Issue{{Severity: SeverityError, Rule: RuleTotalTooLarge, File: rel,
+			Message: fmt.Sprintf("the write gives %d bytes in total; the limit is %d bytes", total, MaxTotalBytes)}}
 	}
 	return nil
 }
@@ -580,16 +581,9 @@ func checkQuota(current *Skill, rel string, size int64) error {
 // SKILL.md cannot be deleted alone: delete the skill. It returns the skill
 // after the delete.
 func (s *Store) DeleteFile(ctx context.Context, name, rel string, pre Precondition) (*Skill, error) {
-	rel, err := CheckExistingPath(rel)
+	rel, err := checkDeletePath(name, rel)
 	if err != nil {
 		return nil, err
-	}
-	if rel == FileName {
-		return nil, &InvalidError{Issues: []Issue{{Severity: SeverityError, Rule: RulePath, File: rel,
-			Message: "SKILL.md cannot be deleted alone; delete the skill"}}}
-	}
-	if !IsSafeFolderName(name) {
-		return nil, ErrNotFound
 	}
 	var result *Skill
 	err = s.withLock(ctx, name, pre, func(held func() error) error {
@@ -605,23 +599,9 @@ func (s *Store) DeleteFile(ctx context.Context, name, rel string, pre Preconditi
 			return err
 		}
 		defer func() { _ = root.Close() }()
-		// A link at the end of the path is the entry that the owner removes to repair
-		// the skill. The delete removes the link and never its target.
-		if err := checkNoLink(root, rel, true); err != nil {
-			return err
-		}
-		if err := checkStoredName(root, rel); err != nil {
-			return err
-		}
-		info, err := root.Lstat(rel)
+		info, err := checkDeletable(root, rel)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("%w: no file %s", ErrNotFound, rel)
-			}
 			return err
-		}
-		if info.IsDir() && layoutAllowsDir(rel) {
-			return &InvalidError{Issues: []Issue{pathIssue(rel, "a folder of the layout cannot be deleted; delete its files")}}
 		}
 		if err := held(); err != nil {
 			return err
@@ -661,6 +641,64 @@ func (s *Store) DeleteFile(ctx context.Context, name, rel string, pre Preconditi
 		return nil
 	})
 	return result, err
+}
+
+// CheckDeleteFile returns the error that DeleteFile returns for the entry rel
+// of the skill name as the folder is now, apart from the precondition, and
+// deletes nothing.
+func (s *Store) CheckDeleteFile(name, rel string) error {
+	rel, err := checkDeletePath(name, rel)
+	if err != nil {
+		return err
+	}
+	root, err := s.openSkillRoot(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	_, err = checkDeletable(root, rel)
+	return err
+}
+
+// checkDeletePath checks the skill name and the path rel of a delete of one
+// entry, and returns the path.
+func checkDeletePath(name, rel string) (string, error) {
+	rel, err := CheckExistingPath(rel)
+	if err != nil {
+		return "", err
+	}
+	if rel == FileName {
+		return "", &InvalidError{Issues: []Issue{{Severity: SeverityError, Rule: RulePath, File: rel,
+			Message: "SKILL.md cannot be deleted alone; delete the skill"}}}
+	}
+	if !IsSafeFolderName(name) {
+		return "", ErrNotFound
+	}
+	return rel, nil
+}
+
+// checkDeletable returns the entry rel of the skill folder root when a delete
+// may remove it.
+func checkDeletable(root *os.Root, rel string) (fs.FileInfo, error) {
+	// A link at the end of the path is the entry that the owner removes to repair
+	// the skill. The delete removes the link and never its target.
+	if err := checkNoLink(root, rel, true); err != nil {
+		return nil, err
+	}
+	if err := checkStoredName(root, rel); err != nil {
+		return nil, err
+	}
+	info, err := root.Lstat(rel)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w: no file %s", ErrNotFound, rel)
+		}
+		return nil, err
+	}
+	if info.IsDir() && layoutAllowsDir(rel) {
+		return nil, &InvalidError{Issues: []Issue{pathIssue(rel, "a folder of the layout cannot be deleted; delete its files")}}
+	}
+	return info, nil
 }
 
 // checkStoredName returns ErrNotFound when a part of rel is not the stored name

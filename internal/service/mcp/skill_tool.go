@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
@@ -90,6 +89,9 @@ func (svc *Service) changeUpsertSkill(ctx context.Context, input changeInput) (*
 
 	data := []byte(input.Content)
 	issues := skill.CheckWrite(input.Name, rel, data)
+	if !newSkill {
+		issues = append(issues, skill.CheckQuota(skillFiles(current), rel, int64(len(data)))...)
+	}
 	output := skillChangeOutput(input)
 	output["created"] = created
 	output["updated"] = !created
@@ -194,8 +196,11 @@ func (svc *Service) changeDeleteSkillFile(ctx context.Context, input changeInput
 	if err != nil {
 		return nil, nil, err
 	}
-	if !skillHasEntry(current, input.Path) {
-		return nil, nil, &frontendapi.Error{Code: daguapi.ErrorCodeNotFound, Message: "Skill file not found", HTTPStatus: http.StatusNotFound}
+	if err := svc.apiIn(ctx).CheckSkillFileDelete(ctx, input.Name, input.Path); err != nil {
+		if isSkillNotFound(err) {
+			return nil, nil, &frontendapi.Error{Code: daguapi.ErrorCodeNotFound, Message: "Skill file not found", HTTPStatus: http.StatusNotFound}
+		}
+		return nil, nil, err
 	}
 	output := skillChangeOutput(input)
 	if input.Mode == changeModePreview {
@@ -253,15 +258,13 @@ func skillState(result daguapi.SkillWriteResult) map[string]any {
 	}
 }
 
-// skillHasEntry reports whether the skill has a file at rel, or an entry at
-// rel that an issue names, such as a hidden folder that breaks the layout.
-func skillHasEntry(detail daguapi.SkillDetail, rel string) bool {
-	if slices.ContainsFunc(detail.Files, func(f daguapi.SkillFile) bool { return f.Path == rel }) {
-		return true
+// skillFiles returns the files of a skill as the skill checks take them.
+func skillFiles(detail daguapi.SkillDetail) []skill.File {
+	files := make([]skill.File, 0, len(detail.Files))
+	for _, f := range detail.Files {
+		files = append(files, skill.File{Path: f.Path, Size: f.Size})
 	}
-	return slices.ContainsFunc(slices.Concat(detail.Errors, detail.Warnings), func(issue daguapi.SkillIssue) bool {
-		return issue.File != nil && (*issue.File == rel || strings.HasPrefix(*issue.File, rel+"/"))
-	})
+	return files
 }
 
 func issuesOf(issues []skill.Issue, severity string) []skill.Issue {

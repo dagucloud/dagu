@@ -268,7 +268,7 @@ Mode behavior:
 - upsert_wiki_page creates a missing page or updates an existing page.
 - rename_wiki_page and delete_wiki_page support pages and directories.
 - upsert_skill writes SKILL.md: it creates a missing skill or replaces the SKILL.md of an existing one. upsert_skill_file creates or replaces one text file of an existing skill under references/, assets/, or scripts/. delete_skill_file deletes one file, or an entry that breaks the layout, such as a hidden folder; SKILL.md is not deleted alone. delete_skill deletes a skill with every file.
-- Skill changes check the content against the Agent Skills format as the Skills page does, and need developer or above. apply writes only while the skill has the version the call read; a change made meanwhile fails with conflict.
+- Skill changes check the content against the Agent Skills format and the file limits of the skill as the Skills page does, and apply needs developer or above. apply writes only while the skill has the version the call read; a change made meanwhile fails with conflict.
 
 Output:
 

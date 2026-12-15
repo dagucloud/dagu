@@ -112,7 +112,8 @@ Rules:
 
 A skill change changes a skill of the skills directory of
 [Spec 096](096-skills.md) through its HTTP API, with the same role and the
-same rules. A caller below the developer role fails with `unauthorized`.
+same rules. An apply by a caller below the developer role fails with
+`unauthorized`.
 
 | Type | Required fields | Apply |
 | --- | --- | --- |
@@ -131,12 +132,15 @@ Rules:
   `SKILL.md` as the `path` of `upsert_skill_file` or `delete_skill_file`,
   fail with `invalid_tool_input`.
 - An upsert checks `content` as a write of the HTTP API does: its size, its
-  encoding, and for `SKILL.md` the Agent Skills format. A failed check is
+  encoding, for `SKILL.md` the Agent Skills format, and the number and the
+  total size of the files of the skill after the write. A failed check is
   not a tool-level error: the result has `valid=false` and `applied=false`,
   and nothing is written.
 - Preview reads the skill and writes nothing. A change of a skill that does
   not exist, other than `upsert_skill`, fails with `resource_not_found`,
-  and so does a `delete_skill_file` of an entry the skill lacks.
+  and so does a `delete_skill_file` of an entry the skill lacks. A
+  `delete_skill_file` of a folder of the layout fails with
+  `invalid_tool_input`. Preview and apply give these answers alike.
 - Apply writes only while the skill has the version the call read. A
   change of the skill in between fails with `conflict`.
 
