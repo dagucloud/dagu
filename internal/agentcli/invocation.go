@@ -204,9 +204,19 @@ const managedKey = "managed"
 var reservedKeys = []string{"provider", "fallback", "skills", managedKey, "acp_permission"}
 
 // IsReservedKey reports whether key is a key of a harness.run attempt that
-// Dagu reads itself, which never becomes an option of the CLI.
+// Dagu reads itself, such as the provider selector, which never becomes an
+// option of the CLI. Only the key as written is reserved: provider=x passes
+// the option provider of the CLI.
 func IsReservedKey(key string) bool {
 	return slices.Contains(reservedKeys, key)
+}
+
+// optionName returns the name of the option of a built-in CLI that key, a
+// key of an attempt that is not reserved, sets: the key up to an "=" that
+// its flag carries, with each "_" as "-".
+func optionName(key string) string {
+	name, _, _ := strings.Cut(key, "=")
+	return strings.ReplaceAll(name, "_", "-")
 }
 
 // FoldScript returns the prompt followed by the script, a blank line apart,

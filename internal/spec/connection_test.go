@@ -808,6 +808,13 @@ steps:
   - action: harness.run
     with: {prompt: Review.}
 `, want: agentcli.ModelConnection{Provider: "opencode", Name: "openai-team", Model: "gpt-5"}},
+		// The key provider selects goose, whose option --provider conflicts
+		// with a connection.
+		{name: "Goose", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: goose, connection: openai-team, model: gpt-5, prompt: Review.}
+`, want: agentcli.ModelConnection{Provider: "goose", Name: "openai-team", Model: "gpt-5"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -968,6 +975,19 @@ steps:
   - action: harness.run
     with: {provider: opencode, connection: openai-team, model: m, managed: true, prompt: Review.}
 `, wantErr: conflict + ` "managed"`},
+		// A recipe of goose names a provider of its own.
+		{name: "GooseRecipe", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: goose, connection: openai-team, model: m, recipe: ./r.yaml, prompt: Review.}
+`, wantErr: conflict + ` "recipe"`},
+		// Only the exact key provider selects the CLI; this key passes the
+		// option --provider of goose.
+		{name: "GooseProviderOption", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: goose, connection: openai-team, model: m, "provider=openai": true, prompt: Review.}
+`, wantErr: conflict + ` "provider=openai"`},
 		// Project-local files of pi can register another provider.
 		{name: "PiApprove", yaml: `
 steps:

@@ -679,6 +679,16 @@ func TestAgentRunWorkingDirSecret(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
+// The key provider selects the CLI of an attempt and is no option of the
+// CLI, so it never conflicts with the connection, also for goose, whose
+// option --provider does (Spec 093 "Keys").
+func TestAgentRunGooseConnection(t *testing.T) {
+	t.Parallel()
+	step := agentRunStepOf("goose", ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review."})
+	_, err := setUpStep(t, "goose", step, nil)
+	require.NoError(t, err)
+}
+
 // A provider that agent.run does not drive runs as a text agent: what its
 // CLI writes to stdout is the result of the step.
 func TestAgentRunTextAgent(t *testing.T) {

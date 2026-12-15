@@ -428,6 +428,7 @@ func TestAgentRunModelKeys(t *testing.T) {
 
 	for _, with := range []string{
 		"{ provider: codex, connection: openai-team, model: gpt-x, effort: max, prompt: hello }",
+		"{ provider: goose, connection: openai-team, model: gpt-x, prompt: hello }",
 		"{ provider: claude, model: '${MODEL}', prompt: hello }",
 	} {
 		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    with: "+with+"\n")

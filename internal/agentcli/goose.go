@@ -37,7 +37,9 @@ func init() {
 			// no level holds for every model of a connection.
 			Efforts: []string{},
 			// A recipe or a sub-recipe can name a provider of its own, and
-			// the provider of a recipe ranks above GOOSE_PROVIDER.
+			// the provider of a recipe ranks above GOOSE_PROVIDER. The key
+			// provider selects the CLI, so only a key such as provider=x
+			// passes the option provider.
 			Conflicts: []string{"provider", "recipe", "sub-recipe"},
 			HostCheck: checkGooseHost,
 			Use:       useGooseConnection,

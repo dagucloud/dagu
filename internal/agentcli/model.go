@@ -31,7 +31,7 @@ type ModelAdapter struct {
 	ProtocolEfforts map[connection.Protocol][]string
 	// Conflicts are the options that change the provider, base URL,
 	// credential, or server of the CLI, which the connection decides
-	// (Spec 093 "Keys").
+	// (Spec 093 "Keys"), named as the CLI spells them.
 	Conflicts []string
 	// HostCheck, when set, fails an attempt on a connection before its CLI
 	// starts while the host has a configuration that the CLI reads beside
@@ -156,21 +156,29 @@ func ModelConnections(step ir.Step, defs ir.HarnessDefinitions, dagLLM *ir.LLMCo
 }
 
 // ConflictingOptions returns the sorted keys of attempt, the attempt of use,
-// that conflict with its connection. A key names the option that the CLI
-// reads from its flag, up to an "=" that the flag would carry. An option
-// set to false changes nothing.
+// that conflict with its connection: an option of the CLI that its adapter
+// lists in Conflicts, and managed for a CLI with a managed server, which
+// never runs on a connection. A key set to false changes nothing.
 func (use ModelConnection) ConflictingOptions(attempt map[string]any) []string {
-	conflicts := registry[use.Provider].Model.Conflicts
+	cli := registry[use.Provider]
 	var keys []string
 	for key, value := range attempt {
-		name, _, _ := strings.Cut(key, "=")
-		option := strings.ReplaceAll(name, "_", "-")
-		if slices.Contains(conflicts, option) && value != false {
+		if value != false && conflictsWithConnection(cli, key) {
 			keys = append(keys, key)
 		}
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// conflictsWithConnection reports whether key, a key of an attempt of cli,
+// conflicts with a model connection. A key that Dagu reads itself is no
+// option of the CLI, whatever the CLI names its options.
+func conflictsWithConnection(cli *CLI, key string) bool {
+	if IsReservedKey(key) {
+		return key == managedKey && cli.Harness.Managed != nil
+	}
+	return slices.Contains(cli.Model.Conflicts, optionName(key))
 }
 
 // OptionConflict is the option_conflict error of the option key of the

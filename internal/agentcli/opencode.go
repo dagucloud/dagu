@@ -29,7 +29,7 @@ func init() {
 		SkillAgent: &SkillAgent{ID: "opencode"},
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat},
-			Conflicts: []string{"managed", "server"},
+			Conflicts: []string{"server"},
 			HostCheck: checkOpenCodeHost,
 			Use:       useOpenCodeConnection,
 			Environ:   openCodeEnvironment,
