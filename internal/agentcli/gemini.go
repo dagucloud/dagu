@@ -45,7 +45,7 @@ func init() {
 		Agent: &Driver{
 			Build:         geminiCommand,
 			Read:          parseGeminiStream,
-			System:        &SystemInput{},
+			System:        true,
 			Tools:         geminiTools,
 			Skills:        SkillTools{},
 			Turns:         CLITurns{},

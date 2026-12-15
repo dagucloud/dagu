@@ -6,6 +6,7 @@ package agentcli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -58,6 +59,11 @@ func TestCopilotCommand(t *testing.T) {
 	assert.Equal(t, "--help with the review", string(command.Stdin))
 	assert.Contains(t, command.Args, "--available-tools=view,create,apply_patch,edit,dagu-lookup")
 	assert.Contains(t, command.Args, "--agent=dagu")
+	// The CLI writes the token usage of its session where the command reads
+	// it.
+	require.NotNil(t, command.Usage)
+	assert.Equal(t, filepath.Join(home, "usage.json"), command.Usage.Path)
+	assert.Contains(t, strings.Join(command.Args, " "), "--usage-output-file "+command.Usage.Path)
 	agent, err := os.ReadFile(filepath.Join(home, "agents", "dagu.agent.md"))
 	require.NoError(t, err)
 	assert.Equal(t, "---\nname: dagu\ndescription: The agent of a Dagu step\n---\nBe brief.\n$HOME @notes.md\n", string(agent))

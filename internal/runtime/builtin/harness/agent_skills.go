@@ -46,41 +46,33 @@ type skillMount struct {
 	dir string
 	// skills are the skills as the mount read them.
 	skills []*skill.Skill
-	// remove removes the folder of the attempt. The caller calls it after a
-	// failed mount too.
-	remove func() error
-}
-
-// noMount is the mount of no skill.
-func noMount() skillMount {
-	return skillMount{remove: func() error { return nil }}
 }
 
 // mountSkills reads each skill of the step stepName as it is now and copies
-// its whole folder into <agent directory>/<files.Dir>/<name>/, in a new
-// temp folder of the attempt of the CLI named cli. A skill that is gone or
-// refused fails the mount, and so does the end of ctx.
-func mountSkills(ctx context.Context, stepName, cli string, files agentcli.SkillFiles, entries []ir.SkillEntry) (skillMount, error) {
+// its whole folder into <agent directory>/<delivery.Dir>/<name>/, in a new
+// folder of the attempt of files, which ends with the attempt. A skill that
+// is gone or refused fails the mount, and so does the end of ctx.
+func mountSkills(ctx context.Context, stepName string, files *attemptFiles, delivery agentcli.SkillFiles, entries []ir.SkillEntry) (skillMount, error) {
 	if len(entries) == 0 {
-		return noMount(), nil
+		return skillMount{}, nil
 	}
 	skills, err := runtime.ReadStepSkills(ctx, stepName, entries)
 	if err != nil {
-		return noMount(), err
+		return skillMount{}, err
 	}
-	dir, remove, err := newTempDir("dagu-" + cli + "-agent-")
+	dir, err := files.newDir(files.prefix + "agent-")
 	if err != nil {
-		return noMount(), fmt.Errorf("create the agent directory: %w", err)
+		return skillMount{}, fmt.Errorf("create the agent directory: %w", err)
 	}
-	err = copySkills(ctx, dir, files.Dir, skills)
+	err = copySkills(ctx, dir, delivery.Dir, skills)
 	// A stop that comes after the last check of a step still fails the mount.
 	if err == nil {
 		err = ctx.Err()
 	}
 	if err != nil {
-		return skillMount{remove: remove}, err
+		return skillMount{}, err
 	}
-	return skillMount{dir: filepath.Join(dir, agentDirName), skills: skills, remove: remove}, nil
+	return skillMount{dir: filepath.Join(dir, agentDirName), skills: skills}, nil
 }
 
 // copySkills writes the files of each skill below skillsDir of the agent
@@ -145,21 +137,21 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// mountSkills mounts the skills of an attempt for a CLI that reads them as
-// files, and mounts none for one that gets them through tools. A failed
-// mount is a skillsFailure.
-func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (skillMount, error) {
-	mount := noMount()
+// mountSkills mounts the skills of an attempt of files for a CLI that reads
+// them as files, and mounts none for one that gets them through tools. A
+// failed mount is a skillsFailure.
+func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, files *attemptFiles, masker *masking.Masker) (skillMount, error) {
+	var mount skillMount
 	stopped, err := a.whileSkillsLoad(ctx, func(ctx context.Context) error {
 		if a.driver == nil {
 			return nil
 		}
-		files, ok := a.driver.Skills.(agentcli.SkillFiles)
+		delivery, ok := a.driver.Skills.(agentcli.SkillFiles)
 		if !ok {
 			return nil
 		}
 		var err error
-		mount, err = mountSkills(ctx, a.step.Name, a.cli.Name, files, skills)
+		mount, err = mountSkills(ctx, a.step.Name, files, delivery, skills)
 		return err
 	})
 	if err != nil {

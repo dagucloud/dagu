@@ -106,8 +106,9 @@ func TestPiCommand(t *testing.T) {
 	delivery, err := piDeliver(servers, memFiles{})
 	require.NoError(t, err)
 
+	files := memFiles{}
 	command, err := piCommand(Input{
-		Attempt: attempt, Prompt: "/review the diff", SystemFile: "/read-only/system.md",
+		Attempt: attempt, Files: files, Prompt: "/review the diff", System: "Be brief.",
 		Tools:   &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Edit: true}},
 		Servers: servers, MCP: delivery,
 	})
@@ -120,6 +121,7 @@ func TestPiCommand(t *testing.T) {
 		"--tools", "read,edit,mcp__dagu__*,mcp__dagu_gateway__*",
 		"--", " /review the diff",
 	}, command.Args)
+	assert.Equal(t, "Be brief.", string(files["system.md"]))
 	assert.Nil(t, command.Stdin)
 }
 

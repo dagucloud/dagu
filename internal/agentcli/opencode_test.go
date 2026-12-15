@@ -150,7 +150,7 @@ func TestOpenCodeCommand(t *testing.T) {
 	useOpenCodeConnection(&attempt, Route{Model: "claude-sonnet-4-6", Effort: "high"})
 	files := memFiles{}
 	command, err := openCodeCommand(Input{
-		Attempt: attempt, Files: files, Prompt: "-review the diff", SystemFile: "/read-only/system.md",
+		Attempt: attempt, Files: files, Prompt: "-review the diff", System: "Be brief.",
 		Tools: &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Write: true, Edit: true,
 			Shell: &ir.BuiltinShell{Allow: []string{"git diff *"}, Deny: []string{"git diff --output*"}}}},
 		Servers: servers, MCP: delivery,
@@ -180,6 +180,7 @@ func TestOpenCodeCommand(t *testing.T) {
 		"instructions": ["/read-only/system.md"],
 		"snapshots": false
 	}`, string(files["opencode.json"]))
+	assert.Equal(t, "Be brief.", string(files["system.md"]))
 }
 
 // harness.run runs opencode in the managed server of its host unless an

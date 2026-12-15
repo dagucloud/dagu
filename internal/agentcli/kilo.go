@@ -50,7 +50,7 @@ func init() {
 		Agent: &Driver{
 			Build:         kiloCommand,
 			Read:          parseKiloStream,
-			System:        &SystemInput{},
+			System:        true,
 			Tools:         kiloTools,
 			Skills:        SkillTools{},
 			Turns:         RelayTurns{IsTurn: kiloTurnRequest},

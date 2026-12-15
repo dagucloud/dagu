@@ -6,6 +6,7 @@ package agentcli
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -38,14 +39,13 @@ func init() {
 			Build:         copilotCommand,
 			Read:          parseCopilotStream,
 			Watch:         copilotWatch,
-			System:        &SystemInput{},
+			System:        true,
 			Tools:         copilotTools,
 			Skills:        SkillTools{},
 			Turns:         RelayTurns{IsTurn: copilotTurnRequest},
 			BridgeMissed:  copilotBridgeMissed,
 			GatewayMissed: copilotGatewayMissed,
 			ToolCalls:     copilotToolCalls,
-			Usage:         copilotUsage,
 		},
 	})
 }
@@ -154,6 +154,9 @@ const (
 	// finds it before any agent of the working directory.
 	copilotAgentName = "dagu"
 	copilotAgentFile = "agents/" + copilotAgentName + ".agent.md"
+	// copilotUsageFile is the file of the private folder of an attempt
+	// where the CLI writes the token usage of its session.
+	copilotUsageFile = "usage.json"
 	// copilotToolCacheEnv turns the snapshots of the tools of MCP servers
 	// in the cache of the CLI on and off.
 	copilotToolCacheEnv = "COPILOT_MCP_TOOL_CACHE"
@@ -167,8 +170,10 @@ const (
 // from stdin to its end, so a prompt that starts with "-" is never an
 // option. The system text is the instructions of a custom agent in the
 // COPILOT_HOME of the attempt, which the CLI adds to its system message.
-// The CLI loads no instruction file, such as AGENTS.md.
+// The CLI loads no instruction file, such as AGENTS.md, and writes the
+// token usage of the session to a file of the private folder.
 func copilotCommand(in Input) (Command, error) {
+	usage := &UsageFile{Path: filepath.Join(in.ConfigDir, copilotUsageFile), Decode: copilotUsage}
 	args := []string{"--output-format", "json", "--no-custom-instructions"}
 	if in.Model != "" {
 		args = append(args, "--model="+in.Model)
@@ -176,7 +181,7 @@ func copilotCommand(in Input) (Command, error) {
 	if in.Effort != "" {
 		args = append(args, "--"+copilotEffortFlag+"="+in.Effort)
 	}
-	args = append(args, "--usage-output-file", in.UsageFile)
+	args = append(args, "--usage-output-file", usage.Path)
 	args = append(args, copilotToolArgs(in.Tools, in.Servers)...)
 	args = append(args, in.MCP.Args...)
 	if in.System != "" {
@@ -185,7 +190,7 @@ func copilotCommand(in Input) (Command, error) {
 		}
 		args = append(args, "--agent="+copilotAgentName)
 	}
-	return Command{Args: args, Stdin: []byte(in.Prompt)}, nil
+	return Command{Args: args, Stdin: []byte(in.Prompt), Usage: usage}, nil
 }
 
 // copilotToolArgs returns --available-tools with the built-in tools of

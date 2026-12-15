@@ -46,7 +46,7 @@ func init() {
 		Agent: &Driver{
 			Build:  clineCommand,
 			Read:   parseClineStream,
-			System: &SystemInput{},
+			System: true,
 			Tools:  clineTools,
 			Skills: SkillFiles{Dir: clineSkillsDir},
 			// The CLI has no limit of turns for one prompt.

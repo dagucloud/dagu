@@ -49,11 +49,11 @@ func init() {
 			Preflight:     checkCodexSkills,
 			Build:         codexCommand,
 			Read:          parseCodexStream,
-			System:        &SystemInput{},
+			System:        true,
 			Tools:         codexTools,
 			ToolConflicts: codexToolConflicts,
 			Skills:        SkillTools{},
-			Schema:        &SchemaInput{File: true},
+			Schema:        true,
 			Turns:         RelayTurns{IsTurn: codexTurnRequest},
 			BridgeMissed:  codexMissed("tool bridge"),
 			GatewayMissed: codexMissed("MCP gateway"),
@@ -274,8 +274,12 @@ func codexCommand(in Input) (Command, error) {
 	if in.System != "" {
 		args = append(args, "--"+codexConfigFlag, "developer_instructions="+tomlString(in.System))
 	}
-	if in.SchemaFile != "" {
-		args = append(args, "--output-schema", in.SchemaFile)
+	schema, err := schemaFile(in)
+	if err != nil {
+		return Command{}, err
+	}
+	if schema != "" {
+		args = append(args, "--output-schema", schema)
 	}
 	return Command{
 		Args:  append(args, "--", "-"),

@@ -42,6 +42,7 @@ func TestQwenEnvironment(t *testing.T) {
 func TestQwenCommand(t *testing.T) {
 	t.Parallel()
 	turns := 4
+	files := memFiles{}
 	attempt := Attempt{Options: map[string]any{}}
 	useQwenConnection(&attempt, Route{Protocol: connection.ProtocolAnthropicMessages, Model: "qwen3-coder"})
 	in := Input{
@@ -55,7 +56,8 @@ func TestQwenCommand(t *testing.T) {
 		}},
 		MCP:        Delivery{Args: []string{"--mcp-config", "/tmp/a/mcp.json"}},
 		MaxTurns:   &turns,
-		SchemaFile: "/tmp/b/schema.json",
+		SchemaJSON: `{"type":"object"}`,
+		Files:      files,
 	}
 	command, err := qwenCommand(in)
 	require.NoError(t, err)
@@ -67,8 +69,9 @@ func TestQwenCommand(t *testing.T) {
 		"--allowed-tools", "run_shell_command(git diff *)",
 		"--mcp-config", "/tmp/a/mcp.json",
 		"--max-session-turns", "4",
-		"--json-schema", "@/tmp/b/schema.json",
+		"--json-schema", "@/read-only/schema.json",
 	}, command.Args)
+	assert.Equal(t, `{"type":"object"}`, string(files["schema.json"]))
 	assert.Equal(t, "-review the diff", string(command.Stdin))
 
 	// qwen splits a rule at each comma, so such a pattern cannot pass.

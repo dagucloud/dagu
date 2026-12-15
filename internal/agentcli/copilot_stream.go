@@ -283,8 +283,8 @@ type copilotUsageReport struct {
 	} `json:"modelMetrics"`
 }
 
-// copilotUsage is the Usage of copilot: the sum of the counts of the models
-// that the session used.
+// copilotUsage decodes the usage file of copilot: the sum of the counts of
+// the models that the session used.
 func copilotUsage(content []byte) (*ir.ModelUsage, error) {
 	var report copilotUsageReport
 	if err := json.Unmarshal(content, &report); err != nil {

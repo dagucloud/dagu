@@ -40,7 +40,7 @@ func init() {
 		Agent: &Driver{
 			Build:         piCommand,
 			Read:          parsePiStream,
-			System:        &SystemInput{File: true},
+			System:        true,
 			Tools:         piTools,
 			Skills:        SkillTools{},
 			Turns:         RelayTurns{IsTurn: piTurnRequest},
@@ -226,8 +226,12 @@ func piCommand(in Input) (Command, error) {
 	args = append(args, in.MCP.Args...)
 	args = append(args, in.Attempt.Args...)
 	args = append(args, piHarness.Flags(in.Attempt.Options)...)
-	if in.SystemFile != "" {
-		args = append(args, "--append-system-prompt", in.SystemFile)
+	system, err := systemFile(in)
+	if err != nil {
+		return Command{}, err
+	}
+	if system != "" {
+		args = append(args, "--append-system-prompt", system)
 	}
 	if len(tools) == 0 {
 		args = append(args, "--no-tools")

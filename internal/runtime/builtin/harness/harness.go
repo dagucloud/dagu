@@ -510,29 +510,16 @@ func rootContainerConfigured(ctx context.Context) bool {
 // non-container path). An attempt on a model connection runs it through the
 // relay of the attempt.
 func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
-	stderr := e.stderrWriter()
-	files := newAttemptFiles(cfg)
-	defer func() { files.close(stderr) }()
-	var conn *modelConnection
-	if cfg.connection != "" {
-		var err error
-		if conn, err = e.startModelConnection(ctx, cfg, nil, files); err != nil {
-			e.exitCode = 1
-			return nil, err
-		}
-		defer conn.close(ctx)
-		stderr = conn.stepLog
-		attempt := conn.attempt(cfg)
-		cfg.flags, cfg.args = attempt.Options, attempt.Args
+	at, err := e.startAttempt(ctx, cfg, nil)
+	if err != nil {
+		e.exitCode = 1
+		return nil, err
 	}
+	defer at.close(ctx)
+	cfg, stderr, conn := at.cfg, at.stepLog, at.conn
 	var gateway *attemptGateway
 	if e.step.HarnessMCPServers != nil {
-		if conn == nil {
-			// The gateway writes the line of each call beside the CLI's stderr.
-			stderr = &lockedWriter{w: stderr}
-		}
-		var err error
-		if gateway, err = e.startAttemptGateway(ctx, cfg, stderr, files); err != nil {
+		if gateway, err = e.startAttemptGateway(ctx, cfg, stderr, at.files); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
@@ -599,7 +586,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		}
 	}
 	if err != nil && conn != nil {
-		return out, conn.failed(err)
+		return out, conn.failed(err, conn.settle())
 	}
 	return out, err
 }

@@ -535,7 +535,7 @@ const outputSchemaKey = "output_schema"
 // capability of the provider.
 var agentRunNeedTable = []agentRunNeed{
 	{"system", "a system channel",
-		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.System != nil }},
+		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.System }},
 	{"dags", "a tool bridge", hasToolBridge},
 	{"max_tool_calls", "a tool bridge", hasToolBridge},
 	{"tools", "control of its built-in tools",
@@ -547,7 +547,7 @@ var agentRunNeedTable = []agentRunNeed{
 	{mcpServersKey, "an MCP gateway",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.GatewayMissed != nil }},
 	{outputSchemaKey, "a schema input",
-		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Schema != nil }},
+		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Schema }},
 	{"connection", "a model adapter", hasModelAdapter},
 	{"model", "a model adapter", hasModelAdapter},
 	{"effort", "a model adapter", hasModelAdapter},

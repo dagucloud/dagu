@@ -44,7 +44,7 @@ func init() {
 		Agent: &Driver{
 			Build:  openCodeCommand,
 			Read:   parseOpenCodeStream,
-			System: &SystemInput{File: true},
+			System: true,
 			Tools:  openCodeTools,
 			Skills: SkillTools{},
 			// The step limit of the CLI ends a run with no sign in its
@@ -525,8 +525,12 @@ func openCodeAttemptConfig(in Input) ([]byte, error) {
 		}
 		config.MCP.Servers[known.key] = entry
 	}
-	if in.SystemFile != "" {
-		config.Instructions = []openCodeText{openCodeText(in.SystemFile)}
+	system, err := systemFile(in)
+	if err != nil {
+		return nil, err
+	}
+	if system != "" {
+		config.Instructions = []openCodeText{openCodeText(system)}
 	}
 	return json.Marshal(config)
 }

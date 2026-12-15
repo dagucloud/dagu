@@ -103,17 +103,14 @@ type modelConnection struct {
 	// config holds the variables of the CLI's config, from the adapter's
 	// config.
 	config []string
-	// stepLog takes the lines of the relay, the gateway, and the CLI's
-	// stderr, which arrive from several goroutines.
-	stepLog io.Writer
 }
 
 // startModelConnection starts the relay of cfg, an attempt on a model
 // connection, with the limit of model turns turns, or nil for none, makes
 // the step's logs mask its secret, and gives the CLI the private folder of
 // files, with the files of the adapter's config, as its config directory.
-// The relay ends with ctx.
-func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig, turns *aigateway.TurnLimit, files *attemptFiles) (*modelConnection, error) {
+// The relay writes its lines to stepLog and ends with ctx.
+func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg providerConfig, turns *aigateway.TurnLimit, files *attemptFiles, stepLog io.Writer) (*modelConnection, error) {
 	name, adapter := cfg.connection, cfg.cli.Model
 	if adapter.HostCheck != nil {
 		if err := adapter.HostCheck(); err != nil {
@@ -129,7 +126,6 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
-	stepLog := &lockedWriter{w: e.stderrWriter()}
 	relay, err := aigateway.StartRelay(ctx, protocol, func() aigateway.RelayTransport {
 		return rCtx.ModelGateway.Transport(e.step.Name, conn, protocol, stepLog)
 	}, stepLog, turns)
@@ -159,7 +155,7 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 		config = append(config, adapter.Config(route)...)
 	}
 	return &modelConnection{
-		name: name, adapter: adapter, relay: relay, route: route, configDir: configDir, config: config, stepLog: stepLog,
+		name: name, adapter: adapter, relay: relay, route: route, configDir: configDir, config: config,
 	}, nil
 }
 
@@ -183,24 +179,21 @@ func (c *modelConnection) environ(env []string) []string {
 	return append(c.adapter.Environ(env, c.route, c.relay.Secret(), c.configDir), c.config...)
 }
 
-// failed returns err of the attempt with the connection and the reason that
-// the gateway gave the attempt's latest request. The CLI has exited, so the
-// relay closes first, which settles the reason of each open request.
-func (c *modelConnection) failed(err error) error {
+// settle closes the relay of an attempt whose CLI has exited, which settles
+// the reason of each open request, and returns the reason that the gateway
+// gave the attempt's latest request, or nil.
+func (c *modelConnection) settle() error {
 	_ = c.relay.Close()
-	if reason := c.relay.Failure(); reason != nil {
+	return c.relay.Failure()
+}
+
+// failed returns err, the error of the attempt, with the connection and
+// reason, what settle returned.
+func (c *modelConnection) failed(err, reason error) error {
+	if reason != nil {
 		return fmt.Errorf("connection %q: %w: %w", c.name, reason, err)
 	}
 	return fmt.Errorf("connection %q: %w", c.name, err)
-}
-
-// failure closes the relay, which settles the reason of each request, and
-// returns the reason that the gateway gave the attempt's latest request,
-// or nil.
-func (c *modelConnection) failure() *aigateway.Failure {
-	_ = c.relay.Close()
-	failure, _ := errors.AsType[*aigateway.Failure](c.relay.Failure())
-	return failure
 }
 
 // close stops the relay.

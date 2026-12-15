@@ -85,8 +85,9 @@ func TestDroidCommand(t *testing.T) {
 		{Name: GatewayServer, URL: "http://127.0.0.1:2/mcp"},
 	}
 
+	files := memFiles{}
 	command, err := droidCommand(Input{
-		Attempt: attempt, Prompt: "-review the diff", SystemFile: "/read-only/system.md",
+		Attempt: attempt, Files: files, Prompt: "-review the diff", System: "Be brief.",
 		Tools:   &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Search: true}},
 		Servers: servers,
 	})
@@ -98,6 +99,7 @@ func TestDroidCommand(t *testing.T) {
 		"--only-tools", "ToolSearch,Read,Grep,Glob,LS,MCP:dagu",
 		"--append-system-prompt-file", "/read-only/system.md",
 	}, command.Args)
+	assert.Equal(t, "Be brief.", string(files["system.md"]))
 	assert.Equal(t, "-review the diff", string(command.Stdin))
 }
 

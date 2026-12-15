@@ -43,9 +43,9 @@ type Driver struct {
 	// whether the CLI connected each server, by name, and true. It is nil
 	// for a CLI that reports nothing of its MCP servers while it runs.
 	Watch func(line []byte) (connected map[string]bool, ok bool)
-	// System gives the CLI the key system. A CLI without it takes no
-	// system text.
-	System *SystemInput
+	// System reports that the CLI takes the key system as Input.System. A
+	// CLI without it takes no system text.
+	System bool
 	// Tools turns the built-in tools of the CLI on one by one. It is nil
 	// for a CLI that cannot turn its own tools off: the CLI keeps them, and
 	// a step cannot choose them.
@@ -56,9 +56,9 @@ type Driver struct {
 	// Skills is how the CLI gets the skills of a step: SkillFiles or
 	// SkillTools.
 	Skills SkillDelivery
-	// Schema gives the CLI the output_schema of a step, and the CLI returns
-	// a typed result.
-	Schema *SchemaInput
+	// Schema reports that the CLI takes the output_schema of a step as
+	// Input.SchemaJSON and returns a typed result.
+	Schema bool
 	// Turns keeps max_tool_iterations.
 	Turns Turns
 	// BridgeMissed tells why the CLI of an attempt with transcript t did not
@@ -73,11 +73,6 @@ type Driver struct {
 	// transcript t. calls are the calls that the loopback MCP servers of the
 	// attempt admitted, in their order.
 	ToolCalls func(t Transcript, calls []Call) []string
-	// Usage, when set, returns the token usage of an attempt, with no
-	// provider and no model, from content, the file Input.UsageFile that the
-	// CLI wrote, or nil when the file reports none. The usage of the stream
-	// does not count then.
-	Usage func(content []byte) (*ir.ModelUsage, error)
 }
 
 // Command implements Agent.
@@ -86,18 +81,6 @@ func (d *Driver) Command(in Input) (Command, error) { return d.Build(in) }
 // Parse implements Agent.
 func (d *Driver) Parse(stdout io.Reader, exitCode int) (Transcript, error) {
 	return d.Read(stdout, exitCode)
-}
-
-// SystemInput gives the CLI the system text of a step: as Input.System, or
-// as the file Input.SystemFile when File is set.
-type SystemInput struct {
-	File bool
-}
-
-// SchemaInput gives the CLI the output_schema of a step: as
-// Input.SchemaJSON, or as the file Input.SchemaFile when File is set.
-type SchemaInput struct {
-	File bool
 }
 
 // ToolControl maps each built-in tool of Spec 090 ("The builtin category")
@@ -171,8 +154,8 @@ func (t TextAgent) Command(in Input) (Command, error) {
 }
 
 // Parse implements Agent. The text is the whole stdout without one line end
-// at its end. Exit code 0 is a success, and any other is an error with the
-// reason exit.
+// at its end. Exit code 0 is a success that the relay confirms, and any
+// other is an error with the reason exit.
 func (TextAgent) Parse(stdout io.Reader, exitCode int) (Transcript, error) {
 	text, err := io.ReadAll(io.LimitReader(stdout, maxTextResult+1))
 	if err != nil {
@@ -187,7 +170,7 @@ func (TextAgent) Parse(stdout io.Reader, exitCode int) (Transcript, error) {
 	if exitCode != 0 {
 		outcome = Outcome{Kind: ir.AgentKindError, Reason: reasonExit, Detail: fmt.Sprintf("the CLI exited with code %d", exitCode)}
 	}
-	return Transcript{Text: string(text), Outcome: outcome}, nil
+	return Transcript{Text: string(text), Outcome: outcome, RelayConfirms: true}, nil
 }
 
 // reasonExit is the reason of an attempt of a text agent whose CLI exited
@@ -226,11 +209,9 @@ type Input struct {
 	// Effort is empty when the step has no key effort.
 	Effort string
 	// System is the text of the key system with the list of the skills that
-	// the tool bridge serves. It is empty when the step has neither, and
-	// SystemFile, a file that holds it, is set only for a CLI whose
-	// SystemInput has File.
-	System     string
-	SystemFile string
+	// the tool bridge serves, or "" when the step has neither. Only a CLI
+	// with System reads it.
+	System string
 	// Tools holds the tool keys of the step, or is nil when it has none.
 	Tools *ir.AgentCLIConfig
 	// Servers are the loopback MCP servers of the attempt, the bridge before
@@ -240,17 +221,12 @@ type Input struct {
 	// AgentDir is the agent directory of the skills that SkillFiles mounted,
 	// or "" when the step has none.
 	AgentDir string
-	// MaxTurns is nil when the step has no key max_tool_iterations or the
-	// CLI keeps no CLITurns.
+	// MaxTurns is the key max_tool_iterations, or nil when the step has
+	// none. Only a CLI with CLITurns reads it.
 	MaxTurns *int
-	// SchemaJSON is the output_schema of the step as one line of JSON, and
-	// SchemaFile a file that holds it, set only for a CLI whose SchemaInput
-	// has File. Each is empty when the step has no output_schema.
+	// SchemaJSON is the output_schema of the step as one line of JSON, or
+	// "" when it has none. Only a CLI with Schema reads it.
 	SchemaJSON string
-	SchemaFile string
-	// UsageFile is the path of a file of the private folder of the attempt,
-	// which the CLI creates, for a driver with Usage.
-	UsageFile string
 }
 
 // Command is the command of the CLI of one attempt, which runs in
@@ -263,6 +239,50 @@ type Command struct {
 	// Stdin is the whole stdin of the CLI, or nil for none. A CLI that reads
 	// its prompt from stdin gets it here.
 	Stdin []byte
+	// Usage, when set, is where the CLI writes the token usage of the
+	// attempt. The usage of its stdout does not count then.
+	Usage *UsageFile
+}
+
+// UsageFile is a file where the CLI writes the token usage of its attempt.
+type UsageFile struct {
+	// Path is the file, which the CLI creates.
+	Path string
+	// Decode returns the token usage of content, with no provider and no
+	// model, or nil when content reports none.
+	Decode func(content []byte) (*ir.ModelUsage, error)
+}
+
+// The names of the files that hold the system text and the output schema of
+// an attempt for a CLI that reads them from a file.
+const (
+	systemFileName = "system.md"
+	schemaFileName = "schema.json"
+)
+
+// systemFile writes the system text of in to a read-only file of the
+// attempt and returns its path, or "" when in has none.
+func systemFile(in Input) (string, error) {
+	return readOnlyFile(in, systemFileName, in.System, "the system file")
+}
+
+// schemaFile writes the output schema of in to a read-only file of the
+// attempt and returns its path, or "" when in has none.
+func schemaFile(in Input) (string, error) {
+	return readOnlyFile(in, schemaFileName, in.SchemaJSON, "the schema file")
+}
+
+// readOnlyFile writes content, unless it is empty, to the read-only file
+// name of the attempt of in, which what names in an error.
+func readOnlyFile(in Input, name, content, what string) (string, error) {
+	if content == "" {
+		return "", nil
+	}
+	path, err := in.Files.ReadOnly(name, []byte(content))
+	if err != nil {
+		return "", fmt.Errorf("write %s: %w", what, err)
+	}
+	return path, nil
 }
 
 // Transcript is what an attempt takes from the stdout of its CLI.
@@ -280,6 +300,10 @@ type Transcript struct {
 	Connected map[string]bool
 	// Outcome is the class of the attempt.
 	Outcome Outcome
+	// RelayConfirms reports that an OK outcome rests on the exit code alone,
+	// which can be 0 after a failed model request: on a model connection,
+	// the reason that the gateway gave the latest request decides it then.
+	RelayConfirms bool
 	// Usage is the token usage that the CLI reported, with no provider and
 	// no model, or nil when it reported none.
 	Usage *ir.ModelUsage

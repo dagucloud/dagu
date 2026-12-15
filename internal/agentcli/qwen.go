@@ -42,10 +42,10 @@ func init() {
 			Build:         qwenCommand,
 			Read:          parseQwenStream,
 			Watch:         qwenWatch,
-			System:        &SystemInput{},
+			System:        true,
 			Tools:         qwenTools,
 			Skills:        SkillTools{},
-			Schema:        &SchemaInput{File: true},
+			Schema:        true,
 			Turns:         CLITurns{},
 			BridgeMissed:  qwenBridgeMissed,
 			GatewayMissed: qwenGatewayMissed,
@@ -178,8 +178,12 @@ func qwenCommand(in Input) (Command, error) {
 	if in.MaxTurns != nil {
 		args = append(args, "--max-session-turns", strconv.Itoa(*in.MaxTurns))
 	}
-	if in.SchemaFile != "" {
-		args = append(args, "--json-schema", "@"+in.SchemaFile)
+	schema, err := schemaFile(in)
+	if err != nil {
+		return Command{}, err
+	}
+	if schema != "" {
+		args = append(args, "--json-schema", "@"+schema)
 	}
 	// The CLI reads the .env files of its home, so the home is the empty
 	// config folder of the attempt. Node takes the home from USERPROFILE

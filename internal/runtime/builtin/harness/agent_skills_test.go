@@ -259,7 +259,16 @@ func skillsContext(base context.Context, dir string, opts ...runtime.ContextOpti
 	return runtime.NewContext(base, &ir.DAG{Name: "release"}, "run-1", "", append(opts, runtime.WithSkillsDir(dir))...)
 }
 
-// A mount whose context ends stops, and its removal leaves no folder behind.
+// claudeFiles returns the files of an attempt of claude.
+func claudeFiles(t *testing.T) *attemptFiles {
+	t.Helper()
+	files := newAttemptFiles(cliConfig(t, "claude"))
+	t.Cleanup(func() { files.close(io.Discard) })
+	return files
+}
+
+// A mount whose context ends stops, and the end of the attempt leaves no
+// folder behind.
 func TestMountSkillsCanceled(t *testing.T) {
 	skillsDir := t.TempDir()
 	guide := writeSkillFolder(t, skillsDir, "guide", guideFiles)
@@ -270,9 +279,12 @@ func TestMountSkillsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(skillsContext(context.Background(), skillsDir))
 	cancel()
 
-	mount, err := mountSkills(ctx, "review", "claude", claudeSkillFiles, []ir.SkillEntry{guide})
+	files := newAttemptFiles(cliConfig(t, "claude"))
+	_, err := mountSkills(ctx, "review", files, claudeSkillFiles, []ir.SkillEntry{guide})
 	require.ErrorIs(t, err, context.Canceled)
-	require.NoError(t, mount.remove())
+	var log strings.Builder
+	files.close(&log)
+	require.Empty(t, log.String())
 	entries, err := os.ReadDir(tmp)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
@@ -311,9 +323,8 @@ func TestAgentRunClaudeSkillsFromSource(t *testing.T) {
 	source := &fakeSkillFiles{dir: kept}
 
 	child := runtime.NewContext(context.Background(), &ir.DAG{Name: "child"}, "run-2", "", runtime.WithSkillFiles(source))
-	mount, err := mountSkills(child, "review", "claude", claudeSkillFiles, []ir.SkillEntry{guide})
+	mount, err := mountSkills(child, "review", claudeFiles(t), claudeSkillFiles, []ir.SkillEntry{guide})
 	require.NoError(t, err)
-	defer func() { require.NoError(t, mount.remove()) }()
 	data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", "scripts", "run.sh"))
 	require.NoError(t, err)
 	assert.Equal(t, "echo bye\n", string(data))
@@ -341,9 +352,8 @@ func TestMountSkillsLocalCaseAliases(t *testing.T) {
 	}
 	guide := writeSkillFolder(t, skillsDir, "guide", files)
 
-	mount, err := mountSkills(skillsContext(context.Background(), skillsDir), "review", "claude", claudeSkillFiles, []ir.SkillEntry{guide})
+	mount, err := mountSkills(skillsContext(context.Background(), skillsDir), "review", claudeFiles(t), claudeSkillFiles, []ir.SkillEntry{guide})
 	require.NoError(t, err)
-	defer func() { require.NoError(t, mount.remove()) }()
 	for rel, content := range files {
 		data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
 		require.NoError(t, err, rel)

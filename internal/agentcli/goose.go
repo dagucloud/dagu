@@ -55,12 +55,12 @@ func init() {
 			Preflight: checkGooseWindows,
 			Build:     gooseCommand,
 			Read:      parseGooseStream,
-			System:    &SystemInput{},
+			System:    true,
 			// goose has no tool that reads or searches files, and its shell
 			// tool takes no command patterns of Spec 090.
 			Tools:         gooseTools,
 			Skills:        SkillFiles{Dir: gooseSkillsDir},
-			Schema:        &SchemaInput{},
+			Schema:        true,
 			Turns:         CLITurns{},
 			BridgeMissed:  gooseBridgeMissed,
 			GatewayMissed: gooseGatewayMissed,

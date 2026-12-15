@@ -41,7 +41,7 @@ func init() {
 		Agent: &Driver{
 			Build:         droidCommand,
 			Read:          parseDroidStream,
-			System:        &SystemInput{File: true},
+			System:        true,
 			Tools:         droidTools,
 			Skills:        SkillTools{},
 			Turns:         RelayTurns{IsTurn: droidTurnRequest},
@@ -244,8 +244,12 @@ func droidCommand(in Input) (Command, error) {
 	args := []string{"exec", "--output-format", "stream-json", "--disable-builtin-skills", "--auto", "high"}
 	args = append(args, droidHarness.Flags(in.Attempt.Options)...)
 	args = append(args, "--only-tools", strings.Join(droidToolList(in), ","))
-	if in.SystemFile != "" {
-		args = append(args, "--append-system-prompt-file", in.SystemFile)
+	system, err := systemFile(in)
+	if err != nil {
+		return Command{}, err
+	}
+	if system != "" {
+		args = append(args, "--append-system-prompt-file", system)
 	}
 	return Command{Args: args, Stdin: []byte(in.Prompt)}, nil
 }

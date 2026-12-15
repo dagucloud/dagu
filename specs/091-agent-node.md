@@ -985,9 +985,9 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 | `max_tool_iterations` | The relay of the attempt refused a model turn over the limit. See [The provider `codex`](#the-provider-codex). |
 | `invalid_json`, `schema_mismatch` | See [Typed result](#typed-result). |
 | `interrupted` | A stop or a timeout of the step ended the CLI. |
-| `command` | A pattern of `shell` that the CLI cannot match. See [Built-in tools of `codex`](#built-in-tools-of-codex). |
+| `command` | A pattern of `shell` that the CLI cannot match (see [Built-in tools of `codex`](#built-in-tools-of-codex)), or a schema file that Dagu could not write. |
 | `bridge_unavailable`, `gateway_unavailable` | The attempt failed, and the CLI did not reach the tool bridge or the MCP gateway. See [Tool bridge of `codex`](#tool-bridge-of-codex). |
-| `json_schema`, `stdout` | Dagu could not write the schema file or the result. |
+| `stdout` | Dagu could not write the result. |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
@@ -1478,10 +1478,10 @@ unless the relay of the attempt gives another ([Failure kinds](#failure-kinds)).
 | `no_result` | The CLI exited with the code 0 and wrote no result, or the result has the terminal reason `structured_output_missing`, or Dagu could not read a line. |
 | The terminal reason of the result, such as `api_error`, or else its subtype | The result is an error. |
 | `invalid_json`, `schema_mismatch` | See [Typed result](#typed-result). |
-| `command` | A shell pattern with a comma. See [Command of `qwen`](#command-of-qwen). |
+| `command` | A shell pattern with a comma (see [Command of `qwen`](#command-of-qwen)), or a schema file that Dagu could not write. |
 | `interrupted` | A stop or a timeout of the step ended the CLI. |
 | `bridge_unavailable`, `gateway_unavailable` | The CLI did not reach the tool bridge or the MCP gateway. See [Stream of `qwen`](#stream-of-qwen). |
-| `mcp_config`, `json_schema`, `stdout` | Dagu could not write the MCP config, the schema file or the result. |
+| `mcp_config`, `stdout` | Dagu could not write the MCP config or the result. |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
