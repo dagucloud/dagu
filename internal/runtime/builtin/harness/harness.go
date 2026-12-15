@@ -64,10 +64,9 @@ type providerConfig struct {
 	flags      map[string]any
 	// args go after the prefix arguments of the CLI: the adapter of a model
 	// connection can add them.
-	args       []string
-	managed    bool
-	required   bool
-	modeReason string
+	args []string
+	// mode is how an attempt of a CLI that has a managed server runs.
+	mode agentcli.ManagedMode
 	// skillAgent is the agent of the provider in the skills installer, or
 	// nil when the installer does not know the provider.
 	skillAgent *agentcli.SkillAgent
@@ -446,15 +445,15 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
 		return e.runACP(ctx, cfg, agentcli.FoldScript(e.effectivePrompt(), e.script))
 	}
-	if cfg.managed && e.step.Container == nil && !hasRootContainer {
+	if cfg.mode.Managed && e.step.Container == nil && !hasRootContainer {
 		host, available, err := opencodehost.ConfigFromContext(ctx)
-		if err != nil && cfg.required {
+		if err != nil && cfg.mode.Required {
 			return nil, fmt.Errorf("harness: managed OpenCode is unavailable: %w", err)
 		}
 		fallbackReported := false
 		if err == nil && available {
 			stdout, managedErr := e.runManagedOpenCode(ctx, cfg, host)
-			if managedErr == nil || cfg.required || ctx.Err() != nil || e.isStopRequested() {
+			if managedErr == nil || cfg.mode.Required || ctx.Err() != nil || e.isStopRequested() {
 				return stdout, managedErr
 			}
 			e.mu.Lock()
@@ -473,19 +472,19 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 			_, _ = fmt.Fprintf(e.stderrWriter(), "harness: managed OpenCode is unavailable; using legacy CLI: %v\n", err)
 			fallbackReported = true
 		}
-		if cfg.required {
+		if cfg.mode.Required {
 			return nil, errors.New("harness: managed OpenCode requires a Dagu server or worker execution host")
 		}
 		if !fallbackReported {
 			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because no managed execution host is available")
 		}
-	} else if cfg.managed {
-		if cfg.required {
+	} else if cfg.mode.Managed {
+		if cfg.mode.Required {
 			return nil, errors.New("harness: managed OpenCode is not supported inside containers")
 		}
 		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because the step runs in a container")
-	} else if cfg.modeReason != "" {
-		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI: "+cfg.modeReason)
+	} else if cfg.mode.Reason != "" {
+		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI: "+cfg.mode.Reason)
 	}
 
 	// A coding agent's command line does not report what its models used.
@@ -1227,17 +1226,15 @@ func buildProviderConfigs(cfg map[string]any, defs ir.HarnessDefinitions) ([]pro
 			return nil, fmt.Errorf("harness: invalid fallback[%d]: %w", i-1, err)
 		}
 		resolved.flags = mergeProviderDefaultConfig(resolved.cli, attempts[i])
-		if resolved.cli == agentcli.OpenCode {
-			mode, managedErr := opencodehost.Mode(resolved.flags)
+		if managed := resolved.provider().Invocation().Managed; managed != nil {
+			mode, managedErr := managed(resolved.flags)
 			if managedErr != nil {
 				if i == 0 {
 					return nil, managedErr
 				}
 				return nil, fmt.Errorf("harness: invalid fallback[%d]: %w", i-1, managedErr)
 			}
-			resolved.managed = mode.Managed
-			resolved.required = mode.Required
-			resolved.modeReason = mode.Reason
+			resolved.mode = mode
 		}
 		configs = append(configs, resolved)
 	}

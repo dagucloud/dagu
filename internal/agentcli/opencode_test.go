@@ -181,3 +181,28 @@ func TestOpenCodeCommand(t *testing.T) {
 		"snapshots": false
 	}`, string(files["opencode.json"]))
 }
+
+// harness.run runs opencode in the managed server of its host unless an
+// option needs the CLI; managed: true makes such an option an error, and
+// skills, which only the CLI takes, make it run the CLI.
+func TestOpenCodeManaged(t *testing.T) {
+	t.Parallel()
+	managed := openCodeHarness.Managed
+
+	mode, err := managed(map[string]any{"provider": "opencode", "model": "openai/gpt-5"})
+	require.NoError(t, err)
+	assert.Equal(t, ManagedMode{Managed: true}, mode)
+	mode, err = mode.WithSkills()
+	require.NoError(t, err)
+	assert.Equal(t, ManagedMode{Reason: "declared skills require the local CLI"}, mode)
+
+	mode, err = managed(map[string]any{"provider": "opencode", "share": true})
+	require.NoError(t, err)
+	assert.False(t, mode.Managed)
+	assert.Contains(t, mode.Reason, "CLI integration")
+
+	mode, err = managed(map[string]any{"provider": "opencode", "managed": true, "port": 4096})
+	require.ErrorContains(t, err, `managed OpenCode does not support option "port"`)
+	_, err = mode.WithSkills()
+	require.ErrorContains(t, err, "skills do not support managed OpenCode")
+}

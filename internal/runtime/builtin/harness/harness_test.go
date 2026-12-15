@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
@@ -74,36 +75,6 @@ func TestBuiltinProviderInvocations(t *testing.T) {
 			assert.Equal(t, tt.expectedStdin, string(stdin))
 		})
 	}
-}
-
-func TestManagedOpenCodeMode(t *testing.T) {
-	t.Parallel()
-
-	mode, err := opencodehost.Mode(map[string]any{
-		"provider": "opencode",
-		"model":    "openai/gpt-5",
-	})
-	require.NoError(t, err)
-	assert.True(t, mode.Managed)
-	assert.False(t, mode.Required)
-	assert.Empty(t, mode.Reason)
-
-	mode, err = opencodehost.Mode(map[string]any{
-		"provider": "opencode",
-		"port":     4096,
-	})
-	require.NoError(t, err)
-	assert.False(t, mode.Managed)
-	assert.False(t, mode.Required)
-	assert.Contains(t, mode.Reason, "CLI integration")
-
-	mode, err = opencodehost.Mode(map[string]any{
-		"provider": "opencode",
-		"managed":  true,
-		"port":     4096,
-	})
-	require.Error(t, err)
-	assert.True(t, mode.Required)
 }
 
 func TestNormalizeOpenCodeMessages(t *testing.T) {
@@ -781,7 +752,7 @@ func TestManagedOpenCodeStopEndsStep(t *testing.T) {
 				prompt:  "Do the work",
 				workDir: t.TempDir(),
 				configs: []providerConfig{
-					{name: "opencode", definition: definition, managed: true},
+					{name: "opencode", definition: definition, mode: agentcli.ManagedMode{Managed: true}},
 					{name: "fallback", definition: definition},
 				},
 			}

@@ -33,6 +33,11 @@ type Invocation struct {
 	// in this order, for a CLI that stops reading some of its options at
 	// the first option it does not know.
 	LeadingKeys []string
+	// Managed, when set, decides from the options of an attempt whether
+	// harness.run runs it in the managed server of its execution host
+	// instead of the CLI. Its error refuses options that require the managed
+	// server beside one that only the CLI takes.
+	Managed func(options map[string]any) (ManagedMode, error)
 	// flag returns the flag of a key. Nil spells a key --key, with each "_"
 	// as "-".
 	flag func(key string) string
@@ -191,8 +196,12 @@ func (inv Invocation) flagOf(key string) string {
 	return "--" + strings.ReplaceAll(key, "_", "-")
 }
 
+// managedKey is the key of an attempt that chooses the managed server of a
+// CLI whose invocation has one.
+const managedKey = "managed"
+
 // reservedKeys are the keys of a harness.run attempt that Dagu reads itself.
-var reservedKeys = []string{"provider", "fallback", "skills", "managed", "acp_permission"}
+var reservedKeys = []string{"provider", "fallback", "skills", managedKey, "acp_permission"}
 
 // IsReservedKey reports whether key is a key of a harness.run attempt that
 // Dagu reads itself, which never becomes an option of the CLI.

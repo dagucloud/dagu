@@ -6,6 +6,7 @@ package agentcli
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -19,12 +20,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// OpenCode is the CLI of the provider opencode. harness.run can run it as
-// the managed server of its execution host instead.
-var OpenCode *CLI
-
+// The provider opencode runs the opencode CLI. harness.run can run it as the
+// managed server of its execution host instead.
 func init() {
-	OpenCode = define(CLI{
+	define(CLI{
 		Name:       "opencode",
 		Harness:    openCodeHarness,
 		SkillAgent: &SkillAgent{ID: "opencode"},
@@ -61,7 +60,81 @@ func init() {
 // openCodeHarness is how harness.run runs opencode.
 var openCodeHarness = Invocation{
 	Binary: "opencode", PrefixArgs: []string{"run"},
-	Prompt: Prompt{Mode: ir.HarnessPromptModeArg},
+	Prompt:  Prompt{Mode: ir.HarnessPromptModeArg},
+	Managed: openCodeManaged,
+}
+
+// ManagedMode is how harness.run runs an attempt of a CLI that has a managed
+// server: in the managed server of its execution host, or as the CLI.
+type ManagedMode struct {
+	// Managed runs the attempt in the managed server when its host has one.
+	Managed bool
+	// Required fails the attempt when the managed server cannot run it. It
+	// is set whenever the key managed is true, also beside an error.
+	Required bool
+	// Reason tells why the attempt runs the CLI, or is "".
+	Reason string
+}
+
+// errManagedSkills refuses skills to an attempt that requires the managed
+// server.
+var errManagedSkills = errors.New("skills do not support managed OpenCode; set managed: false")
+
+// WithSkills returns the mode of the attempt when its step has skills, which
+// only the CLI takes: the attempt runs the CLI, and one that requires the
+// managed server fails.
+func (m ManagedMode) WithSkills() (ManagedMode, error) {
+	if m.Required {
+		return m, errManagedSkills
+	}
+	if m.Managed {
+		m.Managed, m.Reason = false, "declared skills require the local CLI"
+	}
+	return m, nil
+}
+
+// openCodeServerKeys are the keys of an attempt that the managed server of
+// opencode takes. Any other key needs the CLI.
+var openCodeServerKeys = []string{
+	"provider", "managed", "fallback",
+	"agent", "model", "variant", "session", "fork", "title", "file", "command", "format",
+}
+
+// openCodeManaged is the Managed policy of opencode: an attempt runs in the
+// managed server unless managed is false or it has an option that only the
+// CLI takes, which fails an attempt that requires the managed server.
+func openCodeManaged(options map[string]any) (ManagedMode, error) {
+	mode := ManagedMode{}
+	if value, ok := options[managedKey]; ok {
+		flag, valid := value.(bool)
+		if !valid {
+			return mode, errors.New("harness: config.managed must be a boolean")
+		}
+		if !flag {
+			mode.Reason = "managed is false"
+			return mode, nil
+		}
+		mode.Required = true
+	}
+	for key := range options {
+		if slices.Contains(openCodeServerKeys, key) {
+			continue
+		}
+		mode.Reason = fmt.Sprintf("option %q requires the CLI integration", key)
+		if mode.Required {
+			return mode, fmt.Errorf("harness: managed OpenCode does not support option %q; set managed: false", key)
+		}
+		return mode, nil
+	}
+	if format, _ := options["format"].(string); format != "" && format != "default" {
+		mode.Reason = fmt.Sprintf("format %q requires the CLI integration", format)
+		if mode.Required {
+			return mode, errors.New("harness: managed OpenCode supports only format: default; set managed: false")
+		}
+		return mode, nil
+	}
+	mode.Managed = true
+	return mode, nil
 }
 
 // The opencode adapter of Spec 093 "Adapters": an attempt of opencode on a

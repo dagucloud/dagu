@@ -48,11 +48,10 @@ type SkillAgent struct {
 // registry holds every defined CLI by name.
 var registry = map[string]*CLI{}
 
-// define registers c, the definition of one CLI file, and returns it. It
-// panics when c has no name or no binary, when a capability of c lacks a
-// part that every CLI with it needs, or when another file defines the same
-// name.
-func define(c CLI) *CLI {
+// define registers c, the definition of one CLI file. It panics when c has
+// no name or no binary, when a capability of c lacks a part that every CLI
+// with it needs, or when another file defines the same name.
+func define(c CLI) {
 	if c.Name == "" || c.Harness.Binary == "" {
 		panic(fmt.Sprintf("agentcli: CLI %q needs a name and a binary", c.Name))
 	}
@@ -72,7 +71,6 @@ func define(c CLI) *CLI {
 		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))
 	}
 	registry[c.Name] = &c
-	return &c
 }
 
 // relayTurnsComplete reports whether the driver of c, when it counts turns

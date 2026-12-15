@@ -126,12 +126,16 @@ func validateSkillProvider(defs ir.HarnessDefinitions, cfg map[string]any, fromG
 	if def := defs[provider]; def != nil && def.IsRemote() {
 		return fmt.Errorf("harness skills are not supported for remote ACP agent %q; use a provider that runs on this host", provider)
 	}
-	cli := agentcli.Resolve(provider, defs).CLI
-	if fromGitHub && (cli == nil || cli.SkillAgent == nil) {
+	resolved := agentcli.Resolve(provider, defs)
+	if fromGitHub && (resolved.CLI == nil || resolved.CLI.SkillAgent == nil) {
 		return fmt.Errorf("harness skills from GitHub are not supported for provider %q; use a supported built-in host-local CLI provider, or a skill of the skills directory", provider)
 	}
-	if cli == agentcli.OpenCode && cfg["managed"] == true {
-		return fmt.Errorf("harness skills do not support managed OpenCode; set managed: false")
+	if managed := resolved.Invocation().Managed; managed != nil {
+		// The set-up of the step reports an error of its options.
+		mode, _ := managed(cfg)
+		if _, err := mode.WithSkills(); err != nil {
+			return fmt.Errorf("harness %w", err)
+		}
 	}
 	return nil
 }

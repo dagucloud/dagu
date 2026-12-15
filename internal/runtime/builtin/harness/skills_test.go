@@ -131,7 +131,7 @@ func TestSkillProviderRefused(t *testing.T) {
 	entry := providerConfig{name: "claude", definition: &ir.HarnessDefinition{}}
 	require.ErrorContains(t, configureSkillProvider(&entry, true), "not supported for provider")
 	managed := cliConfig(t, "opencode")
-	managed.required = true
+	managed.mode.Required = true
 	require.ErrorContains(t, configureSkillProvider(&managed, false), "managed OpenCode")
 }
 

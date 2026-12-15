@@ -83,7 +83,7 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ag
 // them.
 func useModelConnection(cfg *providerConfig, use agentcli.ModelConnection) {
 	cfg.connection = use.Name
-	cfg.managed, cfg.required, cfg.modeReason = false, false, ""
+	cfg.mode = agentcli.ManagedMode{}
 	cfg.model = use.Model
 	cfg.effort, _ = cfg.flags[effortKey].(string)
 	for _, key := range []string{ir.HarnessConnectionKey, modelKey, effortKey} {

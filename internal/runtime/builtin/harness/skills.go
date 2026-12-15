@@ -103,15 +103,13 @@ func configureSkillProvider(cfg *providerConfig, fromGitHub bool) error {
 	if fromGitHub && agent == nil {
 		return fmt.Errorf("harness: skills from GitHub are not supported for provider %q; use a supported built-in host-local CLI provider, or a skill of the skills directory", cfg.name)
 	}
-	if cfg.required {
-		return errors.New("harness: skills do not support managed OpenCode; set managed: false")
+	mode, err := cfg.mode.WithSkills()
+	if err != nil {
+		return fmt.Errorf("harness: %w", err)
 	}
+	cfg.mode = mode
 	cfg.skillAgent = agent
 	cfg.skillRoot = skillAgentRoot(agent)
-	if cfg.managed {
-		cfg.managed = false
-		cfg.modeReason = "declared skills require the local CLI"
-	}
 	return nil
 }
 
