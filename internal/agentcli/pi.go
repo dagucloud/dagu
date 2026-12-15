@@ -53,8 +53,16 @@ func init() {
 	})
 }
 
-// piHarness is how harness.run runs pi.
-var piHarness = Invocation{Binary: "pi", Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"}}
+// piHarness is how harness.run runs pi: -p, a boolean, runs one prompt and
+// prints the answer. The prompt follows "--", so a prompt that starts with
+// "-" is never an option.
+var piHarness = Invocation{
+	Binary: "pi", PrefixArgs: []string{"-p"},
+	Prompt: Prompt{
+		Mode: ir.HarnessPromptModeFlag, Flag: "--", Position: ir.HarnessPromptPositionAfterFlags,
+		escape: piPrompt,
+	},
+}
 
 // The pi adapter of Spec 093 "Adapters": an attempt of pi on a model
 // connection selects the provider dagu of a models.json in the config

@@ -47,7 +47,7 @@ func expectPiCLI(t *testing.T, dagu *harness.Runner) string {
 	require.Equal(t, "models.json,settings.json", cli["agent_entries"], "the agent folder holds no login and no other settings")
 	require.NoDirExists(t, cli["PI_CODING_AGENT_DIR"], "the agent folder ends with the attempt")
 	require.Empty(t, cli["PI_CODING_AGENT_SESSION_DIR"], "the sessions stay in the agent folder")
-	require.Equal(t, "--provider dagu -p Review the change. --model claude-sonnet-4-6 --no-approve --no-context-files --no-skills --thinking high", cli["args"])
+	require.Equal(t, "-p --provider dagu --model claude-sonnet-4-6 --no-approve --no-context-files --no-skills --thinking high -- Review the change.", cli["args"])
 	return secret
 }
 

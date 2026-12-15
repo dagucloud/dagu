@@ -160,8 +160,13 @@ func TestPiDeliver(t *testing.T) {
 	}
 }
 
-// harness.run passes the prompt to pi with -p and the script on stdin.
+// harness.run runs pi with -p and the prompt after "--", and the script on
+// stdin. A prompt that starts with "/" gets a leading space, so pi runs no
+// command.
 func TestPiHarnessRun(t *testing.T) {
 	t.Parallel()
-	requireHarnessRun(t, "pi", nil, "pi", []string{"-p", "hello"}, "context")
+	requireHarnessRun(t, "pi", nil, "pi", []string{"-p", "--", "hello"}, "context")
+	args, _, err := piHarness.Args(Attempt{}, "/review the diff", "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"-p", "--", " /review the diff"}, args)
 }

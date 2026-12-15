@@ -3291,7 +3291,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 | `kilo` | `kilo` | `kilo run --auto [flags] -- "<prompt>"` | Piped to stdin |
 | `kiro` | `kiro-cli` | `kiro-cli chat --no-interactive "<prompt>" [flags]` | Folded into the prompt |
 | `opencode` | `opencode` | Managed session or `opencode run "<prompt>" [flags]` | Piped to stdin on the CLI path |
-| `pi` | `pi` | `pi -p "<prompt>" [flags]` | Piped to stdin |
+| `pi` | `pi` | `pi -p [flags] -- "<prompt>"` | Piped to stdin |
 | `qwen` | `qwen` | `qwen [flags]`, with the prompt on stdin | Folded into the prompt |
 
 Codex defaults to `skip_git_repo_check: true`, so its default invocation includes `--skip-git-repo-check`. Set `skip_git_repo_check: false` or `skip-git-repo-check: false` to omit it.
@@ -3299,6 +3299,8 @@ Codex defaults to `skip_git_repo_check: true`, so its default invocation include
 Goose defaults to `quiet: true`. An explicit value in `with` overrides this default.
 
 Kilo defaults to `auto: true`, so `provider: kilo` runs unattended. Set `auto: false` to disable automatic approval explicitly.
+
+pi attaches the file that a prompt starting with `@` names and runs the command that a prompt starting with `/` names, so Dagu gives such a prompt one leading space, which pi passes to the model.
 
 The `deepseek` adapter targets the official DeepSeek Harness `dsh` CLI and its headless profile. It does not select DeepSeek as the model backend for another harness.
 

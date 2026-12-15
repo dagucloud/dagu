@@ -51,6 +51,17 @@ type Prompt struct {
 	// Position puts the prompt before or after the options. The default is
 	// before.
 	Position ir.HarnessPromptPosition
+	// escape, when set, returns the argument that the CLI reads as the
+	// prompt, for a CLI that reads some prompt arguments as something else.
+	escape func(prompt string) string
+}
+
+// arg returns the argument of prompt.
+func (p Prompt) arg(prompt string) string {
+	if p.escape == nil {
+		return prompt
+	}
+	return p.escape(prompt)
 }
 
 // Attempt is one attempt of a CLI in a harness.run step.
@@ -94,9 +105,9 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, 
 	var promptArgs []string
 	switch inv.Prompt.Mode {
 	case ir.HarnessPromptModeArg:
-		promptArgs = []string{prompt}
+		promptArgs = []string{inv.Prompt.arg(prompt)}
 	case ir.HarnessPromptModeFlag:
-		promptArgs = []string{inv.Prompt.Flag, prompt}
+		promptArgs = []string{inv.Prompt.Flag, inv.Prompt.arg(prompt)}
 	case ir.HarnessPromptModeStdin:
 		return append(args, flags...), []byte(prompt), nil
 	default:
