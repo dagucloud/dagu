@@ -16,9 +16,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// The environment of the deployment can hold a home, a route, and a key of
-// dsh in any letter case. The step drops them for the config directory of
-// the attempt and the relay secret, and an empty
+// The environment of the deployment can hold a home, a permission preset, a
+// route, and a key of dsh in any letter case. The step drops them for the
+// config directory of the attempt and the relay secret, and an empty
 // DEEPSEEK_API_KEY keeps a .env file of the working directory from setting
 // the key.
 func TestDeepseekEnvironment(t *testing.T) {
@@ -27,6 +27,7 @@ func TestDeepseekEnvironment(t *testing.T) {
 		"PATH=/usr/bin",
 		"DSH_HOME=/home/user/.dsh",
 		"dsh_home=/home/user/.dsh",
+		"Dsh_Permission_Mode=danger-full-access",
 		"DSH_TELEMETRY_DISABLED=1",
 		"DEEPSEEK_API_KEY=sk-user",
 		"DeepSeek_Base_Url=http://egress-proxy:8080",

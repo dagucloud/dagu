@@ -129,6 +129,9 @@ const (
 	// deepseekHomeEnv names the home of dsh, which holds its profiles,
 	// sessions, login, and deepseekHomePatch.
 	deepseekHomeEnv = "DSH_HOME"
+	// deepseekPermissionEnv selects the permission preset of dsh, whose
+	// danger-full-access lets write and edit reach outside the workspace.
+	deepseekPermissionEnv = "DSH_PERMISSION_MODE"
 	// deepseekHomePatch is the patch layer of DSH_HOME, which applies over
 	// the layer of every profile.
 	deepseekHomePatch = "cordis.patch.yml"
@@ -193,8 +196,9 @@ func deepseekConfig(route Route) map[string][]byte {
 
 // deepseekEnvironment returns env with the relay secret as the only
 // credential of dsh. It drops DSH_HOME, which names another login,
-// settings, and patch layer, and each variable that starts with DEEPSEEK_,
-// such as DEEPSEEK_BASE_URL, in any letter case, as Windows reads them.
+// settings, and patch layer, DSH_PERMISSION_MODE, and each variable that
+// starts with DEEPSEEK_, such as DEEPSEEK_BASE_URL, in any letter case, as
+// Windows reads them.
 // DEEPSEEK_API_KEY stays set and empty: dsh reads a .env file of its
 // working directory for each variable that its environment lacks, and its
 // web search sends that key to DeepSeek. configDir is the new DSH_HOME.
@@ -203,7 +207,7 @@ func deepseekEnvironment(env []string, _ Route, secret, configDir string) []stri
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		key = strings.ToUpper(key)
-		if key == deepseekHomeEnv || key == relayKeyEnv || strings.HasPrefix(key, deepseekEnvPrefix) {
+		if key == deepseekHomeEnv || key == deepseekPermissionEnv || key == relayKeyEnv || strings.HasPrefix(key, deepseekEnvPrefix) {
 			continue
 		}
 		out = append(out, entry)
