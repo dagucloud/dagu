@@ -26,7 +26,6 @@ func init() {
 			Protocols: []connection.Protocol{
 				connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIResponses, connection.ProtocolOpenAIChat,
 			},
-			Efforts:   []string{"low", "medium", "high", piXHigh},
 			Conflicts: []string{"api-key", "approve", "extension", "agent-dir"},
 			Use:       usePiConnection,
 			Environ:   piEnvironment,
@@ -102,10 +101,11 @@ const (
 	// piNoSkillsFlag makes pi load no skill that it finds, such as one of
 	// ~/.agents/skills, which it reads beside its agent folder.
 	piNoSkillsFlag = "no-skills"
-	// piXHigh is the thinking level that pi applies only to a model that
-	// maps it, and the highest effort level that pi accepts.
-	piXHigh = "xhigh"
 )
+
+// piOptInLevels maps each thinking level that pi applies only to a model
+// that maps it to the value that the model gets: the level itself.
+var piOptInLevels = map[string]string{"xhigh": "xhigh", "max": "max"}
 
 // piSettings turns off the retries of pi, which would send a failed model
 // request again after a wait of its own.
@@ -142,15 +142,15 @@ func usePiConnection(a *Attempt, route Route) {
 // models.json with the provider dagu as its only provider, which sends the
 // requests of the model of route to its relay in its protocol, with the
 // secret of relayKeyEnv as its key. The model reasons, and accepts every
-// level up to xhigh, when route has an effort level, since pi lowers a
-// level that the model does not declare. pi expands variables and runs
+// level, xhigh and max included, when route has an effort level, since pi
+// lowers a level that the model does not declare. pi expands variables and runs
 // commands in the key and the headers only, so the model ID, which a run
 // can set, reaches the CLI as written.
 func piConfig(route Route) map[string][]byte {
 	entry := map[string]any{"id": route.Model}
 	if route.Effort != "" {
 		entry["reasoning"] = true
-		entry["thinkingLevelMap"] = map[string]string{piXHigh: piXHigh}
+		entry["thinkingLevelMap"] = piOptInLevels
 	}
 	content, _ := json.Marshal(map[string]any{"providers": map[string]any{piProvider: map[string]any{
 		"baseUrl": route.BaseURL,

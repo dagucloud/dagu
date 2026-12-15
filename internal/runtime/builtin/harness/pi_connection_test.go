@@ -74,7 +74,7 @@ func TestPiConnection(t *testing.T) {
 	assert.Equal(t, "openai-responses", dagu.API)
 	assert.Equal(t, "$MODEL_RELAY_API_KEY", dagu.APIKey)
 	assert.Equal(t, []map[string]any{{
-		"id": "claude-sonnet-4-6", "reasoning": true, "thinkingLevelMap": map[string]any{"xhigh": "xhigh"},
+		"id": "claude-sonnet-4-6", "reasoning": true, "thinkingLevelMap": map[string]any{"xhigh": "xhigh", "max": "max"},
 	}}, dagu.Models, "pi applies a thinking level only to a model that reasons")
 	args := run.file(t, "args")
 	assert.Equal(t, "-p\n--provider\ndagu\n--model\nclaude-sonnet-4-6\n--no-approve\n--no-context-files\n--no-skills\n--thinking\nhigh\n--\nReview.\n", args)

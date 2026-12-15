@@ -948,8 +948,8 @@ steps:
 		{name: "EffortUnsupported", yaml: `
 steps:
   - action: harness.run
-    with: {provider: pi, connection: openai-team, model: m, effort: max, prompt: Review.}
-`, wantErr: `effort_unsupported: the provider "pi" accepts the effort levels low, medium, high, xhigh`},
+    with: {provider: droid, connection: openai-team, model: m, effort: max, prompt: Review.}
+`, wantErr: `effort_unsupported: the provider "droid" accepts the effort levels low, medium, high, xhigh`},
 		{name: "NoEffortLevel", yaml: `
 steps:
   - action: harness.run
