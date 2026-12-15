@@ -340,6 +340,29 @@ describe('sidebar menu', () => {
     ).toHaveTextContent('worker-a');
   });
 
+  // The link must be reachable with the keyboard, which an open selector
+  // list does not allow.
+  it('asks remote node users for feedback after the selector', async () => {
+    renderMenu(
+      '/cockpit',
+      {},
+      { remoteNodes: ['local', 'worker-a'], selectedRemoteNode: 'worker-a' }
+    );
+
+    const user = userEvent.setup();
+    screen.getByRole('combobox', { name: /remote node/i }).focus();
+    await user.tab();
+
+    const link = screen.getByRole('link', {
+      name: 'Tell us how you use them.',
+    });
+    expect(link).toHaveFocus();
+    expect(link).toHaveAttribute(
+      'href',
+      'https://github.com/dagucloud/dagu/issues/5108'
+    );
+  });
+
   it('opens search from the sidebar with a keyboard shortcut hint', () => {
     renderMenu();
 

@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { RemoteNodesFeedback } from '@/components/RemoteNodesFeedback';
 import { UserMenu } from '@/components/UserMenu';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -921,6 +922,9 @@ export const mainListItems = React.forwardRef<
                       </SelectTrigger>
                       <RemoteNodeSelectContent nodes={selectableRemoteNodes} />
                     </Select>
+                    {isOpen && (
+                      <RemoteNodesFeedback className="mt-1.5 px-2 text-xs" />
+                    )}
                   </div>
                 )}
               </div>

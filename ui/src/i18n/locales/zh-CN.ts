@@ -3303,6 +3303,8 @@ export const baseChinese = {
     '这些工作区设置将不再生效，仅限于部分工作区的用户和 API 密钥将变为查看者。',
   'Have feedback? Comment on the GitHub issue.':
     '有反馈？请在 GitHub issue 中评论。',
+  'Remote nodes are under review.': '远程节点正在重新评估中。',
+  'Tell us how you use them.': '请告诉我们您如何使用它们。',
   'Base config': '基础配置',
   'Profile entry': '配置条目',
   'Notification route': '通知路由',
