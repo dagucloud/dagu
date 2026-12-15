@@ -37,7 +37,7 @@ func placementContext(t *testing.T, enabled bool, mode config.ExecutionMode, pla
 			Core:            config.Core{Peer: config.Peer{Insecure: true}},
 			DefaultExecMode: mode,
 		},
-		runPlaced: placed,
+		launch: launchEnv{runPlaced: placed},
 	}
 }
 
@@ -119,15 +119,20 @@ func TestPlaceRunOtherProject(t *testing.T) {
 	assert.False(t, placement.dispatched())
 }
 
-// The launch marker leaves the environment of the command it marks, so a step
-// of the run that starts dagu does not inherit it and places its own run.
-func TestClaimRunPlaced(t *testing.T) {
+// The launch values leave the environment of the command they are for, so a
+// step of the run that starts dagu inherits none of them.
+func TestClaimLaunchEnv(t *testing.T) {
+	keys := []string{runenv.EnvKeyRunPlaced, runenv.EnvKeyDAGDefinitionID, runenv.EnvKeyQueueDispatchRetry}
 	t.Setenv(runenv.EnvKeyRunPlaced, "1")
+	t.Setenv(runenv.EnvKeyDAGDefinitionID, "definition-1")
+	t.Setenv(runenv.EnvKeyQueueDispatchRetry, "1")
 
-	assert.True(t, claimRunPlaced())
-	_, inherited := os.LookupEnv(runenv.EnvKeyRunPlaced)
-	assert.False(t, inherited, "the marker is removed")
-	assert.False(t, claimRunPlaced(), "a command without the marker places its run")
+	assert.Equal(t, launchEnv{runPlaced: true, definitionID: "definition-1", queueDispatchRetry: true}, claimLaunchEnv())
+	for _, key := range keys {
+		_, inherited := os.LookupEnv(key)
+		assert.False(t, inherited, "%s is removed", key)
+	}
+	assert.Equal(t, launchEnv{}, claimLaunchEnv(), "a command no Dagu process launched claims nothing")
 }
 
 // A run the scheduler placed on this host starts locally even when the saved

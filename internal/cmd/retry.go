@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -154,7 +153,7 @@ func runRetry(ctx *Context, args []string) error {
 	}
 
 	ref := ir.NewDAGRunRef(name, dagRunID)
-	queueDispatchRetry := queueDispatchRetryRequested()
+	queueDispatchRetry := ctx.launch.queueDispatchRetry
 	attempt, err := findRetryAttempt(ctx, ctx.Persistence.DAGRunRepository, ref, rootRun)
 	if queueDispatchRetry {
 		err = normalizeQueueDispatchRetryLookupError(err)
@@ -466,10 +465,6 @@ func serviceDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
 		return snapshot
 	}
 	return current
-}
-
-func queueDispatchRetryRequested() bool {
-	return os.Getenv(runenv.EnvKeyQueueDispatchRetry) != ""
 }
 
 func ensureQueueDispatchRetryTarget(
