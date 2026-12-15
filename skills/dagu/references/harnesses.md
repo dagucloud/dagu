@@ -201,7 +201,7 @@ harness:
   model: sonnet
   fallback:
     - provider: codex
-      full-auto: true
+      sandbox: workspace-write
     - provider: copilot
       yolo: true
       silent: true
@@ -439,7 +439,7 @@ steps:
 
         ${env.RESEARCH}
       provider: codex
-      full-auto: true
+      sandbox: workspace-write
       skip-git-repo-check: true
     depends: [research]
     output: REVIEW
@@ -510,7 +510,6 @@ steps:
     with:
       prompt: "Fix failing tests in src/"
       provider: codex
-      full-auto: true
       sandbox: workspace-write
       ephemeral: true
       skip-git-repo-check: true
