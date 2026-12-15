@@ -55,9 +55,10 @@ func init() {
 
 // piHarness is how harness.run runs pi: -p, a boolean, runs one prompt and
 // prints the answer. The prompt follows "--", so a prompt that starts with
-// "-" is never an option.
+// "-" is never an option. pi puts its stdin before the prompt with no
+// separator, so the script follows the prompt in its argument.
 var piHarness = Invocation{
-	Binary: "pi", PrefixArgs: []string{"-p"},
+	Binary: "pi", PrefixArgs: []string{"-p"}, FoldScript: true,
 	Prompt: Prompt{
 		Mode: ir.HarnessPromptModeFlag, Flag: "--", Position: ir.HarnessPromptPositionAfterFlags,
 		escape: piPrompt,
