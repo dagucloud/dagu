@@ -28,6 +28,15 @@ type attemptFiles struct {
 	// home is the private folder, or "" before its first use.
 	home    string
 	folders []attemptFolder
+	// written are the files that Private and ReadOnly wrote, which the
+	// start of an agent.run CLI checks for the secrets of the run.
+	written []attemptFile
+}
+
+// attemptFile is a file that Dagu wrote for the CLI of the attempt.
+type attemptFile struct {
+	name    string
+	content []byte
 }
 
 // attemptFolder is a folder of the attempt with the func that removes it.
@@ -67,7 +76,12 @@ func (f *attemptFiles) Private(name string, content []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return writePrivateFile(home, name, content)
+	path, err := writePrivateFile(home, name, content)
+	if err != nil {
+		return "", err
+	}
+	f.written = append(f.written, attemptFile{name: name, content: content})
+	return path, nil
 }
 
 // ReadOnly implements agentcli.Files. Each file gets a new folder.
@@ -80,6 +94,7 @@ func (f *attemptFiles) ReadOnly(name string, content []byte) (string, error) {
 	if err := os.WriteFile(path, content, 0o400); err != nil {
 		return "", err
 	}
+	f.written = append(f.written, attemptFile{name: name, content: content})
 	return path, nil
 }
 
@@ -112,7 +127,7 @@ func (f *attemptFiles) close(log io.Writer) {
 			_, _ = fmt.Fprintf(log, "harness: the folder %s of the attempt was not removed: %v\n", folder.path, err)
 		}
 	}
-	f.folders, f.home = nil, ""
+	f.folders, f.home, f.written = nil, "", nil
 }
 
 // writePrivateFile writes content to the new file name, a slash path in dir,

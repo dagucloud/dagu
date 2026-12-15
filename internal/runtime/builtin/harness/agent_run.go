@@ -710,7 +710,7 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 			return 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
-	process, err := startAgentProcess(cmd, a.step.Name, runSecrets(ctx))
+	process, err := startAgentProcess(cmd, a.step.Name, runSecrets(ctx), at.files.written)
 	if err != nil {
 		a.mu.Unlock()
 		return 0, nil, err

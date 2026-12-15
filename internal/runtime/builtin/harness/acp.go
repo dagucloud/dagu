@@ -130,7 +130,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	e.mu.Lock()
 	var process *cmdutil.ManagedProcess
 	if e.step.AgentRun != nil {
-		process, err = startAgentProcess(cmd, e.step.Name, runSecrets(ctx))
+		process, err = startAgentProcess(cmd, e.step.Name, runSecrets(ctx), nil)
 	} else {
 		process, err = cmdutil.StartManagedProcess(cmd)
 	}

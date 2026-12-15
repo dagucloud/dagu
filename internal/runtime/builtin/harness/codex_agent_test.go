@@ -452,9 +452,9 @@ func TestAgentRunCodexBridgeUnreached(t *testing.T) {
 // A step of codex fails before its CLI starts when a skill name holds the
 // value of a secret of the run, since the tools and the record of the step
 // name each skill; when the system text joined with the list of the skills
-// spells one that neither part holds; and when an argument, such as the
-// system text as a TOML string, spells one that the text does not. No error
-// names the value (Spec 103).
+// spells one that neither part holds; and when a file of the attempt, such
+// as the profile with the system text as a TOML string, spells one that the
+// text does not. No error names the value (Spec 103).
 func TestAgentRunCodexSkillSecrets(t *testing.T) {
 	t.Parallel()
 	skillsDir := t.TempDir()
@@ -468,7 +468,7 @@ func TestAgentRunCodexSkillSecrets(t *testing.T) {
 	}{
 		{"skill name", "", "tone", "agent.run: the name of with.skills[0] holds the value of a secret of the run, which Dagu never records or passes to the CLI", skills},
 		{"joined", "Be brief.", "brief.\n\n## Skills", "agent.run: the system text with the list of the skills holds the value of a secret of the run, which never goes in the arguments of the CLI", skills},
-		{"encoded", "Use tab\there.", `tab\there`, `agent step "review": an argument of the process holds the value of a secret of the run; the process does not start`, nil},
+		{"encoded", "Use tab\there.", `tab\there`, `agent step "review": the file dagu.config.toml that the process reads holds the value of a secret of the run; the process does not start`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
