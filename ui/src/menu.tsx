@@ -9,7 +9,6 @@ import {
   Select,
   SelectContent,
   SelectItem,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -153,9 +152,6 @@ function RemoteNodeSelectContent({
           {node}
         </SelectItem>
       ))}
-      <SelectSeparator />
-      {/* w-0 min-w-full wraps the text to the width of the node list. */}
-      <RemoteNodesFeedback className="w-0 min-w-full px-2 py-1.5 text-xs" />
     </SelectContent>
   );
 }
@@ -926,6 +922,9 @@ export const mainListItems = React.forwardRef<
                       </SelectTrigger>
                       <RemoteNodeSelectContent nodes={selectableRemoteNodes} />
                     </Select>
+                    {isOpen && (
+                      <RemoteNodesFeedback className="mt-1.5 px-2 text-xs" />
+                    )}
                   </div>
                 )}
               </div>
