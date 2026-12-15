@@ -78,7 +78,10 @@ var copilotSettings = []string{"COPILOT_OFFLINE=true", "COPILOT_AUTO_UPDATE=fals
 
 // copilotProviders are the variables of the provider of the CLI for each
 // protocol of the copilot consumer (Spec 093 "Choosing the Protocol"). The
-// CLI adds the path of each operation of the protocol to the base URL.
+// CLI adds the path of each operation of the protocol to the base URL. The
+// CLI calls these variables legacy, but its providers.json takes a key only
+// as plain text or from a shell command that it runs before each request,
+// and ignores COPILOT_PROVIDER_API_KEY once the file names a provider.
 var copilotProviders = map[connection.Protocol][]string{
 	connection.ProtocolAnthropicMessages: {"COPILOT_PROVIDER_TYPE=anthropic"},
 	connection.ProtocolOpenAIResponses:   {"COPILOT_PROVIDER_TYPE=openai", "COPILOT_PROVIDER_WIRE_API=responses"},
