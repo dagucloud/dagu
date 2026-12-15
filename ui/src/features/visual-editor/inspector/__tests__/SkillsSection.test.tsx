@@ -187,6 +187,14 @@ afterEach(() => {
 });
 
 describe.skipIf(!realSchema)('Skills section', () => {
+  it('opens the project skills in a new tab without leaving the draft', () => {
+    setup(agent());
+    const link = within(skills()).getByRole('link', { name: 'Manage skills' });
+    expect(link).toHaveAttribute('href', '/skills?project=payments');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(reads.requests).toHaveLength(0);
+  });
+
   // A pick appends the name and keeps the comments of the other names.
   it('adds a picked skill', () => {
     listed([skill('refund-policy'), skill('tone')]);

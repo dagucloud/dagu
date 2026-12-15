@@ -183,6 +183,47 @@ func (a *API) UpdateSkill(ctx context.Context, request api.UpdateSkillRequestObj
 	return api.UpdateSkill200JSONResponse(toSkillWriteResult(sk)), nil
 }
 
+// ImportSkill validates or publishes a complete skill for the selected project.
+func (a *API) ImportSkill(ctx context.Context, request api.ImportSkillRequestObject) (api.ImportSkillResponseObject, error) {
+	if err := a.requireSkillWrite(ctx); err != nil {
+		return nil, err
+	}
+	if !skill.IsSafeFolderName(request.Name) {
+		return nil, errInvalidSkillName
+	}
+	if request.Body == nil {
+		return nil, ErrInvalidRequestBody
+	}
+	pre, err := skillPrecondition(request.Params.IfMatch, request.Params.IfNoneMatch, true)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]skill.ImportFile, len(request.Body.Files))
+	for i, f := range request.Body.Files {
+		files[i] = skill.ImportFile{Path: f.Path, Content: f.Content}
+	}
+	dryRun := request.Params.DryRun != nil && *request.Params.DryRun
+	sk, err := a.skillStore().Import(ctx, request.Name, files, pre, dryRun)
+	if err != nil {
+		failure := a.classifySkillWrite(ctx, request.Name, err)
+		switch failure.status {
+		case http.StatusBadRequest:
+			return api.ImportSkill400JSONResponse(failure.body), nil
+		case http.StatusConflict:
+			return api.ImportSkill409JSONResponse(failure.body), nil
+		}
+		return nil, failure.err
+	}
+	if !dryRun {
+		a.logAudit(ctx, audit.CategorySystem, "skill_import", map[string]any{
+			"resource_type": "skill",
+			"resource_id":   request.Name,
+			"hash":          sk.Hash,
+		})
+	}
+	return api.ImportSkill200JSONResponse(toSkillWriteResult(sk)), nil
+}
+
 // DeleteSkill deletes the folder of a skill with every file. Requires developer
 // role or above.
 func (a *API) DeleteSkill(ctx context.Context, request api.DeleteSkillRequestObject) (api.DeleteSkillResponseObject, error) {

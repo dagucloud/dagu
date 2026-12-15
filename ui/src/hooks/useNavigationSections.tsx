@@ -10,6 +10,8 @@ import {
   FileCode2,
   CalendarDays,
   FileCog,
+  FileText,
+  FolderOpen,
   Folders,
   Gauge,
   GitBranch,
@@ -17,14 +19,15 @@ import {
   KeyRound,
   Layers,
   Library,
+  Monitor,
   Network,
   Package,
   Plug,
   ScrollText,
   Server,
   Settings,
+  Settings2,
   SlidersHorizontal,
-  Sparkles,
   SquareTerminal,
   UserCog,
   Users,
@@ -66,17 +69,19 @@ export type NavigationLink = {
 export type NavigationSection<T = NavigationLink> = {
   key: string;
   label: string;
+  icon: React.ReactNode;
   items: T[];
 };
 
 /**
  * Returns the app's navigation destinations filtered by the current user's
- * permissions: ungrouped primary pages, then labelled sections. Sections with
+ * permissions. Administration has its own link for admins. Sections with
  * no visible pages are omitted.
  */
 export function useNavigationSections(): {
   mainItems: NavigationLink[];
   sections: NavigationSection[];
+  administration?: NavigationLink;
 } {
   const config = useConfig();
   const isAdmin = useIsAdmin();
@@ -116,21 +121,6 @@ export function useNavigationSections(): {
       text: t('navigation.workflows'),
       icon: <Network size={16} />,
     },
-    // The server reads the library on this node alone.
-    ...(projectsOn && remoteNode === 'local'
-      ? [
-          {
-            to: '/library',
-            text: t('navigation.library'),
-            icon: <Library size={16} />,
-          },
-        ]
-      : []),
-    {
-      to: '/skills',
-      text: t('navigation.skills'),
-      icon: <Sparkles size={16} />,
-    },
     {
       to: '/dag-runs',
       text: t('navigation.executions'),
@@ -141,18 +131,42 @@ export function useNavigationSections(): {
       text: t('navigation.queues'),
       icon: <Layers size={16} />,
     },
-    {
-      to: '/artifacts',
-      text: t('navigation.artifacts'),
-      icon: <Package size={16} />,
-    },
-    { to: '/wiki', text: t('navigation.wiki'), icon: <BookOpen size={16} /> },
   ];
 
-  const sections: (NavigationSection<NavigationLink | false> | false)[] = [
+  const sections: NavigationSection<NavigationLink | false>[] = [
+    {
+      key: 'resources',
+      label: t('navigation.resources'),
+      icon: <FolderOpen size={16} />,
+      items: [
+        {
+          to: '/artifacts',
+          text: t('navigation.artifacts'),
+          icon: <Package size={16} />,
+        },
+        {
+          to: '/wiki',
+          text: t('navigation.wiki'),
+          icon: <BookOpen size={16} />,
+        },
+        // The server reads the library on this node alone.
+        projectsOn &&
+          remoteNode === 'local' && {
+            to: '/library',
+            text: t('navigation.library'),
+            icon: <Library size={16} />,
+          },
+        {
+          to: '/skills',
+          text: t('navigation.skills'),
+          icon: <FileText size={16} />,
+        },
+      ],
+    },
     {
       key: 'monitor',
       label: t('navigation.monitor'),
+      icon: <Monitor size={16} />,
       items: [
         canAccessSystemStatus && {
           to: '/system-status',
@@ -189,6 +203,7 @@ export function useNavigationSections(): {
     {
       key: 'configure',
       label: t('navigation.configure'),
+      icon: <Settings2 size={16} />,
       items: [
         canManageProfiles && {
           to: '/profiles',
@@ -254,57 +269,54 @@ export function useNavigationSections(): {
             text: t('navigation.serviceAccounts'),
             icon: <UserCog size={16} />,
           },
-        isAdmin &&
-          withSubpages(
-            {
-              to: '/administration',
-              text: t('navigation.administration'),
-              icon: <Settings size={16} />,
-            },
-            [
-              projectsOn && {
-                to: '/projects',
-                text: t('navigation.projects'),
-                icon: <Folders size={16} />,
-              },
-              config.authMode === 'builtin' && {
-                to: '/users',
-                text: t('navigation.users'),
-                icon: <Users size={16} />,
-              },
-              config.authMode === 'builtin' && {
-                to: '/api-keys',
-                text: t('navigation.apiKeys'),
-                icon: <KeyRound size={16} />,
-              },
-              config.authMode === 'builtin' && {
-                to: '/service-accounts',
-                text: t('navigation.serviceAccounts'),
-                icon: <UserCog size={16} />,
-              },
-              {
-                to: '/settings',
-                text: t('navigation.settings'),
-                icon: <Settings size={16} />,
-              },
-              config.terminalEnabled && {
-                to: '/terminal',
-                text: t('navigation.terminal'),
-                icon: <SquareTerminal size={16} />,
-              },
-            ]
-          ),
       ],
     },
   ];
 
   return {
     mainItems,
+    administration: isAdmin
+      ? withSubpages(
+          {
+            to: '/administration',
+            text: t('navigation.administration'),
+            icon: <Settings size={16} />,
+          },
+          [
+            projectsOn && {
+              to: '/projects',
+              text: t('navigation.projects'),
+              icon: <Folders size={16} />,
+            },
+            config.authMode === 'builtin' && {
+              to: '/users',
+              text: t('navigation.users'),
+              icon: <Users size={16} />,
+            },
+            config.authMode === 'builtin' && {
+              to: '/api-keys',
+              text: t('navigation.apiKeys'),
+              icon: <KeyRound size={16} />,
+            },
+            config.authMode === 'builtin' && {
+              to: '/service-accounts',
+              text: t('navigation.serviceAccounts'),
+              icon: <UserCog size={16} />,
+            },
+            {
+              to: '/settings',
+              text: t('navigation.settings'),
+              icon: <Settings size={16} />,
+            },
+            config.terminalEnabled && {
+              to: '/terminal',
+              text: t('navigation.terminal'),
+              icon: <SquareTerminal size={16} />,
+            },
+          ]
+        )
+      : undefined,
     sections: sections
-      .filter(
-        (section): section is NavigationSection<NavigationLink | false> =>
-          section !== false
-      )
       .map((section) => ({
         ...section,
         items: section.items.filter(

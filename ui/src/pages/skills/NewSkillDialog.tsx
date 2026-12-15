@@ -15,16 +15,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { skillNameProblem, SKILL_NAME_MAX } from '@/lib/skillName';
 import { writeSkill } from './api';
-
-/** The longest name that the Agent Skills format accepts, in characters. */
-const NAME_MAX = 64;
-
-/**
- * The name rule of the Agent Skills format: lower case letters and digits,
- * in groups that single hyphens join. The server checks it too.
- */
-const NAME_PATTERN = /^[\p{Ll}\p{Nd}]+(?:-[\p{Ll}\p{Nd}]+)*$/u;
 
 /**
  * The SKILL.md of a new skill. The name is quoted, so that a name such as
@@ -64,9 +56,10 @@ export function NewSkillDialog({
 
   const name = text.trim();
   let problem: string | null = null;
-  if ([...name].length > NAME_MAX) {
-    problem = ts('Use at most {max} characters.', { max: NAME_MAX });
-  } else if (name !== '' && !NAME_PATTERN.test(name)) {
+  const invalid = skillNameProblem(name);
+  if (invalid === 'length') {
+    problem = ts('Use at most {max} characters.', { max: SKILL_NAME_MAX });
+  } else if (name !== '' && invalid) {
     problem = ts(
       'Use lower case letters and digits, joined by single hyphens.'
     );

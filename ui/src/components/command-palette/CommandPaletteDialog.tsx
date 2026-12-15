@@ -158,15 +158,19 @@ export default function CommandPaletteDialog({
     const pages: CommandItem[] = [
       ...navigation.mainItems.map((link) => ({ link, section: '' })),
       ...navigation.sections.flatMap((section) =>
-        section.items.flatMap((link) => [
-          { link, section: section.label },
-          ...(link.subpages ?? []).map((subpage) => ({
-            link: subpage,
-            section: link.text,
-          })),
-        ])
+        section.items.map((link) => ({ link, section: section.label }))
       ),
+      ...(navigation.administration
+        ? [{ link: navigation.administration, section: '' }]
+        : []),
     ]
+      .flatMap(({ link, section }) => [
+        { link, section },
+        ...(link.subpages ?? []).map((subpage) => ({
+          link: subpage,
+          section: link.text,
+        })),
+      ])
       .map(({ link, section }) => ({
         id: `page:${link.to}`,
         group: 'pages' as const,
