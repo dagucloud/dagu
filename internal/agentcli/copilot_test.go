@@ -15,8 +15,9 @@ import (
 )
 
 // The environment of the deployment can hold a route, a credential, a
-// config or a permission of copilot in any letter case. The step drops them
-// and keeps the shared cache of the CLI.
+// config, a permission or a source of the working directory of copilot in
+// any letter case. The step drops them and keeps the shared cache of the
+// CLI.
 func TestCopilotEnvironment(t *testing.T) {
 	t.Parallel()
 	env := copilotEnvironment([]string{
@@ -26,6 +27,9 @@ func TestCopilotEnvironment(t *testing.T) {
 		"copilot_providers_config=/home/user/providers.json",
 		"Copilot_Allow_All=true",
 		"COPILOT_HOME=/home/user/.copilot",
+		"GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS=true",
+		"GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP=true",
+		"Github_Copilot_Prompt_Mode_Extensions=true",
 	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/home")
 	assert.Equal(t, []string{
 		"PATH=/usr/bin",

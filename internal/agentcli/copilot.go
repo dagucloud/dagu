@@ -104,18 +104,20 @@ func copilotProvider(route Route) []string {
 
 // copilotEnvironment returns env with the relay secret as the only
 // credential of copilot, home as its COPILOT_HOME, and the CLI offline. It
-// drops each variable of the environment whose name starts with COPILOT_,
-// in any letter case, as Windows reads them, but the cache:
-// COPILOT_PROVIDERS_CONFIG, COPILOT_PROVIDER_BEARER_TOKEN and
+// drops each variable of the environment whose name starts with COPILOT_
+// or GITHUB_COPILOT_, in any letter case, as Windows reads them, but the
+// cache: COPILOT_PROVIDERS_CONFIG, COPILOT_PROVIDER_BEARER_TOKEN and
 // COPILOT_GITHUB_TOKEN among them can give the CLI another route or
-// credential, and COPILOT_ALLOW_ALL and COPILOT_SKILLS_DIRS another
-// permission or skill. The relay's address is in the CLI's provider.
+// credential, COPILOT_ALLOW_ALL and COPILOT_SKILLS_DIRS another permission
+// or skill, and the GITHUB_COPILOT_PROMPT_MODE_ variables load the hooks,
+// MCP servers and extensions of the working directory. The relay's address
+// is in the CLI's provider.
 func copilotEnvironment(env []string, _ Route, secret, home string) []string {
 	out := make([]string, 0, len(env)+6)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		key = strings.ToUpper(key)
-		if strings.HasPrefix(key, "COPILOT_") && key != copilotCacheHomeEnv {
+		if (strings.HasPrefix(key, "COPILOT_") && key != copilotCacheHomeEnv) || strings.HasPrefix(key, "GITHUB_COPILOT_") {
 			continue
 		}
 		out = append(out, entry)
