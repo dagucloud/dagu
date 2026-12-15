@@ -6,6 +6,7 @@
 package sshconn
 
 import (
+	"context"
 	"net"
 	"os"
 )
@@ -15,6 +16,7 @@ func agentAddress() string {
 	return os.Getenv("SSH_AUTH_SOCK")
 }
 
-func dialAgent(addr string) (net.Conn, error) {
-	return net.Dial("unix", addr)
+func dialAgent(ctx context.Context, addr string) (net.Conn, error) {
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, "unix", addr)
 }

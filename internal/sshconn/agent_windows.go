@@ -7,6 +7,7 @@ package sshconn
 
 import (
 	"cmp"
+	"context"
 	"net"
 	"os"
 	"strings"
@@ -23,9 +24,10 @@ func agentAddress() string {
 	return cmp.Or(os.Getenv("SSH_AUTH_SOCK"), openSSHAgentPipe)
 }
 
-func dialAgent(addr string) (net.Conn, error) {
+func dialAgent(ctx context.Context, addr string) (net.Conn, error) {
 	if strings.HasPrefix(addr, `\\.\pipe\`) {
-		return winio.DialPipe(addr, nil)
+		return winio.DialPipeContext(ctx, addr)
 	}
-	return net.Dial("unix", addr)
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, "unix", addr)
 }

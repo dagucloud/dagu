@@ -5,6 +5,7 @@ package sshconn
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 
@@ -27,9 +28,9 @@ func envAgent() (sshAgent, bool) {
 }
 
 // keys returns the public keys the agent holds.
-func (a sshAgent) keys() ([]ssh.PublicKey, error) {
+func (a sshAgent) keys(ctx context.Context) ([]ssh.PublicKey, error) {
 	var keys []ssh.PublicKey
-	err := a.with(func(client agent.ExtendedAgent) error {
+	err := a.with(ctx, func(client agent.ExtendedAgent) error {
 		held, err := client.List()
 		for _, key := range held {
 			keys = append(keys, key)
@@ -39,14 +40,23 @@ func (a sshAgent) keys() ([]ssh.PublicKey, error) {
 	return keys, err
 }
 
-// with calls fn with a client over a new connection to the agent.
-func (a sshAgent) with(fn func(agent.ExtendedAgent) error) error {
-	conn, err := dialAgent(a.addr)
+// with calls fn with a client over a new connection to the agent. The
+// connection closes when ctx ends, which ends a request the agent never
+// answers, such as one waiting for a person to approve it.
+func (a sshAgent) with(ctx context.Context, fn func(agent.ExtendedAgent) error) error {
+	conn, err := dialAgent(ctx, a.addr)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return fmt.Errorf("ssh-agent at %s: %w", a.addr, err)
 	}
-	defer func() { _ = conn.Close() }()
-	if err := fn(agent.NewClient(conn)); err != nil {
+	contextConn := newContextConn(ctx, conn)
+	defer func() { _ = contextConn.Close() }()
+	if err := fn(agent.NewClient(contextConn)); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return fmt.Errorf("ssh-agent at %s: %w", a.addr, err)
 	}
 	return nil
@@ -60,6 +70,20 @@ type agentSigner struct {
 	// encrypted marks the key of an encrypted key file that has no
 	// passphrase, which Dagu could have decrypted with one.
 	encrypted bool
+	// ctx is the context of the handshake the signer signs for. A parsed
+	// key is cached across handshakes without one, and bindSigner sets it
+	// for each handshake, since ssh.Signer takes no context.
+	ctx context.Context
+}
+
+// bindSigner returns signer bound to the handshake whose context is ctx,
+// when ssh-agent signs for it.
+func bindSigner(ctx context.Context, signer ssh.Signer) ssh.Signer {
+	if s, ok := signer.(agentSigner); ok {
+		s.ctx = ctx
+		return s
+	}
+	return signer
 }
 
 var _ ssh.AlgorithmSigner = agentSigner{}
@@ -76,7 +100,7 @@ func (s agentSigner) Sign(rand io.Reader, data []byte) (*ssh.Signature, error) {
 // hold the key, such as after ssh-add -d or once the key's lifetime ends.
 func (s agentSigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
 	sig, err := s.sign(rand, data, algorithm)
-	if err != nil && s.encrypted {
+	if err != nil && s.encrypted && s.ctx.Err() == nil {
 		return nil, fmt.Errorf("%w; %w", errEncryptedKey, err)
 	}
 	return sig, err
@@ -85,7 +109,7 @@ func (s agentSigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm st
 func (s agentSigner) sign(rand io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
 	var sig *ssh.Signature
 	held := false
-	err := s.agent.with(func(client agent.ExtendedAgent) error {
+	err := s.agent.with(s.ctx, func(client agent.ExtendedAgent) error {
 		signers, err := client.Signers()
 		if err != nil {
 			return err

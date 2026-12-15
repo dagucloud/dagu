@@ -32,10 +32,15 @@ var (
 	errPublicKey = errors.New("a public key needs ssh-agent to hold its private key, and SSH_AUTH_SOCK is not set")
 )
 
-// hopAuthMethod returns how a hop authenticates: with its key, else with its
+// hopAuth returns how a hop authenticates in the handshake whose context is
+// ctx. A request it makes to ssh-agent ends when ctx does, so an agent that
+// never answers cannot hold a cancelled handshake.
+type hopAuth func(ctx context.Context) ssh.AuthMethod
+
+// newHopAuth returns how a hop authenticates: with its key, else with its
 // password, else with the default key files and the keys ssh-agent holds.
 // prefix names the hop's fields in errors, such as "bastion.".
-func hopAuthMethod(ctx context.Context, auth ir.SSHAuth, prefix string) (ssh.AuthMethod, error) {
+func newHopAuth(ctx context.Context, auth ir.SSHAuth, prefix string) (hopAuth, error) {
 	switch {
 	case auth.HasKey():
 		signer, err := keySigner(ctx, auth, prefix)
@@ -45,16 +50,23 @@ func hopAuthMethod(ctx context.Context, auth ir.SSHAuth, prefix string) (ssh.Aut
 		if err != nil {
 			return nil, err
 		}
-		return ssh.PublicKeys(signer), nil
+		return func(ctx context.Context) ssh.AuthMethod {
+			return ssh.PublicKeys(bindSigner(ctx, signer))
+		}, nil
 	case auth.HasPassword():
 		password, err := credentialValue(ctx, prefix+"password", auth.Password, auth.PasswordSecret)
 		if err != nil {
 			return nil, err
 		}
-		return ssh.Password(password), nil
+		return staticAuth(ssh.Password(password)), nil
 	default:
 		return defaultKeys(ctx, auth, prefix)
 	}
+}
+
+// staticAuth returns a hopAuth that makes no request to ssh-agent.
+func staticAuth(method ssh.AuthMethod) hopAuth {
+	return func(context.Context) ssh.AuthMethod { return method }
 }
 
 // encryptedKeyHint says how to use an encrypted key that has no passphrase.
@@ -70,7 +82,7 @@ func encryptedKeyHint() string {
 // defaultKeys offers the default key files, then the other keys ssh-agent
 // holds. An encrypted key file without a passphrase is offered only when the
 // agent holds it. It fails when there is no key to offer.
-func defaultKeys(ctx context.Context, auth ir.SSHAuth, prefix string) (ssh.AuthMethod, error) {
+func defaultKeys(ctx context.Context, auth ir.SSHAuth, prefix string) (hopAuth, error) {
 	passphrase, err := credentialValue(ctx, prefix+"passphrase", auth.Passphrase, auth.PassphraseSecret)
 	if err != nil {
 		return nil, err
@@ -97,26 +109,31 @@ func defaultKeys(ctx context.Context, auth ir.SSHAuth, prefix string) (ssh.AuthM
 		if len(files) == 0 {
 			return nil, noKeyError(problems, "SSH_AUTH_SOCK is not set")
 		}
-		return ssh.PublicKeys(files...), nil
+		return staticAuth(ssh.PublicKeys(files...)), nil
 	}
 	// The agent is asked at each handshake, so a key added to it with
 	// ssh-add after the client was made is offered too.
-	return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
-		held, err := sshAgent.keys()
-		if signers := offeredKeys(files, held, sshAgent); len(signers) > 0 {
-			return signers, nil
-		}
-		if err == nil {
-			err = fmt.Errorf("ssh-agent at %s holds no keys", sshAgent.addr)
-		}
-		return nil, noKeyError(problems, err.Error())
-	}), nil
+	return func(ctx context.Context) ssh.AuthMethod {
+		return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			held, err := sshAgent.keys(ctx)
+			if signers := offeredKeys(ctx, files, held, sshAgent); len(signers) > 0 {
+				return signers, nil
+			}
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			if err == nil {
+				err = fmt.Errorf("ssh-agent at %s holds no keys", sshAgent.addr)
+			}
+			return nil, noKeyError(problems, err.Error())
+		})
+	}, nil
 }
 
 // offeredKeys returns the key files, then the other keys the agent holds. A
 // key file that signs through the agent is left out unless the agent holds
 // it, since a failed signature ends authentication before the next key.
-func offeredKeys(files []ssh.Signer, held []ssh.PublicKey, sshAgent sshAgent) []ssh.Signer {
+func offeredKeys(ctx context.Context, files []ssh.Signer, held []ssh.PublicKey, sshAgent sshAgent) []ssh.Signer {
 	heldKeys := make(map[string]bool, len(held))
 	for _, pub := range held {
 		heldKeys[string(pub.Marshal())] = true
@@ -134,10 +151,10 @@ func offeredKeys(files []ssh.Signer, held []ssh.PublicKey, sshAgent sshAgent) []
 		if _, viaAgent := signer.(agentSigner); viaAgent && !heldKeys[string(signer.PublicKey().Marshal())] {
 			continue
 		}
-		offer(signer)
+		offer(bindSigner(ctx, signer))
 	}
 	for _, pub := range held {
-		offer(agentSigner{agent: sshAgent, pub: pub})
+		offer(agentSigner{agent: sshAgent, pub: pub, ctx: ctx})
 	}
 	return signers
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -47,6 +48,29 @@ func newAgentKey(t *testing.T) agentKey {
 // it. It returns the agent's socket.
 func startAgent(t *testing.T, keys ...any) string {
 	t.Helper()
+	keyring := agent.NewKeyring()
+	for _, key := range keys {
+		require.NoError(t, keyring.Add(agent.AddedKey{PrivateKey: key}))
+	}
+	return serveAgentSocket(t, func(conn net.Conn) {
+		_ = agent.ServeAgent(keyring, conn)
+	})
+}
+
+// startSilentAgent serves an ssh-agent that accepts connections and never
+// answers, as one waiting for a person to approve a request does.
+func startSilentAgent(t *testing.T) {
+	t.Helper()
+	serveAgentSocket(t, func(conn net.Conn) {
+		_, _ = io.Copy(io.Discard, conn)
+	})
+}
+
+// serveAgentSocket listens on a new socket that SSH_AUTH_SOCK names, and
+// calls serve for each connection, closing the connection when serve returns
+// or the test ends. It returns the socket.
+func serveAgentSocket(t *testing.T, serve func(net.Conn)) string {
+	t.Helper()
 	// A short directory keeps the socket path within the platform's limit.
 	dir, err := os.MkdirTemp("", "agent")
 	require.NoError(t, err)
@@ -55,25 +79,33 @@ func startAgent(t *testing.T, keys ...any) string {
 	listener, err := net.Listen("unix", socket)
 	require.NoError(t, err)
 
-	keyring := agent.NewKeyring()
-	for _, key := range keys {
-		require.NoError(t, keyring.Add(agent.AddedKey{PrivateKey: key}))
-	}
-	var wg sync.WaitGroup
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		conns []net.Conn
+	)
 	wg.Go(func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
 			wg.Go(func() {
-				_ = agent.ServeAgent(keyring, conn)
+				serve(conn)
 				_ = conn.Close()
 			})
 		}
 	})
 	t.Cleanup(func() {
 		_ = listener.Close()
+		mu.Lock()
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+		mu.Unlock()
 		wg.Wait()
 	})
 	t.Setenv("SSH_AUTH_SOCK", socket)
@@ -123,7 +155,10 @@ func hopConfig(server *harness.SSHServer, auth ir.SSHAuth) Config {
 // open opens a session over cfg and closes it.
 func open(t *testing.T, cfg Config) error {
 	t.Helper()
-	ctx := context.Background()
+	return openContext(context.Background(), cfg)
+}
+
+func openContext(ctx context.Context, cfg Config) error {
 	client, err := NewClient(ctx, &cfg)
 	if err != nil {
 		return err
@@ -264,4 +299,38 @@ func TestAgentHoldsNoKeys(t *testing.T) {
 	err := open(t, hopConfig(server, ir.SSHAuth{}))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no SSH key to offer: no default key file (~/.ssh/id_rsa, id_ecdsa, id_ed25519, id_dsa); ssh-agent at "+socket+" holds no keys; set key or password, or add a key to ssh-agent")
+}
+
+// A request to an agent that never answers ends with the handshake that
+// made it, both when the agent is asked for its keys and when it is asked
+// to sign, so cancelling a step or a node test does not wait on the agent.
+func TestAgentRequestsEndWithHandshake(t *testing.T) {
+	useHome(t, nil)
+	deploy := newAgentKey(t)
+	pubPath := filepath.Join(t.TempDir(), "deploy.pub")
+	require.NoError(t, os.WriteFile(pubPath, gossh.MarshalAuthorizedKey(deploy.public), 0600))
+	startSilentAgent(t)
+	server := startKeyServer(t, deploy.public)
+
+	tests := []struct {
+		name string
+		auth ir.SSHAuth
+	}{
+		{name: "List", auth: ir.SSHAuth{}},
+		{name: "Sign", auth: ir.SSHAuth{Key: pubPath}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- openContext(ctx, hopConfig(server, tt.auth)) }()
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+			case <-time.After(10 * time.Second):
+				t.Fatal("the handshake waited on the agent past its context")
+			}
+		})
+	}
 }

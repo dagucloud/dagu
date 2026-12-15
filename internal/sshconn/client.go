@@ -21,7 +21,9 @@ import (
 
 type Client struct {
 	hostPort string
-	cfg      *ssh.ClientConfig
+	// cfg holds no auth methods: each handshake binds auth to its context.
+	cfg  *ssh.ClientConfig
+	auth hopAuth
 	// hostKey chooses the host key algorithms each handshake offers.
 	hostKey    hostKeyPolicy
 	Shell      string   // Shell for remote command execution
@@ -33,13 +35,14 @@ type Client struct {
 type bastionClientConfig struct {
 	hostPort string
 	cfg      *ssh.ClientConfig
+	auth     hopAuth
 	hostKey  hostKeyPolicy
 }
 
 // NewClient creates a client for cfg. Credentials given as secret refs are
 // read from the values resolved at run start (see WithSecretValues).
 func NewClient(ctx context.Context, cfg *Config) (*Client, error) {
-	authMethod, err := hopAuthMethod(ctx, cfg.SSHAuth, "")
+	auth, err := newHopAuth(ctx, cfg.SSHAuth, "")
 	if err != nil {
 		return nil, err
 	}
@@ -68,10 +71,10 @@ func NewClient(ctx context.Context, cfg *Config) (*Client, error) {
 		hostPort: net.JoinHostPort(cfg.Host, port),
 		cfg: &ssh.ClientConfig{
 			User:            cfg.User,
-			Auth:            []ssh.AuthMethod{authMethod},
 			HostKeyCallback: hostKey.callback,
 			Timeout:         timeout,
 		},
+		auth:       auth,
 		hostKey:    hostKey,
 		Shell:      cfg.Shell,
 		ShellArgs:  slices.Clone(cfg.ShellArgs),
@@ -123,22 +126,30 @@ func (c *Client) Dial(ctx context.Context) (*ssh.Client, error) {
 	if c.bastionCfg != nil {
 		return c.dialViaBastion(ctx)
 	}
-	return c.hostKey.handshake(ctx, c.cfg, func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	return c.hostKey.handshake(ctx, withAuth(ctx, c.cfg, c.auth), func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
 		return dialContext(ctx, c.hostPort, cfg)
 	})
+}
+
+// withAuth returns cfg with auth bound to ctx, so a request to ssh-agent
+// ends when the handshake that makes it does.
+func withAuth(ctx context.Context, cfg *ssh.ClientConfig, auth hopAuth) *ssh.ClientConfig {
+	bound := *cfg
+	bound.Auth = []ssh.AuthMethod{auth(ctx)}
+	return &bound
 }
 
 // dialViaBastion establishes an SSH connection through a bastion/jump host.
 func (c *Client) dialViaBastion(ctx context.Context) (*ssh.Client, error) {
 	// Connect to bastion host first
-	bastionConn, err := c.bastionCfg.hostKey.handshake(ctx, c.bastionCfg.cfg, func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	bastionConn, err := c.bastionCfg.hostKey.handshake(ctx, withAuth(ctx, c.bastionCfg.cfg, c.bastionCfg.auth), func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
 		return dialContext(ctx, c.bastionCfg.hostPort, cfg)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to bastion host: %w", err)
 	}
 
-	client, err := c.hostKey.handshake(ctx, c.cfg, func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	client, err := c.hostKey.handshake(ctx, withAuth(ctx, c.cfg, c.auth), func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
 		return c.dialThroughBastion(bastionConn, cfg)
 	})
 	if err != nil {
@@ -274,7 +285,7 @@ func bastionHostKeyPolicy(ctx context.Context, cfg *Config, target hostKeyPolicy
 
 // newBastionClientConfig creates the bastion client configuration.
 func newBastionClientConfig(ctx context.Context, bastion *BastionConfig, timeout time.Duration, hostKey hostKeyPolicy) (*bastionClientConfig, error) {
-	authMethod, err := hopAuthMethod(ctx, bastion.SSHAuth, "bastion.")
+	auth, err := newHopAuth(ctx, bastion.SSHAuth, "bastion.")
 	if err != nil {
 		return nil, err
 	}
@@ -283,10 +294,10 @@ func newBastionClientConfig(ctx context.Context, bastion *BastionConfig, timeout
 		hostPort: net.JoinHostPort(bastion.Host, defaultIfEmpty(bastion.Port, "22")),
 		cfg: &ssh.ClientConfig{
 			User:            bastion.User,
-			Auth:            []ssh.AuthMethod{authMethod},
 			HostKeyCallback: hostKey.callback,
 			Timeout:         timeout,
 		},
+		auth:    auth,
 		hostKey: hostKey,
 	}, nil
 }
