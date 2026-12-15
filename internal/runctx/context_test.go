@@ -449,6 +449,57 @@ func TestNewContext_DAGEnvCanReferenceBuiltInRunContext(t *testing.T) {
 	assert.Equal(t, profileResolvedAt, envs["PROFILE_AT_REF"])
 }
 
+func TestNewContext_A2AContextID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("supplied contextId is exposed in env and builtin context", func(t *testing.T) {
+		t.Parallel()
+		dag := &ir.DAG{
+			Name: "a2a-dag",
+			Env:  []string{"CTX_REF=${context.a2a.context_id}"},
+		}
+		ctx := runctx.NewContext(context.Background(), dag, "run-123", "dag.log",
+			runctx.WithTriggerType(ir.TriggerTypeA2A),
+			runctx.WithA2AContextID("conv-abc"),
+		)
+		rCtx := runctx.GetContext(ctx)
+		assert.Equal(t, "conv-abc", rCtx.A2AContextID)
+		val, ok := rCtx.EnvScope.Get(runenv.EnvKeyDAGA2AContextID)
+		assert.True(t, ok)
+		assert.Equal(t, "conv-abc", val)
+		assert.Equal(t, "conv-abc", rCtx.UserEnvsMap()["CTX_REF"])
+	})
+
+	t.Run("A2A run without explicit contextId falls back to dagRunID", func(t *testing.T) {
+		t.Parallel()
+		dag := &ir.DAG{
+			Name: "a2a-dag",
+			Env:  []string{"CTX_REF=${context.a2a.context_id}"},
+		}
+		ctx := runctx.NewContext(context.Background(), dag, "run-456", "dag.log",
+			runctx.WithTriggerType(ir.TriggerTypeA2A),
+		)
+		rCtx := runctx.GetContext(ctx)
+		assert.Equal(t, "run-456", rCtx.A2AContextID)
+		val, ok := rCtx.EnvScope.Get(runenv.EnvKeyDAGA2AContextID)
+		assert.True(t, ok)
+		assert.Equal(t, "run-456", val)
+		assert.Equal(t, "run-456", rCtx.UserEnvsMap()["CTX_REF"])
+	})
+
+	t.Run("non-A2A run omits DAG_A2A_CONTEXT_ID", func(t *testing.T) {
+		t.Parallel()
+		dag := &ir.DAG{Name: "manual-dag"}
+		ctx := runctx.NewContext(context.Background(), dag, "run-789", "dag.log",
+			runctx.WithTriggerType(ir.TriggerTypeManual),
+		)
+		rCtx := runctx.GetContext(ctx)
+		assert.Equal(t, "", rCtx.A2AContextID)
+		_, ok := rCtx.EnvScope.Get(runenv.EnvKeyDAGA2AContextID)
+		assert.False(t, ok)
+	})
+}
+
 func TestNewContext_DAGEnvDoesNotExposeRootFieldsForRootRun(t *testing.T) {
 	t.Parallel()
 

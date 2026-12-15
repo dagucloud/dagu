@@ -102,3 +102,19 @@ func TestResolveStringLegacyBuiltInRunContextAliases(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "test|run-1|2026-03-13T10:00:01Z|attempt-1|step", got)
 }
+
+func TestResolveStringA2AContextID(t *testing.T) {
+	t.Parallel()
+
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "test"}, "run-1", "dag.log",
+		runtime.WithTriggerType(ir.TriggerTypeA2A),
+		runtime.WithA2AContextID("ctx-42"),
+		runtime.WithWorkDir(t.TempDir()),
+	)
+	env := runtime.NewEnv(ctx, ir.Step{Name: "step"})
+	ctx = runtime.WithEnv(ctx, env)
+
+	got, err := runtime.ResolveString(ctx, "${context.a2a.context_id}|${DAG_A2A_CONTEXT_ID}", cmnvalue.WorkflowField("run"))
+	require.NoError(t, err)
+	assert.Equal(t, "ctx-42|ctx-42", got)
+}

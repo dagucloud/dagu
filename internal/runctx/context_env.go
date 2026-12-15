@@ -42,6 +42,9 @@ func buildManagedDAGRunEnvs(
 	if options.Project != "" {
 		envs[runenv.EnvKeyProject] = options.Project
 	}
+	if a2aContextID := effectiveA2AContextID(dagRunID, options); a2aContextID != "" {
+		envs[runenv.EnvKeyDAGA2AContextID] = a2aContextID
+	}
 	paramsJSON := dag.ParamsJSON
 	if options.paramsJSON != nil {
 		paramsJSON = *options.paramsJSON
@@ -69,4 +72,17 @@ func dagWikiDir(ctx context.Context, dag *ir.DAG, projectWikiDir string) string 
 		}
 	}
 	return filepath.Join(dir, fileutil.ExistingName(dir, fileutil.EscapeName(dag.Name), dag.Name))
+}
+
+// effectiveA2AContextID returns the effective A2A context ID for a run:
+// the supplied contextId when present, dagRunID for an A2A run without an
+// explicit contextId (matching a2ainbound.BuildTask), or empty for non-A2A runs.
+func effectiveA2AContextID(dagRunID string, options *contextOptions) string {
+	if options.A2AContextID != "" {
+		return options.A2AContextID
+	}
+	if options.TriggerType == ir.TriggerTypeA2A {
+		return dagRunID
+	}
+	return ""
 }

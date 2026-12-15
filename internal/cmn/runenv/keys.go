@@ -14,6 +14,11 @@ const (
 	// EnvKeyDAGRunID holds the unique identifier for the current DAG run.
 	EnvKeyDAGRunID = "DAG_RUN_ID"
 
+	// EnvKeyDAGA2AContextID holds the effective A2A context ID for an inbound A2A
+	// run (the supplied contextId when present, or the DAG run ID when omitted).
+	// It is omitted for non-A2A runs.
+	EnvKeyDAGA2AContextID = "DAG_A2A_CONTEXT_ID"
+
 	// EnvKeyDAGRunLogFile holds the path to the main log file for the DAG run.
 	EnvKeyDAGRunLogFile = "DAG_RUN_LOG_FILE"
 
@@ -118,6 +123,7 @@ const (
 var reservedRunEnvNames = []string{
 	EnvKeyDAGName,
 	EnvKeyDAGRunID,
+	EnvKeyDAGA2AContextID,
 	EnvKeyDAGRunLogFile,
 	EnvKeyDAGRunStepName,
 	EnvKeyDAGRunStepStdoutFile,

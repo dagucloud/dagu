@@ -110,6 +110,7 @@ func recipeEnvironment(environment map[string]string, workingDir, runWorkDir str
 
 var volatileRuntimeEnvironment = map[string]bool{
 	runenv.EnvKeyDAGRunID:                      true,
+	runenv.EnvKeyDAGA2AContextID:               true,
 	runenv.EnvKeyDAGRunLogFile:                 true,
 	runenv.EnvKeyDAGRunStepStdoutFile:          true,
 	runenv.EnvKeyDAGRunStepStderrFile:          true,

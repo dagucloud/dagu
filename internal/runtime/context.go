@@ -84,6 +84,8 @@ var (
 	WithTriggerType = runctx.WithTriggerType
 	// WithTriggerActor sets the attributable trigger actor.
 	WithTriggerActor = runctx.WithTriggerActor
+	// WithA2AContextID sets the A2A context ID for an inbound A2A run.
+	WithA2AContextID = runctx.WithA2AContextID
 	// WithRunStartedAt sets the recorded DAG-run start timestamp.
 	WithRunStartedAt = runctx.WithRunStartedAt
 	// WithScheduleTime sets the logical schedule time.

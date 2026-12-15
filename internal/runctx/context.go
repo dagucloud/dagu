@@ -47,6 +47,7 @@ type Context struct {
 	Library      bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
+	A2AContextID string
 	RunStartedAt string
 	ScheduleTime string
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
@@ -389,6 +390,13 @@ func WithTriggerType(triggerType ir.TriggerType) ContextOption {
 func WithTriggerActor(actor string) ContextOption {
 	return func(o *contextOptions) {
 		o.TriggerActor = actor
+	}
+}
+
+// WithA2AContextID sets the A2A context ID for an inbound A2A run.
+func WithA2AContextID(contextID string) ContextOption {
+	return func(o *contextOptions) {
+		o.A2AContextID = contextID
 	}
 }
 
@@ -878,6 +886,7 @@ func NewContext(
 	for _, opt := range opts {
 		opt(options)
 	}
+	options.A2AContextID = effectiveA2AContextID(dagRunID, options)
 
 	defaultEnvs := stringutil.KeyValuesToMap(options.defaultEnvs)
 	defaultSecretEnvs := stringutil.KeyValuesToMap(options.defaultSecretEnvs)
@@ -1103,6 +1112,7 @@ func buildDAGRunBuiltinContext(
 	addDAGRunBuiltinValue(values, "context.attempt.id", options.AttemptID)
 	addDAGRunBuiltinValue(values, "context.trigger.type", options.TriggerType.String())
 	addDAGRunBuiltinValue(values, "context.trigger.actor", options.TriggerActor)
+	addDAGRunBuiltinValue(values, "context.a2a.context_id", effectiveA2AContextID(dagRunID, options))
 	addDAGRunBuiltinValue(values, "context.paths.log_file", managedEnvs[runenv.EnvKeyDAGRunLogFile])
 	addDAGRunBuiltinValue(values, "context.paths.work_dir", managedEnvs[runenv.EnvKeyDAGRunWorkDir])
 	addDAGRunBuiltinValue(values, "context.paths.artifacts_dir", managedEnvs[runenv.EnvKeyDAGRunArtifactsDir])

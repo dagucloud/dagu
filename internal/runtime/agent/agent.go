@@ -1010,6 +1010,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
+		runtime.WithA2AContextID(a.a2aContextID()),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
 		runtime.WithParams(payload.params),
 		runtime.WithRuntimeProfileValues(
@@ -2125,6 +2126,13 @@ func (a *Agent) statusSourceTarget() *ir.DAGRunStatus {
 	return a.retryTarget
 }
 
+func (a *Agent) a2aContextID() string {
+	if source := a.statusSourceTarget(); source != nil && source.A2AContextID != "" {
+		return source.A2AContextID
+	}
+	return ""
+}
+
 func (a *Agent) contextScheduleTime() string {
 	var raw string
 	if source := a.statusSourceTarget(); source != nil && source.ScheduleTime != "" {
@@ -3153,6 +3161,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
+		runtime.WithA2AContextID(a.a2aContextID()),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
 		runtime.WithParams(a.dag.Params),
 	}

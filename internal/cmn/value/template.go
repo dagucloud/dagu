@@ -40,6 +40,7 @@ var supportedBuiltinContextBindings = map[string]struct{}{
 	"context.step.repeat_index":             {},
 	"context.trigger.type":                  {},
 	"context.trigger.actor":                 {},
+	"context.a2a.context_id":                {},
 	"context.paths.log_file":                {},
 	"context.paths.work_dir":                {},
 	"context.paths.artifacts_dir":           {},
