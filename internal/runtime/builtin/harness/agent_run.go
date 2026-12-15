@@ -319,7 +319,7 @@ func (a *agentHarness) prepare(ctx context.Context, prompt, system string, secre
 	// A driven CLI that takes MCP servers gets the delivery also with no
 	// server, so that it reaches none of its own.
 	var delivery agentcli.Delivery
-	if a.driver != nil && a.cli.MCP != nil {
+	if a.driver != nil && a.cli.MCP != nil && a.cli.MCP.Deliver != nil {
 		if delivery, err = a.cli.MCP.Deliver(servers, at.files); err != nil {
 			return nil, executor.NewAgentError(ir.AgentKindError, 1, reasonMCPConfig, err)
 		}

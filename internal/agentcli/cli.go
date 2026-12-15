@@ -58,8 +58,8 @@ func define(c CLI) {
 	if m := c.Model; m != nil && (len(m.Protocols) == 0 || m.Environ == nil) {
 		panic(fmt.Sprintf("agentcli: the model adapter of CLI %q is incomplete", c.Name))
 	}
-	if m := c.MCP; m != nil && (m.Prefix == nil || m.MaxToolName <= 0 || m.Deliver == nil ||
-		m.Harness != nil && m.Harness.Approve == nil) {
+	if m := c.MCP; m != nil && (m.Prefix == nil || m.MaxToolName <= 0 ||
+		m.Harness != nil && (m.Deliver == nil || m.Harness.Approve == nil)) {
 		panic(fmt.Sprintf("agentcli: the MCP of CLI %q is incomplete", c.Name))
 	}
 	if a := c.Agent; a != nil && (a.Build == nil || a.Read == nil || a.ToolCalls == nil ||

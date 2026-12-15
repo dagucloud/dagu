@@ -46,10 +46,10 @@ func init() {
 			Environ:   gooseEnvironment,
 			Config:    gooseRelayRoute,
 		},
+		// The recipe of an attempt embeds its MCP servers.
 		MCP: &MCP{
 			Prefix:      gooseToolPrefix,
 			MaxToolName: gooseMaxToolName,
-			Deliver:     gooseDeliver,
 		},
 		Agent: &Driver{
 			Preflight: checkGooseWindows,
@@ -338,13 +338,6 @@ func gooseEscapeBraces(doc []byte) []byte {
 // <extension>__<tool>.
 func gooseToolPrefix(server string) string {
 	return server + "__"
-}
-
-// gooseDeliver is the Deliver of goose, which takes its MCP servers from
-// the extensions of the recipe of the attempt, with the secret of each
-// server in its header, so they need no argument and no variable.
-func gooseDeliver([]Server, Files) (Delivery, error) {
-	return Delivery{}, nil
 }
 
 // gooseBridgeMissed is the BridgeMissed of goose. goose connects to each

@@ -30,8 +30,10 @@ type MCP struct {
 	// MaxToolName is the longest tool name that the CLI accepts, Prefix
 	// included.
 	MaxToolName int
-	// Deliver returns what makes servers the only MCP servers of the CLI,
-	// with the files that it writes through files.
+	// Deliver, when set, returns what makes servers the only MCP servers of
+	// the CLI, with the files that it writes through files. It is nil for a
+	// CLI that agent.run gives its servers in the command alone, from
+	// Input.Servers, and set for a CLI with Harness.
 	Deliver func(servers []Server, files Files) (Delivery, error)
 	// Reserved are the names of tools of the CLI itself that it reports
 	// under the name of a loopback MCP server, as a tool of that server, so
