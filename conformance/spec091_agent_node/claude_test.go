@@ -272,9 +272,10 @@ func TestNeedsAConnection(t *testing.T) {
 }
 
 // A step with skills mounts the whole folder of each skill, with the
-// original bytes of SKILL.md, in the agent directory that claude gets with
-// --add-dir beside the tool Skill. The directory ends with the attempt, and
-// the record of the step lists each skill with its hash (Spec 091 §Skills).
+// original bytes of SKILL.md, in the agent directory, which claude gets as
+// its config directory beside the tool Skill. The directory ends with the
+// attempt, and the record of the step lists each skill with its hash (Spec
+// 091 §Skills).
 func TestClaudeSkills(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "claude")
@@ -287,7 +288,7 @@ func TestClaudeSkills(t *testing.T) {
 	require.Equal(t, string(original), p.file("mounted-review-guide.md"))
 
 	argv := p.argv(1)
-	agentDir := flagValue(t, argv, "--add-dir")
+	agentDir := p.file("skills_dir.txt")
 	require.Equal(t, []string{
 		"-p", "quiet",
 		"--output-format", "stream-json", "--verbose",
@@ -297,7 +298,6 @@ func TestClaudeSkills(t *testing.T) {
 		"--tools", "Skill",
 		"--allowedTools", "Skill",
 		"--strict-mcp-config", "--mcp-config", flagValue(t, argv, "--mcp-config"),
-		"--add-dir", agentDir,
 		"--setting-sources", "user",
 	}, argv)
 	require.NoDirExists(t, agentDir, "the agent directory ends with the attempt")

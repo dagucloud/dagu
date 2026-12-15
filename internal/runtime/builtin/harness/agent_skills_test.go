@@ -62,10 +62,10 @@ func skillsStep(skills ...ir.SkillEntry) ir.AgentRun {
 }
 
 // An attempt mounts the whole folder of each skill, with its original bytes,
-// in <agent directory>/.claude/skills/<name>/, which the CLI gets with
-// --add-dir beside the tool Skill, and which it can read and not change. The
-// directory ends with the attempt, and the step records the skills (Spec
-// 091, "Skills").
+// in <agent directory>/skills/<name>/. The agent directory is the config
+// directory of the CLI, which gets the tool Skill and can read the files and
+// not change them. The directory ends with the attempt, and the step records
+// the skills (Spec 091, "Skills").
 func TestAgentRunClaudeSkills(t *testing.T) {
 	t.Parallel()
 	skillsDir := t.TempDir()
@@ -74,18 +74,17 @@ func TestAgentRunClaudeSkills(t *testing.T) {
 		"SKILL.md": "---\nname: tone\ndescription: How to talk.\n---\nBe kind.\n",
 	})
 	run := newAgentRun(t, skillsStep(guide, tone), nil, runtime.WithSkillsDir(skillsDir))
-	_, done := run.start(t, run.ctx)
+	env, done := run.start(t, run.ctx)
 
 	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
 	tools := slices.Index(args, "--tools")
 	require.GreaterOrEqual(t, tools, 0)
 	assert.Equal(t, []string{"--tools", "Read,Skill", "--allowedTools", "Read", "Skill", "--strict-mcp-config", "--mcp-config"},
 		args[tools:tools+7])
-	require.Equal(t, "--add-dir", args[tools+8])
-	agentDir := args[tools+9]
-	assert.Equal(t, "--setting-sources", args[tools+10])
+	assert.Equal(t, []string{"--setting-sources", "user"}, args[tools+8:])
+	agentDir := env["CLAUDE_CONFIG_DIR"]
 
-	root := filepath.Join(agentDir, ".claude", "skills")
+	root := filepath.Join(agentDir, "skills")
 	for rel, content := range guideFiles {
 		data, err := os.ReadFile(filepath.Join(root, "guide", filepath.FromSlash(rel)))
 		require.NoError(t, err, rel)
@@ -122,10 +121,9 @@ func TestAgentRunClaudeSkills(t *testing.T) {
 func TestAgentRunClaudeNoSkills(t *testing.T) {
 	t.Parallel()
 	run := newAgentRun(t, skillsStep(), nil)
-	_, done := run.start(t, run.ctx)
-	args := run.file(t, "args")
-	assert.NotContains(t, args, "--add-dir")
-	assert.NotContains(t, args, "Skill")
+	env, done := run.start(t, run.ctx)
+	assert.NotContains(t, run.file(t, "args"), "Skill")
+	assert.NoDirExists(t, filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills"))
 	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`, "0")
 	require.NoError(t, <-done)
 	assert.Empty(t, run.exec.(executor.SkillDefinitionProvider).GetSkillDefinitions())
@@ -146,11 +144,9 @@ func TestAgentRunClaudeSkillsEditedAfterLoad(t *testing.T) {
 	now := writeSkillFolder(t, skillsDir, "guide", edited)
 	require.NotEqual(t, loaded.Hash, now.Hash)
 	run := newAgentRun(t, skillsStep(loaded), nil, runtime.WithSkillsDir(skillsDir))
-	_, done := run.start(t, run.ctx)
+	env, done := run.start(t, run.ctx)
 
-	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
-	agentDir := args[slices.Index(args, "--add-dir")+1]
-	data, err := os.ReadFile(filepath.Join(agentDir, ".claude", "skills", "guide", "scripts", "run.sh"))
+	data, err := os.ReadFile(filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills", "guide", "scripts", "run.sh"))
 	require.NoError(t, err)
 	assert.Equal(t, "echo bye\n", string(data))
 	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`, "0")
@@ -252,7 +248,7 @@ func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 }
 
 // claudeSkillFiles is how claude reads the skills of a step.
-var claudeSkillFiles = agentcli.SkillFiles{Dir: ".claude/skills"}
+var claudeSkillFiles = agentcli.SkillFiles{Dir: "skills"}
 
 // skillsContext returns the context of a run whose skills directory is dir.
 func skillsContext(base context.Context, dir string, opts ...runtime.ContextOption) context.Context {
@@ -325,7 +321,7 @@ func TestAgentRunClaudeSkillsFromSource(t *testing.T) {
 	child := runtime.NewContext(context.Background(), &ir.DAG{Name: "child"}, "run-2", "", runtime.WithSkillFiles(source))
 	mount, err := mountSkills(child, "review", claudeFiles(t), claudeSkillFiles, []ir.SkillEntry{guide})
 	require.NoError(t, err)
-	data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", "scripts", "run.sh"))
+	data, err := os.ReadFile(filepath.Join(mount.dir, "skills", "guide", "scripts", "run.sh"))
 	require.NoError(t, err)
 	assert.Equal(t, "echo bye\n", string(data))
 	require.Len(t, mount.skills, 1)
@@ -355,7 +351,7 @@ func TestMountSkillsLocalCaseAliases(t *testing.T) {
 	mount, err := mountSkills(skillsContext(context.Background(), skillsDir), "review", claudeFiles(t), claudeSkillFiles, []ir.SkillEntry{guide})
 	require.NoError(t, err)
 	for rel, content := range files {
-		data, err := os.ReadFile(filepath.Join(mount.dir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
+		data, err := os.ReadFile(filepath.Join(mount.dir, "skills", "guide", filepath.FromSlash(rel)))
 		require.NoError(t, err, rel)
 		assert.Equal(t, content, string(data), rel)
 	}

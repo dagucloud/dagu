@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -15,9 +16,9 @@ import (
 
 // cli is the fake of Claude Code. Beyond the records of every fake, it
 // writes a copy of its MCP config to mcp.<n>.json with the mode of the file
-// in mcp.<n>.mode, and the skills below the directory of --add-dir to
-// mounted.txt, with a copy of the SKILL.md of each skill in
-// mounted-<name>.md. Its prompt follows -p.
+// in mcp.<n>.mode, and the skills of the folder skills of its config
+// directory to mounted.txt, with that directory in skills_dir.txt and a copy
+// of the SKILL.md of each skill in mounted-<name>.md. Its prompt follows -p.
 var cli dialect = &claude{}
 
 // claude is the dialect of Claude Code: the MCP config is the file of
@@ -29,9 +30,7 @@ type claude struct {
 
 func (c *claude) start(n int) string {
 	c.config = copyMCPConfig(n)
-	if dir := argValue("--add-dir"); dir != "" {
-		readSkills(dir)
-	}
+	readSkills(os.Getenv("CLAUDE_CONFIG_DIR"))
 	return argValue("-p")
 }
 
@@ -255,10 +254,15 @@ func copyMCPConfig(n int) mcpConfig {
 	return config
 }
 
-// readSkills lists the files of the skills that dir, the agent directory,
-// holds, and copies the SKILL.md of each skill.
+// readSkills lists the files of the skills that dir, the config directory,
+// holds, and copies the SKILL.md of each skill. A directory with no folder
+// skills holds none.
 func readSkills(dir string) {
-	root := filepath.Join(dir, ".claude", "skills")
+	root := filepath.Join(dir, "skills")
+	if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	check(os.WriteFile("skills_dir.txt", []byte(dir), 0o600))
 	var files []string
 	check(filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {

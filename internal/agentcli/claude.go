@@ -181,15 +181,18 @@ const (
 )
 
 // claudeSkillsDir is the folder of the agent directory where the CLI finds
-// the skills.
-const claudeSkillsDir = ".claude/skills"
+// the skills. The agent directory is the config directory of the CLI, whose
+// skills load under the setting source "user". The CLI loads the skills of
+// a folder of --add-dir only under the setting source "project", which
+// would also load the settings of the working directory.
+const claudeSkillsDir = "skills"
 
 // claudeCommand is the Command of claude: the arguments of an attempt for
 // in, in the order of Spec 091, "Flags of the claude provider". A flag is
 // absent when its key is absent, and no key of the step becomes a free
 // flag. The CLI gets only the built-in tools of the step, and loads only the
-// settings of the empty config directory of its attempt (Spec 093, "CLIs").
-// It needs no variable beyond those of its adapter and no stdin.
+// settings of the empty config directory of its attempt (Spec 093, "CLIs"),
+// or of the agent directory when a skill is mounted. It needs no stdin.
 func claudeCommand(in Input) (Command, error) {
 	args := []string{
 		"-p", in.Prompt,
@@ -208,16 +211,17 @@ func claudeCommand(in Input) (Command, error) {
 	}
 	args = append(args, claudeToolArgs(in)...)
 	args = append(args, in.MCP.Args...)
-	if in.AgentDir != "" {
-		args = append(args, "--add-dir", in.AgentDir)
-	}
 	if in.MaxTurns != nil {
 		args = append(args, "--max-turns", strconv.Itoa(*in.MaxTurns))
 	}
 	if in.SchemaJSON != "" {
 		args = append(args, "--json-schema", in.SchemaJSON)
 	}
-	return Command{Args: append(args, "--"+claudeSettingSourcesFlag, "user")}, nil
+	command := Command{Args: append(args, "--"+claudeSettingSourcesFlag, "user")}
+	if in.AgentDir != "" {
+		command.Env = []string{claudeConfigDirEnv + "=" + in.AgentDir}
+	}
+	return command, nil
 }
 
 // claudeToolArgs returns --tools with the built-in tools of the step of in,

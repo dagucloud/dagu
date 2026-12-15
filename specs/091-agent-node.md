@@ -615,7 +615,7 @@ wait of its own. A step that must wait for a limit uses `retry_policy` with `exi
 | `tools.builtin` | `--tools`, `--allowedTools` and `--disallowedTools`. See [Spec 090](090-agent-tools.md). |
 | `dags` | The tool bridge, in `--mcp-config`. Each tool is the allow rule `mcp__dagu__<name>`. |
 | `mcp_servers` | The MCP gateway of the step, as one server named `dagu_gateway` in `--mcp-config` ([Spec 095](095-mcp-servers.md#clis)). Each tool that the gateway offers is the allow rule `mcp__dagu_gateway__<tool>`. |
-| `skills` | Files in the agent directory, which `--add-dir` passes. The tool `Skill` is in `--tools` and `--allowedTools`. See [Skills of `claude`](#skills-of-claude). |
+| `skills` | Files in the agent directory, the config directory of the CLI. The tool `Skill` is in `--tools` and `--allowedTools`. See [Skills of `claude`](#skills-of-claude). |
 | `max_tool_calls` | The tool bridge refuses a call over the limit. |
 | `timeout_sec` | Dagu stops the step. |
 
@@ -640,10 +640,9 @@ absent.
 | 9 | `--allowedTools <rule>...` | The allow rules: the built-in tools, then the tools of the bridge, then the tools of the MCP gateway. One flag. Each rule is one argument. |
 | 10 | `--disallowedTools <rule>...` | The deny rules. |
 | 11 | `--strict-mcp-config --mcp-config <path>` | Always. The path is the MCP config that Dagu writes for the attempt. With no bridge and no `mcp_servers`, the config has no server. |
-| 12 | `--add-dir <dir>` | The agent directory, when a skill is mounted. |
-| 13 | `--max-turns <n>` | `max_tool_iterations`. |
-| 14 | `--json-schema <json>` | `output_schema`, as one line. |
-| 15 | `--setting-sources user` | Always. The adapter of `claude` loads only the settings of the empty config directory of the attempt ([Spec 093](093-model-connections.md#clis)). |
+| 12 | `--max-turns <n>` | `max_tool_iterations`. |
+| 13 | `--json-schema <json>` | `output_schema`, as one line. |
+| 14 | `--setting-sources user` | Always. The adapter of `claude` loads only the settings of the config directory of the attempt, which holds none ([Spec 093](093-model-connections.md#clis)). |
 
 | Neutral entry | CLI value |
 | --- | --- |
@@ -680,19 +679,21 @@ inline entry, and the agent holds only the gateway token of the step
 ### Skills of `claude`
 
 Dagu mounts the whole folder of each skill, as the step reads it when the attempt starts
-([Spec 090](090-agent-tools.md#skill-list)), in `<agent directory>/.claude/skills/<name>/`. The
+([Spec 090](090-agent-tools.md#skill-list)), in `<agent directory>/skills/<name>/`. The
 mount holds the original bytes of `SKILL.md` and every file of `references/`, `assets/` and
 `scripts/`. The agent can read each of these files. Dagu does not rewrite `SKILL.md`. The agent
-directory is a new directory of the attempt. Dagu passes it with `--add-dir` and adds the tool
-`Skill` to the tool lists. Dagu deletes the directory at the end of the attempt.
+directory is a new directory of the attempt. It is the config directory of the CLI,
+`CLAUDE_CONFIG_DIR`, in place of the empty one of the adapter ([Spec
+093](093-model-connections.md#clis)), and holds no settings and no sign-in. The CLI loads the skills
+of its config directory under `--setting-sources user`. Dagu adds the tool `Skill` to the tool
+lists, and deletes the directory at the end of the attempt.
 
 The worker user owns the agent directory and every file in it. Each directory has the mode 0700
 and each file the mode 0400. The CLI runs as the owner and can change the directory, as it can
 change any file of the worker user.
 
-The real CLI finds the mounted skills. Claude Code 2.1.311 lists each one in the field `skills` of the
-event `system/init`, and lists the agent directory in `additional_directories`. The tool `Skill` gives
-the text of `SKILL.md` to the model.
+The real CLI finds the mounted skills. Claude Code 2.1.347 lists each one in the field `skills` of the
+event `system/init`. The tool `Skill` gives the text of `SKILL.md` to the model.
 
 A `claude` step has no tool `load_skill`, because the CLI reads the files.
 
@@ -3004,7 +3005,7 @@ Each item of this table has a default. The default applies until the owner decid
 | Item | Default |
 | --- | --- |
 | `--strict-mcp-config` works with a `--mcp-config` file that has no server. | Dagu always passes both flags. |
-| The CLI finds skills in a folder that `--add-dir` adds, with the bare mode off. | Measured with Claude Code 2.1.311: it finds them. Mount as in [Skills of `claude`](#skills-of-claude). |
+| The CLI finds the skills of its config directory under `--setting-sources user`, with the bare mode off. | Measured with Claude Code 2.1.347: it finds them. It finds none of a folder that `--add-dir` adds, whose skills load only with the setting source `project`. Mount as in [Skills of `claude`](#skills-of-claude). |
 | `--tools ""` also removes the tool `Skill`. | Dagu adds `Skill` to `--tools` and `--allowedTools` when it mounts a skill. The CLI then lists `Skill` in its tools and calls it. |
 | The `type` of a server of the MCP config, and the status of a reached server in `system/init`. | `http` and `connected`. Measured with Claude Code 2.1.311: the event lists each server with the status `connected`. |
 | Commands that `dontAsk` runs with no rule (the read-only command set). | Accepted. |

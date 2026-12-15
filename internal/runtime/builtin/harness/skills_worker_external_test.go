@@ -95,7 +95,7 @@ func TestMountSkillsFromCoordinator(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, remove()) }()
 	for rel, content := range files {
-		data, err := os.ReadFile(filepath.Join(agentDir, ".claude", "skills", "guide", filepath.FromSlash(rel)))
+		data, err := os.ReadFile(filepath.Join(agentDir, "skills", "guide", filepath.FromSlash(rel)))
 		require.NoError(t, err, rel)
 		assert.Equal(t, content, string(data), rel)
 	}
@@ -104,7 +104,7 @@ func TestMountSkillsFromCoordinator(t *testing.T) {
 	againDir, removeAgain, err := harness.MountSkillsForTest(mountCtx, source, "agent-dag", "review", []ir.SkillEntry{guide})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, removeAgain()) }()
-	data, err := os.ReadFile(filepath.Join(againDir, ".claude", "skills", "guide", "references", "a.md"))
+	data, err := os.ReadFile(filepath.Join(againDir, "skills", "guide", "references", "a.md"))
 	require.NoError(t, err)
 	assert.Equal(t, "# B\n", string(data))
 }
