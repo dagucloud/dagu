@@ -239,8 +239,8 @@ const piMaxToolName = 64
 
 // piToolNames returns the names that pi can give the tool of call: its
 // name with the prefix of its server, with "_" for each UTF-16 unit that is
-// not an ASCII letter, a digit, or "_", and the name that pi gives instead
-// when another tool of the server takes that one, whose end is a hash of
+// not an ASCII letter, a digit, or "_", and the name that pi gives each
+// tool of the server whose name becomes the same, whose end is a hash of
 // the server and the tool.
 func piToolNames(call Call) []string {
 	var name strings.Builder

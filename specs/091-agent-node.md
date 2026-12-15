@@ -1251,8 +1251,8 @@ An attempt with a tool bridge or an MCP gateway gives the CLI its servers in `mc
 The CLI runs each call of a tool of a server and asks no one. pi names a tool
 `mcp__<server>__<tool>`, with `_` for each character other than an ASCII letter, a digit or `_`. It
 takes at most 64 characters for that name, so a tool of the bridge or of the MCP gateway with a
-longer name fails the step when it starts. When two tools of a server get the same name, such as
-`a-b` and `a_b`, pi ends the name of the second with a hash of the tool.
+longer name fails the step when it starts. When tools of a server get the same name, such as `a-b`
+and `a_b`, pi ends the name of each of them with a hash of the server and the tool.
 
 **Check at start.** pi connects to its MCP servers before its first model request. It runs on
 without a server that it cannot reach, and writes no event about it. When the bridge got no request
