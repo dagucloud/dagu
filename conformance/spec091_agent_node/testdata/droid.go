@@ -152,11 +152,6 @@ func (droid) failed(status int) {
 // of its own.
 func (droid) turns() { relayTurns() }
 
-func (droid) play(scenario string, _ int) {
-	fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
-	os.Exit(64)
-}
-
 // envReference is a reference ${NAME} to a variable in a key of
 // settings.json or a header of mcp.json.
 var envReference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)

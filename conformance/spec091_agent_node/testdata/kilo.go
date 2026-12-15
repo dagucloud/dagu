@@ -136,11 +136,6 @@ func (kilo) failed(status int) {
 // of its own.
 func (kilo) turns() { relayTurns() }
 
-func (kilo) play(scenario string, _ int) {
-	fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
-	os.Exit(64)
-}
-
 // envReference is a reference {env:NAME} to a variable in the text of a
 // config of kilo.
 var envReference = regexp.MustCompile(`\{env:([^}]*)\}`)

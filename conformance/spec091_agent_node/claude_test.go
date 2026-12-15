@@ -28,7 +28,7 @@ import (
 // provider, §Typed result, §Working directory, §The action).
 func TestClaudeFlags(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.start("flags.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -78,7 +78,7 @@ func TestClaudeFlags(t *testing.T) {
 // §Model).
 func TestClaudeFlagsMinimal(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.start("minimal.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -103,7 +103,7 @@ func TestClaudeFlagsMinimal(t *testing.T) {
 // claude provider).
 func TestClaudeTextResult(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.start("text.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -146,7 +146,7 @@ func TestClaudeTypedResultFailures(t *testing.T) {
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude")
 			result := p.start("typed_failure.yaml", "SCENARIO="+tc.scenario)
 			result.ExpectExitCode(1)
 			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error ("+tc.reason+")")
@@ -180,7 +180,7 @@ func TestClaudeFailureKinds(t *testing.T) {
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude")
 			result := p.start("failure.yaml", "SCENARIO="+tc.scenario)
 			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended "+tc.kind+" ("+tc.reason+")")
 			p.dagu.ExpectTextFileContent("code.txt", tc.code+"\n")
@@ -205,7 +205,7 @@ func TestTimeout(t *testing.T) {
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude", "codex")
 			result := p.start(tc.fixture)
 			result.ExpectNonZeroExitCode()
 			require.Contains(t, result.Stdout()+result.Stderr(), "step timed out")
@@ -234,7 +234,7 @@ func TestClaudeRetryPolicy(t *testing.T) {
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude")
 			p.start("retry.yaml", "SCENARIO="+tc.scenario).ExpectExitCode(tc.exitCode)
 			require.Equal(t, tc.attempts, p.attempts())
 			if tc.attempts < 2 {
@@ -257,7 +257,7 @@ func TestNeedsAConnection(t *testing.T) {
 	for _, fixture := range []string{"no_connection.yaml", "codex_no_connection.yaml"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude", "codex")
 			result := p.dagu.RunWithEnv(p.env, "validate", fixture)
 			result.ExpectExitCode(1)
 			require.Contains(t, result.Stdout()+result.Stderr(), refused)
@@ -277,7 +277,7 @@ func TestNeedsAConnection(t *testing.T) {
 // the record of the step lists each skill with its hash (Spec 091 §Skills).
 func TestClaudeSkills(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.start("skills.yaml").ExpectExitCode(0)
 
 	p.dagu.ExpectTextFileContent("mounted.txt",
@@ -315,7 +315,7 @@ func TestClaudeSkills(t *testing.T) {
 // (Spec 090 §Skill list, Spec 091 §Skills).
 func TestClaudeSkillChanged(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.start("skills_changed.yaml").ExpectExitCode(0)
 
 	edited, err := fileutil.ReadFile(p.dagu.ProjectPath("skills/review-guide/SKILL.md"))
@@ -338,7 +338,7 @@ func TestClaudeSkillChanged(t *testing.T) {
 // 091 §Skills).
 func TestClaudeSkillRemoved(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	result := p.start("skills_removed.yaml")
 	result.ExpectNonZeroExitCode()
 	require.Contains(t, result.Stdout()+result.Stderr(),

@@ -128,11 +128,6 @@ func (c *copilot) failed(status int) {
 // limit of its own.
 func (*copilot) turns() { relayTurns() }
 
-func (*copilot) play(scenario string, _ int) {
-	fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
-	os.Exit(64)
-}
-
 // serversLoaded is the report of the MCP servers of the attempt, each
 // connected.
 func (c *copilot) serversLoaded() string {

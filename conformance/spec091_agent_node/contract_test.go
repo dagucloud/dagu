@@ -165,7 +165,7 @@ func TestContract(t *testing.T) {
 							t.Skip(reason)
 						}
 					}
-					p := newProjectWith(t, "127.0.0.1", tc.status)
+					p := newProjectWith(t, "127.0.0.1", tc.status, cli.Name)
 					if tc.setup != nil {
 						tc.setup(t, p)
 					}

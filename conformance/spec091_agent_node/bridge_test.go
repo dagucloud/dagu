@@ -95,7 +95,7 @@ func TestBridge(t *testing.T) {
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude", "codex")
 			result := p.start(tc.fixture)
 			result.ExpectExitCode(0)
 			secret := tc.secret(t, p)
@@ -181,7 +181,7 @@ func TestBridgeUnavailable(t *testing.T) {
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude", "codex")
 			result := p.start(tc.fixture)
 			result.ExpectExitCode(1)
 			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error (bridge_unavailable)")
@@ -198,7 +198,7 @@ func TestBridgeUnavailable(t *testing.T) {
 // the call (Spec 091 §Tool bridge of codex).
 func TestCodexBridgeTimeout(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "codex")
 	start := time.Now()
 	result := p.start("codex_bridge_timeout.yaml")
 	result.ExpectNonZeroExitCode()
@@ -269,7 +269,7 @@ steps:
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude")
 			p.dagu.WriteFile("tool.yaml", tc.tool)
 			p.start("tool_checks.yaml").ExpectNonZeroExitCode()
 			require.Equal(t, ir.NodeSucceeded, p.node("tool_checks", "prepare").Status)
@@ -288,7 +288,7 @@ steps:
 // the secret reaches no file of the run.
 func TestBridgeCallWithArguments(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	result := p.start("bridge_arguments.yaml")
 	result.ExpectExitCode(0)
 

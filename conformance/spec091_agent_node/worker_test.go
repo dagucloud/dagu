@@ -88,7 +88,7 @@ steps:
 // §Status, §The contract).
 func TestWorkerToolDAGByName(t *testing.T) {
 	t.Parallel()
-	p := newProjectOn(t, outboundIP(t).String())
+	p := newProjectOn(t, outboundIP(t).String(), "claude")
 	p.dagu.WriteFile("ticket.yaml", ticketDAG)
 	p.dagu.WriteFile("worker_tool.yaml", fmt.Sprintf(workerToolDAG, p.dagu.ProjectPath(".")))
 	startWorker(t, p)

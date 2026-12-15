@@ -130,11 +130,6 @@ func (pi) failed(status int) {
 // its own.
 func (pi) turns() { relayTurns() }
 
-func (pi) play(scenario string, _ int) {
-	fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
-	os.Exit(64)
-}
-
 // envReference is a reference ${NAME} to a variable in a header of
 // mcp.json.
 var envReference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)

@@ -115,7 +115,7 @@ func gatewaySecret(t *testing.T, p *project, n int) string {
 // name that the gateway does not offer gets tool_not_offered.
 func TestMCPGateway(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	var deletes atomic.Int32
 	addDocs(t, p, &deletes)
 	result := p.start("gateway.yaml")
@@ -167,7 +167,7 @@ func TestMCPGateway(t *testing.T) {
 // retry calls the tools under the policy of the gateway.
 func TestHarnessRunMCPGateway(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	var deletes atomic.Int32
 	addDocs(t, p, &deletes)
 	result := p.start("harness_gateway.yaml")

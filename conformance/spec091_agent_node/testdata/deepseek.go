@@ -137,11 +137,6 @@ func (deepseek) failed(status int) {
 // of its own.
 func (deepseek) turns() { relayTurns() }
 
-func (deepseek) play(scenario string, _ int) {
-	fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
-	os.Exit(64)
-}
-
 // patchRow is the part of a row of a patch layer that the fake reads.
 type patchRow struct {
 	Insert []struct {

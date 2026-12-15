@@ -100,11 +100,6 @@ func (*goose) turns() {
 		`{"type":"error","error":"`+message+`"}`)
 }
 
-func (*goose) play(scenario string, _ int) {
-	fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
-	os.Exit(64)
-}
-
 // Parts of the stream.
 const (
 	banner    = "    __( O)>  ● new session · anthropic contract-model"

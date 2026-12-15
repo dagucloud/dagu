@@ -91,11 +91,6 @@ func (q *qwen) turns() {
 	os.Exit(53)
 }
 
-func (*qwen) play(scenario string, _ int) {
-	fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
-	os.Exit(64)
-}
-
 // answerUsage is the token usage of an answer of the model.
 const answerUsage = `{"input_tokens":100,"output_tokens":7,"cache_read_input_tokens":0,"total_tokens":107}`
 

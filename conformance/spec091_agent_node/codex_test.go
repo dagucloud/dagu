@@ -95,7 +95,7 @@ func catalogModel(t *testing.T, p *project) codexModel {
 // codex, §Typed result).
 func TestCodexTextResult(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "codex")
 	p.start("codex_text.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -132,7 +132,7 @@ func TestCodexTextResult(t *testing.T) {
 // codex, §Model).
 func TestCodexPromptOnStdin(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "codex")
 	p.start("codex_minimal.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -149,7 +149,7 @@ func TestCodexPromptOnStdin(t *testing.T) {
 // codex, Spec 090 §Use at run time).
 func TestCodexSkills(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "codex")
 	p.start("codex_skills.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -205,7 +205,7 @@ func TestCodexSkills(t *testing.T) {
 // §Stream of codex, §Typed result).
 func TestCodexTypedResult(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "codex")
 	p.start("codex_typed.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -229,7 +229,7 @@ func TestCodexTypedResultFailures(t *testing.T) {
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "codex")
 			result := p.start("codex_typed_failure.yaml", "SCENARIO="+tc.scenario)
 			result.ExpectExitCode(1)
 			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error ("+tc.reason+")")
@@ -252,7 +252,7 @@ func TestCodexFailureKinds(t *testing.T) {
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "codex")
 			result := p.start("codex_failure.yaml", "SCENARIO="+tc.scenario)
 			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error ("+tc.reason+")")
 			p.dagu.ExpectTextFileContent("code.txt", "1\n")
@@ -266,7 +266,7 @@ func TestCodexFailureKinds(t *testing.T) {
 // ends with the attempt (Spec 091 §Command of codex, Spec 093 §CLIs).
 func TestCodexHomeOfEachAttempt(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "codex")
 	p.start("codex_retry.yaml").ExpectExitCode(0)
 
 	require.Equal(t, 2, p.attempts())
@@ -286,7 +286,7 @@ func TestCodexHomeOfEachAttempt(t *testing.T) {
 // tools of codex).
 func TestCodexShell(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "codex")
 	p.start("codex_shell.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -306,7 +306,7 @@ prefix_rule(pattern=["git","diff","--cached"], decision="forbidden")
 // no approval, and no shell (Spec 091 §Built-in tools of codex).
 func TestCodexPatchTool(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "codex")
 	p.start("codex_patch.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -329,7 +329,7 @@ func TestCodexBuiltinRefused(t *testing.T) {
 	require.Contains(t, output, `with.tools.builtin.write': the provider "codex" cannot turn on the built-in tool "write" with "shell"`)
 	require.Contains(t, output, `with.tools.builtin.edit': the provider "codex" cannot turn on the built-in tool "edit" with "shell"`)
 
-	p := newProject(t)
+	p := newProject(t, "codex")
 	result = p.start("codex_shell_wildcard.yaml")
 	result.ExpectNonZeroExitCode()
 	output = result.Stdout() + result.Stderr()

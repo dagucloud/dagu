@@ -113,11 +113,6 @@ func (gemini) turns() {
 			`"stats":{"total_tokens":214,"input_tokens":200,"output_tokens":14,"cached":0,"input":200,"duration_ms":0,"tool_calls":1,"models":{"contract-model":{"total_tokens":214,"input_tokens":200,"output_tokens":14,"cached":0,"input":200}}}}`)
 }
 
-func (gemini) play(scenario string, _ int) {
-	fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
-	os.Exit(64)
-}
-
 // settings is the part of the settings of gemini that the fake reads.
 type settings struct {
 	Security struct {

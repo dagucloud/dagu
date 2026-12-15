@@ -57,13 +57,13 @@ func fakeCLI(name string, sources ...string) func() ([]byte, error) {
 	})
 }
 
-// fakeCLIs are the fakes of the CLIs that agent.run drives, by binary: the
-// fake of a CLI builds testdata/<name>.go with testdata/fake.go, the runtime
-// that every fake shares.
+// fakeCLIs are the fakes of the CLIs that agent.run drives, by provider
+// name: the fake of a CLI builds testdata/<name>.go with testdata/fake.go,
+// the runtime that every fake shares.
 var fakeCLIs = func() map[string]func() ([]byte, error) {
 	fakes := map[string]func() ([]byte, error){}
 	for _, cli := range drivenCLIs() {
-		fakes[cli.Harness.Binary] = fakeCLI(cli.Harness.Binary, cli.Name+".go", "fake.go")
+		fakes[cli.Name] = fakeCLI(cli.Harness.Binary, cli.Name+".go", "fake.go")
 	}
 	return fakes
 }()
@@ -88,7 +88,7 @@ var modelConnections = map[connection.Protocol]string{
 	connection.ProtocolGeminiGenerateContent: "gemini-main",
 }
 
-// project is a project with the fake of each CLI that agent.run drives first
+// project is a project with the fakes of the CLIs that its test names first
 // in the PATH of dagu, and in workspace ops of its own home a model
 // connection of modelConnections for each protocol. The model API of the
 // connections is a stub that fails the test when called, unless the project
@@ -101,21 +101,23 @@ type project struct {
 	env  []string
 }
 
-func newProject(t *testing.T) *project {
+// newProject returns a project with the fakes of clis, CLIs that agent.run
+// drives, by provider name.
+func newProject(t *testing.T, clis ...string) *project {
 	t.Helper()
-	return newProjectOn(t, "127.0.0.1")
+	return newProjectOn(t, "127.0.0.1", clis...)
 }
 
 // newProjectOn is newProject with the stub of the model API on the address
 // host. A run on a worker needs one that is not local to the coordinator.
-func newProjectOn(t *testing.T, host string) *project {
+func newProjectOn(t *testing.T, host string, clis ...string) *project {
 	t.Helper()
-	return newProjectWith(t, host, 0)
+	return newProjectWith(t, host, 0, clis...)
 }
 
 // newProjectWith is newProjectOn with a model API that answers each request
 // with status, or fails the test for status 0.
-func newProjectWith(t *testing.T, host string, status int) *project {
+func newProjectWith(t *testing.T, host string, status int, clis ...string) *project {
 	t.Helper()
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	require.NoError(t, err)
@@ -159,9 +161,13 @@ func newProjectWith(t *testing.T, host string, status int) *project {
 
 	dagu := harness.NewRunner(t)
 	require.NoError(t, os.MkdirAll(dagu.ProjectPath("bin"), 0o750))
-	for binary, build := range fakeCLIs {
+	for _, name := range clis {
+		build, ok := fakeCLIs[name]
+		require.True(t, ok, "no fake of the CLI %q", name)
 		data, err := build()
 		require.NoError(t, err)
+		cli, _ := agentcli.Lookup(name)
+		binary := cli.Harness.Binary
 		if runtime.GOOS == "windows" {
 			binary += ".exe"
 		}

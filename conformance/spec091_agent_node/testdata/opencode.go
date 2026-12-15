@@ -152,11 +152,6 @@ func (opencode) failed(status int) {
 // opencode ends a run with no sign in its stream.
 func (opencode) turns() { relayTurns() }
 
-func (opencode) play(scenario string, _ int) {
-	fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
-	os.Exit(64)
-}
-
 // envReference is a reference {env:NAME} to a variable in a config of
 // opencode.
 var envReference = regexp.MustCompile(`\{env:([A-Za-z_][A-Za-z0-9_]*)\}`)

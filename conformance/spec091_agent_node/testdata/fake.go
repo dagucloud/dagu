@@ -30,7 +30,8 @@ import (
 // directory to workdir.<n>.txt with the number of entries there in
 // workdir_entries.<n>.txt. It then plays the scenario that the first word of
 // its prompt names: a contract scenario, which contract_test.go runs for
-// every CLI, or a scenario of the CLI's own tests.
+// every CLI, or a scenario of the CLI's own tests, which a fake with such
+// tests plays as a player.
 
 // dialect is what the fake of one CLI knows of its CLI.
 type dialect interface {
@@ -52,6 +53,11 @@ type dialect interface {
 	// turns plays an attempt whose agent runs past the limit of turns of
 	// the step, and exits.
 	turns()
+}
+
+// player is a dialect whose CLI has tests of its own, with scenarios beside
+// those of the contract.
+type player interface {
 	// play plays a scenario of the CLI's own tests for attempt n.
 	play(scenario string, n int)
 }
@@ -104,7 +110,12 @@ func main() {
 	case "contract-turns":
 		cli.turns()
 	default:
-		cli.play(scenario, n)
+		own, ok := cli.(player)
+		if !ok {
+			fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
+			os.Exit(64)
+		}
+		own.play(scenario, n)
 	}
 }
 

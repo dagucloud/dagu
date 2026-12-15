@@ -113,10 +113,6 @@ func (*cline) failed(status int) {
 // of its own.
 func (*cline) turns() { relayTurns() }
 
-func (*cline) play(scenario string, _ int) {
-	check(fmt.Errorf("the fake cline plays no scenario %q", scenario))
-}
-
 // usage is the event of one model request.
 const usage = `{"type":"agent_event","event":{"type":"usage","inputTokens":111,"outputTokens":7,"totalInputTokens":111,"totalOutputTokens":7,"totalCost":0}}`
 
