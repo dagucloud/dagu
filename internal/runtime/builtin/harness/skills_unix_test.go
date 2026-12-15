@@ -48,8 +48,10 @@ func TestSkillInstallerInstalledOnce(t *testing.T) {
 	path := nodeDir + string(os.PathListSeparator) + os.Getenv("PATH")
 	e, ctx := newSkillTestExecutor(t, workDir, path, "owner/repo")
 
-	require.NoError(t, e.provisionSkills(ctx, skillConfig(t, "opencode")))
-	require.NoError(t, e.provisionSkills(ctx, skillConfig(t, "opencode")))
+	for range 2 {
+		_, err := e.provisionSkills(ctx, skillConfig(t, "opencode"))
+		require.NoError(t, err)
+	}
 	require.FileExists(t, filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md"))
 	npmRuns := readStubLog(t, filepath.Join(nodeDir, "npm.log"))
 	require.Len(t, npmRuns, 1)
@@ -65,7 +67,8 @@ func TestSkillPromptNamesInstalledCopy(t *testing.T) {
 	path := nodeDir + string(os.PathListSeparator) + os.Getenv("PATH")
 	e, ctx := newSkillTestExecutor(t, workDir, path, "owner/repo")
 
-	require.NoError(t, e.provisionSkills(ctx, skillConfig(t, "claude")))
+	_, err := e.provisionSkills(ctx, skillConfig(t, "claude"))
+	require.NoError(t, err)
 	installed := filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md")
 	require.FileExists(t, installed)
 	require.Contains(t, e.skillPrompt, "implement at "+installed)
@@ -85,12 +88,14 @@ func TestPinnedSkillReusedOffline(t *testing.T) {
 	e, ctx := newSkillTestExecutor(t, workDir, t.TempDir(), pin)
 
 	claude := skillConfig(t, "claude")
-	require.NoError(t, e.provisionSkills(ctx, claude))
+	_, err := e.provisionSkills(ctx, claude)
+	require.NoError(t, err)
 	require.False(t, publishedPinnedSkill(workDir, claude.skillAgent, ir.HarnessSkill{
 		Source: "owner/repo@" + strings.Repeat("b", 40), Name: "implement",
 	}))
 	require.NoError(t, os.WriteFile(filepath.Join(workDir, ".claude", "skills", "implement", "SKILL.md"), []byte("edited"), 0o600))
-	require.Error(t, e.provisionSkills(ctx, claude))
+	_, err = e.provisionSkills(ctx, claude)
+	require.Error(t, err)
 }
 
 // writeNodeStubs models a Node.js directory: npm ci installs an installer

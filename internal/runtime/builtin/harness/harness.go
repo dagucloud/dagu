@@ -127,6 +127,9 @@ type harnessExecutor struct {
 	// mcpSession is the MCP gateway policy of the latest attempt, whose
 	// holds of a 429 the next attempt keeps.
 	mcpSession *agenttools.MCPSession
+	// projectSkills are the skills of the skills directory that each attempt
+	// gets in the working directory.
+	projectSkills []ir.SkillEntry
 	// skillPrompt ends the prompt of the current attempt: it names the
 	// skills of the step and where the attempt's provider finds them.
 	skillPrompt string
@@ -347,7 +350,7 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 
 	for i, cfg := range e.configs {
 		if cfg.skillRoot != "" {
-			if err := e.provisionSkills(ctx, cfg); err != nil {
+			if _, err := e.provisionSkills(ctx, cfg); err != nil {
 				e.mu.Lock()
 				stopCode := e.acpStopCode
 				stopped := e.stopRequested
@@ -1128,7 +1131,8 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	}
 
 	prompt := extractPrompt(step)
-	if len(skills) > 0 || len(step.HarnessSkills) > 0 {
+	projectSkills := step.HarnessSkills
+	if len(skills) > 0 || len(projectSkills) > 0 {
 		for i := range configs {
 			if err := configureSkillProvider(&configs[i], len(skills) > 0); err != nil {
 				return nil, err
@@ -1143,14 +1147,15 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	}
 
 	e := &harnessExecutor{
-		stdout:  os.Stdout,
-		stderr:  os.Stderr,
-		step:    step,
-		configs: configs,
-		skills:  skills,
-		prompt:  prompt,
-		script:  step.Script,
-		workDir: env.WorkingDir,
+		stdout:        os.Stdout,
+		stderr:        os.Stderr,
+		step:          step,
+		configs:       configs,
+		skills:        skills,
+		projectSkills: projectSkills,
+		prompt:        prompt,
+		script:        step.Script,
+		workDir:       env.WorkingDir,
 	}
 	if step.AgentRun != nil {
 		return newAgentHarness(ctx, e)

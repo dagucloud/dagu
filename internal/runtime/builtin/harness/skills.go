@@ -176,17 +176,18 @@ func sameSkillDirectory(base, other string) bool {
 }
 
 // provisionSkills puts every skill of the step in the folder of the attempt
-// that cfg configures, and sets the prompt text that names them.
-func (e *harnessExecutor) provisionSkills(ctx context.Context, cfg providerConfig) error {
+// that cfg configures, sets the prompt text that names them, and returns the
+// skills of the skills directory as it read them.
+func (e *harnessExecutor) provisionSkills(ctx context.Context, cfg providerConfig) ([]*skill.Skill, error) {
 	if e.step.Container != nil || e.step.Nodes != nil || rootContainerConfigured(ctx) {
-		return errors.New("harness: skills require trusted host-local execution")
+		return nil, errors.New("harness: skills require trusted host-local execution")
 	}
 	// Stop must cancel the whole provisioning operation, even between
 	// subprocess exit and publishing the completed skill.
 	e.mu.Lock()
 	if e.stopRequested {
 		e.mu.Unlock()
-		return context.Canceled
+		return nil, context.Canceled
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	e.skillCancel = cancel
@@ -199,23 +200,24 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, cfg providerConfi
 	}()
 	workDir, err := filepath.Abs(e.workDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := fileutil.MkdirAll(workDir, 0o750); err != nil {
-		return err
+		return nil, err
 	}
-	skills, err := e.installSkills(ctx, workDir, cfg.skillAgent)
+	installed, err := e.installSkills(ctx, workDir, cfg.skillAgent)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := e.publishProjectSkills(ctx, workDir, cfg.skillRoot); err != nil {
-		return err
+	read, err := e.publishProjectSkills(ctx, workDir, cfg.skillRoot)
+	if err != nil {
+		return nil, err
 	}
-	for _, entry := range e.step.HarnessSkills {
-		skills = append(skills, installedSkill{name: entry.Name, root: cfg.skillRoot})
+	for _, entry := range e.projectSkills {
+		installed = append(installed, installedSkill{name: entry.Name, root: cfg.skillRoot})
 	}
-	e.skillPrompt = skillPrompt(workDir, skills)
-	return nil
+	e.skillPrompt = skillPrompt(workDir, installed)
+	return read, nil
 }
 
 // installSkills installs the skills of the step from GitHub with the skills
@@ -263,23 +265,24 @@ func (e *harnessExecutor) installSkills(ctx context.Context, workDir string, age
 }
 
 // publishProjectSkills copies each skill of the skills directory that the step
-// names, as it is now, into root/skills/<name> of the working directory.
-func (e *harnessExecutor) publishProjectSkills(ctx context.Context, workDir, root string) error {
-	if len(e.step.HarnessSkills) == 0 {
-		return nil
+// names, as it is now, into root/skills/<name> of the working directory, and
+// returns the skills as it read them.
+func (e *harnessExecutor) publishProjectSkills(ctx context.Context, workDir, root string) ([]*skill.Skill, error) {
+	if len(e.projectSkills) == 0 {
+		return nil, nil
 	}
-	skills, err := runtime.ReadStepSkills(ctx, e.step.Name, e.step.HarnessSkills)
+	skills, err := runtime.ReadStepSkills(ctx, e.step.Name, e.projectSkills)
 	if err != nil {
-		return fmt.Errorf("harness: %w", err)
+		return nil, fmt.Errorf("harness: %w", err)
 	}
 	staging, err := os.MkdirTemp("", "dagu-skill-")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = fileutil.RemoveAll(staging) }()
 	for _, sk := range skills {
 		if e.isStopRequested() {
-			return context.Canceled
+			return nil, context.Canceled
 		}
 		source := filepath.Join(staging, sk.Name)
 		err := stageSkill(ctx, source, sk)
@@ -287,10 +290,10 @@ func (e *harnessExecutor) publishProjectSkills(ctx context.Context, workDir, roo
 			err = publishSkill(ctx, workDir, source, root, sk.Name, projectSkillOrigin)
 		}
 		if err != nil {
-			return fmt.Errorf("harness: provision skill %q: %w", sk.Name, err)
+			return nil, fmt.Errorf("harness: provision skill %q: %w", sk.Name, err)
 		}
 	}
-	return nil
+	return skills, nil
 }
 
 // stageSkill writes the files of sk, with the bytes that its hash covers and
