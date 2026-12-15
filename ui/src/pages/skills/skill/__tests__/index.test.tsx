@@ -226,6 +226,45 @@ describe('SkillPage', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
+  it('hides valid front matter and opens links within the skill', async () => {
+    h.detail = detail({
+      content:
+        '---\r\nname: pdf\r\n--- \t\r\n[Read forms](./references/forms.md)',
+    });
+    h.get.mockResolvedValue(fileRead('## Forms\n\n[Start](../SKILL.md)'));
+    renderPage();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Preview' })
+    );
+    const link = await screen.findByRole('button', { name: 'Read forms' });
+    expect(screen.queryByText(/name: pdf/)).not.toBeVisible();
+    await userEvent.click(link);
+    expect(await screen.findByRole('heading', { name: 'Forms' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Start' }));
+    expect(
+      await screen.findByRole('button', { name: 'Read forms' })
+    ).toBeVisible();
+  });
+
+  it('previews skill diagrams as code and remote images as alt text', async () => {
+    renderPage();
+    const editor = await screen.findByRole('textbox', { name: 'Editor' });
+    const text = [
+      '```mermaid',
+      'graph TD',
+      '  A --> B',
+      '```',
+      '![Example diagram](https://example.org/diagram.png)',
+    ].join('\n');
+    fireEvent.change(editor, { target: { value: text } });
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+
+    expect(await screen.findByRole('code')).toHaveTextContent(
+      'graph TD A --> B'
+    );
+    expect(screen.getByText('Example diagram')).toBeVisible();
+  });
+
   it('saves the current draft with Command+S from preview', async () => {
     h.put.mockResolvedValue(writeResult(NEW_HASH));
     renderPage();

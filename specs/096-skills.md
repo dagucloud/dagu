@@ -475,8 +475,10 @@ through the API, also on a remote node.
   and the warnings of the skill. A file that the API marks as text opens in the editor. Another
   file shows its size only.
 - Markdown preview renders the current text, including unsaved edits, without the YAML front
-  matter. Switching views preserves the draft and undo history. In either view, Cmd+S on macOS
-  and Ctrl+S on Windows and Linux save the open file when **Save** is enabled.
+  matter. Relative links open files in the same skill. The preview displays local raster images,
+  remote images as alt text and fenced blocks as code. Switching views preserves the draft and
+  undo history. In either view, Cmd+S on macOS and Ctrl+S on Windows and Linux save the open
+  file when **Save** is enabled.
 - A user who may write a skill, as [The API](#the-api) states, can create a skill, edit `SKILL.md`
   and the text files, add a file, replace a file with a file from the computer, delete a file and
   delete the skill. Other users see the skill read-only.

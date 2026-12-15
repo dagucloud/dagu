@@ -58,10 +58,7 @@ import { FileDialog } from './FileDialog';
 const MarkdownEditor = React.lazy(
   () => import('@/components/editors/MarkdownEditor')
 );
-const MarkdownPreview = React.lazy(async () => ({
-  default: (await import('@/components/ui/wiki-page-markdown-preview'))
-    .WikiPageMarkdownPreview,
-}));
+const MarkdownPreview = React.lazy(() => import('./MarkdownPreview'));
 
 /** The text of a file and the hash of the skill version that holds it. */
 interface Loaded {
@@ -703,7 +700,14 @@ function Skill({
             {showPreview && (
               <div key={open} className="h-full overflow-auto break-words p-5">
                 <React.Suspense fallback={<PageLoading />}>
-                  <MarkdownPreview content={text} />
+                  <MarkdownPreview
+                    key={data.hash}
+                    content={text}
+                    target={target}
+                    current={open}
+                    files={data.files}
+                    onOpen={openPath}
+                  />
                 </React.Suspense>
               </div>
             )}
