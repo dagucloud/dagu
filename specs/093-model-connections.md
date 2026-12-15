@@ -777,8 +777,8 @@ DeepSeek Harness (dsh) 0.3.0-rc.2, droid 1.33.0, gemini CLI 0.73.0, goose
   settings of a CLI version without them, ranks above the adapter, and
   the CLI then uses the route and credential it sets. The operator
   controls the host; Dagu detects only the files of the next item.
-- The adapters of `codex`, `droid`, `gemini`, `goose`, `kilo`, and
-  `opencode` name the configuration files of the host that the CLI reads
+- The adapters of `codex`, `copilot`, `droid`, `gemini`, `goose`, `kilo`,
+  and `opencode` name the configuration files of the host that the CLI reads
   beside its switches and that can change its route or its tools, as the
   section of the provider in [Spec 091](091-agent-node.md) lists them. An
   attempt of such a CLI on a model connection, by `agent.run` or

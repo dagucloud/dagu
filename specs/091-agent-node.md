@@ -1723,6 +1723,21 @@ The config folder of the attempt is the `COPILOT_HOME` of the CLI ([Spec
 093](093-model-connections.md#clis)), where it keeps its own state. So no configuration, sign-in,
 MCP server, instruction, agent or skill of the user loads.
 
+#### Managed settings of `copilot`
+
+copilot ranks the managed settings of the host above every other setting, and no argument removes
+them. They can change the model, the tools, the MCP servers or the hooks of the CLI. While the
+host has them, a step of `copilot` fails before its CLI starts, and the error names the file or the
+registry key. Dagu looks for these, as copilot finds them:
+
+| OS | Files and registry keys |
+| --- | --- |
+| Linux and other Unix systems | `/etc/github-copilot/managed-settings.json` |
+| macOS | `/Library/Application Support/GitHubCopilot/managed-settings.json`, and the managed preferences of the domain `com.github.copilot` in `/Library/Managed Preferences` |
+| Windows | `GitHubCopilot\managed-settings.json` in Program Files, and the registry key `HKLM\SOFTWARE\Policies\GitHubCopilot` |
+
+A file whose presence Dagu cannot read counts as present.
+
 #### Tool bridge of `copilot`
 
 An attempt with a tool bridge or an MCP gateway gives the CLI its servers, `dagu` for the bridge and

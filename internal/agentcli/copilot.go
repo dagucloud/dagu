@@ -5,6 +5,7 @@ package agentcli
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"path/filepath"
@@ -24,9 +25,10 @@ func init() {
 			Protocols: []connection.Protocol{
 				connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIResponses, connection.ProtocolOpenAIChat,
 			},
-			Use:     useCopilotConnection,
-			Environ: copilotEnvironment,
-			Config:  copilotProvider,
+			HostCheck: checkCopilotHost,
+			Use:       useCopilotConnection,
+			Environ:   copilotEnvironment,
+			Config:    copilotProvider,
 		},
 		MCP: &MCP{
 			Prefix: copilotToolPrefix,
@@ -100,6 +102,20 @@ func useCopilotConnection(a *Attempt, route Route) {
 // provider of a config file.
 func copilotProvider(route Route) []string {
 	return append([]string{"COPILOT_PROVIDER_BASE_URL=" + route.BaseURL}, copilotProviders[route.Protocol]...)
+}
+
+// checkCopilotHost is the HostCheck of copilot: copilot ranks the managed
+// settings of the host above every other setting, and they can change the
+// model, the tools, the MCP servers or the hooks of the CLI.
+func checkCopilotHost() error {
+	path, err := copilotHostConfig()
+	if err != nil {
+		return fmt.Errorf("check the managed settings of copilot on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("copilot reads %s of the host, which can change the model route, the tools or the MCP servers of the CLI; a copilot step on a model connection does not run while it exists", path)
+	}
+	return nil
 }
 
 // copilotEnvironment returns env with the relay secret as the only
