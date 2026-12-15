@@ -46,10 +46,15 @@ These rules apply to `ssh.run`, `sftp.upload`, `sftp.download`, and DAG-level
   offers the default key files (`~/.ssh/id_rsa`, `id_ecdsa`, `id_ed25519`,
   `id_dsa`) that load with the `passphrase`, in that order, then the other
   keys that ssh-agent holds. A hop with no key to offer fails.
-- A passphrase is used only when the key is encrypted. An encrypted key
-  without a passphrase, and a public key, sign through ssh-agent, which must
-  hold the private key. Without an agent, such a `key` fails before Dagu
-  connects, and such a default key file is not offered.
+- A passphrase is used only when the key is encrypted. A public key, and an
+  encrypted key in OpenSSH format without a passphrase, sign through
+  ssh-agent, which must hold the private key. An encrypted key in the legacy
+  PEM format holds no public key to ask the agent for, so without a
+  passphrase it fails; its `.pub` file can be given instead.
+- When no agent is named, such a `key` fails before Dagu connects, and such
+  a default key file is not offered. When the named agent cannot be reached,
+  or does not hold the key, the sign-in fails once the server accepts the
+  key. Windows always names an agent, as the next rule says.
 - The agent is the one that `SSH_AUTH_SOCK` names in the environment of the
   Dagu process that connects: the process of the run, which inherits the
   environment of the process that started it, or the process that tests a
