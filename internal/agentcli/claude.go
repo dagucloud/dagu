@@ -65,9 +65,6 @@ const (
 	claudeSettingSourcesFlag = "setting-sources"
 	// claudeEffortFlag is the effort level of the model.
 	claudeEffortFlag = "effort"
-	// claudeEffortEnv names the effort level of Claude Code, which ranks
-	// above claudeEffortFlag.
-	claudeEffortEnv = "CLAUDE_CODE_EFFORT_LEVEL"
 )
 
 // useClaudeConnection sets the options of an attempt of claude on route:
@@ -84,41 +81,60 @@ func useClaudeConnection(a *Attempt, route Route) {
 }
 
 // claudeEnvironment returns env with the relay of route as the only route
-// and credential of claude, routing that no settings file overrides, no
-// effort level but that of the attempt, and configDir as its config
-// directory.
+// and credential of claude, routing that no settings file overrides,
+// configDir as its config directory, and 127.0.0.1 and localhost in
+// NO_PROXY, so that a proxy of the deployment never gets a request for the
+// relay. It drops each variable that can pick the CLI's model, route, key,
+// effort, permissions, or what it loads, in any letter case, as Windows
+// reads them: every ANTHROPIC_ and CLAUDE_CODE_ variable but those of
+// telemetry, which stay the operator's choice, and each of claudeLoneEnv.
 func claudeEnvironment(env []string, route Route, secret, configDir string) []string {
-	env = slices.DeleteFunc(claudeRelayEnvironment(env, route.BaseURL, secret), func(entry string) bool {
-		key, _, _ := strings.Cut(entry, "=")
-		return strings.EqualFold(key, claudeConfigDirEnv) || strings.EqualFold(key, claudeHostRoutingEnv) ||
-			strings.EqualFold(key, claudeEffortEnv)
-	})
-	return append(env, claudeConfigDirEnv+"="+configDir, claudeHostRoutingEnv+"=1")
-}
-
-// claudeRelayEnvironment returns the environment of the CLI for an attempt
-// with a relay: the base URL of the relay, the relay secret as the
-// placeholder key, and NO_PROXY with 127.0.0.1 and localhost added, so that
-// a proxy of the deployment never gets a request for the relay. It drops
-// each variable of the environment that can give the CLI another route or
-// another credential: the names that start with ANTHROPIC_ or
-// CLAUDE_CODE_USE_, and CLAUDE_CODE_OAUTH_TOKEN, in any letter case, as
-// Windows reads them. The step gets no model route of the egress proxy.
-func claudeRelayEnvironment(env []string, baseURL, secret string) []string {
-	out := make([]string, 0, len(env)+4)
+	out := make([]string, 0, len(env)+6)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		key = strings.ToUpper(key)
-		if strings.HasPrefix(key, "ANTHROPIC_") || strings.HasPrefix(key, "CLAUDE_CODE_USE_") || key == "CLAUDE_CODE_OAUTH_TOKEN" {
+		if strings.HasPrefix(key, "ANTHROPIC_") || (strings.HasPrefix(key, "CLAUDE_CODE_") && !claudeTelemetry(key)) ||
+			slices.Contains(claudeLoneEnv, key) {
 			continue
 		}
 		out = append(out, entry)
 	}
 	out = LoopbackNoProxy(out)
 	return append(out,
-		"ANTHROPIC_BASE_URL="+baseURL,
+		"ANTHROPIC_BASE_URL="+route.BaseURL,
 		"ANTHROPIC_API_KEY="+secret,
+		claudeConfigDirEnv+"="+configDir,
+		claudeHostRoutingEnv+"=1",
 	)
+}
+
+// claudeLoneEnv are the variables outside the ANTHROPIC_ and CLAUDE_CODE_
+// families that claudeEnvironment drops: the config directory, which the
+// attempt sets, the thinking budget, a script that runs before each shell
+// command, and the switch that removes the built-in subagents.
+var claudeLoneEnv = []string{claudeConfigDirEnv, "MAX_THINKING_TOKENS", "CLAUDE_ENV_FILE", "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"}
+
+// claudeTelemetryEnv are the CLAUDE_CODE_ variables of the telemetry of the
+// CLI, beside those that start with CLAUDE_CODE_OTEL_: whether it exports
+// metrics, logs, and traces and passes on the trace context, whether it
+// sends Anthropic telemetry and feature-flag requests, and the client
+// certificate of an OTLP exporter over HTTP. The relay is a loopback HTTP
+// address, so that certificate reaches no model route.
+var claudeTelemetryEnv = []string{
+	"CLAUDE_CODE_ENABLE_TELEMETRY",
+	"CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
+	"CLAUDE_CODE_PROPAGATE_TRACEPARENT",
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+	"CLAUDE_CODE_DISABLE_FEATURE_FLAGS",
+	"CLAUDE_CODE_CLIENT_CERT",
+	"CLAUDE_CODE_CLIENT_KEY",
+	"CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+}
+
+// claudeTelemetry reports whether the CLAUDE_CODE_ variable key, in upper
+// case, sets the telemetry of the CLI.
+func claudeTelemetry(key string) bool {
+	return strings.HasPrefix(key, "CLAUDE_CODE_OTEL_") || slices.Contains(claudeTelemetryEnv, key)
 }
 
 // claudeMCPServer is a server of the MCP config of an attempt.
