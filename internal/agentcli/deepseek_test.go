@@ -120,3 +120,11 @@ func TestDeepseekCommand(t *testing.T) {
 		"headers":{"Authorization":"Bearer s1"},"failOnStartupError":true,"toolCallTimeoutMs":90001}}]}]`,
 		string(files["mcp.yml"]))
 }
+
+// harness.run passes --patch before every other option of dsh, which
+// stops reading --patch at the first option it does not know.
+func TestDeepseekHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "deepseek", map[string]any{"patch": "overlay.yml", "json": true}, "dsh",
+		[]string{"--profile", "headless", "--patch", "overlay.yml", "--json", "--", "hello\n\ncontext"}, "")
+}

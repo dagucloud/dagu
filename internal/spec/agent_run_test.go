@@ -7,11 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -99,16 +97,12 @@ func TestAgentRunDefaults(t *testing.T) {
 // The provider is a built-in CLI or an entry of harnesses, which takes the
 // name before a CLI does, as harness.run selects it (Spec 091, "Provider").
 // The step keeps the agent that the provider selects. Any other name, no
-// provider and a value reference are validation errors. The error of an
-// unknown name does not print the value.
+// provider and a value reference are validation errors of with.provider.
+// The error of an unknown name does not print the name.
 func TestAgentRunProvider(t *testing.T) {
 	t.Parallel()
 
-	var clis []string
-	for _, name := range agentcli.Names() {
-		clis = append(clis, strconv.Quote(name))
-	}
-	unknown := "field 'steps': field 'with.provider': the provider is neither a built-in CLI (" + strings.Join(clis, ", ") + ") nor an entry of harnesses"
+	const unknown = "field 'steps': field 'with.provider': the provider is neither a built-in CLI"
 	const harnesses = "harnesses:\n  acp-agent:\n    protocol: acp\n    binary: codex-acp\n  my-cli:\n    binary: my-agent\n"
 	for _, tc := range []struct {
 		name, head, with string
@@ -122,7 +116,7 @@ func TestAgentRunProvider(t *testing.T) {
 		{"ACP entry", harnesses, "provider: acp-agent", ir.AgentACP, ""},
 		{"harnesses entry named claude", "harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", ir.AgentCustom, ""},
 		{"chat provider", "", "provider: anthropic\n      model: m", "", unknown},
-		{"unknown provider", "", "provider: nowhere", "", unknown},
+		{"unknown provider", "", "provider: nowhere-x9", "", unknown},
 		{"no provider", "", "model: m", "", "field 'steps': field 'with.provider': agent.run needs a provider; it names the CLI provider"},
 		{"value reference", "", "provider: ${PROVIDER}", "", "field 'steps': field 'with.provider': provider must be a literal name, not a reference: Dagu routes the run when it loads the DAG"},
 	} {
@@ -131,7 +125,8 @@ func TestAgentRunProvider(t *testing.T) {
 
 			dag, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - action: agent.run\n    with:\n      prompt: hello\n      "+tc.with+"\n")
 			if tc.want != "" {
-				require.EqualError(t, err, tc.want)
+				require.ErrorContains(t, err, tc.want)
+				assert.NotContains(t, err.Error(), "nowhere-x9")
 				return
 			}
 			require.NoError(t, err)

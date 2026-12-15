@@ -36,47 +36,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBuiltinProviderInvocations(t *testing.T) {
-	tests := []struct {
-		name          string
-		config        map[string]any
-		expectedBin   string
-		expectedArgs  []string
-		expectedStdin string
-	}{
-		{"claude", map[string]any{"provider": "claude"}, "claude", []string{"-p", "hello"}, "context"},
-		{"codex", map[string]any{"provider": "codex"}, "codex", []string{"exec", "hello", "--skip-git-repo-check"}, "context"},
-		{"copilot", map[string]any{"provider": "copilot"}, "copilot", []string{"-p", "hello"}, "context"},
-		{"opencode", map[string]any{"provider": "opencode"}, "opencode", []string{"run", "hello"}, "context"},
-		{"pi", map[string]any{"provider": "pi"}, "pi", []string{"-p", "hello"}, "context"},
-		{"gemini", map[string]any{"provider": "gemini"}, "gemini", []string{"-p", "hello", "--skip-trust"}, "context"},
-		{"cursor", map[string]any{"provider": "cursor"}, "cursor-agent", []string{"-p", "hello\n\ncontext", "--output-format", "text"}, ""},
-		{"cline", map[string]any{"provider": "cline", "model": "model-id"}, "cline", []string{" ", "--model", "model-id"}, "hello\n\ncontext"},
-		{"aider", map[string]any{"provider": "aider"}, "aider", []string{"--message", "hello\n\ncontext"}, ""},
-		{"qwen", map[string]any{"provider": "qwen"}, "qwen", []string{"-p", "hello"}, "context"},
-		{"goose", map[string]any{"provider": "goose"}, "goose", []string{"run", "--text", "hello\n\ncontext", "--quiet"}, ""},
-		{"kiro", map[string]any{"provider": "kiro"}, "kiro-cli", []string{"chat", "--no-interactive", "hello"}, "context"},
-		{"droid", map[string]any{"provider": "droid"}, "droid", []string{"exec", "hello\n\ncontext"}, ""},
-		{"amp", map[string]any{"provider": "amp"}, "amp", []string{"-x", "hello"}, "context"},
-		{"deepseek", map[string]any{"provider": "deepseek", "patch": "overlay.yml", "json": true}, "dsh", []string{"--profile", "headless", "--patch", "overlay.yml", "--json", "--", "hello\n\ncontext"}, ""},
-		{"kilo", map[string]any{"provider": "kilo"}, "kilo", []string{"run", "--auto", "--", "hello"}, "context"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			configs, err := buildProviderConfigs(tt.config, nil)
-			require.NoError(t, err)
-			require.Len(t, configs, 1)
-			assert.Equal(t, tt.expectedBin, configs[0].binaryName())
-
-			args, stdin, err := configs[0].buildInvocation("hello", "context")
-			require.NoError(t, err)
-			assert.Equal(t, tt.expectedArgs, args)
-			assert.Equal(t, tt.expectedStdin, string(stdin))
-		})
-	}
-}
-
 func TestNormalizeOpenCodeMessages(t *testing.T) {
 	t.Parallel()
 

@@ -159,3 +159,9 @@ func TestPiDeliver(t *testing.T) {
 		}}, config.MCPServers, timeout)
 	}
 }
+
+// harness.run passes the prompt to pi with -p and the script on stdin.
+func TestPiHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "pi", nil, "pi", []string{"-p", "hello"}, "context")
+}

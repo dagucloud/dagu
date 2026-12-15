@@ -4,12 +4,31 @@
 package agentcli
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
+
+// requireHarnessRun checks how harness.run runs the built-in CLI name with
+// the prompt "hello" and the script "context", and with the keys options
+// above the defaults of the CLI: its binary, its arguments and its stdin.
+func requireHarnessRun(t *testing.T, name string, options map[string]any, binary string, args []string, stdin string) {
+	t.Helper()
+	cli, ok := Lookup(name)
+	require.True(t, ok, name)
+	attempt := Attempt{Options: map[string]any{}}
+	maps.Copy(attempt.Options, cli.Harness.Defaults)
+	maps.Copy(attempt.Options, options)
+	gotArgs, gotStdin, err := cli.Harness.Args(attempt, "hello", "context")
+	require.NoError(t, err)
+	assert.Equal(t, binary, cli.Harness.Binary)
+	assert.Equal(t, args, gotArgs)
+	assert.Equal(t, stdin, string(gotStdin))
+}
 
 func TestFlags(t *testing.T) {
 	t.Run("reserved_keys_skipped", func(t *testing.T) {

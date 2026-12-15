@@ -138,3 +138,10 @@ func TestDroidDeliver(t *testing.T) {
 		}, config.MCPServers, timeout)
 	}
 }
+
+// harness.run runs droid exec with the prompt and the script after it as
+// one argument.
+func TestDroidHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "droid", nil, "droid", []string{"exec", "hello\n\ncontext"}, "")
+}

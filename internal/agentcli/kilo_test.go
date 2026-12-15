@@ -164,3 +164,10 @@ func TestKiloCommand(t *testing.T) {
 		`"dagu-gateway":{"type":"remote","url":"http://127.0.0.1:2/mcp","oauth":false,"timeout":2147483647,`+
 		`"headers":{"Authorization":"Bearer {env:MCP_GATEWAY_AUTH}"}}}}`, string(files["kilo.json"]))
 }
+
+// harness.run runs kilo run with the prompt after "--", so a prompt that
+// starts with "-" is no option, and the script on stdin.
+func TestKiloHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "kilo", nil, "kilo", []string{"run", "--auto", "--", "hello"}, "context")
+}

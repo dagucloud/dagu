@@ -162,3 +162,10 @@ priority = 997
 
 `, string(files["agent/.gemini/policies/dagu.toml"]))
 }
+
+// harness.run passes the prompt to gemini with -p, trusts the working
+// directory for the run, and passes the script on stdin.
+func TestGeminiHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "gemini", nil, "gemini", []string{"-p", "hello", "--skip-trust"}, "context")
+}

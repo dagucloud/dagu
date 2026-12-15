@@ -207,3 +207,10 @@ func TestOpenCodeManaged(t *testing.T) {
 	_, err = mode.WithSkills()
 	require.ErrorContains(t, err, "skills do not support managed OpenCode")
 }
+
+// harness.run runs opencode run with the prompt as an argument and the
+// script on stdin.
+func TestOpenCodeHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "opencode", nil, "opencode", []string{"run", "hello"}, "context")
+}

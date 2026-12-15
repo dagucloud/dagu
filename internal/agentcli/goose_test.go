@@ -107,3 +107,10 @@ func TestGooseEnvironment(t *testing.T) {
 		"OPENAI_API_KEY=the-secret",
 	}, env)
 }
+
+// harness.run runs goose run with the prompt and the script after it as
+// --text, quietly.
+func TestGooseHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "goose", nil, "goose", []string{"run", "--text", "hello\n\ncontext", "--quiet"}, "")
+}

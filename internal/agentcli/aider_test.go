@@ -126,3 +126,10 @@ func TestAiderGitConfig(t *testing.T) {
 	vars = aiderEnv(aiderEnvironment([]string{"HOME=" + user, "GIT_CONFIG_GLOBAL=/etc/team.gitconfig"}, Route{}, "the-secret", "/tmp/home"))
 	assert.Equal(t, "/etc/team.gitconfig", vars["GIT_CONFIG_GLOBAL"])
 }
+
+// harness.run passes aider the prompt with the script after it as one
+// --message.
+func TestAiderHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "aider", nil, "aider", []string{"--message", "hello\n\ncontext"}, "")
+}

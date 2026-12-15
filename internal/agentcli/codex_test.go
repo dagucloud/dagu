@@ -201,3 +201,10 @@ func TestCodexTurnRequest(t *testing.T) {
 		assert.Equal(t, tc.turn, codexTurnRequest(nil, []byte(tc.body)), name)
 	}
 }
+
+// harness.run runs codex exec with the prompt as an argument, outside a git
+// repository too, and the script on stdin.
+func TestCodexHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "codex", nil, "codex", []string{"exec", "hello", "--skip-git-repo-check"}, "context")
+}

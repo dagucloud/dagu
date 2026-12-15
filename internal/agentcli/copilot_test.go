@@ -84,3 +84,9 @@ func (dir copilotTestFiles) ReadOnly(name string, content []byte) (string, error
 	path := filepath.Join(string(dir), name)
 	return path, os.WriteFile(path, content, 0o400)
 }
+
+// harness.run passes the prompt to copilot with -p and the script on stdin.
+func TestCopilotHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "copilot", nil, "copilot", []string{"-p", "hello"}, "context")
+}

@@ -129,3 +129,11 @@ func readClineTestJSON(t *testing.T, path string, v any) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, v))
 }
+
+// harness.run gives cline the prompt and the script on stdin, so a prompt
+// of one word reaches it, with " " as the prompt argument that makes the
+// CLI read stdin.
+func TestClineHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "cline", map[string]any{"model": "model-id"}, "cline", []string{" ", "--model", "model-id"}, "hello\n\ncontext")
+}

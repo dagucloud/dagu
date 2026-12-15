@@ -6,6 +6,7 @@ package spec_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -367,18 +369,6 @@ steps:
       mcp_servers: [docs]
       fallback: [{provider: claude, model: opus}]
 `, want: []string{spec.ConnectionConsumerMCPServers, "mcp_servers.claude"}},
-		// A provider that is a reference names its CLI only when the step
-		// starts, so the DAG needs a worker that runs every MCP adapter.
-		{name: "MCPServersOnProviderReference", yaml: `
-params:
-  - PROVIDER: claude
-steps:
-  - action: harness.run
-    with:
-      provider: "${PROVIDER}"
-      prompt: Review.
-      mcp_servers: [docs]
-`, want: []string{spec.ConnectionConsumerMCPServers, "mcp_servers.claude"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -388,6 +378,40 @@ steps:
 			assert.Equal(t, tt.want, spec.ConnectionConsumers(dag))
 		})
 	}
+}
+
+// A provider that is a reference names its CLI only when the step starts,
+// so a step with mcp_servers goes only to a worker that runs the MCP
+// adapter of each CLI whose harness.run attempts reach the gateway: a
+// worker of this build takes it, and one that lacks one of those adapters
+// does not (Spec 095 "On a Worker").
+func TestMCPServersOnProviderReference(t *testing.T) {
+	t.Parallel()
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+params:
+  - PROVIDER: claude
+steps:
+  - action: harness.run
+    with:
+      provider: "${PROVIDER}"
+      prompt: Review.
+      mcp_servers: [docs]
+`))
+	require.NoError(t, err)
+	need := spec.ConnectionConsumers(dag)
+	worker := spec.SupportedConnectionConsumers()
+	require.True(t, dispatch.RunsConnectionConsumers(worker, need))
+	adapters := 0
+	for _, cli := range agentcli.All() {
+		if _, err := (agentcli.Provider{Name: cli.Name, CLI: cli}).HarnessMCP(); err != nil {
+			continue
+		}
+		adapters++
+		adapter := spec.ConnectionConsumerMCPServers + "." + cli.Name
+		lacking := slices.DeleteFunc(slices.Clone(worker), func(consumer string) bool { return consumer == adapter })
+		assert.False(t, dispatch.RunsConnectionConsumers(lacking, need), cli.Name)
+	}
+	require.NotZero(t, adapters, "no CLI reaches the gateway in harness.run")
 }
 
 // Each form of Spec 093 "Keys" by which a chat.completion step uses a model

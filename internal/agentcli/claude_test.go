@@ -101,3 +101,9 @@ func TestClaudeArgsSystem(t *testing.T) {
 	require.GreaterOrEqual(t, i, 0)
 	assert.Equal(t, " Be brief.\n\n", args[i+1])
 }
+
+// harness.run passes the prompt to claude with -p and the script on stdin.
+func TestClaudeHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "claude", nil, "claude", []string{"-p", "hello"}, "context")
+}
