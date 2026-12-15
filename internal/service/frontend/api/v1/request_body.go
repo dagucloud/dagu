@@ -30,7 +30,9 @@ import (
 // Content-Type: the generated handlers decode JSON whatever the header says, so
 // a body with another type, or with none, is refused instead.
 const (
-	maxSkillsRequestBodyBytes     = 8 << 20
+	maxSkillsRequestBodyBytes = 8 << 20
+	// 16 MiB of skill files plus base64 and the JSON envelope.
+	maxSkillImportBodyBytes       = 24 << 20
 	maxConnectionRequestBodyBytes = 1 << 20
 )
 
@@ -146,6 +148,9 @@ func closedBodyLimit(r *http.Request, mountedAPIPath string) (int64, bool) {
 		return 0, false
 	}
 	relative = strings.TrimPrefix(relative, "/")
+	if r.Method == http.MethodPost && strings.HasPrefix(relative, "skills/") && strings.HasSuffix(relative, "/import") {
+		return maxSkillImportBodyBytes, true
+	}
 	if relative == "skills" || relative == "skills-download" || strings.HasPrefix(relative, "skills/") {
 		return maxSkillsRequestBodyBytes, true
 	}

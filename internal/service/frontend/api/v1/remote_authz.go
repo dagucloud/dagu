@@ -201,6 +201,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"SyncPublishAll":           remoteNodeAccessWrite,
 	"SyncPull":                 remoteNodeAccessWrite,
 	"UpdateSkill":              remoteNodeAccessWrite,
+	"ImportSkill":              remoteNodeAccessWrite,
 	"DeleteSkill":              remoteNodeAccessWrite,
 	"PutSkillFile":             remoteNodeAccessWrite,
 	"DeleteSkillFile":          remoteNodeAccessWrite,

@@ -252,6 +252,7 @@ const operations = [
   'DELETE /skills/{name}/files',
   'GET /skills/{name}/files',
   'PUT /skills/{name}/files',
+  'POST /skills/{name}/import',
   'POST /sync/cleanup',
   'GET /sync/config',
   'PUT /sync/config',
