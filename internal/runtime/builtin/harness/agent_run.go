@@ -36,11 +36,11 @@ import (
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
 // on its model connection: the adapter of its provider points the CLI at the
-// relay of the attempt (Spec 093). The agent driver of the provider gives
-// the flags of Spec 091, and the executor keeps the raw stream of the CLI and
-// takes the result and the failure kind of the attempt from that stream. A
-// step with output_schema writes its typed result to stdout, from which the
-// step publishes each property.
+// relay of the attempt (Spec 093). The agent of the provider builds the
+// command of the CLI and reads its stdout, and the executor keeps the raw
+// stream of the CLI and takes the result and the failure kind of the attempt
+// from that stream. A step with output_schema writes its typed result to
+// stdout, from which the step publishes each property.
 
 var _ executor.OutputsProvider = (*agentHarness)(nil)
 var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
@@ -109,8 +109,9 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 	return agent, nil
 }
 
-// GetOutputs implements executor.OutputsProvider. A successful attempt
-// publishes tool_calls, and a failed one publishes nothing.
+// GetOutputs implements executor.OutputsProvider. A successful attempt of a
+// driven CLI publishes tool_calls. A text or ACP agent, whose tool calls
+// Dagu cannot tell, and a failed attempt publish nothing.
 func (a *agentHarness) GetOutputs() map[string]any {
 	if a.toolCalls == nil {
 		return nil

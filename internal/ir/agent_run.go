@@ -84,7 +84,8 @@ type AgentCLIConfig struct {
 	// Builtin is the category builtin of the key tools. It is nil when the
 	// step selects no built-in tool.
 	Builtin *BuiltinTools `json:"builtin,omitempty"`
-	// Skills lists the skills of the step, in order. Dagu mounts each skill as
-	// a file.
+	// Skills lists the skills of the step, in order. The provider gets them
+	// as its skill delivery states (Spec 091, "Skills"): as files, through
+	// tools, or as copies in the working directory.
 	Skills []SkillEntry `json:"skills,omitempty"`
 }
