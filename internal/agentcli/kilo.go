@@ -51,7 +51,7 @@ func init() {
 			Build:         kiloCommand,
 			Read:          parseKiloStream,
 			System:        true,
-			Tools:         kiloTools,
+			Tools:         &kiloTools,
 			Skills:        SkillTools{},
 			Turns:         RelayTurns{IsTurn: kiloTurnRequest},
 			BridgeMissed:  kiloBridgeMissed,
@@ -278,7 +278,9 @@ const (
 // kiloTools are the permissions of the CLI that turn on each tool of Spec
 // 090. The permission edit governs the tools edit, write and apply_patch.
 var kiloTools = ToolControl{
-	"read": {kiloReadTool}, "write": {"edit"}, "edit": {"edit"}, "search": {"grep", "glob"}, "shell": {kiloShellTool},
+	Builtin: map[string][]string{
+		"read": {kiloReadTool}, "write": {"edit"}, "edit": {"edit"}, "search": {"grep", "glob"}, "shell": {kiloShellTool},
+	},
 }
 
 // kiloServer is how the CLI takes a loopback MCP server: its name in the

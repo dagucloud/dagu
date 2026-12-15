@@ -40,7 +40,7 @@ func init() {
 			Read:          parseCopilotStream,
 			Watch:         copilotWatch,
 			System:        true,
-			Tools:         copilotTools,
+			Tools:         &copilotTools,
 			Skills:        SkillTools{},
 			Turns:         RelayTurns{IsTurn: copilotTurnRequest},
 			BridgeMissed:  copilotBridgeMissed,
@@ -137,10 +137,12 @@ func copilotEnvironment(env []string, _ Route, secret, home string) []string {
 // that it holds to be read-only without any rule, so it cannot keep the
 // shell patterns of a step, and gives no shell.
 var copilotTools = ToolControl{
-	"read":   {"view"},
-	"write":  {"create", copilotPatchTool},
-	"edit":   {"edit", copilotPatchTool},
-	"search": {"grep", "glob"},
+	Builtin: map[string][]string{
+		"read":   {"view"},
+		"write":  {"create", copilotPatchTool},
+		"edit":   {"edit", copilotPatchTool},
+		"search": {"grep", "glob"},
+	},
 }
 
 const (

@@ -92,6 +92,12 @@ var (
 	ErrConnectionRequired = errors.New("connection_required")
 )
 
+// MissingModel returns the error of a step on the model connection name
+// that names no model and takes none from the DAG.
+func MissingModel(name string) error {
+	return fmt.Errorf("connection %q needs a model: set model, or set llm.model in the DAG beside llm.connection: %s", name, name)
+}
+
 // ModelSettings are the fields of a model connection that its record
 // holds. Its key and full base URLs are in its ModelCredential.
 type ModelSettings struct {

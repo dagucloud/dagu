@@ -50,7 +50,7 @@ func init() {
 			Build: deepseekCommand,
 			Read:  parseDeepseekStream,
 			// dsh has a shell, but no allow or deny list of its commands.
-			Tools:         deepseekTools,
+			Tools:         &deepseekTools,
 			Skills:        SkillFiles{Dir: deepseekSkillsDir},
 			Turns:         RelayTurns{IsTurn: deepseekTurn},
 			BridgeMissed:  deepseekBridgeMissed,
@@ -268,7 +268,9 @@ const (
 // deepseekTools are the tools of dsh that turn on each built-in tool of
 // Spec 090.
 var deepseekTools = ToolControl{
-	"read": {"read"}, "write": {"write"}, "edit": {"edit"}, "search": {"glob", "grep"},
+	Builtin: map[string][]string{
+		"read": {"read"}, "write": {"write"}, "edit": {"edit"}, "search": {"glob", "grep"},
+	},
 }
 
 // deepseekOff are the entries of the headless profile that every attempt

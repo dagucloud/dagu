@@ -79,10 +79,10 @@ func effortCell(cli *agentcli.CLI) string {
 	if cli.Model == nil {
 		return none
 	}
-	cells := []string{codeList(spec.CLIEffortLevels(cli.Name))}
+	cells := []string{codeList(cli.Model.EffortsOn(""))}
 	for _, protocol := range cli.Model.Protocols {
 		if _, ok := cli.Model.ProtocolEfforts[protocol]; ok {
-			cells = append(cells, codeList(spec.CLIProtocolEffortLevels(cli.Name, protocol))+" on "+code(string(protocol)))
+			cells = append(cells, codeList(cli.Model.EffortsOn(protocol))+" on "+code(string(protocol)))
 		}
 	}
 	return strings.Join(cells, "; ")
@@ -101,7 +101,7 @@ func toolsCell(d *agentcli.Driver) string {
 	group := map[string]string{}
 	var groups []string
 	for _, name := range spec.BuiltinToolNames() {
-		if _, ok := d.Tools[name]; !ok || group[name] != "" {
+		if !d.Tools.Gives(name) || group[name] != "" {
 			continue
 		}
 		members := []string{name}
@@ -118,7 +118,7 @@ func toolsCell(d *agentcli.Driver) string {
 	}
 	cell := codeList(groups)
 	var conflicts []string
-	for _, pair := range d.ToolConflicts {
+	for _, pair := range d.Tools.Conflicts {
 		conflict := code(group[pair[0]]) + " not with " + code(group[pair[1]])
 		if !slices.Contains(conflicts, conflict) {
 			conflicts = append(conflicts, conflict)

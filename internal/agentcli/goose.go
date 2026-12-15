@@ -58,7 +58,7 @@ func init() {
 			System:    true,
 			// goose has no tool that reads or searches files, and its shell
 			// tool takes no command patterns of Spec 090.
-			Tools:         gooseTools,
+			Tools:         &gooseTools,
 			Skills:        SkillFiles{Dir: gooseSkillsDir},
 			Schema:        true,
 			Turns:         CLITurns{},
@@ -169,7 +169,7 @@ const (
 
 // gooseTools are the built-in tools of goose: the tools of its platform
 // extension developer.
-var gooseTools = ToolControl{"write": {"write"}, "edit": {"edit"}}
+var gooseTools = ToolControl{Builtin: map[string][]string{"write": {"write"}, "edit": {"edit"}}}
 
 // gooseAgentEnv are the variables of every attempt of goose beyond those of
 // its adapter.

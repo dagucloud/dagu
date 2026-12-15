@@ -135,7 +135,7 @@ func harnessMissingConnections(dag *ir.DAG, step ir.Step) []error {
 func inheritedAttemptErrors(dag *ir.DAG, step ir.Step, use agentcli.ModelConnection, attempt map[string]any) []error {
 	prefix := harnessAttemptField(use.Attempt)
 	var errs []error
-	if err := HarnessAttemptError(use, attempt); err != nil {
+	if err := use.AttemptError(attempt); err != nil {
 		field := prefix + "effort"
 		if use.Model == "" {
 			field = prefix + "model"
@@ -210,8 +210,11 @@ func ProtocolEffortErrors(dag *ir.DAG, inherit bool, protocol func(use agentcli.
 			if err != nil {
 				continue
 			}
-			if levels, ok := cli.Model.ProtocolEfforts[p]; ok && !slices.Contains(levels, effort) {
-				err := fmt.Errorf("%w on %s", effortUnsupported(use.Provider, levels), p)
+			// The load checked the effort on every protocol of the CLI.
+			if _, narrowed := cli.Model.ProtocolEfforts[p]; !narrowed {
+				continue
+			}
+			if err := cli.EffortError(effort, p); err != nil {
 				errs = append(errs, fmt.Errorf("step %q: %w", step.Name, ir.NewValidationError(harnessAttemptField(use.Attempt)+"effort", nil, err)))
 			}
 		}

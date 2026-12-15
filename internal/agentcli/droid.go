@@ -42,7 +42,7 @@ func init() {
 			Build:         droidCommand,
 			Read:          parseDroidStream,
 			System:        true,
-			Tools:         droidTools,
+			Tools:         &droidTools,
 			Skills:        SkillTools{},
 			Turns:         RelayTurns{IsTurn: droidTurnRequest},
 			BridgeMissed:  droidBridgeMissed,
@@ -179,7 +179,9 @@ func droidEnvironment(env []string, _ Route, secret, configDir string) []string 
 // blocks, and a rule cannot express a pattern of Spec 090, so a step
 // cannot turn on shell.
 var droidTools = ToolControl{
-	"read": {"Read"}, "write": {"Create"}, "edit": {"Edit"}, "search": {"Grep", "Glob", "LS"},
+	Builtin: map[string][]string{
+		"read": {"Read"}, "write": {"Create"}, "edit": {"Edit"}, "search": {"Grep", "Glob", "LS"},
+	},
 }
 
 const (

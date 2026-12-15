@@ -40,7 +40,7 @@ func init() {
 			Read:          parseClaudeStream,
 			Watch:         claudeWatch,
 			System:        true,
-			Tools:         claudeTools,
+			Tools:         &claudeTools,
 			Skills:        SkillFiles{Dir: claudeSkillsDir},
 			Schema:        true,
 			Turns:         CLITurns{},
@@ -162,7 +162,9 @@ func claudeApprove(gateway Server) []string {
 
 // claudeTools are the built-in tools of the CLI for each tool of Spec 090.
 var claudeTools = ToolControl{
-	"read": {"Read"}, "write": {"Write"}, "edit": {"Edit"}, "search": {"Grep", "Glob"}, "shell": {claudeShellTool},
+	Builtin: map[string][]string{
+		"read": {"Read"}, "write": {"Write"}, "edit": {"Edit"}, "search": {"Grep", "Glob"}, "shell": {claudeShellTool},
+	},
 }
 
 const (

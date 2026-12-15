@@ -122,7 +122,7 @@ func droidCallName(id string) string {
 			return tool
 		}
 	}
-	for builtin, tools := range droidTools {
+	for builtin, tools := range droidTools.Builtin {
 		if slices.Contains(tools, id) {
 			return builtin
 		}

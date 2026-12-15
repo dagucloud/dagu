@@ -542,7 +542,7 @@ func connectionBesideList(name string) error {
 }
 
 func missingConnectionModel(name string) error {
-	return fmt.Errorf("connection %q needs a model: set model, or set llm.model in the DAG beside llm.connection: %s", name, name)
+	return connection.MissingModel(name)
 }
 
 // checkHarnessConnections checks the model connections of a harness.run
@@ -604,8 +604,10 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 			add(prefix+"model", missingConnectionModel(use.Name))
 		}
 		if raw, ok := attempt["effort"]; ok {
-			if err := harnessEffortError(use.Provider, raw); err != nil {
-				add(prefix+"effort", err)
+			if cli, _ := agentcli.Lookup(use.Provider); cli != nil {
+				if err := cli.EffortError(raw, ""); err != nil {
+					add(prefix+"effort", err)
+				}
 			}
 		}
 		for _, key := range use.ConflictingOptions(attempt) {
@@ -617,34 +619,6 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 		}
 	}
 	return errs
-}
-
-// HarnessAttemptError returns the error of the model or the effort of
-// attempt, which uses the model connection of use, or nil (Spec 093
-// "Keys"). The load checks them, and set-up checks them again before the
-// CLI starts.
-func HarnessAttemptError(use agentcli.ModelConnection, attempt map[string]any) error {
-	if use.Model == "" {
-		return missingConnectionModel(use.Name)
-	}
-	if raw, ok := attempt["effort"]; ok {
-		return harnessEffortError(use.Provider, raw)
-	}
-	return nil
-}
-
-// harnessEffortError returns the error of the effort raw of an attempt of
-// provider, a CLI with a model adapter, on a model connection, or nil.
-func harnessEffortError(provider string, raw any) error {
-	effort, _ := raw.(string)
-	levels := CLIEffortLevels(provider)
-	switch {
-	case !slices.Contains(effortLevels, effort):
-		return fmt.Errorf("effort must be one of %s", strings.Join(effortLevels, ", "))
-	case !slices.Contains(levels, effort):
-		return effortUnsupported(provider, levels)
-	}
-	return nil
 }
 
 // harnessAttemptField returns the prefix of the keys of the attempt at
@@ -661,13 +635,6 @@ var errReferenceProviderConnection = errors.New("a step whose provider is a refe
 
 func adapterMissing(provider string) error {
 	return fmt.Errorf("adapter_missing: the provider %q has no adapter, so it cannot use a model connection", provider)
-}
-
-func effortUnsupported(provider string, levels []string) error {
-	if len(levels) == 0 {
-		return fmt.Errorf("effort_unsupported: the provider %q accepts no effort level", provider)
-	}
-	return fmt.Errorf("effort_unsupported: the provider %q accepts the effort levels %s", provider, strings.Join(levels, ", "))
 }
 
 // ModelConnectionStep reports whether dag has a step named stepName, among

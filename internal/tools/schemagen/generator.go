@@ -131,14 +131,14 @@ func builtinRule(d *agentcli.Driver) object {
 	}
 	var lacked, together object
 	for _, name := range spec.BuiltinToolNames() {
-		if _, ok := d.Tools[name]; !ok {
+		if !d.Tools.Gives(name) {
 			lacked = append(lacked, member{name, false})
 		} else if others := d.Tools.Together(name); len(others) > 0 {
 			together = append(together, member{name, others})
 		}
 	}
 	var conflicts []any
-	for _, pair := range d.ToolConflicts {
+	for _, pair := range d.Tools.Conflicts {
 		conflicts = append(conflicts, object{{"required", pair[:]}})
 	}
 	var rule object

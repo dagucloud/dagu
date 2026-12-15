@@ -46,7 +46,7 @@ func init() {
 			Build:         geminiCommand,
 			Read:          parseGeminiStream,
 			System:        true,
-			Tools:         geminiTools,
+			Tools:         &geminiTools,
 			Skills:        SkillTools{},
 			Turns:         CLITurns{},
 			BridgeMissed:  geminiBridgeMissed,
@@ -218,8 +218,10 @@ const (
 // The edit tool of the CLI also writes a new file, so write and edit turn on
 // only together.
 var geminiTools = ToolControl{
-	"read": {"read_file"}, "write": {"write_file", "replace"}, "edit": {"write_file", "replace"},
-	"search": {"grep_search", "glob"}, "shell": {geminiShellTool},
+	Builtin: map[string][]string{
+		"read": {"read_file"}, "write": {"write_file", "replace"}, "edit": {"write_file", "replace"},
+		"search": {"grep_search", "glob"}, "shell": {geminiShellTool},
+	},
 }
 
 // geminiCallNames names a call of each built-in tool of the CLI in

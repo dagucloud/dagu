@@ -163,13 +163,13 @@ func modelAliases(consumer string) []string {
 // as the load checks a step whose connection it does not read. A chat step
 // takes thinking in place of an effort, so it has none.
 func consumerEfforts(consumer string, protocol connection.Protocol) []api.EffortLevel {
-	switch {
-	case consumer == connection.ChatCompletion.Name:
+	if consumer == connection.ChatCompletion.Name {
 		return []api.EffortLevel{}
-	case protocol == "":
-		return effortLevels(spec.CLIEffortLevels(consumer))
 	}
-	return effortLevels(spec.CLIProtocolEffortLevels(consumer, protocol))
+	if cli, ok := agentcli.Lookup(consumer); ok && cli.Model != nil {
+		return effortLevels(cli.Model.EffortsOn(protocol))
+	}
+	return effortLevels(agentcli.EffortLevels())
 }
 
 // effortLevels returns levels as effort levels of the API.

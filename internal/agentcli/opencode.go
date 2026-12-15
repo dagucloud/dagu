@@ -45,7 +45,7 @@ func init() {
 			Build:  openCodeCommand,
 			Read:   parseOpenCodeStream,
 			System: true,
-			Tools:  openCodeTools,
+			Tools:  &openCodeTools,
 			Skills: SkillTools{},
 			// The step limit of the CLI ends a run with no sign in its
 			// stream, so the relay keeps the limit.
@@ -375,11 +375,13 @@ const (
 // tool of Spec 090. The tools write and edit of the CLI share the
 // permission edit.
 var openCodeTools = ToolControl{
-	"read":   {"read"},
-	"write":  {"edit"},
-	"edit":   {"edit"},
-	"search": {"grep", "glob"},
-	"shell":  {openCodeShell},
+	Builtin: map[string][]string{
+		"read":   {"read"},
+		"write":  {"edit"},
+		"edit":   {"edit"},
+		"search": {"grep", "glob"},
+		"shell":  {openCodeShell},
+	},
 }
 
 // openCodeServerEntry is how the config of an attempt names a loopback MCP

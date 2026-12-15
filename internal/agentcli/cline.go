@@ -47,7 +47,7 @@ func init() {
 			Build:  clineCommand,
 			Read:   parseClineStream,
 			System: true,
-			Tools:  clineTools,
+			Tools:  &clineTools,
 			Skills: SkillFiles{Dir: clineSkillsDir},
 			// The CLI has no limit of turns for one prompt.
 			Turns:         RelayTurns{IsTurn: clineTurnRequest},
@@ -185,10 +185,12 @@ func clineConfig(route Route) map[string][]byte {
 // One tool both writes and edits files: editor, or apply_patch for the
 // models that the CLI gives it.
 var clineTools = ToolControl{
-	"read":   {"read_files"},
-	"write":  {"editor", "apply_patch"},
-	"edit":   {"editor", "apply_patch"},
-	"search": {"search_codebase"},
+	Builtin: map[string][]string{
+		"read":   {"read_files"},
+		"write":  {"editor", "apply_patch"},
+		"edit":   {"editor", "apply_patch"},
+		"search": {"search_codebase"},
+	},
 }
 
 // clineBuiltinTools are the tools of cline 3.0.76. The settings of an

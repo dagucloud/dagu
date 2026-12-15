@@ -67,6 +67,53 @@ type Route struct {
 	Effort string
 }
 
+// effortLevels are the values of the key effort of harness.run and
+// agent.run, from the lowest (Spec 093 "Keys").
+var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// EffortLevels returns the values of the key effort of harness.run and
+// agent.run, from the lowest (Spec 093 "Keys").
+func EffortLevels() []string {
+	return slices.Clone(effortLevels)
+}
+
+// EffortsOn returns the effort levels, from the lowest, that the CLI
+// accepts on a model connection of protocol, or on one of its protocols
+// when protocol is "": the levels of ProtocolEfforts on a protocol where it
+// accepts fewer, and else Efforts, or every level when Efforts is nil.
+func (m *ModelAdapter) EffortsOn(protocol connection.Protocol) []string {
+	if levels, ok := m.ProtocolEfforts[protocol]; ok {
+		return slices.Clone(levels)
+	}
+	if m.Efforts == nil {
+		return slices.Clone(effortLevels)
+	}
+	return slices.Clone(m.Efforts)
+}
+
+// EffortError returns the error of raw, the key effort of an attempt of c
+// on a model connection of protocol, or of any of its protocols when
+// protocol is "", or nil. raw must be a level of Spec 093 "Keys" that c
+// accepts there, and a level that c does not accept is effort_unsupported.
+func (c *CLI) EffortError(raw any, protocol connection.Protocol) error {
+	effort, _ := raw.(string)
+	if !slices.Contains(effortLevels, effort) {
+		return fmt.Errorf("effort must be one of %s", strings.Join(effortLevels, ", "))
+	}
+	levels := c.Model.EffortsOn(protocol)
+	if slices.Contains(levels, effort) {
+		return nil
+	}
+	accepted := "no effort level"
+	if len(levels) > 0 {
+		accepted = "the effort levels " + strings.Join(levels, ", ")
+	}
+	if protocol != "" {
+		accepted += " on " + string(protocol)
+	}
+	return fmt.Errorf("effort_unsupported: the provider %q accepts %s", c.Name, accepted)
+}
+
 // relayKeyEnv holds the relay secret for a CLI whose config names the
 // variable of its key, so the secret never appears in the CLI's arguments
 // or config. An agent step gets no variable that starts with DAGU_.
@@ -153,6 +200,19 @@ func ModelConnections(step ir.Step, defs ir.HarnessDefinitions, dagLLM *ir.LLMCo
 		uses = append(uses, use)
 	}
 	return uses
+}
+
+// AttemptError returns the error of the model or the effort of attempt, the
+// attempt of use, or nil (Spec 093 "Keys"). The load checks them, and
+// set-up checks them again before the CLI starts.
+func (use ModelConnection) AttemptError(attempt map[string]any) error {
+	if use.Model == "" {
+		return connection.MissingModel(use.Name)
+	}
+	if raw, ok := attempt["effort"]; ok {
+		return registry[use.Provider].EffortError(raw, "")
+	}
+	return nil
 }
 
 // ConflictingOptions returns the sorted keys of attempt, the attempt of use,

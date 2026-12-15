@@ -50,8 +50,7 @@ func init() {
 			Build:         codexCommand,
 			Read:          parseCodexStream,
 			System:        true,
-			Tools:         codexTools,
-			ToolConflicts: codexToolConflicts,
+			Tools:         &codexTools,
 			Skills:        SkillTools{},
 			Schema:        true,
 			Turns:         RelayTurns{IsTurn: codexTurnRequest},
@@ -159,16 +158,16 @@ const (
 
 // codexTools is the ToolControl of codex. Its patch tool adds, changes,
 // deletes and moves files, so it is both write and edit. It has no tool that
-// only reads or searches files.
+// only reads or searches files. The mode that holds the shell tool to its
+// patterns also refuses every patch, so the shell turns on with neither.
 var codexTools = ToolControl{
-	codexWriteTool: {"apply_patch"},
-	codexEditTool:  {"apply_patch"},
-	codexShellTool: {"shell"},
+	Builtin: map[string][]string{
+		codexWriteTool: {"apply_patch"},
+		codexEditTool:  {"apply_patch"},
+		codexShellTool: {"shell"},
+	},
+	Conflicts: [][2]string{{codexShellTool, codexWriteTool}, {codexShellTool, codexEditTool}},
 }
-
-// codexToolConflicts are the tools that codex cannot turn on together: the
-// mode that holds the shell tool to its patterns also refuses every patch.
-var codexToolConflicts = [][2]string{{codexShellTool, codexWriteTool}, {codexShellTool, codexEditTool}}
 
 // codexPermissionProfile names the permission profile of an attempt.
 const codexPermissionProfile = "dagu"

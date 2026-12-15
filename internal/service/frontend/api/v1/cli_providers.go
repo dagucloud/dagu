@@ -37,14 +37,14 @@ func cliProvider(cli *agentcli.CLI) api.CliProvider {
 		for _, protocol := range cli.Model.Protocols {
 			provider.Protocols = append(provider.Protocols, api.CliProtocol{
 				Protocol: api.ModelProtocolName(protocol),
-				Efforts:  effortLevels(spec.CLIProtocolEffortLevels(cli.Name, protocol)),
+				Efforts:  effortLevels(cli.Model.EffortsOn(protocol)),
 			})
 		}
 	}
 	if driver := cli.Agent; driver != nil {
 		provider.AgentRun = api.CliAgentRunDriven
 		for _, name := range spec.BuiltinToolNames() {
-			if _, ok := driver.Tools[name]; !ok {
+			if !driver.Tools.Gives(name) {
 				continue
 			}
 			together := []api.BuiltinToolName{}

@@ -19,7 +19,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // The lifecycle of the adapters of Spec 093 "Adapters", which every CLI
@@ -66,7 +65,7 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ag
 		if inContainer {
 			return nil, fmt.Errorf("step %q: %w", step.Name, use.ContainerConflict())
 		}
-		if err := spec.HarnessAttemptError(use, attempts[use.Attempt]); err != nil {
+		if err := use.AttemptError(attempts[use.Attempt]); err != nil {
 			return nil, fmt.Errorf("step %q: %w", step.Name, err)
 		}
 	}

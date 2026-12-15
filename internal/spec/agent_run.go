@@ -33,31 +33,6 @@ var agentRunWithKeys = []string{
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
 
-// effortLevels are the values of the key effort of agent.run and
-// harness.run, from the lowest to the highest (Spec 093, "Keys").
-var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
-
-// CLIEffortLevels returns the effort levels that the CLI provider accepts,
-// from the lowest: those of its model adapter, or every level of Spec 093
-// ("CLIs") when the adapter does not limit them.
-func CLIEffortLevels(provider string) []string {
-	if cli, ok := agentcli.Lookup(provider); ok && cli.Model != nil && cli.Model.Efforts != nil {
-		return slices.Clone(cli.Model.Efforts)
-	}
-	return slices.Clone(effortLevels)
-}
-
-// CLIProtocolEffortLevels returns the effort levels that the CLI provider
-// accepts on a model connection of protocol, from the lowest.
-func CLIProtocolEffortLevels(provider string, protocol connection.Protocol) []string {
-	if cli, ok := agentcli.Lookup(provider); ok && cli.Model != nil {
-		if levels, ok := cli.Model.ProtocolEfforts[protocol]; ok {
-			return slices.Clone(levels)
-		}
-	}
-	return CLIEffortLevels(provider)
-}
-
 // agentRunDraft carries the with of an agent.run step from the normalization
 // of the action to the build of the step. Only the normalizer creates it, and
 // it has no exported field, so a YAML key cannot fill it.
@@ -310,12 +285,12 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	add(err)
 	run.Model, _, err = src.str("model")
 	add(err)
-	run.Effort, _, err = src.enum("effort", effortLevels...)
+	run.Effort, _, err = src.enum("effort", agentcli.EffortLevels()...)
 	add(err)
 	// The protocol of the connection, which can narrow the levels, is known
 	// only at admission.
 	if run.Effort != "" && provider.Model() != nil {
-		if err := harnessEffortError(provider.Name, run.Effort); err != nil {
+		if err := provider.CLI.EffortError(run.Effort, ""); err != nil {
 			add(ir.NewValidationError(src.field("effort"), nil, err))
 		}
 	}
@@ -598,7 +573,7 @@ func agentRunNeeds(at string, run *ir.AgentRun, provider agentcli.Provider) ir.E
 	names := run.CLI.Builtin.Names()
 	for _, name := range names {
 		field := at + "with.tools." + toolCategoryBuiltin + "." + name
-		if driver.Tools[name] == nil {
+		if !driver.Tools.Gives(name) {
 			errs = append(errs, ir.NewValidationError(field, nil,
 				fmt.Errorf("the provider %q has no built-in tool %q", provider.Name, name)))
 			continue
@@ -610,7 +585,7 @@ func agentRunNeeds(at string, run *ir.AgentRun, provider agentcli.Provider) ir.E
 		errs = append(errs, ir.NewValidationError(field, nil,
 			fmt.Errorf("the provider %q turns on the built-in tool %q only with %s", provider.Name, name, strings.Join(together, ", "))))
 	}
-	for _, pair := range driver.ToolConflicts {
+	for _, pair := range driver.Tools.Conflicts {
 		if slices.Contains(names, pair[0]) && slices.Contains(names, pair[1]) {
 			errs = append(errs, ir.NewValidationError(at+"with.tools."+toolCategoryBuiltin+"."+pair[1], nil,
 				fmt.Errorf("the provider %q cannot turn on the built-in tool %q with %q", provider.Name, pair[1], pair[0])))

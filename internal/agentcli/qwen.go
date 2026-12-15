@@ -43,7 +43,7 @@ func init() {
 			Read:          parseQwenStream,
 			Watch:         qwenWatch,
 			System:        true,
-			Tools:         qwenTools,
+			Tools:         &qwenTools,
 			Skills:        SkillTools{},
 			Schema:        true,
 			Turns:         CLITurns{},
@@ -125,7 +125,9 @@ func qwenEnvironment(env []string, route Route, secret, home string) []string {
 // qwenTools are the built-in tools of a bare run for each tool of Spec 090.
 // The tool edit also writes a new file, so write and edit turn on together.
 var qwenTools = ToolControl{
-	"read": {qwenReadTool}, "write": {qwenEditTool}, "edit": {qwenEditTool}, "shell": {qwenShellTool},
+	Builtin: map[string][]string{
+		"read": {qwenReadTool}, "write": {qwenEditTool}, "edit": {qwenEditTool}, "shell": {qwenShellTool},
+	},
 }
 
 // The built-in tools of a bare run that a step can turn on.

@@ -41,7 +41,7 @@ func init() {
 			Build:         piCommand,
 			Read:          parsePiStream,
 			System:        true,
-			Tools:         piTools,
+			Tools:         &piTools,
 			Skills:        SkillTools{},
 			Turns:         RelayTurns{IsTurn: piTurnRequest},
 			BridgeMissed:  piBridgeMissed,
@@ -182,7 +182,9 @@ func piEnvironment(env []string, _ Route, secret, configDir string) []string {
 // shell tool takes every command, and no pattern limits it, so a step
 // cannot turn on shell.
 var piTools = ToolControl{
-	"read": {"read"}, "write": {"write"}, "edit": {"edit"}, "search": {piGrepTool, piFindTool, "ls"},
+	Builtin: map[string][]string{
+		"read": {"read"}, "write": {"write"}, "edit": {"edit"}, "search": {piGrepTool, piFindTool, "ls"},
+	},
 }
 
 const (

@@ -245,7 +245,7 @@ func piCallName(name string, calls []Call, taken []bool) string {
 			return call.Tool
 		}
 	}
-	for builtin, tools := range piTools {
+	for builtin, tools := range piTools.Builtin {
 		if slices.Contains(tools, name) {
 			return builtin
 		}

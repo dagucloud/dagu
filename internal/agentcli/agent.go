@@ -49,10 +49,7 @@ type Driver struct {
 	// Tools turns the built-in tools of the CLI on one by one. It is nil
 	// for a CLI that cannot turn its own tools off: the CLI keeps them, and
 	// a step cannot choose them.
-	Tools ToolControl
-	// ToolConflicts lists the pairs of built-in tools of Tools that the CLI
-	// cannot turn on together.
-	ToolConflicts [][2]string
+	Tools *ToolControl
 	// Skills is how the CLI gets the skills of a step: SkillFiles or
 	// SkillTools.
 	Skills SkillDelivery
@@ -83,18 +80,33 @@ func (d *Driver) Parse(stdout io.Reader, exitCode int) (Transcript, error) {
 	return d.Read(stdout, exitCode)
 }
 
-// ToolControl maps each built-in tool of Spec 090 ("The builtin category")
-// that the CLI can give to the settings of the CLI that turn it on, such as
-// the names of its own tools. A tool absent from the map is one that the CLI
-// cannot give, and tools that share a setting turn on only together.
-type ToolControl map[string][]string
+// ToolControl is how a CLI turns on the built-in tools of Spec 090 ("The
+// builtin category") that a step names. A nil ToolControl gives no tool.
+type ToolControl struct {
+	// Builtin maps each built-in tool that the CLI can give to the settings
+	// of the CLI that turn it on, such as the names of its own tools. Tools
+	// that share a setting turn on only together.
+	Builtin map[string][]string
+	// Conflicts lists the pairs of tools of Builtin that the CLI cannot turn
+	// on together.
+	Conflicts [][2]string
+}
+
+// Gives reports whether the CLI can turn on the built-in tool name.
+func (t *ToolControl) Gives(name string) bool {
+	if t == nil {
+		return false
+	}
+	_, ok := t.Builtin[name]
+	return ok
+}
 
 // Settings returns the settings that turn on the tools of b, in the order of
 // b's names and without repeats.
-func (t ToolControl) Settings(b *ir.BuiltinTools) []string {
+func (t *ToolControl) Settings(b *ir.BuiltinTools) []string {
 	var settings []string
 	for _, name := range b.Names() {
-		for _, setting := range t[name] {
+		for _, setting := range t.Builtin[name] {
 			if !slices.Contains(settings, setting) {
 				settings = append(settings, setting)
 			}
@@ -105,10 +117,13 @@ func (t ToolControl) Settings(b *ir.BuiltinTools) []string {
 
 // Together returns the other tools that turn on only with the tool name,
 // sorted.
-func (t ToolControl) Together(name string) []string {
+func (t *ToolControl) Together(name string) []string {
+	if t == nil {
+		return nil
+	}
 	var together []string
-	for other, settings := range t {
-		if other != name && slices.ContainsFunc(settings, func(s string) bool { return slices.Contains(t[name], s) }) {
+	for other, settings := range t.Builtin {
+		if other != name && slices.ContainsFunc(settings, func(s string) bool { return slices.Contains(t.Builtin[name], s) }) {
 			together = append(together, other)
 		}
 	}
