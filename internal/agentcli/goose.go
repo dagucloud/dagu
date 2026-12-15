@@ -126,19 +126,25 @@ func gooseRelayRoute(route Route) []string {
 	return env
 }
 
+// gooseThinkingEnv are the variables that goose reads as the thinking
+// effort of the model when no GOOSE_THINKING_EFFORT sets it.
+var gooseThinkingEnv = []string{"CLAUDE_THINKING_TYPE", "CLAUDE_THINKING_ENABLED", "GEMINI3_THINKING_LEVEL"}
+
 // gooseEnvironment returns env with the relay secret as the only key of
 // goose and pathRoot as the root of its config, data, and state. goose reads
 // each key of its config from a variable of the same name, so it drops each
 // variable whose name starts with GOOSE_, OPENAI_, or ANTHROPIC_, in any
 // letter case, as Windows reads them: such a variable can name another
-// provider, host, key, config file, or system prompt. The key of each
-// provider that the adapter selects is the secret.
+// provider, host, key, config file, or system prompt. It also drops each of
+// gooseThinkingEnv. The key of each provider that the adapter selects is the
+// secret.
 func gooseEnvironment(env []string, _ Route, secret, pathRoot string) []string {
 	out := make([]string, 0, len(env)+6)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		key = strings.ToUpper(key)
-		if strings.HasPrefix(key, "GOOSE_") || strings.HasPrefix(key, "OPENAI_") || strings.HasPrefix(key, "ANTHROPIC_") {
+		if strings.HasPrefix(key, "GOOSE_") || strings.HasPrefix(key, "OPENAI_") || strings.HasPrefix(key, "ANTHROPIC_") ||
+			slices.Contains(gooseThinkingEnv, key) {
 			continue
 		}
 		out = append(out, entry)

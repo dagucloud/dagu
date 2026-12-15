@@ -83,8 +83,9 @@ func TestGooseCommand(t *testing.T) {
 }
 
 // The environment of the deployment can give goose another provider, host,
-// key, or config in any letter case. The step drops them, and the key of
-// each provider that the adapter selects is the relay secret.
+// key, config, or thinking effort in any letter case. The step drops them,
+// and the key of each provider that the adapter selects is the relay
+// secret.
 func TestGooseEnvironment(t *testing.T) {
 	t.Parallel()
 	env := gooseEnvironment([]string{
@@ -94,6 +95,8 @@ func TestGooseEnvironment(t *testing.T) {
 		"OPENAI_API_KEY=key",
 		"Openai_Host=http://egress-proxy:8080",
 		"ANTHROPIC_API_KEY=key",
+		"Claude_Thinking_Type=disabled",
+		"GEMINI3_THINKING_LEVEL=low",
 		"HTTPS_PROXY=http://egress-proxy:3128",
 	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/root")
 	assert.Equal(t, []string{
