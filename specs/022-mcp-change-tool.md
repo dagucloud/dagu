@@ -112,8 +112,9 @@ Rules:
 
 A skill change changes a skill of the skills directory of
 [Spec 096](096-skills.md) through its HTTP API, with the same role and the
-same rules. An apply by a caller below the developer role fails with
-`unauthorized`.
+same rules. An apply of a valid change by a caller below the developer
+role fails with `unauthorized`; a change whose content fails a check gives
+`valid=false` first, as below.
 
 | Type | Required fields | Apply |
 | --- | --- | --- |
