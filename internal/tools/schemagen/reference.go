@@ -56,7 +56,7 @@ func cliTable() string {
 			protocolsCell(cli.Model),
 			effortCell(cli),
 			toolsCell(cli.Agent),
-			skillsCell(cli.Agent),
+			skillsCell(provider.Skills()),
 			yesNo(cli.SkillAgent != nil),
 			codeList(lacks),
 		}
@@ -130,17 +130,17 @@ func toolsCell(d *agentcli.Driver) string {
 	return cell
 }
 
-// skillsCell returns how the driver d gets the skills of a step: as folders
-// that the CLI reads itself, or through the tools of the tool bridge.
-func skillsCell(d *agentcli.Driver) string {
-	if d == nil {
-		return none
-	}
-	switch d.Skills.(type) {
+// skillsCell returns how a CLI with delivery gets the skills of a step: as
+// folders that it reads itself, through the tools of the tool bridge, or in
+// its working directory, as on harness.run.
+func skillsCell(delivery agentcli.SkillDelivery) string {
+	switch delivery.(type) {
 	case agentcli.SkillFiles:
 		return "Folders"
 	case agentcli.SkillTools:
 		return "Tools"
+	case agentcli.SkillWorkDir:
+		return "Working directory"
 	}
 	return none
 }

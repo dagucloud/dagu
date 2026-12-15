@@ -541,7 +541,7 @@ var agentRunNeedTable = []agentRunNeed{
 	{"tools", "control of its built-in tools",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Tools != nil }},
 	{"skills", "a skill delivery",
-		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Skills != nil }},
+		func(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Skills() != nil }},
 	{"max_tool_iterations", "a turn limit",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Turns != nil }},
 	{mcpServersKey, "an MCP gateway",

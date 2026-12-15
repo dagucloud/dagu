@@ -34,10 +34,11 @@ func TestListCliProviders(t *testing.T) {
 	assert.Contains(t, claude.AgentRunKeys, "mcp_servers")
 	assert.Contains(t, claude.BuiltinTools, apigen.CliBuiltinTool{Name: apigen.BuiltinToolNameShell, Together: []apigen.BuiltinToolName{}})
 
-	// amp takes no API key, so it runs on its own sign-in.
+	// amp takes no API key, so it runs on its own sign-in, and it gets
+	// skills in its working directory.
 	assert.Equal(t, apigen.CliProvider{
 		Name: "amp", Binary: "amp", AgentRun: apigen.CliAgentRunText,
-		Protocols: []apigen.CliProtocol{}, AgentRunKeys: []string{}, BuiltinTools: []apigen.CliBuiltinTool{},
+		Protocols: []apigen.CliProtocol{}, AgentRunKeys: []string{"skills"}, BuiltinTools: []apigen.CliBuiltinTool{},
 	}, providers["amp"])
 
 	// kilo takes no level above high on the Gemini API, and every level on

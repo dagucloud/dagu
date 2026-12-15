@@ -1131,7 +1131,7 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	}
 
 	prompt := extractPrompt(step)
-	projectSkills := step.HarnessSkills
+	projectSkills := workDirSkills(step, configs[0])
 	if len(skills) > 0 || len(projectSkills) > 0 {
 		for i := range configs {
 			if err := configureSkillProvider(&configs[i], len(skills) > 0); err != nil {
@@ -1161,6 +1161,21 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return newAgentHarness(ctx, e)
 	}
 	return e, nil
+}
+
+// workDirSkills returns the skills of the skills directory that each attempt
+// of step gets in the working directory: those of a harness.run step, and
+// those of an agent.run step whose provider, that of cfg, takes them there
+// (Spec 091 "Skills").
+func workDirSkills(step ir.Step, cfg providerConfig) []ir.SkillEntry {
+	run := step.AgentRun
+	if run == nil {
+		return step.HarnessSkills
+	}
+	if _, ok := cfg.provider().Skills().(agentcli.SkillWorkDir); !ok || run.CLI == nil {
+		return nil
+	}
+	return run.CLI.Skills
 }
 
 // dropInheritedRemoteOptions removes DAG-level options that a step inherited

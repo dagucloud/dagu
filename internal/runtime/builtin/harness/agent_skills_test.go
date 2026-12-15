@@ -5,6 +5,7 @@ package harness
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -156,6 +157,38 @@ func TestAgentRunClaudeSkillsEditedAfterLoad(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.Equal(t, []ir.SkillDefinition{{Name: "guide", Description: "Read the guide. Use when asked.", Hash: now.Hash}},
 		run.exec.(executor.SkillDefinitionProvider).GetSkillDefinitions())
+}
+
+// A provider that agent.run does not drive gets the skills of the step as
+// harness.run gives them: kiro finds each in its skills folder of the working
+// directory where it runs, and its prompt names the SKILL.md. The step
+// records the skills (Spec 091, "Skills").
+func TestAgentRunTextAgentSkills(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the fake CLI is a shell script")
+	}
+	skillsDir, workDir := t.TempDir(), t.TempDir()
+	guide := writeSkillFolder(t, skillsDir, "guide", guideFiles)
+	// The fake kiro prints the SKILL.md that it finds, then its prompt.
+	kiro := writeHarnessTestBinary(t, "kiro-cli",
+		"#!/bin/sh\ncat .kiro/skills/guide/SKILL.md\nfor arg do prompt=$arg; done\nprintf '%s' \"$prompt\"\n")
+	step := agentRunStepOf("kiro", ir.AgentRun{Prompt: "Review the notes.", CLI: &ir.AgentCLIConfig{Skills: []ir.SkillEntry{guide}}})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "notes", WorkingDir: workDir}, "run-1", "",
+		runtime.WithSkillsDir(skillsDir),
+		runtime.WithEnvVars("PATH="+filepath.Dir(kiro)+string(os.PathListSeparator)+os.Getenv("PATH")))
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var stdout strings.Builder
+	exec.SetStdout(&stdout)
+	exec.SetStderr(io.Discard)
+	require.NoError(t, exec.Run(ctx))
+
+	assert.True(t, strings.HasPrefix(stdout.String(), guideFiles["SKILL.md"]+"Review the notes."), stdout.String())
+	assert.Contains(t, stdout.String(), "guide at "+filepath.Join(workDir, ".kiro", "skills", "guide", "SKILL.md"))
+	assert.Equal(t, []ir.SkillDefinition{{Name: "guide", Description: "Read the guide. Use when asked.", Hash: guide.Hash}},
+		exec.(executor.SkillDefinitionProvider).GetSkillDefinitions())
 }
 
 // A skill that is gone or no longer follows Spec 096 fails the attempt with

@@ -71,9 +71,10 @@ of [Working directory](#working-directory). A step on a worker runs as [`agent.r
 worker](#agentrun-on-a-worker) states, and fails before its CLI starts when the coordinator that
 sent the run does not run `agent.run` on a worker.
 
-The [Skills](#skills) of a step reach the agent as the section of its provider states: a mount of
-the skill folders, or the tools `load_skill` and `read_skill_file` of the bridge, which read the
-skills as for `chat.completion` ([Spec 090](090-agent-tools.md#status)). A skill that Dagu cannot
+The [Skills](#skills) of a step reach a driven provider as the section of its provider states: a
+mount of the skill folders, or the tools `load_skill` and `read_skill_file` of the bridge, which read
+the skills as for `chat.completion` ([Spec 090](090-agent-tools.md#status)). A text agent and an ACP
+agent that runs on this host get the skills as `harness.run` gives them. A skill that Dagu cannot
 give fails the attempt with `skills_mount`, and the record of the step has `skillDefinitions`.
 
 The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
@@ -344,7 +345,8 @@ field 'with.tools.builtin.<name>': the provider "<provider>" cannot turn on the 
 
 A key of the step needs a capability of its provider. The section of each driven provider states
 its capabilities. A built-in CLI with an adapter of [Spec 093](093-model-connections.md#adapters)
-has a model adapter, also as a text agent. A text or ACP agent has no other capability. A key that
+has a model adapter, also as a text agent. A text agent, and an ACP agent that runs on this host,
+have a skill delivery ([Skills](#skills)). A text or ACP agent has no other capability. A key that
 needs a capability that the provider lacks is a validation error, whatever its value, an empty one
 and `null` included:
 
@@ -400,8 +402,9 @@ defines the key. The key needs a skill delivery ([Capabilities](#capabilities)).
 For each skill of the step, as the step reads it when the attempt starts ([Spec
 090](090-agent-tools.md#skill-list)):
 
-- The agent can read `SKILL.md` and the files of the skill that the section of its provider names.
-- Dagu never runs a script of a skill and gives no file the execute permission.
+- The agent can read `SKILL.md` and the files of the skill that the section of its provider names,
+  and every file of a copy in the working directory.
+- Dagu never runs a script of a skill. A mount gives no file the execute permission.
 - A skill holds no secret: Dagu does not evaluate value references in the body of a skill.
 - When Dagu cannot give the agent a skill, such as a skill that no longer exists, the attempt fails
   with the kind `error` and the reason `skills_mount`. The error names the skill.
@@ -409,6 +412,11 @@ For each skill of the step, as the step reads it when the attempt starts ([Spec
 The section of each driven provider states how the skills reach the agent: as files that Dagu
 mounts, as for [`claude`](#skills-of-claude), or through the tools `load_skill` and
 `read_skill_file` of the tool bridge, as for [`codex`](#the-provider-codex).
+
+A text agent, and an ACP agent that runs on this host, get the skills as `harness.run` gives them
+([Spec 067](067-harness.md#skills)): a copy of each skill in the skills folder of its CLI in the
+working directory of the step, where the agent runs, and a line at the end of the prompt that names
+the `SKILL.md` of each copy. A remote ACP agent lacks a skill delivery.
 
 On a worker, the agent of a step gets every file of each skill from the coordinator, which reads the
 skills directory of the run's project. This holds for a step of the DAG of the dispatched attempt and

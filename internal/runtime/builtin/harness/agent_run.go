@@ -85,7 +85,7 @@ type agentHarness struct {
 	toolCalls []string
 	// stdoutLog is the stdout log of the step, or "" when it has none.
 	stdoutLog string
-	// skills records the skills that the attempt mounted.
+	// skills records the skills that the attempt gave the agent.
 	skills []ir.SkillDefinition
 	// tools records the effective catalog of the tool bridge, and subRuns
 	// the child run of each call of the bridge.
@@ -196,6 +196,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 		if holdsSecret(arg.text, secrets) {
 			return fmt.Errorf("agent.run: the %s holds the value of a secret of the run, which never goes in the arguments of the CLI", arg.field)
 		}
+	}
+	if prompt, err = a.provisionWorkDirSkills(ctx, prompt, secrets); err != nil {
+		return err
 	}
 	if a.agent == nil {
 		return a.runACPAgent(ctx, prompt)
@@ -315,9 +318,11 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return err
 	}
 	in.AgentDir = mount.dir
-	// The skills of a provider that reads them through tools are those that
-	// the bridge read.
-	a.skills = skillDefinitions(mount.skills, masker)
+	// The skills of a driven provider are those that the mount read, or the
+	// bridge for one that reads them through tools.
+	if a.driver != nil {
+		a.skills = skillDefinitions(mount.skills, masker)
+	}
 	if skillSet := registry.SkillSet(); skillSet != nil {
 		a.skills = skillSet.Definitions(masker.MaskString)
 	}

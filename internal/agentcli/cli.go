@@ -23,7 +23,8 @@ type CLI struct {
 	// Harness is how harness.run runs the CLI.
 	Harness Invocation
 	// SkillAgent is the agent of the CLI in the pinned skills installer, or
-	// nil when harness.run cannot give the CLI skills (Spec 067 "Skills").
+	// nil when the installer does not know the CLI, which then takes no
+	// skill from GitHub (Spec 067 "Skills").
 	SkillAgent *SkillAgent
 	// Model runs the CLI on a model connection, or is nil when the CLI has
 	// no adapter for one (Spec 093 "CLIs").
@@ -143,6 +144,20 @@ func (p Provider) Driver() *Driver {
 		return nil
 	}
 	return p.CLI.Agent
+}
+
+// Skills returns how the provider gets the skills of an agent.run step: as
+// its driver states for a driven CLI, SkillWorkDir for another provider that
+// runs on this host, and nil for a remote ACP entry or a name that selects
+// neither.
+func (p Provider) Skills() SkillDelivery {
+	switch {
+	case p.CLI != nil && p.CLI.Agent != nil:
+		return p.CLI.Agent.Skills
+	case p.CLI != nil, p.Definition != nil && !p.Definition.IsRemote():
+		return SkillWorkDir{}
+	}
+	return nil
 }
 
 // Type returns the agent that the provider selects, or "" for a name that

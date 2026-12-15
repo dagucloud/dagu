@@ -22,7 +22,8 @@ import (
 )
 
 // Spec 091, "Skills": the agent directory of an attempt, with each skill of
-// the step mounted for the CLI.
+// the step mounted for the CLI, and the copies in the working directory for
+// a provider that agent.run does not drive.
 
 // reasonSkillsMount is the reason of an attempt whose skills Dagu could not
 // mount.
@@ -165,6 +166,29 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 		return mount, skillsFailure(stopped, err, masker)
 	}
 	return mount, nil
+}
+
+// provisionWorkDirSkills gives the skills of the step to a provider that takes
+// them in the working directory, as harness.run gives them, records them, and
+// returns prompt with the line that names them. It returns prompt as it is
+// for any other provider. A skill that Dagu cannot give is a skillsFailure.
+func (a *agentHarness) provisionWorkDirSkills(ctx context.Context, prompt string, secrets []string) (string, error) {
+	cfg := a.configs[0]
+	if cfg.skillRoot == "" {
+		return prompt, nil
+	}
+	masker := masking.NewValueMasker(secrets)
+	skills, err := a.provisionSkills(ctx, cfg)
+	if err != nil {
+		return "", skillsFailure(ctx.Err() != nil || a.isStopRequested(), err, masker)
+	}
+	a.skills = skillDefinitions(skills, masker)
+	prompt += a.skillPrompt
+	// The joined text can spell a secret that neither part holds.
+	if holdsSecret(prompt, secrets) {
+		return "", errors.New("agent.run: the prompt with the list of the skills holds the value of a secret of the run, which never goes in the arguments of the CLI")
+	}
+	return prompt, nil
 }
 
 // whileSkillsLoad runs load with a context that a stop of the step ends as

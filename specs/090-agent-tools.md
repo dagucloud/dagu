@@ -50,7 +50,9 @@ Implemented:
   `load_skill` and `read_skill_file` of the tool bridge, with the section
   `Skills` in the system text of the CLI and their [Record](#record) with
   the source `skills`. The tools read the skills as for
-  `chat.completion`.
+  `chat.completion`. A text agent and an ACP agent that runs on this host
+  get the skills as `harness.run` gives them
+  ([Spec 091](091-agent-node.md#skills)).
 - The runtime of [The builtin category](#the-builtin-category) on a step of
   each driven provider, as the section of the provider in
   [Spec 091](091-agent-node.md#status) states.

@@ -652,8 +652,6 @@ func TestAgentRunNeeds(t *testing.T) {
 		{"aider", "dags: [{ name: lookup }]", "dags", "a tool bridge"},
 		{"aider", "dags: []", "dags", "a tool bridge"},
 		{"aider", "tools: {}", "tools", "control of its built-in tools"},
-		{"aider", "skills: []", "skills", "a skill delivery"},
-		{"aider", "skills: [missing]", "skills", "a skill delivery"},
 		{"aider", "max_tool_iterations: 3", "max_tool_iterations", "a turn limit"},
 		{"aider", "max_tool_iterations: null", "max_tool_iterations", "a turn limit"},
 		{"cursor", "connection: openai-team", "connection", "a model adapter"},
@@ -667,6 +665,13 @@ func TestAgentRunNeeds(t *testing.T) {
 	for _, schema := range []string{"{ type: object, additionalProperties: false, properties: {} }", "null"} {
 		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    output_schema: "+schema+"\n    with: { provider: aider, prompt: hello }\n")
 		require.ErrorContains(t, err, `output_schema': the provider "aider" lacks a schema input, which output_schema needs`, schema)
+	}
+
+	// A remote ACP agent runs on no host where Dagu can put a skill.
+	const remote = "harnesses:\n  remote: { protocol: acp, transport: websocket, url: wss://agent.example/acp, cwd: /work }\n"
+	for _, skills := range []string{"[]", "[missing]"} {
+		_, err := loadAgentRun(t, t.TempDir(), remote+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: remote, prompt: hello, skills: "+skills+" }\n")
+		require.ErrorContains(t, err, `with.skills': the provider "remote" lacks a skill delivery, which skills needs`, skills)
 	}
 }
 

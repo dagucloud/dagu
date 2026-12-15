@@ -53,7 +53,8 @@ type Driver struct {
 	// ToolConflicts lists the pairs of built-in tools of Tools that the CLI
 	// cannot turn on together.
 	ToolConflicts [][2]string
-	// Skills is how the CLI gets the skills of a step.
+	// Skills is how the CLI gets the skills of a step: SkillFiles or
+	// SkillTools.
 	Skills SkillDelivery
 	// Schema gives the CLI the output_schema of a step, and the CLI returns
 	// a typed result.
@@ -301,8 +302,9 @@ type Call struct {
 	Tool   string
 }
 
-// SkillDelivery is how the CLI gets the skills of a step: SkillFiles or
-// SkillTools.
+// SkillDelivery is how a provider gets the skills of an agent.run step:
+// SkillFiles or SkillTools for a driven CLI, and SkillWorkDir for another
+// provider.
 type SkillDelivery interface {
 	skillDelivery()
 }
@@ -317,8 +319,14 @@ type SkillFiles struct {
 // read_skill_file of the tool bridge, and the system text lists them.
 type SkillTools struct{}
 
-func (SkillFiles) skillDelivery() {}
-func (SkillTools) skillDelivery() {}
+// SkillWorkDir gives the skills of the step as harness.run gives them (Spec
+// 067 "Skills"): a copy of each in the working directory of the step, where
+// the CLI runs, and a line at the end of the prompt that names them.
+type SkillWorkDir struct{}
+
+func (SkillFiles) skillDelivery()   {}
+func (SkillTools) skillDelivery()   {}
+func (SkillWorkDir) skillDelivery() {}
 
 // maxStreamLine is the longest line of the stdout of a CLI that a driver
 // reads. A longer line is dropped up to its line end, so a CLI that writes
