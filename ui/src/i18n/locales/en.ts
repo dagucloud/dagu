@@ -3399,6 +3399,9 @@ export const baseEnglish = {
     'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.',
   'Have feedback? Comment on the GitHub issue.':
     'Have feedback? Comment on the GitHub issue.',
+  'Remote nodes are under review for v3.0.':
+    'Remote nodes are under review for v3.0.',
+  'Tell us how you use them.': 'Tell us how you use them.',
   'Base config': 'Base config',
   'Profile entry': 'Profile entry',
   'Notification route': 'Notification route',

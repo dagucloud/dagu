@@ -3496,6 +3496,9 @@ export const baseFrench = {
     'Ces réglages d’espace de travail cesseront de s’appliquer, et les utilisateurs et les clés d’API limités à des espaces de travail deviendront des lecteurs.',
   'Have feedback? Comment on the GitHub issue.':
     'Un avis\u00a0? Commentez le ticket GitHub.',
+  'Remote nodes are under review for v3.0.':
+    'Les nœuds distants sont en cours de réexamen pour la v3.0.',
+  'Tell us how you use them.': 'Dites-nous comment vous les utilisez.',
   'Base config': 'Configuration de base',
   'Profile entry': 'Entrée de profil',
   'Notification route': 'Route de notification',

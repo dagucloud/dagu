@@ -340,6 +340,21 @@ describe('sidebar menu', () => {
     ).toHaveTextContent('worker-a');
   });
 
+  it('asks remote node users for feedback from the selector', async () => {
+    renderMenu(
+      '/cockpit',
+      {},
+      { remoteNodes: ['local', 'worker-a'], selectedRemoteNode: 'worker-a' }
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: /remote node/i }));
+
+    expect(
+      screen.getByRole('link', { name: 'Tell us how you use them.' })
+    ).toHaveAttribute('href', 'https://github.com/dagucloud/dagu/issues/5108');
+  });
+
   it('opens search from the sidebar with a keyboard shortcut hint', () => {
     renderMenu();
 
