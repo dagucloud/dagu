@@ -400,7 +400,8 @@ type ssh struct {
 	Host string `yaml:"host,omitempty"`
 	// Port is the SSH port (can be string or number).
 	Port types.PortValue `yaml:"port,omitempty"`
-	// Key is a private key path, {file: <path>}, or {secret: <ref>}.
+	// Key is a key path, {file: <path>}, or {secret: <ref>}: a private key, or
+	// the public key of a key that ssh-agent holds.
 	Key any `yaml:"key,omitempty"`
 	// Password is a string or {secret: <ref>}.
 	Password any `yaml:"password,omitempty"`
@@ -428,7 +429,8 @@ type bastion struct {
 	Port types.PortValue `yaml:"port,omitempty"`
 	// User is the bastion SSH user.
 	User string `yaml:"user,omitempty"`
-	// Key is a private key path, {file: <path>}, or {secret: <ref>}.
+	// Key is a key path, {file: <path>}, or {secret: <ref>}: a private key, or
+	// the public key of a key that ssh-agent holds.
 	Key any `yaml:"key,omitempty"`
 	// Password is a string or {secret: <ref>}.
 	Password any `yaml:"password,omitempty"`

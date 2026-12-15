@@ -29426,7 +29426,7 @@ components:
       properties:
         keyPath:
           type: string
-          description: "Path of the private key, read on the host that opens the connection"
+          description: "Path of the private key, or of the public key of a key that ssh-agent holds, read on the host that opens the connection"
         keySecret:
           type: string
           description: "Secret reference of the private key"

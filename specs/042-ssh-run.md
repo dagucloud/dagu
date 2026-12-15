@@ -34,18 +34,29 @@ resolve Dagu-owned references as defined by
 These rules apply to `ssh.run`, `sftp.upload`, `sftp.download`, and DAG-level
 `ssh`, and to the `bastion` of each.
 
-- `key` is a private key path, `{ file: <path> }`, or `{ secret: <ref> }`.
+- `key` is a path, `{ file: <path> }`, or `{ secret: <ref> }`. It holds a
+  private key, or the public key of a key that ssh-agent holds.
 - `password` and `passphrase` are a string or `{ secret: <ref> }`.
 - `<ref>` names a Dagu-managed secret in the registry and follows the ref
   grammar of [Spec 069: Secrets Providers](069-secrets-providers.md). It
   resolves in the DAG's workspace, then in the global workspace. It is
   literal: Dagu never resolves references inside it.
-- Each hop authenticates with one method. A set `key` is used with its
-  `passphrase`. Otherwise a set `password` is used. Otherwise the first
-  existing default key (`~/.ssh/id_rsa`, `id_ecdsa`, `id_ed25519`,
-  `id_dsa`) is used with the `passphrase`. A bastion with neither a key nor
-  a password tries the default keys.
-- A passphrase is used only when the key is encrypted.
+- Each hop authenticates with one method. A set `key` is used alone, with
+  its `passphrase`. Otherwise a set `password` is used. Otherwise the hop
+  offers the default key files (`~/.ssh/id_rsa`, `id_ecdsa`, `id_ed25519`,
+  `id_dsa`) that load with the `passphrase`, in that order, then the other
+  keys that ssh-agent holds. A hop with no key to offer fails.
+- A passphrase is used only when the key is encrypted. An encrypted key
+  without a passphrase, and a public key, sign through ssh-agent, which must
+  hold the private key. Without an agent, such a `key` fails before Dagu
+  connects, and such a default key file is not offered.
+- The agent is the one that `SSH_AUTH_SOCK` names in the environment of the
+  Dagu process that connects: the process of the run, which inherits the
+  environment of the process that started it, or the process that tests a
+  node. On Windows, an unset `SSH_AUTH_SOCK` names the OpenSSH
+  Authentication Agent service. Dagu asks the agent for its keys at every
+  connection, so a key added with `ssh-add` during a run is offered from the
+  next connection.
 - Each distinct ref that the auth methods of a DAG use resolves once, at run
   start, next to `secrets:`. Every connection, step, and `foreach` item reads
   that value. A ref that an auth method does not use is not resolved.
