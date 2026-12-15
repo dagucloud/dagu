@@ -12,10 +12,13 @@ import (
 
 // codexHostConfigs are the files of the host from which codex loads a
 // configuration of the system, a managed configuration that ranks above its
-// arguments, or requirements that can name a provider, a model catalog or a
-// config server.
+// arguments, requirements that can name a provider, a model catalog or a
+// config server, and the hooks and the command rules of the system, which
+// load with no configuration of the system and rank above those of the
+// attempt.
 var codexHostConfigs = []string{
 	"/etc/codex/config.toml", "/etc/codex/managed_config.toml", "/etc/codex/requirements.toml",
+	"/etc/codex/hooks.json", "/etc/codex/rules/*.rules",
 }
 
 // codexHostConfig returns the first configuration file of the host that

@@ -204,16 +204,16 @@ var codexServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH", Gat
 const codexCallCeilingSec = 365 * 24 * 60 * 60
 
 // checkCodexHost is the HostCheck of codex: a configuration of the host
-// that codex reads beside its arguments can add an MCP server, change the
-// model route or rank above the settings of the attempt, and no argument
-// removes it.
+// that codex reads beside its arguments can add an MCP server, a hook or a
+// command rule, change the model route or rank above the settings of the
+// attempt, and no argument removes it.
 func checkCodexHost() error {
 	path, err := codexHostConfig()
 	if err != nil {
 		return fmt.Errorf("check the configuration of codex on the host: %w", err)
 	}
 	if path != "" {
-		return fmt.Errorf("codex reads %s of the host, which can change the model route or the tools of the CLI; a codex step on a model connection does not run while it exists", path)
+		return fmt.Errorf("codex reads %s of the host, which can change the model route, the tools or the commands of the CLI; a codex step on a model connection does not run while it exists", path)
 	}
 	return nil
 }

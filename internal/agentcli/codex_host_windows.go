@@ -23,9 +23,9 @@ const (
 
 // codexHostConfig returns the first configuration of the host that codex
 // reads on Windows, whatever its CODEX_HOME, or "": the registry value that
-// names its requirements, and the configuration and the requirements of the
-// system in ProgramData. codex on Windows reads no managed configuration of
-// CODEX_HOME.
+// names its requirements, and the configuration, the requirements, the
+// hooks and the command rules of the system in ProgramData. codex on Windows
+// reads no managed configuration of CODEX_HOME.
 func codexHostConfig() (string, error) {
 	key, err := winreg.OpenKey(winreg.LOCAL_MACHINE, codexRequirementsPolicyKey, winreg.QUERY_VALUE|winreg.WOW64_64KEY)
 	switch {
@@ -39,7 +39,10 @@ func codexHostConfig() (string, error) {
 		return "", err
 	}
 	dir := codexSystemDir()
-	return firstHostConfig([]string{filepath.Join(dir, "config.toml"), filepath.Join(dir, "requirements.toml")})
+	return firstHostConfig([]string{
+		filepath.Join(dir, "config.toml"), filepath.Join(dir, "requirements.toml"),
+		filepath.Join(dir, "hooks.json"), filepath.Join(dir, "rules", "*.rules"),
+	})
 }
 
 // codexHostSkills returns the folder of the skills of the system that codex

@@ -927,16 +927,17 @@ of the kind `auth_required` or `rate_limited` of the gateway of Spec 094 keeps i
 
 Some configuration and some skills of codex do not come from `CODEX_HOME` or `HOME`, and an argument
 cannot override them: a configuration of the system, a managed configuration that ranks above the
-arguments, requirements that can name a provider, a model catalog or a configuration server, and
-the skills of the system. Such a file can add an MCP server, change the model route or give the
-model a skill. While the host has one, a step of `codex` fails before its CLI starts, and the error
-names the file. Dagu looks for these, as codex finds them:
+arguments, requirements that can name a provider, a model catalog or a configuration server, the
+hooks and the command rules of the system, which load also with no configuration of the system,
+and the skills of the system. Such a file can add an MCP server or a hook, allow a command, change
+the model route or give the model a skill. While the host has one, a step of `codex` fails before
+its CLI starts, and the error names the file. Dagu looks for these, as codex finds them:
 
 | OS | Files and folders |
 | --- | --- |
-| Linux and macOS | `/etc/codex/config.toml`, `/etc/codex/managed_config.toml`, `/etc/codex/requirements.toml`, `/etc/codex/skills` |
+| Linux and macOS | `/etc/codex/config.toml`, `/etc/codex/managed_config.toml`, `/etc/codex/requirements.toml`, `/etc/codex/hooks.json`, `/etc/codex/rules/*.rules`, `/etc/codex/skills` |
 | macOS | Also the managed preferences of the domain `com.openai.codex` in `/Library/Managed Preferences` |
-| Windows | `config.toml`, `requirements.toml` and `skills` in the folder `OpenAI\Codex` of ProgramData, and the registry value `HKLM\SOFTWARE\Policies\OpenAI\Codex\RequirementsPath`, which names other requirements |
+| Windows | `config.toml`, `requirements.toml`, `hooks.json`, `rules\*.rules` and `skills` in the folder `OpenAI\Codex` of ProgramData, and the registry value `HKLM\SOFTWARE\Policies\OpenAI\Codex\RequirementsPath`, which names other requirements |
 
 A file whose presence Dagu cannot read counts as present.
 

@@ -779,12 +779,12 @@ DeepSeek Harness (dsh) 0.3.0-rc.2, droid 1.33.0, gemini CLI 0.73.0, goose
   controls the host; Dagu detects only the files of the next item.
 - The adapters of `codex`, `copilot`, `droid`, `gemini`, `goose`, `kilo`,
   and `opencode` name the configuration files of the host that the CLI reads
-  beside its switches and that can change its route or its tools, as the
-  section of the provider in [Spec 091](091-agent-node.md) lists them. An
-  attempt of such a CLI on a model connection, by `agent.run` or
-  `harness.run`, fails before the CLI starts while the host has one, and
-  the error names the file. An attempt on the CLI's own sign-in makes no
-  such check.
+  beside its switches and that can change its route, its tools, or the
+  commands that it runs, as the section of the provider in [Spec
+  091](091-agent-node.md) lists them. An attempt of such a CLI on a model
+  connection, by `agent.run` or `harness.run`, fails before the CLI starts
+  while the host has one, and the error names the file. An attempt on the
+  CLI's own sign-in makes no such check.
 - A harness step that runs in a container, by its own `container` or
   the DAG's (Spec 067), cannot use a model connection yet, as RFC 026
   refuses `mcp_servers` there. Such a step fails validation with
