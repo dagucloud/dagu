@@ -251,8 +251,31 @@ func (a *API) GetSkillFile(ctx context.Context, request api.GetSkillFileRequestO
 		body:     body,
 		size:     file.Size,
 		filename: sanitizeFilename(path.Base(rel)),
-		etag:     `"` + sk.Hash + `"`,
+		hash:     sk.Hash,
 	}, nil
+}
+
+// GetSkillFileData returns the content of one file of a skill and the hash of
+// the skill, as GetSkillFile reads them.
+func (a *API) GetSkillFileData(ctx context.Context, name, filePath string) ([]byte, string, error) {
+	resp, err := a.GetSkillFile(ctx, api.GetSkillFileRequestObject{Name: name, Params: api.GetSkillFileParams{Path: filePath}})
+	if err != nil {
+		return nil, "", err
+	}
+	file, ok := resp.(*skillFileResponse)
+	if !ok {
+		return nil, "", fmt.Errorf("unexpected skill file response %T", resp)
+	}
+	defer func() { _ = file.body.Close() }()
+	data := make([]byte, file.size)
+	if _, err := io.ReadFull(file.body, data); err != nil {
+		if errors.Is(err, skill.ErrFileChanged) {
+			return nil, "", errSkillChanged
+		}
+		logger.Error(ctx, "Failed to read skill file", tag.Name(name), tag.Error(err))
+		return nil, "", errFailedToReadSkill
+	}
+	return data, file.hash, nil
 }
 
 // PutSkillFile writes one file of references/, assets/ or scripts/.
@@ -490,7 +513,7 @@ type skillFileResponse struct {
 	body     io.ReadCloser
 	size     int64
 	filename string
-	etag     string
+	hash     string
 }
 
 func (r *skillFileResponse) VisitGetSkillFileResponse(w http.ResponseWriter) error {
@@ -498,7 +521,7 @@ func (r *skillFileResponse) VisitGetSkillFileResponse(w http.ResponseWriter) err
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(r.size, 10))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", r.filename))
-	w.Header().Set("ETag", r.etag)
+	w.Header().Set("ETag", `"`+r.hash+`"`)
 	w.WriteHeader(http.StatusOK)
 	if _, err := io.Copy(w, r.body); err != nil {
 		logger.Warn(r.ctx, "Skill file stream ended early", tag.Error(err))
