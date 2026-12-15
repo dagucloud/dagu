@@ -1717,7 +1717,7 @@ directory](#working-directory), with the prompt as its stdin.
 | `--no-custom-instructions` | No instruction file of the user or the project, such as `AGENTS.md` or `.github/copilot-instructions.md`, reaches the model. |
 | `--usage-output-file <file>` | When it exits, the CLI writes the token counts of the attempt to a new file of the config folder of the attempt. |
 | `--available-tools=<names>` | The model gets only these tools: the built-in tools of the step, then `dagu-<name>` and `dagu_gateway-<tool>` for the tools of the loopback servers of the attempt. An empty list gives none. So the model gets no shell, no `sql`, and no tool `skill` or `task`, in which the CLI would list the skills, commands and agents of the project. |
-| `--disable-builtin-mcps` | No MCP server that the CLI brings loads. |
+| `--disable-builtin-mcps` | No MCP server that the CLI brings loads. The argument does not cover `computer-use`, which is off in the new `COPILOT_HOME` of the attempt. |
 
 The config folder of the attempt is the `COPILOT_HOME` of the CLI ([Spec
 093](093-model-connections.md#clis)), where it keeps its own state. So no configuration, sign-in,
