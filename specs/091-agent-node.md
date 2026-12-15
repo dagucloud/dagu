@@ -416,7 +416,8 @@ mounts, as for [`claude`](#skills-of-claude), or through the tools `load_skill` 
 A text agent, and an ACP agent that runs on this host, get the skills as `harness.run` gives them
 ([Spec 067](067-harness.md#skills)): a copy of each skill in the skills folder of its CLI in the
 working directory of the step, where the agent runs, and a line at the end of the prompt that names
-the `SKILL.md` of each copy. A remote ACP agent lacks a skill delivery.
+the `SKILL.md` of each copy. These skills count in the rule of Spec 067 that gives a skill name one
+source in a DAG. A remote ACP agent lacks a skill delivery.
 
 On a worker, the agent of a step gets every file of each skill from the coordinator, which reads the
 skills directory of the run's project. This holds for a step of the DAG of the dispatched attempt and
@@ -2822,6 +2823,8 @@ The run view shows the same sections, read-only.
 - a skill that does not exist, a skill that breaks the format of Spec 096, or an item of `skills` that is not a name.
   See [Spec 090](090-agent-tools.md).
 - an entry of `dags` named `load_skill` or `read_skill_file` on a step that has the tool `load_skill`
+- a skill of a text agent or a local ACP agent whose name another step of the DAG takes from GitHub
+  ([Spec 067](067-harness.md#skills))
 - a `shell` entry with no `allow`, or a pattern that matches all commands
 - an `output_schema` that is not closed, above 100000 bytes, with a property named `tool_calls` or a
   property name that an output reference cannot name, or beside another form of named outputs

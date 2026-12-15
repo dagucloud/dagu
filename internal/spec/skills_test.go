@@ -514,6 +514,26 @@ func TestHarnessStepSkills(t *testing.T) {
 `,
 			`declared from both the skills directory and "owner/repo"`,
 		},
+		// A text agent of agent.run gets its skills in the working directory
+		// too (Spec 091 "Skills").
+		"one source per name with a text agent": {
+			`
+steps:
+  - id: summarize
+    action: agent.run
+    with:
+      provider: kiro
+      prompt: Summarize.
+      skills: [refund-policy]
+  - id: implement
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Implement.
+      skills: [{source: owner/repo, name: refund-policy}]
+`,
+			`declared from both the skills directory and "owner/repo"`,
+		},
 	} {
 		_, err := spec.LoadYAML(t.Context(), []byte(tc.yaml), spec.WithDAGsDir(dir))
 		require.ErrorContains(t, err, tc.want, name)
