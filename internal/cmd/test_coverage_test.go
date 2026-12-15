@@ -225,6 +225,26 @@ func TestCoverageGapsResolveSymlinks(t *testing.T) {
 	assert.Len(t, gaps.gaps(), 1)
 }
 
+// A relative report path and an absolute symbolic link to it are one DAG file.
+func TestCoverageGapsResolveRelativeSymlinks(t *testing.T) {
+	// given a target and an absolute symbolic link, reported by relative path
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.WriteFile("target.yaml", []byte("steps: []\n"), 0o600))
+	if err := os.Symlink(filepath.Join(dir, "target.yaml"), filepath.Join(dir, "alias.yaml")); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	// when both are added
+	var gaps coverageGaps
+	gaps.add("target.yaml", []stepCoverage{{label: "a", reached: true, asserted: true}, {label: "b"}})
+	gaps.add("alias.yaml", []stepCoverage{{label: "a", reached: true, asserted: true}, {label: "b", reached: true, asserted: true}})
+
+	// then they aggregate into one entry, so the gap of one case is closed by the other
+	assert.Empty(t, gaps.gaps())
+	assert.Len(t, gaps.dags, 1)
+}
+
 // A step labelled like a handler does not hide the handler's gap.
 func TestCoverageGapsSeparateHandlerLabels(t *testing.T) {
 	t.Parallel()

@@ -81,7 +81,10 @@ func (g *coverageGaps) add(dag string, cov []stepCoverage) {
 	}
 	// A symbolic link and its target are one DAG file.
 	key := dag
-	if resolved, err := filepath.EvalSymlinks(dag); err == nil {
+	if abs, err := filepath.Abs(dag); err == nil {
+		key = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(key); err == nil {
 		key = resolved
 	}
 	i := slices.IndexFunc(g.dags, func(d *dagCoverage) bool { return d.key == key })
