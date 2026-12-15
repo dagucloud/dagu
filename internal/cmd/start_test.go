@@ -22,6 +22,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -1269,4 +1270,24 @@ func TestStartRemovesItsBuildEnvFile(t *testing.T) {
 
 	_, err = os.Stat(strings.TrimPrefix(env[0], buildenv.PresolvedEnvFileKey+"="))
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A Dagu process that launches a run passes the command the run's definition
+// ID, and the run is filed under it. The run's steps must not inherit it: a
+// step that enqueues another DAG would file that run under this DAG's name.
+func TestStartStepsDoNotInheritDefinitionID(t *testing.T) {
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, `steps:
+  - name: probe
+    run: printf '%s' "${DAGU_DAG_DEFINITION_ID:-none}"
+    output: INHERITED
+`)
+	t.Setenv(runenv.EnvKeyDAGDefinitionID, "launched")
+
+	th.RunCommand(t, cmd.Start(), test.CmdTest{
+		Args: []string{"start", "--run-id=probe", dag.Location},
+	})
+
+	status := readRunStatus(t, th, "launched", "probe")
+	require.Equal(t, "INHERITED=none", outputVariable(t, status.Nodes[0], "INHERITED"))
 }

@@ -77,9 +77,9 @@ type Context struct {
 	// in the default project's store, where the server reads them (see
 	// connectionEventsOf). It is nil when that store is off or cannot open.
 	connectionEvents *eventstore.Service
-	// runPlaced is set for a run that a Dagu process launched after it
-	// placed the run on this host (runenv.EnvKeyRunPlaced).
-	runPlaced bool
+	// launch is what the Dagu process that launched this command passed to
+	// it through the environment.
+	launch launchEnv
 	// instance identifies a server process; profile is what it holds on its
 	// profile, and records are its discovery records.
 	instance serverInstance
@@ -948,10 +948,10 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 			}()
 		}
 
-		// The marker leaves the environment before the configuration copies
-		// it, so no step of the run inherits it.
-		runPlaced := claimRunPlaced()
-		ctx, err := newContext(cmd, flags, runPlaced)
+		// The launch values leave the environment before the configuration
+		// copies it, so no step of the run inherits them.
+		launch := claimLaunchEnv()
+		ctx, err := newContext(cmd, flags, launch.runPlaced)
 		if errors.Is(err, errProjectFlagUnknown) {
 			return cmd.FlagErrorFunc()(cmd, err)
 		}
@@ -968,7 +968,7 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		if ctx, err = ctx.inLibraryOf(args); err != nil {
 			return err
 		}
-		ctx.runPlaced = runPlaced
+		ctx.launch = launch
 		return runFunc(ctx, args)
 	}
 

@@ -5,7 +5,6 @@ package cmd
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 
@@ -100,10 +99,6 @@ func (o runOptions) withTestOptions(agentOpts agent.Options) agent.Options {
 	agentOpts.SkipWaits = o.skipWaits
 	agentOpts.KeepWaits = o.keepWaits
 	return agentOpts
-}
-
-func dagDefinitionIDFromEnv() string {
-	return os.Getenv(runenv.EnvKeyDAGDefinitionID)
 }
 
 func parallelItemFromEnv(env []string) string {
