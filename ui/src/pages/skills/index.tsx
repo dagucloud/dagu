@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Download, FileText, Plus } from 'lucide-react';
+import { Download, FileText } from 'lucide-react';
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { components } from '@/api/v1/schema';
@@ -13,6 +13,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useErrorModal } from '@/components/ui/error-modal';
+import { useSimpleToast } from '@/components/ui/simple-toast';
 import {
   Table,
   TableBody,
@@ -26,6 +27,7 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { useRequestProject } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { AddSkill } from './AddSkill';
 import { downloadSkills, SKILL_DOWNLOAD_MAX } from './api';
 import { LinkedProjectScope } from './LinkedProjectScope';
 import { NewSkillDialog } from './NewSkillDialog';
@@ -54,6 +56,7 @@ function Skills(): React.ReactElement {
   const canWrite = useCanWriteSkills();
   const project = useRequestProject();
   const [picked, setPicked] = React.useState<ReadonlySet<string>>(new Set());
+  const { showToast } = useSimpleToast();
   const [creating, setCreating] = React.useState(false);
   const [downloading, setDownloading] = React.useState(false);
 
@@ -115,9 +118,13 @@ function Skills(): React.ReactElement {
       <EmptyState
         icon={<FileText />}
         title={ts('No skills yet')}
-        description={ts(
-          'A skill is a folder of the skills directory with a SKILL.md file. Create one here or add the folder to the directory.'
-        )}
+        description={
+          canWrite
+            ? ts(
+                'Drop a folder, SKILL.md or ZIP here, or use Add skill to import from GitHub or start from scratch.'
+              )
+            : ts('Read-only: your role cannot change skills.')
+        }
       />
     );
   } else {
@@ -182,24 +189,35 @@ function Skills(): React.ReactElement {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button
-            size="sm"
-            disabled={pickedNames.length === 0 || tooMany || downloading}
-            onClick={() => void download()}
-          >
-            <Download />
-            {ts('Download ({count})', { count: pickedNames.length })}
-          </Button>
-          {canWrite && (
+          {pickedNames.length > 0 && (
             <Button
               size="sm"
-              variant="primary"
-              disabled={!list.data}
-              onClick={() => setCreating(true)}
+              disabled={tooMany || downloading}
+              onClick={() => void download()}
             >
-              <Plus />
-              {ts('New skill')}
+              <Download />
+              {ts('Download ({count})', { count: pickedNames.length })}
             </Button>
+          )}
+          {canWrite && (
+            <AddSkill
+              key={JSON.stringify([remoteNode, project])}
+              disabled={!list.data || creating}
+              project={project}
+              remoteNode={remoteNode}
+              existing={skills}
+              onCreate={() => setCreating(true)}
+              onImported={(names) => {
+                if (names.length)
+                  showToast(
+                    names.length === 1
+                      ? ts('Imported {name}.', { name: names[0]! })
+                      : ts('Imported {count} skills.', { count: names.length }),
+                    { variant: 'success' }
+                  );
+                void list.mutate();
+              }}
+            />
           )}
         </div>
       </div>

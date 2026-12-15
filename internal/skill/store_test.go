@@ -1157,3 +1157,44 @@ func TestPartialSkillIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, s.Valid(), "%v", s.Issues)
 }
+
+func TestImportSkill(t *testing.T) {
+	ctx := t.Context()
+	store := newStore(t)
+	files := []skill.ImportFile{{Path: skill.FileName, Content: []byte(good)}, {Path: "scripts/show.sh", Content: []byte("echo example")}}
+	before, err := store.Import(ctx, "demo", files, skill.Precondition{MustNotExist: true}, false)
+	require.NoError(t, err)
+	replace := skill.Precondition{IfMatch: before.Hash}
+	for _, bad := range []skill.ImportFile{
+		{Path: "assets/../other", Content: []byte("oops")},
+		{Path: "scripts/bad", Content: []byte{0xff}},
+		{Path: "scripts/SHOW.sh"},
+		{Path: "SKILL.md"},
+		{Path: "scripts/show.sh/child"},
+	} {
+		_, err := store.Import(ctx, "demo", append(files, bad), replace, false)
+		require.ErrorAs(t, err, new(*skill.InvalidError))
+		got, err := store.Read("demo")
+		require.NoError(t, err)
+		require.Equal(t, before.Hash, got.Hash)
+	}
+	_, err = store.Import(ctx, "demo", files[:1], skill.Precondition{IfMatch: "old"}, false)
+	require.ErrorAs(t, err, new(*skill.ConflictError))
+	preview, err := store.Import(ctx, "demo", files[:1], replace, true)
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		require.ErrorAs(t, err, new(*skill.ConflictError))
+		return
+	}
+	require.NoError(t, err)
+	unchanged, err := store.Read("demo")
+	require.NoError(t, err)
+	require.Equal(t, before.Hash, unchanged.Hash)
+	after, err := store.Import(ctx, "demo", files[:1], replace, false)
+	require.NoError(t, err)
+	require.Equal(t, preview.Hash, after.Hash)
+	got, err := store.Read("demo")
+	require.NoError(t, err)
+	require.Equal(t, after.Hash, got.Hash)
+	require.Len(t, got.Files, 1)
+	require.Equal(t, skill.FileName, got.Files[0].Path)
+}
