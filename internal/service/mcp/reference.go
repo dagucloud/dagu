@@ -12,9 +12,9 @@ import (
 
 const instructions = `Dagu exposes a compact MCP surface for DAG workflow operations.
 
-Use dagu_read for current state, Wiki pages, and trusted reference resources.
+Use dagu_read for current state, Wiki pages, skills, and trusted reference resources.
 Before writing or editing DAG YAML, read dagu_read target=reference name=authoring.
-Use dagu_change with mode=preview before mode=apply when editing DAG YAML, DAG default profiles, or Wiki pages.
+Use dagu_change with mode=preview before mode=apply when editing DAG YAML, DAG default profiles, Wiki pages, or skills.
 Use dagu_execute for start, enqueue, retry, and stop. retry and stop are actions inside dagu_execute.
 When a run waits for a person, dagu_execute action=approve, reject, or push_back decides the waiting step that dagu_read target=run lists.
 To add a worker on another host, an admin uses dagu_execute action=add_worker, first without address; dagu://reference/execute-tool gives the steps.
@@ -115,14 +115,14 @@ Authoring rules:
 
 The server intentionally exposes three tools.
 
-- dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, DAG-runs, logs, list views, node inventories, connections, and reference resources.
-- dagu_change: preview or apply DAG YAML, DAG default profile, and workspace-aware Wiki changes.
+- dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, logs, list views, node inventories, connections, and reference resources.
+- dagu_change: preview or apply DAG YAML, DAG default profile, workspace-aware Wiki, and skill changes.
 - dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, or add a worker on another host.
 
 Detailed tool references:
 
 - dagu://reference/read-tool: dagu_read inputs, targets, URI mode, query parameters, outputs, and errors.
-- dagu://reference/change-tool: dagu_change preview and apply contract for DAG YAML, DAG profiles, and Wiki changes.
+- dagu://reference/change-tool: dagu_change preview and apply contract for DAG YAML, DAG profiles, Wiki, and skill changes.
 - dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, and add_worker contract.
 - dagu://reference/apps: interactive run inspector behavior for MCP Apps hosts.
 
@@ -159,8 +159,8 @@ Addressing:
 
 Fields:
 
-- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, and connection.
-- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, nodes, inventories, and connections.
+- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, and connection.
+- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, nodes, inventories, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
 - dagRunId: required for run, run_logs, step_log, foreach_items, and foreach_item. Forbidden for other targets.
 - subRunId: optional child DAG-run ID for run, run_logs, step_log, foreach_items, and foreach_item. The name and dagRunId fields identify its root run.
 - stepName: required for step_log, foreach_items, and foreach_item. Forbidden for other targets.
@@ -168,7 +168,7 @@ Fields:
 - bodyStepName: body step inside a foreach item for step_log. Requires item. Forbidden for other targets.
 - query: URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs, step_log, foreach_items, nodes, and connections.
 - workspace: all, default, or a workspace name. Optional for wiki, wiki_search, and dag_search; omitted means all accessible workspaces. Required for wiki_page, where all is not allowed. For connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted.
-- path: Wiki page path without .md, required for wiki_page; or a workbook file path on the server, required for workbook.
+- path: Wiki page path without .md, required for wiki_page; a workbook file path on the server, required for workbook; or the path of a file of a skill, such as references/guide.md, required for skill_file.
 - password: optional for workbook, the password of a protected workbook. Forbidden for other targets. It is not recorded in the audit log.
 - search: search text. Required for wiki_search and dag_search.
 - prefix: Wiki page path prefix without .md. Optional for wiki and wiki_search.
@@ -189,6 +189,9 @@ Targets:
 - wiki_page reads one Markdown Wiki page.
 - wiki_search searches accessible Wiki pages in stable path order. Continue with nextCursor while keeping search, workspace, and prefix unchanged.
 - workbook inspects an .xlsx file on the server: for each sheet its used range, detected data block, header row, headers, whether it is hidden, how many of its rows are hidden by a filter or by hand, column types, a profile of each column over up to 5000 rows (filled, blank, distinct, the values when a few repeat, min and max, and odd cells that do not read as the type, such as 未定 in a number column), row count, tables, and five typed sample rows; plus named ranges and the date system. The path is any file the server process can read and is recorded in the audit log. An optional password opens a protected workbook and is not recorded. Use the result to write xlsx.read with the right sheet, range, columns, and types.
+- skills lists the skills of the Skills page by name, the skills that break the Agent Skills format included: name, description, hash, valid, errors, warnings, fileCount, and totalBytes. A step refuses a skill that is not valid.
+- skill reads one skill: SKILL.md as content, hash, valid, errors, warnings, and files with path, size, sha256, and text.
+- skill_file reads the text of one file of a skill, such as references/guide.md, with the hash of the skill. A file that is not UTF-8 text is refused.
 - runs lists DAG-runs.
 - run reads one DAG-run. With subRunId, it reads the child run under the identified root run. A finished run carries its step outputs under outputs (bounded; see outputsOmitted and outputsError), so read the run before digging through step logs for a result. A run that failed before any step started carries the reason under error.
 - run_logs reads scheduler and step log metadata.
@@ -240,19 +243,19 @@ Errors:
 			description: "Detailed dagu_change input, output, and error reference.",
 			text: `# dagu_change reference
 
-Purpose: validate or apply DAG definition, DAG default profile, and Markdown Wiki changes.
+Purpose: validate or apply DAG definition, DAG default profile, Markdown Wiki, and skill changes.
 
 Fields:
 
 - mode: preview or apply. Defaults to preview.
-- type: upsert_dag, rename_dag, delete_dag, set_dag_profile, clear_dag_profile, upsert_wiki_page, rename_wiki_page, or delete_wiki_page. Defaults to upsert_dag.
-- name: DAG name. Required for DAG changes.
+- type: upsert_dag, rename_dag, delete_dag, set_dag_profile, clear_dag_profile, upsert_wiki_page, rename_wiki_page, delete_wiki_page, upsert_skill, delete_skill, upsert_skill_file, or delete_skill_file. Defaults to upsert_dag.
+- name: DAG name, required for DAG changes; or skill name, required for skill changes.
 - spec: complete DAG YAML. Required for upsert_dag.
 - newName: destination DAG name. Required for rename_dag.
 - profile: selectable runtime profile name. Required for set_dag_profile and forbidden for clear_dag_profile.
 - workspace: default or a named workspace. Required for Wiki changes; all is not allowed.
-- path: Wiki page or directory path without .md. Required for Wiki changes.
-- content: full Markdown content. Required for upsert_wiki_page; empty content is allowed.
+- path: Wiki page or directory path without .md. Required for Wiki changes. For upsert_skill_file and delete_skill_file, the path of a file of the skill, such as references/guide.md; required.
+- content: full Markdown content. Required for upsert_wiki_page; empty content is allowed. For upsert_skill, the whole SKILL.md with its front matter; for upsert_skill_file, the whole text of the file. Both require it.
 - newPath: destination Wiki page or directory path. Required for rename_wiki_page.
 
 Mode behavior:
@@ -264,6 +267,8 @@ Mode behavior:
 - delete_dag removes the DAG definition using Dagu's existing deletion behavior.
 - upsert_wiki_page creates a missing page or updates an existing page.
 - rename_wiki_page and delete_wiki_page support pages and directories.
+- upsert_skill writes SKILL.md: it creates a missing skill or replaces the SKILL.md of an existing one. upsert_skill_file creates or replaces one text file of an existing skill under references/, assets/, or scripts/. delete_skill_file deletes one file, or an entry that breaks the layout, such as a hidden folder; SKILL.md is not deleted alone. delete_skill deletes a skill with every file.
+- Skill changes check the content against the Agent Skills format as the Skills page does, and need developer or above. apply writes only while the skill has the version the call read; a change made meanwhile fails with conflict.
 
 Output:
 
@@ -271,13 +276,14 @@ Output:
 - DAG output has dagName, valid, and applied. Definition changes include dagUri while the target exists. Profile changes include profile, which is null when clearing.
 - A valid upsert with profile-scoped schedules includes warning code profile_scoped_schedule_requires_default and the sorted profile names. Set a matching effective default with set_dag_profile when the schedule should be active.
 - Wiki output has workspace, path, valid, applied, and wikiPageUri when the target is a page. docUri remains as a compatibility alias.
+- Skill output has skillName, path for a file, valid, and applied. An upsert also has created, updated, and the errors and warnings of the content; valid is false when an error refuses it. After an apply that writes a file, skill holds the new hash of the skill, and its valid, errors, and warnings: a step refuses a skill that is not valid.
 
 Errors:
 
 - invalid_tool_input for missing or incompatible fields, invalid paths, unknown mode, unknown type, or malformed input.
 - unauthorized when the caller cannot perform the requested write.
-- resource_not_found when a rename or delete source does not exist, or when set_dag_profile names a missing profile. A misspelled DAG name carries close existing names under details.didYouMean.
-- conflict when a DAG rename destination exists or a Wiki path conflicts with another file or directory.
+- resource_not_found when a rename or delete source does not exist, when set_dag_profile names a missing profile, or when a skill change names a skill or a skill file that does not exist. A skill file needs its skill; create the skill with upsert_skill first. A misspelled DAG name carries close existing names under details.didYouMean.
+- conflict when a DAG rename destination exists, a Wiki path conflicts with another file or directory, or a skill changed during the change.
 - internal_error for unexpected failures.`,
 		},
 		{
