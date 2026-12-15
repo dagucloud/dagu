@@ -1277,11 +1277,15 @@ func TestStartRemovesItsBuildEnvFile(t *testing.T) {
 // step that enqueues another DAG would file that run under this DAG's name.
 func TestStartStepsDoNotInheritDefinitionID(t *testing.T) {
 	th := test.SetupCommand(t)
-	dag := th.DAG(t, `steps:
+	probe := test.ForOS(
+		`printf '%s' "${DAGU_DAG_DEFINITION_ID:-none}"`,
+		`if ($env:DAGU_DAG_DEFINITION_ID) { Write-Output $env:DAGU_DAG_DEFINITION_ID } else { Write-Output 'none' }`,
+	)
+	dag := th.DAG(t, fmt.Sprintf(`steps:
   - name: probe
-    run: printf '%s' "${DAGU_DAG_DEFINITION_ID:-none}"
+    run: %q
     output: INHERITED
-`)
+`, probe))
 	t.Setenv(runenv.EnvKeyDAGDefinitionID, "launched")
 
 	th.RunCommand(t, cmd.Start(), test.CmdTest{
