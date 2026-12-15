@@ -11,8 +11,7 @@ func init() {
 		Name: "cursor",
 		Harness: Invocation{
 			Binary: "cursor-agent", FoldScript: true, WorkDirOption: "workspace",
-			Prompt:   Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"},
-			Defaults: map[string]any{"output-format": "text"},
+			Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"},
 		},
 		SkillAgent: &SkillAgent{ID: "cursor"},
 	})

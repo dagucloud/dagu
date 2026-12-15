@@ -25,7 +25,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 
 Codex defaults to `skip_git_repo_check: true`, so its default invocation includes `--skip-git-repo-check`. Set `skip_git_repo_check: false` or `skip-git-repo-check: false` to omit it.
 
-Cursor defaults to `output_format: text`, and Goose defaults to `quiet: true`. Explicit values in `with` override these defaults.
+Goose defaults to `quiet: true`. An explicit value in `with` overrides this default.
 
 Kilo defaults to `auto: true`, so `provider: kilo` runs unattended. Set `auto: false` to disable automatic approval explicitly.
 

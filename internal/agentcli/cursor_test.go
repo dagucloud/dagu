@@ -6,8 +6,8 @@ package agentcli
 import "testing"
 
 // harness.run passes cursor-agent the prompt with the script after it as
-// -p, and asks for text output.
+// -p.
 func TestCursorHarnessRun(t *testing.T) {
 	t.Parallel()
-	requireHarnessRun(t, "cursor", nil, "cursor-agent", []string{"-p", "hello\n\ncontext", "--output-format", "text"}, "")
+	requireHarnessRun(t, "cursor", nil, "cursor-agent", []string{"-p", "hello\n\ncontext"}, "")
 }
