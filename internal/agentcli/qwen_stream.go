@@ -268,8 +268,3 @@ func qwenGatewayMissed(t Transcript, reached bool) string {
 	}
 	return ""
 }
-
-// qwenToolCalls is the ToolCalls of qwen, whose stream lists each call.
-func qwenToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
-}

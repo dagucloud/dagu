@@ -98,7 +98,7 @@ func TestKiloStream(t *testing.T) {
 			transcript, err := parseKiloStream(strings.NewReader(strings.Join(tc.lines, "\n")+"\n"), tc.exitCode)
 			require.NoError(t, err)
 			assert.Equal(t, tc.text, transcript.Text)
-			assert.Equal(t, tc.calls, kiloToolCalls(transcript, nil))
+			assert.Equal(t, tc.calls, registry["kilo"].Agent.ToolCalls(transcript, nil))
 			assert.Equal(t, tc.reason, transcript.Outcome.Reason)
 			assert.Contains(t, transcript.Outcome.Detail, tc.failure)
 			assert.Equal(t, tc.usage, transcript.Usage)

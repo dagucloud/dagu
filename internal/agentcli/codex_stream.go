@@ -26,10 +26,10 @@ import (
 // needs no call of a tool, so it stays a success.
 func codexMissed(server string) func(t Transcript, reached bool) string {
 	return func(t Transcript, reached bool) string {
-		if t.Outcome.Kind == ir.AgentKindOK || reached {
+		if t.Outcome.Kind == ir.AgentKindOK {
 			return ""
 		}
-		return "the CLI sent no request with the secret of the attempt to the " + server
+		return unreached(server, reached)
 	}
 }
 

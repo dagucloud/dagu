@@ -18,7 +18,7 @@ import (
 func TestRelayEnvironmentReplacesTheRouteOfTheDeployment(t *testing.T) {
 	t.Parallel()
 
-	env := relayEnvironment([]string{
+	env := claudeRelayEnvironment([]string{
 		"PATH=/usr/bin",
 		"ANTHROPIC_BASE_URL=http://egress-proxy:8080",
 		"ANTHROPIC_API_KEY=placeholder-of-the-proxy",
@@ -85,7 +85,9 @@ func TestClaudeArgsTools(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			args := claudeInvocation{prompt: "Review.", system: "Be brief.", tools: tc.tools, mcp: []string{"--strict-mcp-config", "--mcp-config", "/tmp/mcp.json"}}.args()
+			command, err := claudeCommand(Input{Prompt: "Review.", System: "Be brief.", Tools: tc.tools, MCP: Delivery{Args: []string{"--strict-mcp-config", "--mcp-config", "/tmp/mcp.json"}}})
+			require.NoError(t, err)
+			args := command.Args
 			start := slices.Index(args, "--append-system-prompt") + 2
 			end := slices.Index(args, "--strict-mcp-config")
 			assert.Equal(t, tc.want, args[start:end])
@@ -96,10 +98,11 @@ func TestClaudeArgsTools(t *testing.T) {
 // The system text passes as written, its white space included.
 func TestClaudeArgsSystem(t *testing.T) {
 	t.Parallel()
-	args := claudeInvocation{prompt: "Review.", system: " Be brief.\n\n", mcp: []string{"--strict-mcp-config", "--mcp-config", "/tmp/mcp.json"}}.args()
-	i := slices.Index(args, "--append-system-prompt")
+	command, err := claudeCommand(Input{Prompt: "Review.", System: " Be brief.\n\n"})
+	require.NoError(t, err)
+	i := slices.Index(command.Args, "--append-system-prompt")
 	require.GreaterOrEqual(t, i, 0)
-	assert.Equal(t, " Be brief.\n\n", args[i+1])
+	assert.Equal(t, " Be brief.\n\n", command.Args[i+1])
 }
 
 // harness.run passes the prompt to claude with -p and the script on stdin.

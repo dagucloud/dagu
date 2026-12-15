@@ -209,30 +209,3 @@ func geminiToolName(name string) string {
 	}
 	return name
 }
-
-// geminiToolCalls is the ToolCalls of gemini, whose stream lists each call
-// of the model.
-func geminiToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
-}
-
-// geminiBridgeMissed is the BridgeMissed of gemini. The CLI connects to its
-// MCP servers before its first model request, and runs on without a server
-// that it cannot reach or that refuses its secret, with no event about it,
-// so the bridge decides: an attempt missed it when the bridge got no
-// request with the secret.
-func geminiBridgeMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the tool bridge"
-}
-
-// geminiGatewayMissed is the GatewayMissed of gemini, which the gateway
-// decides as the bridge decides geminiBridgeMissed.
-func geminiGatewayMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the MCP gateway"
-}

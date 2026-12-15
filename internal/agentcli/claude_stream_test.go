@@ -4,7 +4,6 @@
 package agentcli
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 
@@ -15,8 +14,7 @@ import (
 
 func readStream(text string) *claudeStream {
 	stream := &claudeStream{}
-	_, _ = stream.Write([]byte(text))
-	stream.Flush()
+	_ = eachLine(strings.NewReader(text), stream.readLine, func() {})
 	return stream
 }
 
@@ -36,30 +34,10 @@ not json at all
 	assert.Equal(t, ir.AgentKindOK, classifyClaude(0, stream).Kind)
 }
 
-// A line that spans writes is read whole. A CLI that writes no line end
-// cannot fill the memory of the process: a line over the limit is dropped,
-// and the next line is read.
-func TestClaudeStreamLines(t *testing.T) {
-	t.Parallel()
-	stream := &claudeStream{}
-	for _, chunk := range []string{`{"type":"result","sub`, `type":"success","is_error":false}`, "\n"} {
-		_, _ = stream.Write([]byte(chunk))
-	}
-	require.NotNil(t, stream.result)
-
-	stream = &claudeStream{}
-	_, _ = stream.Write(bytes.Repeat([]byte("a"), maxStreamLine/2))
-	_, _ = stream.Write(bytes.Repeat([]byte("a"), maxStreamLine/2+1))
-	assert.Empty(t, stream.partial, "the stream keeps no byte of the long line")
-	_, _ = stream.Write([]byte("end of the long line\n" + `{"type":"result","subtype":"error_max_turns","is_error":true}` + "\n"))
-	require.NotNil(t, stream.result)
-	assert.Equal(t, "error_max_turns", stream.result.Subtype)
-}
-
 // The first event system/init tells whether the CLI reached the server dagu
-// of the tool bridge: only the status connected counts, also when the event
-// spans writes, and a later event changes nothing. claudeWatch, which reads
-// the lines of a running CLI, gives the same verdict for that event.
+// of the tool bridge: only the status connected counts, and a later event
+// changes nothing. claudeWatch, which reads the lines of a running CLI,
+// gives the same verdict for that event.
 func TestClaudeStreamInit(t *testing.T) {
 	t.Parallel()
 	for servers, connected := range map[string]bool{
@@ -70,12 +48,9 @@ func TestClaudeStreamInit(t *testing.T) {
 		`[{"name":"dagu_gateway","status":"connected"}]`:                              false,
 		`[]`: false,
 	} {
-		stream := &claudeStream{}
 		text := "not json\n" + `{"type":"system","subtype":"init","mcp_servers":` + servers + "}\n" +
 			`{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"` + map[bool]string{true: "failed", false: "connected"}[connected] + `"}]}` + "\n"
-		_, _ = stream.Write([]byte(text[:30]))
-		_, _ = stream.Write([]byte(text[30:]))
-		stream.Flush()
+		stream := readStream(text)
 		require.NotNil(t, stream.connected, servers)
 		assert.Equal(t, connected, stream.connected["dagu"], servers)
 

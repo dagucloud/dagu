@@ -50,11 +50,13 @@ func init() {
 			Build: deepseekCommand,
 			Read:  parseDeepseekStream,
 			// dsh has a shell, but no allow or deny list of its commands.
-			Tools:         &deepseekTools,
-			Skills:        SkillFiles{Dir: deepseekSkillsDir},
-			Turns:         RelayTurns{IsTurn: deepseekTurn},
-			BridgeMissed:  deepseekBridgeMissed,
-			GatewayMissed: deepseekGatewayMissed,
+			Tools:  &deepseekTools,
+			Skills: SkillFiles{Dir: deepseekSkillsDir},
+			Turns:  RelayTurns{IsTurn: deepseekTurn},
+			// dsh reports no server that it cannot reach, answers without
+			// its tools, and can exit 0.
+			BridgeMissed:  bridgeUnreached,
+			GatewayMissed: gatewayUnreached,
 			ToolCalls:     deepseekToolCalls,
 		},
 	})
@@ -376,26 +378,4 @@ func deepseekCallTimeout(timeout time.Duration) int64 {
 		return deepseekMaxCallMs
 	}
 	return ms
-}
-
-// deepseekBridgeMissed is the BridgeMissed of dsh. The CLI connects each
-// MCP server when it starts. It reports no server that it cannot reach,
-// answers without its tools, and can exit 0. So the bridge decides, whatever
-// the outcome: the attempt missed it when it got no request with the secret
-// of the attempt.
-func deepseekBridgeMissed(_ Transcript, reached bool) string {
-	return deepseekMissed("tool bridge", reached)
-}
-
-// deepseekGatewayMissed is the GatewayMissed of dsh, which the MCP gateway
-// decides as the bridge decides deepseekBridgeMissed.
-func deepseekGatewayMissed(_ Transcript, reached bool) string {
-	return deepseekMissed("MCP gateway", reached)
-}
-
-func deepseekMissed(server string, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the " + server
 }

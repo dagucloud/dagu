@@ -97,7 +97,7 @@ func TestGooseStream(t *testing.T) {
 			transcript, err := parseGooseStream(strings.NewReader(strings.Join(tc.lines, "\n")+"\n"), tc.exitCode)
 			require.NoError(t, err)
 			assert.Equal(t, tc.text, transcript.Text)
-			assert.Equal(t, tc.calls, gooseToolCalls(transcript, nil))
+			assert.Equal(t, tc.calls, registry["goose"].Agent.ToolCalls(transcript, nil))
 			assert.Equal(t, tc.structured, string(transcript.Structured))
 			assert.Equal(t, tc.kind, transcript.Outcome.Kind)
 			assert.Equal(t, tc.reason, transcript.Outcome.Reason)

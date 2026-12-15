@@ -258,12 +258,6 @@ func copilotServerMissed(t Transcript, server, label string) string {
 	return "the CLI did not report " + label + " as connected"
 }
 
-// copilotToolCalls is the ToolCalls of copilot, whose stream reports each
-// call when it starts.
-func copilotToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
-}
-
 // copilotUsageReport is the part of the usage file of copilot that Dagu
 // reads: the counts of each model of the session.
 type copilotUsageReport struct {

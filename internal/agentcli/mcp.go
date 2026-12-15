@@ -21,6 +21,10 @@ const (
 	GatewayServer = "dagu_gateway"
 )
 
+// mcpConnectedStatus is the status that the stream of a CLI gives an MCP
+// server that the CLI reached.
+const mcpConnectedStatus = "connected"
+
 // MCP gives the CLI the loopback MCP servers of an attempt: the tool bridge
 // and the MCP gateway.
 type MCP struct {

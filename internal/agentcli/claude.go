@@ -46,7 +46,7 @@ func init() {
 			Turns:         CLITurns{},
 			BridgeMissed:  claudeBridgeMissed,
 			GatewayMissed: claudeGatewayMissed,
-			ToolCalls:     claudeToolCalls,
+			ToolCalls:     streamCalls,
 		},
 	})
 }
@@ -84,22 +84,22 @@ func useClaudeConnection(a *Attempt, route Route) {
 // and credential of claude, routing that no settings file overrides, and
 // configDir as its config directory.
 func claudeEnvironment(env []string, route Route, secret, configDir string) []string {
-	env = slices.DeleteFunc(relayEnvironment(env, route.BaseURL, secret), func(entry string) bool {
+	env = slices.DeleteFunc(claudeRelayEnvironment(env, route.BaseURL, secret), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		return strings.EqualFold(key, claudeConfigDirEnv) || strings.EqualFold(key, claudeHostRoutingEnv)
 	})
 	return append(env, claudeConfigDirEnv+"="+configDir, claudeHostRoutingEnv+"=1")
 }
 
-// relayEnvironment returns the environment of the CLI for an attempt with a
-// relay: the base URL of the relay, the relay secret as the placeholder key, and
-// NO_PROXY with 127.0.0.1 and localhost added, so that a proxy of the deployment
-// never gets a request for the relay. It drops each variable of the environment
-// that can give the CLI another route or another credential: the names that
-// start with ANTHROPIC_ or CLAUDE_CODE_USE_, and CLAUDE_CODE_OAUTH_TOKEN, in
-// any letter case, as Windows reads them. The step gets no model route of
-// the egress proxy.
-func relayEnvironment(env []string, baseURL, secret string) []string {
+// claudeRelayEnvironment returns the environment of the CLI for an attempt
+// with a relay: the base URL of the relay, the relay secret as the
+// placeholder key, and NO_PROXY with 127.0.0.1 and localhost added, so that
+// a proxy of the deployment never gets a request for the relay. It drops
+// each variable of the environment that can give the CLI another route or
+// another credential: the names that start with ANTHROPIC_ or
+// CLAUDE_CODE_USE_, and CLAUDE_CODE_OAUTH_TOKEN, in any letter case, as
+// Windows reads them. The step gets no model route of the egress proxy.
+func claudeRelayEnvironment(env []string, baseURL, secret string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
@@ -179,94 +179,50 @@ const (
 // the skills.
 const claudeSkillsDir = ".claude/skills"
 
-// claudeInvocation is what the command of one attempt of an agent.run step
-// with the provider claude needs. A key of the step never becomes a free
-// flag of the CLI.
-type claudeInvocation struct {
-	prompt string
-	model  string
-	// effort is empty when the step has no key effort.
-	effort string
-	// system passes as written. It is empty when the step has no key
-	// system, or one that adds no text.
-	system string
-	// tools holds the tool keys of the step. It is nil when the step has
-	// none.
-	tools *ir.AgentCLIConfig
-	// serverRules are the allow rules of the tools of the loopback MCP
-	// servers of the attempt, and mcp the arguments that give the CLI those
-	// servers.
-	serverRules []string
-	mcp         []string
-	// agentDir is the agent directory of the mounted skills. It is empty
-	// when the step has no skill.
-	agentDir string
-	// maxTurns is nil when the step has no key max_tool_iterations.
-	maxTurns *int
-	// jsonSchema is the output_schema of the step as one line of JSON. It
-	// is empty when the step has none.
-	jsonSchema string
-}
-
 // claudeCommand is the Command of claude: the arguments of an attempt for
-// in. claude needs no variable beyond those of its adapter and no stdin.
+// in, in the order of Spec 091, "Flags of the claude provider". A flag is
+// absent when its key is absent, and no key of the step becomes a free
+// flag. The CLI gets only the built-in tools of the step, and loads only the
+// settings of the empty config directory of its attempt (Spec 093, "CLIs").
+// It needs no variable beyond those of its adapter and no stdin.
 func claudeCommand(in Input) (Command, error) {
-	var rules []string
-	for _, server := range in.Servers {
-		for _, tool := range server.Tools {
-			rules = append(rules, mcpToolPrefix(server.Name)+tool)
-		}
-	}
-	return Command{Args: claudeInvocation{
-		prompt: in.Prompt, model: in.Model, effort: in.Effort, system: in.System,
-		tools: in.Tools, serverRules: rules, mcp: in.MCP.Args,
-		agentDir: in.AgentDir, maxTurns: in.MaxTurns, jsonSchema: in.SchemaJSON,
-	}.args()}, nil
-}
-
-// args returns the arguments in the order of Spec 091, "Flags of the claude
-// provider". A flag is absent when its key is absent. The CLI gets only the
-// built-in tools of the step, and loads only the settings of the empty config
-// directory of its attempt (Spec 093, "CLIs").
-func (c claudeInvocation) args() []string {
 	args := []string{
-		"-p", c.prompt,
+		"-p", in.Prompt,
 		"--output-format", "stream-json", "--verbose",
 		"--no-session-persistence",
 		"--permission-mode", "dontAsk",
 	}
-	if c.model != "" {
-		args = append(args, "--model", c.model)
+	if in.Model != "" {
+		args = append(args, "--model", in.Model)
 	}
-	if c.effort != "" {
-		args = append(args, "--effort", c.effort)
+	if in.Effort != "" {
+		args = append(args, "--"+claudeEffortFlag, in.Effort)
 	}
-	if c.system != "" {
-		args = append(args, "--append-system-prompt", c.system)
+	if in.System != "" {
+		args = append(args, "--append-system-prompt", in.System)
 	}
-	args = append(args, c.toolArgs()...)
-	args = append(args, c.mcp...)
-	if c.agentDir != "" {
-		args = append(args, "--add-dir", c.agentDir)
+	args = append(args, claudeToolArgs(in)...)
+	args = append(args, in.MCP.Args...)
+	if in.AgentDir != "" {
+		args = append(args, "--add-dir", in.AgentDir)
 	}
-	if c.maxTurns != nil {
-		args = append(args, "--max-turns", strconv.Itoa(*c.maxTurns))
+	if in.MaxTurns != nil {
+		args = append(args, "--max-turns", strconv.Itoa(*in.MaxTurns))
 	}
-	if c.jsonSchema != "" {
-		args = append(args, "--json-schema", c.jsonSchema)
+	if in.SchemaJSON != "" {
+		args = append(args, "--json-schema", in.SchemaJSON)
 	}
-	return append(args, "--"+claudeSettingSourcesFlag, "user")
+	return Command{Args: append(args, "--"+claudeSettingSourcesFlag, "user")}, nil
 }
 
-// toolArgs returns --tools with the built-in tools of the step, then the
-// allow rules of those tools and of the loopback MCP servers, and the deny
-// rules
-// (Spec 091, "Flags of the claude provider"). Each rule is one argument. The
-// shell tool is allowed only through its patterns.
-func (c claudeInvocation) toolArgs() []string {
+// claudeToolArgs returns --tools with the built-in tools of the step of in,
+// then the allow rules of those tools and of the loopback MCP servers, and
+// the deny rules (Spec 091, "Flags of the claude provider"). Each rule is
+// one argument. The shell tool is allowed only through its patterns.
+func claudeToolArgs(in Input) []string {
 	var names, allow, deny []string
-	if c.tools != nil && c.tools.Builtin != nil {
-		b := c.tools.Builtin
+	if in.Tools != nil && in.Tools.Builtin != nil {
+		b := in.Tools.Builtin
 		names = claudeTools.Settings(b)
 		allow = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == claudeShellTool })
 		if b.Shell != nil {
@@ -279,11 +235,15 @@ func (c claudeInvocation) toolArgs() []string {
 		}
 	}
 	// The tool Skill reads the mounted skills, which --tools would remove.
-	if c.agentDir != "" {
+	if in.AgentDir != "" {
 		names = append(names, claudeSkillTool)
 		allow = append(allow, claudeSkillTool)
 	}
-	allow = append(allow, c.serverRules...)
+	for _, server := range in.Servers {
+		for _, tool := range server.Tools {
+			allow = append(allow, mcpToolPrefix(server.Name)+tool)
+		}
+	}
 	args := []string{"--tools", strings.Join(names, ",")}
 	if len(allow) > 0 {
 		args = append(append(args, "--allowedTools"), allow...)

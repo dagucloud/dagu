@@ -117,7 +117,7 @@ func TestCopilotStreamToolCalls(t *testing.T) {
 	transcript, err := parseCopilotStream(strings.NewReader(stream), 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"echo", "docs__search", "read", "edit", "search", "shell", "report_intent"},
-		copilotToolCalls(transcript, nil))
+		registry["copilot"].Agent.ToolCalls(transcript, nil))
 }
 
 // The CLI runs on when it cannot connect to an MCP server, so the check at

@@ -29,32 +29,6 @@ import (
 // counts as a turn, since the CLI does not mark it.
 func kiloTurnRequest(http.Header, []byte) bool { return true }
 
-// kiloBridgeMissed is the BridgeMissed of kilo. The CLI starts without an
-// MCP server that it cannot reach and reports nothing of it, but it
-// connects to each server before its first model request, so the bridge
-// decides: an attempt missed it when the bridge got no request with the
-// secret, also after a success.
-func kiloBridgeMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the tool bridge"
-}
-
-// kiloGatewayMissed is the GatewayMissed of kilo, as kiloBridgeMissed is its
-// BridgeMissed.
-func kiloGatewayMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the MCP gateway"
-}
-
-// kiloToolCalls is the ToolCalls of kilo, whose stream lists each call.
-func kiloToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
-}
-
 // kiloBuiltinNames are the names in tools.builtin of the tools of the CLI.
 var kiloBuiltinNames = map[string]string{
 	kiloReadTool: "read", "write": "write", "edit": "edit", "apply_patch": "edit",

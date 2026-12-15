@@ -58,13 +58,15 @@ func init() {
 			System:    true,
 			// goose has no tool that reads or searches files, and its shell
 			// tool takes no command patterns of Spec 090.
-			Tools:         &gooseTools,
-			Skills:        SkillFiles{Dir: gooseSkillsDir},
-			Schema:        true,
-			Turns:         CLITurns{},
-			BridgeMissed:  gooseBridgeMissed,
-			GatewayMissed: gooseGatewayMissed,
-			ToolCalls:     gooseToolCalls,
+			Tools:  &gooseTools,
+			Skills: SkillFiles{Dir: gooseSkillsDir},
+			Schema: true,
+			Turns:  CLITurns{},
+			// goose connects to each extension when it starts and goes on
+			// without one that it cannot reach.
+			BridgeMissed:  bridgeUnreached,
+			GatewayMissed: gatewayUnreached,
+			ToolCalls:     streamCalls,
 		},
 	})
 }
@@ -338,29 +340,4 @@ func gooseEscapeBraces(doc []byte) []byte {
 // <extension>__<tool>.
 func gooseToolPrefix(server string) string {
 	return server + "__"
-}
-
-// gooseBridgeMissed is the BridgeMissed of goose. goose connects to each
-// extension when it starts, and goes on without one that it cannot reach,
-// so an attempt whose bridge got no request with the secret of the attempt
-// missed the bridge, whatever its outcome.
-func gooseBridgeMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the tool bridge"
-}
-
-// gooseGatewayMissed is the GatewayMissed of goose, as gooseBridgeMissed
-// is its BridgeMissed.
-func gooseGatewayMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the MCP gateway"
-}
-
-// gooseToolCalls is the ToolCalls of goose, whose stream lists each call.
-func gooseToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
 }

@@ -46,16 +46,8 @@ type claudeMCPStatus struct {
 	Status string `json:"status"`
 }
 
-// mcpConnectedStatus is the status that the event system/init gives a server
-// that the CLI reached.
-const mcpConnectedStatus = "connected"
-
 // claudeStream collects what Dagu needs from the lines that the CLI wrote.
-// It implements io.Writer.
 type claudeStream struct {
-	partial []byte
-	// skipping is true while Write drops a line over maxStreamLine.
-	skipping bool
 	// toolCalls are the normalized names of the tool_use blocks, in order.
 	toolCalls []string
 	// lastAssistantError is the error of the last assistant message.
@@ -67,46 +59,8 @@ type claudeStream struct {
 	connected map[string]bool
 }
 
-// Write reads the complete lines of p and keeps the rest for the next call.
-func (s *claudeStream) Write(p []byte) (int, error) {
-	n := len(p)
-	for len(p) > 0 {
-		end := bytes.IndexByte(p, '\n')
-		if s.skipping {
-			if end < 0 {
-				return n, nil
-			}
-			s.skipping = false
-			p = p[end+1:]
-			continue
-		}
-		if end < 0 {
-			if len(s.partial)+len(p) > maxStreamLine {
-				s.partial, s.skipping = nil, true
-				return n, nil
-			}
-			s.partial = append(s.partial, p...)
-			return n, nil
-		}
-		if len(s.partial)+end <= maxStreamLine {
-			s.readLine(append(s.partial, p[:end]...))
-		}
-		s.partial = s.partial[:0]
-		p = p[end+1:]
-	}
-	return n, nil
-}
-
-// Flush reads a last line that has no line end.
-func (s *claudeStream) Flush() {
-	if len(bytes.TrimSpace(s.partial)) > 0 {
-		s.readLine(s.partial)
-	}
-	s.partial, s.skipping = nil, false
-}
-
 func (s *claudeStream) readLine(line []byte) {
-	event, ok := parseEvent(line)
+	event, ok := parseClaudeEvent(line)
 	if !ok {
 		return
 	}
@@ -126,11 +80,11 @@ func (s *claudeStream) readLine(line []byte) {
 	}
 }
 
-// parseEvent reads one line of the stream. It reports false for a line that
-// is not a JSON object. A field of an unexpected type stays at its zero
-// value and the other fields are read, so a later result message always
-// replaces an earlier one.
-func parseEvent(line []byte) (*claudeEvent, bool) {
+// parseClaudeEvent reads one line of the stream. It reports false for a
+// line that is not a JSON object. A field of an unexpected type stays at its
+// zero value and the other fields are read, so a later result message
+// always replaces an earlier one.
+func parseClaudeEvent(line []byte) (*claudeEvent, bool) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] != '{' {
 		return nil, false
@@ -158,16 +112,16 @@ func (e *claudeEvent) connectedServers() map[string]bool {
 // claudeWatch is the Watch of claude, whose first event system/init gives
 // the status of each MCP server.
 func claudeWatch(line []byte) (map[string]bool, bool) {
-	event, ok := parseEvent(line)
+	event, ok := parseClaudeEvent(line)
 	if !ok || !event.isInit() {
 		return nil, false
 	}
 	return event.connectedServers(), true
 }
 
-// structuredOutputTool is the tool of the CLI that carries the typed result.
-// It is not a tool call of the agent.
-const structuredOutputTool = "StructuredOutput"
+// claudeStructuredOutputTool is the tool of the CLI that carries the typed
+// result. It is not a tool call of the agent.
+const claudeStructuredOutputTool = "StructuredOutput"
 
 // readToolUses adds the tool_use blocks of an assistant message in order.
 func (s *claudeStream) readToolUses(content json.RawMessage) {
@@ -182,15 +136,15 @@ func (s *claudeStream) readToolUses(content json.RawMessage) {
 		return
 	}
 	for _, block := range blocks {
-		if block.Type == "tool_use" && block.Name != structuredOutputTool {
-			s.toolCalls = append(s.toolCalls, normalizeToolName(block.Name))
+		if block.Type == "tool_use" && block.Name != claudeStructuredOutputTool {
+			s.toolCalls = append(s.toolCalls, claudeCallName(block.Name))
 		}
 	}
 }
 
-// normalizeToolName returns the name of a tool call as the output tool_calls
+// claudeCallName returns the name of a tool call as the output tool_calls
 // lists it (Spec 091, "Typed result").
-func normalizeToolName(name string) string {
+func claudeCallName(name string) string {
 	for _, server := range []string{mcpToolPrefix(BridgeServer), mcpToolPrefix(GatewayServer)} {
 		if tool, ok := strings.CutPrefix(name, server); ok && tool != "" {
 			return tool
@@ -212,10 +166,9 @@ func normalizeToolName(name string) string {
 // an attempt.
 func parseClaudeStream(stdout io.Reader, exitCode int) (Transcript, error) {
 	stream := &claudeStream{}
-	if _, err := io.Copy(stream, stdout); err != nil {
+	if err := eachLine(stdout, stream.readLine, func() {}); err != nil {
 		return Transcript{}, err
 	}
-	stream.Flush()
 	return stream.transcript(exitCode), nil
 }
 
@@ -253,12 +206,12 @@ func classifyClaude(exitCode int, stream *claudeStream) Outcome {
 	if result.IsError {
 		kind := ir.AgentKindError
 		switch {
-		case stream.lastAssistantError == "authentication_failed" || statusIs(result.APIErrorStatus, 401):
+		case stream.lastAssistantError == "authentication_failed" || claudeStatusIs(result.APIErrorStatus, 401):
 			kind = ir.AgentKindAuthRequired
-		case stream.lastAssistantError == "rate_limit" || statusIs(result.APIErrorStatus, 429):
+		case stream.lastAssistantError == "rate_limit" || claudeStatusIs(result.APIErrorStatus, 429):
 			kind = ir.AgentKindRateLimited
 		case stream.lastAssistantError == "" && result.APIErrorStatus == nil:
-			kind = kindFromText(result.Result)
+			kind = claudeKindFromText(result.Result)
 		}
 		if kind != ir.AgentKindError {
 			return Outcome{Kind: kind, Reason: string(kind), Detail: "the CLI ended with " + string(kind)}
@@ -284,12 +237,12 @@ func classifyClaude(exitCode int, stream *claudeStream) Outcome {
 	}
 }
 
-func statusIs(status *int, want int) bool { return status != nil && *status == want }
+func claudeStatusIs(status *int, want int) bool { return status != nil && *status == want }
 
-// kindFromText is the fallback of Spec 091 for an error result with no
+// claudeKindFromText is the fallback of Spec 091 for an error result with no
 // structured field: a text with /login is auth_required, and a text with
 // both "hit your" and "limit" is rate_limited.
-func kindFromText(text *string) ir.AgentFailureKind {
+func claudeKindFromText(text *string) ir.AgentFailureKind {
 	if text == nil {
 		return ir.AgentKindError
 	}
@@ -325,9 +278,4 @@ func claudeGatewayMissed(t Transcript, reached bool) string {
 		return "the MCP gateway got no request with the secret of the attempt"
 	}
 	return ""
-}
-
-// claudeToolCalls is the ToolCalls of claude, whose stream lists each call.
-func claudeToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
 }

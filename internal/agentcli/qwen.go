@@ -49,7 +49,7 @@ func init() {
 			Turns:         CLITurns{},
 			BridgeMissed:  qwenBridgeMissed,
 			GatewayMissed: qwenGatewayMissed,
-			ToolCalls:     qwenToolCalls,
+			ToolCalls:     streamCalls,
 		},
 	})
 }

@@ -105,7 +105,7 @@ func TestClineStream(t *testing.T) {
 			assert.Equal(t, tc.text, transcript.Text)
 			assert.Equal(t, tc.kind, transcript.Outcome.Kind)
 			assert.Equal(t, tc.reason, transcript.Outcome.Reason)
-			assert.Equal(t, tc.calls, clineToolCalls(transcript, nil))
+			assert.Equal(t, tc.calls, registry["cline"].Agent.ToolCalls(transcript, nil))
 			assert.Equal(t, tc.usage, transcript.Usage)
 		})
 	}

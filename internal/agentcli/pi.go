@@ -38,14 +38,16 @@ func init() {
 			Deliver:     piDeliver,
 		},
 		Agent: &Driver{
-			Build:         piCommand,
-			Read:          parsePiStream,
-			System:        true,
-			Tools:         &piTools,
-			Skills:        SkillTools{},
-			Turns:         RelayTurns{IsTurn: piTurnRequest},
-			BridgeMissed:  piBridgeMissed,
-			GatewayMissed: piGatewayMissed,
+			Build:  piCommand,
+			Read:   parsePiStream,
+			System: true,
+			Tools:  &piTools,
+			Skills: SkillTools{},
+			Turns:  RelayTurns{IsTurn: piTurnRequest},
+			// pi runs on without a server that it cannot reach and with no
+			// event about it.
+			BridgeMissed:  bridgeUnreached,
+			GatewayMissed: gatewayUnreached,
 			ToolCalls:     piToolCalls,
 		},
 	})

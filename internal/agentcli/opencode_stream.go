@@ -194,32 +194,6 @@ func openCodeToolName(name string) string {
 	return name
 }
 
-// openCodeToolCalls is the ToolCalls of opencode, whose stream lists each
-// call that the agent made once it ends, a call that the CLI refused
-// included.
-func openCodeToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
-}
-
-// openCodeBridgeMissed is the BridgeMissed of opencode. The CLI lists the
-// tools of its MCP servers before its first model request, and one that it
-// cannot reach leaves no event and no exit code, so the bridge decides.
-func openCodeBridgeMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the tool bridge"
-}
-
-// openCodeGatewayMissed is the GatewayMissed of opencode, which the gateway
-// decides as the bridge decides BridgeMissed.
-func openCodeGatewayMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the MCP gateway"
-}
-
 // openCodeCompactionPrompts start the last text of a request with which
 // opencode asks the model to summarize the conversation, to compact it.
 var openCodeCompactionPrompts = []string{

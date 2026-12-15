@@ -196,26 +196,6 @@ func piTurnRequest(http.Header, []byte) bool {
 	return true
 }
 
-// piBridgeMissed is the BridgeMissed of pi. pi connects to its MCP servers
-// before its first model request, and runs on without a server that it
-// cannot reach and with no event about it, so the bridge decides: an
-// attempt missed it when the bridge got no request with the secret.
-func piBridgeMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the tool bridge"
-}
-
-// piGatewayMissed is the GatewayMissed of pi, which the gateway decides
-// as the bridge decides piBridgeMissed.
-func piGatewayMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the MCP gateway"
-}
-
 // piToolCalls is the ToolCalls of pi, whose stream lists each call that it
 // starts, in order. A call of a tool of a loopback MCP server takes the name
 // of the call that the server admitted: the first one not yet taken that

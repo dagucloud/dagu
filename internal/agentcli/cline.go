@@ -50,10 +50,12 @@ func init() {
 			Tools:  &clineTools,
 			Skills: SkillFiles{Dir: clineSkillsDir},
 			// The CLI has no limit of turns for one prompt.
-			Turns:         RelayTurns{IsTurn: clineTurnRequest},
-			BridgeMissed:  clineBridgeMissed,
-			GatewayMissed: clineGatewayMissed,
-			ToolCalls:     clineToolCalls,
+			Turns: RelayTurns{IsTurn: clineTurnRequest},
+			// The CLI connects to its MCP servers before its first model
+			// request and runs on without one that it cannot reach.
+			BridgeMissed:  bridgeUnreached,
+			GatewayMissed: gatewayUnreached,
+			ToolCalls:     streamCalls,
 		},
 	})
 }

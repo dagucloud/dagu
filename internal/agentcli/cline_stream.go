@@ -177,28 +177,3 @@ func (s *clineStream) outcome(exitCode int) Outcome {
 			Detail: fmt.Sprintf("the CLI ended the run with the finish reason %q and exited with the code %s", s.result.FinishReason, code)}
 	}
 }
-
-// clineBridgeMissed is the BridgeMissed of cline. The CLI connects to its MCP
-// servers before its first model request, and when it cannot, it runs on
-// without their tools and tells nothing. So the bridge decides, whatever the
-// outcome of the attempt.
-func clineBridgeMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the tool bridge"
-}
-
-// clineGatewayMissed is the GatewayMissed of cline, which the MCP gateway
-// decides as the bridge decides clineBridgeMissed.
-func clineGatewayMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the MCP gateway"
-}
-
-// clineToolCalls is the ToolCalls of cline, whose stream lists each call.
-func clineToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
-}

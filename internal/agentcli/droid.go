@@ -39,15 +39,19 @@ func init() {
 			Deliver:     droidDeliver,
 		},
 		Agent: &Driver{
-			Build:         droidCommand,
-			Read:          parseDroidStream,
-			System:        true,
-			Tools:         &droidTools,
-			Skills:        SkillTools{},
-			Turns:         RelayTurns{IsTurn: droidTurnRequest},
-			BridgeMissed:  droidBridgeMissed,
-			GatewayMissed: droidGatewayMissed,
-			ToolCalls:     droidToolCalls,
+			Build:  droidCommand,
+			Read:   parseDroidStream,
+			System: true,
+			Tools:  &droidTools,
+			Skills: SkillTools{},
+			Turns:  RelayTurns{IsTurn: droidTurnRequest},
+			// droid fails without an event when a server of --only-tools
+			// lists no tool. Its stream names each call by its tool, and it
+			// keeps the name of each tool of a loopback server, which
+			// MaxToolName bounds.
+			BridgeMissed:  bridgeUnreached,
+			GatewayMissed: gatewayUnreached,
+			ToolCalls:     streamCalls,
 		},
 	})
 }
@@ -341,32 +345,4 @@ func droidCallTimeout(timeout time.Duration) int64 {
 // of the CLI included.
 func droidTurnRequest(http.Header, []byte) bool {
 	return true
-}
-
-// droidBridgeMissed is the BridgeMissed of droid. droid connects to each
-// server of its mcp.json before its first model request, and fails without
-// an event when a server of --only-tools lists no tool, so the bridge
-// decides: an attempt missed it when the bridge got no request with the
-// secret.
-func droidBridgeMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the tool bridge"
-}
-
-// droidGatewayMissed is the GatewayMissed of droid, which the gateway
-// decides as the bridge decides droidBridgeMissed.
-func droidGatewayMissed(_ Transcript, reached bool) string {
-	if reached {
-		return ""
-	}
-	return "the CLI sent no request with the secret of the attempt to the MCP gateway"
-}
-
-// droidToolCalls is the ToolCalls of droid, whose stream names each call by
-// its tool. droid keeps the name of each tool of the bridge and of the MCP
-// gateway, whose characters it takes and whose length MaxToolName bounds.
-func droidToolCalls(t Transcript, _ []Call) []string {
-	return t.Calls
 }

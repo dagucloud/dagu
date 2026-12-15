@@ -43,15 +43,17 @@ func init() {
 			AddedInputs: []string{"wait_for_previous"},
 		},
 		Agent: &Driver{
-			Build:         geminiCommand,
-			Read:          parseGeminiStream,
-			System:        true,
-			Tools:         &geminiTools,
-			Skills:        SkillTools{},
-			Turns:         CLITurns{},
-			BridgeMissed:  geminiBridgeMissed,
-			GatewayMissed: geminiGatewayMissed,
-			ToolCalls:     geminiToolCalls,
+			Build:  geminiCommand,
+			Read:   parseGeminiStream,
+			System: true,
+			Tools:  &geminiTools,
+			Skills: SkillTools{},
+			Turns:  CLITurns{},
+			// The CLI runs on without an MCP server that it cannot reach or
+			// that refuses its secret, with no event about it.
+			BridgeMissed:  bridgeUnreached,
+			GatewayMissed: gatewayUnreached,
+			ToolCalls:     streamCalls,
 		},
 	})
 }

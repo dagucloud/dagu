@@ -48,15 +48,17 @@ func init() {
 			Deliver:     kiloDeliver,
 		},
 		Agent: &Driver{
-			Build:         kiloCommand,
-			Read:          parseKiloStream,
-			System:        true,
-			Tools:         &kiloTools,
-			Skills:        SkillTools{},
-			Turns:         RelayTurns{IsTurn: kiloTurnRequest},
-			BridgeMissed:  kiloBridgeMissed,
-			GatewayMissed: kiloGatewayMissed,
-			ToolCalls:     kiloToolCalls,
+			Build:  kiloCommand,
+			Read:   parseKiloStream,
+			System: true,
+			Tools:  &kiloTools,
+			Skills: SkillTools{},
+			Turns:  RelayTurns{IsTurn: kiloTurnRequest},
+			// The CLI starts without an MCP server that it cannot reach and
+			// reports nothing of it.
+			BridgeMissed:  bridgeUnreached,
+			GatewayMissed: gatewayUnreached,
+			ToolCalls:     streamCalls,
 		},
 	})
 }

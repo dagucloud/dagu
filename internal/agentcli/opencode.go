@@ -49,10 +49,13 @@ func init() {
 			Skills: SkillTools{},
 			// The step limit of the CLI ends a run with no sign in its
 			// stream, so the relay keeps the limit.
-			Turns:         RelayTurns{IsTurn: openCodeTurnRequest},
-			BridgeMissed:  openCodeBridgeMissed,
-			GatewayMissed: openCodeGatewayMissed,
-			ToolCalls:     openCodeToolCalls,
+			Turns: RelayTurns{IsTurn: openCodeTurnRequest},
+			// A server that the CLI cannot reach leaves no event and no exit
+			// code. Its stream lists each call once the agent ends, a call
+			// that the CLI refused included.
+			BridgeMissed:  bridgeUnreached,
+			GatewayMissed: gatewayUnreached,
+			ToolCalls:     streamCalls,
 		},
 	})
 }

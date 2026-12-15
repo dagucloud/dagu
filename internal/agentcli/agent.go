@@ -75,6 +75,35 @@ type Driver struct {
 // Command implements Agent.
 func (d *Driver) Command(in Input) (Command, error) { return d.Build(in) }
 
+// bridgeUnreached is the BridgeMissed of a CLI that connects to its MCP
+// servers before its first model request and runs on, telling nothing,
+// without one that it cannot reach, so the bridge decides whatever the
+// outcome: the attempt missed it when it got no request with the secret of
+// the attempt.
+func bridgeUnreached(_ Transcript, reached bool) string {
+	return unreached("tool bridge", reached)
+}
+
+// gatewayUnreached is the GatewayMissed of such a CLI, which the MCP gateway
+// decides as the bridge decides bridgeUnreached.
+func gatewayUnreached(_ Transcript, reached bool) string {
+	return unreached("MCP gateway", reached)
+}
+
+// unreached tells why the CLI missed the loopback MCP server server, or
+// returns "" when the server got a request with the secret of the attempt.
+func unreached(server string, reached bool) string {
+	if reached {
+		return ""
+	}
+	return "the CLI sent no request with the secret of the attempt to the " + server
+}
+
+// streamCalls is the ToolCalls of a CLI whose stream lists each call.
+func streamCalls(t Transcript, _ []Call) []string {
+	return t.Calls
+}
+
 // Parse implements Agent.
 func (d *Driver) Parse(stdout io.Reader, exitCode int) (Transcript, error) {
 	return d.Read(stdout, exitCode)
@@ -367,9 +396,10 @@ func (SkillFiles) skillDelivery()   {}
 func (SkillTools) skillDelivery()   {}
 func (SkillWorkDir) skillDelivery() {}
 
-// maxStreamLine is the longest line of the stdout of a CLI that a driver
-// reads. A longer line is dropped up to its line end, so a CLI that writes
-// no line end cannot fill the memory of the process.
+// maxStreamLine is the most bytes of one line of the stdout of a CLI that a
+// driver reads, its line end not counted. A longer line is dropped up to its
+// line end, so a CLI that writes no line end cannot fill the memory of the
+// process.
 const maxStreamLine = 64 << 20
 
 // eachLine calls read with each line of r, without its line end, and calls
@@ -381,6 +411,7 @@ func eachLine(r io.Reader, read func(line []byte), drop func()) error {
 	skipping := false
 	for {
 		chunk, err := reader.ReadSlice('\n')
+		chunk = bytes.TrimSuffix(chunk, []byte("\n"))
 		if !skipping {
 			if len(line)+len(chunk) > maxStreamLine {
 				line, skipping = nil, true
@@ -394,7 +425,7 @@ func eachLine(r io.Reader, read func(line []byte), drop func()) error {
 		if skipping {
 			drop()
 		} else {
-			read(bytes.TrimSuffix(line, []byte("\n")))
+			read(line)
 		}
 		line, skipping = line[:0], false
 		if errors.Is(err, io.EOF) {

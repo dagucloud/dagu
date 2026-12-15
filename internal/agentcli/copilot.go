@@ -45,7 +45,7 @@ func init() {
 			Turns:         RelayTurns{IsTurn: copilotTurnRequest},
 			BridgeMissed:  copilotBridgeMissed,
 			GatewayMissed: copilotGatewayMissed,
-			ToolCalls:     copilotToolCalls,
+			ToolCalls:     streamCalls,
 		},
 	})
 }

@@ -100,7 +100,7 @@ func TestGeminiStream(t *testing.T) {
 			assert.Equal(t, tt.outcome.Kind, transcript.Outcome.Kind)
 			assert.Equal(t, tt.outcome.Reason, transcript.Outcome.Reason, transcript.Outcome.Detail)
 			assert.Equal(t, tt.text, transcript.Text)
-			assert.Equal(t, tt.calls, geminiToolCalls(transcript, nil))
+			assert.Equal(t, tt.calls, registry["gemini"].Agent.ToolCalls(transcript, nil))
 			assert.Equal(t, tt.usage, transcript.Usage)
 		})
 	}
