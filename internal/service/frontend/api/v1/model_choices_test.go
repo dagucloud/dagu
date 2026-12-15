@@ -115,12 +115,13 @@ func TestListModelChoices(t *testing.T) {
 		return names
 	}
 
-	pi := choices("pi")
-	assert.Equal(t, "anthropic-main", valueOf(pi.LlmConnection))
-	assert.Equal(t, "claude-sonnet-4-6", valueOf(pi.LlmModel))
-	assert.Equal(t, []api.EffortLevel{api.EffortLevelLow, api.EffortLevelMedium, api.EffortLevelHigh, api.EffortLevelXhigh}, pi.Efforts)
-	require.Equal(t, []string{"anthropic-main", "mistral", "openai-responses"}, names(pi))
-	anthropic := pi.Connections[0]
+	// droid accepts no max, so the max of a model's catalog is no choice.
+	droid := choices("droid")
+	assert.Equal(t, "anthropic-main", valueOf(droid.LlmConnection))
+	assert.Equal(t, "claude-sonnet-4-6", valueOf(droid.LlmModel))
+	assert.Equal(t, []api.EffortLevel{api.EffortLevelLow, api.EffortLevelMedium, api.EffortLevelHigh, api.EffortLevelXhigh}, droid.Efforts)
+	require.Equal(t, []string{"anthropic-main", "mistral", "openai-responses"}, names(droid))
+	anthropic := droid.Connections[0]
 	assert.Nil(t, anthropic.DisabledReason)
 	assert.Equal(t, api.ModelProtocolNameAnthropicMessages, valueOf(anthropic.Protocol))
 	assert.Equal(t, "anthropic", anthropic.Preset)
@@ -129,10 +130,10 @@ func TestListModelChoices(t *testing.T) {
 		Efforts: []api.EffortLevel{api.EffortLevelLow, api.EffortLevelHigh},
 	}}, anthropic.Models)
 	assert.True(t, refreshed.Equal(valueOf(anthropic.RefreshedAt)))
-	assert.Empty(t, pi.Connections[1].Models, "a connection without a catalog has no models")
+	assert.Empty(t, droid.Connections[1].Models, "a connection without a catalog has no models")
 	// A model whose catalog lists no levels takes every level of the CLI.
-	assert.Equal(t, []api.ModelChoiceModel{{Id: "gpt-5", Efforts: pi.Efforts}}, pi.Connections[2].Models)
-	assert.Empty(t, pi.Aliases, "pi documents no aliases")
+	assert.Equal(t, []api.ModelChoiceModel{{Id: "gpt-5", Efforts: droid.Efforts}}, droid.Connections[2].Models)
+	assert.Empty(t, droid.Aliases, "droid documents no aliases")
 	assert.Equal(t, []string{"fable", "haiku", "opus", "sonnet"}, choices("claude").Aliases)
 
 	codex := choices("codex")
