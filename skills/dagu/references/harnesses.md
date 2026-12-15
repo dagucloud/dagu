@@ -21,7 +21,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 | `kiro` | `kiro-cli` | `kiro-cli chat --no-interactive "<prompt>" [flags]` | Folded into the prompt |
 | `opencode` | `opencode` | Managed session or `opencode run "<prompt>" [flags]` | Piped to stdin on the CLI path |
 | `pi` | `pi` | `pi -p "<prompt>" [flags]` | Piped to stdin |
-| `qwen` | `qwen` | `qwen -p "<prompt>" [flags]` | Piped to stdin |
+| `qwen` | `qwen` | `qwen [flags]`, with the prompt on stdin | Folded into the prompt |
 
 Codex defaults to `skip_git_repo_check: true`, so its default invocation includes `--skip-git-repo-check`. Set `skip_git_repo_check: false` or `skip-git-repo-check: false` to omit it.
 

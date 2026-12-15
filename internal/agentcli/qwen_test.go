@@ -80,8 +80,8 @@ func TestQwenCommand(t *testing.T) {
 	require.ErrorContains(t, err, `"echo a,b"`)
 }
 
-// harness.run passes the prompt to qwen with -p and the script on stdin.
+// harness.run passes qwen the prompt with the script after it on stdin.
 func TestQwenHarnessRun(t *testing.T) {
 	t.Parallel()
-	requireHarnessRun(t, "qwen", nil, "qwen", []string{"-p", "hello"}, "context")
+	requireHarnessRun(t, "qwen", nil, "qwen", nil, "hello\n\ncontext")
 }

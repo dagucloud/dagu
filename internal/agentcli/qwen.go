@@ -19,8 +19,11 @@ import (
 // The provider qwen runs Qwen Code.
 func init() {
 	define(CLI{
-		Name:       "qwen",
-		Harness:    Invocation{Binary: "qwen", Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"}},
+		Name: "qwen",
+		// qwen deprecates -p, reads a prompt argument that starts with "-"
+		// as its options, and drops one after "--", so the prompt goes on
+		// stdin, as its headless mode documents.
+		Harness:    Invocation{Binary: "qwen", Prompt: Prompt{Mode: ir.HarnessPromptModeStdin}},
 		SkillAgent: &SkillAgent{ID: "qwen-code", Root: ".qwen"},
 		Model: &ModelAdapter{
 			// The Responses route posts to /v1/responses, a path that the
