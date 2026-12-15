@@ -42,7 +42,7 @@ func TestAgentRunCodexTurnLimit(t *testing.T) {
 	turns := 1
 	run := newCodexAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review.", MaxToolIterations: &turns}, nil)
 	env, done := run.start(t, run.ctx)
-	baseURL := codexBaseURL.FindStringSubmatch(run.file(t, "args"))[1]
+	baseURL := codexRelayOf(t, env)
 	for _, tc := range []struct {
 		kind   string
 		status int

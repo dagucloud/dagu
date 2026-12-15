@@ -10,7 +10,6 @@ import (
 	"math"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -33,13 +32,14 @@ func init() {
 			HostCheck: checkCodexHost,
 			Use:       useCodexConnection,
 			Environ:   codexEnvironment,
+			Files:     codexConfig,
 		},
+		// The config of an attempt holds its MCP servers.
 		MCP: &MCP{
 			Prefix: mcpToolPrefix,
 			// codex does not cut a tool name of an MCP server of up to 128
 			// characters.
 			MaxToolName: 128,
-			Deliver:     codexDeliver,
 			// codex reports its MCP resource tools under the name of each MCP
 			// server, as it reports a tool of that server (Spec 091 "Tool
 			// bridge of codex").
@@ -64,36 +64,46 @@ func init() {
 // The codex adapter of Spec 093 "Adapters": an attempt of codex on a model
 // connection uses the model provider dagu, which points at the relay of the
 // attempt and reads the relay secret from a variable, in a CODEX_HOME of
-// its own that holds no login and no config.
+// its own whose config holds that provider and which holds no login.
 
 const (
 	// codexHomeEnv names the home of Codex, which holds its config, its
 	// login, and its state.
 	codexHomeEnv = "CODEX_HOME"
+	// codexConfigFile is the user config of codex in CODEX_HOME, which
+	// ranks above the configuration of the system.
+	codexConfigFile = "config.toml"
 	// codexConfigFlag takes a config value of Codex as key=value, where the
-	// value is TOML. It is an option_conflict for a step on a connection,
-	// so only the adapter sets it.
+	// value is TOML. It ranks above every config file of the attempt, so it
+	// is an option_conflict for a step on a connection.
 	codexConfigFlag = "config"
 )
 
 // useCodexConnection sets the options of an attempt of codex on route: the
-// model ID passes as written, the effort level becomes the config value
-// model_reasoning_effort, as codex has no effort flag, and the model
-// provider dagu sends the Responses requests of codex to the relay with the
-// secret of relayKeyEnv as its bearer key.
+// model ID passes as written. The config of CODEX_HOME holds the rest of
+// the route.
 func useCodexConnection(a *Attempt, route Route) {
 	if route.Model != "" {
 		a.Options["model"] = route.Model
 	}
-	var config []string
+}
+
+// codexConfig returns the config of CODEX_HOME for route. The model
+// provider dagu sends the Responses requests of codex to the relay with the
+// secret of relayKeyEnv as its bearer key and retries none of them, so the
+// relay and the retry policy of the step decide each retry. The effort level
+// becomes model_reasoning_effort, as codex has no effort flag.
+func codexConfig(route Route) map[string][]byte {
+	var settings []string
 	if route.Effort != "" {
-		config = append(config, "model_reasoning_effort="+strconv.Quote(route.Effort))
+		settings = append(settings, "model_reasoning_effort="+tomlString(route.Effort))
 	}
-	a.Options[codexConfigFlag] = append(config,
+	settings = append(settings,
 		`model_provider="dagu"`,
-		fmt.Sprintf(`model_providers.dagu={name="dagu",base_url=%s,env_key=%s,wire_api="responses"}`,
-			strconv.Quote(route.BaseURL), strconv.Quote(relayKeyEnv)),
+		fmt.Sprintf(`model_providers.dagu={name="dagu",base_url=%s,env_key=%s,wire_api="responses",request_max_retries=0,stream_max_retries=0}`,
+			tomlString(route.BaseURL), tomlString(relayKeyEnv)),
 	)
+	return map[string][]byte{codexConfigFile: tomlDocument(settings)}
 }
 
 // codexEnvironment returns env with the relay secret as the only
@@ -101,7 +111,7 @@ func useCodexConnection(a *Attempt, route Route) {
 // of the environment whose name starts with OPENAI_ or CODEX_, in any
 // letter case, as Windows reads them: OPENAI_API_KEY, OPENAI_BASE_URL, and
 // CODEX_API_KEY among them can give the CLI another route or credential.
-// The relay's address is in the CLI's arguments.
+// The relay's address is in the config of home.
 func codexEnvironment(env []string, _ Route, secret, home string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
@@ -117,16 +127,23 @@ func codexEnvironment(env []string, _ Route, secret, home string) []string {
 }
 
 // The codex driver of Spec 091, "The provider codex": `codex exec --json`
-// reads the prompt from stdin and writes one JSON event per line. The CLI
-// takes the loopback MCP servers of the attempt as settings of its
-// arguments. The tool bridge also serves the skills of the step, which the
-// system text lists.
+// reads the prompt from stdin and writes one JSON event per line. The
+// settings of an attempt, the loopback MCP servers included, are a config
+// profile of CODEX_HOME, which ranks above the config of the adapter. The
+// tool bridge also serves the skills of the step, which the system text
+// lists.
+
+// codexProfile names the config profile of an attempt, and
+// codexProfileFile the file of CODEX_HOME that holds its settings.
+const (
+	codexProfile     = "dagu"
+	codexProfileFile = codexProfile + ".config.toml"
+)
 
 // codexAgentSettings are the settings of every attempt of codex beyond those
 // of its adapter and of the built-in tools of the step. They leave the model
 // no other tool of the CLI and keep the CLI from loading instructions, skills
-// or plugins of the host, and from sending analytics. Each one is a --config
-// argument, which ranks above every config file of the CLI.
+// or plugins of the host, and from sending analytics.
 var codexAgentSettings = []string{
 	`web_search="disabled"`,
 	`project_doc_max_bytes=0`,
@@ -236,11 +253,12 @@ func checkCodexSkills() error {
 // with the prompt as its stdin. The CLI reads the prompt from stdin, so a
 // prompt that starts with "-" is never an option, and it waits for the end
 // of stdin, so the reader ends. The CLI runs in the working directory of the
-// attempt, which --cd names. The empty config directory of the attempt is
-// also its home directory, so it finds no skill of the user. A model catalog
-// of the attempt decides the tools of the CLI, whatever the model, and the
-// settings of the built-in tools of the step decide what those tools may do.
-// The settings of the loopback MCP servers follow those of the attempt.
+// attempt, which --cd names. The config directory of the attempt is also
+// its home directory, so it finds no skill of the user. The profile of the
+// attempt holds its settings: a model catalog of the attempt decides the
+// tools of the CLI, whatever the model, the settings of the built-in tools
+// of the step decide what those tools may do, and the settings of the
+// loopback MCP servers follow them.
 func codexCommand(in Input) (Command, error) {
 	var builtin *ir.BuiltinTools
 	if in.Tools != nil {
@@ -259,19 +277,21 @@ func codexCommand(in Input) (Command, error) {
 		return Command{}, err
 	}
 
-	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config", "--cd", in.WorkDir}
+	servers, env, err := codexServers(in.Servers)
+	if err != nil {
+		return Command{}, err
+	}
+	settings := slices.Concat([]string{"model_catalog_json=" + tomlString(catalogPath)}, codexAgentSettings, tools, servers)
+	if in.System != "" {
+		settings = append(settings, "developer_instructions="+tomlString(in.System))
+	}
+	if _, err := in.Files.Private(codexProfileFile, tomlDocument(settings)); err != nil {
+		return Command{}, fmt.Errorf("write the config profile of codex: %w", err)
+	}
+
+	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config", "--profile", codexProfile, "--cd", in.WorkDir}
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
-	}
-	// The adapter's settings point the CLI at the relay and map effort.
-	adapter, _ := in.Attempt.Options[codexConfigFlag].([]string)
-	settings := slices.Concat(adapter, []string{"model_catalog_json=" + tomlString(catalogPath)}, codexAgentSettings, tools)
-	for _, setting := range settings {
-		args = append(args, "--"+codexConfigFlag, setting)
-	}
-	args = append(args, in.MCP.Args...)
-	if in.System != "" {
-		args = append(args, "--"+codexConfigFlag, "developer_instructions="+tomlString(in.System))
 	}
 	schema, err := schemaFile(in)
 	if err != nil {
@@ -282,7 +302,7 @@ func codexCommand(in Input) (Command, error) {
 	}
 	return Command{
 		Args:  append(args, "--", "-"),
-		Env:   []string{codexUserHomeEnv + "=" + in.ConfigDir},
+		Env:   append(env, codexUserHomeEnv+"="+in.ConfigDir),
 		Stdin: []byte(in.Prompt),
 	}, nil
 }
@@ -429,32 +449,38 @@ func newCodexModel(model string, b *ir.BuiltinTools) codexModel {
 	return entry
 }
 
-// codexDeliver is the Deliver of codex: a setting of its arguments for each
-// of servers, with the secret of the server in the variable that the
-// setting names. The CLI fails to start when it cannot reach a server, and
-// runs each call of its tools without asking anyone. Its time limit for a
-// call is the CallTimeout of the server, or codexCallCeilingSec for none.
-func codexDeliver(servers []Server, _ Files) (Delivery, error) {
-	var delivery Delivery
+// codexServers returns a setting of the config of an attempt for each of
+// servers, and the variables that hold their secrets, each in the variable
+// that its setting names. The CLI fails to start when it cannot reach a
+// server, and runs each call of its tools without asking anyone. Its time
+// limit for a call is the CallTimeout of the server, or codexCallCeilingSec
+// for none.
+func codexServers(servers []Server) (settings, env []string, err error) {
 	for _, server := range servers {
 		authEnv, ok := codexServerAuthEnv[server.Name]
 		if !ok {
-			return Delivery{}, fmt.Errorf("codex takes no MCP server %q", server.Name)
+			return nil, nil, fmt.Errorf("codex takes no MCP server %q", server.Name)
 		}
 		limit := int64(codexCallCeilingSec)
 		if server.CallTimeout > 0 {
 			limit = int64(math.Ceil(server.CallTimeout.Seconds()))
 		}
-		delivery.Args = append(delivery.Args, "--"+codexConfigFlag, fmt.Sprintf(
+		settings = append(settings, fmt.Sprintf(
 			`mcp_servers.%s={url=%s,bearer_token_env_var=%s,required=true,default_tools_approval_mode="approve",tool_timeout_sec=%d}`,
 			server.Name, tomlString(server.URL), tomlString(authEnv), limit))
-		delivery.Env = append(delivery.Env, authEnv+"="+server.Secret)
+		env = append(env, authEnv+"="+server.Secret)
 	}
-	return delivery, nil
+	return settings, env, nil
+}
+
+// tomlDocument returns settings, each a key=value line of TOML with a
+// dotted key, as a TOML document.
+func tomlDocument(settings []string) []byte {
+	return []byte(strings.Join(settings, "\n") + "\n")
 }
 
 // tomlString returns text as a TOML basic string, the value form of a
-// --config argument. A byte that is not valid UTF-8 becomes U+FFFD.
+// setting. A byte that is not valid UTF-8 becomes U+FFFD.
 func tomlString(text string) string {
 	var b strings.Builder
 	b.WriteByte('"')

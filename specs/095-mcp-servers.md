@@ -411,7 +411,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 | --- | --- |
 | `claude` | A temporary `--mcp-config` file, as RFC 026 states |
 | `cline` | For `agent.run`, the server `dagu_gateway` of the MCP settings of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-cline)). For `harness.run`, no adapter yet. See [Status](#status) |
-| `codex` | For `agent.run`, the server `dagu_gateway` of a `--config` setting, with `bearer_token_env_var` ([Spec 091](091-agent-node.md#tool-bridge-of-codex)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `codex` | For `agent.run`, the server `dagu_gateway` of the config profile of the attempt, with `bearer_token_env_var` ([Spec 091](091-agent-node.md#tool-bridge-of-codex)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `copilot` | For `agent.run`, the server `dagu_gateway` of the MCP config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-copilot)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `deepseek` | For `agent.run`, the server `dagu_gateway` of the patch layer of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-deepseek)). `harness.run` refuses `mcp_servers`, as [Spec 091](091-agent-node.md#the-provider-deepseek) states |
 | `droid` | For `agent.run`, the server `dagu_gateway` of the `mcp.json` of the home of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-droid)). For `harness.run`, no adapter yet. See [Status](#status) |

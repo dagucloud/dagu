@@ -118,8 +118,8 @@ Not implemented:
 The section of each provider lists what else this version does not give it, such as `effort` for
 `goose` and `qwen`.
 
-[Spec 090](090-agent-tools.md) is its companion. Each open item has a default, or for `codex` a
-proposal. See [Open items](#open-items).
+[Spec 090](090-agent-tools.md) is its companion. Each open item has a default. See [Open
+items](#open-items).
 
 ## Scope
 
@@ -788,8 +788,8 @@ The CLI then fails, and the attempt fails with the kind `error` and that reason,
 a request that was open before the refusal ends after it.
 
 A setting of the attempt that decides the model route, the tools or the tool bridge MUST reach the
-CLI in a way that no configuration file can override, and that the user of the CLI cannot
-replace. No secret is in the arguments of the CLI.
+CLI in a way that no other configuration file can override, and that the user of the CLI cannot
+replace. No secret is in the arguments or the configuration files of the CLI.
 
 This version does not give:
 
@@ -818,12 +818,16 @@ This version does not give:
 | `output_schema` | `--output-schema <file>`: a new file of the attempt that holds the schema as one line, which the CLI can read and cannot change. Dagu removes it with the attempt. |
 | `timeout_sec` | Dagu stops the step. The CLI does not end by itself while the provider does not answer. |
 
-Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config --cd <folder>`, then
-`--model`, then each setting of the attempt as one `--config key=value` argument, then
-`--output-schema` for a step with `output_schema`, then `-- -`. A `--config` argument ranks above
-every configuration file of the CLI. The CLI runs in the folder of [Working
-directory](#working-directory), which `--cd` names. Its `HOME` is the empty config folder of the
-attempt. The settings are those of the adapter, then the model catalog, then these, then those of
+Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config --profile dagu --cd
+<folder>`, then `--model`, then `--output-schema` for a step with `output_schema`, then `-- -`. The
+CLI runs in the folder of [Working directory](#working-directory), which `--cd` names. Its `HOME`
+is the config folder of the attempt, its `CODEX_HOME`. The settings of the attempt are one
+`key=value` line of TOML each in `dagu.config.toml` of `CODEX_HOME`, the profile that `--profile`
+loads above the `config.toml` of the adapter ([Spec 093](093-model-connections.md#clis)), so no
+argument holds a setting. A configuration of the project ranks above a profile, but the project of
+the working directory is never trusted, so its configuration does not load, and a configuration of
+the host that ranks above the profile stops the step ([Configuration of the
+host](#configuration-of-the-host)). The settings are the model catalog, then these, then those of
 the [built-in tools](#built-in-tools-of-codex), then the servers of the [tool bridge and the MCP
 gateway](#tool-bridge-of-codex), then `developer_instructions`:
 
@@ -839,8 +843,9 @@ The rule for a tool of the CLI is its effect. Reading a file, learning whether a
 whether it holds a text, is an effect. The model has the tools that the catalog gives, the tools of
 the [tool bridge and the MCP gateway](#tool-bridge-of-codex), and no other tool of the CLI.
 
-`CODEX_HOME` is a new folder of the attempt ([Spec 093](093-model-connections.md#clis)), empty but
-for the command rules of `shell`, and the `HOME` of the CLI holds no skill. So no configuration,
+`CODEX_HOME` is a new folder of the attempt ([Spec 093](093-model-connections.md#clis)) that holds
+only the two configuration files and the command rules of `shell`, and the `HOME` of the CLI holds
+no skill. So no configuration,
 sign-in or skill of the user loads. The project of the working directory is never trusted, so no
 configuration, rule or hook of the working directory or of a repository loads. A step with no
 built-in tool runs the CLI in an empty folder, so no skill of the host, the user or the working
@@ -873,7 +878,7 @@ On Windows, the CLI has no sandbox unless its host sets one up:
 - Guaranteed: the tools of the model, as the model catalog decides them.
 - Guaranteed: with `shell`, the CLI runs only a command that a rule allows.
 - Guaranteed: a step does not run on a host with a [configuration of
-  codex](#configuration-of-the-host) that its arguments cannot override.
+  codex](#configuration-of-the-host) that the configuration of the attempt cannot override.
 - Not guaranteed: the permission profile of a step with no built-in tool, which no sandbox enforces;
   the model has no tool of the CLI that it would confine.
 - Not guaranteed: a skill of the folder `.agents\skills` of the Windows profile of the user of the
@@ -882,7 +887,7 @@ On Windows, the CLI has no sandbox unless its host sets one up:
 
 #### Tool bridge of `codex`
 
-An attempt with a tool bridge gives the CLI the server `dagu` in one setting:
+An attempt with a tool bridge gives the CLI the server `dagu` in one setting of its profile:
 
 ```text
 mcp_servers.dagu={url="<url>",bearer_token_env_var="TOOL_BRIDGE_AUTH",required=true,default_tools_approval_mode="approve",tool_timeout_sec=<seconds>}
@@ -894,7 +899,7 @@ form, with the variable `MCP_GATEWAY_AUTH`.
 | Part | Effect |
 | --- | --- |
 | `url` | The address of the server. |
-| `bearer_token_env_var` | The CLI reads the secret of the server from a variable of its environment, which Dagu sets for the attempt: `TOOL_BRIDGE_AUTH` for `dagu`, and `MCP_GATEWAY_AUTH` for `dagu_gateway`. No argument holds the secret. |
+| `bearer_token_env_var` | The CLI reads the secret of the server from a variable of its environment, which Dagu sets for the attempt: `TOOL_BRIDGE_AUTH` for `dagu`, and `MCP_GATEWAY_AUTH` for `dagu_gateway`. No argument and no file holds the secret. |
 | `required=true` | The CLI does not start when it cannot connect to the server. |
 | `default_tools_approval_mode="approve"` | The CLI runs each call of a tool of the server and asks no one, also in an untrusted project. |
 | `tool_timeout_sec` | The time limit of the CLI for one call: `timeout_sec` of the step, rounded up to a second, or one year (31536000) for a step with no `timeout_sec`. A call starts after the step, so the timeout of the step, not the CLI, ends a call, and the stop of the step ends its child run. |
@@ -925,9 +930,9 @@ of the kind `auth_required` or `rate_limited` of the gateway of Spec 094 keeps i
 
 #### Configuration of the host
 
-Some configuration and some skills of codex do not come from `CODEX_HOME` or `HOME`, and an argument
-cannot override them: a configuration of the system, a managed configuration that ranks above the
-arguments, requirements that can name a provider, a model catalog or a configuration server, the
+Some configuration and some skills of codex do not come from `CODEX_HOME` or `HOME`, and the
+configuration of the attempt cannot override them: a configuration of the system, a managed
+configuration that ranks above the configuration of the attempt, requirements that can name a provider, a model catalog or a configuration server, the
 hooks and the command rules of the system, which load also with no configuration of the system,
 and the skills of the system. Such a file can add an MCP server or a hook, allow a command, change
 the model route or give the model a skill. While the host has one, a step of `codex` fails before
@@ -3032,9 +3037,3 @@ Each item of this table has a default. The default applies until the owner decid
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
 | A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object`, `properties`, `patternProperties`, `additionalProperties` or `unevaluatedProperties`. A schema with only keywords that restrict an object, such as `required`, is not an object schema. |
 
-The open points of `codex` have no default in force. Each row gives a proposal. The pull request
-that implements the part of `codex` that a row is about settles it, with its conformance tests.
-
-| Item | Proposal |
-| --- | --- |
-| The retries of a model request by the CLI. | None, so the `retry_policy` of the step decides. |

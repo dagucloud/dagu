@@ -6,6 +6,8 @@ package harness
 import (
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -23,8 +25,27 @@ func newCodexRun(t *testing.T, config map[string]any, allowedModels ...string) *
 	return run
 }
 
-// codexBaseURL is the base_url of the provider dagu in the args of codex.
+// codexBaseURL is the base_url of the provider dagu in the config of codex.
 var codexBaseURL = regexp.MustCompile(`base_url="([^"]*)"`)
+
+// codexConfigOf returns the config.toml of the CODEX_HOME of env, which the
+// attempt keeps while its CLI runs.
+func codexConfigOf(t *testing.T, env map[string]string) string {
+	t.Helper()
+	config, err := os.ReadFile(filepath.Join(env["CODEX_HOME"], "config.toml")) //nolint:gosec // the test's own folder
+	require.NoError(t, err)
+	return string(config)
+}
+
+// codexRelayOf returns the base_url of the provider dagu in the config of
+// the CODEX_HOME of env.
+func codexRelayOf(t *testing.T, env map[string]string) string {
+	t.Helper()
+	config := codexConfigOf(t, env)
+	match := codexBaseURL.FindStringSubmatch(config)
+	require.NotNil(t, match, config)
+	return match[1]
+}
 
 // respond sends a Responses request to the relay at baseURL as codex
 // would, with the relay secret as its bearer key.
@@ -40,27 +61,26 @@ func respond(t *testing.T, baseURL, secret, model string) *http.Response {
 }
 
 // An attempt of codex on a model connection uses the provider dagu, which
-// points at the relay of its attempt and reads the relay secret from a
-// variable, in a CODEX_HOME of its own that holds nothing. It gets the
-// model of the DAG's llm block, its effort as model_reasoning_effort, and
-// no connection or effort flag. A Responses request with the relay secret
-// reaches the provider with the connection's key, and the relay and the
-// home end with the attempt (Spec 093 "Adapters").
+// points at the relay of its attempt, reads the relay secret from a
+// variable, and retries no request, in the config of a CODEX_HOME of its
+// own that holds no login. It gets the model of the DAG's llm block, its
+// effort as model_reasoning_effort, and no connection or effort flag. A
+// Responses request with the relay secret reaches the provider with the
+// connection's key, and the relay and the home end with the attempt (Spec
+// 093 "Adapters").
 func TestCodexConnection(t *testing.T) {
 	t.Parallel()
 	run := newCodexRun(t, map[string]any{"provider": "codex", "connection": "anthropic-main", "effort": "high"})
 	env, done := run.start(t, run.ctx)
 
 	args := run.file(t, "args")
-	match := codexBaseURL.FindStringSubmatch(args)
-	require.NotNil(t, match, args)
-	baseURL, secret := match[1], env["MODEL_RELAY_API_KEY"]
+	baseURL, secret := codexRelayOf(t, env), env["MODEL_RELAY_API_KEY"]
 	assert.True(t, strings.HasPrefix(baseURL, "http://127.0.0.1:"), baseURL)
-	assert.Equal(t, "exec\nReview.\n"+
-		"--config\nmodel_reasoning_effort=\"high\"\n"+
-		"--config\nmodel_provider=\"dagu\"\n"+
-		"--config\nmodel_providers.dagu={name=\"dagu\",base_url=\""+baseURL+"\",env_key=\"MODEL_RELAY_API_KEY\",wire_api=\"responses\"}\n"+
-		"--model\nclaude-sonnet-4-6\n--skip-git-repo-check\n", args)
+	assert.Equal(t, "exec\nReview.\n--model\nclaude-sonnet-4-6\n--skip-git-repo-check\n", args)
+	assert.Equal(t, `model_reasoning_effort="high"
+model_provider="dagu"
+model_providers.dagu={name="dagu",base_url="`+baseURL+`",env_key="MODEL_RELAY_API_KEY",wire_api="responses",request_max_retries=0,stream_max_retries=0}
+`, codexConfigOf(t, env))
 	assert.Len(t, secret, 43, "32 random bytes")
 	assert.NotContains(t, args, secret)
 	run.maskMu.Lock()
@@ -72,7 +92,7 @@ func TestCodexConnection(t *testing.T) {
 	assert.Equal(t, "example.org,127.0.0.1,localhost", env["NO_PROXY"])
 	home := env["CODEX_HOME"]
 	assert.NotEqual(t, "/home/user/.codex", home)
-	assert.Empty(t, run.file(t, "config"), "CODEX_HOME holds no login and no config")
+	assert.Equal(t, "config.toml\n", run.file(t, "config"), "CODEX_HOME holds no login and no other config")
 
 	resp := respond(t, baseURL, secret, "claude-sonnet-4-6")
 	body, _ := io.ReadAll(resp.Body)
@@ -100,7 +120,7 @@ func TestCodexConnectionFailure(t *testing.T) {
 	t.Parallel()
 	run := newCodexRun(t, map[string]any{"provider": "codex", "connection": "anthropic-main", "model": "gpt-5"})
 	env, done := run.start(t, run.ctx)
-	baseURL := codexBaseURL.FindStringSubmatch(run.file(t, "args"))[1]
+	baseURL := codexRelayOf(t, env)
 
 	req, err := http.NewRequest(http.MethodPost, baseURL+"/responses", strings.NewReader(`{"model":"gpt-5","background":true}`))
 	require.NoError(t, err)

@@ -42,6 +42,27 @@ func TestCodexEnvironment(t *testing.T) {
 	}, env)
 }
 
+// The config of CODEX_HOME points the provider dagu at the relay with the
+// relay secret from a variable, gives the effort of the step, and turns
+// off the retries of the CLI, so the relay and the step decide them.
+func TestCodexConfig(t *testing.T) {
+	t.Parallel()
+	files := codexConfig(Route{BaseURL: "http://127.0.0.1:4242", Model: "gpt-5", Effort: "high"})
+	assert.Equal(t, map[string][]byte{"config.toml": []byte(`model_reasoning_effort="high"
+model_provider="dagu"
+model_providers.dagu={name="dagu",base_url="http://127.0.0.1:4242",env_key="MODEL_RELAY_API_KEY",wire_api="responses",request_max_retries=0,stream_max_retries=0}
+`)}, files)
+}
+
+// codexProfileSettings returns the settings of the config profile of an
+// attempt in home, one per line.
+func codexProfileSettings(t *testing.T, home string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(home, "dagu.config.toml"))
+	require.NoError(t, err)
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
 // attemptFiles is the Files of a test attempt: Private writes to home, and
 // ReadOnly to a new folder of root.
 type attemptFiles struct{ home, root string }
@@ -98,12 +119,14 @@ func TestCodexCommandTools(t *testing.T) {
 			require.NoError(t, err)
 			args := command.Args
 			assert.Equal(t, work, args[slices.Index(args, "--cd")+1])
+			assert.Equal(t, "dagu", args[slices.Index(args, "--profile")+1])
+			settings := codexProfileSettings(t, home)
 			for _, setting := range tc.settings {
-				assert.Contains(t, args, setting)
+				assert.Contains(t, settings, setting)
 			}
 
-			catalogArg := args[slices.IndexFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "model_catalog_json=") })]
-			path, err := strconv.Unquote(strings.TrimPrefix(catalogArg, "model_catalog_json="))
+			catalogSetting := settings[slices.IndexFunc(settings, func(s string) bool { return strings.HasPrefix(s, "model_catalog_json=") })]
+			path, err := strconv.Unquote(strings.TrimPrefix(catalogSetting, "model_catalog_json="))
 			require.NoError(t, err)
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
@@ -131,13 +154,13 @@ func TestCodexCommandTools(t *testing.T) {
 func TestCodexCommandShell(t *testing.T) {
 	t.Parallel()
 	home, work := t.TempDir(), t.TempDir()
-	command, err := codexCommand(Input{
+	_, err := codexCommand(Input{
 		Attempt: Attempt{Options: map[string]any{}}, ConfigDir: home, WorkDir: work,
 		Files: attemptFiles{home: home, root: t.TempDir()}, Prompt: "p", Model: "gpt-5",
 		Tools: &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Shell: &ir.BuiltinShell{Allow: []string{"git status"}, Deny: []string{"git push *"}}}},
 	})
 	require.NoError(t, err)
-	assert.Contains(t, command.Args, "projects={"+tomlString(work)+`={trust_level="untrusted"}}`)
+	assert.Contains(t, codexProfileSettings(t, home), "projects={"+tomlString(work)+`={trust_level="untrusted"}}`)
 	rules, err := os.ReadFile(filepath.Join(home, "rules", "dagu.rules"))
 	require.NoError(t, err)
 	assert.Equal(t, `prefix_rule(pattern=["git","status"], decision="allow")
