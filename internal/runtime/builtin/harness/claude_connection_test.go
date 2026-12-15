@@ -243,6 +243,7 @@ func setUpStepIn(t *testing.T, base context.Context, name string, step ir.Step, 
 			"PATH="+binDir+":/usr/bin:/bin", "OUT="+run.out, "CONFIG_ENV="+cli.configEnv,
 			"ANTHROPIC_API_KEY="+environmentKey, "ANTHROPIC_AUTH_TOKEN=token", "ANTHROPIC_BASE_URL=https://proxy.example",
 			"CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_OAUTH_TOKEN=oauth", "CLAUDE_CONFIG_DIR=/home/user/.claude",
+			"Claude_Code_Effort_Level=max",
 			"NO_PROXY=example.org", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=",
 			"OPENAI_API_KEY="+environmentKey, "OPENAI_BASE_URL=https://proxy.example", "CODEX_API_KEY="+environmentKey,
 			"Openai_Org_Id=org", "CODEX_HOME=/home/user/.codex", "MODEL_RELAY_API_KEY=stale",
@@ -376,7 +377,8 @@ func TestClaudeConnection(t *testing.T) {
 	run.maskMu.Lock()
 	assert.Equal(t, []string{secret}, run.masked, "the step's logs mask the relay secret")
 	run.maskMu.Unlock()
-	for _, name := range []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN"} {
+	// The effort variable ranks above --effort.
+	for _, name := range []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN", "Claude_Code_Effort_Level"} {
 		assert.NotContains(t, env, name)
 	}
 	assert.Equal(t, "1", env["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"], "no settings file, managed ones included, routes the CLI")

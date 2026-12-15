@@ -65,6 +65,9 @@ const (
 	claudeSettingSourcesFlag = "setting-sources"
 	// claudeEffortFlag is the effort level of the model.
 	claudeEffortFlag = "effort"
+	// claudeEffortEnv names the effort level of Claude Code, which ranks
+	// above claudeEffortFlag.
+	claudeEffortEnv = "CLAUDE_CODE_EFFORT_LEVEL"
 )
 
 // useClaudeConnection sets the options of an attempt of claude on route:
@@ -81,12 +84,14 @@ func useClaudeConnection(a *Attempt, route Route) {
 }
 
 // claudeEnvironment returns env with the relay of route as the only route
-// and credential of claude, routing that no settings file overrides, and
-// configDir as its config directory.
+// and credential of claude, routing that no settings file overrides, no
+// effort level but that of the attempt, and configDir as its config
+// directory.
 func claudeEnvironment(env []string, route Route, secret, configDir string) []string {
 	env = slices.DeleteFunc(claudeRelayEnvironment(env, route.BaseURL, secret), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return strings.EqualFold(key, claudeConfigDirEnv) || strings.EqualFold(key, claudeHostRoutingEnv)
+		return strings.EqualFold(key, claudeConfigDirEnv) || strings.EqualFold(key, claudeHostRoutingEnv) ||
+			strings.EqualFold(key, claudeEffortEnv)
 	})
 	return append(env, claudeConfigDirEnv+"="+configDir, claudeHostRoutingEnv+"=1")
 }
