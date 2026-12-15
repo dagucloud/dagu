@@ -6,12 +6,74 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of the Skills pages. */
 export const skillMessages = defineMessages({
   en: {
+    'This server does not support skill imports. Update the server and try again.':
+      'This server does not support skill imports. Update the server and try again.',
+    'Sign in again to import skills.': 'Sign in again to import skills.',
+    'You do not have permission to import skills in this project.':
+      'You do not have permission to import skills in this project.',
+    'Add skill': 'Add skill',
+    'Choose folder…': 'Choose folder…',
+    'Choose SKILL.md or ZIP…': 'Choose SKILL.md or ZIP…',
+    'Import from GitHub': 'Import from GitHub',
+    'Create from scratch': 'Create from scratch',
+    'Drop a folder, SKILL.md or ZIP to review':
+      'Drop a folder, SKILL.md or ZIP to review',
+    'Drop a folder, SKILL.md or ZIP here, or use Add skill to import from GitHub or start from scratch.':
+      'Drop a folder, SKILL.md or ZIP here, or use Add skill to import from GitHub or start from scratch.',
+    'Imported {name}.': 'Imported {name}.',
+    'Imported {count} skills.': 'Imported {count} skills.',
+    'Import skills': 'Import skills',
+    'Public repository or folder URL': 'Public repository or folder URL',
+    'Your browser downloads a snapshot directly from GitHub.':
+      'Your browser downloads a snapshot directly from GitHub.',
+    'Choose the skills to import.': 'Choose the skills to import.',
+    'Find skills': 'Find skills',
+    'Import ({count})': 'Import ({count})',
+    'Selected ({count})': 'Selected ({count})',
+    'Select new skills': 'Select new skills',
+    'Checking {name}…': 'Checking {name}…',
+    'Importing {name}…': 'Importing {name}…',
+    'Delete {path}': 'Delete {path}',
+    'Already imported': 'Already imported',
+    'Replacement deletes files missing from the import.':
+      'Replacement deletes files missing from the import.',
+    'Could not read the selection.': 'Could not read the selection.',
+    'Invalid file path.': 'Invalid file path.',
+    'Choose a smaller folder.': 'Choose a smaller folder.',
+    'The ZIP is too large.': 'The ZIP is too large.',
+    'Links and encrypted files are not supported.':
+      'Links and encrypted files are not supported.',
+    'Enter a public GitHub repository or folder URL.':
+      'Enter a public GitHub repository or folder URL.',
+    'GitHub refused the request. Try a ZIP instead.':
+      'GitHub refused the request. Try a ZIP instead.',
+    'Could not read this public GitHub repository or folder.':
+      'Could not read this public GitHub repository or folder.',
+    'GitHub returned a partial file list. Use a ZIP instead.':
+      'GitHub returned a partial file list. Use a ZIP instead.',
+    'The file size changed. Choose the source again.':
+      'The file size changed. Choose the source again.',
+    'The selection contains duplicate file paths.':
+      'The selection contains duplicate file paths.',
+    'No SKILL.md found.': 'No SKILL.md found.',
+    'A file exceeds 4 MiB.': 'A file exceeds 4 MiB.',
+    'The selection exceeds 256 MiB.': 'The selection exceeds 256 MiB.',
+    'Select at most 100 skills.': 'Select at most 100 skills.',
+    'A skill exceeds 256 files or 16 MiB.':
+      'A skill exceeds 256 files or 16 MiB.',
+    'SKILL.md is too large.': 'SKILL.md is too large.',
+    'Check the YAML front matter in SKILL.md.':
+      'Check the YAML front matter in SKILL.md.',
+    'SKILL.md needs a name and description in its YAML front matter.':
+      'SKILL.md needs a name and description in its YAML front matter.',
+    'Invalid skill name in SKILL.md.': 'Invalid skill name in SKILL.md.',
+    'Multiple skills have this name.': 'Multiple skills have this name.',
+    'The skill changed. Reload the list and try again.':
+      'The skill changed. Reload the list and try again.',
     'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
       'Instructions in the Agent Skills format that the chat and agent steps of this project can load.',
     "Couldn't load the skills": "Couldn't load the skills",
     'No skills yet': 'No skills yet',
-    'A skill is a folder of the skills directory with a SKILL.md file. Create one here or add the folder to the directory.':
-      'A skill is a folder of the skills directory with a SKILL.md file. Create one here or add the folder to the directory.',
     'Only the first {count} skills are listed.':
       'Only the first {count} skills are listed.',
     'Select all skills': 'Select all skills',
@@ -70,12 +132,73 @@ export const skillMessages = defineMessages({
     'The file was not deleted.': 'The file was not deleted.',
   },
   'zh-CN': {
+    'This server does not support skill imports. Update the server and try again.':
+      '此服务器不支持导入技能。请更新服务器后重试。',
+    'Sign in again to import skills.': '请重新登录以导入技能。',
+    'You do not have permission to import skills in this project.':
+      '你无权在此项目中导入技能。',
+    'Add skill': '添加技能',
+    'Choose folder…': '选择文件夹…',
+    'Choose SKILL.md or ZIP…': '选择 SKILL.md 或 ZIP…',
+    'Import from GitHub': '从 GitHub 导入',
+    'Create from scratch': '从头创建',
+    'Drop a folder, SKILL.md or ZIP to review':
+      '拖放文件夹、SKILL.md 或 ZIP 以预览',
+    'Drop a folder, SKILL.md or ZIP here, or use Add skill to import from GitHub or start from scratch.':
+      '将文件夹、SKILL.md 或 ZIP 拖放到此处，或选择“添加技能”从 GitHub 导入或从头创建。',
+    'Imported {name}.': '已导入 {name}。',
+    'Imported {count} skills.': '已导入 {count} 个技能。',
+    'Import skills': '导入技能',
+    'Public repository or folder URL': '公开仓库或文件夹的网址',
+    'Your browser downloads a snapshot directly from GitHub.':
+      '浏览器会直接从 GitHub 下载快照。',
+    'Choose the skills to import.': '选择要导入的技能。',
+    'Find skills': '查找技能',
+    'Import ({count})': '导入（{count}）',
+    'Selected ({count})': '已选择（{count}）',
+    'Select new skills': '选择新技能',
+    'Checking {name}…': '正在检查 {name}…',
+    'Importing {name}…': '正在导入 {name}…',
+    'Delete {path}': '删除 {path}',
+    'Already imported': '已导入',
+    'Replacement deletes files missing from the import.':
+      '替换会删除导入内容中没有的文件。',
+    'Could not read the selection.': '无法读取所选内容。',
+    'Invalid file path.': '文件路径无效。',
+    'Choose a smaller folder.': '请选择更小的文件夹。',
+    'The ZIP is too large.': 'ZIP 文件过大。',
+    'Links and encrypted files are not supported.':
+      '不支持符号链接和加密文件。',
+    'Enter a public GitHub repository or folder URL.':
+      '请输入公开 GitHub 仓库或文件夹的网址。',
+    'GitHub refused the request. Try a ZIP instead.':
+      'GitHub 拒绝了请求。请尝试 ZIP 文件。',
+    'Could not read this public GitHub repository or folder.':
+      '无法读取此公开 GitHub 仓库或文件夹。',
+    'GitHub returned a partial file list. Use a ZIP instead.':
+      'GitHub 只返回了部分文件列表。请改用 ZIP 文件。',
+    'The file size changed. Choose the source again.':
+      '文件大小已改变。请重新选择来源。',
+    'The selection contains duplicate file paths.':
+      '所选内容包含重复的文件路径。',
+    'No SKILL.md found.': '未找到 SKILL.md。',
+    'A file exceeds 4 MiB.': '有文件超过 4 MiB。',
+    'The selection exceeds 256 MiB.': '所选内容超过 256 MiB。',
+    'Select at most 100 skills.': '最多可选择 100 个技能。',
+    'A skill exceeds 256 files or 16 MiB.': '有技能超过 256 个文件或 16 MiB。',
+    'SKILL.md is too large.': 'SKILL.md 过大。',
+    'Check the YAML front matter in SKILL.md.':
+      '请检查 SKILL.md 的 YAML 头部。',
+    'SKILL.md needs a name and description in its YAML front matter.':
+      'SKILL.md 的 YAML 头部需要 name 和 description。',
+    'Invalid skill name in SKILL.md.': 'SKILL.md 中的技能名称无效。',
+    'Multiple skills have this name.': '多个技能使用此名称。',
+    'The skill changed. Reload the list and try again.':
+      '技能已改变。请刷新列表后重试。',
     'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
       '采用 Agent Skills 格式的说明，本项目的聊天步骤和智能体步骤可以加载它们。',
     "Couldn't load the skills": '无法加载技能',
     'No skills yet': '还没有技能',
-    'A skill is a folder of the skills directory with a SKILL.md file. Create one here or add the folder to the directory.':
-      '技能是 skills 目录中包含 SKILL.md 文件的文件夹。可以在这里创建，或将文件夹添加到该目录。',
     'Only the first {count} skills are listed.': '只列出前 {count} 个技能。',
     'Select all skills': '选择所有技能',
     'Select {name}': '选择 {name}',
@@ -133,12 +256,75 @@ export const skillMessages = defineMessages({
     'The file was not deleted.': '文件未删除。',
   },
   ja: {
+    'This server does not support skill imports. Update the server and try again.':
+      'このサーバーはスキルのインポートに対応していません。サーバーを更新してから再試行してください。',
+    'Sign in again to import skills.':
+      'スキルをインポートするには、再度ログインしてください。',
+    'You do not have permission to import skills in this project.':
+      'このプロジェクトにスキルをインポートする権限がありません。',
+    'Add skill': 'スキルを追加',
+    'Choose folder…': 'フォルダーを選択…',
+    'Choose SKILL.md or ZIP…': 'SKILL.md または ZIP を選択…',
+    'Import from GitHub': 'GitHub からインポート',
+    'Create from scratch': '新規作成',
+    'Drop a folder, SKILL.md or ZIP to review':
+      'フォルダー、SKILL.md、ZIP をドロップして確認',
+    'Drop a folder, SKILL.md or ZIP here, or use Add skill to import from GitHub or start from scratch.':
+      'フォルダー、SKILL.md、ZIP をここにドロップできます。「スキルを追加」から GitHub でのインポートや新規作成もできます。',
+    'Imported {name}.': '{name} をインポートしました。',
+    'Imported {count} skills.': '{count} 件のスキルをインポートしました。',
+    'Import skills': 'スキルをインポート',
+    'Public repository or folder URL': '公開リポジトリまたはフォルダーの URL',
+    'Your browser downloads a snapshot directly from GitHub.':
+      'ブラウザーが GitHub から直接スナップショットを取得します。',
+    'Choose the skills to import.': 'インポートするスキルを選択してください。',
+    'Find skills': 'スキルを検索',
+    'Import ({count})': 'インポート（{count}）',
+    'Selected ({count})': '選択中（{count}）',
+    'Select new skills': '新しいスキルを選択',
+    'Checking {name}…': '{name} を確認中…',
+    'Importing {name}…': '{name} をインポート中…',
+    'Delete {path}': '{path} を削除',
+    'Already imported': 'インポート済み',
+    'Replacement deletes files missing from the import.':
+      '置き換えると、インポート元にないファイルは削除されます。',
+    'Could not read the selection.': '選択した内容を読み取れませんでした。',
+    'Invalid file path.': 'ファイルパスが無効です。',
+    'Choose a smaller folder.': 'より小さいフォルダーを選択してください。',
+    'The ZIP is too large.': 'ZIP ファイルが大きすぎます。',
+    'Links and encrypted files are not supported.':
+      'シンボリックリンクと暗号化ファイルは使用できません。',
+    'Enter a public GitHub repository or folder URL.':
+      'GitHub の公開リポジトリまたはフォルダーの URL を入力してください。',
+    'GitHub refused the request. Try a ZIP instead.':
+      'GitHub がリクエストを拒否しました。ZIP をお試しください。',
+    'Could not read this public GitHub repository or folder.':
+      'GitHub の公開リポジトリまたはフォルダーを読み取れませんでした。',
+    'GitHub returned a partial file list. Use a ZIP instead.':
+      'GitHub から取得したファイル一覧が不完全です。ZIP を使用してください。',
+    'The file size changed. Choose the source again.':
+      'ファイルサイズが変わりました。ソースを選び直してください。',
+    'The selection contains duplicate file paths.':
+      '選択したファイルのパスが重複しています。',
+    'No SKILL.md found.': 'SKILL.md が見つかりません。',
+    'A file exceeds 4 MiB.': '4 MiB を超えるファイルがあります。',
+    'The selection exceeds 256 MiB.': '選択した内容が 256 MiB を超えています。',
+    'Select at most 100 skills.': 'スキルは 100 件まで選択できます。',
+    'A skill exceeds 256 files or 16 MiB.':
+      'ファイル数が 256 またはサイズが 16 MiB を超えるスキルがあります。',
+    'SKILL.md is too large.': 'SKILL.md が大きすぎます。',
+    'Check the YAML front matter in SKILL.md.':
+      'SKILL.md の YAML ヘッダーを確認してください。',
+    'SKILL.md needs a name and description in its YAML front matter.':
+      'SKILL.md の YAML ヘッダーに name と description が必要です。',
+    'Invalid skill name in SKILL.md.': 'SKILL.md のスキル名が無効です。',
+    'Multiple skills have this name.': '同名のスキルが複数あります。',
+    'The skill changed. Reload the list and try again.':
+      'スキルが変更されました。一覧を再読み込みしてやり直してください。',
     'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
       'このプロジェクトのチャットステップとエージェントステップが読み込める、Agent Skills 形式の指示です。',
     "Couldn't load the skills": 'スキルを読み込めませんでした',
     'No skills yet': 'スキルはまだありません',
-    'A skill is a folder of the skills directory with a SKILL.md file. Create one here or add the folder to the directory.':
-      'スキルは、SKILL.md ファイルを持つ skills ディレクトリのフォルダーです。ここで作成するか、そのディレクトリにフォルダーを追加してください。',
     'Only the first {count} skills are listed.':
       '最初の {count} 個のスキルだけを表示しています。',
     'Select all skills': 'すべてのスキルを選択',
@@ -197,12 +383,77 @@ export const skillMessages = defineMessages({
     'The file was not deleted.': 'ファイルは削除されませんでした。',
   },
   de: {
+    'This server does not support skill imports. Update the server and try again.':
+      'Dieser Server unterstützt keinen Skill-Import. Aktualisieren Sie den Server und versuchen Sie es erneut.',
+    'Sign in again to import skills.':
+      'Melden Sie sich erneut an, um Skills zu importieren.',
+    'You do not have permission to import skills in this project.':
+      'Sie dürfen in diesem Projekt keine Skills importieren.',
+    'Add skill': 'Skill hinzufügen',
+    'Choose folder…': 'Ordner auswählen…',
+    'Choose SKILL.md or ZIP…': 'SKILL.md oder ZIP auswählen…',
+    'Import from GitHub': 'Aus GitHub importieren',
+    'Create from scratch': 'Neu erstellen',
+    'Drop a folder, SKILL.md or ZIP to review':
+      'Ordner, SKILL.md oder ZIP zum Prüfen ablegen',
+    'Drop a folder, SKILL.md or ZIP here, or use Add skill to import from GitHub or start from scratch.':
+      'Legen Sie hier einen Ordner, SKILL.md oder eine ZIP-Datei ab. Über „Skill hinzufügen“ können Sie aus GitHub importieren oder einen Skill erstellen.',
+    'Imported {name}.': '{name} wurde importiert.',
+    'Imported {count} skills.': '{count} Skills wurden importiert.',
+    'Import skills': 'Skills importieren',
+    'Public repository or folder URL':
+      'URL eines öffentlichen Repositorys oder Ordners',
+    'Your browser downloads a snapshot directly from GitHub.':
+      'Ihr Browser lädt eine Momentaufnahme direkt von GitHub herunter.',
+    'Choose the skills to import.':
+      'Wählen Sie die zu importierenden Skills aus.',
+    'Find skills': 'Skills suchen',
+    'Import ({count})': 'Importieren ({count})',
+    'Selected ({count})': 'Ausgewählt ({count})',
+    'Select new skills': 'Neue Skills auswählen',
+    'Checking {name}…': '{name} wird geprüft…',
+    'Importing {name}…': '{name} wird importiert…',
+    'Delete {path}': '{path} löschen',
+    'Already imported': 'Bereits importiert',
+    'Replacement deletes files missing from the import.':
+      'Beim Ersetzen werden Dateien gelöscht, die im Import fehlen.',
+    'Could not read the selection.': 'Die Auswahl konnte nicht gelesen werden.',
+    'Invalid file path.': 'Ungültiger Dateipfad.',
+    'Choose a smaller folder.': 'Wählen Sie einen kleineren Ordner.',
+    'The ZIP is too large.': 'Die ZIP-Datei ist zu groß.',
+    'Links and encrypted files are not supported.':
+      'Verknüpfungen und verschlüsselte Dateien werden nicht unterstützt.',
+    'Enter a public GitHub repository or folder URL.':
+      'Geben Sie die URL eines öffentlichen GitHub-Repositorys oder Ordners ein.',
+    'GitHub refused the request. Try a ZIP instead.':
+      'GitHub hat die Anfrage abgelehnt. Versuchen Sie es mit einer ZIP-Datei.',
+    'Could not read this public GitHub repository or folder.':
+      'Das öffentliche GitHub-Repository oder der Ordner konnte nicht gelesen werden.',
+    'GitHub returned a partial file list. Use a ZIP instead.':
+      'GitHub hat nur einen Teil der Dateien aufgelistet. Verwenden Sie eine ZIP-Datei.',
+    'The file size changed. Choose the source again.':
+      'Die Dateigröße hat sich geändert. Wählen Sie die Quelle erneut.',
+    'The selection contains duplicate file paths.':
+      'Die Auswahl enthält doppelte Dateipfade.',
+    'No SKILL.md found.': 'Keine SKILL.md gefunden.',
+    'A file exceeds 4 MiB.': 'Eine Datei ist größer als 4 MiB.',
+    'The selection exceeds 256 MiB.': 'Die Auswahl ist größer als 256 MiB.',
+    'Select at most 100 skills.': 'Wählen Sie höchstens 100 Skills aus.',
+    'A skill exceeds 256 files or 16 MiB.':
+      'Ein Skill hat mehr als 256 Dateien oder ist größer als 16 MiB.',
+    'SKILL.md is too large.': 'SKILL.md ist zu groß.',
+    'Check the YAML front matter in SKILL.md.':
+      'Prüfen Sie den YAML-Kopf von SKILL.md.',
+    'SKILL.md needs a name and description in its YAML front matter.':
+      'Der YAML-Kopf von SKILL.md muss name und description enthalten.',
+    'Invalid skill name in SKILL.md.': 'Ungültiger Skill-Name in SKILL.md.',
+    'Multiple skills have this name.': 'Mehrere Skills haben diesen Namen.',
+    'The skill changed. Reload the list and try again.':
+      'Der Skill wurde geändert. Laden Sie die Liste neu und versuchen Sie es erneut.',
     'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
       'Anweisungen im Agent-Skills-Format, die die Chat- und Agent-Schritte dieses Projekts laden können.',
     "Couldn't load the skills": 'Die Skills konnten nicht geladen werden',
     'No skills yet': 'Noch keine Skills',
-    'A skill is a folder of the skills directory with a SKILL.md file. Create one here or add the folder to the directory.':
-      'Ein Skill ist ein Ordner des Skills-Verzeichnisses mit einer Datei SKILL.md. Legen Sie ihn hier an oder fügen Sie den Ordner dem Verzeichnis hinzu.',
     'Only the first {count} skills are listed.':
       'Nur die ersten {count} Skills werden aufgelistet.',
     'Select all skills': 'Alle Skills auswählen',
@@ -263,12 +514,76 @@ export const skillMessages = defineMessages({
     'The file was not deleted.': 'Die Datei wurde nicht gelöscht.',
   },
   fr: {
+    'This server does not support skill imports. Update the server and try again.':
+      'Ce serveur ne prend pas en charge l’import de compétences. Mettez-le à jour et réessayez.',
+    'Sign in again to import skills.':
+      'Reconnectez-vous pour importer des compétences.',
+    'You do not have permission to import skills in this project.':
+      'Vous n’avez pas le droit d’importer des compétences dans ce projet.',
+    'Add skill': 'Ajouter une compétence',
+    'Choose folder…': 'Choisir un dossier…',
+    'Choose SKILL.md or ZIP…': 'Choisir un fichier SKILL.md ou ZIP…',
+    'Import from GitHub': 'Importer depuis GitHub',
+    'Create from scratch': 'Créer manuellement',
+    'Drop a folder, SKILL.md or ZIP to review':
+      'Déposez un dossier, un fichier SKILL.md ou un ZIP pour le vérifier',
+    'Drop a folder, SKILL.md or ZIP here, or use Add skill to import from GitHub or start from scratch.':
+      'Déposez ici un dossier, un fichier SKILL.md ou un ZIP. Avec « Ajouter une compétence », importez depuis GitHub ou créez une compétence.',
+    'Imported {name}.': 'Import de {name} terminé.',
+    'Imported {count} skills.': '{count} compétences importées.',
+    'Import skills': 'Importer des compétences',
+    'Public repository or folder URL': 'URL du dépôt public ou du dossier',
+    'Your browser downloads a snapshot directly from GitHub.':
+      'Le navigateur télécharge une copie directement depuis GitHub.',
+    'Choose the skills to import.': 'Choisissez les compétences à importer.',
+    'Find skills': 'Rechercher les compétences',
+    'Import ({count})': 'Importer ({count})',
+    'Selected ({count})': 'Sélection ({count})',
+    'Select new skills': 'Sélectionner les nouvelles compétences',
+    'Checking {name}…': 'Vérification de {name}…',
+    'Importing {name}…': 'Import de {name}…',
+    'Delete {path}': 'Supprimer {path}',
+    'Already imported': 'Déjà importées',
+    'Replacement deletes files missing from the import.':
+      'Le remplacement supprime les fichiers absents de l’import.',
+    'Could not read the selection.': 'Impossible de lire la sélection.',
+    'Invalid file path.': 'Chemin de fichier invalide.',
+    'Choose a smaller folder.': 'Choisissez un dossier plus petit.',
+    'The ZIP is too large.': 'Le fichier ZIP est trop volumineux.',
+    'Links and encrypted files are not supported.':
+      'Les liens et les fichiers chiffrés ne sont pas pris en charge.',
+    'Enter a public GitHub repository or folder URL.':
+      'Saisissez l’URL d’un dépôt GitHub public ou d’un dossier.',
+    'GitHub refused the request. Try a ZIP instead.':
+      'GitHub a refusé la demande. Essayez un fichier ZIP.',
+    'Could not read this public GitHub repository or folder.':
+      'Impossible de lire ce dépôt GitHub public ou ce dossier.',
+    'GitHub returned a partial file list. Use a ZIP instead.':
+      'GitHub a renvoyé une liste de fichiers incomplète. Utilisez un fichier ZIP.',
+    'The file size changed. Choose the source again.':
+      'La taille du fichier a changé. Sélectionnez à nouveau la source.',
+    'The selection contains duplicate file paths.':
+      'La sélection contient des chemins de fichiers en double.',
+    'No SKILL.md found.': 'Aucun fichier SKILL.md trouvé.',
+    'A file exceeds 4 MiB.': 'Un fichier dépasse 4 Mio.',
+    'The selection exceeds 256 MiB.': 'La sélection dépasse 256 Mio.',
+    'Select at most 100 skills.': 'Sélectionnez au maximum 100 compétences.',
+    'A skill exceeds 256 files or 16 MiB.':
+      'Une compétence dépasse 256 fichiers ou 16 Mio.',
+    'SKILL.md is too large.': 'Le fichier SKILL.md est trop volumineux.',
+    'Check the YAML front matter in SKILL.md.':
+      'Vérifiez l’en-tête YAML de SKILL.md.',
+    'SKILL.md needs a name and description in its YAML front matter.':
+      'L’en-tête YAML de SKILL.md doit contenir les champs name et description.',
+    'Invalid skill name in SKILL.md.':
+      'Nom de compétence invalide dans SKILL.md.',
+    'Multiple skills have this name.': 'Plusieurs compétences portent ce nom.',
+    'The skill changed. Reload the list and try again.':
+      'La compétence a changé. Rechargez la liste et réessayez.',
     'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
       'Des instructions au format Agent Skills que les étapes de chat et d’agent de ce projet peuvent charger.',
     "Couldn't load the skills": 'Impossible de charger les compétences',
     'No skills yet': 'Aucune compétence pour l’instant',
-    'A skill is a folder of the skills directory with a SKILL.md file. Create one here or add the folder to the directory.':
-      'Une compétence est un dossier du répertoire skills qui contient un fichier SKILL.md. Créez-en une ici ou ajoutez le dossier au répertoire.',
     'Only the first {count} skills are listed.':
       'Seules les {count} premières compétences sont listées.',
     'Select all skills': 'Sélectionner toutes les compétences',
