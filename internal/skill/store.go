@@ -293,6 +293,29 @@ func pathIssue(rel, format string, args ...any) Issue {
 	return Issue{Severity: SeverityError, Rule: RulePath, File: rel, Message: fmt.Sprintf(format, args...)}
 }
 
+// CheckWrite returns the issues of a write of data at the path rel of the
+// skill name that need no read of the skill: the path, the size, the encoding
+// and, for SKILL.md, the format. An issue of severity error refuses the
+// write. The skill as it is can refuse the write too, as its size limits do.
+func CheckWrite(name, rel string, data []byte) []Issue {
+	if _, err := CheckPath(rel); err != nil {
+		return err.(*InvalidError).Issues // CheckPath fails with an *InvalidError only.
+	}
+	if len(data) > MaxFileBytes {
+		return []Issue{{Severity: SeverityError, Rule: RuleFileTooLarge, File: rel,
+			Message: fmt.Sprintf("the file is %d bytes; the limit is %d bytes", len(data), MaxFileBytes)}}
+	}
+	if IsTextPath(rel) && !utf8.Valid(data) {
+		return []Issue{{Severity: SeverityError, Rule: RuleNotUTF8, File: rel,
+			Message: "the file is not valid UTF-8 text; SKILL.md, references/ and scripts/ hold text only"}}
+	}
+	if rel == FileName {
+		_, _, issues := CheckSkillFile(name, data)
+		return issues
+	}
+	return nil
+}
+
 // WriteFile writes one file of a skill. The write is atomic for the file. The
 // precondition decides whether the write applies. The creation of a skill is a
 // write of SKILL.md with MustNotExist. WriteFile returns the skill as it is
@@ -302,31 +325,16 @@ func pathIssue(rel, format string, args ...any) Issue {
 // that sees a skill with a new file and the old SKILL.md reads a complete
 // skill, and the hash tells the version.
 func (s *Store) WriteFile(ctx context.Context, name, rel string, data []byte, pre Precondition) (*Skill, error) {
-	rel, err := CheckPath(rel)
-	if err != nil {
-		return nil, err
-	}
 	if !IsSafeFolderName(name) {
 		return nil, ErrNotFound
 	}
-	if len(data) > MaxFileBytes {
-		return nil, &InvalidError{Issues: []Issue{{Severity: SeverityError, Rule: RuleFileTooLarge, File: rel,
-			Message: fmt.Sprintf("the file is %d bytes; the limit is %d bytes", len(data), MaxFileBytes)}}}
-	}
-	if IsTextPath(rel) && !utf8.Valid(data) {
-		return nil, &InvalidError{Issues: []Issue{{Severity: SeverityError, Rule: RuleNotUTF8, File: rel,
-			Message: "the file is not valid UTF-8 text; SKILL.md, references/ and scripts/ hold text only"}}}
-	}
-	if rel == FileName {
-		_, _, issues := CheckSkillFile(name, data)
-		if errs := onlyErrors(issues); len(errs) > 0 {
-			return nil, &InvalidError{Issues: errs}
-		}
+	if errs := onlyErrors(CheckWrite(name, rel, data)); len(errs) > 0 {
+		return nil, &InvalidError{Issues: errs}
 	}
 
 	var result *Skill
 	committed := false
-	err = s.withLock(ctx, name, pre, func(held func() error) error {
+	err := s.withLock(ctx, name, pre, func(held func() error) error {
 		current, err := s.checkPrecondition(name, pre)
 		if err != nil {
 			return err
