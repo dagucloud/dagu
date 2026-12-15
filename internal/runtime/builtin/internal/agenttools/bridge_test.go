@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -140,6 +141,9 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 	return dag
 }
 
+// addedInput is the input that the CLI of the tests adds to each tool.
+const addedInput = "wait_for_previous"
+
 // startTestBridge starts a bridge for the local DAGs lookup, quiet and boom,
 // as the tools of an agent step. The entry lookup fixes the input ID and
 // leaves QUERY to the agent.
@@ -171,7 +175,7 @@ func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skills
 	}, skills)
 	require.NoError(t, err)
 	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, MaxToolCalls: maxToolCalls,
-		Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
+		Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask", Calls: &CallLog{}, CLIInputs: []string{addedInput}})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = bridge.Close() })
 	return bridge, locals
@@ -347,6 +351,21 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	assert.True(t, callRaw(`{"QUERY":"t : 1"}`).IsError, "a decoded value that holds the secret is refused")
 }
 
+// The CLI can pass an input that it adds to each tool. The bridge drops it,
+// so the call runs with the inputs of its tool.
+func TestBridgeDropsCLIInputs(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{}
+	bridge := startTestBridge(t, runs)
+	ctx, session := connect(t, bridge)
+	text, isError := call(t, ctx, session, "lookup", map[string]any{"QUERY": "refund", addedInput: true})
+	assert.False(t, isError, text)
+	recorded := runs.recorded()
+	require.Len(t, recorded, 1)
+	assert.Equal(t, `{"ID":"c-42","QUERY":"refund"}`, recorded[0].params)
+}
+
 // The bridge serves the tools of skills after the DAG tools. A call reads the
 // skill and the file that its arguments name and starts no child run; a skill
 // or a file that the step does not have gives an error result. The text of a
@@ -386,8 +405,9 @@ func TestBridgeServesSkills(t *testing.T) {
 	assert.True(t, isError)
 	assert.Contains(t, text, `the skill "tone" has no file "SKILL.md"`)
 
-	assert.Equal(t, []string{LoadSkillToolName, ReadSkillFileToolName, ReadSkillFileToolName, ReadSkillFileToolName,
-		LoadSkillToolName, ReadSkillFileToolName}, bridge.Calls())
+	load := agentcli.Call{Server: agentcli.BridgeServer, Tool: LoadSkillToolName}
+	read := agentcli.Call{Server: agentcli.BridgeServer, Tool: ReadSkillFileToolName}
+	assert.Equal(t, []agentcli.Call{load, read, read, read, load, read}, bridge.log.Calls())
 	assert.Empty(t, runs.recorded(), "a tool of skills starts no child run")
 	assert.Empty(t, bridge.SubRuns())
 }
@@ -524,7 +544,9 @@ func TestBridgeMaxToolCalls(t *testing.T) {
 	assert.True(t, isError)
 	assert.Len(t, runs.recorded(), 2)
 	assert.Len(t, bridge.SubRuns(), 2)
-	assert.Equal(t, []string{"lookup", "lookup", "lookup", "nothing"}, bridge.Calls(), "the record has each call, a refused one included")
+	lookup := agentcli.Call{Server: agentcli.BridgeServer, Tool: "lookup"}
+	assert.Equal(t, []agentcli.Call{lookup, lookup, lookup, {Server: agentcli.BridgeServer, Tool: "nothing"}}, bridge.log.Calls(),
+		"the record has each call, a refused one included")
 	listed, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	assert.Len(t, listed.Tools, 3)

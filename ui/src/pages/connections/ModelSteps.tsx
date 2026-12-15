@@ -36,6 +36,7 @@ type ModelPreset = components['schemas']['ModelPreset'];
 
 const AUTH_LABELS: Record<ModelAuth, string> = {
   [ModelAuth.x_api_key]: 'x-api-key',
+  [ModelAuth.x_goog_api_key]: 'x-goog-api-key',
   [ModelAuth.bearer]: 'Authorization: Bearer',
 };
 

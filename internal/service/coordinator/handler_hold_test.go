@@ -466,7 +466,7 @@ const agentRunDefinition = "steps:\n  - name: review\n    action: agent.run\n   
 // before agent.run on a worker reports.
 func olderConsumers() []string {
 	return slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
-		return consumer == spec.ConnectionConsumerAgentRun
+		return spec.IsAgentRunConsumer(consumer)
 	})
 }
 
@@ -554,7 +554,7 @@ func TestDispatchClaudeMCPServersTaskToAdapterWorker(t *testing.T) {
 	f.pollNoneWith(t, &coordinatorv1.PollRequest{
 		WorkerId: "worker-chat", PollerId: "p-chat", Labels: gpu, ConnectionTokens: true,
 		ConnectionConsumers: slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
-			return consumer == spec.ConnectionConsumerMCPServersClaude
+			return consumer == "mcp_servers.claude"
 		}),
 	})
 

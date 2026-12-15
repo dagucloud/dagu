@@ -205,7 +205,7 @@ func TestHarnessConnectionValidate(t *testing.T) {
 	result := dagu.Run("validate", "harness_no_adapter.yaml")
 	result.ExpectExitCode(1)
 	require.Contains(t, result.Stdout()+result.Stderr(),
-		`adapter_missing: the provider "gemini" has no adapter, so it cannot use a model connection`)
+		`adapter_missing: the provider "cursor" has no adapter, so it cannot use a model connection`)
 }
 
 // A harness.run step whose provider is a reference has no adapter until the

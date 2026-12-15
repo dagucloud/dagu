@@ -7,11 +7,24 @@ package ir
 // normalized names of the tool calls of its agent.
 const AgentToolCallsOutput = "tool_calls"
 
+// AgentFailureKind is the class of one attempt of an agent.run step (Spec
+// 091, "Failure kinds").
+type AgentFailureKind string
+
+// The failure kinds of an attempt.
+const (
+	AgentKindOK           AgentFailureKind = "ok"
+	AgentKindAuthRequired AgentFailureKind = "auth_required"
+	AgentKindRateLimited  AgentFailureKind = "rate_limited"
+	AgentKindError        AgentFailureKind = "error"
+)
+
 // AgentRun is the compiled form of an agent.run step (Spec 091). The loader
 // keeps it with the step, next to the harness.run configuration that the step
 // runs as.
 type AgentRun struct {
-	// Provider is the literal provider of the step. It is an agent provider.
+	// Provider is the literal provider of the step: a built-in CLI or an
+	// entry of harnesses.
 	Provider string `json:"provider,omitempty"`
 	// Connection is the model connection of the step (Spec 093). It is empty
 	// when the step names none.
@@ -36,11 +49,32 @@ type AgentRun struct {
 	// MCPServers are the MCP servers of the step, in the order written (Spec
 	// 095 "One Key"). Empty, not nil, when the key holds an empty list.
 	MCPServers []MCPServer `json:"mcpServers,omitzero"`
-	// PendingKeys lists the keys of the step that this version reads and
-	// does not run yet for its provider, in order. The loader refuses a step
-	// with one, so no saved DAG has it.
-	PendingKeys []string `json:"-"`
+	// Agent is the agent that the provider selected when Dagu loaded the
+	// step. Only an AgentDriven step publishes the output tool_calls (Spec
+	// 091, "Tool calls").
+	Agent AgentType `json:"agent,omitempty"`
+	// Needs are the keys of the step that need a capability of its provider
+	// (Spec 091, "Capabilities"): each such key of with that the step names,
+	// and output_schema when the step has it.
+	Needs []string `json:"needs,omitempty"`
 }
+
+// AgentType is the agent that the provider of an agent.run step selects
+// (Spec 091, "Provider").
+type AgentType string
+
+// The agents of a provider.
+const (
+	// AgentDriven is a built-in CLI that agent.run drives.
+	AgentDriven AgentType = "driven"
+	// AgentText is another built-in CLI, which runs as a text agent.
+	AgentText AgentType = "text"
+	// AgentCustom is an entry of harnesses with no protocol, which runs as
+	// a text agent.
+	AgentCustom AgentType = "custom"
+	// AgentACP is an entry of harnesses with the protocol acp.
+	AgentACP AgentType = "acp"
+)
 
 // AgentCLIConfig holds the tool keys and the skills of an agent.run step.
 type AgentCLIConfig struct {
@@ -50,7 +84,8 @@ type AgentCLIConfig struct {
 	// Builtin is the category builtin of the key tools. It is nil when the
 	// step selects no built-in tool.
 	Builtin *BuiltinTools `json:"builtin,omitempty"`
-	// Skills lists the skills of the step, in order. Dagu mounts each skill as
-	// a file.
+	// Skills lists the skills of the step, in order. The provider gets them
+	// as its skill delivery states (Spec 091, "Skills"): as files, through
+	// tools, or as copies in the working directory.
 	Skills []SkillEntry `json:"skills,omitempty"`
 }

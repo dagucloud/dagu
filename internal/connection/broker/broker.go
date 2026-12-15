@@ -51,8 +51,8 @@ const (
 const redacted = "[redacted]"
 
 // keyRejectedReason is the status reason of a model connection whose key
-// the provider answered 401 to.
-const keyRejectedReason = "the provider rejected the key (401)"
+// the provider rejected.
+const keyRejectedReason = "the provider rejected the key"
 
 // StepMinTTL is the minTTL that a step using a token in process asks for.
 const StepMinTTL = 5 * time.Minute
@@ -417,8 +417,8 @@ func boundModelKey(conn *connection.Connection, cred *connection.ModelCredential
 	return ModelKey{Credential: *cred, Generation: generation}, nil
 }
 
-// ModelKeyRejected reports that the provider answered 401 to the key of
-// conn, a model connection, that ModelKey returned with generation: the one
+// ModelKeyRejected reports that the provider rejected the key of conn, a
+// model connection, that ModelKey returned with generation: the one
 // cause of a rejected key (Spec 093 "Connection Status"). It sets
 // needs_reconnect once and only while generation is still stored, so a
 // rejection from before a rotation or a change of base URLs changes

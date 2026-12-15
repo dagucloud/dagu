@@ -88,7 +88,7 @@ steps:
 // §Status, §The contract).
 func TestWorkerToolDAGByName(t *testing.T) {
 	t.Parallel()
-	p := newProjectOn(t, outboundIP(t).String())
+	p := newProjectOn(t, outboundIP(t).String(), "claude")
 	p.dagu.WriteFile("ticket.yaml", ticketDAG)
 	p.dagu.WriteFile("worker_tool.yaml", fmt.Sprintf(workerToolDAG, p.dagu.ProjectPath(".")))
 	startWorker(t, p)
@@ -124,7 +124,6 @@ func TestWorkerAgentRun(t *testing.T) {
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
 	dagu.ExpectFileContains("answer.txt", `"text":"done `+strings.Repeat("*", len(modelKey))+`"`)
-	dagu.ExpectFileContains("cli.txt", "--output-format stream-json")
 
 	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
 	var streams []string

@@ -1745,7 +1745,7 @@ func workerAvailableInSnapshot(
 	// The consumers other than agent.run tell a worker that lacks only
 	// agent.run from one that lacks more.
 	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
-		return consumer == spec.ConnectionConsumerAgentRun
+		return spec.IsAgentRunConsumer(consumer)
 	})
 	healthyWorkers := 0
 	tooOld, withoutAgentRun, withoutProjects := false, false, false

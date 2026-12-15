@@ -239,9 +239,18 @@ func (c *Connection) validateStatic() error {
 
 // admitStatic reports why consumers may not use c, a static connection:
 // it takes only mcp_servers, at least once.
-func (c *Connection) admitStatic(consumers []string) error {
-	if len(consumers) == 0 || slices.ContainsFunc(consumers, func(consumer string) bool { return consumer != ConsumerMCPServers }) {
-		return fmt.Errorf("connection %q: %w, not %s", c.Name, ErrStaticConnection, cmp.Or(strings.Join(consumers, ", "), "none"))
+func (c *Connection) admitStatic(consumers []Consumer) error {
+	if len(consumers) == 0 || slices.ContainsFunc(consumers, func(consumer Consumer) bool { return !isMCPServers(consumer) }) {
+		names := make([]string, len(consumers))
+		for i, consumer := range consumers {
+			names[i] = consumer.Name
+		}
+		return fmt.Errorf("connection %q: %w, not %s", c.Name, ErrStaticConnection, cmp.Or(strings.Join(names, ", "), "none"))
 	}
 	return nil
+}
+
+// isMCPServers reports whether consumer is mcp_servers.
+func isMCPServers(consumer Consumer) bool {
+	return consumer.Name == ConsumerMCPServers
 }

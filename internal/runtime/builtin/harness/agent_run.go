@@ -10,11 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -25,7 +25,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
@@ -37,11 +36,11 @@ import (
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
 // on its model connection: the adapter of its provider points the CLI at the
-// relay of the attempt (Spec 093). The dialect of the provider gives the
-// flags of Spec 091, and the executor keeps the raw stream of the CLI and
-// takes the result and the failure kind of the attempt from that stream. A
-// step with output_schema writes its typed result to stdout, from which the
-// step publishes each property.
+// relay of the attempt (Spec 093). The agent of the provider builds the
+// command of the CLI and reads its stdout, and the executor keeps the raw
+// stream of the CLI and takes the result and the failure kind of the attempt
+// from that stream. A step with output_schema writes its typed result to
+// stdout, from which the step publishes each property.
 
 var _ executor.OutputsProvider = (*agentHarness)(nil)
 var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
@@ -60,6 +59,7 @@ const (
 const (
 	reasonInterrupted = "interrupted"
 	reasonMCPConfig   = "mcp_config"
+	reasonCommand     = "command"
 	reasonJSONSchema  = "json_schema"
 	reasonStdout      = "stdout"
 )
@@ -67,8 +67,12 @@ const (
 // agentHarness runs an agent.run step.
 type agentHarness struct {
 	*harnessExecutor
-	// dialect is the dialect of the step's provider.
-	dialect agentDialect
+	// cli is the built-in CLI of the step's provider, or nil for an entry of
+	// harnesses. agent runs the provider, or is nil for an ACP entry, and
+	// driver is the driver of a CLI that agent.run drives, or nil.
+	cli    *agentcli.CLI
+	agent  agentcli.Agent
+	driver *agentcli.Driver
 	// schema checks the typed result. It is nil when the step has no
 	// output_schema.
 	schema *agentrun.ResultSchema
@@ -77,167 +81,12 @@ type agentHarness struct {
 	toolCalls []string
 	// stdoutLog is the stdout log of the step, or "" when it has none.
 	stdoutLog string
-	// skills records the skills that the attempt mounted.
+	// skills records the skills that the attempt gave the agent.
 	skills []ir.SkillDefinition
 	// tools records the effective catalog of the tool bridge, and subRuns
 	// the child run of each call of the bridge.
 	tools   []ir.ToolDefinition
 	subRuns []ir.SubDAGRun
-}
-
-// agentDialect is the part of an agent.run attempt that differs from one
-// agent provider to another: the command of its CLI, how the CLI reaches the
-// tool bridge and the skills, and how its stdout reads.
-type agentDialect struct {
-	// check, when set, fails the attempt before its CLI starts.
-	check func() error
-	// launch returns the command of the CLI for one attempt.
-	launch func(in agentInvocation) agentCommand
-	// bridgeConfig writes what tells the CLI about bridge and gateway, or
-	// about none when they are nil, either in configDir, the config
-	// directory of the attempt that the adapter made, or in a new temp
-	// folder. It returns what launch passes to the CLI, or "" for nothing,
-	// with the func that removes what it wrote. That func may be nil when
-	// the dialect has nothing to remove, such as a file in configDir, which
-	// the adapter removes.
-	bridgeConfig func(configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error)
-	// bridgeToolPrefix starts the name that the CLI gives a tool of the
-	// bridge, and maxToolNameLen is the longest such name that it accepts.
-	bridgeToolPrefix string
-	maxToolNameLen   int
-	// mountSkills reads the skills of the step stepName and mounts them in a
-	// new folder of the attempt.
-	mountSkills func(ctx context.Context, stepName string, skills []ir.SkillEntry) (skillMount, error)
-	// parse reads stdout, all that the CLI wrote there.
-	parse func(stdout io.Reader) (agentStream, error)
-	// serversUnreached, when set, follows the file at path, the stdout of the
-	// running CLI, and reports whether the CLI tells that it did not reach
-	// one of the MCP servers servers. It returns false once exited is
-	// closed. It is nil for a CLI that tells nothing about its MCP servers
-	// while it runs.
-	serversUnreached func(path string, exited <-chan struct{}, servers []string) bool
-	// bridgeMissed tells, once the CLI exited, why the CLI of an attempt
-	// with transcript did not reach bridge, or "" when it reached it.
-	bridgeMissed func(transcript agentTranscript, bridge *agenttools.Bridge) string
-	// gatewayMissed tells the same of the MCP gateway of the step. It is nil
-	// for a CLI that this version gives no gateway.
-	gatewayMissed func(transcript agentTranscript, gateway *agenttools.MCPListener) string
-	// toolCalls returns the tool calls of an attempt with transcript and
-	// bridge, which is nil for an attempt with no bridge.
-	toolCalls func(transcript agentTranscript, bridge *agenttools.Bridge) []string
-	// schemaFile makes launch get the output_schema of the step as a file,
-	// not as one line of JSON.
-	schemaFile bool
-	// turnRequest, when set, reports whether a model request of the CLI
-	// with body asks the model for a turn. It is set for a CLI with no
-	// limit of turns of its own: the relay of the attempt then enforces
-	// max_tool_iterations.
-	turnRequest func(body []byte) bool
-}
-
-// agentDialects are the dialects of this version, by agent provider.
-var agentDialects = map[string]agentDialect{
-	connection.ConsumerClaude: {
-		launch: claudeLaunch, bridgeConfig: writeMCPConfig,
-		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
-		mountSkills: mountSkills, parse: parseClaudeStream, serversUnreached: serversUnreached,
-		bridgeMissed: claudeBridgeMissed, gatewayMissed: claudeGatewayMissed, toolCalls: claudeToolCalls,
-	},
-	connection.ConsumerCodex: {
-		check: checkCodexHost, launch: codexLaunch, bridgeConfig: codexBridgeConfig,
-		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCodexToolNameLen,
-		mountSkills: codexNoSkills, parse: parseCodexStream, bridgeMissed: codexBridgeMissed, toolCalls: codexToolCalls,
-		schemaFile: true, turnRequest: codexTurnRequest,
-	},
-}
-
-// agentCommand is the command of the CLI of one attempt.
-type agentCommand struct {
-	args []string
-	// env holds the variables that the environment of the CLI gets after
-	// those of the adapter, each in place of any of the same name.
-	env []string
-	// stdin is the stdin of the CLI, or nil for none.
-	stdin io.Reader
-	// dir is the working directory of the CLI, or "" for that of the step.
-	dir string
-}
-
-// agentInvocation is what the command of one attempt of an agent.run step
-// needs, in the terms of every provider.
-type agentInvocation struct {
-	// attempt is the config of the attempt: its provider, and its flags with
-	// the defaults of the provider and the options of the relay.
-	attempt providerConfig
-	// configDir is the empty config directory of the attempt that the
-	// adapter made.
-	configDir string
-	prompt    string
-	model     string
-	// effort is empty when the step has no key effort.
-	effort string
-	// system is the text of the key system with the list of the skills that
-	// the tool bridge serves. It is empty when the step has neither.
-	system string
-	// tools holds the tool keys of the step. It is nil when the step has
-	// none.
-	tools *ir.AgentCLIConfig
-	// bridge is the tool bridge of the attempt, or nil when it has none,
-	// gateway the listener of its MCP gateway, or nil when it has none, and
-	// bridgeConfig what the dialect's bridgeConfig returned.
-	bridge       *agenttools.Bridge
-	gateway      *agenttools.MCPListener
-	bridgeConfig string
-	// agentDir is the agent directory of the mounted skills. It is empty
-	// when the step has no skill.
-	agentDir string
-	// timeout is the timeout of the step, or 0 when it has none.
-	timeout time.Duration
-	// maxTurns is nil when the step has no key max_tool_iterations.
-	maxTurns *int
-	// jsonSchema is the output_schema of the step as one line of JSON, and
-	// schemaFile a file that holds it, which only a dialect with schemaFile
-	// gets. Each is empty when the step has no output_schema.
-	jsonSchema string
-	schemaFile string
-}
-
-// agentStream is the parsed stdout of the CLI of an attempt.
-type agentStream interface {
-	// transcript returns what the attempt takes from the stream of a CLI
-	// that exited with exitCode.
-	transcript(exitCode int) agentTranscript
-}
-
-// agentTranscript is what an attempt takes from the stdout of its CLI.
-type agentTranscript struct {
-	// toolCalls are the normalized names of the tool calls of the agent, in
-	// order.
-	toolCalls []string
-	// text is the text of the final answer, or "" for none.
-	text string
-	// structuredOutput is the typed result of a step with output_schema, as
-	// the CLI wrote it.
-	structuredOutput json.RawMessage
-	// outcome is the class of the attempt.
-	outcome agentOutcome
-	// bridgeUnreached reports that the CLI told that it did not reach the
-	// tool bridge, and gatewayConnected that it told that it connected to
-	// the MCP gateway.
-	bridgeUnreached  bool
-	gatewayConnected bool
-	// usage is the token usage that the CLI reported, with no provider and
-	// no model, or nil when it reported none.
-	usage *ir.ModelUsage
-}
-
-// agentOutcome is the class of one attempt.
-type agentOutcome struct {
-	kind executor.AgentFailureKind
-	// reason is a short key such as max_tool_iterations or no_result.
-	reason string
-	// detail is a short text for the error, without the answer of the agent.
-	detail string
 }
 
 // newAgentHarness returns the executor of the agent.run step of base. The
@@ -248,11 +97,8 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil && !rCtx.AgentRunOnWorker {
 		return nil, fmt.Errorf("step %q: %w", base.step.Name, runtime.ErrAgentRunWithoutCoordinator)
 	}
-	dialect, ok := agentDialects[base.step.AgentRun.Provider]
-	if !ok {
-		return nil, fmt.Errorf("step %q: agent.run does not run the provider %q", base.step.Name, base.step.AgentRun.Provider)
-	}
-	agent := &agentHarness{harnessExecutor: base, dialect: dialect}
+	provider := base.configs[0].provider()
+	agent := &agentHarness{harnessExecutor: base, cli: provider.CLI, agent: provider.Agent(), driver: provider.Driver()}
 	if base.step.HasOutputSchema() {
 		schema, err := agentrun.NewResultSchema(base.step.OutputSchema)
 		if err != nil {
@@ -263,8 +109,9 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 	return agent, nil
 }
 
-// GetOutputs implements executor.OutputsProvider. A successful attempt
-// publishes tool_calls, and a failed one publishes nothing.
+// GetOutputs implements executor.OutputsProvider. A successful attempt of a
+// driven CLI publishes tool_calls. A text or ACP agent, whose tool calls
+// Dagu cannot tell, and a failed attempt publish nothing.
 func (a *agentHarness) GetOutputs() map[string]any {
 	if a.toolCalls == nil {
 		return nil
@@ -308,30 +155,71 @@ func (a *agentHarness) Run(ctx context.Context) error {
 func (a *agentHarness) run(ctx context.Context) error {
 	// The check depends on the host that runs the step, so it runs here and
 	// not when Dagu loads the DAG.
-	if a.dialect.check != nil {
-		if err := a.dialect.check(); err != nil {
+	if a.driver != nil && a.driver.Preflight != nil {
+		if err := a.driver.Preflight(); err != nil {
 			return err
 		}
 	}
-	run := a.step.AgentRun
-	// The prompt and the system text have the value references of Spec 003
-	// and no command substitution.
-	prompt, err := runtime.ResolveString(ctx, run.Prompt, cmnvalue.WorkflowField("prompt"))
-	if err != nil {
-		return fmt.Errorf("agent.run: resolve the prompt: %w", err)
-	}
-	system, err := runtime.ResolveString(ctx, run.System, cmnvalue.WorkflowField("system"))
-	if err != nil {
-		return fmt.Errorf("agent.run: resolve the system text: %w", err)
-	}
-	// The arguments of the CLI hold no secret (Spec 091): a reference to the
-	// output of another step can carry one that the load cannot see, and a
-	// shell pattern passes as written.
 	secrets := runSecrets(ctx)
-	// The adapter gave the attempt the model of its connection, with its
-	// references resolved.
-	model, _ := a.configs[0].flags["model"].(string)
-	checked := []struct{ field, text string }{{"prompt", prompt}, {"system", system}, {"model", model}}
+	prompt, system, err := a.resolveText(ctx, secrets)
+	if err != nil {
+		return err
+	}
+	if prompt, err = a.provisionWorkDirSkills(ctx, prompt, secrets); err != nil {
+		return err
+	}
+	if a.agent == nil {
+		return a.runACPAgent(ctx, prompt)
+	}
+	at, err := a.prepare(ctx, prompt, system, secrets)
+	if err != nil {
+		return err
+	}
+	defer a.closeAttempt(ctx, at)
+	exitCode, waitErr, err := a.execute(ctx, at)
+	if err != nil {
+		return err
+	}
+	return a.outcome(ctx, at, exitCode, waitErr)
+}
+
+// agentAttempt is one attempt of an agent.run step: what its preparation
+// started, which closeAttempt ends, and the command of its CLI.
+type agentAttempt struct {
+	*cliAttempt
+	// masker masks the secrets of the run and those of the relay, the
+	// gateway and the bridge of the attempt.
+	masker *masking.Masker
+	// calls records each call that the gateway and the bridge admit.
+	calls        *agenttools.CallLog
+	gateway      *agenttools.MCPListener
+	closeGateway func()
+	bridge       *agenttools.Bridge
+	in           agentcli.Input
+	command      agentcli.Command
+	// watched are the loopback servers whose connection the CLI reports
+	// while it runs.
+	watched []string
+	// spool holds the stdout of the CLI.
+	spool *os.File
+}
+
+// resolveText returns the prompt and the system text of the step with their
+// value references of Spec 003 resolved, with no command substitution. The
+// arguments of the CLI hold none of secrets (Spec 091): a reference to the
+// output of another step can carry one that the load cannot see, and a
+// shell pattern passes as written.
+func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (prompt, system string, err error) {
+	run := a.step.AgentRun
+	if prompt, err = runtime.ResolveString(ctx, run.Prompt, cmnvalue.WorkflowField("prompt")); err != nil {
+		return "", "", fmt.Errorf("agent.run: resolve the prompt: %w", err)
+	}
+	if system, err = runtime.ResolveString(ctx, run.System, cmnvalue.WorkflowField("system")); err != nil {
+		return "", "", fmt.Errorf("agent.run: resolve the system text: %w", err)
+	}
+	// The model of the connection of the attempt, with its references
+	// resolved.
+	checked := []struct{ field, text string }{{"prompt", prompt}, {"system", system}, {"model", a.configs[0].model}}
 	if run.CLI != nil && run.CLI.Builtin != nil && run.CLI.Builtin.Shell != nil {
 		for _, list := range []struct {
 			field    string
@@ -344,197 +232,230 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	for _, arg := range checked {
 		if holdsSecret(arg.text, secrets) {
-			return fmt.Errorf("agent.run: the %s holds the value of a secret of the run, which never goes in the arguments of the CLI", arg.field)
+			return "", "", fmt.Errorf("agent.run: the %s holds the value of a secret of the run, which never goes in the arguments of the CLI", arg.field)
 		}
 	}
+	return prompt, system, nil
+}
+
+// prepare starts what one attempt with prompt and system needs before its
+// CLI starts: the relay of its model connection, the MCP gateway and the
+// tool bridge, the MCP config, the skills mount and the working directory,
+// and builds the command of the CLI. secrets are the values of the secrets
+// of the run. On an error, what it started has ended.
+func (a *agentHarness) prepare(ctx context.Context, prompt, system string, secrets []string) (_ *agentAttempt, err error) {
+	run := a.step.AgentRun
 	var jsonSchema []byte
 	if a.schema != nil {
 		if jsonSchema, err = jsonutil.MarshalUnescaped(a.step.OutputSchema); err != nil {
-			return executor.NewAgentError(executor.AgentKindError, 1, reasonJSONSchema, err)
+			return nil, executor.NewAgentError(ir.AgentKindError, 1, reasonJSONSchema, err)
 		}
 		// The schema argument is checked as it is passed, in each spelling
 		// of a secret that the masker knows, its JSON escapes included.
 		if holdsSecret(string(jsonSchema), secrets) {
-			return errors.New("agent.run: the output_schema holds the value of a secret of the run, which never goes in the arguments of the CLI")
+			return nil, errors.New("agent.run: the output_schema holds the value of a secret of the run, which never goes in the arguments of the CLI")
 		}
 	}
-
 	registry, err := a.bridgeCatalog(ctx, secrets)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	a.tools = toolDefinitions(registry, secrets)
 
-	cfg := a.configs[0]
 	var turns *aigateway.TurnLimit
-	if run.MaxToolIterations != nil && a.dialect.turnRequest != nil {
-		turns = &aigateway.TurnLimit{Max: *run.MaxToolIterations, IsTurn: a.dialect.turnRequest}
+	if relay, ok := a.turns().(agentcli.RelayTurns); ok && run.MaxToolIterations != nil {
+		turns = &aigateway.TurnLimit{Max: *run.MaxToolIterations, IsTurn: relay.IsTurn}
 	}
-	conn, err := a.startModelConnection(ctx, cfg, turns)
+	cli, err := a.startAttempt(ctx, a.configs[0], turns)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer conn.close(ctx)
-	secrets = append(secrets, conn.relay.Secret())
+	at := &agentAttempt{cliAttempt: cli, calls: &agenttools.CallLog{}, closeGateway: func() {}}
+	defer func() {
+		if err != nil {
+			a.closeAttempt(ctx, at)
+		}
+	}()
+	if at.conn != nil {
+		secrets = append(secrets, at.conn.relay.Secret())
+	} else {
+		// A CLI on its own sign-in reports no usage that Dagu reads.
+		modelusage.FromContext(ctx).MarkNotReported(at.cfg.name)
+	}
 	// The gateway and its listener end with the attempt. It starts first, so
 	// that the bridge refuses a call whose arguments hold its secret.
-	gateway, closeGateway, err := a.startGateway(ctx, registry, conn.stepLog)
+	gateway, closeGateway, err := a.startGateway(ctx, registry, at.calls, at.stepLog)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer closeGateway()
+	at.gateway, at.closeGateway = gateway, closeGateway
 	if gateway != nil {
 		secrets = append(secrets, gateway.Secret())
 	}
 	// The bridge, its listener and its child runs end with the attempt.
-	bridge, err := a.startBridge(ctx, registry, secrets)
-	if err != nil {
-		return err
+	if at.bridge, err = a.startBridge(ctx, registry, at.calls, secrets); err != nil {
+		return nil, err
 	}
-	if bridge != nil {
-		defer func() {
-			_ = bridge.Close()
-			a.subRuns = bridge.SubRuns()
-		}()
-		secrets = append(secrets, bridge.Secret())
+	if at.bridge != nil {
+		secrets = append(secrets, at.bridge.Secret())
 	}
-	masker := masking.NewValueMasker(secrets)
+	at.masker = masking.NewValueMasker(secrets)
 	// The system text lists the skills that the bridge serves, as the system
 	// message of Spec 090 does.
 	if skillSet := registry.SkillSet(); skillSet != nil {
-		system = skillSet.AppendSection(system, masker.MaskString)
+		system = skillSet.AppendSection(system, at.masker.MaskString)
 		// The joined text can spell a secret that neither part holds.
 		if holdsSecret(system, runSecrets(ctx)) {
-			return errors.New("agent.run: the system text with the list of the skills holds the value of a secret of the run, which never goes in the arguments of the CLI")
+			return nil, errors.New("agent.run: the system text with the list of the skills holds the value of a secret of the run, which never goes in the arguments of the CLI")
 		}
 	}
 
-	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(conn.configDir, bridge, gateway)
-	if err != nil {
-		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
+	var servers []agentcli.Server
+	if at.bridge != nil {
+		servers = append(servers, mcpServer(agentcli.BridgeServer, at.bridge, a.step.Timeout))
 	}
-	if removeBridgeConfig != nil {
-		defer func() { _ = removeBridgeConfig() }()
+	if gateway != nil {
+		servers = append(servers, mcpServer(agentcli.GatewayServer, gateway, a.step.Timeout))
 	}
-	var schemaFile string
-	if a.dialect.schemaFile && jsonSchema != nil {
-		path, removeSchemaFile, err := writeTempFile("dagu-agent-schema-", "schema.json", jsonSchema)
-		if err != nil {
-			return executor.NewAgentError(executor.AgentKindError, 1, reasonJSONSchema, err)
+	// A driven CLI that takes MCP servers gets the delivery also with no
+	// server, so that it reaches none of its own.
+	var delivery agentcli.Delivery
+	if a.driver != nil && a.cli.MCP != nil && a.cli.MCP.Deliver != nil {
+		if delivery, err = a.cli.MCP.Deliver(servers, at.files); err != nil {
+			return nil, executor.NewAgentError(ir.AgentKindError, 1, reasonMCPConfig, err)
 		}
-		defer func() { _ = removeSchemaFile() }()
-		schemaFile = path
 	}
-
+	at.in = agentcli.Input{
+		Attempt: agentcli.Attempt{Options: at.cfg.flags, Args: at.cfg.args}, Files: at.files,
+		Prompt: prompt, Model: at.cfg.model, Effort: run.Effort, System: system, Tools: run.CLI,
+		Servers: servers, MCP: delivery, MaxTurns: run.MaxToolIterations, SchemaJSON: string(jsonSchema),
+	}
 	var skills []ir.SkillEntry
 	if run.CLI != nil {
 		skills = run.CLI.Skills
 	}
-	mount, err := a.mountSkills(ctx, skills, masker)
-	defer func() {
-		if err := mount.remove(); err != nil {
-			_, _ = fmt.Fprintf(conn.stepLog, "agent: remove the agent directory: %v\n", pathCause(err))
-		}
-	}()
+	mount, err := a.mountSkills(ctx, skills, at.files, at.masker)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// The skills of a provider that reads them through tools are those that
-	// the bridge read.
-	a.skills = skillDefinitions(mount.skills, masker)
+	at.in.AgentDir = mount.dir
+	// The skills of a driven provider are those that the mount read, or the
+	// bridge for one that reads them through tools.
+	if a.driver != nil {
+		a.skills = skillDefinitions(mount.skills, at.masker)
+	}
 	if skillSet := registry.SkillSet(); skillSet != nil {
-		a.skills = skillSet.Definitions(masker.MaskString)
+		a.skills = skillSet.Definitions(at.masker.MaskString)
 	}
-
-	spool, err := newStdoutSpool()
-	if err != nil {
-		return fmt.Errorf("agent.run: create the stdout spool: %w", err)
+	if at.spool, err = newStdoutSpool(); err != nil {
+		return nil, fmt.Errorf("agent.run: create the stdout spool: %w", err)
 	}
-	defer func() { _ = cleanupStdoutSpool(spool) }()
-
-	// The dialect gets the options that point the CLI at the relay, as
-	// harness.run passes them.
-	cfg.flags = conn.flags(cfg.flags)
-	command := a.dialect.launch(agentInvocation{
-		attempt: cfg, configDir: conn.configDir, prompt: prompt, model: model, effort: run.Effort, system: system,
-		tools: run.CLI, bridge: bridge, gateway: gateway, bridgeConfig: bridgeConfig,
-		agentDir: mount.dir, timeout: a.step.Timeout, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
-		schemaFile: schemaFile,
-	})
-	// An argument is checked as the CLI gets it: an encoding, such as a TOML
-	// string, can spell a secret that the text it encodes does not.
-	for _, arg := range command.args {
-		if holdsSecret(arg, runSecrets(ctx)) {
-			return errors.New("agent.run: an argument of the CLI holds the value of a secret of the run, which never goes in the arguments of the CLI")
+	if at.in.WorkDir, err = a.attemptWorkDir(at.files); err != nil {
+		return nil, fmt.Errorf("agent.run: %w", err)
+	}
+	if a.driver != nil {
+		if at.in.ConfigDir, err = at.files.Home(); err != nil {
+			return nil, fmt.Errorf("agent.run: %w", err)
 		}
 	}
-	var watched []string
-	if a.dialect.serversUnreached != nil {
-		if bridge != nil {
-			watched = append(watched, agenttools.BridgeServerName)
+	if at.command, err = a.agent.Command(at.in); err != nil {
+		return nil, executor.NewAgentError(ir.AgentKindError, 1, reasonCommand, err)
+	}
+	at.command.Env = append(at.command.Env, delivery.Env...)
+	if a.driver != nil && a.driver.Watch != nil {
+		if at.bridge != nil {
+			at.watched = append(at.watched, agentcli.BridgeServer)
 		}
 		if gateway != nil {
-			watched = append(watched, agenttools.MCPGatewayServerName)
+			at.watched = append(at.watched, agentcli.GatewayServer)
 		}
 	}
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, command, spool, watched, conn)
-	if gateway != nil {
+	return at, nil
+}
+
+// closeAttempt ends what the preparation of at started, the latest first,
+// and keeps the child runs of its tool bridge.
+func (a *agentHarness) closeAttempt(ctx context.Context, at *agentAttempt) {
+	if at.spool != nil {
+		_ = cleanupStdoutSpool(at.spool)
+	}
+	if at.bridge != nil {
+		_ = at.bridge.Close()
+		a.subRuns = at.bridge.SubRuns()
+	}
+	at.closeGateway()
+	at.close(ctx)
+}
+
+// execute runs the CLI of at and returns its exit code and the error of its
+// process, or err when it did not start.
+func (a *agentHarness) execute(ctx context.Context, at *agentAttempt) (exitCode int, waitErr, err error) {
+	exitCode, waitErr, err = a.runCLI(ctx, at)
+	if at.gateway != nil {
 		// The check at start counts only the requests that came before the
 		// CLI exited, so the gateway takes no later one.
-		_ = gateway.Close()
+		_ = at.gateway.Close()
 	}
-	if err != nil {
-		return err
-	}
-	stream, err := a.parseStream(spool)
-	if err != nil {
-		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
-	}
-	saveErr := saveStream(ctx, a.step.Name, a.stdoutLog, spool, masker)
+	return exitCode, waitErr, err
+}
 
-	transcript := stream.transcript(exitCode)
-	if usage := transcript.usage; usage != nil {
+// outcome reads at, whose CLI exited with exitCode and waitErr, keeps its
+// token usage and its stream, and returns nil for a success, whose result
+// the step publishes, and the AgentError of a failure.
+func (a *agentHarness) outcome(ctx context.Context, at *agentAttempt, exitCode int, waitErr error) error {
+	transcript, err := a.parseStream(at.spool, exitCode)
+	if err != nil {
+		return a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, err))
+	}
+	if usage := at.command.Usage; usage != nil {
+		transcript.Usage = fileUsage(usage, at.stepLog)
+	}
+	saveErr := saveStream(ctx, a.step.Name, a.stdoutLog, at.spool, at.masker)
+
+	if usage := transcript.Usage; usage != nil {
 		// The tokens of an attempt count whatever its outcome, a stop
 		// included (Spec 093, "Runs").
 		used := *usage
-		used.Provider, used.Model = cfg.name, model
+		used.Provider, used.Model = at.cfg.name, at.cfg.model
 		modelusage.FromContext(ctx).Add([]ir.ModelUsage{used})
 	}
 	if ctx.Err() != nil || a.isStopRequested() {
-		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
+		return a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindError, exitCode, reasonInterrupted,
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
-	outcome := transcript.outcome
+	// The CLI has exited, so the relay settles the reason that the gateway
+	// gave the latest request.
+	var relayErr error
+	if at.conn != nil {
+		relayErr = at.conn.settle()
+	}
+	relayFailure, _ := errors.AsType[*aigateway.Failure](relayErr)
+	outcome := transcript.Outcome
+	if outcome.Kind == ir.AgentKindOK && transcript.RelayConfirms && relayFailure != nil {
+		// The CLI exited with 0 after a failed model request (Spec 091,
+		// "Text and ACP agents").
+		outcome = agentcli.Outcome{
+			Kind: ir.AgentFailureKind(relayFailure.Reason.Kind()), Reason: string(relayFailure.Reason),
+			Detail: "the CLI exited with code 0 after a failed model request",
+		}
+	}
 	// The exited CLI decides the check at start, so the result does not
 	// depend on whether the early stop of runCLI came first.
 	var missedReason, missed string
-	if bridge != nil {
-		missedReason, missed = reasonBridgeUnavailable, a.dialect.bridgeMissed(transcript, bridge)
+	if at.bridge != nil {
+		missedReason, missed = reasonBridgeUnavailable, a.driver.BridgeMissed(transcript, at.bridge.Reached())
 	}
-	if missed == "" && gateway != nil {
-		missedReason, missed = reasonGatewayUnavailable, a.dialect.gatewayMissed(transcript, gateway)
+	if missed == "" && at.gateway != nil {
+		missedReason, missed = reasonGatewayUnavailable, a.driver.GatewayMissed(transcript, at.gateway.Reached())
 	}
 	checkFailed := missed != ""
-	if outcome.kind == executor.AgentKindOK && !checkFailed {
+	if outcome.Kind == ir.AgentKindOK && !checkFailed {
 		if saveErr != nil {
-			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
+			return a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, saveErr))
 		}
-		// A tool name comes from the agent, so it can hold the relay secret.
-		names := a.dialect.toolCalls(transcript, bridge)
-		toolCalls := make([]string, 0, len(names))
-		for _, name := range names {
-			toolCalls = append(toolCalls, masker.MaskString(name))
+		if failure := a.succeed(ctx, transcript, at.masker, at.calls); failure != nil {
+			return a.endAttempt(at.stepLog, failure)
 		}
-		stdout, resultErr := a.resultText(transcript, masker, toolCalls, outputLimit(ctx))
-		if resultErr != nil {
-			return a.endAttempt(conn, resultErr)
-		}
-		if stdout != "" {
-			if _, err := io.WriteString(a.stdoutWriter(), stdout); err != nil {
-				return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
-			}
-		}
-		a.toolCalls = toolCalls
 		return nil
 	}
 
@@ -542,21 +463,73 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// with bridge_unavailable or gateway_unavailable; a failure of the kind
 	// auth_required or rate_limited keeps its kind (Spec 091, "Check at
 	// start").
-	kind, reason, detail := outcome.kind, outcome.reason, outcome.detail
+	kind, reason, detail := outcome.Kind, outcome.Reason, outcome.Detail
 	if checkFailed && !keepsAgentKind(kind) {
-		kind, reason, detail = executor.AgentKindError, missedReason, missed
+		kind, reason, detail = ir.AgentKindError, missedReason, missed
 	}
-	// The CLI has exited, so the relay settles the reason that the gateway
-	// gave the latest request. Its kind and reason replace those of the CLI
-	// (Spec 094, "Failure Reasons"). The stderr of the CLI stays in the step
-	// log, which masks it.
-	cause := conn.failed(errors.Join(errors.New(detail), saveErr))
-	if failure, ok := errors.AsType[*aigateway.Failure](conn.relay.Failure()); ok {
-		if failureKind := executor.AgentFailureKind(failure.Reason.Kind()); !checkFailed || keepsAgentKind(failureKind) {
-			kind, reason = failureKind, string(failure.Reason)
+	cause := errors.Join(errors.New(detail), saveErr)
+	if at.conn == nil {
+		return a.endAttempt(at.stepLog, executor.NewAgentError(kind, exitCode, reason, cause))
+	}
+	// The reason of the relay replaces the kind and the reason of the CLI
+	// (Spec 094, "Failure Reasons"), except that provider_error, which names
+	// no cause, leaves a kind that the CLI read from the answer. The stderr
+	// of the CLI stays in the step log, which masks it.
+	cause = at.conn.failed(cause, relayErr)
+	if relayFailure != nil {
+		failureKind := ir.AgentFailureKind(relayFailure.Reason.Kind())
+		generic := relayFailure.Reason == aigateway.ReasonProviderError && keepsAgentKind(kind)
+		if !generic && (!checkFailed || keepsAgentKind(failureKind)) {
+			kind, reason = failureKind, string(relayFailure.Reason)
 		}
 	}
-	return a.endAttempt(conn, executor.NewAgentError(kind, exitCode, reason, cause))
+	return a.endAttempt(at.stepLog, executor.NewAgentError(kind, exitCode, reason, cause))
+}
+
+// turns returns how the CLI of the step keeps max_tool_iterations, or nil.
+func (a *agentHarness) turns() agentcli.Turns {
+	if a.driver == nil {
+		return nil
+	}
+	return a.driver.Turns
+}
+
+// attemptWorkDir returns the working directory of the CLI (Spec 091,
+// "Working directory"): that of the step for a provider that agent.run does
+// not drive, or for a step that turns on a built-in tool, and an empty
+// folder of the attempt otherwise.
+func (a *agentHarness) attemptWorkDir(files *attemptFiles) (string, error) {
+	if run := a.step.AgentRun; a.driver == nil || run.CLI != nil && len(run.CLI.Builtin.Names()) > 0 {
+		return a.workDir, nil
+	}
+	return files.EmptyDir()
+}
+
+// succeed publishes the result of a successful attempt with transcript and,
+// for a driven CLI, its tool calls, from those that the loopback servers
+// recorded in calls. A text or ACP agent publishes no tool calls, since
+// Dagu cannot tell them.
+func (a *agentHarness) succeed(ctx context.Context, transcript agentcli.Transcript, masker *masking.Masker, calls *agenttools.CallLog) *executor.AgentError {
+	var toolCalls []string
+	if a.driver != nil {
+		// A tool name comes from the agent, so it can hold the relay secret.
+		names := a.driver.ToolCalls(transcript, calls.Calls())
+		toolCalls = make([]string, 0, len(names))
+		for _, name := range names {
+			toolCalls = append(toolCalls, masker.MaskString(name))
+		}
+	}
+	stdout, resultErr := a.resultText(transcript, masker, toolCalls, outputLimit(ctx))
+	if resultErr != nil {
+		return resultErr
+	}
+	if stdout != "" {
+		if _, err := io.WriteString(a.stdoutWriter(), stdout); err != nil {
+			return executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, err)
+		}
+	}
+	a.toolCalls = toolCalls
+	return nil
 }
 
 // resultText returns the exact text that a successful attempt writes to
@@ -566,36 +539,36 @@ func (a *agentHarness) run(ctx context.Context) error {
 // the text. A typed result above limit bytes, the most that the step can
 // publish, fails before Dagu decodes it, and the checked text fails when it,
 // or its properties with toolCalls, are above limit.
-func (a *agentHarness) resultText(result agentTranscript, masker *masking.Masker, toolCalls []string, limit int) (string, *executor.AgentError) {
+func (a *agentHarness) resultText(result agentcli.Transcript, masker *masking.Masker, toolCalls []string, limit int) (string, *executor.AgentError) {
 	if a.schema == nil {
-		if result.text == "" {
+		if result.Text == "" {
 			return "", nil
 		}
-		return result.text + "\n", nil
+		return result.Text + "\n", nil
 	}
 	tooLarge := func(size int) *executor.AgentError {
-		return executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
+		return executor.NewAgentError(ir.AgentKindError, 1, reasonStdout,
 			fmt.Errorf("the typed result needs %d bytes, above max_output_size of %d bytes", size, limit))
 	}
-	if len(result.structuredOutput) > limit {
-		return "", tooLarge(len(result.structuredOutput))
+	if len(result.Structured) > limit {
+		return "", tooLarge(len(result.Structured))
 	}
 	// The value comes from the agent, so it can hold the relay secret.
-	line, err := a.schema.Check(result.structuredOutput, masker.MaskString)
+	line, err := a.schema.Check(result.Structured, masker.MaskString)
 	if err != nil {
-		return "", executor.NewAgentError(executor.AgentKindError, 1, string(err.Reason), err.Err)
+		return "", executor.NewAgentError(ir.AgentKindError, 1, string(err.Reason), err.Err)
 	}
 	// The text leaves Dagu as written, line end included, so a secret that
 	// the check kept in any spelling, such as the digits of a number, fails
 	// the attempt.
 	text := string(line) + "\n"
 	if masker.MaskString(text) != text {
-		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
+		return "", executor.NewAgentError(ir.AgentKindError, 1, reasonStdout,
 			errors.New("the typed result holds the value of a secret of the run"))
 	}
 	outputs, sizeErr := publishedSize(line, toolCalls)
 	if sizeErr != nil {
-		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, sizeErr)
+		return "", executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, sizeErr)
 	}
 	if size := max(len(text), outputs); size > limit {
 		return "", tooLarge(size)
@@ -615,22 +588,6 @@ func publishedSize(line []byte, toolCalls []string) (int, error) {
 	outputs[ir.AgentToolCallsOutput] = toolCalls
 	data, err := jsonutil.MarshalUnescaped(outputs)
 	return len(data), err
-}
-
-// writeTempFile writes content to a file name, which only its owner can
-// read, in a new temp folder. It returns the path of the file, with the func
-// that removes the folder.
-func writeTempFile(pattern, name string, content []byte) (string, func() error, error) {
-	dir, remove, err := newTempDir(pattern)
-	if err != nil {
-		return "", nil, err
-	}
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, content, 0o400); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	return path, remove, nil
 }
 
 // outputLimit returns the most bytes that a step of the run can publish.
@@ -697,25 +654,27 @@ func holdsSecret(text string, secrets []string) bool {
 }
 
 // keepsAgentKind reports whether a failure of kind keeps its kind when the
-// CLI did not reach the tool bridge or the MCP gateway.
-func keepsAgentKind(kind executor.AgentFailureKind) bool {
-	return kind == executor.AgentKindAuthRequired || kind == executor.AgentKindRateLimited
+// CLI did not reach the tool bridge or the MCP gateway, or when the gateway
+// gave the latest request provider_error.
+func keepsAgentKind(kind ir.AgentFailureKind) bool {
+	return kind == ir.AgentKindAuthRequired || kind == ir.AgentKindRateLimited
 }
 
-// endAttempt writes the line of a failed attempt to the step log, and
-// returns failure.
-func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.AgentError) error {
-	_, _ = fmt.Fprintf(conn.stepLog, "agent: attempt ended %s\n", failure.Kind)
+// endAttempt writes the line of a failed attempt to stepLog, and returns
+// failure.
+func (a *agentHarness) endAttempt(stepLog io.Writer, failure *executor.AgentError) error {
+	_, _ = fmt.Fprintf(stepLog, "agent: attempt ended %s\n", failure.Kind)
 	return failure
 }
 
-// runCLI runs command, the CLI of cfg, on the relay of conn, with its stdout
-// in spool, and keeps the tail of its stderr in stderrTail. It returns the
-// exit code and the error of the process, or err when the CLI did not
-// start. The step's timeout or cancel stops the CLI with the exit code 124.
-// It also stops the CLI once it tells that it did not reach one of the MCP
-// servers (Spec 091, "Check at start").
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command agentCommand, spool *os.File, servers []string, conn *modelConnection) (exitCode int, waitErr, err error) {
+// runCLI runs the command of at in its working directory, on the relay of
+// its model connection or on the CLI's own sign-in, with its stdout in its
+// spool, and keeps the tail of its stderr, which goes to its step log, in
+// stderrTail. It returns the exit code and the error of the process, or err
+// when the CLI did not start. The step's timeout or cancel stops the CLI
+// with the exit code 124. It also stops the CLI once it tells that it did
+// not reach one of the watched MCP servers (Spec 091, "Check at start").
+func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -723,24 +682,24 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 		a.mu.Unlock()
 		return 0, nil, context.Canceled
 	}
-	tw := executor.NewTailWriterWithEncoding(conn.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
+	tw := executor.NewTailWriterWithEncoding(at.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
 	a.stderrTail = tw
-	cmd, err := a.invocationCommand(ctx, cfg, command.args, command.stdin, spool, tw)
+	cmd, err := a.invocationCommand(ctx, at.cfg, at.command.Args, at.command.Stdin, at.spool, tw)
 	if err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
 	}
-	cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), conn.stepLog)
+	cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), at.stepLog)
+	if at.conn != nil {
+		cmd.Env = at.conn.environ(cmd.Env)
+	}
 	// A variable of the command replaces each of its name: a CLI reads the
 	// first.
-	cmd.Env = conn.environ(cmd.Env)
-	for _, entry := range command.env {
+	for _, entry := range at.command.Env {
 		key, value, _ := strings.Cut(entry, "=")
 		cmd.Env = setEnv(cmd.Env, key, value)
 	}
-	if command.dir != "" {
-		cmd.Dir = command.dir
-	}
+	cmd.Dir = at.in.WorkDir
 	if holdsSecret(cmd.Dir, runSecrets(ctx)) {
 		a.mu.Unlock()
 		return 0, nil, errors.New("agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
@@ -768,7 +727,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- process.Wait() }()
 	var unreached chan struct{}
-	if len(servers) > 0 {
+	if servers := at.watched; len(servers) > 0 {
 		unreached = make(chan struct{})
 		exited := make(chan struct{})
 		watched := make(chan struct{})
@@ -778,7 +737,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 		}()
 		go func() {
 			defer close(watched)
-			if a.dialect.serversUnreached(spool.Name(), exited, servers) {
+			if serversUnreached(at.spool.Name(), exited, servers, a.driver.Watch) {
 				close(unreached)
 			}
 		}()
@@ -799,12 +758,30 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, command a
 	}
 }
 
-// parseStream reads the stream of the CLI from spool.
-func (a *agentHarness) parseStream(spool *os.File) (agentStream, error) {
+// parseStream reads the stream of the CLI that exited with exitCode from
+// spool.
+func (a *agentHarness) parseStream(spool *os.File, exitCode int) (agentcli.Transcript, error) {
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
-		return nil, err
+		return agentcli.Transcript{}, err
 	}
-	return a.dialect.parse(spool)
+	return a.agent.Parse(spool, exitCode)
+}
+
+// fileUsage returns the token usage that the CLI wrote to file, or nil when
+// it wrote none. A file that cannot be read leaves a line in stepLog.
+func fileUsage(file *agentcli.UsageFile, stepLog io.Writer) *ir.ModelUsage {
+	content, err := fileutil.ReadFile(file.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var usage *ir.ModelUsage
+	if err == nil {
+		usage, err = file.Decode(content)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stepLog, "agent: read the token usage of the CLI: %v\n", err)
+	}
+	return usage
 }
 
 // saveStream appends the stream of the CLI in spool, masked, to the stream

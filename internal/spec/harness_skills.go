@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -24,6 +25,21 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 	sources := make(map[string]string)
 	for _, step := range steps {
 		if step.ExecutorConfig.Type != "harness" {
+			continue
+		}
+		if run := step.AgentRun; run != nil {
+			// A provider that agent.run does not drive gets the skills of
+			// the step in the working directory too (Spec 091 "Skills").
+			_, workDir := agentcli.Resolve(run.Provider, dag.Harnesses).Skills().(agentcli.SkillWorkDir)
+			if workDir && run.CLI != nil {
+				declared := make([]ir.HarnessSkill, 0, len(run.CLI.Skills))
+				for _, entry := range run.CLI.Skills {
+					declared = append(declared, ir.HarnessSkill{Name: entry.Name})
+				}
+				if err := claimSkillSources(sources, step.Name, declared); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		cfg := step.ExecutorConfig.Config
@@ -51,12 +67,8 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 		for _, entry := range step.HarnessSkills {
 			declared = append(declared, ir.HarnessSkill{Name: entry.Name})
 		}
-		for _, skill := range declared {
-			if prev, ok := sources[skill.Name]; ok && prev != skill.Source {
-				return fmt.Errorf("step %q: skill %q is declared from both %s and %s; use one source per skill name in a DAG",
-					step.Name, skill.Name, skillSource(prev), skillSource(skill.Source))
-			}
-			sources[skill.Name] = skill.Source
+		if err := claimSkillSources(sources, step.Name, declared); err != nil {
+			return err
 		}
 		if dag.Container != nil || step.Container != nil || step.Nodes != nil {
 			return fmt.Errorf("step %q: skills require host-local harness execution", step.Name)
@@ -76,6 +88,20 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 		return nil
 	}
 	return addHarnessSkillNode(dag)
+}
+
+// claimSkillSources records in sources, the source of each skill name of the
+// DAG so far, the source of each skill that step declares. It fails for a
+// name that sources holds with another source.
+func claimSkillSources(sources map[string]string, step string, declared []ir.HarnessSkill) error {
+	for _, skill := range declared {
+		if prev, ok := sources[skill.Name]; ok && prev != skill.Source {
+			return fmt.Errorf("step %q: skill %q is declared from both %s and %s; use one source per skill name in a DAG",
+				step, skill.Name, skillSource(prev), skillSource(skill.Source))
+		}
+		sources[skill.Name] = skill.Source
+	}
+	return nil
 }
 
 // skillSource describes the source of a harness skill in an error. A skill of
@@ -100,11 +126,16 @@ func validateSkillProvider(defs ir.HarnessDefinitions, cfg map[string]any, fromG
 	if def := defs[provider]; def != nil && def.IsRemote() {
 		return fmt.Errorf("harness skills are not supported for remote ACP agent %q; use a provider that runs on this host", provider)
 	}
-	if _, ok := ir.HarnessSkillAgent(provider); fromGitHub && (!ok || !ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs)) {
+	resolved := agentcli.Resolve(provider, defs)
+	if fromGitHub && (resolved.CLI == nil || resolved.CLI.SkillAgent == nil) {
 		return fmt.Errorf("harness skills from GitHub are not supported for provider %q; use a supported built-in host-local CLI provider, or a skill of the skills directory", provider)
 	}
-	if provider == "opencode" && cfg["managed"] == true {
-		return fmt.Errorf("harness skills do not support managed OpenCode; set managed: false")
+	if managed := resolved.Invocation().Managed; managed != nil {
+		// The set-up of the step reports an error of its options.
+		mode, _ := managed(cfg)
+		if _, err := mode.WithSkills(); err != nil {
+			return fmt.Errorf("harness %w", err)
+		}
 	}
 	return nil
 }

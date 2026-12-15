@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -25,7 +26,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -313,23 +313,23 @@ func TestAgentRunClaudeBridgeUnreached(t *testing.T) {
 	for name, tc := range map[string]struct {
 		// init is printed when the CLI starts, and stream when it exits.
 		init, stream string
-		kind         executor.AgentFailureKind
+		kind         ir.AgentFailureKind
 		reason       string
 		exitCode     int
 	}{
 		"failed at start": {
 			init: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"failed"}]}` + "\n",
-			kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
 		},
 		"absent from a successful attempt": {
 			stream: `{"type":"system","subtype":"init","mcp_servers":[]}
 {"type":"result","subtype":"success","is_error":false,"result":"done"}`,
-			kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
 		},
 		"auth_required keeps its kind": {
 			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"pending"}]}
 {"type":"result","subtype":"success","is_error":true,"api_error_status":401}`,
-			kind: executor.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -386,7 +386,9 @@ func TestAgentRunClaudeToolNameLimit(t *testing.T) {
 // A failed attempt fails the step with the exit code of its kind, writes the
 // kind to the step log, and publishes nothing. A failure of a model request
 // names the connection, and the gateway's reason and kind replace those of
-// the CLI (Spec 091, "Failure kinds"; Spec 094, "Failure Reasons").
+// the CLI, except that provider_error leaves a kind auth_required or
+// rate_limited that the CLI read (Spec 091, "Failure kinds"; Spec 094,
+// "Failure Reasons").
 func TestAgentRunClaudeFailure(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -395,31 +397,43 @@ func TestAgentRunClaudeFailure(t *testing.T) {
 		// status the status of the provider's answer to it.
 		model    string
 		status   int
-		kind     executor.AgentFailureKind
+		kind     ir.AgentFailureKind
 		reason   string
 		exitCode int
 		want     string
 	}{
 		"auth_required": {
 			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key"}`, exit: "1",
-			kind: executor.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
 		},
 		"rate_limited": {
 			stream: `{"type":"assistant","error":"rate_limit","message":{"content":[]}}` + "\n" + `{"type":"result","subtype":"success","is_error":true}`, exit: "1",
-			kind: executor.AgentKindRateLimited, reason: "rate_limited", exitCode: 75,
+			kind: ir.AgentKindRateLimited, reason: "rate_limited", exitCode: 75,
 		},
 		"no result": {
-			exit: "3", kind: executor.AgentKindError, reason: "exit", exitCode: 3,
+			exit: "3", kind: ir.AgentKindError, reason: "exit", exitCode: 3,
 		},
 		"model not allowed": {
 			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":400}`, exit: "1", model: "claude-opus-4-6",
-			kind: executor.AgentKindError, reason: "model_not_allowed", exitCode: 1,
+			kind: ir.AgentKindError, reason: "model_not_allowed", exitCode: 1,
 			want: `connection "anthropic-main": model_not_allowed: model "claude-opus-4-6" is not in allowed_models`,
 		},
 		"key rejected and no result": {
 			exit: "1", model: "claude-sonnet-4-6", status: http.StatusUnauthorized,
-			kind: executor.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
 			want: `connection "anthropic-main": key_rejected`,
+		},
+		"provider error": {
+			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":400}`, exit: "1",
+			model: "claude-sonnet-4-6", status: http.StatusBadRequest,
+			kind: ir.AgentKindError, reason: "provider_error", exitCode: 1,
+			want: `connection "anthropic-main": provider_error`,
+		},
+		"auth_required over a provider error": {
+			stream: `{"type":"result","subtype":"success","is_error":true,"result":"Please run /login"}`, exit: "1",
+			model: "claude-sonnet-4-6", status: http.StatusForbidden,
+			kind: ir.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+			want: `connection "anthropic-main": provider_error`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -539,25 +553,6 @@ func TestAgentRunClaudeTypedResult(t *testing.T) {
 	assert.Equal(t, map[string]any{"tool_calls": []string{"search"}}, run.exec.(executor.OutputsProvider).GetOutputs())
 }
 
-// A dialect that writes its bridge config in the config directory of the
-// attempt, which the adapter removes, returns no cleanup of its own.
-func TestAgentRunNoBridgeCleanup(t *testing.T) {
-	t.Parallel()
-	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
-	run.exec.(*agentHarness).dialect.bridgeConfig = func(configDir string, bridge *agenttools.Bridge, gateway *agenttools.MCPListener) (string, func() error, error) {
-		content, err := claudeMCPConfig(bridge, gateway)
-		if err != nil {
-			return "", nil, err
-		}
-		path := filepath.Join(configDir, "mcp.json")
-		return path, nil, os.WriteFile(path, content, 0o600)
-	}
-	_, done := run.start(t, run.ctx)
-	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"done"}`, "0")
-	require.NoError(t, <-done)
-	assert.Equal(t, "done", strings.TrimSpace(run.stdout.String()))
-}
-
 // A typed result that is missing, not valid JSON or off the schema fails the
 // attempt with the kind error and its reason, and publishes nothing (Spec
 // 091, "Typed result").
@@ -581,7 +576,7 @@ func TestAgentRunClaudeTypedResultFailure(t *testing.T) {
 			err := <-done
 			agentErr, ok := executor.AsAgentError(err)
 			require.True(t, ok, "%v", err)
-			assert.Equal(t, executor.AgentKindError, agentErr.Kind)
+			assert.Equal(t, ir.AgentKindError, agentErr.Kind)
 			assert.Equal(t, tc.reason, agentErr.Reason)
 			assert.ErrorContains(t, err, tc.want)
 			assert.Equal(t, 1, run.exec.(executor.ExitCoder).ExitCode())
@@ -676,10 +671,39 @@ func TestAgentRunEnvironment(t *testing.T) {
 // does. The temp folder of the test holds the name of the test.
 func TestAgentRunWorkingDirSecret(t *testing.T) {
 	t.Parallel()
-	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil,
+	// A built-in tool runs the CLI in the working directory of the step.
+	tools := &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true}}
+	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.", CLI: tools}, nil,
 		runtime.WithSecrets([]string{"TOKEN=TestAgentRunWorkingDirSecret"}))
 	require.EqualError(t, run.exec.Run(run.ctx), "agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// The key provider selects the CLI of an attempt and is no option of the
+// CLI, so it never conflicts with the connection, also for goose, whose
+// option --provider does (Spec 093 "Keys").
+func TestAgentRunGooseConnection(t *testing.T) {
+	t.Parallel()
+	step := agentRunStepOf("goose", ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review."})
+	_, err := setUpStep(t, "goose", step, nil)
+	require.NoError(t, err)
+}
+
+// A provider that agent.run does not drive runs as a text agent: what its
+// CLI writes to stdout is the result of the step.
+func TestAgentRunTextAgent(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		t.Skip("the entry runs cat")
+	}
+	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"reader": {Binary: "cat", PromptMode: ir.HarnessPromptModeStdin}}}
+	step := agentRunStepOf("reader", ir.AgentRun{Prompt: "Review the notes."})
+	exec, err := newHarness(newHarnessTestContext(t, dag, step), step)
+	require.NoError(t, err)
+	var stdout strings.Builder
+	exec.SetStdout(&stdout)
+	require.NoError(t, exec.Run(t.Context()))
+	assert.Equal(t, "Review the notes.\n", stdout.String())
 }
 
 // workerLogs stands in for the log stream of a run on a worker to its
@@ -802,51 +826,6 @@ func TestCheckServedToolsSchema(t *testing.T) {
 	require.NoError(t, checkServedTools([]llm.Tool{tool("plain")}, secrets))
 	require.EqualError(t, checkServedTools([]llm.Tool{tool("s3cr3t-value")}, secrets),
 		`agent.run: the description or input schema of the tool "lookup" holds the value of a secret of the run, which Dagu never passes to the CLI`)
-}
-
-// The builtin tools of a step become --tools, --allowedTools and
-// --disallowedTools, right before the MCP flags (Spec 091, "Flags of the
-// claude provider").
-func TestClaudeArgsTools(t *testing.T) {
-	t.Parallel()
-	shell := &ir.BuiltinShell{Allow: []string{"git diff *", "go test"}, Deny: []string{"git push *"}}
-	for _, tc := range []struct {
-		name  string
-		tools *ir.AgentCLIConfig
-		want  []string
-	}{
-		{"none", nil, []string{"--tools", ""}},
-		{"no builtin", &ir.AgentCLIConfig{}, []string{"--tools", ""}},
-		{"read", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true}},
-			[]string{"--tools", "Read", "--allowedTools", "Read"}},
-		{"search", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Search: true}},
-			[]string{"--tools", "Grep,Glob", "--allowedTools", "Grep", "Glob"}},
-		{"shell", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Shell: &ir.BuiltinShell{Allow: []string{"ls"}}}},
-			[]string{"--tools", "Bash", "--allowedTools", "Bash(ls)"}},
-		{"all", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Write: true, Edit: true, Search: true, Shell: shell}},
-			[]string{
-				"--tools", "Read,Write,Edit,Grep,Glob,Bash",
-				"--allowedTools", "Read", "Write", "Edit", "Grep", "Glob", "Bash(git diff *)", "Bash(go test)",
-				"--disallowedTools", "Bash(git push *)",
-			}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			args := claudeInvocation{prompt: "Review.", system: "Be brief.", tools: tc.tools, mcpConfig: "/tmp/mcp.json"}.args()
-			start := slices.Index(args, "--append-system-prompt") + 2
-			end := slices.Index(args, "--strict-mcp-config")
-			assert.Equal(t, tc.want, args[start:end])
-		})
-	}
-}
-
-// The system text passes as written, its white space included.
-func TestClaudeArgsSystem(t *testing.T) {
-	t.Parallel()
-	args := claudeInvocation{prompt: "Review.", system: " Be brief.\n\n", mcpConfig: "/tmp/mcp.json"}.args()
-	i := slices.Index(args, "--append-system-prompt")
-	require.GreaterOrEqual(t, i, 0)
-	assert.Equal(t, " Be brief.\n\n", args[i+1])
 }
 
 // Each attempt's stream ends with a line end in the stream file, and the

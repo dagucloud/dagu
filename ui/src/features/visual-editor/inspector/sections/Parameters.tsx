@@ -19,6 +19,7 @@ import {
   NO_CONNECTIONS,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { schemaFormTemplates } from '@/features/dags/components/dag-execution/schemaFormTemplates';
+import { useCliProviders } from '@/hooks/useCliProviders';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { cn } from '@/lib/utils';
@@ -47,7 +48,11 @@ import {
   RouteTable,
   type InspectorFormContext,
 } from '../widgets';
-import { isModelAction } from '../widgets/modelStep';
+import {
+  isModelAction,
+  PROVIDER_PROPERTY,
+  stepCli,
+} from '../widgets/modelStep';
 import {
   getActionWithSchema,
   isLargeActionSchema,
@@ -358,16 +363,23 @@ export function ParametersSection({
       stepFieldShared(docText, step.key, ['with', MCP_SERVERS_PROPERTY]),
     [showsMcpServers, docText, step.key]
   );
-  // The gate reads the provider that a merge key gives, as the loader and
-  // the canvas do.
-  const mcpRefusal = useMemo(() => {
-    if (!modelAction || !showsMcpServers) return null;
+  // The built-in CLI of the step is that of the provider that a merge key
+  // gives, as the loader and the canvas read it.
+  const clis = useCliProviders();
+  const cli = useMemo(() => {
+    if (!modelAction) return undefined;
     const merged =
       docText !== undefined && docText.includes('<<')
         ? stepValueMerged(docText, step.key)?.with
         : undefined;
-    return mcpServersRefusal(modelAction, merged ?? step.value.with);
-  }, [modelAction, showsMcpServers, docText, step.key, step.value.with]);
+    const values = merged ?? step.value.with;
+    const provider = isPlainObject(values)
+      ? values[PROVIDER_PROPERTY]
+      : undefined;
+    return stepCli(modelAction, provider, clis, modelDefaults);
+  }, [modelAction, docText, step.key, step.value.with, clis, modelDefaults]);
+  const mcpRefusal =
+    modelAction && showsMcpServers ? mcpServersRefusal(modelAction, cli) : null;
 
   // DAG tools that YAML nodes share or a merge key gives are edited in YAML.
   const dagsShared = useMemo(() => {
@@ -627,6 +639,7 @@ export function ParametersSection({
       {showsBuiltinTools && (
         <BuiltinTools
           value={step.value.with}
+          cli={cli}
           shared={builtinToolsShared}
           readOnly={readOnly}
           fieldIssues={fieldIssues}

@@ -10,10 +10,12 @@ import (
 )
 
 // The schema of agent.run accepts what the checks of the loader accept, and
-// refuses what they refuse: a provider that is not an agent provider, the
-// keys of a later version, a built-in tool that the provider lacks, the
-// rules of Spec 093 that need no catalog, and an output_schema that is not
-// closed. A codex step takes each key but a built-in tool and mcp_servers.
+// refuses what they refuse without the harnesses of the DAG: a provider that
+// is blank or a reference, the keys of a later version, a key or a built-in
+// tool that a built-in CLI lacks, output_schema included, built-in tools that
+// it does not turn on together, the rules of Spec 093 that need no catalog,
+// and an output_schema that is not closed. Any other name of a provider can
+// be an entry of harnesses.
 func TestDAGSchemaAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -28,8 +30,12 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: codex, dags: [{ name: lookup, params: { A: b } }], tools: {}, max_tool_calls: 5"),
 		step("", "provider: codex, skills: [tone]"),
 		step("", "provider: codex, max_tool_iterations: 3"),
+		step("", "provider: codex, mcp_servers: [{ connection: tracker }]"),
+		step("", "provider: pi"),
+		step("", "provider: my-cli"),
 		step("", "provider: claude, mcp_servers: [docs, { connection: tracker, tools: [search], unattended: [search] }]"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
+		step("", "provider: codex, tools: { builtin: { write: true, edit: true } }"),
 		// The loader trims the provider with strings.TrimSpace.
 		step("", "provider: ' claude '"),
 		step("", "provider: \"\\u0085claude\\u3000\""),
@@ -46,19 +52,21 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		"steps:\n  - action: agent.run\n    with: { provider: claude }\n",
 		"steps:\n  - action: agent.run\n    with: { prompt: hi }\n",
 		step("", "provider: '${PROVIDER}'"),
-		step("", "provider: anthropic"),
-		step("", "provider: pi"),
-		step("", "provider: my-cli"),
+		step("", "provider: ' '"),
 		step("", "provider: claude, bogus: 1"),
-		step("", "provider: ' pi '"),
+		// A text agent has no system channel, and cursor, which takes no
+		// API key, has no model adapter.
+		step("", "provider: amp, system: Be brief."),
+		step("", "provider: ' cursor ', connection: cle1, model: m"),
 		step("", "provider: codex, tools: { builtin: { read: true } }"),
 		step("", "provider: ' codex ', tools: { builtin: { read: true } }"),
 		step("", "provider: \"\\u0085codex\", tools: { builtin: { read: true } }"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: gemini"),
+		// codex turns on write and edit only together, and neither with shell.
+		step("", "provider: codex, tools: { builtin: { write: true } }"),
+		step("", "provider: codex, tools: { builtin: { write: true, edit: true, shell: { allow: [ls] } } }"),
 		// The built-in tools of codex, also when empty.
 		step("", "provider: codex, tools: { builtin: {} }"),
-		// A byte order mark is not a space that the loader trims.
-		step("", "provider: \"\\ufeffclaude\""),
-		step("", "provider: codex, mcp_servers: [{ connection: tracker }]"),
 		step("", "provider: claude, mcp_servers: [{ connection: tracker, bogus: 1 }]"),
 		step("", "provider: claude, connection: '${CONN}', model: m"),
 		step("", "provider: claude, connection: cle1"),

@@ -199,12 +199,12 @@ repository there using the existing container volume configuration.
 ### Containerized execution
 
 A step-level `container:` block runs the resolved provider's binary inside
-an image-created container, using that binary as its entrypoint.
+an image-created container, using that binary as its entrypoint. The
+process in a container reads the same standard input as on the host, which
+ends after its last byte.
 `dagu validate` checks the general harness configuration. The following
 container-specific restrictions are checked at runtime:
 
-- `prompt_mode: stdin` fails with `harness: containerized harness does not
-  support stdin input`.
 - `container.name` is rejected for image-mode harness steps. Running inside
   an existing container uses `container.exec`.
 - `provider: opencode` with `managed: true` fails with `harness: managed
@@ -252,8 +252,8 @@ runs the local CLI. A skill of the skills directory works with any such
 provider, an entry of `harnesses` included. A skill from GitHub also needs one
 of the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
 `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
-`qwen`. When skills are declared, `with.cd` (codex), `with.dir` (opencode) and
-`with.workspace` (cursor) must name the step's working directory.
+`qwen`. When skills are declared, `with.cd` (codex) and `with.workspace`
+(cursor) must name the step's working directory.
 
 Before each provider attempt, Dagu puts every skill in the step's working
 directory, under the skills folder of a project folder: the folder where the
@@ -383,8 +383,8 @@ binary, unlike a remote action's schema. It checks:
   with with.skills`.
 - `with.mcp_servers` that breaks a rule of
   [MCP servers](#mcp-servers), on a provider without an MCP adapter for
-  example: `harness provider "pi" cannot use mcp_servers: Dagu has no MCP
-  adapter for pi; remove mcp_servers, or use claude`.
+  example: `harness provider "amp" cannot use mcp_servers: Dagu has no MCP
+  adapter for amp; remove mcp_servers, or use claude`.
 - Skills with an unsupported provider: `harness skills are not supported
   for provider "<name>"`; with managed OpenCode: `harness skills do not
   support managed OpenCode`; on a containerized step: `skills require
@@ -403,11 +403,10 @@ exists on disk or in `PATH` -- that is deferred to run time.
   process's own real exit code, and its own stdout/stderr are captured as
   usual -- this is a real process failure, not a wrapper-level validation
   error.
-- A containerized step (`container:` set) whose provider's `prompt_mode` is
-  `stdin`, whose `container.name` is set (image mode), or whose
-  `provider: opencode` step sets `managed: true`: each fails as described
-  above in Containerized execution, before any container daemon is
-  contacted.
+- A containerized step (`container:` set) whose `container.name` is set
+  (image mode), or whose `provider: opencode` step sets `managed: true`:
+  each fails as described above in Containerized execution, before any
+  container daemon is contacted.
 - A step with skills that runs in a container or on a node target fails
   with `harness: skills require trusted host-local execution`. A skill that cannot be installed or published fails
   the step with `harness: provision skill "<name>": ...` before that

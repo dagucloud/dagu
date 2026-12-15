@@ -60,6 +60,11 @@ const dagsApi = vi.hoisted(() => {
   };
 });
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useConnectionAccess: () => ({ canTest: true, canManage: true }),
@@ -96,7 +101,7 @@ function dagText(action: string, ...withLines: string[]): string {
 }
 
 const agent = (...lines: string[]) =>
-  dagText('agent.run', 'provider: claude', 'prompt: hi', ...lines);
+  dagText('agent.run', 'provider: tooled', 'prompt: hi', ...lines);
 const chat = (...lines: string[]) =>
   dagText('chat.completion', 'prompt: hi', ...lines);
 
@@ -494,7 +499,7 @@ describe.skipIf(!realSchema)('DAG tools', () => {
         '    action: agent.run',
         '    with:',
         '      <<: *defaults',
-        '      provider: claude',
+        '      provider: tooled',
         '      prompt: hi',
         '      dags:',
         '        - name: current',
@@ -627,7 +632,7 @@ describe.skipIf(!realSchema)('DAG tools', () => {
         '  - name: s',
         '    action: agent.run',
         '    with:',
-        '      provider: claude',
+        '      provider: tooled',
         '      prompt: hi',
         '      dags: *tools',
         '',

@@ -417,6 +417,7 @@ func TestListConnectionProviders(t *testing.T) {
 		{Protocol: apigen.ModelProtocolNameAnthropicMessages},
 		{Protocol: apigen.ModelProtocolNameOpenaiChat},
 		{Protocol: apigen.ModelProtocolNameOpenaiResponses},
+		{Protocol: apigen.ModelProtocolNameGeminiGenerateContent},
 	}}, presets[len(presets)-1])
 }
 

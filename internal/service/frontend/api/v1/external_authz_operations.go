@@ -503,6 +503,7 @@ var externalOperations = map[string][]externalCheck{
 	"RenameLicenseServer":            {{extauthz.ActionLicenseWrite, scopeServer}},
 
 	"GetOpenapiJson":         {{extauthz.ActionServerRead, scopeServer}},
+	"ListCliProviders":       {{extauthz.ActionServerRead, scopeServer}},
 	"GetSchedulerStatus":     {{extauthz.ActionServerRead, scopeServer}},
 	"GetSchedulerPauseState": {{extauthz.ActionServerRead, scopeServer}},
 	"GetCoordinatorStatus":   {{extauthz.ActionServerRead, scopeServer}},

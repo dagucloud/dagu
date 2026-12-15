@@ -6,6 +6,7 @@ package chat
 import (
 	"context"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 )
 
@@ -19,7 +20,7 @@ func (e *Executor) startMCP(ctx context.Context) (*agenttools.MCPSession, error)
 	for _, def := range e.toolRegistry.ToolDefinitions() {
 		sources[def.Name] = def.Source
 	}
-	session, err := agenttools.StartMCP(ctx, e.step.Name, e.step.LLM.MCPServers, sources, "", false, e.stderr)
+	session, err := agenttools.StartMCP(ctx, e.step.Name, e.step.LLM.MCPServers, sources, agenttools.ToolForm{Max: ir.MaxToolNameLen}, false, e.stderr)
 	if err != nil {
 		return nil, err
 	}

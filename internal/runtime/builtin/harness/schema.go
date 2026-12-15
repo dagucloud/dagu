@@ -4,6 +4,10 @@
 package harness
 
 import (
+	"fmt"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -11,7 +15,7 @@ import (
 var configSchema = &jsonschema.Schema{
 	Type: "object",
 	Properties: map[string]*jsonschema.Schema{
-		"provider": {Type: "string", Description: "Harness provider name. Use a built-in CLI provider (aider, amp, claude, cline, codex, copilot, cursor, deepseek, droid, gemini, goose, kilo, kiro, opencode, pi, or qwen) or a custom top-level harnesses entry."},
+		"provider": {Type: "string", Description: providerDescription()},
 		"skills": {
 			Type:        "array",
 			Description: "Agent Skills to put in the working directory before each attempt: the name of a skill of the skills directory, or a skill from GitHub.",
@@ -43,4 +47,13 @@ var configSchema = &jsonschema.Schema{
 
 func init() {
 	registry.RegisterExecutorConfigSchema("harness", configSchema)
+}
+
+// providerDescription describes the key provider with the name of each
+// built-in CLI.
+func providerDescription() string {
+	names := agentcli.Names()
+	last := len(names) - 1
+	return fmt.Sprintf("Harness provider name. Use a built-in CLI provider (%s, or %s) or a custom top-level harnesses entry.",
+		strings.Join(names[:last], ", "), names[last])
 }

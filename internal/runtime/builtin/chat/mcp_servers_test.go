@@ -42,7 +42,7 @@ func TestMCPServersPinned(t *testing.T) {
 	)
 	ctx := mcpContext(t, gateway)
 
-	servers, err := agenttools.PinMCPServers(ctx, gateway, step.LLM.MCPServers, nil, "")
+	servers, err := agenttools.PinMCPServers(ctx, gateway, step.LLM.MCPServers, nil, agenttools.ToolForm{Max: ir.MaxToolNameLen})
 	require.NoError(t, err)
 	pinned := make(map[string][]string)
 	for _, server := range servers {

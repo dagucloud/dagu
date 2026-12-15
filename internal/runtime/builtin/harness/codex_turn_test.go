@@ -26,35 +26,10 @@ func codexTurnBody(t *testing.T, kind string) string {
 	require.NoError(t, err)
 	body, err := json.Marshal(map[string]any{
 		"model": "gpt-5", "stream": true,
-		"client_metadata": map[string]string{"session_id": "s-1", codexTurnMetadataKey: string(metadata)},
+		"client_metadata": map[string]string{"session_id": "s-1", "x-codex-turn-metadata": string(metadata)},
 	})
 	require.NoError(t, err)
 	return string(body)
-}
-
-// A request of codex counts as a model turn unless its turn metadata names
-// a kind that asks for no turn, so an unknown kind and a body that Dagu
-// cannot read count.
-func TestCodexTurnRequest(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		body string
-		turn bool
-	}{
-		"turn":                {codexTurnBody(t, "turn"), true},
-		"compaction":          {codexTurnBody(t, "compaction"), false},
-		"prewarm":             {codexTurnBody(t, "prewarm"), false},
-		"memory":              {codexTurnBody(t, "memory"), false},
-		"unknown kind":        {codexTurnBody(t, "review"), true},
-		"no kind":             {codexTurnBody(t, ""), true},
-		"no client metadata":  {`{"model":"gpt-5"}`, true},
-		"no turn metadata":    {`{"model":"gpt-5","client_metadata":{"session_id":"s-1"}}`, true},
-		"metadata not JSON":   {`{"client_metadata":{"x-codex-turn-metadata":"{"}}`, true},
-		"metadata not a text": {`{"client_metadata":{"x-codex-turn-metadata":{"request_kind":"compaction"}}}`, true},
-		"body not JSON":       {`{`, true},
-	} {
-		assert.Equal(t, tc.turn, codexTurnRequest([]byte(tc.body)), name)
-	}
 }
 
 // codex has no limit of turns of its own: with max_tool_iterations, the relay
@@ -89,7 +64,7 @@ func TestAgentRunCodexTurnLimit(t *testing.T) {
 
 	agentErr, ok := executor.AsAgentError(<-done)
 	require.True(t, ok)
-	assert.Equal(t, executor.AgentKindError, agentErr.Kind)
+	assert.Equal(t, ir.AgentKindError, agentErr.Kind)
 	assert.Equal(t, "max_tool_iterations", agentErr.Reason)
 	assert.Equal(t, 1, run.exec.(executor.ExitCoder).ExitCode())
 	assert.Contains(t, run.stderr.String(), "model request POST /responses: max_tool_iterations: the attempt reached its limit of 1 model turns")

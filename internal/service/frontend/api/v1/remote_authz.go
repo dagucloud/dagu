@@ -118,6 +118,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetHealthStatus":                 remoteNodeAccessRead,
 	"GetLicenseStatus":                remoteNodeAccessRead,
 	"GetOpenapiJson":                  remoteNodeAccessRead,
+	"ListCliProviders":                remoteNodeAccessRead,
 	"ListQueues":                      remoteNodeAccessRead,
 	"GetQueue":                        remoteNodeAccessRead,
 	"ListQueueItems":                  remoteNodeAccessRead,

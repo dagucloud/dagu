@@ -87,19 +87,15 @@ func TestBridge(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		fixture, dag string
-		codex        bool
 		// secret checks how the CLI got the bridge, and returns its secret.
 		secret func(t *testing.T, p *project) string
 	}{
-		{"bridge.yaml", "bridge", false, claudeBridge},
-		{"codex_bridge.yaml", "codex_bridge", true, codexBridge},
+		{"bridge.yaml", "bridge", claudeBridge},
+		{"codex_bridge.yaml", "codex_bridge", codexBridge},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
-			if tc.codex {
-				skipCodexLaunch(t)
-			}
-			p := newProject(t)
+			p := newProject(t, "claude", "codex")
 			result := p.start(tc.fixture)
 			result.ExpectExitCode(0)
 			secret := tc.secret(t, p)
@@ -169,27 +165,23 @@ func TestBridgeUnavailable(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		fixture string
-		codex   bool
 		// config checks how the CLI got the bridge.
 		config func(t *testing.T, p *project)
 	}{
-		{"bridge_unreached.yaml", false, func(t *testing.T, p *project) {
+		{"bridge_unreached.yaml", func(t *testing.T, p *project) {
 			// A step with DAG tools and no built-in tool allows only the tools
 			// of the bridge.
 			argv := p.argv(1)
 			require.Equal(t, []string{"--tools", "", "--allowedTools", "mcp__dagu__lookup"}, toolFlags(t, argv))
 			require.NoFileExists(t, flagValue(t, argv, "--mcp-config"), "the MCP config ends with the attempt")
 		}},
-		{"codex_bridge_unreached.yaml", true, func(t *testing.T, p *project) {
+		{"codex_bridge_unreached.yaml", func(t *testing.T, p *project) {
 			require.Empty(t, codexBridge(t, p), "the CLI did not call the bridge")
 		}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
-			if tc.codex {
-				skipCodexLaunch(t)
-			}
-			p := newProject(t)
+			p := newProject(t, "claude", "codex")
 			result := p.start(tc.fixture)
 			result.ExpectExitCode(1)
 			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error (bridge_unavailable)")
@@ -206,8 +198,7 @@ func TestBridgeUnavailable(t *testing.T) {
 // the call (Spec 091 §Tool bridge of codex).
 func TestCodexBridgeTimeout(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
-	p := newProject(t)
+	p := newProject(t, "codex")
 	start := time.Now()
 	result := p.start("codex_bridge_timeout.yaml")
 	result.ExpectNonZeroExitCode()
@@ -278,7 +269,7 @@ steps:
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude")
 			p.dagu.WriteFile("tool.yaml", tc.tool)
 			p.start("tool_checks.yaml").ExpectNonZeroExitCode()
 			require.Equal(t, ir.NodeSucceeded, p.node("tool_checks", "prepare").Status)
@@ -297,7 +288,7 @@ steps:
 // the secret reaches no file of the run.
 func TestBridgeCallWithArguments(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	result := p.start("bridge_arguments.yaml")
 	result.ExpectExitCode(0)
 

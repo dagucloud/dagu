@@ -20,7 +20,7 @@ import (
 // ordinary output: variable does (Spec 103).
 func TestAgentStepEnvironment(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.env = append(p.env, "SPEC091_TOKEN=spec091-token-value")
 	p.start("environment.yaml").ExpectExitCode(0)
 
@@ -48,7 +48,7 @@ func TestAgentStepEnvironment(t *testing.T) {
 // names the param (Spec 103).
 func TestChildAgentStepEnvironment(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.env = append(p.env, "SPEC091_TOKEN=spec091-child-token")
 	p.start("child_environment.yaml").ExpectExitCode(0)
 

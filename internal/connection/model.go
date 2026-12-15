@@ -24,18 +24,26 @@ type Protocol string
 
 // The protocols of Spec 093, "Terms".
 const (
-	ProtocolAnthropicMessages Protocol = "anthropic-messages"
-	ProtocolOpenAIChat        Protocol = "openai-chat"
-	ProtocolOpenAIResponses   Protocol = "openai-responses"
+	ProtocolAnthropicMessages     Protocol = "anthropic-messages"
+	ProtocolOpenAIChat            Protocol = "openai-chat"
+	ProtocolOpenAIResponses       Protocol = "openai-responses"
+	ProtocolGeminiGenerateContent Protocol = "gemini-generate-content"
 )
+
+// protocols are the protocols of Spec 093, "Terms", in the order that
+// custom offers them.
+var protocols = []Protocol{
+	ProtocolAnthropicMessages, ProtocolOpenAIChat, ProtocolOpenAIResponses, ProtocolGeminiGenerateContent,
+}
 
 // Auth is the form of the header that carries a model connection's key.
 type Auth string
 
 // The authentication forms of Spec 093, "Fields".
 const (
-	AuthXAPIKey Auth = "x-api-key"
-	AuthBearer  Auth = "bearer"
+	AuthXAPIKey     Auth = "x-api-key"
+	AuthXGoogAPIKey Auth = "x-goog-api-key" // #nosec G101 -- the name of a header, not a key.
+	AuthBearer      Auth = "bearer"
 )
 
 const (
@@ -47,31 +55,24 @@ const (
 	maxModelIDBytes = 256
 )
 
-// The model consumers of Spec 093 "Choosing the Protocol": the steps and
-// CLIs that send model requests through a model connection.
-const (
-	ConsumerChatCompletion = "chat.completion"
-	ConsumerClaude         = "claude"
-	ConsumerCodex          = "codex"
-	ConsumerOpenCode       = "opencode"
-	ConsumerPi             = "pi"
-)
-
-// consumerProtocols are the protocols that each model consumer accepts, in
-// the order it prefers them.
-var consumerProtocols = map[string][]Protocol{
-	ConsumerChatCompletion: {ProtocolAnthropicMessages, ProtocolOpenAIChat},
-	ConsumerClaude:         {ProtocolAnthropicMessages},
-	ConsumerCodex:          {ProtocolOpenAIResponses},
-	ConsumerOpenCode:       {ProtocolAnthropicMessages, ProtocolOpenAIChat},
-	ConsumerPi:             {ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChat},
+// Consumer is a way a run uses a connection. A model consumer of Spec 093
+// "Choosing the Protocol", a step or a CLI that sends model requests
+// through a model connection, has the protocols it accepts, in the order it
+// prefers them. Any other consumer has none.
+type Consumer struct {
+	Name      string
+	Protocols []Protocol
 }
 
-// IsModelConsumer reports whether consumer is a model consumer of Spec 093
-// "Choosing the Protocol".
-func IsModelConsumer(consumer string) bool {
-	_, ok := consumerProtocols[consumer]
-	return ok
+// ChatCompletion is the chat.completion step as a model consumer.
+var ChatCompletion = Consumer{
+	Name:      "chat.completion",
+	Protocols: []Protocol{ProtocolAnthropicMessages, ProtocolOpenAIChat},
+}
+
+// IsModel reports whether c is a model consumer.
+func (c Consumer) IsModel() bool {
+	return len(c.Protocols) > 0
 }
 
 var (
@@ -90,6 +91,12 @@ var (
 	// needs a model connection: connection_required.
 	ErrConnectionRequired = errors.New("connection_required")
 )
+
+// MissingModel returns the error of a step on the model connection name
+// that names no model and takes none from the DAG.
+func MissingModel(name string) error {
+	return fmt.Errorf("connection %q needs a model: set model, or set llm.model in the DAG beside llm.connection: %s", name, name)
+}
 
 // ModelSettings are the fields of a model connection that its record
 // holds. Its key and full base URLs are in its ModelCredential.
@@ -296,22 +303,21 @@ func ModelProtocols(endpoints map[Protocol]ModelEndpoint) map[Protocol]ModelProt
 // "Choosing the Protocol"). It fails with ErrNotModelConnection when c is
 // not a model connection, and with ErrProtocolMismatch when c serves none
 // of the consumer's protocols.
-func (c *Connection) ProtocolFor(consumer string) (Protocol, error) {
-	accepted, ok := consumerProtocols[consumer]
-	if !ok {
-		return "", fmt.Errorf("connection %q: %s is not a model consumer", c.Name, consumer)
+func (c *Connection) ProtocolFor(consumer Consumer) (Protocol, error) {
+	if !consumer.IsModel() {
+		return "", fmt.Errorf("connection %q: %s is not a model consumer", c.Name, consumer.Name)
 	}
 	if !c.Provider.HoldsModelKey() || c.Model == nil {
-		return "", fmt.Errorf("connection %q: %w, not a %s connection (%s)", c.Name, ErrNotModelConnection, c.Provider, consumer)
+		return "", fmt.Errorf("connection %q: %w, not a %s connection (%s)", c.Name, ErrNotModelConnection, c.Provider, consumer.Name)
 	}
-	for _, protocol := range accepted {
+	for _, protocol := range consumer.Protocols {
 		if _, ok := c.Model.Protocols[protocol]; ok {
 			return protocol, nil
 		}
 	}
 	served := slices.Sorted(maps.Keys(c.Model.Protocols))
 	return "", &protocolMismatchError{text: fmt.Sprintf("%s cannot use connection %q: it serves %s, and %s needs %s",
-		consumer, c.Name, joinProtocols(served, " and "), consumer, joinProtocols(accepted, " or "))}
+		consumer.Name, c.Name, joinProtocols(served, " and "), consumer.Name, joinProtocols(consumer.Protocols, " or "))}
 }
 
 // protocolMismatchError is an ErrProtocolMismatch with the text of Spec
@@ -335,17 +341,16 @@ func joinProtocols(protocols []Protocol, sep string) string {
 // protocol that c serves. A connection of another provider takes no model
 // consumer. So a reference that mixes a model consumer with another one
 // fails on every connection.
-func (c *Connection) admitConsumers(consumers []string) error {
+func (c *Connection) admitConsumers(consumers []Consumer) error {
 	model := c.Provider.HoldsModelKey()
 	if model && len(consumers) == 0 {
 		return fmt.Errorf("connection %q: %w", c.Name, ErrModelConnection)
 	}
 	for _, consumer := range consumers {
-		_, modelConsumer := consumerProtocols[consumer]
 		switch {
-		case model && !modelConsumer:
+		case model && !consumer.IsModel():
 			return fmt.Errorf("connection %q: %w", c.Name, ErrModelConnection)
-		case modelConsumer:
+		case consumer.IsModel():
 			if _, err := c.ProtocolFor(consumer); err != nil {
 				return err
 			}
@@ -452,6 +457,12 @@ func (s *ModelSettings) validate(grant Grant) error {
 		if _, ok := s.Protocols[m.Protocol]; !ok {
 			return invalidf("the models URL is read with protocol %q, which the connection does not serve", m.Protocol)
 		}
+		// Dagu reads the models list in the form of anthropic-messages and
+		// of the OpenAI protocols only.
+		if m.Protocol == ProtocolGeminiGenerateContent {
+			return invalidf("the models URL cannot be read with protocol %q; use %s, %s, or %s", m.Protocol,
+				ProtocolAnthropicMessages, ProtocolOpenAIChat, ProtocolOpenAIResponses)
+		}
 		if err := validateURL("origin of the models URL", m.Origin, true); err != nil {
 			return err
 		}
@@ -460,10 +471,11 @@ func (s *ModelSettings) validate(grant Grant) error {
 }
 
 func validateAuth(protocol Protocol, auth Auth) error {
-	if auth != AuthXAPIKey && auth != AuthBearer {
-		return invalidf("protocol %s: auth must be %s or %s, not %q", protocol, AuthXAPIKey, AuthBearer, auth)
+	switch auth {
+	case AuthXAPIKey, AuthXGoogAPIKey, AuthBearer:
+		return nil
 	}
-	return nil
+	return invalidf("protocol %s: auth must be %s, %s, or %s, not %q", protocol, AuthXAPIKey, AuthXGoogAPIKey, AuthBearer, auth)
 }
 
 // validateAllowedModels checks allowed_models: at most 1000 distinct IDs,

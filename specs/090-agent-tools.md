@@ -44,18 +44,19 @@ Implemented:
   error of the list form of `tools`, and the skills with the errors of
   [Skill errors](#skill-errors). `dagu validate` reports them
   ([Spec 091](091-agent-node.md#status)).
-- The runtime of the key `skills` of an `agent.run` step of the provider
-  `claude` in a local run: the mount of
-  [Spec 091](091-agent-node.md#skills-of-claude).
-- The runtime of the key `skills` of an `agent.run` step of the provider
-  `codex` in a local run: the tools `load_skill` and `read_skill_file` of
-  the tool bridge of [Spec 091](091-agent-node.md#the-provider-codex), the
-  section `Skills` in its system text, and their [Record](#record) with
-  the source `skills`. They read the skills as for `chat.completion`.
+- The runtime of the key `skills` of an `agent.run` step of each driven
+  provider of [Spec 091](091-agent-node.md#status), as the section of the
+  provider states: a mount of the skill folders, or the tools
+  `load_skill` and `read_skill_file` of the tool bridge, with the section
+  `Skills` in the system text of the CLI and their [Record](#record) with
+  the source `skills`. The tools read the skills as for
+  `chat.completion`. A text agent and an ACP agent that runs on this host
+  get the skills as `harness.run` gives them
+  ([Spec 091](091-agent-node.md#skills)).
 - The runtime of [The builtin category](#the-builtin-category) on a step of
-  the provider `claude`: the flags of
-  [Spec 091](091-agent-node.md#flags-of-the-claude-provider).
-- The runtime of the key `dags` on a step of the provider `claude`: the
+  each driven provider, as the section of the provider in
+  [Spec 091](091-agent-node.md#status) states.
+- The runtime of the key `dags` on a step of each driven provider: the
   effective catalog of its entries, served by the tool bridge of
   [Spec 091](091-agent-node.md#tool-bridge), and its [Record](#record):
   the tools of the bridge with the source `dag:<name>`.
@@ -74,9 +75,10 @@ Implemented:
   for each direction of the graph, and the card of a slot with an entry,
   with the label of each kind of tool.
 - The inline entry of [MCP servers](#mcp-servers) on `chat.completion`,
-  and on `agent.run` and `harness.run` of `claude`, in a local run and on
-  a worker, with its errors of [Errors](#errors). The editor shows an
-  inline entry by its place, read-only, with "Edit this in YAML".
+  on `agent.run` of each provider with an MCP gateway, and on
+  `harness.run` of `claude`, in a local run and on a worker, with its
+  errors of [Errors](#errors). The editor shows an inline entry by its
+  place, read-only, with "Edit this in YAML".
 
 Not implemented yet: the key `tool_for`; and the rest of the
 [UI contract](#ui-contract): the slots of a handler step. Each change that
@@ -574,7 +576,7 @@ bridge. The servers of `mcp_servers` reach it through the gateway of
 [Spec 095](095-mcp-servers.md#one-key).
 
 The keys of `builtin` are `read`, `write`, `edit`, `search` and `shell`. Any
-other key is a validation error. Each agent provider of
+other key is a validation error. Each driven provider of
 [Spec 091](091-agent-node.md#built-in-tools) states which of these keys it has.
 A key that the provider of the step does not have is a validation error. The
 value of the first four is `true`. The value of `shell` is an object with
@@ -589,8 +591,8 @@ Dagu passes each tool and each pattern to the CLI. The CLI decides if a command
 matches a pattern. Write a pattern with no shell operator. A `deny` pattern wins
 over an `allow` pattern.
 
-[Spec 091](091-agent-node.md) defines the flags of the provider `claude` that
-Dagu builds from this category.
+The section of each driven provider of [Spec 091](091-agent-node.md) defines
+how Dagu gives this category to its CLI.
 
 ## Custom actions that wrap a chat step
 

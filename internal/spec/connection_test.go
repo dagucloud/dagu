@@ -6,13 +6,16 @@ package spec_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -304,7 +307,7 @@ steps:
       provider: copilot
       prompt: Review.
       fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
-`, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
+`, want: []string{spec.ConnectionConsumerModel, "model.claude"}},
 		// A DAG with codex on a model connection goes only to a worker that
 		// runs the codex adapter.
 		{name: "CodexAndClaude", yaml: `
@@ -316,7 +319,7 @@ steps:
       model: gpt-5
       prompt: Review.
       fallback: [{provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}]
-`, want: []string{spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex}},
+`, want: []string{spec.ConnectionConsumerModel, "model.claude", "model.codex"}},
 		// A DAG with an agent.run step, also in a local DAG, goes only to a
 		// worker that runs agent.run (Spec 091).
 		{name: "AgentRunInLocalDAG", yaml: `
@@ -328,7 +331,7 @@ name: child
 steps:
   - action: agent.run
     with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review.}
-`, want: []string{spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude}},
+`, want: []string{spec.ConnectionConsumerAgentRun, "agent.run.claude", spec.ConnectionConsumerModel, "model.claude"}},
 		// A DAG with mcp_servers on a chat.completion step goes only to a
 		// worker that serves the MCP gateway (Spec 095 "On a Worker").
 		{name: "MCPServersOnChat", yaml: `
@@ -354,8 +357,8 @@ steps:
   - action: agent.run
     with: {provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review., mcp_servers: [docs]}
 `, want: []string{
-			spec.ConnectionConsumerAgentRun, spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude,
-			spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude,
+			spec.ConnectionConsumerAgentRun, "agent.run.claude", spec.ConnectionConsumerMCPServers, "mcp_servers.claude",
+			spec.ConnectionConsumerModel, "model.claude",
 		}},
 		{name: "MCPServersOnClaudeFallback", yaml: `
 steps:
@@ -365,19 +368,7 @@ steps:
       prompt: Review.
       mcp_servers: [docs]
       fallback: [{provider: claude, model: opus}]
-`, want: []string{spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude}},
-		// A provider that is a reference names its CLI only when the step
-		// starts, so the DAG needs a worker that runs every MCP adapter.
-		{name: "MCPServersOnProviderReference", yaml: `
-params:
-  - PROVIDER: claude
-steps:
-  - action: harness.run
-    with:
-      provider: "${PROVIDER}"
-      prompt: Review.
-      mcp_servers: [docs]
-`, want: []string{spec.ConnectionConsumerMCPServers, spec.ConnectionConsumerMCPServersClaude}},
+`, want: []string{spec.ConnectionConsumerMCPServers, "mcp_servers.claude"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -387,6 +378,40 @@ steps:
 			assert.Equal(t, tt.want, spec.ConnectionConsumers(dag))
 		})
 	}
+}
+
+// A provider that is a reference names its CLI only when the step starts,
+// so a step with mcp_servers goes only to a worker that runs the MCP
+// adapter of each CLI whose harness.run attempts reach the gateway: a
+// worker of this build takes it, and one that lacks one of those adapters
+// does not (Spec 095 "On a Worker").
+func TestMCPServersOnProviderReference(t *testing.T) {
+	t.Parallel()
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+params:
+  - PROVIDER: claude
+steps:
+  - action: harness.run
+    with:
+      provider: "${PROVIDER}"
+      prompt: Review.
+      mcp_servers: [docs]
+`))
+	require.NoError(t, err)
+	need := spec.ConnectionConsumers(dag)
+	worker := spec.SupportedConnectionConsumers()
+	require.True(t, dispatch.RunsConnectionConsumers(worker, need))
+	adapters := 0
+	for _, cli := range agentcli.All() {
+		if _, err := (agentcli.Provider{Name: cli.Name, CLI: cli}).HarnessMCP(); err != nil {
+			continue
+		}
+		adapters++
+		adapter := spec.ConnectionConsumerMCPServers + "." + cli.Name
+		lacking := slices.DeleteFunc(slices.Clone(worker), func(consumer string) bool { return consumer == adapter })
+		assert.False(t, dispatch.RunsConnectionConsumers(lacking, need), cli.Name)
+	}
+	require.NotZero(t, adapters, "no CLI reaches the gateway in harness.run")
 }
 
 // Each form of Spec 093 "Keys" by which a chat.completion step uses a model
@@ -442,7 +467,7 @@ steps:
 			dag, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
 			require.NoError(t, err)
 			assert.Equal(t, []ir.ConnectionRef{
-				{Name: "anthropic-main", Consumers: []string{connection.ConsumerChatCompletion}},
+				{Name: "anthropic-main", Consumers: []string{connection.ChatCompletion.Name}},
 			}, dag.Connections)
 			got := dag.Steps[0].LLM
 			assert.Equal(t, tt.want.Connection, got.Connection)
@@ -511,16 +536,16 @@ handler_on:
 		found      bool
 		consumers  []string
 	}{
-		{step: "ask", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerChatCompletion}},
-		{step: "inner", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerChatCompletion}},
+		{step: "ask", conn: "anthropic-main", found: true, consumers: []string{connection.ChatCompletion.Name}},
+		{step: "inner", conn: "anthropic-main", found: true, consumers: []string{connection.ChatCompletion.Name}},
 		{step: "ask", conn: "openai-team", found: true},
 		{step: "onExit", conn: "anthropic-main", found: true},
 		{step: "missing", conn: "anthropic-main"},
-		{step: "review", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
-		{step: "review", conn: "openai-team", found: true, consumers: []string{connection.ConsumerPi}},
+		{step: "review", conn: "anthropic-main", found: true, consumers: []string{"claude"}},
+		{step: "review", conn: "openai-team", found: true, consumers: []string{"pi"}},
 		// A step with no connection of its own can take llm.connection, as
 		// a run does under ai.require_connections.
-		{step: "signed_in", conn: "anthropic-main", found: true, consumers: []string{connection.ConsumerClaude}},
+		{step: "signed_in", conn: "anthropic-main", found: true, consumers: []string{"claude"}},
 		{step: "custom", conn: "anthropic-main", found: true},
 	} {
 		found, steps := spec.ModelConnectionStep(dag, tt.step, tt.conn)
@@ -780,13 +805,13 @@ func TestHarnessConnections(t *testing.T) {
 	tests := []struct {
 		name string
 		yaml string
-		want ir.HarnessModelConnection
+		want agentcli.ModelConnection
 	}{
 		{name: "Step", yaml: `
 steps:
   - action: harness.run
     with: {provider: codex, connection: openai-team, model: "${MODEL}", effort: high, prompt: Review.}
-`, want: ir.HarnessModelConnection{Provider: "codex", Name: "openai-team", Model: "${MODEL}"}},
+`, want: agentcli.ModelConnection{Provider: "codex", Name: "openai-team", Model: "${MODEL}"}},
 		{name: "Fallback", yaml: `
 steps:
   - action: harness.run
@@ -794,19 +819,26 @@ steps:
       provider: copilot
       prompt: Review.
       fallback: [{provider: pi, connection: openai-team, model: gpt-5, api-key: false}]
-`, want: ir.HarnessModelConnection{Attempt: 1, Provider: "pi", Name: "openai-team", Model: "gpt-5"}},
+`, want: agentcli.ModelConnection{Attempt: 1, Provider: "pi", Name: "openai-team", Model: "gpt-5"}},
 		{name: "DAGModel", yaml: `
 llm: {connection: openai-team, model: gpt-5}
 steps:
   - action: harness.run
     with: {provider: claude, connection: openai-team, prompt: Review.}
-`, want: ir.HarnessModelConnection{Provider: "claude", Name: "openai-team", Model: "gpt-5"}},
+`, want: agentcli.ModelConnection{Provider: "claude", Name: "openai-team", Model: "gpt-5"}},
 		{name: "HarnessDefaults", yaml: `
 harness: {provider: opencode, connection: openai-team, model: gpt-5, managed: false}
 steps:
   - action: harness.run
     with: {prompt: Review.}
-`, want: ir.HarnessModelConnection{Provider: "opencode", Name: "openai-team", Model: "gpt-5"}},
+`, want: agentcli.ModelConnection{Provider: "opencode", Name: "openai-team", Model: "gpt-5"}},
+		// The key provider selects goose, whose option --provider conflicts
+		// with a connection.
+		{name: "Goose", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: goose, connection: openai-team, model: gpt-5, prompt: Review.}
+`, want: agentcli.ModelConnection{Provider: "goose", Name: "openai-team", Model: "gpt-5"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -816,20 +848,10 @@ steps:
 			assert.Equal(t, []ir.ConnectionRef{
 				{Name: "openai-team", Consumers: []string{tt.want.Provider}},
 			}, dag.Connections)
-			consumers := []string{spec.ConnectionConsumerModel}
-			switch tt.want.Provider {
-			case "claude":
-				consumers = append(consumers, spec.ConnectionConsumerModelClaude)
-			case "codex":
-				consumers = append(consumers, spec.ConnectionConsumerModelCodex)
-			case "opencode":
-				consumers = append(consumers, spec.ConnectionConsumerModelOpenCode)
-			case "pi":
-				consumers = append(consumers, spec.ConnectionConsumerModelPi)
-			}
+			consumers := []string{spec.ConnectionConsumerModel, "model." + tt.want.Provider}
 			assert.Equal(t, consumers, spec.ConnectionConsumers(dag))
-			assert.Equal(t, []ir.HarnessModelConnection{tt.want},
-				ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, true))
+			assert.Equal(t, []agentcli.ModelConnection{tt.want},
+				agentcli.ModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, true))
 		})
 	}
 }
@@ -844,7 +866,7 @@ func TestHarnessConnectionUnused(t *testing.T) {
 llm: {connection: openai-team, model: gpt-5}
 steps:
   - action: harness.run
-    with: {provider: gemini, prompt: Review.}
+    with: {provider: amp, prompt: Review.}
 `,
 		"CustomHarness": `
 harnesses:
@@ -894,8 +916,8 @@ steps:
 		{name: "AdapterMissing", yaml: `
 steps:
   - action: harness.run
-    with: {provider: gemini, connection: openai-team, model: m, prompt: Review.}
-`, wantErr: `adapter_missing: the provider "gemini" has no adapter`},
+    with: {provider: cursor, connection: openai-team, model: m, prompt: Review.}
+`, wantErr: `adapter_missing: the provider "cursor" has no adapter`},
 		{name: "ProviderReference", yaml: `
 steps:
   - action: harness.run
@@ -928,6 +950,11 @@ steps:
   - action: harness.run
     with: {provider: pi, connection: openai-team, model: m, effort: max, prompt: Review.}
 `, wantErr: `effort_unsupported: the provider "pi" accepts the effort levels low, medium, high, xhigh`},
+		{name: "NoEffortLevel", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: goose, connection: openai-team, model: m, effort: low, prompt: Review.}
+`, wantErr: `effort_unsupported: the provider "goose" accepts no effort level`},
 		{name: "ClaudeSettings", yaml: `
 steps:
   - action: harness.run
@@ -972,6 +999,19 @@ steps:
   - action: harness.run
     with: {provider: opencode, connection: openai-team, model: m, managed: true, prompt: Review.}
 `, wantErr: conflict + ` "managed"`},
+		// A recipe of goose names a provider of its own.
+		{name: "GooseRecipe", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: goose, connection: openai-team, model: m, recipe: ./r.yaml, prompt: Review.}
+`, wantErr: conflict + ` "recipe"`},
+		// Only the exact key provider selects the CLI; this key passes the
+		// option --provider of goose.
+		{name: "GooseProviderOption", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: goose, connection: openai-team, model: m, "provider=openai": true, prompt: Review.}
+`, wantErr: conflict + ` "provider=openai"`},
 		// Project-local files of pi can register another provider.
 		{name: "PiApprove", yaml: `
 steps:
@@ -984,14 +1024,14 @@ steps:
   - action: harness.run
     with: {provider: pi, connection: openai-team, model: m, extension: ./override.ts, prompt: Review.}
 `, wantErr: conflict + ` "extension"`},
-		{name: "FallbackAttach", yaml: `
+		{name: "FallbackServer", yaml: `
 steps:
   - action: harness.run
     with:
       provider: claude
       prompt: Review.
-      fallback: [{provider: opencode, connection: openai-team, model: m, attach: "http://127.0.0.1:4096"}]
-`, wantErr: "with.fallback[0].attach"},
+      fallback: [{provider: opencode, connection: openai-team, model: m, server: "http://127.0.0.1:4096"}]
+`, wantErr: "with.fallback[0].server"},
 		{name: "StepContainer", yaml: `
 steps:
   - action: harness.run

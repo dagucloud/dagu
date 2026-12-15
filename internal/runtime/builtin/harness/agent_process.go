@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
@@ -22,12 +23,17 @@ import (
 const systemVarPrefix = "DAGU_"
 
 // startAgentProcess starts cmd, the CLI of the agent step stepName, with the
-// variables of Dagu removed (Spec 103). It fails before the start when a
-// variable of the final environment holds one of secrets; the error names the
-// variable, never the value.
+// variables of Dagu removed (Spec 103). It fails before the start when an
+// argument or a variable of the final command holds one of secrets; the
+// error names the variable, never the value.
 func startAgentProcess(cmd *exec.Cmd, stepName string, secrets []string) (*cmdutil.ManagedProcess, error) {
 	cmd.Env = filterEnv(cmd.Env)
 	masker := masking.NewValueMasker(secrets)
+	// An argument is checked as the CLI gets it: an encoding, such as a TOML
+	// string, can spell a secret that the text it encodes does not.
+	if slices.ContainsFunc(cmd.Args, masker.Matches) {
+		return nil, fmt.Errorf("agent step %q: an argument of the process holds the value of a secret of the run; the process does not start", stepName)
+	}
 	for _, entry := range cmd.Env {
 		key, value, _ := strings.Cut(entry, "=")
 		if masker.Matches(value) {

@@ -1,0 +1,92 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agentcli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The environment of the deployment can hold a route, a credential, a
+// config or a permission of copilot in any letter case. The step drops them
+// and keeps the shared cache of the CLI.
+func TestCopilotEnvironment(t *testing.T) {
+	t.Parallel()
+	env := copilotEnvironment([]string{
+		"PATH=/usr/bin",
+		"COPILOT_CACHE_HOME=/var/cache/copilot",
+		"COPILOT_GITHUB_TOKEN=token",
+		"copilot_providers_config=/home/user/providers.json",
+		"Copilot_Allow_All=true",
+		"COPILOT_HOME=/home/user/.copilot",
+	}, Route{BaseURL: "http://127.0.0.1:4242"}, "the-secret", "/tmp/home")
+	assert.Equal(t, []string{
+		"PATH=/usr/bin",
+		"COPILOT_CACHE_HOME=/var/cache/copilot",
+		"NO_PROXY=127.0.0.1,localhost",
+		"no_proxy=127.0.0.1,localhost",
+		"COPILOT_OFFLINE=true",
+		"COPILOT_AUTO_UPDATE=false",
+		"COPILOT_HOME=/tmp/home",
+		"COPILOT_PROVIDER_API_KEY=the-secret",
+	}, env)
+}
+
+// An attempt reads its prompt from stdin, so a prompt that starts with "-"
+// is never an option, and its system text, as written, from a custom agent
+// in its COPILOT_HOME. The model gets the built-in tools of the step and the
+// tools of the bridge.
+func TestCopilotCommand(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	command, err := copilotCommand(Input{
+		ConfigDir: home,
+		Files:     copilotTestFiles(home),
+		Prompt:    "--help with the review",
+		System:    "Be brief.\n$HOME @notes.md\n",
+		Tools:     &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Write: true, Edit: true}},
+		Servers:   []Server{{Name: BridgeServer, Tools: []string{"lookup"}}},
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, "--help with the review", string(command.Stdin))
+	assert.Contains(t, command.Args, "--available-tools=view,create,apply_patch,edit,dagu-lookup")
+	assert.Contains(t, command.Args, "--agent=dagu")
+	// The CLI writes the token usage of its session where the command reads
+	// it.
+	require.NotNil(t, command.Usage)
+	assert.Equal(t, filepath.Join(home, "usage.json"), command.Usage.Path)
+	assert.Contains(t, strings.Join(command.Args, " "), "--usage-output-file "+command.Usage.Path)
+	agent, err := os.ReadFile(filepath.Join(home, "agents", "dagu.agent.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "---\nname: dagu\ndescription: The agent of a Dagu step\n---\nBe brief.\n$HOME @notes.md\n", string(agent))
+}
+
+// copilotTestFiles writes the files of an attempt into dir.
+type copilotTestFiles string
+
+func (dir copilotTestFiles) Private(name string, content []byte) (string, error) {
+	path := filepath.Join(string(dir), filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, content, 0o600)
+}
+
+func (dir copilotTestFiles) ReadOnly(name string, content []byte) (string, error) {
+	path := filepath.Join(string(dir), name)
+	return path, os.WriteFile(path, content, 0o400)
+}
+
+// harness.run passes the prompt to copilot with -p and the script on stdin.
+func TestCopilotHarnessRun(t *testing.T) {
+	t.Parallel()
+	requireHarnessRun(t, "copilot", nil, "copilot", []string{"-p", "hello"}, "context")
+}

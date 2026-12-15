@@ -7,6 +7,7 @@ import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus } from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
+import { CLI_PROVIDERS } from '@/test/cliProviders';
 import type { CanvasViewHandle, VisualCanvasProps } from '../../contracts';
 import {
   catalogSample,
@@ -2452,7 +2453,7 @@ describe('VisualCanvas AI slots', () => {
       value: {
         name: 'ask',
         action: 'agent.run',
-        with: { provider: 'claude', connection: 'main', model: 'opus' },
+        with: { provider: 'tooled', connection: 'main', model: 'opus' },
       },
     }),
   ]);
@@ -2557,7 +2558,7 @@ describe('VisualCanvas AI slots', () => {
         value: {
           name: 'ask',
           action: 'agent.run',
-          with: { provider: 'claude', ...values },
+          with: { provider: 'tooled', ...values },
         },
       }),
     ]);
@@ -2565,6 +2566,7 @@ describe('VisualCanvas AI slots', () => {
       model,
       names: makeNames(model),
       issues: { byStep: {}, dag: [] },
+      clis: CLI_PROVIDERS,
     });
   }
 

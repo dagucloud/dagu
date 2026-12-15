@@ -1602,8 +1602,8 @@ export const baseEnglish = {
     'The list form of tools is deprecated. A change here rewrites it as dags.',
   'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
     'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.',
-  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
-    'Only the agent CLI claude can use MCP servers in this version of Dagu.',
+  'This agent CLI cannot use MCP servers.':
+    'This agent CLI cannot use MCP servers.',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'These MCP servers share YAML through an anchor or alias. Edit them in YAML.',
   'System message': 'System message',

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -117,28 +118,21 @@ func TestSkillPrompt(t *testing.T) {
 	prompt := skillPrompt(workDir, []installedSkill{{name: "test-driven-development", root: ".agents"}, {name: "refund-policy", root: ".claude"}})
 	require.Contains(t, prompt, "test-driven-development at "+filepath.Join(workDir, ".agents", "skills", "test-driven-development", "SKILL.md"))
 	require.Contains(t, prompt, "refund-policy at "+filepath.Join(workDir, ".claude", "skills", "refund-policy", "SKILL.md"))
-	require.Empty(t, configToFlags(map[string]any{"skills": []any{"ignored"}}, nil))
+	require.Empty(t, agentcli.Invocation{}.Flags(map[string]any{"skills": []any{"ignored"}}))
 }
 
-func TestSkillProviderMapping(t *testing.T) {
+// Skills from GitHub need a CLI that the installer knows, which a harnesses
+// entry does not become by taking the name of one, and managed OpenCode takes
+// no skill.
+func TestSkillProviderRefused(t *testing.T) {
 	t.Parallel()
-	for provider, agent := range map[string]string{
-		"amp": "amp", "claude": "claude-code", "cline": "cline",
-		"codex": "codex", "copilot": "github-copilot", "cursor": "cursor",
-		"droid": "droid", "gemini": "gemini-cli", "goose": "goose",
-		"kilo": "kilo", "kiro": "kiro-cli", "opencode": "opencode",
-		"pi": "pi", "qwen": "qwen-code",
-	} {
-		t.Run(provider, func(t *testing.T) {
-			cfg := providerConfig{name: provider}
-			require.NoError(t, configureSkillProvider(&cfg, true))
-			require.Equal(t, agent, cfg.skillAgent)
-		})
-	}
-	require.Error(t, configureSkillProvider(&providerConfig{name: "aider"}, true))
-	require.Error(t, configureSkillProvider(&providerConfig{name: "deepseek"}, true))
-	require.Error(t, configureSkillProvider(&providerConfig{name: "claude", definition: &ir.HarnessDefinition{}}, true))
-	require.Error(t, configureSkillProvider(&providerConfig{name: "opencode", required: true}, false))
+	noInstallerAgent := cliConfig(t, "aider")
+	require.ErrorContains(t, configureSkillProvider(&noInstallerAgent, true), "not supported for provider")
+	entry := providerConfig{name: "claude", definition: &ir.HarnessDefinition{}}
+	require.ErrorContains(t, configureSkillProvider(&entry, true), "not supported for provider")
+	managed := cliConfig(t, "opencode")
+	managed.mode.Required = true
+	require.ErrorContains(t, configureSkillProvider(&managed, false), "managed OpenCode")
 }
 
 // Skills of the skills directory go to any provider that runs on this host,
@@ -146,13 +140,13 @@ func TestSkillProviderMapping(t *testing.T) {
 func TestProjectSkillProviders(t *testing.T) {
 	t.Parallel()
 	for name, cfg := range map[string]providerConfig{
-		"CLI without a skills folder": {name: "aider"},
+		"CLI without a skills folder": cliConfig(t, "aider"),
 		"harnesses entry":             {name: "mycli", definition: &ir.HarnessDefinition{Binary: "mycli"}},
 	} {
 		require.NoError(t, configureSkillProvider(&cfg, false), name)
 		require.Equal(t, ".agents", cfg.skillRoot, name)
 	}
-	claude := providerConfig{name: "claude"}
+	claude := cliConfig(t, "claude")
 	require.NoError(t, configureSkillProvider(&claude, false))
 	require.Equal(t, ".claude", claude.skillRoot)
 	remote := providerConfig{name: "remote", definition: &ir.HarnessDefinition{
@@ -161,11 +155,19 @@ func TestProjectSkillProviders(t *testing.T) {
 	require.ErrorContains(t, configureSkillProvider(&remote, false), "remote ACP agent")
 }
 
+// cliConfig returns the attempt of the built-in CLI provider.
+func cliConfig(t *testing.T, provider string) providerConfig {
+	t.Helper()
+	cfg, err := resolveProvider(map[string]any{"provider": provider}, nil)
+	require.NoError(t, err)
+	return cfg
+}
+
 // skillConfig returns the attempt of the built-in CLI provider, configured for
 // skills from GitHub.
 func skillConfig(t *testing.T, provider string) providerConfig {
 	t.Helper()
-	cfg := providerConfig{name: provider}
+	cfg := cliConfig(t, provider)
 	require.NoError(t, configureSkillProvider(&cfg, true))
 	return cfg
 }
@@ -477,8 +479,9 @@ func TestSkillWorkingDirectory(t *testing.T) {
 		{name: "multiple values", cd: []string{".", "other"}, fail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"opencode", "dir"}, {"cursor", "workspace"}} {
-				cfg := providerConfig{name: provider.name, flags: map[string]any{provider.key: tc.cd}}
+			for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"cursor", "workspace"}} {
+				cfg := cliConfig(t, provider.name)
+				cfg.flags = map[string]any{provider.key: tc.cd}
 				err := validateSkillWorkingDirectory(cfg, workDir)
 				if tc.fail {
 					require.ErrorContains(t, err, "working_dir")
@@ -501,7 +504,7 @@ func TestSkillWorkingDirectoryRejectsFallbackBeforeExecution(t *testing.T) {
 			Config: map[string]any{
 				"provider": "claude",
 				"skills":   []map[string]any{{"source": "owner/repo", "name": "implement"}},
-				"fallback": []map[string]any{{"provider": "opencode", "managed": false, "dir": t.TempDir()}},
+				"fallback": []map[string]any{{"provider": "codex", "cd": t.TempDir()}},
 			},
 		},
 	}
@@ -553,7 +556,8 @@ func TestSkillWorkingDirectoryWindowsVolumeCase(t *testing.T) {
 		t.Skip("requires a drive-letter path")
 	}
 	for _, spelling := range []string{strings.ToLower(volume), strings.ToUpper(volume)} {
-		cfg := providerConfig{name: "codex", flags: map[string]any{"cd": spelling + workDir[len(volume):]}}
+		cfg := cliConfig(t, "codex")
+		cfg.flags = map[string]any{"cd": spelling + workDir[len(volume):]}
 		require.NoError(t, validateSkillWorkingDirectory(cfg, workDir))
 	}
 }
@@ -561,8 +565,9 @@ func TestSkillWorkingDirectoryWindowsVolumeCase(t *testing.T) {
 func TestSkillWorkingDirectoryNormalizesProviderOverride(t *testing.T) {
 	t.Parallel()
 	workDir := t.TempDir()
-	for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"opencode", "dir"}, {"cursor", "workspace"}} {
-		cfg := providerConfig{name: provider.name, flags: map[string]any{provider.key: "link/.."}}
+	for _, provider := range []struct{ name, key string }{{"codex", "cd"}, {"cursor", "workspace"}} {
+		cfg := cliConfig(t, provider.name)
+		cfg.flags = map[string]any{provider.key: "link/.."}
 		require.NoError(t, validateSkillWorkingDirectory(cfg, workDir))
 		require.Equal(t, workDir, cfg.flags[provider.key])
 	}

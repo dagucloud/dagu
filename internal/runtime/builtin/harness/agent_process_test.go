@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -24,6 +25,27 @@ func TestAgentRunNeededVariableSecret(t *testing.T) {
 		runtime.WithEnvVars("TMPDIR=/tmp/s3cr3t-value"), runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}))
 	require.EqualError(t, run.exec.Run(run.ctx), `agent step "review": the variable TMPDIR that the process needs holds the value of a secret of the run; the process does not start`)
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// An ACP agent of agent.run fails before it starts when one of its prefix
+// arguments holds the value of a secret of the run (Spec 103).
+func TestAgentRunACPArgumentSecret(t *testing.T) {
+	t.Parallel()
+	binary, err := os.Executable()
+	require.NoError(t, err)
+	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), Harnesses: ir.HarnessDefinitions{"agent": {
+		Protocol: ir.HarnessProtocolACP, Binary: binary,
+		PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", "echo", "s3cr3t-value"},
+	}}}
+	step := agentRunStepOf("agent", ir.AgentRun{Prompt: "hello"})
+	ctx := runtime.NewContext(t.Context(), dag, "run-1", "", runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}))
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var stdout strings.Builder
+	exec.SetStdout(&stdout)
+	require.ErrorContains(t, exec.Run(ctx), `agent step "review": an argument of the process holds the value of a secret of the run; the process does not start`)
+	assert.Empty(t, stdout.String(), "the agent did not start")
 }
 
 // filterEnv drops the variables of Dagu, but DAGU_OUTPUT_FILE, and never
