@@ -2206,7 +2206,10 @@ func (a *Agent) evaluateDeferredParams(ctx context.Context) error {
 	if len(dag.DeferredParams) == 0 {
 		return nil
 	}
-	runContext := runctx.CreationContext(dag.Name, a.dagRunID, a.contextScheduleTime(), a.contextScheduleWindow())
+	runContext := runctx.CreationContext(dag.Name, a.dagRunID, a.contextScheduleTime(), a.contextScheduleWindow(),
+		runctx.WithTriggerType(a.triggerType),
+		runctx.WithA2AContextID(a.a2aContextID()),
+	)
 	evaluated, err := spec.EvaluateDeferredParams(ctx, dag.Clone(), dates, runContext)
 	if err != nil {
 		return fmt.Errorf("failed to evaluate params: %w", err)

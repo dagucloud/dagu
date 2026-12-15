@@ -117,4 +117,15 @@ func TestResolveStringA2AContextID(t *testing.T) {
 	got, err := runtime.ResolveString(ctx, "${context.a2a.context_id}|${DAG_A2A_CONTEXT_ID}", cmnvalue.WorkflowField("run"))
 	require.NoError(t, err)
 	assert.Equal(t, "ctx-42|ctx-42", got)
+
+	nonA2ACtx := runtime.NewContext(context.Background(), &ir.DAG{Name: "test"}, "run-2", "dag.log",
+		runtime.WithTriggerType(ir.TriggerTypeManual),
+		runtime.WithWorkDir(t.TempDir()),
+	)
+	nonA2AEnv := runtime.NewEnv(nonA2ACtx, ir.Step{Name: "step"})
+	nonA2ACtx = runtime.WithEnv(nonA2ACtx, nonA2AEnv)
+
+	gotNonA2A, err := runtime.ResolveString(nonA2ACtx, "[${context.a2a.context_id}]", cmnvalue.WorkflowField("run"))
+	require.NoError(t, err)
+	assert.Equal(t, "[]", gotNonA2A)
 }

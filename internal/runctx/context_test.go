@@ -487,9 +487,12 @@ func TestNewContext_A2AContextID(t *testing.T) {
 		assert.Equal(t, "run-456", rCtx.UserEnvsMap()["CTX_REF"])
 	})
 
-	t.Run("non-A2A run omits DAG_A2A_CONTEXT_ID", func(t *testing.T) {
+	t.Run("non-A2A run omits DAG_A2A_CONTEXT_ID and resolves builtin to empty", func(t *testing.T) {
 		t.Parallel()
-		dag := &ir.DAG{Name: "manual-dag"}
+		dag := &ir.DAG{
+			Name: "manual-dag",
+			Env:  []string{"CTX_REF=${context.a2a.context_id}"},
+		}
 		ctx := runctx.NewContext(context.Background(), dag, "run-789", "dag.log",
 			runctx.WithTriggerType(ir.TriggerTypeManual),
 		)
@@ -497,6 +500,40 @@ func TestNewContext_A2AContextID(t *testing.T) {
 		assert.Equal(t, "", rCtx.A2AContextID)
 		_, ok := rCtx.EnvScope.Get(runenv.EnvKeyDAGA2AContextID)
 		assert.False(t, ok)
+		assert.Equal(t, "", rCtx.UserEnvsMap()["CTX_REF"])
+	})
+
+	t.Run("non-A2A child run does not inherit parent DAG_A2A_CONTEXT_ID", func(t *testing.T) {
+		t.Parallel()
+		parentCtx := runctx.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "parent.log",
+			runctx.WithTriggerType(ir.TriggerTypeA2A),
+			runctx.WithA2AContextID("conv-parent"),
+		)
+		childCtx := runctx.NewContext(context.Background(), &ir.DAG{Name: "child"}, "child-run", "child.log",
+			runctx.WithTriggerType(ir.TriggerTypeSubDAG),
+			runctx.WithInheritedEnvs(runctx.GetContext(parentCtx).InheritedEnvs()),
+		)
+		childRCtx := runctx.GetContext(childCtx)
+		assert.Equal(t, "", childRCtx.A2AContextID)
+		_, ok := childRCtx.EnvScope.Get(runenv.EnvKeyDAGA2AContextID)
+		assert.False(t, ok)
+	})
+
+	t.Run("CreationContext exposes trigger type and effective A2A context ID", func(t *testing.T) {
+		t.Parallel()
+		bc := runctx.CreationContext("a2a-dag", "run-999", "", ir.ScheduleWindow{},
+			runctx.WithTriggerType(ir.TriggerTypeA2A),
+		)
+		val, ok := bc.Value("context.a2a.context_id")
+		assert.True(t, ok)
+		assert.Equal(t, "run-999", val)
+
+		bcNonA2A := runctx.CreationContext("manual-dag", "run-999", "", ir.ScheduleWindow{},
+			runctx.WithTriggerType(ir.TriggerTypeManual),
+		)
+		val, ok = bcNonA2A.Value("context.a2a.context_id")
+		assert.True(t, ok)
+		assert.Equal(t, "", val)
 	})
 }
 
