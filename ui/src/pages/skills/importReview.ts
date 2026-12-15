@@ -24,7 +24,6 @@ export interface ImportCandidate extends SkillFolder {
   name: string;
   description: string;
   instructions: string;
-  issue?: string;
 }
 
 // Only the front matter is parsed here. The server validates the complete skill.
@@ -79,15 +78,19 @@ export async function reviewSource(
     signal.throwIfAborted();
     const rows = await Promise.all(
       folders.slice(i, i + batchSize).map(async (folder) => {
+        const invalid = {
+          ...folder,
+          name: '',
+          description: '',
+          instructions: '',
+        };
+        if (folder.issue) return invalid;
         try {
           return await candidate(folder, signal);
         } catch (error) {
           signal.throwIfAborted();
           return {
-            ...folder,
-            name: '',
-            description: '',
-            instructions: '',
+            ...invalid,
             issue:
               error instanceof Error
                 ? error.message

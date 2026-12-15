@@ -22,6 +22,7 @@ export interface SkillFolder {
   path: string;
   files: SourceFile[];
   skipped: string[];
+  issue?: string;
 }
 
 const MAX_FILES = 256;
@@ -205,10 +206,30 @@ export async function githubSource(
     }
     return response;
   };
-  const { sha } = await (
-    await get(api + '/commits/' + revision + '?per_page=1', signal)
-  ).json();
-  if (!/^[0-9a-f]{40}$/.test(sha)) throw invalid();
+  // A branch can contain slashes. Resolve it without probing each path
+  // segment separately against GitHub's anonymous request limit.
+  let sha: string | undefined;
+  if (ref && folder && !/^[0-9a-f]{40}$/i.test(ref)) {
+    const branches: { ref: string; object: { sha: string } }[] = await (
+      await get(api + '/git/matching-refs/heads/' + revision, signal)
+    ).json();
+    const fullPath = 'refs/heads/' + decodeURIComponent(ref) + '/' + folder;
+    const branch = branches.find(
+      ({ ref }) => fullPath === ref || fullPath.startsWith(ref + '/')
+    );
+    if (branch) {
+      sha = branch.object.sha;
+      folder = fullPath.slice(branch.ref.length + 1);
+    }
+  }
+  if (!sha) {
+    const commit = await get(
+      api + '/commits/' + revision + '?per_page=1',
+      signal
+    );
+    sha = (await commit.json()).sha;
+  }
+  if (!sha || !/^[0-9a-f]{40}$/.test(sha)) throw invalid();
   const tree = await (
     await get(api + '/git/trees/' + sha + '?recursive=1', signal)
   ).json();
@@ -317,15 +338,17 @@ export async function findSkillFolders(
       !Number.isSafeInteger(file.size) ||
       file.size < 0 ||
       file.size > SKILL_FILE_MAX_BYTES
-    )
-      throw new Error('A file exceeds 4 MiB.');
+    ) {
+      root.issue = 'A file exceeds 4 MiB.';
+      continue;
+    }
     total += file.size;
     root.files.push({ ...file, path });
   }
   if (total > MAX_SOURCE_BYTES)
     throw new Error('The selection exceeds 256 MiB.');
   const folders = Array.from(roots.values()).filter(
-    (folder) => folder.files.length
+    (folder) => folder.files.length || folder.issue
   );
   if (folders.length > SKILL_DOWNLOAD_MAX)
     throw new Error('Select at most 100 skills.');
@@ -334,7 +357,7 @@ export async function findSkillFolders(
       folder.files.length > MAX_FILES ||
       folder.files.reduce((sum, file) => sum + file.size, 0) > MAX_SKILL_BYTES
     ) {
-      throw new Error('A skill exceeds 256 files or 16 MiB.');
+      folder.issue = 'A skill exceeds 256 files or 16 MiB.';
     }
     folder.files.sort((a, b) => a.path.localeCompare(b.path));
   }

@@ -71,7 +71,9 @@ it('reads every batch of a dropped directory', async () => {
 });
 
 it('opens ZIP files with binary assets and multiple skills', async () => {
-  const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    useWebWorkers: false,
+  });
   await writer.add('receipt/SKILL.md', new BlobReader(new Blob([definition])));
   await writer.add(
     'receipt/assets/image.png',
@@ -105,7 +107,9 @@ it('reads only the requested GitHub directory at the reviewed commit', async () 
   const sha = 'a'.repeat(40);
   const fetch = vi
     .fn()
-    .mockResolvedValueOnce(Response.json({ sha }))
+    .mockResolvedValueOnce(
+      Response.json([{ ref: 'refs/heads/main', object: { sha } }])
+    )
     .mockResolvedValueOnce(
       Response.json({
         tree: [
@@ -135,6 +139,50 @@ it('reads only the requested GitHub directory at the reviewed commit', async () 
       '/examples/receipt/SKILL.md',
     expect.objectContaining({ credentials: 'omit', signal })
   );
+});
+
+it('pins a branch containing slashes before selecting the GitHub folder', async () => {
+  const sha = 'c'.repeat(40);
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json([
+        { ref: 'refs/heads/feature/other', object: { sha: 'd'.repeat(40) } },
+        { ref: 'refs/heads/feature/new-skills', object: { sha } },
+      ])
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        tree: [
+          { path: 'docs/SKILL.md', type: 'blob', size: 1 },
+          { path: 'skills/SKILL.md', type: 'blob', size: 1 },
+        ],
+      })
+    );
+  vi.stubGlobal('fetch', fetch);
+  const source = await githubSource(
+    'https://github.com/example/repo/tree/feature/new-skills/skills',
+    signal
+  );
+  expect(source.files.map((file) => file.path)).toEqual(['skills/SKILL.md']);
+  expect(fetch).toHaveBeenLastCalledWith(
+    'https://api.github.com/repos/example/repo/git/trees/' +
+      sha +
+      '?recursive=1',
+    expect.anything()
+  );
+});
+
+it('keeps valid skills selectable when another skill exceeds its limits', async () => {
+  const source = pickedSource([
+    file('good/SKILL.md', definition),
+    file('large/SKILL.md', definition),
+    ...Array.from({ length: 256 }, (_, i) => file('large/assets/' + i)),
+  ]);
+  const [good, large] = await reviewSource(source, signal);
+  expect(good?.name).toBe('receipt');
+  expect(good?.issue).toBeUndefined();
+  expect(large?.issue).toMatch(/256 files/);
 });
 
 it('finds nested skills and keeps reference documents with their parent', async () => {
@@ -199,9 +247,11 @@ it('skips test fixtures at a GitHub repository root but accepts an explicit fold
       size: 10,
     },
   ];
-  const fetch = vi.fn(async (url: string) =>
-    Response.json(url.includes('/commits/') ? { sha } : { tree })
-  );
+  const fetch = vi.fn(async (url: string) => {
+    if (url.includes('/matching-refs/'))
+      return Response.json([{ ref: 'refs/heads/main', object: { sha } }]);
+    return Response.json(url.includes('/commits/') ? { sha } : { tree });
+  });
   vi.stubGlobal('fetch', fetch);
   const repo = 'https://github.com/example/project';
   const root = await githubSource(repo, signal);
