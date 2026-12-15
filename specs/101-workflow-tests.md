@@ -1484,7 +1484,8 @@ order their first case ends.
   assertion in a case that did not reach it, such as `deploy: skipped`
   through a failed run that never planned it, does not make it asserted in a
   case that reached it.
-- A step or handler can be in both lists.
+- A step or handler is in at most one list: one that no counted case reached
+  is only in `not reached`.
 - With `--run`, no coverage is reported, since a subset of cases shows false
   gaps. With `--update`, none is reported either, since the rewritten `expect`
   asserts every step.

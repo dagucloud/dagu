@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -201,4 +202,25 @@ func countLines(out, prefix string) int {
 		}
 	}
 	return n
+}
+
+// A symbolic link to a DAG file and the file itself are one DAG.
+func TestCoverageGapsResolveSymlinks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.yaml")
+	require.NoError(t, os.WriteFile(target, []byte("steps: []\n"), 0o600))
+	link := filepath.Join(dir, "alias.yaml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	var gaps coverageGaps
+	gaps.add(target, []stepCoverage{{label: "a", reached: true, asserted: true}, {label: "b"}})
+	gaps.add(link, []stepCoverage{{label: "a", reached: true}, {label: "b", reached: true, asserted: true}})
+
+	assert.Empty(t, gaps.gaps()[0].NotReached)
+	assert.Equal(t, []string{"a"}, gaps.gaps()[0].Unasserted)
+	assert.Len(t, gaps.gaps(), 1)
 }

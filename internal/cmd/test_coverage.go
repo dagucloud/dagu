@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -29,7 +30,10 @@ type stepCoverage struct {
 func (c *testCase) coverage(expect dagtest.Expect, status *ir.DAGRunStatus) []stepCoverage {
 	one := func(label string, s dagtest.StepExpect) stepCoverage {
 		cov := stepCoverage{label: label}
-		cov.reached = nodeStatusToken(expectedNode(status, c.waited, s)) != notStartedToken
+		// Any attempt of the run, a retry included, may have started it.
+		cov.reached = slices.ContainsFunc(append(slices.Clone(c.ended), status), func(st *ir.DAGRunStatus) bool {
+			return nodeStatusToken(expectedNode(st, c.waited, s)) != notStartedToken
+		})
 		cov.asserted = slices.ContainsFunc(expect.Steps, func(e dagtest.StepExpect) bool {
 			return e.Step == s.Step && e.Handler == s.Handler
 		})
@@ -47,6 +51,9 @@ func (c *testCase) coverage(expect dagtest.Expect, status *ir.DAGRunStatus) []st
 
 // dagCoverage is the coverage gaps of one tested DAG file.
 type dagCoverage struct {
+	// key identifies the DAG file with symbolic links resolved, and dag
+	// names it in the report.
+	key        string
 	dag        string
 	labels     []string
 	reached    map[string]bool
@@ -64,9 +71,14 @@ func (g *coverageGaps) add(dag string, cov []stepCoverage) {
 	if len(cov) == 0 {
 		return
 	}
-	i := slices.IndexFunc(g.dags, func(d *dagCoverage) bool { return d.dag == dag })
+	// A symbolic link and its target are one DAG file.
+	key := dag
+	if resolved, err := filepath.EvalSymlinks(dag); err == nil {
+		key = resolved
+	}
+	i := slices.IndexFunc(g.dags, func(d *dagCoverage) bool { return d.key == key })
 	if i < 0 {
-		g.dags = append(g.dags, &dagCoverage{dag: dag, reached: map[string]bool{}, unasserted: map[string]bool{}})
+		g.dags = append(g.dags, &dagCoverage{key: key, dag: dag, reached: map[string]bool{}, unasserted: map[string]bool{}})
 		i = len(g.dags) - 1
 	}
 	d := g.dags[i]
@@ -120,7 +132,7 @@ func (r *testReport) writeCoverage() {
 		if n := len(gap.Unasserted); n > 0 {
 			parts = append(parts, fmt.Sprintf("%d reached but unasserted", n))
 		}
-		r.writeHeadline(labelCover, styleDim, gap.DAG+": "+strings.Join(parts, ", "))
+		r.writeHeadline(labelCover, styleDim, r.color.paint(styleDim, gap.DAG+": "+strings.Join(parts, ", ")))
 		if !r.verbose {
 			continue
 		}

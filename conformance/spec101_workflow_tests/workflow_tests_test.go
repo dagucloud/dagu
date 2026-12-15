@@ -241,6 +241,7 @@ func TestWorkflowTestCoverage(t *testing.T) {
 		result.ExpectExitCode(0)
 		require.NotContains(t, result.Stdout(), "COVER")
 		jsonResult := dagu.Run("test", "--format", "json", "--run", "builds", file)
+		jsonResult.ExpectExitCode(0)
 		require.NotContains(t, jsonResult.Stdout(), `"coverage"`)
 	})
 }
