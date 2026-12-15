@@ -19,6 +19,8 @@ const labelCover = "COVER"
 // stepCoverage is what one completed case did with one step or handler.
 type stepCoverage struct {
 	label string
+	// handler is set for a lifecycle handler, whose label may equal a step's.
+	handler bool
 	// reached is set when the step or handler did not stay not_started.
 	reached bool
 	// asserted is set when the case's expect has a step assertion for it.
@@ -29,7 +31,7 @@ type stepCoverage struct {
 // handlers, from the case's run and the expect it was checked against.
 func (c *testCase) coverage(expect dagtest.Expect, status *ir.DAGRunStatus) []stepCoverage {
 	one := func(label string, s dagtest.StepExpect) stepCoverage {
-		cov := stepCoverage{label: label}
+		cov := stepCoverage{label: label, handler: s.Handler != ""}
 		// Any attempt of the run, a retry included, may have started it.
 		cov.reached = slices.ContainsFunc(append(slices.Clone(c.ended), status), func(st *ir.DAGRunStatus) bool {
 			return nodeStatusToken(expectedNode(st, c.waited, s)) != notStartedToken
@@ -55,9 +57,15 @@ type dagCoverage struct {
 	// names it in the report.
 	key        string
 	dag        string
-	labels     []string
-	reached    map[string]bool
-	unasserted map[string]bool
+	keys       []covKey
+	reached    map[covKey]bool
+	unasserted map[covKey]bool
+}
+
+// covKey tells a handler from a step of the same label.
+type covKey struct {
+	handler bool
+	label   string
 }
 
 // coverageGaps aggregates the coverage of the completed cases of each DAG
@@ -78,18 +86,19 @@ func (g *coverageGaps) add(dag string, cov []stepCoverage) {
 	}
 	i := slices.IndexFunc(g.dags, func(d *dagCoverage) bool { return d.key == key })
 	if i < 0 {
-		g.dags = append(g.dags, &dagCoverage{key: key, dag: dag, reached: map[string]bool{}, unasserted: map[string]bool{}})
+		g.dags = append(g.dags, &dagCoverage{key: key, dag: dag, reached: map[covKey]bool{}, unasserted: map[covKey]bool{}})
 		i = len(g.dags) - 1
 	}
 	d := g.dags[i]
 	for _, s := range cov {
-		if !slices.Contains(d.labels, s.label) {
-			d.labels = append(d.labels, s.label)
+		k := covKey{s.handler, s.label}
+		if !slices.Contains(d.keys, k) {
+			d.keys = append(d.keys, k)
 		}
 		if s.reached {
-			d.reached[s.label] = true
+			d.reached[k] = true
 			if !s.asserted {
-				d.unasserted[s.label] = true
+				d.unasserted[k] = true
 			}
 		}
 	}
@@ -107,12 +116,12 @@ func (g *coverageGaps) gaps() []jsonCoverage {
 	var out []jsonCoverage
 	for _, d := range g.dags {
 		gap := jsonCoverage{DAG: d.dag}
-		for _, label := range d.labels {
-			if !d.reached[label] {
-				gap.NotReached = append(gap.NotReached, label)
+		for _, k := range d.keys {
+			if !d.reached[k] {
+				gap.NotReached = append(gap.NotReached, k.label)
 			}
-			if d.unasserted[label] {
-				gap.Unasserted = append(gap.Unasserted, label)
+			if d.unasserted[k] {
+				gap.Unasserted = append(gap.Unasserted, k.label)
 			}
 		}
 		if len(gap.NotReached)+len(gap.Unasserted) > 0 {

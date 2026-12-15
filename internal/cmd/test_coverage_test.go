@@ -224,3 +224,22 @@ func TestCoverageGapsResolveSymlinks(t *testing.T) {
 	assert.Equal(t, []string{"a"}, gaps.gaps()[0].Unasserted)
 	assert.Len(t, gaps.gaps(), 1)
 }
+
+// A step labelled like a handler does not hide the handler's gap.
+func TestCoverageGapsSeparateHandlerLabels(t *testing.T) {
+	t.Parallel()
+
+	// given a step labelled handler_on.failure that is reached and asserted
+	// and the failure handler that is not reached
+	var gaps coverageGaps
+	gaps.add("dag.yaml", []stepCoverage{
+		{label: "handler_on.failure", reached: true, asserted: true},
+		{label: "handler_on.failure", handler: true},
+	})
+
+	// then the handler is still reported
+	out := gaps.gaps()
+	require.Len(t, out, 1)
+	assert.Equal(t, []string{"handler_on.failure"}, out[0].NotReached)
+	assert.Empty(t, out[0].Unasserted)
+}
