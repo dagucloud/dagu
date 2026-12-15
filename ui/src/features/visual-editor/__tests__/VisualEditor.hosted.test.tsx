@@ -18,6 +18,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus } from '@/api/v1/schema';
 import {
@@ -240,7 +241,11 @@ function clickForm() {
 }
 
 function wrap(node: ReactNode) {
-  return <UserPreferencesProvider>{node}</UserPreferencesProvider>;
+  return (
+    <MemoryRouter>
+      <UserPreferencesProvider>{node}</UserPreferencesProvider>
+    </MemoryRouter>
+  );
 }
 
 function renderEditor(props: HarnessProps) {

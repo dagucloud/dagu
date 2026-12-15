@@ -192,6 +192,123 @@ describe('SkillPage', () => {
     );
   });
 
+  it('previews Markdown references in read-only mode', async () => {
+    h.canWrite = false;
+    h.get.mockResolvedValue(fileRead('## Forms'));
+    renderPage();
+    await userEvent.click(
+      screen.getByRole('button', { name: /references\/forms\.md/ })
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Preview' })
+    );
+    expect(await screen.findByRole('heading', { name: 'Forms' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Source' }));
+    expect(screen.getByRole('textbox', { name: 'Editor' })).toHaveAttribute(
+      'readonly'
+    );
+  });
+
+  it('previews unsaved Markdown and returns to the same source', async () => {
+    renderPage();
+    const editor = await screen.findByRole('textbox', { name: 'Editor' });
+    const text = '---\nname: pdf\n---\n# Draft\n\n**Read** this first.';
+    fireEvent.change(editor, { target: { value: text } });
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+
+    expect(await screen.findByRole('heading', { name: 'Draft' })).toBeVisible();
+    expect(screen.getByRole('strong')).toHaveTextContent('Read');
+    expect(editor).not.toBeVisible();
+    expect(h.put).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(editor).toBeVisible();
+    expect(editor).toHaveValue(text);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('hides valid front matter and opens links within the skill', async () => {
+    h.detail = detail({
+      content:
+        '---\r\nname: pdf\r\n--- \t\r\n[Read forms](./references/forms.md)',
+    });
+    h.get.mockResolvedValue(fileRead('## Forms\n\n[Start](../SKILL.md)'));
+    renderPage();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Preview' })
+    );
+    const link = await screen.findByRole('button', { name: 'Read forms' });
+    expect(screen.queryByText(/name: pdf/)).not.toBeVisible();
+    await userEvent.click(link);
+    expect(await screen.findByRole('heading', { name: 'Forms' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Start' }));
+    expect(
+      await screen.findByRole('button', { name: 'Read forms' })
+    ).toBeVisible();
+  });
+
+  it('previews skill diagrams as code and remote images as alt text', async () => {
+    renderPage();
+    const editor = await screen.findByRole('textbox', { name: 'Editor' });
+    const text = [
+      '```mermaid',
+      'graph TD',
+      '  A --> B',
+      '```',
+      '![Example diagram](https://example.org/diagram.png)',
+    ].join('\n');
+    fireEvent.change(editor, { target: { value: text } });
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+
+    expect(await screen.findByRole('code')).toHaveTextContent(
+      'graph TD A --> B'
+    );
+    expect(screen.getByText('Example diagram')).toBeVisible();
+  });
+
+  it('saves the current draft with Command+S from preview', async () => {
+    h.put.mockResolvedValue(writeResult(NEW_HASH));
+    renderPage();
+    await editSkill('# Changed');
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await screen.findByRole('heading', { name: 'Changed' });
+    expect(fireEvent.keyDown(document, { key: 's', metaKey: true })).toBe(
+      false
+    );
+    await waitFor(() => expect(h.mutate).toHaveBeenCalled());
+    expect(h.put).toHaveBeenCalledTimes(1);
+    expect(h.put.mock.calls[0]![1].body.content).toBe('# Changed');
+  });
+
+  it('saves a supporting file with Ctrl+S and ignores other combinations', async () => {
+    h.detail = detail({
+      files: [
+        { path: 'scripts/extract.py', size: 12, sha256: 'p', text: true },
+      ],
+    });
+    h.get.mockResolvedValue(fileRead('before'));
+    h.put.mockResolvedValue(writeResult(NEW_HASH));
+    renderPage();
+    await userEvent.click(
+      screen.getByRole('button', { name: /scripts\/extract.py/ })
+    );
+    const editor = await screen.findByDisplayValue('before');
+    expect(
+      screen.queryByRole('button', { name: 'Preview' })
+    ).not.toBeInTheDocument();
+    fireEvent.change(editor, { target: { value: 'after' } });
+    const keys = { key: 's', ctrlKey: true };
+    expect(fireEvent.keyDown(editor, { ...keys, shiftKey: true })).toBe(true);
+    fireEvent.keyDown(editor, { ...keys, repeat: true });
+    expect(h.put).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(editor, keys)).toBe(false);
+    await waitFor(() => expect(h.mutate).toHaveBeenCalled());
+    expect(h.put).toHaveBeenCalledTimes(1);
+    const [route, init] = h.put.mock.calls[0]!;
+    expect(route).toBe('/skills/{name}/files');
+    expect(init.params.query.path).toBe('scripts/extract.py');
+    expect(await init.body.text()).toBe('after');
+  });
+
   // A 409 must never lead to a write with the new hash: the draft stays,
   // the save is blocked, and only a reload, which drops the draft, lifts it.
   it('keeps the draft and blocks the save after a conflict until a reload', async () => {
@@ -209,6 +326,7 @@ describe('SkillPage', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Editor' })).toHaveValue('mine');
     expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 's', metaKey: true });
     expect(h.put).toHaveBeenCalledTimes(1);
 
     const current = detail({ hash: NEW_HASH, content: 'theirs' });
@@ -493,6 +611,8 @@ describe('SkillPage', () => {
       await screen.findByText('Leave without saving?')
     ).toBeInTheDocument();
     expect(screen.queryByText('skill list')).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+    expect(h.put).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole('button', { name: /Leave/ }));
     expect(await screen.findByText('skill list')).toBeInTheDocument();

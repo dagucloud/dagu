@@ -409,6 +409,7 @@ var externalOperations = map[string][]externalCheck{
 	"DownloadSkills": {{extauthz.ActionSkillsRead, scopeProject}},
 
 	"UpdateSkill":     {{extauthz.ActionSkillsWrite, scopeProject}},
+	"ImportSkill":     {{extauthz.ActionSkillsWrite, scopeProject}},
 	"DeleteSkill":     {{extauthz.ActionSkillsWrite, scopeProject}},
 	"PutSkillFile":    {{extauthz.ActionSkillsWrite, scopeProject}},
 	"DeleteSkillFile": {{extauthz.ActionSkillsWrite, scopeProject}},

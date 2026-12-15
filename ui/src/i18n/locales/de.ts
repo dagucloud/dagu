@@ -3442,6 +3442,8 @@ export const baseGerman = {
     'Diese Einstellungen des Arbeitsbereichs gelten dann nicht mehr; auf Arbeitsbereiche beschränkte Benutzer und API-Schlüssel werden zu Betrachtern.',
   'Have feedback? Comment on the GitHub issue.':
     'Rückmeldung? Im GitHub-Issue kommentieren.',
+  'Remote nodes are under review.': 'Entfernte Knoten werden überprüft.',
+  'Tell us how you use them.': 'Erzählen Sie uns, wie Sie sie nutzen.',
   'Base config': 'Grundkonfiguration',
   'Profile entry': 'Profileintrag',
   'Notification route': 'Benachrichtigungsweg',

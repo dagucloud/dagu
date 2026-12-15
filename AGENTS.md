@@ -108,6 +108,16 @@ Review generated diffs with the source change that caused them.
 - Keep comments current and impersonal. Godoc describes caller-visible contracts.
 - Keep Go test names short; explain complex intent in a comment above the test.
 
+## Credit
+
+- A change built on another person's pull request, patch, or branch has a
+  `Co-authored-by:` line for them. The pull request it replaces gets a
+  comment that links the new one.
+- A pull request that fixes a reported issue, or follows someone's design or
+  review, names them in its body. The release notes credit them.
+- Work that a release's notes single out goes on the
+  [Credits](https://docs.dagu.sh/overview/credits) page.
+
 ## Performance
 
 Dagu runs on small hosts and keeps state in files, so cost grows with the

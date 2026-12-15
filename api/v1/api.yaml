@@ -11135,6 +11135,100 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /skills/{name}/import:
+    post:
+      summary: "Validate or import a complete skill"
+      description: "Supply every file, including SKILL.md. If-None-Match: * requires a new name. If-Match requires the current skill hash and replaces the whole folder, removing files absent from the input. A dry run validates the same files and precondition without publishing them. Requires developer role or above."
+      operationId: "importSkill"
+      tags:
+        - "skills"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/SkillName"
+        - name: If-Match
+          in: header
+          schema:
+            type: string
+        - name: If-None-Match
+          in: header
+          schema:
+            type: string
+        - name: dryRun
+          in: query
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 256
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [path, content]
+                    properties:
+                      path:
+                        type: string
+                        description: "File path relative to the skill folder"
+                        maxLength: 512
+                      content:
+                        type: string
+                        format: byte
+                        description: "Base64-encoded file bytes, at most 4 MiB per file and 16 MiB per skill before encoding"
+      responses:
+        "200":
+          description: "The validated or saved skill"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillWriteResult"
+        "400":
+          description: "Invalid name, path or skill contents"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillError"
+        "403":
+          description: "Requires developer role or above"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The skill exists, changed or cannot be replaced safely"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillError"
+        "413":
+          description: "Request exceeds 24 MiB"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428":
+          description: "Missing precondition"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /skills/{name}/download:
     get:
       summary: "Download one skill as a ZIP"

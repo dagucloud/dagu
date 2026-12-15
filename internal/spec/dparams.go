@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"unicode/utf8"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -54,6 +55,9 @@ type dagParamEntry struct {
 }
 
 func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
+	if err := validateRawParamsUTF8(ctx.opts.Parameters, ctx.opts.ParametersList); err != nil {
+		return nil, err
+	}
 	// A map-form worker selector or top-level queue resolves as the DAG loads
 	// and routes the run, so it needs the params' values: a load that would
 	// defer every eval keeps evaluating when either field reads a value, unless
@@ -136,6 +140,10 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 			}
 			finalPairs = runtimePairsFromEntries(finalEntries)
 		}
+	}
+
+	if err := validateParamPairsUTF8(finalPairs); err != nil {
+		return nil, err
 	}
 
 	defaultParts := make([]string, 0, len(defaultPairs))
@@ -595,4 +603,37 @@ func validateSchemaBackedEntries(entries []dagParamEntry, schema *jsonschema.Res
 	}
 
 	return mergeTypedMapIntoEntries(entries, typedMap, schemaOrder), nil
+}
+
+func validateRawParamsUTF8(rawParams string, paramsList []string) error {
+	if !utf8.ValidString(rawParams) {
+		return ir.NewValidationError(
+			"params",
+			rawParams,
+			fmt.Errorf("%w: parameter must be valid UTF-8", ErrInvalidParamValue),
+		)
+	}
+	for _, p := range paramsList {
+		if !utf8.ValidString(p) {
+			return ir.NewValidationError(
+				"params",
+				p,
+				fmt.Errorf("%w: parameter must be valid UTF-8", ErrInvalidParamValue),
+			)
+		}
+	}
+	return nil
+}
+
+func validateParamPairsUTF8(pairs []paramPair) error {
+	for _, pair := range pairs {
+		if !utf8.ValidString(pair.Name) || !utf8.ValidString(pair.Value) {
+			return ir.NewValidationError(
+				"params",
+				pair.String(),
+				fmt.Errorf("%w: parameter %q must be valid UTF-8", ErrInvalidParamValue, pair.Name),
+			)
+		}
+	}
+	return nil
 }

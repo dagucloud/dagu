@@ -133,6 +133,13 @@ Before submitting:
 - [ ] Documentation updated if applicable
 - [ ] Commit messages following the [Go Commit Message Guidelines](https://go.dev/wiki/CommitMessage)
 
+### Credit
+
+When a maintainer builds on your pull request, patch, or idea, the commit
+names you in a `Co-authored-by` line, and the release notes credit you.
+People who shipped a feature or helped over time are listed on the
+[Credits](https://docs.dagu.sh/overview/credits) page.
+
 ### Review Process
 
 - All PRs are reviewed by [maintainers](https://github.com/dagucloud/dagu/graphs/contributors).

@@ -980,3 +980,32 @@ func TestResolveExternalSchemaEntriesWithoutSchema(t *testing.T) {
 	_, err := resolveExternalSchemaEntries(&dagParamPlan{kind: dagParamKindExternalSchema}, "lane=fast", nil)
 	require.ErrorIs(t, err, errParamSchemaUnread)
 }
+
+func TestParams_RejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte("name: utf8-params\nparams:\n  - P: default\nsteps:\n  - name: s1\n    command: echo $P\n")
+
+	t.Run("WithParams invalid UTF-8", func(t *testing.T) {
+		t.Parallel()
+		_, err := LoadYAML(context.Background(), yaml, WithoutEval(), WithParams("P=a\xffb"))
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrInvalidParamValue)
+		assert.Contains(t, err.Error(), "valid UTF-8")
+	})
+
+	t.Run("WithParamsList invalid UTF-8", func(t *testing.T) {
+		t.Parallel()
+		_, err := LoadYAML(context.Background(), yaml, WithoutEval(), WithParams([]string{"P=a\xffb"}))
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrInvalidParamValue)
+		assert.Contains(t, err.Error(), "valid UTF-8")
+	})
+
+	t.Run("valid multibyte UTF-8 succeeds", func(t *testing.T) {
+		t.Parallel()
+		dag, err := LoadYAML(context.Background(), yaml, WithoutEval(), WithParams("P=café-日本語"))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"P=café-日本語"}, dag.Params)
+	})
+}
