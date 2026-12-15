@@ -3433,8 +3433,7 @@ export const baseJapanese = {
     'これらのワークスペース設定は適用されなくなり、一部のワークスペースに限定されたユーザーと API キーは閲覧者になります。',
   'Have feedback? Comment on the GitHub issue.':
     'ご意見は GitHub の issue にコメントしてください。',
-  'Remote nodes are under review for v3.0.':
-    'リモートノードは v3.0 に向けて見直し中です。',
+  'Remote nodes are under review.': 'リモートノードは見直し中です。',
   'Tell us how you use them.': '使い方を教えてください。',
   'Base config': 'ベース設定',
   'Profile entry': 'プロファイルのエントリ',

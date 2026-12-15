@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * Asks remote node users how they use remote nodes, while their future in
- * v3.0 is under review.
+ * Asks remote node users how they use remote nodes, while remote nodes are
+ * under review.
  *
  * @module components
  */
@@ -16,7 +16,7 @@ export function RemoteNodesFeedback({ className }: { className?: string }) {
   const { ts } = useI18n();
   return (
     <p className={cn('text-muted-foreground', className)}>
-      {ts('Remote nodes are under review for v3.0.')}{' '}
+      {ts('Remote nodes are under review.')}{' '}
       <a
         href={feedbackIssueURL}
         target="_blank"
