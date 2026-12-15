@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { BlobReader, BlobWriter, ZipWriter } from '@zip.js/zip.js';
+import { BlobReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { reviewSource } from '../importReview';
 import {
@@ -71,7 +71,7 @@ it('reads every batch of a dropped directory', async () => {
 });
 
 it('opens ZIP files with binary assets and multiple skills', async () => {
-  const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+  const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
   await writer.add('receipt/SKILL.md', new BlobReader(new Blob([definition])));
   await writer.add(
     'receipt/assets/image.png',
