@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/secret/providers"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -607,6 +608,13 @@ func (r *Local) newAgent(
 	// case's artifact directory.
 	if rCtx.RedirectRoot.Dir != "" {
 		opts.TestSideEffects = &rtagent.TestSideEffects{HasRealSteps: true}
+		if child, ok := stepmock.ChildFor(ctx, runtime.GetEnv(ctx).Step.Name); ok {
+			opts.ExecutorOverride = child.Set
+			opts.ConditionOverride = child.Set
+			opts.SkipWaits = true
+			opts.KeepWaits = child.KeepWaits
+			opts.TestSideEffects.HasRealSteps = child.HasRealSteps
+		}
 		if dag.Artifacts != nil {
 			dag.Artifacts.Dir = ""
 		}
