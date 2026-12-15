@@ -5,7 +5,6 @@ package sshconn
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -41,7 +39,7 @@ type bastionClientConfig struct {
 // NewClient creates a client for cfg. Credentials given as secret refs are
 // read from the values resolved at run start (see WithSecretValues).
 func NewClient(ctx context.Context, cfg *Config) (*Client, error) {
-	authMethod, err := selectSSHAuthMethod(ctx, cfg.SSHAuth)
+	authMethod, err := hopAuthMethod(ctx, cfg.SSHAuth, "")
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +274,7 @@ func bastionHostKeyPolicy(ctx context.Context, cfg *Config, target hostKeyPolicy
 
 // newBastionClientConfig creates the bastion client configuration.
 func newBastionClientConfig(ctx context.Context, bastion *BastionConfig, timeout time.Duration, hostKey hostKeyPolicy) (*bastionClientConfig, error) {
-	authMethod, err := selectBastionAuthMethod(ctx, bastion.SSHAuth)
+	authMethod, err := hopAuthMethod(ctx, bastion.SSHAuth, "bastion.")
 	if err != nil {
 		return nil, err
 	}
@@ -291,39 +289,6 @@ func newBastionClientConfig(ctx context.Context, bastion *BastionConfig, timeout
 		},
 		hostKey: hostKey,
 	}, nil
-}
-
-// selectBastionAuthMethod determines the authentication method for bastion host.
-// Priority: explicit key > password > default keys.
-func selectBastionAuthMethod(ctx context.Context, auth ir.SSHAuth) (ssh.AuthMethod, error) {
-	if auth.HasKey() {
-		signer, err := keySigner(ctx, auth, "bastion.")
-		if err != nil {
-			return nil, fmt.Errorf("failed to load bastion SSH key: %w", err)
-		}
-		return ssh.PublicKeys(signer), nil
-	}
-
-	if auth.HasPassword() {
-		password, err := credentialValue(ctx, "bastion.password", auth.Password, auth.PasswordSecret)
-		if err != nil {
-			return nil, err
-		}
-		return ssh.Password(password), nil
-	}
-
-	// Try default keys for bastion
-	for _, defaultKey := range getDefaultSSHKeys() {
-		if _, err := os.Stat(defaultKey); err == nil {
-			auth.Key = defaultKey
-			signer, err := keySigner(ctx, auth, "bastion.")
-			if err == nil {
-				return ssh.PublicKeys(signer), nil
-			}
-		}
-	}
-
-	return nil, fmt.Errorf("no authentication method available for bastion: provide either SSH key or password")
 }
 
 // getHostKeyCallback returns the appropriate host key callback based on configuration
@@ -349,125 +314,4 @@ func getHostKeyCallback(strictHostKey bool, knownHostFile string) (ssh.HostKeyCa
 	}
 
 	return knownhosts.New(knownHostFile)
-}
-
-// getDefaultSSHKeys returns a list of default SSH key paths to try
-func getDefaultSSHKeys() []string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return []string{}
-	}
-
-	sshDir := filepath.Join(home, ".ssh")
-	return []string{
-		filepath.Join(sshDir, "id_rsa"),
-		filepath.Join(sshDir, "id_ecdsa"),
-		filepath.Join(sshDir, "id_ed25519"),
-		filepath.Join(sshDir, "id_dsa"),
-	}
-}
-
-// selectSSHAuthMethod selects the authentication method based on the configuration.
-// Priority: explicit key > default keys when no password is set > password.
-func selectSSHAuthMethod(ctx context.Context, auth ir.SSHAuth) (ssh.AuthMethod, error) {
-	if !auth.HasKey() && !auth.HasPassword() {
-		auth.Key = findDefaultSSHKey()
-		if auth.Key == "" {
-			return nil, fmt.Errorf("no SSH key specified and no default keys found (~/.ssh/id_rsa, id_ecdsa, id_ed25519, or id_dsa)")
-		}
-	}
-
-	if auth.HasKey() {
-		signer, err := keySigner(ctx, auth, "")
-		if err != nil {
-			return nil, err
-		}
-		return ssh.PublicKeys(signer), nil
-	}
-
-	password, err := credentialValue(ctx, "password", auth.Password, auth.PasswordSecret)
-	if err != nil {
-		return nil, err
-	}
-	return ssh.Password(password), nil
-}
-
-// keySigner loads the key of auth from its path or its secret, unlocking it
-// with the passphrase when the key is encrypted. prefix names the hop in
-// errors, which never include a secret value.
-func keySigner(ctx context.Context, auth ir.SSHAuth, prefix string) (ssh.Signer, error) {
-	passphrase, err := credentialValue(ctx, prefix+"passphrase", auth.Passphrase, auth.PassphraseSecret)
-	if err != nil {
-		return nil, err
-	}
-
-	if auth.KeySecret != "" {
-		pem, err := secretValue(ctx, prefix+"key", auth.KeySecret)
-		if err != nil {
-			return nil, err
-		}
-		signer, err := cachedSigner(ctx, []byte(pem), passphrase)
-		if err != nil {
-			return nil, fmt.Errorf("%skey: secret %q: %w", prefix, auth.KeySecret, secretKeyError(err))
-		}
-		return signer, nil
-	}
-
-	resolvedPath, err := fileutil.ResolvePath(auth.Key)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve %skey path: %w", prefix, err)
-	}
-	pem, err := fileutil.ReadFile(resolvedPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load SSH key from %s: %w", resolvedPath, err)
-	}
-	signer, err := cachedSigner(ctx, pem, passphrase)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load SSH key from %s: %w", resolvedPath, err)
-	}
-	return signer, nil
-}
-
-// cachedSigner parses a private key once per run (see WithSecretValues), or
-// on every call outside a run.
-func cachedSigner(ctx context.Context, pem []byte, passphrase string) (ssh.Signer, error) {
-	if creds := credentialsFromContext(ctx); creds != nil {
-		return creds.signers.signer(pem, passphrase, parseSigner)
-	}
-	return parseSigner(pem, passphrase)
-}
-
-// parseSigner parses a private key. The passphrase is used only when the key
-// is encrypted.
-func parseSigner(pem []byte, passphrase string) (ssh.Signer, error) {
-	signer, err := ssh.ParsePrivateKey(pem)
-	var missing *ssh.PassphraseMissingError
-	if errors.As(err, &missing) && passphrase != "" {
-		return ssh.ParsePrivateKeyWithPassphrase(pem, []byte(passphrase))
-	}
-	return signer, err
-}
-
-// secretKeyError describes why a key read from a secret failed to parse
-// without repeating any part of the value.
-func secretKeyError(err error) error {
-	var missing *ssh.PassphraseMissingError
-	switch {
-	case errors.As(err, &missing):
-		return errors.New("the key is encrypted and no passphrase is set")
-	case errors.Is(err, x509.IncorrectPasswordError):
-		return errors.New("the passphrase does not unlock the key")
-	default:
-		return errors.New("the value is not a private key; check that its line breaks were kept")
-	}
-}
-
-// findDefaultSSHKey returns the first existing default SSH key path, or empty string.
-func findDefaultSSHKey() string {
-	for _, keyPath := range getDefaultSSHKeys() {
-		if _, err := os.Stat(keyPath); err == nil {
-			return keyPath
-		}
-	}
-	return ""
 }
