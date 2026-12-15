@@ -9,7 +9,7 @@ import { aiActionOf } from '../inspector/sections/ai/sections';
 import {
   MODEL_PROPERTY,
   PROVIDER_PROPERTY,
-  stepConsumer,
+  stepCli,
 } from '../inspector/widgets/modelStep';
 import {
   NO_SHARED_GROUPS,
@@ -86,20 +86,18 @@ function chatLlm(values: Values, dag: Values | undefined): Values {
 
 /**
  * The model of an agent step (Spec 093 Keys). A step with no `connection`
- * key takes the DAG's `llm.connection` when its provider is a CLI of clis
- * with an adapter, and a step with no `model` key on that connection takes
- * `llm.model`.
+ * key takes the DAG's `llm.connection` when cli, the built-in CLI that it
+ * runs, has an adapter, and a step with no `model` key on that connection
+ * takes `llm.model`.
  */
 function agentModel(
   values: Values,
   defaults: ModelDefaults | undefined,
-  clis: readonly CliProvider[] | undefined
+  cli: CliProvider | undefined
 ): StepModelFacts {
   const provider = text(values[PROVIDER_PROPERTY]);
   const dag = defaults?.llm?.connection ?? '';
-  const adapter =
-    stepConsumer('agent.run', provider, clis, defaults) !== null &&
-    !defaults?.harnesses?.includes(provider);
+  const adapter = (cli?.protocols.length ?? 0) > 0;
   const connection =
     values[CONNECTION_PROPERTY] === undefined && adapter
       ? dag
@@ -147,12 +145,13 @@ export function readAiFacts(
     inherited || docText === undefined
       ? NO_SHARED_GROUPS
       : sharedGroups(step, docText, action, values);
+  const cli = stepCli(action, values[PROVIDER_PROPERTY], clis, defaults);
   return {
     model:
       action === 'chat.completion'
         ? modelOf(llm)
-        : agentModel(values, defaults, clis),
-    tools: own(toolEntries(action, llm, shared, clis)),
+        : agentModel(values, defaults, cli),
+    tools: own(toolEntries(action, llm, shared, cli)),
     skills: own(skillEntries(llm, shared)),
     inherited,
   };

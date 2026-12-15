@@ -50,11 +50,38 @@ export const OLD_CHAT_KEYS = [PROVIDER_PROPERTY, 'base_url', 'api_key_name'];
 const CHAT_COMPLETION_CONSUMER = 'chat.completion';
 
 /**
+ * The built-in CLI of clis that an agent step of action runs, as the loader
+ * resolves its provider: the step's own, or for a harness.run step without
+ * one, the provider of the DAG's `harness` block. A custom harness of that
+ * name runs in place of a built-in CLI in both actions. Undefined for
+ * chat.completion, a custom harness, a reference, no provider, and while
+ * clis is unknown.
+ */
+export function stepCli(
+  action: ModelAction,
+  provider: unknown,
+  clis: readonly CliProvider[] | undefined,
+  defaults?: ModelDefaults
+): CliProvider | undefined {
+  if (action === 'chat.completion') {
+    return undefined;
+  }
+  const own = typeof provider === 'string' ? provider.trim() : '';
+  const name =
+    own ||
+    (action === 'harness.run'
+      ? (defaults?.harness?.provider?.trim() ?? '')
+      : '');
+  if (defaults?.harnesses?.includes(name)) {
+    return undefined;
+  }
+  return findCliProvider(clis, name);
+}
+
+/**
  * The consumer of a step of action: chat.completion, or the CLI of clis
- * with a model adapter that the step runs. A harness.run step without
- * `provider` runs the one of the DAG's `harness` block, and a custom
- * harness of that name runs in place of a built-in CLI. Null for another
- * CLI, a custom harness, a reference, or none, and while clis is unknown.
+ * with a model adapter that the step runs (stepCli). Null for another CLI,
+ * a custom harness, a reference, or none, and while clis is unknown.
  */
 export function stepConsumer(
   action: ModelAction,
@@ -65,14 +92,7 @@ export function stepConsumer(
   if (action === 'chat.completion') {
     return CHAT_COMPLETION_CONSUMER;
   }
-  const harness = action === 'harness.run';
-  const own = typeof provider === 'string' ? provider.trim() : '';
-  const name =
-    own || (harness ? (defaults?.harness?.provider?.trim() ?? '') : '');
-  if (harness && defaults?.harnesses?.includes(name)) {
-    return null;
-  }
-  const cli = findCliProvider(clis, name);
+  const cli = stepCli(action, provider, clis, defaults);
   return cli && cli.protocols.length > 0 ? cli.name : null;
 }
 

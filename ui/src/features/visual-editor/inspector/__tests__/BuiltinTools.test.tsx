@@ -9,6 +9,8 @@ import {
   ValidationIssueSeverity,
   ValidationIssueSource,
 } from '@/api/v1/schema';
+import { CLI_PROVIDERS } from '@/test/cliProviders';
+import { readAiFacts } from '../../canvas/aiFacts';
 import type { DagEditOp, ValidationIssue } from '../../contracts';
 import { parseDagDoc, parseDagDocLenient, resolveStepNames } from '../../doc';
 import { useEditSession, type EditSession } from '../../useEditSession';
@@ -78,6 +80,7 @@ function setup(
         fieldIssues={options.fieldIssues ?? {}}
         schema={realSchema!}
         customActions={[]}
+        modelDefaults={model.modelDefaults}
         docText={shown}
         candidates={[]}
         keys={['dags', 'tools', 'mcp_servers']}
@@ -507,6 +510,47 @@ describe.skipIf(!realSchema)('built-in tools of an agent step', () => {
     expect(
       within(block()).queryByRole('checkbox', { name: 'read' })
     ).toBeNull();
+  });
+
+  // A custom harness that takes the name of a built-in CLI runs in its
+  // place, so neither the form nor the canvas offers what the CLI has.
+  it('offers nothing of a built-in CLI that a custom harness shadows', () => {
+    const text = [
+      'llm: { connection: anthropic-main, model: m }',
+      'harnesses:',
+      '  tooled:',
+      '    binary: my-tooled',
+      agent(
+        'tooled',
+        'tools: { builtin: { read: true } }',
+        'mcp_servers: [docs]'
+      ),
+    ].join('\n');
+    setup(text);
+
+    expect(
+      within(block()).getByText(
+        'Choose an agent CLI to pick its built-in tools.'
+      )
+    ).toBeVisible();
+    expect(
+      screen.getByText('This agent CLI cannot use MCP servers.')
+    ).toBeVisible();
+
+    const model = parseDagDoc(text);
+    const facts = readAiFacts(
+      model.steps[0]!,
+      model.modelDefaults,
+      CLI_PROVIDERS,
+      text
+    );
+    expect(facts?.model).toMatchObject({ via: 'tooled' });
+    expect(facts?.tools).not.toContainEqual(
+      expect.objectContaining({ kind: 'builtin', name: 'read' })
+    );
+    expect(facts?.tools).not.toContainEqual(
+      expect.objectContaining({ kind: 'mcp', name: 'docs' })
+    );
   });
 
   it('shows the tools read-only', () => {

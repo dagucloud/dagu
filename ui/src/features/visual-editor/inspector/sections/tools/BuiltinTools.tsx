@@ -7,8 +7,7 @@ import { BuiltinToolName } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { useCliProviders } from '@/hooks/useCliProviders';
-import { findCliProvider } from '@/lib/cliProviders';
+import type { CliProvider } from '@/lib/cliProviders';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import type { ValidationIssue } from '../../../contracts';
@@ -61,6 +60,8 @@ const LISTS: {
 export interface BuiltinToolsProps {
   /** The step's `with`. */
   value: unknown;
+  /** The built-in CLI that the step runs, or undefined for none. */
+  cli: CliProvider | undefined;
   /**
    * Whether `tools`, or a node over or under it, is a YAML anchor or
    * alias, or a merge key gives it: only the YAML editor edits it.
@@ -415,15 +416,14 @@ function ShellTool({
  */
 export function BuiltinTools({
   value,
+  cli,
   shared,
   readOnly,
   fieldIssues,
   edit,
 }: BuiltinToolsProps): ReactElement {
-  const clis = useCliProviders();
   const withValue = isPlainObject(value) ? value : {};
-  const provider = withValue.provider;
-  const offered = findCliProvider(clis, provider)?.builtinTools ?? null;
+  const offered = cli?.builtinTools ?? null;
   const tools = withValue[TOOLS_PROPERTY];
   const builtin = isPlainObject(tools) ? tools.builtin : undefined;
   const toolsPath = `with.${TOOLS_PROPERTY}`;
@@ -441,7 +441,7 @@ export function BuiltinTools({
       <p className="text-xs text-muted-foreground">
         <I18nText
           text="The agent CLI {provider} has no built-in tools."
-          values={{ provider: String(provider).trim() }}
+          values={{ provider: cli?.name ?? '' }}
         />
       </p>
     );

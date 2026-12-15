@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { type CliProvider, findCliProvider } from '@/lib/cliProviders';
+import type { CliProvider } from '@/lib/cliProviders';
 import { isPlainObject } from '../paramsForm';
 import type { FieldChange } from '../types';
 import type { ModelAction } from '../widgets/modelStep';
@@ -52,25 +52,20 @@ export interface ToolRow {
 export type McpServersRefusal = 'action' | 'provider' | null;
 
 /**
- * Why a step of action with the `with` block value cannot name MCP servers,
- * given clis, the built-in CLIs.
+ * Why a step of action cannot name MCP servers, given cli, the built-in CLI
+ * that an agent step runs.
  */
 export function mcpServersRefusal(
   action: ModelAction,
-  value: unknown,
-  clis: readonly CliProvider[] | undefined
+  cli: CliProvider | undefined
 ): McpServersRefusal {
   switch (action) {
     case 'chat.completion':
       return null;
-    case 'agent.run': {
-      const provider = isPlainObject(value) ? value.provider : undefined;
-      return findCliProvider(clis, provider)?.agentRunKeys.includes(
-        MCP_SERVERS_PROPERTY
-      )
+    case 'agent.run':
+      return cli?.agentRunKeys.includes(MCP_SERVERS_PROPERTY)
         ? null
         : 'provider';
-    }
     case 'harness.run':
       return 'action';
   }
