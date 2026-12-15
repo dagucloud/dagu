@@ -19,7 +19,8 @@ of an `agent.run` step of `codex` serves them in a local run as
 [Spec 091](091-agent-node.md#the-provider-codex) states, a `harness.run` step copies them into its
 working directory for any provider that runs on the host as [Spec 067](067-harness.md#skills)
 states, and `dagu validate` refuses a skill with an error. The Skills page of [User interface](#user-interface) lists, imports, shows, edits, deletes and
-downloads skills.
+downloads skills. The MCP tools read and change skills through the routes of [The API](#the-api), as
+[Spec 021](021-mcp-read-tool.md) and [Spec 022](022-mcp-change-tool.md#skill-changes) state.
 
 ## Scope
 
