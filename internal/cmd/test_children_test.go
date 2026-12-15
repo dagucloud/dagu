@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagtest"
 )
 
@@ -21,6 +23,12 @@ func runChildTestFile(t *testing.T, dagYAML, casesYAML string) map[string]caseRe
 	t.Helper()
 
 	ctx, _ := newCaseTestContext(t)
+	return runChildTestFileIn(t, ctx, dagYAML, casesYAML)
+}
+
+func runChildTestFileIn(t *testing.T, ctx *Context, dagYAML, casesYAML string) map[string]caseResult {
+	t.Helper()
+
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "wf.yaml"), []byte(dagYAML), 0o600))
 	path := filepath.Join(dir, "wf.test.yaml")
@@ -177,4 +185,108 @@ steps:
       status: succeeded
 `)
 	requirePassed(t, results["plain"])
+}
+
+const dispatchDAG = `
+steps:
+  - name: call
+    action: dag.run
+    with:
+      dag: child
+---
+name: child
+%s
+steps:
+  - name: ok
+    run: echo hi
+    %s
+`
+
+const dispatchCase = `
+  - name: c
+    real: [call]
+    children:
+      call:
+        mocks: {ok: {}}
+    expect: {status: succeeded}
+`
+
+// A child that a coordinator would run is rejected before anything runs:
+// under the distributed default mode, or when a source-less child has file
+// dependencies. worker_selector: local lifts the first.
+func TestChildDispatchRejected(t *testing.T) {
+	t.Parallel()
+
+	ctx, _ := newCaseTestContext(t)
+	ctx.Config.DefaultExecMode = config.ExecutionModeDistributed
+	got := runChildTestFileIn(t, ctx, fmt.Sprintf(dispatchDAG, "", ""), dispatchCase)["c"]
+	require.NotEmpty(t, got.errors)
+	assert.Contains(t, got.errors[0].Message, "distributed default execution mode")
+
+	got = runChildTestFileIn(t, ctx, fmt.Sprintf(dispatchDAG, "worker_selector: local", ""), dispatchCase)["c"]
+	requirePassed(t, got)
+
+	got = runChildTestFile(t, fmt.Sprintf(dispatchDAG, "", "dependencies: ./x.sh"), dispatchCase)["c"]
+	require.NotEmpty(t, got.errors)
+	assert.Contains(t, got.errors[0].Message, "file dependencies")
+}
+
+// A regular caller step named like a lifecycle handler type still takes its
+// children entry.
+func TestChildCallerNamedLikeHandler(t *testing.T) {
+	t.Parallel()
+
+	results := runChildTestFile(t, `
+steps:
+  - name: onSuccess
+    action: dag.run
+    with:
+      dag: child
+---
+name: child
+steps:
+  - name: build
+    run: exit 1
+`, `
+  - name: c
+    real: [onSuccess]
+    children:
+      onSuccess:
+        mocks:
+          build: {exit_code: 0}
+    expect: {status: succeeded}
+`)
+	requirePassed(t, results["c"])
+}
+
+// A child's lifecycle handler is scripted by a handler_on key of the entry.
+func TestChildHandlerMock(t *testing.T) {
+	t.Parallel()
+
+	sentinel := filepath.Join(t.TempDir(), "ran")
+	results := runChildTestFile(t, `
+steps:
+  - name: call
+    action: dag.run
+    with:
+      dag: child
+---
+name: child
+handler_on:
+  success:
+    run: touch `+sentinel+`
+steps:
+  - name: ok
+    action: noop
+`, `
+  - name: c
+    real: [call]
+    children:
+      call:
+        mocks:
+          handler_on.success: {}
+    expect: {status: succeeded}
+`)
+	requirePassed(t, results["c"])
+	assert.NoFileExists(t, sentinel)
 }

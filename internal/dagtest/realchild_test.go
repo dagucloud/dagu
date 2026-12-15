@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/dagtest"
@@ -329,4 +330,26 @@ steps:
 	_, errs = dagtest.BuildChildScripts(&ir.DAG{}, cc)
 	require.Len(t, errs, 3)
 	assert.Equal(t, "Field mocks.build names no step or handler of the DAG.", errs[0].Message)
+}
+
+// A review in a child's mocks is rejected: a child's waits cannot be settled,
+// and the review does not satisfy the fail-closed wait check.
+func TestCheckRealChildrenRejectsReview(t *testing.T) {
+	t.Parallel()
+
+	kids := map[string]string{"child": "steps:\n  - id: gate\n    run: make\n    approval:\n      input: [who]\n      required: [who]\n"}
+	cases := `
+cases:
+  - name: c
+    real: [call]
+    children:
+      call:
+        mocks:
+          gate: {review: {decision: approve, values: {who: me}}}
+    expect: {status: succeeded}
+`
+	got := childCheck(t, "steps:\n  - id: call\n    action: dag.run\n    with: {dag: child}\n", cases, kids)
+	require.NotEmpty(t, got)
+	assert.Contains(t, got[0], "children.call.mocks.gate.review: Field children.call.mocks.gate.review is not supported in a child DAG")
+	assert.Contains(t, strings.Join(got, "\n"), `step "gate" waits for values the test does not give`)
 }

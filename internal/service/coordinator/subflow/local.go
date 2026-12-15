@@ -608,7 +608,7 @@ func (r *Local) newAgent(
 	// case's artifact directory.
 	if rCtx.RedirectRoot.Dir != "" {
 		opts.TestSideEffects = &rtagent.TestSideEffects{HasRealSteps: true}
-		if child, ok := stepmock.ChildFor(ctx, runtime.GetEnv(ctx).Step.Name); ok {
+		if child, ok := stepmock.ChildFor(ctx, runtime.GetEnv(ctx).Step.Name); ok && runtime.LifecycleHandler(ctx) == "" {
 			opts.ExecutorOverride = child.Set
 			opts.ConditionOverride = child.Set
 			opts.SkipWaits = true

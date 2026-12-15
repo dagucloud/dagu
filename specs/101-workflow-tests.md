@@ -940,8 +940,10 @@ A case can mock steps of a real child. The case field `children` maps the key
 of a step that calls the child, by `name` or `id` and not the child DAG's
 name, to an entry with the fields `mocks` and `real`. They take the forms of
 the case's `mocks` and `real`, with the child's step keys. An entry takes no
-other field, so a child has no `default_mock`, handler scripts, or
-`expect`.
+other field, so a child has no `default_mock` or `expect`. A lifecycle
+handler of the child takes a mock or `real` under the key
+`handler_on.<event>`. A `review` in a child's mock makes the case invalid,
+because a test cannot settle a wait of a child.
 
 Rules:
 

@@ -29,7 +29,13 @@ func resolveChild(child *ir.DAG, cc ChildCase) (b *caseBuilder, mocks []keyedMoc
 	for _, m := range cc.Mocks {
 		entries = append(entries, mockEntry{key: m.Step, mock: m.mock})
 	}
-	return b, b.resolveMocks(entries), b.mergeReal(nil, cc.Real)
+	mocks = b.resolveMocks(entries)
+	for _, m := range mocks {
+		if m.mock.review != nil {
+			b.failField("mocks."+m.key+".review", "is not supported in a child DAG, whose waits a test cannot settle")
+		}
+	}
+	return b, mocks, b.mergeReal(nil, cc.Real)
 }
 
 // BuildChildScripts returns the scripts of the children entry cc for child,
@@ -59,7 +65,9 @@ func childHandling(child *ir.DAG, cc ChildCase) Handling {
 	_, mocks, real := resolveChild(child, cc)
 	handling := Handling{Mocks: make(map[string]MockFields, len(mocks))}
 	for _, m := range mocks {
-		handling.Mocks[m.target.label] = mockFields(m.mock)
+		fields := mockFields(m.mock)
+		fields.Review = false
+		handling.Mocks[m.target.label] = fields
 	}
 	for _, t := range real {
 		handling.Real = append(handling.Real, t.label)

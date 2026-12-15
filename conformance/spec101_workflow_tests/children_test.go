@@ -15,14 +15,18 @@ import (
 )
 
 // childProject writes kids/wf.yaml and kids/wf.test.yaml into a new project.
-// SENTINEL in either file is replaced by an absolute path that no case may
-// create: a command that touches it ran for real.
+// SENTINEL in either file is replaced by a shell-quoted absolute path that no
+// case may create: a command that touches it ran for real. SENTINEL.real is
+// the same path with a .real suffix.
 func childProject(t *testing.T, dag, cases string) (*harness.Runner, string) {
 	t.Helper()
 
 	dagu := harness.NewRunner(t)
 	sentinel := filepath.Join(t.TempDir(), "ran")
-	fill := strings.NewReplacer("SENTINEL", sentinel)
+	quote := func(path string) string {
+		return "'" + strings.ReplaceAll(filepath.ToSlash(path), "'", `'\''`) + "'"
+	}
+	fill := strings.NewReplacer("SENTINEL.real", quote(sentinel+".real"), "SENTINEL", quote(sentinel))
 	dagu.WriteFile("kids/wf.yaml", fill.Replace(dag))
 	dagu.WriteFile("kids/wf.test.yaml", fill.Replace("cases:\n"+cases))
 	return dagu, sentinel
@@ -320,6 +324,9 @@ steps:
 			`secret "API_TOKEN" needs a test value`},
 		{"wait", childWith("", "  - id: build\n    run: touch SENTINEL\n    approval:\n      input: [who]\n      required: [who]\n"), buildMocked,
 			`step "build" waits for values the test does not give`},
+		{"review in child mock", childWith("", "  - id: build\n    run: touch SENTINEL\n    approval:\n      input: [who]\n      required: [who]\n"),
+			caseHead + "    children:\n      call:\n        mocks:\n          build: {review: {decision: approve, values: {who: me}}}\n    expect: {status: succeeded}\n",
+			"children.call.mocks.build.review is not supported in a child DAG"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
