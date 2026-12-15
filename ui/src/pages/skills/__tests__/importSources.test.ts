@@ -141,7 +141,10 @@ it('reads only the requested GitHub directory at the reviewed commit', async () 
   );
 });
 
-it('pins a branch containing slashes before selecting the GitHub folder', async () => {
+it.each([
+  'tree/feature/new-skills/skills',
+  'blob/feature/new-skills/skills/SKILL.md',
+])('pins a branch containing slashes for %s', async (path) => {
   const sha = 'c'.repeat(40);
   const fetch = vi
     .fn()
@@ -161,7 +164,7 @@ it('pins a branch containing slashes before selecting the GitHub folder', async 
     );
   vi.stubGlobal('fetch', fetch);
   const source = await githubSource(
-    'https://github.com/example/repo/tree/feature/new-skills/skills',
+    'https://github.com/example/repo/' + path,
     signal
   );
   expect(source.files.map((file) => file.path)).toEqual(['skills/SKILL.md']);
@@ -198,6 +201,17 @@ it('finds nested skills and keeps reference documents with their parent', async 
   expect(
     rows.find((row) => row.name === 'receipt')!.files.map((file) => file.path)
   ).toContain('references/SKILL.md');
+});
+
+it('resolves scalar aliases without changing the reviewed definition', async () => {
+  const text =
+    '---\nlicense: &label receipt\nname: *label\ndescription: *label\n---\nRead it.';
+  const [row] = await reviewSource(
+    pickedSource([file('SKILL.md', text)]),
+    signal
+  );
+  expect(row).toMatchObject({ name: 'receipt', description: 'receipt' });
+  expect(await (await row!.files[0]!.read(signal)).text()).toBe(text);
 });
 
 it('flags duplicate names and malformed definitions without losing valid skills', async () => {

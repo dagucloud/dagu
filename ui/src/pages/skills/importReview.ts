@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { parseDocument } from 'yaml';
+import { isAlias, isScalar, parseDocument } from 'yaml';
 import { skillNameProblem } from '@/lib/skillName';
 import {
   SKILL_FILE,
@@ -44,8 +44,13 @@ async function candidate(
   if (!match || match[1]!.length > MAX_FRONT_MATTER)
     throw new Error('Check the YAML front matter in SKILL.md.');
   const doc = parseDocument(match[1]!, { logLevel: 'silent' });
-  const name = doc.get('name');
-  const description = doc.get('description');
+  const scalar = (key: string) => {
+    const node = doc.get(key, true);
+    const value = isAlias(node) ? node.resolve(doc) : node;
+    return isScalar(value) ? value.value : undefined;
+  };
+  const name = scalar('name');
+  const description = scalar('description');
   if (
     doc.errors.length ||
     typeof name !== 'string' ||
