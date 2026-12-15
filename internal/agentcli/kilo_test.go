@@ -108,6 +108,7 @@ func TestKiloEnvironment(t *testing.T) {
 		assert.Equal(t, "/tmp/config", kiloEnv(env, name), name)
 	}
 	assert.Equal(t, "1", kiloEnv(env, "KILO_DISABLE_PROJECT_CONFIG"))
+	assert.Equal(t, "1", kiloEnv(env, "KILO_NO_DAEMON"), "kilo run attaches to no daemon of the user")
 	assert.Equal(t, "the-secret", kiloEnv(env, "MODEL_RELAY_API_KEY"))
 }
 

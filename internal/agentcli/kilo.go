@@ -102,14 +102,15 @@ const (
 var kiloHomeEnvs = []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"}
 
 // kiloAdapterSwitches keep kilo from loading the config of the project,
-// sending telemetry, fetching its model catalog and checking for an
-// update. The legacy rules, MCP servers and modes of the project still
-// load.
+// sending telemetry, fetching its model catalog, checking for an update,
+// and handing the prompt to a running daemon, which has its own config and
+// login. The legacy rules, MCP servers and modes of the project still load.
 var kiloAdapterSwitches = []string{
 	"KILO_DISABLE_PROJECT_CONFIG=1",
 	"KILO_TELEMETRY_LEVEL=off",
 	"KILO_DISABLE_MODELS_FETCH=1",
 	"KILO_DISABLE_AUTOUPDATE=1",
+	"KILO_NO_DAEMON=1",
 }
 
 // kiloPackage is the AI SDK package of kilo that speaks a protocol, the path
