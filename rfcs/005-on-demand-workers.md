@@ -460,8 +460,7 @@ session waiting for a person's answer.
   forever.
 
 `agent.run` steps keep no session on the worker. They run the `claude` or
-`codex` CLI inside the task container, so they work on an on-demand worker. An
-entry volume can keep a CLI's own files between runs.
+`codex` CLI inside the task container, so they work on an on-demand worker.
 
 ## Security
 
