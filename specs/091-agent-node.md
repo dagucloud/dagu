@@ -1737,7 +1737,7 @@ attempt, which the CLI can read and cannot change. Dagu removes it with the atte
 | --- | --- |
 | `url` | The address of the server. |
 | `headers` | The secret of the attempt for the server. Only the user of the CLI can read the file, and no argument or variable holds the secret. |
-| `timeout` | The time limit of the CLI for the list of the tools of the server and for one call: `timeout_sec` of the step, in milliseconds, or one year (31536000000) for a step with no `timeout_sec`. So the timeout of the step, not the CLI, ends a call. |
+| `timeout` | The time limit of the CLI for the list of the tools of the server and for one call: `timeout_sec` of the step, in milliseconds, or 2147483647, about 24.8 days, for a step with no `timeout_sec` or a longer one. The CLI takes a limit as long as a year as none and ends a call after 3 minutes. |
 
 `--allow-tool=<server>` for each server lets the CLI run each call of a tool of the server and ask
 no one. `COPILOT_MCP_TOOL_CACHE=false` keeps the CLI from storing the tools of a server in its cache,

@@ -4,10 +4,12 @@
 package agentcli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
@@ -71,6 +73,34 @@ func TestCopilotCommand(t *testing.T) {
 	agent, err := os.ReadFile(filepath.Join(home, "agents", "dagu.agent.md"))
 	require.NoError(t, err)
 	assert.Equal(t, "---\nname: dagu\ndescription: The agent of a Dagu step\n---\nBe brief.\n$HOME @notes.md\n", string(agent))
+}
+
+// copilot takes a time limit of a year for a call of a tool of a loopback MCP
+// server as none, and ends the call after 3 minutes. A server gets the
+// timeout of its step up to copilotCallCeiling, and the ceiling with no
+// timeout.
+func TestCopilotDeliverCallTimeout(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		limit time.Duration
+		want  int64
+	}{
+		{0, 2147483647},
+		{90 * time.Second, 90000},
+		{365 * 24 * time.Hour, 2147483647},
+	} {
+		dir := t.TempDir()
+		_, err := copilotDeliver([]Server{{Name: BridgeServer, URL: "http://127.0.0.1:1/mcp", Secret: "s", CallTimeout: tc.limit}},
+			copilotTestFiles(dir))
+		require.NoError(t, err)
+		data, err := os.ReadFile(filepath.Join(dir, "mcp-config.json"))
+		require.NoError(t, err)
+		var config struct {
+			MCPServers map[string]copilotMCPServer `json:"mcpServers"`
+		}
+		require.NoError(t, json.Unmarshal(data, &config))
+		assert.Equal(t, tc.want, config.MCPServers[BridgeServer].Timeout, tc.limit)
+	}
 }
 
 // copilotTestFiles writes the files of an attempt into dir.

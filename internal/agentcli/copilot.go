@@ -5,10 +5,10 @@ package agentcli
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -241,18 +241,20 @@ type copilotMCPServer struct {
 	Timeout int64 `json:"timeout"`
 }
 
-// copilotCallCeiling is the time limit of the CLI for one call of a tool of
-// a loopback MCP server with no CallTimeout: one year.
-const copilotCallCeiling = 365 * 24 * time.Hour
+// copilotCallCeiling is the time limit of the CLI, in milliseconds, for one
+// call of a tool of a loopback MCP server with no CallTimeout or a longer
+// one: about 24.8 days. The CLI takes a limit as long as a year as none and
+// ends the call after 3 minutes.
+const copilotCallCeiling = math.MaxInt32
 
 // copilotDeliver is the Deliver of copilot: it writes the MCP config of an
 // attempt with servers, and returns the arguments that make them the only
 // MCP servers of the CLI, with no built-in one. The CLI runs each call of a
 // tool of the servers and asks no one. Its time limit for a call is the
-// CallTimeout of the server, or copilotCallCeiling for none. A header
-// carries a secret of the attempt, so the config goes to its file and
-// nowhere else. The CLI keeps no snapshot of the tools of the servers in
-// its shared cache, where each attempt would add a file.
+// CallTimeout of the server up to copilotCallCeiling, or copilotCallCeiling
+// for none. A header carries a secret of the attempt, so the config goes to
+// its file and nowhere else. The CLI keeps no snapshot of the tools of the
+// servers in its shared cache, where each attempt would add a file.
 func copilotDeliver(servers []Server, files Files) (Delivery, error) {
 	delivery := Delivery{Args: []string{"--disable-builtin-mcps"}}
 	if len(servers) == 0 {
@@ -260,15 +262,15 @@ func copilotDeliver(servers []Server, files Files) (Delivery, error) {
 	}
 	config := make(map[string]copilotMCPServer, len(servers))
 	for _, server := range servers {
-		limit := copilotCallCeiling
+		limit := int64(copilotCallCeiling)
 		if server.CallTimeout > 0 {
-			limit = server.CallTimeout
+			limit = min(server.CallTimeout.Milliseconds(), copilotCallCeiling)
 		}
 		config[server.Name] = copilotMCPServer{
 			Type:    "http",
 			URL:     server.URL,
 			Headers: map[string]string{"Authorization": "Bearer " + server.Secret},
-			Timeout: limit.Milliseconds(),
+			Timeout: limit,
 		}
 		delivery.Args = append(delivery.Args, "--allow-tool="+server.Name)
 	}
