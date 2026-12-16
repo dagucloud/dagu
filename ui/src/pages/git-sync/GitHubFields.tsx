@@ -329,9 +329,11 @@ export function GitHubRepositoryField({
     );
   } else {
     list = shown.map((repo) => (
+      // The row holds its hidden radio, which would otherwise lie where the
+      // list overflows and lengthen the dialog.
       <label
         key={repo.fullName}
-        className="flex cursor-pointer items-center gap-2 px-2 py-1 text-sm hover:bg-muted has-[:checked]:bg-accent has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring"
+        className="relative flex cursor-pointer items-center gap-2 px-2 py-1 text-sm hover:bg-muted has-[:checked]:bg-accent has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring"
       >
         <input
           type="radio"
