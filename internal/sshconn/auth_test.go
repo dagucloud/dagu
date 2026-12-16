@@ -339,7 +339,6 @@ func TestAgentHoldsNoKeys(t *testing.T) {
 // to sign, so cancelling a step or a node test does not wait on the agent.
 // The error names the agent that did not answer.
 func TestAgentRequestsEndWithHandshake(t *testing.T) {
-	useHome(t, nil)
 	deploy := newAgentKey(t)
 	pubPath := filepath.Join(t.TempDir(), "deploy.pub")
 	require.NoError(t, os.WriteFile(pubPath, gossh.MarshalAuthorizedKey(deploy.public), 0600))
@@ -348,13 +347,16 @@ func TestAgentRequestsEndWithHandshake(t *testing.T) {
 
 	tests := []struct {
 		name string
+		home map[string]string
 		auth ir.SSHAuth
 	}{
 		{name: "List", auth: ir.SSHAuth{}},
+		{name: "ListWithKeyFile", home: map[string]string{"id_ed25519": newTestKey(t).plain}, auth: ir.SSHAuth{}},
 		{name: "Sign", auth: ir.SSHAuth{Key: pubPath}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			useHome(t, tt.home)
 			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			defer cancel()
 			done := make(chan error, 1)

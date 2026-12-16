@@ -116,11 +116,13 @@ func defaultKeys(ctx context.Context, auth ir.SSHAuth, prefix string) (hopAuth, 
 	return func(ctx context.Context) ssh.AuthMethod {
 		return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 			held, err := sshAgent.keys(ctx)
+			if err != nil && ctx.Err() != nil {
+				// The agent did not answer before the handshake ended, so
+				// no key can sign in on this connection.
+				return nil, err
+			}
 			if signers := offeredKeys(ctx, files, held, sshAgent); len(signers) > 0 {
 				return signers, nil
-			}
-			if err != nil && ctx.Err() != nil {
-				return nil, err // The agent did not answer in time.
 			}
 			if err == nil {
 				err = fmt.Errorf("ssh-agent at %s holds no keys", sshAgent.addr)
