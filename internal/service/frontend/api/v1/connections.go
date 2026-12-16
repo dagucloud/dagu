@@ -445,9 +445,16 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 			c.AllowTokenExport = *body.AllowTokenExport
 		}
 		// A connection that Dagu Cloud holds asks for the scopes of its
-		// services' access, which its tokens carry.
+		// services' access, which its tokens carry. Dagu Cloud grants them
+		// on the server's license, so only an admin changes them, as with
+		// a client credentials app.
 		if c.Provider.CloudHeld() {
 			rescoped = !slices.Equal(requested, c.RequestedScopes())
+			if rescoped {
+				if err := a.requireAdmin(ctx); err != nil {
+					return err
+				}
+			}
 		}
 		return validateConnectionFields(c)
 	})

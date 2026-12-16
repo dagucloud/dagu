@@ -1869,6 +1869,7 @@ dagu connection apps remove APP
 | Create, connect, reconnect, change, or remove a connection | `manager` or above in its project |
 | Add a client credentials connection | `admin` |
 | Change the scopes or bound hosts of a client credentials connection | `admin` |
+| Change the access of a `github` connection's service | `admin` |
 | Create, connect, reconnect, or remove the notification connection | Whoever may change the notification settings: `developer` or above before v3.0, `admin` from v3.0 |
 | Test a connection, list its tools | `developer` or above in its project |
 | Try a tool | `developer` or above in its project |

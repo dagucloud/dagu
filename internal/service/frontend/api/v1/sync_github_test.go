@@ -159,7 +159,8 @@ func checkSyncConfigConnection(t *testing.T, projects bool, owner string) {
 }
 
 // A change of a GitHub connection's access in its own settings drops its
-// cached tokens too, as they carry the old access.
+// cached tokens too, as they carry the old access. Only an admin changes
+// it, as Dagu Cloud grants it on the server's license.
 func TestUpdateGitHubConnectionAccess(t *testing.T) {
 	t.Parallel()
 	a, store := newGitHubSyncAPI(t, false)
@@ -175,11 +176,19 @@ func TestUpdateGitHubConnectionAccess(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+	write := func(ctx context.Context) error {
+		_, err := a.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{Name: "github-acme", Body: &apigen.UpdateConnectionJSONRequestBody{
+			Services: &[]apigen.ConnectionServiceRequest{{Name: githubReposService, Access: apigen.ConnectionAccessWrite}},
+		}})
+		return err
+	}
 
-	_, err = a.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{Name: "github-acme", Body: &apigen.UpdateConnectionJSONRequestBody{
-		Services: &[]apigen.ConnectionServiceRequest{{Name: githubReposService, Access: apigen.ConnectionAccessWrite}},
-	}})
+	require.Error(t, write(asSyncUser(auth.RoleManager)))
+	conn, err = store.Get(ctx, conn.Key())
 	require.NoError(t, err)
+	assert.Equal(t, connection.AccessRead, reposAccess(conn))
+
+	require.NoError(t, write(ctx))
 	tokens, err := store.TokenState(ctx, conn)
 	require.NoError(t, err)
 	assert.Empty(t, tokens.AccessTokens)
