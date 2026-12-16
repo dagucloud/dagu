@@ -591,8 +591,9 @@ token to a server it has not identified through the OS.
   distinct `401`; the window then reloads the page, or, while the page
   holds unsaved edits, shows "Dagu restarted. Reload to continue." and
   keeps it.
-- **Policy:** pages may call only the commands of the adapter and of
-  downloads; the Content
+- **Policy:** pages may call only the commands of the adapter, of
+  downloads, of the language, of the update and, on macOS and Linux, of
+  MCP setup; the Content
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the
@@ -643,7 +644,9 @@ token to a server it has not identified through the OS.
   creates the client's API key and writes the configuration for a stdio
   bridge, new in the desktop CLI, that relays MCP over the socket with
   that key, so the key never enters the WebView or goes to whatever holds
-  the port.
+  the port. Settings and the window's Connect an AI agent dialog start it;
+  the window learns only which clients the app knows, which of them ran
+  in the user's account, and the outcome.
 - **OAuth callbacks:** web-client OAuth apps on a server without
   `public_url` register a localhost callback. The server records the full
   callback URI and serves it on the main listener when it owns that

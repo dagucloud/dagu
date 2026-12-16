@@ -1,6 +1,6 @@
 {
   "identifier": "window",
-  "description": "The commands of the stream adapter, of downloads, of the language and of the app's update, the only ones that pages of the Dagu window may call.",
+  "description": "The commands of the stream adapter, of downloads, of the language, of the app's update and of MCP setup, the only ones that pages of the Dagu window may call.",
   "windows": ["dagu-*"],
   "permissions": [
     "allow-open-event-source",
@@ -12,6 +12,8 @@
     "allow-save-download",
     "allow-save-file",
     "allow-set-locale",
-    "allow-update-app"
+    "allow-update-app",
+    "allow-read-mcp-clients",
+    "allow-set-up-mcp-client"
   ]
 }
