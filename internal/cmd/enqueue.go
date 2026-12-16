@@ -128,7 +128,7 @@ func runEnqueue(ctx *Context, args []string) error {
 		dates:          dates,
 		defaultSlot:    slot.isDefault,
 		profileName:    profileName,
-		definitionID:   dagDefinitionIDFromEnv(),
+		definitionID:   ctx.launch.definitionID,
 		noReuse:        noReuse,
 		targetNodes:    targetNodes,
 		boundWorker:    worker,

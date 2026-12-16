@@ -92,9 +92,9 @@ func TestCaseSetupFailure(t *testing.T) {
 }
 
 // A mock does not run in place of an agent.run step: it would not start the
-// agent's CLI through the rules of the agent step (Spec 103), which an
-// agent step without the sandbox begins too. The step fails as its action
-// would, with exit code 1, which an exit-code rule of continue_on matches.
+// agent's CLI through the rules of the agent step (Spec 103). The step fails
+// as its action would, with exit code 1, which an exit-code rule of
+// continue_on matches.
 func TestCaseRefusesMockedAgentRun(t *testing.T) {
 	t.Parallel()
 

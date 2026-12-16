@@ -103,7 +103,9 @@ files.
 as GitHub Actions and GitLab show as per-case results.
 --keep keeps each case directory and reports its path. -v also prints the
 steps the default mock replaced, the waits approved automatically, and the
-notifications each case would have sent.
+notifications each case would have sent. Without --run and --update, a COVER
+line counts the steps and handlers that no case reached, and those that the
+cases reaching them leave unasserted; -v names them.
 
 --init writes the test file of the DAG file given as the one argument, with
 default_mock: {}, a mock for each step that the default mock cannot handle,
@@ -183,7 +185,7 @@ func runTest(ctx *Context, args []string) error {
 	}
 
 	out := ctx.Command.OutOrStdout()
-	report := &testReport{out: out, color: paletteFor(out), verbose: opts.verbose}
+	report := &testReport{out: out, color: paletteFor(out), verbose: opts.verbose, coverage: opts.run == nil && !opts.update}
 	switch {
 	case opts.json:
 		report.json = newJSONTestReport()
@@ -533,6 +535,7 @@ func runTestFile(ctx *Context, file testFileRef, opts testOptions, report *testR
 			return context.Cause(ctx)
 		}
 		result.file = file.report
+		result.dag = testReportPath(loaded.DAGPath)
 		if outcome != nil && result.result() == resultInvalid {
 			outcome.reason = keptInvalid
 		}
@@ -610,6 +613,9 @@ func runTestCase(ctx *Context, file *dagtest.File, c dagtest.Case, opts testOpti
 	default:
 		result.expect = expect(c.Expect, tc, status)
 		result.failures = tc.check(result.expect, status)
+		if unfinishedRun(status) == nil {
+			result.coverage = tc.coverage(result.expect)
+		}
 	}
 	return result
 }
@@ -665,7 +671,53 @@ func prepareCase(ctx *Context, file *dagtest.File, c dagtest.Case) (*ir.DAG, cas
 	for kind, script := range c.Handlers {
 		opts.handlers[kind] = scriptedStep(script)
 	}
+	if opts.children, err = childScripts(ctx, file.DAG, c); err != nil {
+		return invalid("children", err)
+	}
 	return dag, opts, nil
+}
+
+// childScripts returns the scripted child DAG of each calling step that the
+// case has a children entry for, by step name.
+func childScripts(ctx *Context, parent *ir.DAG, c dagtest.Case) (stepmock.Children, error) {
+	if len(c.Children) == 0 {
+		return nil, nil
+	}
+	resolve := childResolver(ctx, parent)
+	children := make(stepmock.Children, len(c.Children))
+	for key, cc := range c.Children {
+		i := slices.IndexFunc(parent.Steps, func(s ir.Step) bool { return s.Name == key || s.ID == key })
+		if i < 0 {
+			return nil, fmt.Errorf("children.%s names no step", key)
+		}
+		step := parent.Steps[i]
+		child, err := resolve(step.SubDAG.Name)
+		if err != nil {
+			return nil, err
+		}
+		scripts, errs := dagtest.BuildChildScripts(child, cc)
+		if len(errs) > 0 {
+			return nil, errors.New(errs[0].Message)
+		}
+		entry := stepmock.Child{}
+		steps := make(map[string]stepmock.Step, len(scripts.Steps))
+		for name, script := range scripts.Steps {
+			steps[name] = scriptedStep(script)
+			if script.Real {
+				entry.KeepWaits = append(entry.KeepWaits, name)
+			}
+		}
+		slices.Sort(entry.KeepWaits)
+		handlers := make(map[ir.HandlerType]stepmock.Step, len(scripts.Handlers))
+		for kind, script := range scripts.Handlers {
+			handlers[kind] = scriptedStep(script)
+			entry.HasRealSteps = entry.HasRealSteps || script.Real
+		}
+		entry.HasRealSteps = entry.HasRealSteps || len(entry.KeepWaits) > 0
+		entry.Set = stepmock.New(steps, handlers)
+		children[step.Name] = entry
+	}
+	return children, nil
 }
 
 // applyCaseEnv sets each KEY=VALUE entry of a case as a DAG-level env entry,

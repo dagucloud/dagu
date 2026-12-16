@@ -28,7 +28,10 @@ import { useProjects } from '@/contexts/ProjectContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { buildMCPServerURL, buildMCPSetupPrompt } from './mcpSetupPrompt';
+import {
+  buildMCPServerURL,
+  buildMCPSetupPrompt,
+} from '@/features/mcp-clients/mcpSetupPrompt';
 
 type ProjectGrant = components['schemas']['ProjectGrant'];
 

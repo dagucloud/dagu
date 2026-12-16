@@ -3334,7 +3334,8 @@
             "properties": {
               "with": { "$ref": "#/definitions/agentRunActionConfig" },
               "output_schema": { "$ref": "#/definitions/agentRunOutputSchema" }
-            }
+            },
+            "allOf": [{ "$ref": "#/definitions/agentRunProviderRules" }]
           }
         },
         {
@@ -4006,7 +4007,7 @@
       "oneOf": [
         {
           "type": "string",
-          "description": "Path to the private key file."
+          "description": "Path to a private key file, or to a public key file whose private key ssh-agent holds."
         },
         {
           "type": "object",
@@ -4016,13 +4017,13 @@
             "file": {
               "type": "string",
               "minLength": 1,
-              "description": "Path to the private key file."
+              "description": "Path to a private key file, or to a public key file whose private key ssh-agent holds."
             }
           }
         },
         { "$ref": "#/definitions/sshSecretCredential" }
       ],
-      "description": "SSH private key: a file path, {file: <path>}, or {secret: <ref>}. If not specified, defaults are tried: ~/.ssh/id_rsa, ~/.ssh/id_ecdsa, ~/.ssh/id_ed25519, ~/.ssh/id_dsa."
+      "description": "SSH key: a file path, {file: <path>}, or {secret: <ref>}. It holds a private key, or the public key of a key that ssh-agent holds. An encrypted private key without a passphrase also signs through ssh-agent. With neither key nor password, the default keys ~/.ssh/id_rsa, id_ecdsa, id_ed25519, and id_dsa are offered, then the keys ssh-agent holds."
     },
     "sshPassword": {
       "oneOf": [
@@ -5865,7 +5866,7 @@
       "anyOf": [
         {
           "type": "string",
-          "enum": ["aider", "amp", "claude", "cline", "codex", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "opencode", "pi", "qwen"],
+          "enum": ["aider", "amp", "claude", "cline", "codex", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "omp", "opencode", "pi", "qwen"],
           "description": "Built-in CLI harness provider."
         },
         {
@@ -5892,11 +5893,11 @@
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max; pi accepts low to xhigh."
+          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
         }
       },
       "additionalProperties": {
@@ -5930,18 +5931,18 @@
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max; pi accepts low to xhigh."
+          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
         },
         "skills": {
           "$ref": "#/definitions/harnessSkills"
         },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
-          "description": "MCP servers that the CLI reaches through the MCP gateway of each attempt, each an mcp connection (Spec 095). Declare them on the step, not in harness defaults or fallback providers. This version runs them for claude in a local run, outside a container."
+          "description": "MCP servers that the CLI reaches through the MCP gateway of each attempt, each an mcp connection (Spec 095). Declare them on the step, not in harness defaults or fallback providers. A built-in CLI with an MCP adapter for harness.run takes them, outside a container (Spec 095 \"CLIs\")."
         }
       },
       "additionalProperties": {
@@ -5961,24 +5962,29 @@
     "harnessSkills": {
       "type": "array",
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["source", "name"],
-        "properties": {
-          "source": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*(@[A-Za-z0-9][A-Za-z0-9_.+/-]*)?$",
-            "description": "GitHub owner/repo, optionally followed by @<tag> or @<full 40-character commit SHA>. Without a revision the default branch is used."
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 64,
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-            "description": "Name of the skill in the repository."
+        "oneOf": [
+          { "$ref": "#/definitions/skillEntry" },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "name"],
+            "properties": {
+              "source": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*(@[A-Za-z0-9][A-Za-z0-9_.+/-]*)?$",
+                "description": "GitHub owner/repo, optionally followed by @<tag> or @<full 40-character commit SHA>. Without a revision the default branch is used."
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                "description": "Name of the skill in the repository."
+              }
+            }
           }
-        }
+        ]
       },
-      "description": "Agent Skills installed into the step's working directory before each attempt of a supported built-in CLI provider. Declare them on the step, not in harness defaults or fallback providers."
+      "description": "Agent Skills put in the step's working directory before each attempt: the name of a skill of the skills directory, for any provider that runs on this host, or a skill from GitHub, for a supported built-in CLI provider. Declare them on the step, not in harness defaults or fallback providers."
     },
     "harnessDefaultsConfig": {
       "allOf": [
@@ -7399,10 +7405,10 @@
         },
         "provider": {
           "anyOf": [
-            { "type": "string", "enum": ["claude", "codex"] },
-            { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*(claude|codex)[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" }
+            { "type": "string", "enum": ["aider", "amp", "claude", "cline", "codex", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "omp", "opencode", "pi", "qwen"], "description": "Built-in CLI." },
+            { "type": "string", "pattern": "\\S", "not": { "pattern": "\\$\\{" }, "description": "An entry of harnesses." }
           ],
-          "description": "The agent provider: the CLI agent that runs the step. The value is a name, not a reference, and no harnesses entry of the DAG may take it. This version runs claude, and runs codex with each key and with a tools map with no built-in tool; dagu validate refuses tools.builtin of a codex step. The step needs a provider."
+          "description": "The agent provider: an entry of harnesses, which comes before a built-in CLI of the same name, or a built-in CLI (Spec 091 \"Provider\"). The value is a literal name, not a reference. A key that needs a capability that the provider lacks is a validation error. The step needs a provider."
         },
         "connection": {
           "type": "string",
@@ -7422,7 +7428,7 @@
         },
         "tools": {
           "$ref": "#/definitions/agentRunToolMap",
-          "description": "Other tools of the agent: a map with the category builtin. The provider claude has read, write, edit, search and shell; codex has no built-in tool."
+          "description": "Other tools of the agent: a map with the category builtin, of the built-in tools that the provider has (Spec 091 \"Built-in tools\")."
         },
         "skills": {
           "type": "array",
@@ -7433,12 +7439,7 @@
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
-          "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). This version runs them for claude in a local run; dagu validate refuses them on a codex step."
-        },
-        "sandbox": {
-          "type": "boolean",
-          "default": false,
-          "description": "With true, the agent CLI runs as a restricted user of the sandbox of the host (Spec 103), and the run goes only to a worker with a sandbox. On a host without a sandbox the step fails before the CLI starts. With false, the CLI runs as the Dagu user. The value is a literal true or false, not a reference."
+          "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). The provider needs an MCP gateway (Spec 091 \"Capabilities\")."
         }
       },
       "required": ["prompt", "provider"],
@@ -7446,19 +7447,78 @@
         {
           "if": { "required": ["connection"] },
           "then": { "required": ["model"] }
-        },
-        {
-          "if": {
-            "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$" } },
-            "required": ["provider"]
-          },
-          "then": {
-            "properties": { "tools": { "not": { "required": ["builtin"] } } },
-            "not": { "required": ["mcp_servers"] }
-          }
         }
       ],
-      "description": "Configuration for action: agent.run. The action runs a CLI agent of an agent provider, claude or codex (Spec 091). Each key has the same meaning for every agent provider. This version runs claude, and runs codex with each key and with a tools map with no built-in tool; dagu validate refuses tools.builtin of a codex step."
+      "description": "Configuration for action: agent.run. The action runs the CLI agent of an agent provider (Spec 091). Each key has the same meaning for every agent provider, and a key that needs a capability that the provider lacks is a validation error."
+    },
+    "agentRunProviderRules": {
+      "allOf": [
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*aider[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*amp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cline[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false }, "dependencies": { "write": ["edit"], "edit": ["write"] }, "not": { "anyOf": [{ "required": ["shell", "write"] }, { "required": ["shell", "edit"] }] } } } } } } } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*copilot[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cursor[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*deepseek[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*droid[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*gemini[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*goose[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false, "shell": false } } } } } } } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kilo[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kiro[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*omp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*opencode[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*pi[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*qwen[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "search": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
+        }
+      ],
+      "description": "The rules of an agent.run step whose provider names a built-in CLI, with the white space around it that the loader removes (Spec 091 \"Capabilities\"): the step has none of the keys that the CLI lacks, output_schema included, and only the built-in tools that the CLI turns on, with those that turn on only together and without a pair that it cannot turn on together. An entry of harnesses that takes the name of a built-in CLI lacks them too. make schema writes allOf from the definitions of the CLIs."
     },
     "agentRunOutputSchema": {
       "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],
@@ -8881,10 +8941,42 @@
                 "description": "The offered tools that the step may call without a person."
               }
             }
+          },
+          {
+            "type": "object",
+            "required": ["name", "url"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "allOf": [{ "$ref": "#/definitions/connectionName" }, { "not": { "const": "dagu" } }],
+                "description": "The name of the server, which starts the name of each of its tools. Not dagu, which the tool bridge uses, and not the connection of another entry."
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The http or https URL of the MCP server. It can hold a reference, such as a secret, resolved when the step starts."
+              },
+              "headers": {
+                "type": "object",
+                "maxProperties": 16,
+                "additionalProperties": { "type": "string", "minLength": 1 },
+                "description": "Headers that the MCP gateway sends to the server, and to no other URL. A literal value is stored as written; give a credential as a reference to a secret, which only a chat.completion step may do."
+              },
+              "tools": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "The tools that the step offers. Left out, every tool of the server; empty, none."
+              },
+              "unattended": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "\\S" },
+                "description": "The offered tools that the step may call without a person."
+              }
+            }
           }
         ]
       },
-      "description": "MCP servers that the step reaches through the MCP gateway, each an mcp connection."
+      "description": "MCP servers that the step reaches through the MCP gateway: an mcp connection, or an inline entry that names the server by its url."
     },
     "modelFiles": {
       "oneOf": [
@@ -10305,11 +10397,11 @@
         },
         "ssh_key_path": {
           "type": "string",
-          "description": "Path to an SSH private key for repository authentication."
+          "description": "Path to an SSH private key for repository authentication, or to the public key (.pub) of a key that ssh-agent holds."
         },
         "ssh_passphrase": {
           "type": "string",
-          "description": "Passphrase for ssh_key_path."
+          "description": "Passphrase of an encrypted ssh_key_path. Without it, ssh-agent signs a key in OpenSSH format that it holds; for an encrypted PEM key, set ssh_key_path to its .pub file."
         }
       },
       "description": "Configuration for action: git.checkout."

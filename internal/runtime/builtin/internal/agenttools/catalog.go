@@ -116,11 +116,8 @@ func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkModelInputs(b.ctx, dag, visible); err != nil {
-		return err
-	}
 	if b.agent {
-		if err := checkAgentToolDAG(b.ctx, dag, visible); err != nil {
+		if err := checkAgentToolDAG(b.ctx, dag); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 	}

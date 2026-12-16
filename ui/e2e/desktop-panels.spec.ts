@@ -17,6 +17,8 @@ const notifications = {
   permission: 'allowed',
   settings: 'System Settings',
   muted: [] as string[],
+  mutedWorkflows: [] as string[],
+  mutedWorkspaces: [] as string[],
 };
 
 // Load the bundled desktop pages with their native command boundary stubbed.
@@ -244,7 +246,9 @@ test('desktop startup restores the login choice on failure @webkit', async ({
   await expect(
     page.getByRole('checkbox', { name: /Start minimized/ })
   ).toBeDisabled();
-  await login.uncheck();
+  // The failed save checks the box again at once, so uncheck() could find
+  // it checked after its click.
+  await login.click();
   await expect(page.getByRole('status')).toContainText(
     'Cannot update the login item'
   );
@@ -436,6 +440,58 @@ test('settings turns off the notices of one status @webkit', async ({
   await expect.poll(() => saved).toEqual([{ key: 'succeeded', on: false }]);
   await expect(succeeded).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: /^Failed/ })).toBeChecked();
+});
+
+// Each muted workflow and workspace has an Unmute button. From the
+// keyboard, the focus moves on to the next one, or to the list's heading
+// once it is empty. The notifications reach the page after the view, so
+// they come late here.
+test('settings unmutes a muted workflow or workspace @webkit', async ({
+  page,
+}) => {
+  const saved: unknown[] = [];
+  const muted = { workflow: ['etl'], workspace: ['ops'] };
+  await openPanel(
+    page,
+    'settings',
+    (command, args) => {
+      if (command === 'read_settings') return settings;
+      saved.push(args);
+      const { kind, name } = args!.source as {
+        kind: keyof typeof muted;
+        name: string;
+      };
+      muted[kind] = muted[kind].filter((listed) => listed !== name);
+      return null;
+    },
+    async () => {
+      const read = {
+        ...notifications,
+        mutedWorkflows: muted.workflow,
+        mutedWorkspaces: muted.workspace,
+      };
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return read;
+    }
+  );
+  const hint = page.locator('#muted-hint');
+  await expect(hint).toHaveText(messages.messages['notifications.mutedHint']);
+
+  await page.getByRole('button', { name: 'Unmute etl' }).focus();
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('button', { name: 'Unmute etl' })).toHaveCount(0);
+  const ops = page.getByRole('button', { name: 'Unmute ops' });
+  await expect(ops).toBeFocused();
+
+  await page.keyboard.press('Enter');
+
+  await expect(hint).toHaveText(messages.messages['notifications.mutedNone']);
+  await expect(page.getByRole('heading', { name: 'Muted' })).toBeFocused();
+  expect(saved).toEqual([
+    { source: { kind: 'workflow', name: 'etl' }, muted: false },
+    { source: { kind: 'workspace', name: 'ops' }, muted: false },
+  ]);
 });
 
 test('welcome asks to allow notifications, then opens their settings @webkit', async ({

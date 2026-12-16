@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
@@ -31,7 +32,7 @@ type connectionField struct {
 	consumer string
 	// inherited is the attempt of a CLI that names no connection and takes
 	// ref's as llm.connection, or nil.
-	inherited *ir.HarnessModelConnection
+	inherited *agentcli.ModelConnection
 	// label names the field's owner in messages, such as step "fetch".
 	label     string
 	stepName  string
@@ -90,7 +91,7 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 			continue
 		}
 		if field.inherited != nil {
-			if _, err := conn.ProtocolFor(field.consumer); err != nil {
+			if _, err := conn.ProtocolFor(spec.RefConsumer(field.consumer)); err != nil {
 				issues = append(issues, connectionIssue(&field, spec.InheritedConnectionRequired(*field.inherited, err).Error()))
 			}
 			continue
@@ -105,9 +106,28 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		if field.consumer == spec.ConnectionConsumerMail {
 			continue
 		}
-		if err := conn.Admit(ctx, a.connectionStore, []string{field.consumer}, field.ref.Servers, field.ref.Origins); err != nil {
+		if err := conn.Admit(ctx, a.connectionStore, []connection.Consumer{spec.RefConsumer(field.consumer)}, field.ref.Servers, field.ref.Origins); err != nil {
 			issues = append(issues, connectionIssue(&field, err.Error()))
 		}
+	}
+	return append(issues, protocolEffortIssues(dag, required, byName)...)
+}
+
+// protocolEffortIssues returns a warning for each attempt of dag on a model
+// connection of byName whose CLI does not accept its effort level on the
+// protocol of the connection, which admission refuses. Each names its step
+// and key. With inherit, an attempt that takes llm.connection counts too.
+func protocolEffortIssues(dag *ir.DAG, inherit bool, byName map[string]*connection.Connection) []api.ValidationIssue {
+	var issues []api.ValidationIssue
+	for _, err := range spec.ProtocolEffortErrors(dag, inherit, func(use agentcli.ModelConnection) (connection.Protocol, error) {
+		conn := byName[use.Name]
+		if conn == nil {
+			// The check of the missing or unread record reports it.
+			return "", connection.ErrNotFound
+		}
+		return conn.ProtocolFor(spec.RefConsumer(use.Provider))
+	}) {
+		issues = append(issues, connectionIssue(nil, err.Error()))
 	}
 	return issues
 }
@@ -275,12 +295,12 @@ func connectionFields(dag *ir.DAG, doc map[string]any, inherit bool) []connectio
 		}
 		for _, use := range spec.ChatConnections(*step) {
 			fields = append(fields, connectionField{
-				ref: ir.ConnectionRef{Name: use.Name}, consumer: connection.ConsumerChatCompletion,
+				ref: ir.ConnectionRef{Name: use.Name}, consumer: connection.ChatCompletion.Name,
 				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,
 				fieldPath: chatConnectionPath(doc, path, use),
 			})
 		}
-		for _, use := range ir.HarnessModelConnections(*step, dag.Harnesses, dag.LLM, inherit) {
+		for _, use := range agentcli.ModelConnections(*step, dag.Harnesses, dag.LLM, inherit) {
 			field := connectionField{
 				ref: ir.ConnectionRef{Name: use.Name}, consumer: use.Provider,
 				label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath,
@@ -358,7 +378,7 @@ func chatConnectionPath(doc map[string]any, path string, use spec.ChatModelConne
 // harness step, in doc, the DAG's first YAML document, when the attempt sets
 // it there, llm.connection when the attempt names none, and otherwise the
 // key of the DAG-level harness block that the step inherits it from.
-func harnessConnectionPath(doc map[string]any, path string, use ir.HarnessModelConnection) string {
+func harnessConnectionPath(doc map[string]any, path string, use agentcli.ModelConnection) string {
 	if use.Inherited {
 		return "llm." + ir.HarnessConnectionKey
 	}

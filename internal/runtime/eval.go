@@ -44,6 +44,13 @@ func EvalObject[T any](ctx context.Context, obj T) (T, error) {
 	return val, nil
 }
 
+// Interpolate replaces each reference in value with its value in the scope
+// of ctx, by lookup alone, and returns each value it inserted, as
+// cmnvalue.Resolver.Interpolate states.
+func Interpolate(ctx context.Context, value string) (string, []cmnvalue.Insertion, error) {
+	return newResolver(GetEnv(ctx)).Interpolate(ctx, value)
+}
+
 // resolverFromEnv builds a resolver that reports preserved strict step-output
 // references and rejects foreach item fields written without the foreach
 // namespace. Use resolverWithoutNotices for phases where an unresolved
@@ -130,6 +137,7 @@ func builtinContextFromDAGContext(rCtx Context, scope *cmnvalue.EnvScope, step i
 	addBuiltinContextEnvValue(values, "context.step.repeat_index", scope, runenv.EnvKeyDAGRunStepRepeatIndex)
 	addBuiltinContextValue(values, "context.trigger.type", rCtx.TriggerType.String())
 	addBuiltinContextValue(values, "context.trigger.actor", rCtx.TriggerActor)
+	addBuiltinContextValue(values, "context.a2a.context_id", rCtx.A2AContextID)
 	addBuiltinContextEnvValue(values, "context.run.status", scope, runenv.EnvKeyDAGRunStatus)
 	addBuiltinContextEnvValue(values, "context.paths.log_file", scope, runenv.EnvKeyDAGRunLogFile)
 	addBuiltinContextEnvValue(values, "context.paths.work_dir", scope, runenv.EnvKeyDAGRunWorkDir)

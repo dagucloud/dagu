@@ -180,16 +180,14 @@ func TestDAGUsesManagedSkipsModelConnection(t *testing.T) {
 	assert.False(t, DAGUsesManaged(dag))
 }
 
-func TestModeTreatsSharingAsCLIOnly(t *testing.T) {
-	mode, err := Mode(map[string]any{"provider": "opencode", "share": true})
-	require.NoError(t, err)
-	assert.False(t, mode.Managed)
-	assert.False(t, mode.Required)
-	assert.Contains(t, mode.Reason, "CLI integration")
-
-	mode, err = Mode(map[string]any{"provider": "opencode", "managed": true, "share": true})
-	require.Error(t, err)
-	assert.True(t, mode.Required)
+// An entry of harnesses named opencode shadows the built-in CLI, so its step
+// never needs the managed server.
+func TestDAGUsesManagedSkipsShadowedOpenCode(t *testing.T) {
+	dag := &ir.DAG{
+		Harnesses: ir.HarnessDefinitions{"opencode": {Binary: "my-opencode"}},
+		Steps:     []ir.Step{{ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "opencode"}}}},
+	}
+	assert.False(t, DAGUsesManaged(dag))
 }
 
 func TestRealOpenCodeCapabilities(t *testing.T) {

@@ -192,7 +192,7 @@ func TestSyncPullInReadOnlyMode(t *testing.T) {
 
 	a := newSyncAPIForTest(&mockSyncService{})
 	a.authService = syncAuthService{}
-	a.dagWritesDisabled = true
+	a.SetGitSyncMode(true, false)
 	developer := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleDeveloper, WorkspaceAccess: auth.AllWorkspaceAccess()})
 	operator := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleOperator, WorkspaceAccess: auth.AllWorkspaceAccess()})
 
@@ -1079,6 +1079,27 @@ func (s *configSyncService) UpdateConfig(_ context.Context, update func(*gitsync
 	}
 	s.cfg = cfg
 	return &cfg, s.warnings, nil
+}
+
+// A server without a sync service has git_sync in config.yaml turn it off,
+// so its settings say they come from there.
+func TestSyncConfigWithoutService(t *testing.T) {
+	t.Parallel()
+	resp, err := newSyncAPIForTest(nil).GetSyncConfig(t.Context(), apigen.GetSyncConfigRequestObject{})
+	require.NoError(t, err)
+	cfg := resp.(apigen.GetSyncConfig200JSONResponse)
+	assert.False(t, cfg.Enabled)
+	assert.Equal(t, apigen.SyncConfigResponseSourceConfig, cfg.Source)
+}
+
+// Settings without an authentication type sync without credentials, and
+// the response leaves auth out rather than name an empty type.
+func TestSyncConfigWithoutAuth(t *testing.T) {
+	t.Parallel()
+	svc := &configSyncService{cfg: gitsync.Config{Enabled: true, Repository: "https://github.com/acme/dags.git", Branch: "main"}}
+	resp, err := newSyncAPIForTest(svc).GetSyncConfig(t.Context(), apigen.GetSyncConfigRequestObject{})
+	require.NoError(t, err)
+	assert.Nil(t, resp.(apigen.GetSyncConfig200JSONResponse).Auth)
 }
 
 // A save that succeeded answers 200 with the settings, and with warnings

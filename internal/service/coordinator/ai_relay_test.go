@@ -235,8 +235,8 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		// The load declares the connection of each attempt of a CLI with an
 		// adapter.
 		Connections: []ir.ConnectionRef{
-			{Name: "anthropic-main", Consumers: []string{connection.ConsumerChatCompletion, connection.ConsumerClaude}},
-			{Name: "openai-team", Consumers: []string{connection.ConsumerPi, connection.ConsumerOpenCode, connection.ConsumerCodex}},
+			{Name: "anthropic-main", Consumers: []string{connection.ChatCompletion.Name, "claude"}},
+			{Name: "openai-team", Consumers: []string{"pi", "opencode", "codex"}},
 		},
 		Steps: []ir.Step{
 			chat("ask", "anthropic-main"), chat("plain", ""), chat("other", "elsewhere"), chat("oauth", "work"),
@@ -252,7 +252,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 			"handlers": {
 				Name:        "handlers",
 				LLM:         &ir.LLMConfig{Connection: "mixed", Model: "claude-sonnet-4-6"},
-				Connections: []ir.ConnectionRef{{Name: "mixed", Consumers: []string{connection.ConsumerClaude}}},
+				Connections: []ir.ConnectionRef{{Name: "mixed", Consumers: []string{"claude"}}},
 				Steps:       []ir.Step{harness("onExit", map[string]any{"provider": "claude", "connection": "mixed"})},
 				HandlerOn:   ir.HandlerOn{Exit: new(harness("onExit", map[string]any{"provider": "claude", "connection": "mixed"}))},
 			},
@@ -265,7 +265,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	if opts.inherited {
 		// The load declares llm.connection for each CLI that can take it,
 		// whatever the policy of the process.
-		dag.InheritedConnections = []ir.ConnectionRef{{Name: "openai-team", Consumers: []string{connection.ConsumerCodex}}}
+		dag.InheritedConnections = []ir.ConnectionRef{{Name: "openai-team", Consumers: []string{"codex"}}}
 		dag.Steps = append(dag.Steps,
 			harness("inherit", map[string]any{"provider": "codex"}),
 			ir.Step{Name: "fetch", SubDAG: &ir.SubDAG{Name: "fetched-child"}})
@@ -710,13 +710,11 @@ func TestModelRelayHarness(t *testing.T) {
 			if tt.dag != "" {
 				call.dag = tt.dag
 			}
-			switch tt.protocol {
-			case connection.ProtocolAnthropicMessages:
-			case connection.ProtocolOpenAIChat:
-				call.path = "/chat/completions"
-			case connection.ProtocolOpenAIResponses:
-				call.path = "/responses"
-			}
+			call.path = map[connection.Protocol]string{
+				connection.ProtocolAnthropicMessages: "/v1/messages",
+				connection.ProtocolOpenAIChat:        "/chat/completions",
+				connection.ProtocolOpenAIResponses:   "/responses",
+			}[tt.protocol]
 			client := run.worker(call)
 			resp := client.post(t, t.Context(), call)
 			defer func() { _ = resp.Body.Close() }()

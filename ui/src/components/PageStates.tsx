@@ -161,7 +161,13 @@ export function InlineLoadError({
         {getQueryErrorMessage(error, ts('The server did not respond.'))}
       </span>
       {onRetry && (
-        <Button variant="link" size="xs" className="px-0" onClick={onRetry}>
+        <Button
+          type="button"
+          variant="link"
+          size="xs"
+          className="px-0"
+          onClick={onRetry}
+        >
           {ts('Try again')}
         </Button>
       )}

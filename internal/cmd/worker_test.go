@@ -162,21 +162,3 @@ func newWorkerContext(t *testing.T, args ...string) *cmd.Context {
 	require.NoError(t, err)
 	return ctx
 }
-
-// A worker with sandbox.mode: user that cannot use its sandbox stops before
-// it enrolls or polls, with the failed check (Spec 092, "Start").
-func TestWorkerStopsWithUnusableSandbox(t *testing.T) {
-	t.Parallel()
-
-	home := sandboxHome(t)
-	configPath := filepath.Join(home, "config.yaml")
-	_, startErr := workerSandboxCheck(t, home)
-	if startErr == nil {
-		t.Skip("the process can switch to the restricted user")
-	}
-
-	command := cmd.CmdWorker()
-	command.SetArgs([]string{"--dagu-home", home, "--config", configPath, "--worker.coordinators=127.0.0.1:1"})
-	err := command.ExecuteContext(t.Context())
-	require.ErrorContains(t, err, startErr.Error())
-}

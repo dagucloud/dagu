@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { RemoteNodeFormModal } from './RemoteNodeFormModal';
+import { RemoteNodesFeedback } from '@/components/RemoteNodesFeedback';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -201,6 +202,7 @@ export default function RemoteNodesSection() {
           <p className="text-sm text-muted-foreground">
             <I18nText text={'Manage connections to remote Dagu instances'} />
           </p>
+          <RemoteNodesFeedback className="text-sm" />
         </div>
         <Button
           onClick={() => setShowCreateModal(true)}

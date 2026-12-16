@@ -285,7 +285,7 @@ func (a *API) CreateNewDAG(ctx context.Context, request api.CreateNewDAGRequestO
 }
 
 func (a *API) DeleteDAG(ctx context.Context, request api.DeleteDAGRequestObject) (api.DeleteDAGResponseObject, error) {
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return nil, errDAGWritesDisabled
 	}
 	dag, err := a.dagRepository.GetDetails(ctx, request.FileName, persis.DAGLoadOptions{AllowBuildErrors: true})
@@ -425,7 +425,7 @@ func toAPIValueReferenceNotices(notices []cmnvalue.ValueReferenceNotice) []api.V
 }
 
 func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecRequestObject) (api.UpdateDAGSpecResponseObject, error) {
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return nil, errDAGWritesDisabled
 	}
 	currentDAG, err := a.dagRepository.GetDetails(ctx, request.FileName, persis.DAGLoadOptions{AllowBuildErrors: true})
@@ -527,7 +527,7 @@ func specSHA256(spec string) string {
 }
 
 func (a *API) RenameDAG(ctx context.Context, request api.RenameDAGRequestObject) (api.RenameDAGResponseObject, error) {
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return nil, errDAGWritesDisabled
 	}
 	if err := ir.ValidateDAGName(request.Body.NewFileName); err != nil {

@@ -612,9 +612,6 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if err := l.finalizePaths(&cfg); err != nil {
 		return nil, err
 	}
-	if err := l.loadSandboxConfig(&cfg); err != nil {
-		return nil, err
-	}
 	if err := l.loadAgentToolsConfig(&cfg); err != nil {
 		return nil, err
 	}
@@ -2136,11 +2133,9 @@ func (l *ConfigLoader) loadGitSyncConfig(cfg *Config, def Definition) {
 		return
 	}
 
+	// A git_sync turned off still sets the git sync when it names a
+	// repository, so its other fields are kept too.
 	cfg.GitSync.Enabled = def.GitSync.Enabled != nil && *def.GitSync.Enabled
-	if !cfg.GitSync.Enabled {
-		return
-	}
-
 	l.setGitSyncDefaults(cfg)
 	l.applyGitSyncDefinition(cfg, def.GitSync)
 }

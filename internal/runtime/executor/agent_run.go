@@ -6,18 +6,8 @@ package executor
 import (
 	"errors"
 	"fmt"
-)
 
-// AgentFailureKind is the class of one attempt of an agent.run step (Spec
-// 091, "Failure kinds").
-type AgentFailureKind string
-
-// The failure kinds of an attempt.
-const (
-	AgentKindOK           AgentFailureKind = "ok"
-	AgentKindAuthRequired AgentFailureKind = "auth_required"
-	AgentKindRateLimited  AgentFailureKind = "rate_limited"
-	AgentKindError        AgentFailureKind = "error"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // The exit codes of a step whose attempt failed with a kind other than error.
@@ -29,7 +19,7 @@ const (
 // AgentError is the error of a failed attempt of an agent.run step. It
 // carries the failure kind and the exit code that the kind gives.
 type AgentError struct {
-	Kind AgentFailureKind
+	Kind ir.AgentFailureKind
 	// Code is the exit code of the step.
 	Code int
 	// Reason is a short key, such as no_result or a reason of the gateway.
@@ -40,12 +30,12 @@ type AgentError struct {
 // NewAgentError returns the error of a failed attempt. The exit code is 77
 // for auth_required and 75 for rate_limited. For error, it is exitCode when
 // it is above 0, and else 1.
-func NewAgentError(kind AgentFailureKind, exitCode int, reason string, cause error) *AgentError {
+func NewAgentError(kind ir.AgentFailureKind, exitCode int, reason string, cause error) *AgentError {
 	code := exitCode
 	switch {
-	case kind == AgentKindAuthRequired:
+	case kind == ir.AgentKindAuthRequired:
 		code = agentExitAuthRequired
-	case kind == AgentKindRateLimited:
+	case kind == ir.AgentKindRateLimited:
 		code = agentExitRateLimited
 	case code <= 0:
 		code = 1

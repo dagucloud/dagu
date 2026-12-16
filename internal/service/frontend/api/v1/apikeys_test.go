@@ -15,7 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/license"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -71,11 +70,6 @@ func setupBuiltinAuthServerWith(t *testing.T, opts ...test.HelperOption) test.Se
 func setupBuiltinAuthCommunityServer(t *testing.T) test.Server {
 	t.Helper()
 	return setupBuiltinAuthTestServer(t)
-}
-
-func setupBuiltinAuthExpiredLicenseServer(t *testing.T) test.Server {
-	t.Helper()
-	return setupBuiltinAuthTestServer(t, frontend.WithLicenseManager(license.NewExpiredTestManager()))
 }
 
 func setupBuiltinAuthTestServer(t *testing.T, opts ...frontend.ServerOption) test.Server {
@@ -330,36 +324,21 @@ func TestAPIKeys_CreateDuplicate(t *testing.T) {
 		WithBearerToken(token).ExpectStatus(http.StatusConflict).Send(t)
 }
 
-func TestAPIKeys_CreateCommunityLimit(t *testing.T) {
+// A server without a license creates as many API keys as asked.
+func TestAPIKeys_CreateWithoutLicense(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthCommunityServer(t)
 	token := getAdminToken(t, server)
 
-	for _, name := range []string{"community-key-1", "community-key-2"} {
+	for _, name := range []string{"community-key-1", "community-key-2", "community-key-3"} {
 		server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest(name, api.UserRoleViewer)).
 			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 	}
-
-	resp := server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest("community-key-3", api.UserRoleViewer)).
-		WithBearerToken(token).ExpectStatus(http.StatusForbidden).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeForbidden, errResp.Code)
-	assert.Contains(t, errResp.Message, "Community edition supports up to 2 API keys")
-
-	listResp := server.Client().Get("/api/v1/api-keys").
-		WithBearerToken(token).
-		ExpectStatus(http.StatusOK).Send(t)
-
-	var listResult api.APIKeysListResponse
-	listResp.Unmarshal(t, &listResult)
-	assert.Len(t, listResult.ApiKeys, 2)
 }
 
 // An owner record that cannot be read leaves only that owner's keys
 // without effectiveAccess, as their requests fail; other keys still list
-// with theirs, and the community key limit still counts every key.
+// with theirs.
 func TestAPIKeys_UnreadableOwner(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthCommunityServer(t)
@@ -381,8 +360,6 @@ func TestAPIKeys_UnreadableOwner(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.UsersDir, bob.ID+".json"), []byte("{"), 0o600))
 
 	createAPIKey(t, server, admin.Token, ownedBy("admin-key", admin.User.Id))
-	server.Client().Post("/api/v1/api-keys", ownedBy("third-key", admin.User.Id)).
-		WithBearerToken(admin.Token).ExpectStatus(http.StatusForbidden).Send(t)
 
 	var list api.APIKeysListResponse
 	server.Client().Get("/api/v1/api-keys").WithBearerToken(admin.Token).
@@ -395,49 +372,6 @@ func TestAPIKeys_UnreadableOwner(t *testing.T) {
 	assert.Nil(t, effective["bob-key"])
 	require.NotNil(t, effective["admin-key"])
 	assert.Equal(t, new(api.UserRoleDeveloper), effective["admin-key"].Role)
-}
-
-func TestAPIKeys_CreateExpiredLicenseUsesCommunityLimit(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthExpiredLicenseServer(t)
-	token := getAdminToken(t, server)
-
-	for _, name := range []string{"expired-key-1", "expired-key-2"} {
-		server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest(name, api.UserRoleViewer)).
-			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	}
-
-	server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest("expired-key-3", api.UserRoleViewer)).
-		WithBearerToken(token).ExpectStatus(http.StatusForbidden).Send(t)
-}
-
-func TestAPIKeys_CreateFreePlanUsesCommunityLimit(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthTestServer(t, frontend.WithLicenseManager(license.NewFreeTestManager()))
-	token := getAdminToken(t, server)
-
-	for _, name := range []string{"free-key-1", "free-key-2"} {
-		server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest(name, api.UserRoleViewer)).
-			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	}
-
-	resp := server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest("free-key-3", api.UserRoleViewer)).
-		WithBearerToken(token).ExpectStatus(http.StatusForbidden).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, "The Free plan supports up to 2 API keys. Team and Pro remove the limit.", errResp.Message)
-}
-
-func TestAPIKeys_CreateLicensedAllowsMoreThanCommunityLimit(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	token := getAdminToken(t, server)
-
-	for _, name := range []string{"licensed-key-1", "licensed-key-2", "licensed-key-3"} {
-		server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest(name, api.UserRoleViewer)).
-			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	}
 }
 
 // TestAPIKeys_GetNotFound tests getting a non-existent API key

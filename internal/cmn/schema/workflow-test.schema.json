@@ -84,7 +84,27 @@
           "$ref": "#/definitions/stepKeys",
           "description": "Step keys added to the file's real."
         },
+        "children": {
+          "type": "object",
+          "description": "Mocks and real steps of the child DAGs the case runs for real, by the key of the step that calls the child. The child's own steps are named in each entry.",
+          "additionalProperties": { "$ref": "#/definitions/childCase" }
+        },
         "expect": { "$ref": "#/definitions/expect" }
+      }
+    },
+    "childCase": {
+      "type": "object",
+      "description": "How the child DAG that the calling step runs handles its steps. It takes no default_mock, handlers, or expect.",
+      "additionalProperties": false,
+      "properties": {
+        "mocks": {
+          "$ref": "#/definitions/mocks",
+          "description": "Mocks by child step key."
+        },
+        "real": {
+          "$ref": "#/definitions/stepKeys",
+          "description": "Step keys of the child steps that run their real action."
+        }
       }
     },
     "scalars": {

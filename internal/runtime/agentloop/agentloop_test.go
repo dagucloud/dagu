@@ -593,8 +593,8 @@ func TestPlanner_RefusesUndeclaredArgs(t *testing.T) {
 
 // TestPlanner_MasksTheOutboundCopy covers an outbound leak. The system prompt and
 // task descriptions are resolved against the run scope, so a reference to a
-// secret becomes the secret itself. Only the copy sent to the model is masked;
-// the run keeps its transcript readable.
+// secret becomes the secret itself. The planner masks only the copy sent to the
+// model; the runner masks the transcript it saves.
 func TestPlanner_MasksTheOutboundCopy(t *testing.T) {
 	t.Parallel()
 
@@ -628,7 +628,7 @@ func TestPlanner_MasksTheOutboundCopy(t *testing.T) {
 		assert.NotContains(t, m.Content, "super-secret", "the model must not receive the raw value")
 	}
 	assert.Contains(t, transcriptOf(state), "super-secret",
-		"the run's own transcript keeps the resolved text")
+		"the planner leaves the agent state to the runner's masking")
 }
 
 func transcriptOf(s *agentloop.State) string {

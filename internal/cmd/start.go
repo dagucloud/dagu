@@ -373,7 +373,7 @@ func runStart(ctx *Context, args []string) error {
 		dates:           dates,
 		defaultSlot:     slot.isDefault,
 		profileName:     profileName,
-		definitionID:    dagDefinitionIDFromEnv(),
+		definitionID:    ctx.launch.definitionID,
 		noReuse:         noReuse,
 		recursiveOutput: recursiveOutput,
 		targetNodes:     targetNodes,
@@ -500,7 +500,7 @@ func getDAGRunInfo(ctx *Context) (dagRunID, rootDAGRun, parentDAGRun string, isS
 // when --params-stdin is enabled. extraOpts join the load's options.
 func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts ...spec.LoadOption) (*ir.DAG, string, error) {
 	loadOpts := append([]spec.LoadOption(nil), extraOpts...)
-	if definitionID := dagDefinitionIDFromEnv(); definitionID != "" {
+	if definitionID := ctx.launch.definitionID; definitionID != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultName(
 			fileutil.TrimYAMLFileExtension(filepath.Base(definitionID)),
 		))

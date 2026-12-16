@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -52,9 +51,6 @@ type DispatchTaskClaim struct {
 	// Without it, the worker claims only tasks of the default project's own
 	// DAGs.
 	Projects bool
-	// SandboxMode is the worker's sandbox.mode, or empty when it sets none.
-	// Only a worker with a mode claims a task that needs a sandbox.
-	SandboxMode string
 }
 
 // ClaimedDispatchTask is a shared pending task that has been claimed by a
@@ -186,10 +182,6 @@ type WorkerHeartbeatRecord struct {
 	ConnectionConsumers []string `json:"connectionConsumers,omitempty"`
 	// Projects is set for a worker that runs the tasks of every project.
 	Projects bool `json:"projects,omitempty"`
-	// SandboxMode is the worker's sandbox.mode, empty when it sets none or
-	// reports none; nil when a coordinator predating the mode wrote the
-	// record.
-	SandboxMode *string `json:"sandboxMode,omitempty"`
 	// Connection is how the heartbeat reached the coordinator; empty when
 	// a coordinator that predates it wrote the record.
 	Connection WorkerConnection `json:"connection,omitempty"`
@@ -311,20 +303,6 @@ func RunsConnectionConsumers(have, need []string) bool {
 		}
 	}
 	return true
-}
-
-// MeetsSandboxNeed reports whether a worker with the sandbox mode mode runs
-// a task that needs, or does not need, a sandbox. A worker without the mode
-// user has no sandbox and runs no task that needs one.
-func MeetsSandboxNeed(mode string, needsSandbox bool) bool {
-	return config.SandboxMode(mode) == config.SandboxModeUser || !needsSandbox
-}
-
-// RunsSandboxNeed reports whether the worker of the record may run a task
-// that needs, or does not need, a sandbox. A record that a coordinator
-// predating the sandbox mode wrote does not say, and counts as one that may.
-func (r WorkerHeartbeatRecord) RunsSandboxNeed(needsSandbox bool) bool {
-	return r.SandboxMode == nil || MeetsSandboxNeed(*r.SandboxMode, needsSandbox)
 }
 
 // WorkerHeartbeatStore persists shared worker presence across coordinators.

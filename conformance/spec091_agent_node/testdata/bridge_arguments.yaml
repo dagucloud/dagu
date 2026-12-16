@@ -10,12 +10,13 @@ steps:
       dags:
         - name: lookup
           params:
-            TICKET: t-42
+            TICKET:
+              from_ai:
+                description: The ticket to look up
 ---
 name: lookup
 working_dir: .
 params: [TICKET]
 steps:
-  - run: echo ran >> lookup.runs
   - run: echo "ticket $TICKET"
     output: ANSWER

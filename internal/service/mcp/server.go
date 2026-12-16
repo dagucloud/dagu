@@ -209,13 +209,13 @@ func newServer(api *frontendapi.API, remote *remoteCalls) *mcpsdk.Server {
 
 type changeInput struct {
 	Mode    string `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
-	Type    string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, or Wiki change type."`
-	Name    string `json:"name,omitempty" jsonschema:"DAG name for DAG changes."`
+	Type    string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, Wiki, or skill change type."`
+	Name    string `json:"name,omitempty" jsonschema:"DAG name for DAG changes, or skill name for skill changes."`
 	NewName string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
 	Spec    string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
 	Profile string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
-	Path    string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes."`
-	Content string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page."`
+	Path    string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
+	Content string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
 	NewPath string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
 	Project string `json:"project,omitempty" jsonschema:"Project of the change. Defaults to default."`
 	// space is the part of the wiki a Wiki change addresses.

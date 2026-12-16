@@ -319,6 +319,31 @@ steps:
 				"STRICT_MODE_OUT1": "strict mode enabled",
 			},
 		},
+		{
+			// A harness in the shared container gets its prompt on stdin:
+			// cat prints it.
+			name: "HarnessStdinPrompt",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+container:
+  image: %s
+harnesses:
+  passthrough:
+    binary: cat
+    prompt_mode: stdin
+steps:
+  - name: review
+    action: harness.run
+    with:
+      provider: passthrough
+      prompt: prompt from stdin
+    output: DAG_HSP_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"DAG_HSP_OUT": "prompt from stdin",
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -966,6 +991,56 @@ steps:
 			},
 			expectedOutputs: map[string]any{
 				"CETR_OUT": "first_val_extended",
+			},
+		},
+		{
+			// A harness in a step container gets its prompt on stdin: cat
+			// prints it.
+			name: "HarnessStdinPrompt",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+harnesses:
+  passthrough:
+    binary: cat
+    prompt_mode: stdin
+steps:
+  - name: review
+    action: harness.run
+    container:
+      image: %s
+    with:
+      provider: passthrough
+      prompt: prompt from stdin
+    output: HSP_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"HSP_OUT": "prompt from stdin",
+			},
+		},
+		{
+			// The prompt "-" makes the harness run `cat -`, which prints with.stdin.
+			name: "HarnessWithStdin",
+			dagConfigFunc: func(_ string) string {
+				return fmt.Sprintf(`
+harnesses:
+  stdin_reader:
+    binary: cat
+    prompt_mode: arg
+steps:
+  - name: review
+    action: harness.run
+    container:
+      image: %s
+    with:
+      provider: stdin_reader
+      prompt: "-"
+      stdin: input from with.stdin
+    output: HWS_OUT
+`, testImage)
+			},
+			expectedOutputs: map[string]any{
+				"HWS_OUT": "input from with.stdin",
 			},
 		},
 	}

@@ -110,6 +110,13 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
+  // Git sync lies under Resources, which has no page of its own.
+  it('shows Git sync outside administration', () => {
+    expect(getBreadcrumbItems('/git-sync')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Git Sync', to: '/git-sync' },
+    ]);
+  });
   it('places a library DAG under the library', () => {
     expect(getBreadcrumbItems('/library/daily%20etl')).toEqual([
       { label: 'Home', to: '/home' },

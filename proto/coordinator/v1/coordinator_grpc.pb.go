@@ -162,8 +162,10 @@ type CoordinatorServiceClient interface {
 	// invite: at once when the worker is not connected, and once the runs it
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(ctx context.Context, in *RemoveWorkerRequest, opts ...grpc.CallOption) (*RemoveWorkerResponse, error)
-	// FetchSkillFiles sends every file of one version of a skill that a step
-	// of the caller's attempt names (Spec 092), so the worker can mount it.
+	// FetchSkillFiles sends every file of a skill that a step of the caller's
+	// attempt names, as the skills directory of the run's project holds it
+	// now (Spec 091). It sends no file when the skill has a version that the
+	// request names.
 	FetchSkillFiles(ctx context.Context, in *FetchSkillFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SkillFileChunk], error)
 	// ListMCPTools answers one page of the tools of an mcp connection that a
 	// step of the caller's attempt names in mcp_servers: those that every step
@@ -685,8 +687,10 @@ type CoordinatorServiceServer interface {
 	// invite: at once when the worker is not connected, and once the runs it
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error)
-	// FetchSkillFiles sends every file of one version of a skill that a step
-	// of the caller's attempt names (Spec 092), so the worker can mount it.
+	// FetchSkillFiles sends every file of a skill that a step of the caller's
+	// attempt names, as the skills directory of the run's project holds it
+	// now (Spec 091). It sends no file when the skill has a version that the
+	// request names.
 	FetchSkillFiles(*FetchSkillFilesRequest, grpc.ServerStreamingServer[SkillFileChunk]) error
 	// ListMCPTools answers one page of the tools of an mcp connection that a
 	// step of the caller's attempt names in mcp_servers: those that every step

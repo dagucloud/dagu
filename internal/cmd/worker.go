@@ -15,7 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
@@ -113,11 +112,6 @@ var workerFlags = []commandLineFlag{
 func runWorker(ctx *Context, _ []string) error {
 	if isWorkerCheck(ctx.Command) {
 		return runWorkerCheck(ctx)
-	}
-	// The worker checks its sandbox before it enrolls, so a worker that cannot
-	// use it spends no invite; Start reuses the result.
-	if _, err := sandbox.CheckSandbox(ctx.Config); err != nil {
-		return err
 	}
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

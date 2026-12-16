@@ -551,7 +551,7 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 
 	// Try each coordinator in order (round-robin style)
 	var lastErr error
-	for _, member := range members {
+	for i, member := range members {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -576,10 +576,13 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 		}
 
 		// Check if the coordinator is healthy. The check changes nothing, so
-		// it ends as soon as the call's attempts stop.
-		healthCtx, cancelHealth := contextUntilAttemptStop(ctx)
+		// it ends as soon as the call's attempts stop. It gets its share of
+		// the remaining budget, so a stalled member leaves time for the rest.
+		probeCtx, cancelProbe := cli.memberCallContext(ctx, len(members)-i)
+		healthCtx, cancelHealth := contextUntilAttemptStop(probeCtx)
 		err = cli.isHealthy(healthCtx, client)
 		cancelHealth()
+		cancelProbe()
 		if err != nil {
 			lastErr = err
 			// A check the stop cut off says nothing about the coordinator.
@@ -1691,12 +1694,12 @@ func shuffleCoordinatorMembers(members []serviceregistry.HostInfo) {
 
 // GetDAGRunStatus retrieves the status of a DAG run from the coordinator.
 func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
-	return cli.getDAGRunStatus(ctx, dispatch.ProjectScope{}, dagName, dagRunID, rootRef)
+	return cli.getDAGRunStatus(ctx, dispatch.ProjectScope{}, nil, dagName, dagRunID, rootRef)
 }
 
 // getDAGRunStatus retrieves the status of a DAG run of the runs scope
-// addresses.
-func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+// addresses, for the attempt caller names.
+func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
@@ -1709,6 +1712,7 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 		DagName:  dagName,
 		DagRunId: dagRunID,
 		Project:  convert.ProjectScopeToProto(scope),
+		Caller:   caller,
 	}
 
 	// Include root reference for sub-DAG queries

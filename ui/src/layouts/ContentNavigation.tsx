@@ -269,7 +269,6 @@ export function getBreadcrumbItems(
       'terminal',
       'license',
       'settings',
-      'git-sync',
     ].includes(segments[0] ?? '')
   ) {
     // Administration is an admin page; others reach these pages directly.

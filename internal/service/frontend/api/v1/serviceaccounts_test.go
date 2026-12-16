@@ -447,21 +447,6 @@ func TestServiceAccounts_KeysProjectManager(t *testing.T) {
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusNoContent).Send(t)
 }
 
-// Keys created on an account count toward the key limit of a server without
-// a license.
-func TestServiceAccounts_KeysCommunityLimit(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthCommunityServer(t)
-	admin := getAdminToken(t, server)
-	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci", Role: new(api.UserRoleViewer)})
-	createAccountKey(t, server, admin, "solo-1", "solo")
-	createServiceAccountKey(t, server, admin, account.Id, "ci-1")
-
-	resp := server.Client().Post(serviceAccountsPath+"/"+account.Id+"/keys", newServiceAccountKeyRequest("ci-2")).
-		WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
-	assert.Contains(t, resp.Body, "up to 2 API keys")
-}
-
 // Through /api-keys, a change to the access or account name of a key whose
 // account holds other keys answers 409 naming the account and changes
 // nothing. Deleting one of its keys leaves the account, after which such a

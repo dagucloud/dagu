@@ -4,12 +4,16 @@
 package agenttools
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 )
 
@@ -31,32 +35,66 @@ const skillToolSource = "skills"
 // SkillSet is the list of skills of a step whose tools serve them, in order.
 // The tool load_skill serves each of them.
 type SkillSet struct {
-	skills []ir.SkillEntry
+	skills []stepSkill
 }
+
+// stepSkill is a skill as the step read it when it started.
+type stepSkill struct {
+	name        string
+	description string
+	hash        string
+	// body is the Markdown of SKILL.md after the front matter.
+	body string
+	// files are the files that read_skill_file serves, sorted by path: the
+	// files of references/ and scripts/.
+	files []skillFile
+}
+
+// skillFile is one file that read_skill_file serves.
+type skillFile struct {
+	// path is relative to the skill folder, with / separators.
+	path string
+	size int64
+	// text is nil for a file above the size that read_skill_file returns.
+	text *string
+}
+
+// SkillsError is the error of a catalog whose skills the step could not
+// read: a skill that is gone or refused, or skills above the limits of a
+// step.
+type SkillsError struct{ Err error }
+
+func (e *SkillsError) Error() string { return e.Err.Error() }
+
+func (e *SkillsError) Unwrap() error { return e.Err }
 
 // skillBinding is the data of the tools load_skill and read_skill_file.
 type skillBinding struct {
-	skills map[string]ir.SkillEntry
+	skills map[string]stepSkill
 	names  []string
 }
 
-// addSkills puts the tool load_skill into the catalog when the step has a
-// skill. It adds the tool read_skill_file when a skill has a file of
-// references/ or scripts/.
-func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
-	if len(skills) == 0 {
+// addSkills reads the skills of the step and puts the tool load_skill into
+// the catalog when the step has a skill. It adds the tool read_skill_file
+// when a skill has a file of references/ or scripts/.
+func (b *catalogBuilder) addSkills(entries []ir.SkillEntry) error {
+	if len(entries) == 0 {
 		return nil
+	}
+	skills, err := readStepSkills(b.ctx, entries)
+	if err != nil {
+		return &SkillsError{Err: err}
 	}
 	b.registry.skills = &SkillSet{skills: skills}
 
-	binding := &skillBinding{skills: make(map[string]ir.SkillEntry, len(skills))}
+	binding := &skillBinding{skills: make(map[string]stepSkill, len(skills))}
 	choices := make([]any, 0, len(skills))
 	hasFiles := false
-	for _, entry := range skills {
-		binding.skills[entry.Name] = entry
-		binding.names = append(binding.names, entry.Name)
-		choices = append(choices, entry.Name)
-		if len(entry.Files) > 0 {
+	for _, sk := range skills {
+		binding.skills[sk.name] = sk
+		binding.names = append(binding.names, sk.name)
+		choices = append(choices, sk.name)
+		if len(sk.files) > 0 {
 			hasFiles = true
 		}
 	}
@@ -90,12 +128,59 @@ func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
 	})
 }
 
+// readStepSkills reads each skill of entries as the step finds it now, with
+// the body and the files that the tools return.
+func readStepSkills(ctx context.Context, entries []ir.SkillEntry) ([]stepSkill, error) {
+	read, err := runtime.ReadStepSkills(ctx, runtime.GetEnv(ctx).Step.Name, entries)
+	if err != nil {
+		return nil, err
+	}
+	skills := make([]stepSkill, 0, len(read))
+	for _, sk := range read {
+		data, err := sk.Text(skill.FileName)
+		if err != nil {
+			return nil, skillTextError(sk.Name, err)
+		}
+		_, body, _ := skill.CheckSkillFile(sk.Name, data)
+		loaded := stepSkill{name: sk.Name, description: sk.Meta.Description, hash: sk.Hash, body: body}
+		// The tool refuses a file above its limit, so such a file keeps no
+		// text.
+		for _, f := range sk.Files {
+			if !skill.IsReadable(f.Path) {
+				continue
+			}
+			file := skillFile{path: f.Path, size: f.Size}
+			if f.Size <= skill.MaxReadFileBytes {
+				data, err := sk.Text(f.Path)
+				if err != nil {
+					return nil, skillTextError(sk.Name, err)
+				}
+				text := string(data)
+				file.text = &text
+			}
+			loaded.files = append(loaded.files, file)
+		}
+		skills = append(skills, loaded)
+	}
+	return skills, nil
+}
+
+// skillTextError reports a failed read of a file of the skill name. The
+// error of the file system names a path of the host, so only its cause is
+// kept.
+func skillTextError(name string, err error) error {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+		err = pathErr.Err
+	}
+	return fmt.Errorf("skill %q: %w", name, err)
+}
+
 // readableFiles returns the files of a skill that read_skill_file returns:
 // those within its size limit, sorted by path.
-func readableFiles(entry ir.SkillEntry) []ir.SkillFile {
-	var files []ir.SkillFile
-	for _, f := range entry.Files {
-		if f.Text != nil {
+func readableFiles(sk stepSkill) []skillFile {
+	var files []skillFile
+	for _, f := range sk.files {
+		if f.text != nil {
 			files = append(files, f)
 		}
 	}
@@ -110,11 +195,11 @@ func (s *SkillSet) systemText() string {
 	}
 	var list strings.Builder
 	fmt.Fprintf(&list, "## Skills\n\nThese skills hold instructions. Call the tool `%s` with a skill name to read the instructions of that skill.\n\n", LoadSkillToolName)
-	for i, entry := range s.skills {
+	for i, sk := range s.skills {
 		if i > 0 {
 			list.WriteString("\n")
 		}
-		fmt.Fprintf(&list, "- %s: %s", entry.Name, entry.Description)
+		fmt.Fprintf(&list, "- %s: %s", sk.name, sk.description)
 	}
 	return list.String()
 }
@@ -160,8 +245,8 @@ func (s *SkillSet) Definitions(mask func(string) string) []ir.SkillDefinition {
 		return nil
 	}
 	definitions := make([]ir.SkillDefinition, 0, len(s.skills))
-	for _, entry := range s.skills {
-		definitions = append(definitions, ir.SkillDefinition{Name: entry.Name, Description: mask(entry.Description), Hash: entry.Hash})
+	for _, sk := range s.skills {
+		definitions = append(definitions, ir.SkillDefinition{Name: sk.name, Description: mask(sk.description), Hash: sk.hash})
 	}
 	return definitions
 }
@@ -180,26 +265,26 @@ func executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) ir.ToolResult {
 		}
 	}
 	binding := info.Skills
-	entry, ok := binding.skills[args.Name]
+	sk, ok := binding.skills[args.Name]
 	if !ok {
 		result.Error = fmt.Sprintf("skill %q is not available; available skills: %s",
 			args.Name, strings.Join(binding.names, ", "))
 		return result
 	}
 	if info.Name == ReadSkillFileToolName {
-		result.Content, result.Error = readSkillFile(entry, args.Path)
+		result.Content, result.Error = readSkillFile(sk, args.Path)
 		return result
 	}
-	result.Content = skillContent(entry)
+	result.Content = skillContent(sk)
 	return result
 }
 
 // skillContent returns the body of a skill in the tags of the Agent Skills
 // client guide, then the list of the files that read_skill_file serves.
-func skillContent(entry ir.SkillEntry) string {
+func skillContent(sk stepSkill) string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "<skill_content name=%q>\n%s", entry.Name, strings.TrimRight(entry.Body, "\n"))
-	files := readableFiles(entry)
+	fmt.Fprintf(&out, "<skill_content name=%q>\n%s", sk.name, strings.TrimRight(sk.body, "\n"))
+	files := readableFiles(sk)
 	if len(files) > 0 {
 		out.WriteString("\n\nRelative paths in this skill are relative to the folder of the skill. ")
 		fmt.Fprintf(&out, "Read a file with the tool `%s`.\n<skill_resources>", ReadSkillFileToolName)
@@ -208,7 +293,7 @@ func skillContent(entry ir.SkillEntry) string {
 				fmt.Fprintf(&out, "\n  <!-- %d more files not listed -->", len(files)-i)
 				break
 			}
-			fmt.Fprintf(&out, "\n  <file>%s</file>", f.Path)
+			fmt.Fprintf(&out, "\n  <file>%s</file>", f.path)
 		}
 		out.WriteString("\n</skill_resources>")
 	}
@@ -216,25 +301,25 @@ func skillContent(entry ir.SkillEntry) string {
 	return out.String()
 }
 
-// readSkillFile returns the text of a file of references/ or scripts/ from the
-// snapshot of the run. It returns an error text for any other path, and for a
-// file above the size limit. It never reads the disk.
-func readSkillFile(entry ir.SkillEntry, rel string) (content, errText string) {
-	for _, f := range entry.Files {
-		if f.Path != rel {
+// readSkillFile returns the text of a file of references/ or scripts/ as the
+// step read it when it started. It returns an error text for any other path,
+// and for a file above the size limit. It never reads the disk.
+func readSkillFile(sk stepSkill, rel string) (content, errText string) {
+	for _, f := range sk.files {
+		if f.path != rel {
 			continue
 		}
-		if f.Text == nil {
+		if f.text == nil {
 			return "", fmt.Sprintf("the file %q of the skill %q is %d bytes; the limit of read_skill_file is %d bytes",
-				rel, entry.Name, f.Size, skill.MaxReadFileBytes)
+				rel, sk.name, f.size, skill.MaxReadFileBytes)
 		}
-		return *f.Text, ""
+		return *f.text, ""
 	}
-	files := readableFiles(entry)
+	files := readableFiles(sk)
 	listed := files[:min(len(files), maxListedSkillFiles)]
 	paths := make([]string, 0, len(listed))
 	for _, f := range listed {
-		paths = append(paths, f.Path)
+		paths = append(paths, f.path)
 	}
 	list := strings.Join(paths, ", ")
 	if list == "" {
@@ -244,5 +329,5 @@ func readSkillFile(entry ir.SkillEntry, rel string) (content, errText string) {
 		list += fmt.Sprintf(" and %d more", more)
 	}
 	return "", fmt.Sprintf("the skill %q has no file %q that read_skill_file returns; the files that you can read: %s",
-		entry.Name, rel, list)
+		sk.name, rel, list)
 }

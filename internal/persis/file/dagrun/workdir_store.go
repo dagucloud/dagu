@@ -17,10 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 )
 
-var (
-	_ dagrun.WorkDirStore        = (*WorkDirStore)(nil)
-	_ dagrun.PrivateWorkDirStore = (*WorkDirStore)(nil)
-)
+var _ dagrun.WorkDirStore = (*WorkDirStore)(nil)
 
 // WorkDirStore manages file-backed DAG-run work directories.
 type WorkDirStore struct {
@@ -35,48 +32,32 @@ func NewWorkDirStore(rootDir, historyDir string) *WorkDirStore {
 }
 
 func (s *WorkDirStore) Materialize(ctx context.Context, ref dagrun.WorkDirRef) (string, error) {
-	dir, _, err := s.MaterializeInPrivate(ctx, ref)
-	return dir, err
-}
-
-// MaterializeInPrivate returns the work directory with the folder of its root
-// run, which holds the work directories of that run and its child runs only.
-// A legacy work directory, in the run history, has no private folder.
-func (s *WorkDirStore) MaterializeInPrivate(ctx context.Context, ref dagrun.WorkDirRef) (string, string, error) {
 	dir := s.workDir(ref)
 	exists, err := directoryExists(dir)
 	if err != nil {
-		return "", "", fmt.Errorf("inspect work directory %s: %w", dir, err)
+		return "", fmt.Errorf("inspect work directory %s: %w", dir, err)
 	}
 	if exists {
-		return dir, filepath.Dir(dir), nil
+		return dir, nil
 	}
 
 	legacyDir, err := s.legacyWorkDir(ctx, ref)
 	if err == nil {
 		exists, err = directoryExists(legacyDir)
 		if err != nil {
-			return "", "", fmt.Errorf("inspect legacy work directory %s: %w", legacyDir, err)
+			return "", fmt.Errorf("inspect legacy work directory %s: %w", legacyDir, err)
 		}
 		if exists {
-			return legacyDir, "", nil
+			return legacyDir, nil
 		}
 	} else if !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
-		return "", "", err
+		return "", err
 	}
 
-	// A child run's work directory is owner-only from its start: while a
-	// sandboxed agent step of the root run holds the folder of the run open, a
-	// file system mounted with grpid gives a new folder in it the group of
-	// the restricted user (Spec 103).
-	mode := os.FileMode(0o750)
-	if ref.DAGRun != ref.RootDAGRun {
-		mode = 0o700
+	if err := fileutil.MkdirAll(dir, 0o750); err != nil {
+		return "", fmt.Errorf("create work directory %s: %w", dir, err)
 	}
-	if err := fileutil.MkdirAll(dir, mode); err != nil {
-		return "", "", fmt.Errorf("create work directory %s: %w", dir, err)
-	}
-	return dir, filepath.Dir(dir), nil
+	return dir, nil
 }
 
 func (*WorkDirStore) Snapshot(context.Context, dagrun.WorkDirRef, string) error {

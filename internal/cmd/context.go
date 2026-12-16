@@ -39,7 +39,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/spf13/cobra"
@@ -78,9 +77,9 @@ type Context struct {
 	// in the default project's store, where the server reads them (see
 	// connectionEventsOf). It is nil when that store is off or cannot open.
 	connectionEvents *eventstore.Service
-	// runPlaced is set for a run that a Dagu process launched after it
-	// placed the run on this host (runenv.EnvKeyRunPlaced).
-	runPlaced bool
+	// launch is what the Dagu process that launched this command passed to
+	// it through the environment.
+	launch launchEnv
 	// instance identifies a server process; profile is what it holds on its
 	// profile, and records are its discovery records.
 	instance serverInstance
@@ -97,6 +96,9 @@ type Context struct {
 	// report is the pipe on which the desktop service reports how its
 	// listeners came up, or nil.
 	report *reportPipe
+	// localChildren runs every child DAG of a run in this process, as a
+	// workflow test case does.
+	localChildren bool
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -210,14 +212,6 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	var launch desktopLaunch
 	if isDesktopService(cfg) {
 		if launch, err = readDesktopLaunch(cmd); err != nil {
-			return nil, err
-		}
-	}
-	// A command that can run steps in this process checks the sandbox of its
-	// agent steps before it loads a workflow or touches state, also when
-	// its run then goes to a coordinator or a queue (Spec 103).
-	if runsSteps(cmd) {
-		if _, err := sandbox.CheckSandbox(cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -822,19 +816,6 @@ func (c *Context) coordinatorEnabled() bool {
 	return c.configLoader.CoordinatorEnabled()
 }
 
-// runsSteps reports whether cmd can run the steps of a run in this process:
-// start, retry, restart, exec, and test unless it only writes a test file.
-func runsSteps(cmd *cobra.Command) bool {
-	switch commandFamilyName(cmd) {
-	case "start", "retry", "restart", "exec":
-		return true
-	case "test":
-		initOnly, _ := cmd.Flags().GetBool(testInitFlag.name)
-		return !initOnly
-	}
-	return false
-}
-
 // coordinatorClient creates a coordinator client using the global peer
 // configuration, whether or not this host enables a coordinator.
 func (c *Context) coordinatorClient() (coordinator.Client, error) {
@@ -881,6 +862,7 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		StateStoreFor:      c.subDAGStateStore(),
 		EnqueueStoresFor:   c.enqueueStores(),
 		Project:            c.dispatchProject(),
+		LocalOnly:          c.localChildren,
 	})
 }
 
@@ -988,10 +970,10 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 			}()
 		}
 
-		// The marker leaves the environment before the configuration copies
-		// it, so no step of the run inherits it.
-		runPlaced := claimRunPlaced()
-		ctx, err := newContext(cmd, flags, runPlaced)
+		// The launch values leave the environment before the configuration
+		// copies it, so no step of the run inherits them.
+		launch := claimLaunchEnv()
+		ctx, err := newContext(cmd, flags, launch.runPlaced)
 		if errors.Is(err, errStoppedStarting) {
 			// The desktop service stopped before it started.
 			return nil
@@ -1005,7 +987,7 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		if ctx, err = ctx.inLibraryOf(args); err != nil {
 			return err
 		}
-		ctx.runPlaced = runPlaced
+		ctx.launch = launch
 		return runFunc(ctx, args)
 	}
 

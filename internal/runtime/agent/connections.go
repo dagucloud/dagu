@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -143,7 +144,7 @@ func (c *storeConnectionChecker) CheckConnection(ctx context.Context, project st
 	if err := c.load(); err != nil {
 		return fmt.Errorf("connection %q: %w", ref.Name, err)
 	}
-	return connection.Admit(ctx, c.store, project, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
+	return connection.Admit(ctx, c.store, project, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
 }
 
 func (c *storeConnectionChecker) Connections(project string) runtime.Connections {
@@ -351,9 +352,10 @@ func (a *Agent) newRunConnections() runtime.Connections {
 // checkConnections checks every connection the DAG declares, except those
 // checked at use, and, with ai.require_connections in the configuration of ctx,
 // that each model step uses a model connection, an attempt that takes
-// llm.connection one that its CLI can use. It returns the failures
-// together. A workflow test case reads no connection record, as it reads no
-// secret through a provider.
+// llm.connection one that its CLI can use. Then it checks the effort level
+// of each attempt on a model connection against the protocol of its CLI
+// there. It returns the failures together. A workflow test case reads no
+// connection record, as it reads no secret through a provider.
 func (a *Agent) checkConnections(ctx context.Context) error {
 	if a.testSideEffects != nil {
 		return nil
@@ -376,7 +378,7 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			_, err = conn.ProtocolFor(cli)
+			_, err = conn.ProtocolFor(spec.RefConsumer(cli))
 			return err
 		})...)
 	}
@@ -386,7 +388,26 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 			errs = append(errs, a.checkProjectConnection(ctx, project, ref))
 		}
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	conns := a.runConnections()
+	if conns == nil {
+		return nil
+	}
+	// The protocol, and with it the effort levels of a CLI, comes from the
+	// record of the connection, which the load does not read.
+	return errors.Join(spec.ProtocolEffortErrors(a.dag, required, func(use agentcli.ModelConnection) (connection.Protocol, error) {
+		lookup := conns.Connection
+		if src, ok := conns.(inheritedConnectionSource); ok && use.Inherited {
+			lookup = src.InheritedConnection
+		}
+		conn, err := lookup(ctx, use.Name)
+		if err != nil {
+			return "", err
+		}
+		return conn.ProtocolFor(spec.RefConsumer(use.Provider))
+	})...)
 }
 
 // inheritedConnectionSource answers the binding of the DAG's llm.connection

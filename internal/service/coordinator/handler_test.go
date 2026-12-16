@@ -896,7 +896,7 @@ func TestCreateAttemptForTaskKeepsTheSkillsOfTheTask(t *testing.T) {
 	t.Parallel()
 
 	const definition = "name: ask\nsteps:\n  - id: ask\n    action: chat.completion\n    with:\n      provider: local\n      model: m\n      prompt: hi\n      skills: [tone]\n"
-	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
 	tasks := map[string]*dispatch.DispatchTask{
 		"Root": {DAGRunID: "run-root", Target: "ask", Definition: definition},
 		"Sub": {

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -293,3 +294,24 @@ func (c *closingWriter) Flush() {
 
 // Unwrap lets http.ResponseController reach the connection.
 func (c *closingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
+// withoutInputs returns the arguments of a call with no input named in
+// names. Arguments that are not a JSON object come back as they are.
+func withoutInputs(arguments json.RawMessage, names []string) json.RawMessage {
+	var args map[string]json.RawMessage
+	if len(names) == 0 || json.Unmarshal(arguments, &args) != nil {
+		return arguments
+	}
+	count := len(args)
+	for _, name := range names {
+		delete(args, name)
+	}
+	if len(args) == count {
+		return arguments
+	}
+	out, err := json.Marshal(args)
+	if err != nil {
+		return arguments
+	}
+	return out
+}

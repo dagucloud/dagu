@@ -8,6 +8,8 @@
     "allow-set-schedules-paused",
     "allow-save-port",
     "allow-save-coordinator",
+    "allow-switch-profile",
+    "allow-show-profile-path",
     "allow-show-peer-token",
     "allow-show-browser-password",
     "allow-change-browser-password",
@@ -19,6 +21,7 @@
     "allow-read-notifications",
     "allow-set-up-notifications",
     "allow-set-notified",
+    "allow-set-muted",
     "allow-read-messages",
     "allow-set-locale"
   ]

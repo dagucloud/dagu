@@ -310,7 +310,7 @@ func (a *API) requireCalendarWrite(ctx context.Context) error {
 	if err := a.requireDeveloperOrAbove(ctx); err != nil {
 		return err
 	}
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return errCalendarWritesDisabled
 	}
 	if a.calendarStore == nil {

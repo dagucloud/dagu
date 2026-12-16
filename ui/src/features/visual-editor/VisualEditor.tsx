@@ -27,6 +27,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { withLocalHarnesses } from '@/features/dags/components/dag-editor/customActionSchema';
 import { NoticeLine } from '@/features/dags/components/dag-editor/NoticeLine';
 import { useSchema } from '@/contexts/SchemaContext';
+import { useCliProviders } from '@/hooks/useCliProviders';
 import { useI18n } from '@/i18n/I18nProvider';
 import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
@@ -563,12 +564,13 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
   // and the banner names the line of the first YAML error.
   const serverDag = model.ok ? undefined : details;
   const unparsedLine = serverDag ? model.parseErrors[0]?.line : undefined;
+  const clis = useCliProviders();
   const graph = useMemo(
     () =>
       serverDag
         ? buildDetailsGraph(serverDag)
-        : buildCanvasGraph({ model, names, details, issues, overlay }),
-    [serverDag, model, names, details, issues, overlay]
+        : buildCanvasGraph({ model, names, details, issues, overlay, clis }),
+    [serverDag, model, names, details, issues, overlay, clis]
   );
 
   const [selected, setSelected] = useState<StepKey | null>(null);

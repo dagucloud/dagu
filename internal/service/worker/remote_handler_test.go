@@ -985,7 +985,7 @@ func TestLoadDAG(t *testing.T) {
 		loaded, err := handler.loadDAG(context.Background(), task)
 		require.NoError(t, err)
 		t.Cleanup(loaded.cleanup)
-		assert.Equal(t, []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}, loaded.dag.Steps[0].LLM.Skills)
+		assert.Equal(t, []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}, loaded.dag.Steps[0].LLM.Skills)
 	})
 
 	// A task that names its parent's DAG and a worker, but lost the handler
@@ -3360,7 +3360,7 @@ steps:
 // an error that names the restriction.
 // A worker fails a run with an agent.run step at once, before any step
 // runs, when the coordinator that sent it does not state that it runs
-// agent.run on a worker, as one of an older release (Spec 092).
+// agent.run on a worker, as one of an older release (Spec 091).
 func TestHandleStartRefusesAgentRunWithoutCoordinator(t *testing.T) {
 	t.Parallel()
 

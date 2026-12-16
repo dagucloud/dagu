@@ -57,6 +57,9 @@ const (
 	ReasonKeyRejected  Reason = "key_rejected"
 	ReasonModelUnknown Reason = "model_unknown"
 	ReasonRateLimited  Reason = "rate_limited"
+	// ReasonProviderError is the reason of any other answer with a status of
+	// 400 or more.
+	ReasonProviderError Reason = "provider_error"
 )
 
 // Kind is the kind of an attempt that fails with a reason (Spec 091).
@@ -109,6 +112,13 @@ var retryable = map[Reason]bool{
 	ReasonConnectionUnavailable: true,
 	ReasonUpstreamError:         true,
 	ReasonUpstreamTimeout:       true,
+}
+
+// isRetryable reports whether err is a refusal that a later request can
+// pass.
+func isRetryable(err error) bool {
+	failure, ok := errors.AsType[*Failure](err)
+	return ok && retryable[failure.Reason]
 }
 
 // Status returns the HTTP status that the client gets for the reason. An unknown
@@ -206,6 +216,11 @@ func errorBody(protocol connection.Protocol, f *Failure) (string, []byte) {
 	case connection.ProtocolAnthropicMessages:
 		body = map[string]any{"type": "error", "error": map[string]any{
 			"type": "dagu_relay_error", "message": message,
+		}}
+	case connection.ProtocolGeminiGenerateContent:
+		status := f.Reason.Status()
+		body = map[string]any{"error": map[string]any{
+			"code": status, "message": message, "status": googleCode(status),
 		}}
 	default:
 		body = map[string]any{"type": "error", "error": map[string]any{

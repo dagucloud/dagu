@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
   NODE_VERSION: "20"
   GO_LDFLAGS: -s -w
 

@@ -11,13 +11,13 @@ import (
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/harness"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -33,9 +33,9 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return nil, errConnectionsUnavailable
 	}
-	consumer := string(request.Params.Consumer)
-	if !connection.IsModelConsumer(consumer) {
-		return nil, badConnectionRequest(fmt.Sprintf("consumer %q is neither %s nor a CLI with an adapter", consumer, connection.ConsumerChatCompletion))
+	consumer := spec.RefConsumer(request.Params.Consumer)
+	if !consumer.IsModel() {
+		return nil, badConnectionRequest(fmt.Sprintf("consumer %q is neither %s nor a CLI with an adapter", consumer.Name, connection.ChatCompletion.Name))
 	}
 	name := request.Params.Dag
 	if name == "" {
@@ -77,9 +77,10 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 	if err != nil {
 		return nil, fmt.Errorf("failed to list connections: %w", err)
 	}
-	efforts := consumerEfforts(consumer)
 	resp := api.ListModelChoices200JSONResponse{
-		Efforts: efforts, Aliases: nonNil(harness.ModelAliases(consumer)), Connections: []api.ModelChoice{},
+		Efforts:     consumerEfforts(consumer.Name, ""),
+		Aliases:     nonNil(modelAliases(consumer.Name)),
+		Connections: []api.ModelChoice{},
 	}
 	if llm := dag.LLM; llm != nil && llm.Connection != "" {
 		resp.LlmConnection = &llm.Connection
@@ -89,7 +90,7 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 	}
 	for _, conn := range conns {
 		if conn.Provider.HoldsModelKey() && conn.Model != nil {
-			resp.Connections = append(resp.Connections, a.modelChoice(ctx, conn, consumer, efforts))
+			resp.Connections = append(resp.Connections, a.modelChoice(ctx, conn, consumer))
 		}
 	}
 	return resp, nil
@@ -102,13 +103,13 @@ func hasSavedDAG(ctx context.Context, dags *persis.DAGRepository, name string) b
 }
 
 // modelChoice returns conn, a model connection, as a choice of a step of
-// consumer, whose effort levels are efforts. Only a connection that the step
-// can use reads its saved catalog.
-func (a *API) modelChoice(ctx context.Context, conn *connection.Connection, consumer string, efforts []api.EffortLevel) api.ModelChoice {
+// consumer. Only a connection that the step can use reads its saved catalog.
+func (a *API) modelChoice(ctx context.Context, conn *connection.Connection, consumer connection.Consumer) api.ModelChoice {
 	choice := api.ModelChoice{
 		Name:          conn.Name,
 		Preset:        conn.Model.Preset,
 		AllowedModels: nonNil(conn.Model.AllowedModels),
+		Efforts:       []api.EffortLevel{},
 		Models:        []api.ModelChoiceModel{},
 	}
 	protocol, err := conn.ProtocolFor(consumer)
@@ -117,6 +118,7 @@ func (a *API) modelChoice(ctx context.Context, conn *connection.Connection, cons
 		return choice
 	}
 	choice.Protocol = new(api.ModelProtocolName(protocol))
+	choice.Efforts = consumerEfforts(consumer.Name, protocol)
 	if _, ok := conn.Model.ModelsProtocol(); !ok {
 		return choice
 	}
@@ -133,19 +135,37 @@ func (a *API) modelChoice(ctx context.Context, conn *connection.Connection, cons
 	choice.Truncated, choice.RefreshedAt = catalog.Truncated, ptrOf(catalog.RefreshedAt)
 	for _, m := range catalog.Models {
 		choice.Models = append(choice.Models, api.ModelChoiceModel{
-			Id: m.ID, DisplayName: ptrOf(m.DisplayName), Efforts: modelEfforts(efforts, m.Efforts),
+			Id: m.ID, DisplayName: ptrOf(m.DisplayName), Efforts: modelEfforts(choice.Efforts, m.Efforts),
 		})
 	}
 	return choice
 }
 
-// consumerEfforts returns the effort levels that consumer accepts. A chat
-// step takes thinking in place of an effort, so it has none.
-func consumerEfforts(consumer string) []api.EffortLevel {
-	if consumer == connection.ConsumerChatCompletion {
+// modelAliases returns the model aliases that the adapter of the CLI
+// consumer lists (Spec 093 "CLIs"). chat.completion has none.
+func modelAliases(consumer string) []string {
+	if cli, ok := agentcli.Lookup(consumer); ok && cli.Model != nil {
+		return slices.Clone(cli.Model.Aliases)
+	}
+	return nil
+}
+
+// consumerEfforts returns the effort levels that consumer accepts on a
+// connection of protocol, or on any of its protocols when protocol is "",
+// as the load checks a step whose connection it does not read. A chat step
+// takes thinking in place of an effort, so it has none.
+func consumerEfforts(consumer string, protocol connection.Protocol) []api.EffortLevel {
+	if consumer == connection.ChatCompletion.Name {
 		return []api.EffortLevel{}
 	}
-	levels := spec.CLIEffortLevels(consumer)
+	if cli, ok := agentcli.Lookup(consumer); ok && cli.Model != nil {
+		return effortLevels(cli.Model.EffortsOn(protocol))
+	}
+	return effortLevels(agentcli.EffortLevels())
+}
+
+// effortLevels returns levels as effort levels of the API.
+func effortLevels(levels []string) []api.EffortLevel {
 	efforts := make([]api.EffortLevel, len(levels))
 	for i, level := range levels {
 		efforts[i] = api.EffortLevel(level)

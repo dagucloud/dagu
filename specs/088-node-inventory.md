@@ -78,7 +78,7 @@ A record with a field not listed here or under [Nodes](#nodes) is an error.
 | `host` | Host name or IP address. Required |
 | `port` | SSH port, 1 to 65535. Default `22` |
 | `user` | SSH user |
-| `key` | Private key: a path, `{ "file": <path> }`, or `{ "secret": <ref> }` |
+| `key` | Private key, or the public key of a key that ssh-agent holds: a path, `{ "file": <path> }`, or `{ "secret": <ref> }` |
 | `password` | Password: `{ "secret": <ref> }` only |
 | `passphrase` | Passphrase of an encrypted key: `{ "secret": <ref> }` only |
 | `bastion` | Name of another node of the same inventory to connect through |

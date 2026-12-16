@@ -118,8 +118,6 @@ export interface AiStepFacts {
    * included: an entry of its own would replace that block.
    */
   inherited: boolean;
-  /** The step is an agent step that runs with the sandbox. */
-  sandbox: boolean;
 }
 
 /**

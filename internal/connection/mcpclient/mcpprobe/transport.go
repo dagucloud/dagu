@@ -18,7 +18,8 @@ var errOtherURL = errors.New("the request is not to the connection's URL, and wa
 // Transport returns the transport of an MCP client that calls the server
 // at cred.Resource with cred's values (Spec 095 Credentials). It sends a
 // request only to cred.Resource itself, and refuses any other URL without
-// sending it. Each request goes over HTTPS with a verified certificate,
+// sending it. Each request goes over HTTPS with a verified certificate, or
+// over plain HTTP to an http URL of a client of WithPlainHTTP,
 // directly and not through a proxy, on a connection of its own, and a
 // redirect reaches the caller as it is. A dial and its TLS handshake take
 // at most 30 seconds, and a response's headers at most 32 KiB; the
@@ -29,7 +30,7 @@ func (c *Client) Transport(cred connection.StaticCredential) http.RoundTripper {
 	// A tool can take long to answer. The caller's context bounds the wait.
 	base.ResponseHeaderTimeout = 0
 	t := &staticTransport{header: credentialHeader(cred), base: base}
-	if target, err := url.Parse(cred.Resource); err == nil && target.Scheme == "https" && target.Hostname() != "" {
+	if target, err := url.Parse(cred.Resource); err == nil && c.takes(target) {
 		t.target = target.String()
 	}
 	return t

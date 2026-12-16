@@ -993,9 +993,10 @@ func tokenStateError(err error) error {
 }
 
 func pendingTokenState(conn *connection.Connection) *connection.TokenState {
-	if conn.App != "" && conn.Provider.HoldsModelKey() {
+	if conn.App != "" && conn.Provider.HoldsModelKey() || conn.Provider.CloudHeld() {
 		// A connection on a shared key holds no key of its own: the key's
-		// status stands for its own.
+		// status stands for its own. Dagu Cloud holds the account of a
+		// cloud-held connection, which its token requests report on.
 		return &connection.TokenState{ConnectionID: conn.ID, Status: connection.TokenStatusConnected}
 	}
 	return &connection.TokenState{ConnectionID: conn.ID, Status: connection.TokenStatusPending}

@@ -45,7 +45,7 @@ use tauri::{
 
 use crate::{startup, tray};
 use policy::Destination;
-pub(crate) use policy::{ask, chose, open};
+pub(crate) use policy::{ask, chose, open, reveal};
 #[cfg(all(test, unix))]
 pub(crate) use socket::testing;
 pub(crate) use socket::{Binding, DesktopRoute, Listed, Locator, Refusal, Report};
@@ -203,12 +203,17 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             crate::notify::read_notifications,
             crate::notify::set_up_notifications,
             crate::notify::set_notified,
+            crate::notify::set_muted,
+            startup::switch::switch_profile,
+            startup::switch::show_profile_path,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
             #[cfg(unix)]
             crate::tools::cli::install_cli,
             #[cfg(unix)]
             crate::tools::mcp::set_up_mcp_client,
+            #[cfg(unix)]
+            crate::tools::mcp::read_mcp_clients,
             #[cfg(feature = "probe")]
             crate::probe::probe,
         ])
@@ -399,6 +404,16 @@ pub(crate) fn reload(app: &AppHandle) {
     }
 }
 
+/// Opens the start page in each window of Dagu, as when Dagu serves another
+/// profile, whose pages differ.
+pub(crate) fn open_start_page(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.navigate(start_url());
+        }
+    }
+}
+
 /// Closes each window of Dagu, as when none can sign in.
 pub(crate) fn close(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
@@ -469,6 +484,8 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
                     "__LOCALE__",
                     &serde_json::to_string(crate::i18n::locale()).expect("a string is JSON"),
                 )
+                // The app sets up MCP clients on macOS and Linux only.
+                .replace("__MCP__", if cfg!(unix) { "true" } else { "false" })
                 .replace(
                     "/* desktop keys */",
                     include_str!("../../../splash/keys.js"),

@@ -26,6 +26,13 @@ func TestStructuredAnswer(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"ok":true}`, string(answer))
 
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "```JSON\n{\"ok\":true}\n```"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	_, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "```JSON5\n```"})
+	assert.Error(t, err)
+
 	_, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "I cannot help"})
 	assert.Error(t, err)
 }

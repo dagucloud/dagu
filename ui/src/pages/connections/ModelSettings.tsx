@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
+import { useCliProviders } from '@/hooks/useCliProviders';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { fetchWithTimeout } from '@/lib/requestTimeout';
@@ -160,7 +161,8 @@ export function ModelSettings({
 }): React.ReactElement {
   const { ts } = useI18n();
   const protocols = Object.entries(connection.protocols ?? {});
-  const consumers = worksWith(connection);
+  const clis = useCliProviders();
+  const consumers = worksWith(connection, clis ?? []);
 
   return (
     <section className="card-obsidian space-y-3 p-3 text-sm">

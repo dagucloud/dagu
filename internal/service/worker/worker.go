@@ -28,7 +28,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
@@ -222,27 +221,10 @@ func NewWorker(
 	return w
 }
 
-// sandboxMode returns the worker's sandbox.mode, or empty when it sets none.
-// The coordinator gives a run with a sandboxed agent step only to a worker
-// with a mode.
-func (w *Worker) sandboxMode() string {
-	if w.cfg == nil {
-		return ""
-	}
-	return string(w.cfg.Sandbox.Mode)
-}
-
 // Start begins the worker's operation, launching multiple polling goroutines.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
 		return w.labelErr
-	}
-	// A worker reports its sandbox mode only when its sandboxed agent steps
-	// can use it.
-	if w.cfg != nil {
-		if _, err := sandbox.CheckSandbox(w.cfg); err != nil {
-			return err
-		}
 	}
 	logger.Info(ctx, "Starting worker",
 		tag.WorkerID(w.id),
@@ -257,8 +239,8 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	internalCtx, cancel := context.WithCancel(ctx)
 	internalCtx = opencodehost.WithHost(internalCtx, w.openCodeHost)
 	if w.cfg != nil {
-		// Each run executes with the configuration the worker checked, also
-		// when the caller's context carries none, as an embedded worker's.
+		// Each run executes with the configuration of the worker, also when
+		// the caller's context carries none, as an embedded worker's.
 		internalCtx = config.WithConfig(internalCtx, w.cfg)
 	}
 	w.stopCancel = cancel
@@ -334,7 +316,6 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			}
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
-			poller.sandboxMode = w.sandboxMode()
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -1111,8 +1092,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		Environment:         coordinator.ProcessEnvironment(),
 		// The worker runs the tasks of every project, and takes tasks
 		// only from coordinators that serve every project.
-		Projects:    true,
-		SandboxMode: w.sandboxMode(),
+		Projects: true,
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

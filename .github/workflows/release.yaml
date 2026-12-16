@@ -357,6 +357,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/linux-packages.yaml
+    # A called job sees the secrets of its environment only when its caller
+    # passes secrets on.
+    secrets: inherit
 
   # Builds Dagu Desktop around the published binaries, attaches its
   # installers, and moves the updater feed, see desktop-release.yaml. It runs
@@ -371,6 +374,9 @@ jobs:
     uses: ./.github/workflows/desktop-release.yaml
     with:
       tag: ${{ github.ref_name }}
+    # The signing secrets belong to the release environment; see
+    # linux-packages.
+    secrets: inherit
 
   # Publishes an SPDX SBOM next to each archive as <archive>.spdx.json. It
   # reads the archives the release already carries and no job needs it, so it

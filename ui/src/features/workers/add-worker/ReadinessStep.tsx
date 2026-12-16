@@ -8,9 +8,10 @@ import {
   WorkerAccessReason,
   type components,
 } from '@/api/v1/schema';
+import { CommandBlock } from '@/components/SetupSteps';
 import { I18nText } from '@/i18n/I18nText';
 import { joinHostPort } from './address';
-import { CommandBlock, ReasonLinks, reasonText } from './parts';
+import { ReasonLinks, reasonText } from './parts';
 
 type CoordinatorReadiness = components['schemas']['CoordinatorJoinReadiness'];
 type Report = components['schemas']['JoinReadinessReport'];

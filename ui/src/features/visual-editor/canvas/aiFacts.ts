@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { CONNECTION_PROPERTY } from '@/features/dags/components/dag-editor/connectionSchema';
+import type { CliProvider } from '@/lib/cliProviders';
 import type { ModelDefaults, StepView } from '../contracts';
 import { stepValueMerged } from '../doc';
 import { aiActionOf } from '../inspector/sections/ai/sections';
 import {
   MODEL_PROPERTY,
   PROVIDER_PROPERTY,
-  stepConsumer,
+  stepCli,
 } from '../inspector/widgets/modelStep';
 import {
   NO_SHARED_GROUPS,
@@ -21,7 +22,6 @@ import type { AiStepFacts, SlotEntry, StepModelFacts } from './types';
 
 /** The keys of a chat step's `with` that are not keys of its `llm` block. */
 const MESSAGE_KEYS = ['prompt', 'messages'];
-const SANDBOX_KEY = 'sandbox';
 const MERGE_KEY = '<<';
 
 type Values = Record<string, unknown>;
@@ -86,19 +86,18 @@ function chatLlm(values: Values, dag: Values | undefined): Values {
 
 /**
  * The model of an agent step (Spec 093 Keys). A step with no `connection`
- * key takes the DAG's `llm.connection` when its provider is a CLI with an
- * adapter, and a step with no `model` key on that connection takes
- * `llm.model`.
+ * key takes the DAG's `llm.connection` when cli, the built-in CLI that it
+ * runs, has an adapter, and a step with no `model` key on that connection
+ * takes `llm.model`.
  */
 function agentModel(
   values: Values,
-  defaults: ModelDefaults | undefined
+  defaults: ModelDefaults | undefined,
+  cli: CliProvider | undefined
 ): StepModelFacts {
   const provider = text(values[PROVIDER_PROPERTY]);
   const dag = defaults?.llm?.connection ?? '';
-  const adapter =
-    stepConsumer('agent.run', provider, defaults) !== null &&
-    !defaults?.harnesses?.includes(provider);
+  const adapter = (cli?.protocols.length ?? 0) > 0;
   const connection =
     values[CONNECTION_PROPERTY] === undefined && adapter
       ? dag
@@ -115,14 +114,16 @@ function agentModel(
 /**
  * What the slots of a chat or agent step show, or undefined for a step of
  * another action. It reads the step and the DAG's `llm` block as the loader
- * does, without the defaults of the project, which only the server knows.
- * With `docText`, the YAML of the DAG, the merge keys of the step apply,
- * a step whose YAML gives no map has no slots, and an entry that YAML
- * nodes share points at the notice of its group in the form.
+ * does with clis, the built-in CLIs, without the defaults of the project,
+ * which only the server knows. With `docText`, the YAML of the DAG, the
+ * merge keys of the step apply, a step whose YAML gives no map has no
+ * slots, and an entry that YAML nodes share points at the notice of its
+ * group in the form.
  */
 export function readAiFacts(
   step: StepView,
   defaults: ModelDefaults | undefined,
+  clis: readonly CliProvider[] | undefined,
   docText?: string
 ): AiStepFacts | undefined {
   const action = aiActionOf(step);
@@ -144,14 +145,14 @@ export function readAiFacts(
     inherited || docText === undefined
       ? NO_SHARED_GROUPS
       : sharedGroups(step, docText, action, values);
+  const cli = stepCli(action, values[PROVIDER_PROPERTY], clis, defaults);
   return {
     model:
       action === 'chat.completion'
         ? modelOf(llm)
-        : agentModel(values, defaults),
-    tools: own(toolEntries(action, llm, shared)),
+        : agentModel(values, defaults, cli),
+    tools: own(toolEntries(action, llm, shared, cli)),
     skills: own(skillEntries(llm, shared)),
     inherited,
-    sandbox: action === 'agent.run' && values[SANDBOX_KEY] === true,
   };
 }

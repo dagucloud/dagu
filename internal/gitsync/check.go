@@ -227,6 +227,16 @@ func redactCredentials(err error, cfg *Config) error {
 	return &redactedError{msg: msg, err: err}
 }
 
+// redactToken returns text without token, raw or as the HTTP basic
+// credentials it is sent as with user.
+func redactToken(text, user, token string) string {
+	if token == "" {
+		return text
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
+	return strings.ReplaceAll(strings.ReplaceAll(text, basic, "REDACTED"), token, "REDACTED")
+}
+
 // urlUserinfo matches the scheme of a URL in a text and all of the URL up
 // to its last "@", where its user information may end: in a URL that does
 // not parse, it may hold a "/".
@@ -248,10 +258,7 @@ var urlParseError = regexp.MustCompile(`parse "([^"]*@[^"]*)"`)
 // name a repository URL that has since changed.
 func redactCredentialText(text string, cfg *Config) string {
 	text = redactRepoCredentials(text, cfg.Repository)
-	if token := cfg.Auth.Token; token != "" {
-		basic := base64.StdEncoding.EncodeToString([]byte(tokenAuthUser + ":" + token))
-		text = strings.ReplaceAll(strings.ReplaceAll(text, basic, "REDACTED"), token, "REDACTED")
-	}
+	text = redactToken(text, tokenAuthUser, cfg.Auth.Token)
 	if m := urlParseError.FindStringSubmatch(text); m != nil {
 		return "the repository URL is not a valid Git URL: " + DisplayURL(m[1])
 	}

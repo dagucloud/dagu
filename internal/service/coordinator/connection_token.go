@@ -123,7 +123,7 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	key := connection.Key{Project: project, Name: ref.Name}
 
 	if req.GetCheckOnly() {
-		err := connection.Admit(ctx, h.connectionStore, project, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
+		err := connection.Admit(ctx, h.connectionStore, project, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
 		if err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
@@ -305,6 +305,16 @@ func (h *Handler) workerConnectionConsumers(ctx context.Context, reported []stri
 		return legacyConnectionConsumers
 	}
 	return nil
+}
+
+// withLegacyConsumers returns record with the consumers of an older worker
+// when a coordinator that predates connection consumers wrote only the flag
+// for a worker with a certificate.
+func withLegacyConsumers(record dispatch.WorkerHeartbeatRecord) dispatch.WorkerHeartbeatRecord {
+	if len(record.ConnectionConsumers) == 0 && record.ConnectionTokens && record.CertificateID != "" {
+		record.ConnectionConsumers = legacyConnectionConsumers
+	}
+	return record
 }
 
 // declaredConnection returns the connection named name that dag declares.

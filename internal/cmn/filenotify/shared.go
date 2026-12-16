@@ -171,10 +171,16 @@ func (w *sharedWatcher) Add(name string) error {
 	real := resolve(name)
 	// Another watcher's Add may wait on a stalled file system; this one
 	// gives up after a while, so its caller can stop or try again later.
+	// A free op is taken first: a select with both cases ready picks at
+	// random, so a late wake-up must not report busy when nothing is.
 	select {
 	case s.op <- struct{}{}:
-	case <-time.After(s.addWait):
-		return errSharedWatcherBusy
+	default:
+		select {
+		case s.op <- struct{}{}:
+		case <-time.After(s.addWait):
+			return errSharedWatcherBusy
+		}
 	}
 	defer func() { <-s.op }()
 	s.mu.Lock()

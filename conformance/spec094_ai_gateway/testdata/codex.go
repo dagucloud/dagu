@@ -17,11 +17,11 @@ import (
 var providerConfig = regexp.MustCompile(`^model_providers\.dagu=\{.*base_url="([^"]*)".*env_key="([^"]*)"`)
 
 // codex is a fake Codex CLI. It writes the variables that the adapter sets
-// or removes, and its arguments, to cli.txt in its working directory, and
-// prints the relay secret to stderr. It sends one Responses request with
-// the model of --model to the base_url of the provider dagu that a
-// --config value defines, with the variable of its env_key as the bearer
-// key. It prints the answer to stdout, and exits 1 when the answer is not
+// or removes, the entries and the config.toml of its CODEX_HOME, and its
+// arguments, to cli.txt in its working directory, and prints the relay
+// secret to stderr. It sends one Responses request with the model of
+// --model to the base_url of the provider dagu that config.toml defines,
+// with the variable of its env_key as the bearer key. It prints the answer to stdout, and exits 1 when the answer is not
 // 200. With --json, as an agent.run step runs it, it reads its prompt from
 // stdin, adds a line to calls.txt, and prints the answer as the agent
 // message of a stream of JSON events instead. A prompt turns:<n> makes it
@@ -53,19 +53,25 @@ func main() {
 		_, _ = fmt.Fprintln(calls, "call")
 		_ = calls.Close()
 	}
+	home := os.Getenv("CODEX_HOME")
+	config, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil {
+		fail(err)
+	}
+	settings := strings.Split(strings.TrimSpace(string(config)), "\n")
 	var baseURL, keyEnv, model string
+	for _, setting := range settings {
+		if m := providerConfig.FindStringSubmatch(setting); m != nil {
+			baseURL, keyEnv = m[1], m[2]
+		}
+	}
 	for i := 1; i+1 < len(os.Args); i++ {
-		switch os.Args[i] {
-		case "--config":
-			if m := providerConfig.FindStringSubmatch(os.Args[i+1]); m != nil {
-				baseURL, keyEnv = m[1], m[2]
-			}
-		case "--model":
+		if os.Args[i] == "--model" {
 			model = os.Args[i+1]
 		}
 	}
 	if baseURL == "" {
-		fail(fmt.Errorf("no provider dagu in %q", os.Args[1:]))
+		fail(fmt.Errorf("no provider dagu in %q", settings))
 	}
 	secret := os.Getenv(keyEnv)
 
@@ -74,11 +80,16 @@ func main() {
 		fmt.Fprintf(&report, "%s=%s\n", name, os.Getenv(name))
 	}
 	fmt.Fprintf(&report, "base_url=%s\nsecret=%s\n", baseURL, secret)
-	entries, err := os.ReadDir(os.Getenv("CODEX_HOME"))
+	entries, err := os.ReadDir(home)
 	if err != nil {
 		fail(err)
 	}
-	fmt.Fprintf(&report, "config_entries=%d\n", len(entries))
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	fmt.Fprintf(&report, "config_entries=%s\n", strings.Join(names, ","))
+	fmt.Fprintf(&report, "config=%s\n", strings.Join(settings, " "))
 	fmt.Fprintf(&report, "args=%s\n", strings.Join(os.Args[1:], " "))
 	if err := os.WriteFile("cli.txt", []byte(report.String()), 0o600); err != nil {
 		fail(err)

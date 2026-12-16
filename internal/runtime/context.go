@@ -14,7 +14,7 @@ import (
 
 // ErrAgentRunWithoutCoordinator refuses agent.run on a worker whose
 // coordinator does not state that it runs agent.run there, as one of an
-// older release (Spec 092).
+// older release (Spec 091).
 var ErrAgentRunWithoutCoordinator = errors.New("the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator")
 
 // Type aliases for execution package types.
@@ -84,6 +84,8 @@ var (
 	WithTriggerType = runctx.WithTriggerType
 	// WithTriggerActor sets the attributable trigger actor.
 	WithTriggerActor = runctx.WithTriggerActor
+	// WithA2AContextID sets the contextId of the run's A2A task.
+	WithA2AContextID = runctx.WithA2AContextID
 	// WithRunStartedAt sets the recorded DAG-run start timestamp.
 	WithRunStartedAt = runctx.WithRunStartedAt
 	// WithScheduleTime sets the logical schedule time.
@@ -160,9 +162,6 @@ var (
 	WithDAGRunArtifactDir = runctx.WithDAGRunArtifactDir
 	// WithWorkDir sets the per-DAG-run working directory path.
 	WithWorkDir = runctx.WithWorkDir
-	// WithPrivateDir sets the private folder of the run, which holds its
-	// work directory.
-	WithPrivateDir = runctx.WithPrivateDir
 	// WithArtifactDir sets the per-DAG-run artifact directory path.
 	WithArtifactDir = runctx.WithArtifactDir
 	// WithRuntimeProfile sets selected runtime profile metadata.
@@ -172,11 +171,6 @@ var (
 	// WithRunSecrets sets the holder of the registry secrets that a step
 	// fetches when it starts.
 	WithRunSecrets = runctx.WithRunSecrets
-	// WithAgentStart sets the record of the start of an agent CLI of the
-	// run.
-	WithAgentStart = runctx.WithAgentStart
-	// NewAgentStart returns a record of the start of an agent CLI.
-	NewAgentStart = runctx.NewAgentStart
 )
 
 // LogWriterFactory is re-exported from execution package

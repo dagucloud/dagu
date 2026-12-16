@@ -197,7 +197,7 @@ func TestConnectionModelFlags(t *testing.T) {
 			},
 		},
 		{name: "BothKeyFlags", args: []string{"--key-stdin", "--no-key"}, wantErr: "pass --key-stdin or --no-key, not both"},
-		{name: "BadAuth", args: []string{"--auth", "openai-chat=basic"}, wantErr: "--auth openai-chat: the form must be x-api-key or bearer"},
+		{name: "BadAuth", args: []string{"--auth", "openai-chat=basic"}, wantErr: "--auth openai-chat: the form must be x-api-key, x-goog-api-key, or bearer"},
 		{name: "NoEquals", args: []string{"--base-url", "https://proxy.example.com"}, wantErr: `--base-url "https://proxy.example.com" must be PROTOCOL=URL`},
 		{name: "Twice", args: []string{"--auth", "openai-chat=bearer", "--auth", "openai-chat=x-api-key"}, wantErr: "--auth openai-chat is given more than once"},
 	}

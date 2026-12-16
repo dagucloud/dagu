@@ -184,37 +184,6 @@ func TestConfigSchemaWorkerLabels(t *testing.T) {
 	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, "worker:\n  labels:\n    zone: [a, b]\n")))
 }
 
-// The schema accepts the block sandbox that the loader accepts, and refuses
-// what stops the loader (Spec 103, "Host configuration").
-func TestConfigSchemaSandbox(t *testing.T) {
-	t.Parallel()
-
-	resolved := mustResolveConfigSchema(t)
-	for _, doc := range []string{
-		"sandbox:\n  mode: user\n",
-		"sandbox:\n  mode: user\n  uid: 10001\n",
-		"sandbox:\n  mode: user\n  size: 1024\n",
-	} {
-		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
-	}
-	for _, doc := range []string{
-		"sandbox:\n  mode: user\n  gid: 10001\n",
-		"sandbox:\n  mode: user\n  uid: 10001\n  gid: 10001\n",
-		"sandbox:\n  uid: 10001\n",
-		"sandbox: {}\n",
-		"sandbox:\n  mode: user\n  uid: 0\n",
-		"sandbox:\n  mode: user\n  uid: 4294967295\n",
-		"sandbox:\n  mode: user\n  uid: \"10001\"\n",
-		"sandbox:\n  mode: user\n  size: 0\n",
-		"sandbox:\n  mode: user\n  size: 1025\n",
-		"sandbox:\n  mode: maybe\n",
-		"sandbox:\n  mode: off\n",
-		"sandbox:\n  mode: user\n  uid: 10001\n  groups: [1]\n",
-	} {
-		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
-	}
-}
-
 func TestConfigSchemaSecretFiles(t *testing.T) {
 	t.Parallel()
 

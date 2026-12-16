@@ -14,14 +14,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::i18n::{t, tf};
 use crate::service::{self, settings};
 
 /// The `paths.*` settings that the app reads.
 pub(super) const DATA_DIR: &str = "paths.data_dir";
-const DAGS_DIR: &str = "paths.dags_dir";
+pub(super) const DAGS_DIR: &str = "paths.dags_dir";
 const PROJECTS_DIR: &str = "paths.projects_dir";
 const SUSPEND_FLAGS_DIR: &str = "paths.suspend_flags_dir";
 /// The folder of suspend flags in the data folder, unless the profile sets
@@ -76,6 +76,9 @@ pub(super) struct Report {
 #[derive(Debug, Deserialize)]
 pub(super) struct Eligibility {
     pub(super) verdict: Verdict,
+    /// The condition that decided the verdict.
+    #[serde(default)]
+    pub(super) reason: String,
     /// Why the profile does not open in the window, empty when it does.
     #[serde(default)]
     pub(super) message: String,
@@ -118,10 +121,11 @@ pub(super) fn separate_profile(desktop: &Path) -> Result<Report, String> {
 }
 
 /// Records report as the desktop profile in the settings file of the
-/// Desktop folder desktop, with the fingerprint of its store key. It first
-/// copies the legacy suspend flags of the profile into its suspend flags
-/// folder, so that the workflows they suspend stay suspended.
-pub(super) fn record(desktop: &Path, report: &Report) -> Result<(), String> {
+/// Desktop folder desktop, with the fingerprint of its store key, and
+/// returns the profile it replaced, as it was recorded. It first copies the
+/// legacy suspend flags of the profile into its suspend flags folder, so
+/// that the workflows they suspend stay suspended.
+pub(super) fn record(desktop: &Path, report: &Report) -> Result<Option<Value>, String> {
     if let Some(legacy) = &report.legacy_suspend_flags_dir {
         let flags = report.suspend_flags_dir()?;
         copy_suspend_flags(Path::new(legacy), &flags).map_err(|err| {
@@ -137,8 +141,9 @@ pub(super) fn record(desktop: &Path, report: &Report) -> Result<(), String> {
         "paths": report.paths,
         "environment": report.kept,
     });
+    let mut previous = None;
     settings::update(&service::settings_file(desktop), |settings| {
-        settings::set_profile(settings, profile);
+        previous = settings::set_profile(settings, profile);
         if let (Some(data_dir), Some(fingerprint)) = (
             report.paths.get(DATA_DIR),
             report.store_key_fingerprint.as_deref(),
@@ -147,7 +152,8 @@ pub(super) fn record(desktop: &Path, report: &Report) -> Result<(), String> {
         }
         true
     })
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?;
+    Ok(previous)
 }
 
 /// Reports whether id is a profile ID.

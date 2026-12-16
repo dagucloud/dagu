@@ -64,7 +64,10 @@ type remoteConnections struct {
 	// servesMCP is set when the coordinator stated, with the task, that it
 	// serves the MCP gateway of steps on workers.
 	servesMCP bool
-	now       func() time.Time
+	// connectionsOff is set when this worker's experimental_connections is
+	// off, which turns off every MCP server of its steps, inline ones too.
+	connectionsOff bool
+	now            func() time.Time
 
 	mu    sync.Mutex
 	gates map[tokenKey]*oauthrefresh.Gate
@@ -178,8 +181,13 @@ func (c *remoteConnections) ModelGateway(_, dagName string) runtime.ModelGateway
 // MCPGateway returns the MCP gateway of the run: the coordinator's, which
 // holds the credentials, for the run of a dispatched attempt (Spec 095 "On a
 // Worker"). Under a coordinator that does not serve it, and for a child DAG
-// in the process of its parent, it refuses every step.
+// in the process of its parent, it refuses every connection. While the
+// worker's connections are off, the run has none, so no step reaches an MCP
+// server.
 func (c *remoteConnections) MCPGateway() runtime.MCPGateway {
+	if c.connectionsOff {
+		return nil
+	}
 	if c.inParentProcess {
 		return refusedMCPGateway{err: errChildMCPServers}
 	}

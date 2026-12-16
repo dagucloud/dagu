@@ -1,0 +1,13 @@
+dag: children.yaml
+cases:
+  - name: child mocks
+    children:
+      call:
+        mocks:
+          build: {stdout: built}
+          deploy:
+            exit_code: 1
+        real: [lint]
+      queue: {}
+    expect:
+      status: succeeded

@@ -79,6 +79,7 @@ type Served = {
   remoteAccess?: object;
   keys?: object;
   attention?: object;
+  sync?: object;
   failing?: string;
 };
 
@@ -87,19 +88,22 @@ const requestNames: Record<string, keyof Served> = {
   '/license/remote-access': 'remoteAccess',
   '/api-keys': 'keys',
   '/connection-attention': 'attention',
+  '/sync/config': 'sync',
 };
 
 const noKeys = { apiKeys: [] };
 const mcpKey = { apiKeys: [{ id: 'k1', allowedSurfaces: ['mcp'] }] };
 const noneSignedIn = { needsReconnect: 0, signedIn: 0 };
+const syncOff = { enabled: false, source: 'settings' };
 
 // Answers each request from `served`, with no API keys or signed-in
-// connections unless
-// it names some; `failing` names a request that errors.
+// connections, and git sync off, unless it names some; `failing` names a
+// request that errors.
 function serve(served: Served) {
   const answers: Served = {
     keys: noKeys,
     attention: noneSignedIn,
+    sync: syncOff,
     ...served,
   };
   useQueryMock.mockImplementation((path, init) => {
@@ -174,6 +178,7 @@ describe('useGettingStarted', () => {
       'run',
       'create',
       'schedule',
+      'git',
       'alert',
       'ai',
     ]);
@@ -182,6 +187,7 @@ describe('useGettingStarted', () => {
         { id: 'run', done: false, exampleFile: 'example-06-retry-on-failure' },
         {},
         {},
+        { id: 'git', done: false },
         { id: 'alert', canConnect: true, canAddChannel: true },
         { id: 'ai', done: false, canUseCloud: true, canCreateKey: true },
       ],
@@ -244,7 +250,7 @@ describe('useGettingStarted', () => {
       { active: true, perPage: 1, remoteNode: 'local' },
     ]);
     expect(result.current).toMatchObject({
-      steps: [{}, { done: true }, { id: 'schedule', done: false }, {}, {}],
+      steps: [{}, { done: true }, { id: 'schedule', done: false }, {}, {}, {}],
     });
   });
 
@@ -281,6 +287,45 @@ describe('useGettingStarted', () => {
     const { result } = renderGettingStarted();
 
     expect(stepIDs(result.current)).toEqual(['run', 'create', 'schedule']);
+    expect(requests().filter(([path]) => path === '/sync/config')).toEqual([]);
+  });
+
+  it.each([
+    ['set up', { enabled: true, source: 'settings' }, true],
+    ['set up in config.yaml', { enabled: true, source: 'config' }, true],
+    ['off', syncOff, false],
+  ])('counts git sync %s', (_, sync, done) => {
+    serve({ sample: list(examples), channels: { channels: [] }, sync });
+
+    const { result } = renderGettingStarted();
+
+    const steps =
+      result.current.status === 'visible' ? result.current.steps : [];
+    expect(steps.find((step) => step.id === 'git')).toEqual({
+      id: 'git',
+      done,
+    });
+  });
+
+  // Admins cannot set up in the UI a git sync that config.yaml turns off.
+  it.each([
+    [
+      'config.yaml turns it off',
+      { sync: { enabled: false, source: 'config' } },
+    ],
+    ['its settings cannot be read', { failing: 'sync' }],
+  ])('leaves out git sync when %s', (_, served) => {
+    serve({ sample: list(examples), channels: { channels: [] }, ...served });
+
+    const { result } = renderGettingStarted();
+
+    expect(stepIDs(result.current)).toEqual([
+      'run',
+      'create',
+      'schedule',
+      'alert',
+      'ai',
+    ]);
   });
 
   it('counts an API key that MCP clients may use as a connected AI app', () => {
@@ -289,7 +334,7 @@ describe('useGettingStarted', () => {
     const { result } = renderGettingStarted();
 
     expect(result.current).toMatchObject({
-      steps: [{}, {}, {}, {}, { id: 'ai', done: true }],
+      steps: [{}, {}, {}, {}, {}, { id: 'ai', done: true }],
     });
   });
 
@@ -314,7 +359,7 @@ describe('useGettingStarted', () => {
         { remoteNode: 'local' },
       ]);
       expect(result.current).toMatchObject({
-        steps: [{}, {}, {}, {}, { id: 'ai', done, canUseCloud: true }],
+        steps: [{}, {}, {}, {}, {}, { id: 'ai', done, canUseCloud: true }],
       });
     }
   );
@@ -352,7 +397,7 @@ describe('useGettingStarted', () => {
     const { result } = renderGettingStarted();
 
     expect(result.current).toMatchObject({
-      steps: [{}, {}, {}, {}, { id: 'ai', done: true }],
+      steps: [{}, {}, {}, {}, {}, { id: 'ai', done: true }],
     });
   });
 
@@ -372,6 +417,7 @@ describe('useGettingStarted', () => {
         'run',
         'create',
         'schedule',
+        'git',
         'alert',
       ]);
     }
@@ -414,6 +460,7 @@ describe('useGettingStarted', () => {
       sample: list([dag('etl', { ran: true, schedule: true })]),
       channels: { channels: [{ id: 'slack' }] },
       keys: mcpKey,
+      sync: { enabled: true, source: 'settings' },
     });
     const { result, unmount } = renderGettingStarted();
     expect(result.current.status).toBe('hidden');
@@ -455,7 +502,7 @@ describe('useGettingStarted', () => {
 
     renderGettingStarted({ remoteNode: 'edge' });
 
-    expect(requests()).toHaveLength(3);
+    expect(requests()).toHaveLength(4);
     for (const [, query] of requests()) {
       expect(query.remoteNode).toBe('edge');
     }
@@ -479,7 +526,7 @@ describe('useGettingStarted', () => {
         requests().filter(([path]) => path === '/connection-attention')
       ).toEqual([['/connection-attention', { remoteNode: 'local' }]]);
       expect(result.current).toMatchObject({
-        steps: [{}, {}, {}, {}, { id: 'account', done }, {}],
+        steps: [{}, {}, {}, {}, {}, { id: 'account', done }, {}],
       });
     });
 

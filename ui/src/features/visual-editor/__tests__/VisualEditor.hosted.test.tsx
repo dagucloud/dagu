@@ -18,6 +18,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus } from '@/api/v1/schema';
 import {
@@ -68,6 +69,11 @@ import {
 } from '../testing/fixtures';
 import { VisualEditor, type VisualEditorProps } from '../VisualEditor';
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock(
   '@monaco-editor/react',
   async () => (await import('../inspector/__tests__/monacoMock')).monacoModule
@@ -235,7 +241,11 @@ function clickForm() {
 }
 
 function wrap(node: ReactNode) {
-  return <UserPreferencesProvider>{node}</UserPreferencesProvider>;
+  return (
+    <MemoryRouter>
+      <UserPreferencesProvider>{node}</UserPreferencesProvider>
+    </MemoryRouter>
+  );
 }
 
 function renderEditor(props: HarnessProps) {
@@ -2096,7 +2106,7 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
     '  - name: ask',
     '    action: agent.run',
     '    with:',
-    '      provider: claude',
+    '      provider: tooled',
     '      connection: main',
     '      model: opus',
     '      prompt: hi',
@@ -2120,6 +2130,7 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
         name: 'main',
         preset: 'anthropic',
         allowedModels: [],
+        efforts: [],
         models: [{ id: 'opus', displayName: 'Opus', efforts: [] }],
         truncated: false,
       },
@@ -2208,7 +2219,7 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
   // as the canvas shows them.
   it('focuses an MCP server of a step whose provider a merge gives', () => {
     const text = [
-      'x-agent: &agent { provider: claude }',
+      'x-agent: &agent { provider: tooled }',
       'steps:',
       '  - name: ask',
       '    action: agent.run',

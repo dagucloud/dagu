@@ -22,6 +22,7 @@ import {
   ProjectContext,
   type ProjectContextValue,
 } from '@/contexts/ProjectContext';
+import { CLI_PROVIDERS } from '@/test/cliProviders';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
 
@@ -247,6 +248,7 @@ function renderAt(path: string, projects: ProjectContextValue = PROJECTS) {
 
 beforeEach(() => {
   mocks.routes = {
+    'GET /cli-providers': () => ({ providers: CLI_PROVIDERS }),
     'GET /connection-providers': () => PROVIDERS,
     'GET /connections': () => ({ connections: [] }),
   };
@@ -453,9 +455,7 @@ describe('model connection page', () => {
     renderAt('/connections/openai-team');
 
     expect(await screen.findByText(/^Key set Nov \d, 2026/)).toBeVisible();
-    expect(
-      screen.getByText('chat.completion, codex, opencode, pi')
-    ).toBeVisible();
+    expect(await screen.findByText('chat.completion, paired')).toBeVisible();
     expect(await screen.findByText(/^14 models, read Nov/)).toBeVisible();
     expect(screen.getByText(/the provider answered 503/)).toBeVisible();
     for (const action of ['Rotate key', 'Reload', 'Test', 'Remove']) {
@@ -655,8 +655,10 @@ describe('connections list', () => {
       await screen.findByRole('link', { name: 'openai-team' })
     ).closest('tr')!;
     expect(row).toHaveTextContent('Model API · anthropic');
-    expect(row).toHaveTextContent(
-      /Key set Nov \d, 2026 \d\d:\d\d · Works with chat.completion, claude, opencode, pi/
+    await waitFor(() =>
+      expect(row).toHaveTextContent(
+        /Key set Nov \d, 2026 \d\d:\d\d · Works with chat.completion, tooled/
+      )
     );
     expect(within(row).getByText('Key rejected')).toBeVisible();
   });

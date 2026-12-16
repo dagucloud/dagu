@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -399,7 +400,8 @@ type ssh struct {
 	Host string `yaml:"host,omitempty"`
 	// Port is the SSH port (can be string or number).
 	Port types.PortValue `yaml:"port,omitempty"`
-	// Key is a private key path, {file: <path>}, or {secret: <ref>}.
+	// Key is a key path, {file: <path>}, or {secret: <ref>}: a private key, or
+	// the public key of a key that ssh-agent holds.
 	Key any `yaml:"key,omitempty"`
 	// Password is a string or {secret: <ref>}.
 	Password any `yaml:"password,omitempty"`
@@ -427,7 +429,8 @@ type bastion struct {
 	Port types.PortValue `yaml:"port,omitempty"`
 	// User is the bastion SSH user.
 	User string `yaml:"user,omitempty"`
-	// Key is a private key path, {file: <path>}, or {secret: <ref>}.
+	// Key is a key path, {file: <path>}, or {secret: <ref>}: a private key, or
+	// the public key of a key that ssh-agent holds.
 	Key any `yaml:"key,omitempty"`
 	// Password is a string or {secret: <ref>}.
 	Password any `yaml:"password,omitempty"`
@@ -1174,11 +1177,12 @@ func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 			if provider == "" || strings.Contains(provider, "${") {
 				continue
 			}
-			if err := ir.HarnessMCPProviderError(provider, dag.Harnesses[provider]); err != nil {
+			harness, err := agentcli.Resolve(provider, dag.Harnesses).HarnessMCP()
+			if err != nil {
 				add(prefix+"provider", err)
 				continue
 			}
-			for _, key := range ir.HarnessMCPRefusedOptions(provider, attempt) {
+			for _, key := range harness.RefusedOptions(attempt) {
 				add(prefix+key, ir.HarnessMCPOptionConflict(key))
 			}
 			for _, key := range ir.HarnessMCPSwitchValues(attempt) {
@@ -1399,6 +1403,7 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
+		s.errs = append(s.errs, validateCLIMCPSecrets(s.result)...)
 	}
 
 	if s.result.RestartPolicy.Enabled() && s.result.RestartWait < time.Second {
@@ -4082,7 +4087,7 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 			return nil
 		}
 	}
-	if ir.IsBuiltinCLIHarnessProvider(providerName) {
+	if _, ok := agentcli.Lookup(providerName); ok {
 		return nil
 	}
 	return fmt.Errorf("harness: unknown provider %q", providerName)
@@ -4124,7 +4129,16 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 		{current.Wait, dest.HandlerOn.Wait},
 	} {
 		authored, effective := pair[0], pair[1]
-		if authored == nil || effective == nil || authored.ExecutorConfig.Type != "harness" {
+		if authored == nil || effective == nil {
+			continue
+		}
+		// A handler of another action, agent.run included, which compiles
+		// to harness, names none of the skills of an inherited harness.run
+		// handler.
+		if authored.ExecutorConfig.Type != "harness" || authored.AgentRun != nil {
+			if authored.ExecutorConfig.Type != "" {
+				effective.HarnessSkills = nil
+			}
 			continue
 		}
 		if authored.HarnessMCPServers != nil && len(authored.HarnessMCPServers) == 0 {
@@ -4134,6 +4148,8 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 		if !ok {
 			continue
 		}
+		// The list replaces the inherited one, skill names included.
+		effective.HarnessSkills = authored.HarnessSkills
 		skills, err := ir.ParseHarnessSkills(raw)
 		if err == nil && len(skills) == 0 {
 			effective.ExecutorConfig.Config = cloneMap(effective.ExecutorConfig.Config)

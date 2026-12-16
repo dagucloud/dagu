@@ -34,10 +34,10 @@ func CacheCost(s *Skill) int64 { return cacheCost("", s) }
 func AroundReadFiles(t *testing.T, before, after func()) {
 	t.Helper()
 	orig := readFiles
-	readFiles = func(ctx context.Context, dir, name string, entries []entry, issues []Issue) (*Skill, error) {
+	readFiles = func(ctx context.Context, loc location, name string, entries []entry, issues []Issue) (*Skill, error) {
 		before()
 		defer after()
-		return orig(ctx, dir, name, entries, issues)
+		return orig(ctx, loc, name, entries, issues)
 	}
 	t.Cleanup(func() { readFiles = orig })
 }
