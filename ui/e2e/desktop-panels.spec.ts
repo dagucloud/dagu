@@ -17,6 +17,8 @@ const notifications = {
   permission: 'allowed',
   settings: 'System Settings',
   muted: [] as string[],
+  mutedWorkflows: [] as string[],
+  mutedWorkspaces: [] as string[],
 };
 
 // Load the bundled desktop pages with their native command boundary stubbed.
@@ -436,6 +438,50 @@ test('settings turns off the notices of one status @webkit', async ({
   await expect.poll(() => saved).toEqual([{ key: 'succeeded', on: false }]);
   await expect(succeeded).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: /^Failed/ })).toBeChecked();
+});
+
+// Each muted workflow and workspace has an Unmute button, which leaves the
+// focus on the next one.
+test('settings unmutes a muted workflow or workspace @webkit', async ({
+  page,
+}) => {
+  const saved: unknown[] = [];
+  const muted = { workflow: ['etl'], workspace: ['ops'] };
+  await openPanel(
+    page,
+    'settings',
+    (command, args) => {
+      if (command === 'read_settings') return settings;
+      saved.push(args);
+      const { kind, name } = args!.source as {
+        kind: keyof typeof muted;
+        name: string;
+      };
+      muted[kind] = muted[kind].filter((listed) => listed !== name);
+      return null;
+    },
+    () => ({
+      ...notifications,
+      mutedWorkflows: muted.workflow,
+      mutedWorkspaces: muted.workspace,
+    })
+  );
+  const hint = page.locator('#muted-hint');
+  await expect(hint).toHaveText(messages.messages['notifications.mutedHint']);
+
+  await page.getByRole('button', { name: 'Unmute etl' }).click();
+
+  await expect
+    .poll(() => saved)
+    .toEqual([{ source: { kind: 'workflow', name: 'etl' }, muted: false }]);
+  await expect(page.getByRole('button', { name: 'Unmute etl' })).toHaveCount(0);
+  const ops = page.getByRole('button', { name: 'Unmute ops' });
+  await expect(ops).toBeFocused();
+
+  await ops.click();
+
+  await expect(hint).toHaveText(messages.messages['notifications.mutedNone']);
+  expect(saved).toHaveLength(2);
 });
 
 test('welcome asks to allow notifications, then opens their settings @webkit', async ({

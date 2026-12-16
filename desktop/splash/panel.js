@@ -14,7 +14,7 @@ function showValue(id, value, placeholder) {
 // Shows whether the OS shows the app's notifications, and what turns them
 // on: the OS's question while the user was never asked, else its settings.
 // A page with a switch for each status of a run shows which are on, and
-// Settings, once a notice opened it there, shows the notifications.
+// Settings scrolls to them when a notice opened it there.
 function showNotifications({
   permission,
   settings,
