@@ -1476,23 +1476,23 @@ The built-in agent CLIs. A CLI with protocols has a model adapter: it uses them 
 
 | CLI | `agent.run` | Protocols | `effort` | Built-in tools | `skills` | `harness.run` skills | Keys not taken |
 |-----|-------------|-----------|----------|----------------|----------|----------------------|----------------|
-| `aider` | text | `openai-chat`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; None on `anthropic-messages`; None on `gemini-generate-content` | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema` |
-| `amp` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
-| `claude` | driven | `anthropic-messages` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search`, `shell` | Folders | Yes | None |
-| `cline` | driven | `anthropic-messages`, `openai-chat`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh` | `read`, `write+edit`, `search` | Folders | Yes | `output_schema` |
-| `codex` | driven | `openai-responses` | `low`, `medium`, `high`, `xhigh`, `max` | `write+edit`, `shell`; `shell` not with `write+edit` | Tools | Yes | None |
-| `copilot` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search` | Tools | Yes | `output_schema` |
-| `cursor` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
-| `deepseek` | driven | `openai-chat`, `openai-responses`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high`, `xhigh` on `gemini-generate-content` | `read`, `write`, `edit`, `search` | Folders | No | `system`, `output_schema` |
-| `droid` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh` | `read`, `write`, `edit`, `search` | Tools | Yes | `output_schema` |
-| `gemini` | driven | `gemini-generate-content` | `low`, `medium`, `high` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
-| `goose` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | None | `write`, `edit` | Folders | Yes | None |
-| `kilo` | driven | `anthropic-messages`, `openai-responses`, `gemini-generate-content`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high` on `gemini-generate-content` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
-| `kiro` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
-| `omp` | text | None | None | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
-| `opencode` | driven | `anthropic-messages`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
-| `pi` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search` | Tools | Yes | `output_schema` |
-| `qwen` | driven | `openai-chat`, `anthropic-messages` | None | `read`, `write+edit`, `shell` | Tools | Yes | None |
+| `aider` | text | `openai-chat`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; None on `anthropic-messages`; None on `gemini-generate-content` | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema` |
+| `amp` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `connection`, `model`, `effort` |
+| `claude` | driven | `anthropic-messages` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search`, `shell` | Folders | Yes | `session_config` |
+| `cline` | driven | `anthropic-messages`, `openai-chat`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh` | `read`, `write+edit`, `search` | Folders | Yes | `session_config`, `output_schema` |
+| `codex` | driven | `openai-responses` | `low`, `medium`, `high`, `xhigh`, `max` | `write+edit`, `shell`; `shell` not with `write+edit` | Tools | Yes | `session_config` |
+| `copilot` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search` | Tools | Yes | `session_config`, `output_schema` |
+| `cursor` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `connection`, `model`, `effort` |
+| `deepseek` | driven | `openai-chat`, `openai-responses`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high`, `xhigh` on `gemini-generate-content` | `read`, `write`, `edit`, `search` | Folders | No | `system`, `session_config`, `output_schema` |
+| `droid` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh` | `read`, `write`, `edit`, `search` | Tools | Yes | `session_config`, `output_schema` |
+| `gemini` | driven | `gemini-generate-content` | `low`, `medium`, `high` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `session_config`, `output_schema` |
+| `goose` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | None | `write`, `edit` | Folders | Yes | `session_config` |
+| `kilo` | driven | `anthropic-messages`, `openai-responses`, `gemini-generate-content`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high` on `gemini-generate-content` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `session_config`, `output_schema` |
+| `kiro` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `connection`, `model`, `effort` |
+| `omp` | text | None | None | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `connection`, `model`, `effort` |
+| `opencode` | driven | `anthropic-messages`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `session_config`, `output_schema` |
+| `pi` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search` | Tools | Yes | `session_config`, `output_schema` |
+| `qwen` | driven | `openai-chat`, `anthropic-messages` | None | `read`, `write+edit`, `shell` | Tools | Yes | `session_config` |
 
 <!-- END agent CLIs -->
 
