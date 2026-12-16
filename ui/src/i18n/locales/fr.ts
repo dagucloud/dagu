@@ -982,7 +982,6 @@ export const baseFrench = {
   'Last 7 days': '7 derniers jours',
   'Last Run': 'Dernière exécution',
   'Last secret rotation:': 'Dernier renouvellement du secret\u00a0:',
-  'Last Sync': 'Dernière synchronisation',
   'Last Triggered': 'Dernier déclenchement',
   'Last triggered:': 'Dernier déclenchement\u00a0:',
   'Last updated:': 'Dernière mise à jour\u00a0:',
@@ -2710,7 +2709,6 @@ export const baseFrench = {
   'Dequeue {count} Runs': 'Retirer {count} exécutions de la file d’attente',
   'Environment variable is supplied by a run':
     'La variable d’environnement est fournie par une exécution',
-  'Every {count} seconds': 'Intervalle\u00a0: {count}\u00a0s',
   executable: 'exécutable',
   'Full access including user management':
     'Accès complet, y compris la gestion des utilisateurs',

@@ -152,6 +152,8 @@ beforeEach(() => {
   const configQuery = {
     data: {
       enabled: true,
+      repository: 'repo',
+      branch: 'main',
       pushEnabled: true,
     },
     mutate: mocks.mutateConfig,
@@ -162,14 +164,26 @@ beforeEach(() => {
 });
 
 describe('GitSyncPage', () => {
-  it('hides connection testing from non-admin users', async () => {
+  it('opens the settings from the header', async () => {
+    mocks.isAdmin = true;
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(screen.getByTitle('Configuration'));
+    await user.click(screen.getByRole('button', { name: 'Git sync settings' }));
 
     expect(
-      screen.queryByRole('button', { name: 'Test connection' })
+      screen.getByRole('dialog', { name: 'Git sync settings' })
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Test connection' })
+    ).toBeEnabled();
+  });
+
+  it('keeps the settings from users who are not admins', () => {
+    renderPage();
+
+    expect(
+      screen.queryByRole('button', { name: 'Git sync settings' })
     ).not.toBeInTheDocument();
   });
 
@@ -214,18 +228,15 @@ describe('GitSyncPage', () => {
     await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
 
     expect(
-      screen.getByRole('dialog', { name: 'Git sync settings' })
+      screen.getByRole('dialog', { name: 'Set up Git sync' })
     ).toBeVisible();
-    expect(screen.getByLabelText('Repository')).toHaveValue('');
-    expect(
-      screen.getByRole('switch', { name: 'Sync with a Git repository' })
-    ).toBeChecked();
+    expect(screen.getByLabelText('Repository URL')).toHaveValue('');
 
     await user.type(
-      screen.getByLabelText('Repository'),
+      screen.getByLabelText('Repository URL'),
       'https://github.com/acme/dags.git'
     );
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
     expect(screen.getByText('Enter a token to sync.')).toBeVisible();
 
     const saved = {
@@ -234,7 +245,7 @@ describe('GitSyncPage', () => {
     };
     mocks.put.mockResolvedValue({ data: saved });
     await user.type(screen.getByLabelText('Token'), 'ghp_new');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
 
     await waitFor(() =>
       expect(mocks.showToast).toHaveBeenCalledWith('Git sync settings saved')
@@ -345,13 +356,16 @@ describe('GitSyncPage', () => {
     expect(screen.getByRole('note')).toHaveTextContent(
       'git_sync in the server’s config.yaml or the DAGU_GITSYNC_* environment variables set these settings.'
     );
-    expect(screen.getByLabelText('Repository')).toHaveValue(
+    expect(screen.getByLabelText('Repository URL')).toHaveValue(
       'https://github.com/acme/dags.git'
     );
-    expect(screen.getByLabelText('Repository')).toBeDisabled();
+    expect(screen.getByLabelText('Repository URL')).toBeDisabled();
     expect(
       screen.queryByRole('button', { name: 'Save' })
     ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Test connection' })
+    ).toBeEnabled();
   });
 });

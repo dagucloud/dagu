@@ -11462,6 +11462,8 @@ export interface components {
             cloudConnected: boolean;
             /** @description Dagu Console's page that links GitHub accounts to the workspace, present while the server is connected to Dagu Cloud */
             consoleUrl?: string;
+            /** @description Dagu Console's address that starts linking a GitHub account to the workspace on GitHub, present while the server is connected to Dagu Cloud */
+            installUrl?: string;
             accounts: components["schemas"]["SyncGitHubAccount"][];
         };
         SyncGitHubAccount: {
@@ -11473,6 +11475,8 @@ export interface components {
             statusReason?: string;
             /** @description The name of the project's connection to the account, if it has one */
             connection?: string;
+            /** @description GitHub's page where the account's owner chooses the repositories that Dagu Cloud's GitHub App reaches, when Dagu Cloud names it */
+            configureUrl?: string;
         };
         SyncGitHubRepositories: {
             repositories: components["schemas"]["SyncGitHubRepository"][];

@@ -961,7 +961,6 @@ export const baseJapanese = {
   'Last 7 days': '過去 7 日間',
   'Last Run': '最終実行',
   'Last secret rotation:': '最終シークレットローテーション:',
-  'Last Sync': '最終同期',
   'Last Triggered': '最終トリガー',
   'Last triggered:': '最終トリガー:',
   'Last updated:': '最終更新日:',
@@ -2664,7 +2663,6 @@ export const baseJapanese = {
   'Dequeue {count} Run': 'DAG 実行を {count} 件キューから削除',
   'Dequeue {count} Runs': 'DAG 実行を {count} 件キューから削除',
   'Environment variable is supplied by a run': '環境変数は実行時に指定されます',
-  'Every {count} seconds': '{count} 秒ごと',
   executable: '実行可能',
   'Full access including user management':
     'ユーザー管理を含むすべてのアクセス権',

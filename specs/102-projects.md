@@ -1226,7 +1226,12 @@ Rules:
   only.
 - An admin reads the GitHub accounts that Dagu Cloud holds for the
   server's workspace, `GET /sync/github-accounts`, each with the project's
-  connection to it, and the repositories an account reaches,
+  connection to it and, when Dagu Cloud names a page of GitHub,
+  `configureUrl`, where the account's owner chooses the repositories that
+  the app reaches. The answer also gives `consoleUrl`, Dagu Console's page
+  of the workspace's GitHub accounts, and `installUrl`, which starts
+  linking one on GitHub. Both name the server's workspace, so Dagu Console
+  asks a person signed in to another workspace to switch first. An admin also reads the repositories an account reaches,
   `GET /sync/github-accounts/{accountId}/repositories`, up to 1,000.
   `POST /sync/github-accounts/{accountId}/connection` adds an account to
   the project as the connection `github-<login>`, with a number added when
@@ -1236,12 +1241,18 @@ Rules:
   audited. On a server without projects, the default project's
   connections are those of the global workspace. These paths answer `503`
   on a server without connections.
-- The settings dialog offers a GitHub account first on a server connected
-  to Dagu Cloud. The admin picks an account, then one of its
-  repositories, whose default branch becomes the branch. Without a Dagu
-  Cloud connection the dialog names the settings page that makes one, and
-  with no GitHub account it links to Dagu Console's page that links one,
-  and reads the accounts again when the window regains focus.
+- The settings dialog starts from where the repository is: GitHub, first
+  on a server connected to Dagu Cloud, or a Git URL with a token or an SSH
+  key. For GitHub the admin picks an account, then one of its
+  repositories, whose default branch becomes the branch. The list links
+  to `configureUrl`, or else to Dagu Console, to choose the repositories
+  the app reaches. Without a Dagu Cloud connection the dialog names the
+  settings page that makes one. It links a GitHub account through
+  `installUrl`, with a button when the workspace has none, and reads the
+  accounts and the repositories again when the window regains focus.
+- A first setup publishes edits unless the admin turns that off, folds
+  the folder, commit author, auto-sync, and node inventory options, and
+  shows no switch that turns the sync off.
 - Settings set in the UI or API are kept with the project's settings. The
   credentials are encrypted with the server's key, and no response returns
   them. A server that cannot resolve its key still starts: it saves
