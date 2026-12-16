@@ -103,7 +103,9 @@ files.
 as GitHub Actions and GitLab show as per-case results.
 --keep keeps each case directory and reports its path. -v also prints the
 steps the default mock replaced, the waits approved automatically, and the
-notifications each case would have sent.
+notifications each case would have sent. Without --run and --update, a COVER
+line counts the steps and handlers that no case reached, and those that the
+cases reaching them leave unasserted; -v names them.
 
 --init writes the test file of the DAG file given as the one argument, with
 default_mock: {}, a mock for each step that the default mock cannot handle,
@@ -183,7 +185,7 @@ func runTest(ctx *Context, args []string) error {
 	}
 
 	out := ctx.Command.OutOrStdout()
-	report := &testReport{out: out, color: paletteFor(out), verbose: opts.verbose}
+	report := &testReport{out: out, color: paletteFor(out), verbose: opts.verbose, coverage: opts.run == nil && !opts.update}
 	switch {
 	case opts.json:
 		report.json = newJSONTestReport()
@@ -533,6 +535,7 @@ func runTestFile(ctx *Context, file testFileRef, opts testOptions, report *testR
 			return context.Cause(ctx)
 		}
 		result.file = file.report
+		result.dag = testReportPath(loaded.DAGPath)
 		if outcome != nil && result.result() == resultInvalid {
 			outcome.reason = keptInvalid
 		}
@@ -610,6 +613,9 @@ func runTestCase(ctx *Context, file *dagtest.File, c dagtest.Case, opts testOpti
 	default:
 		result.expect = expect(c.Expect, tc, status)
 		result.failures = tc.check(result.expect, status)
+		if unfinishedRun(status) == nil {
+			result.coverage = tc.coverage(result.expect)
+		}
 	}
 	return result
 }

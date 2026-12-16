@@ -836,8 +836,6 @@ export const baseEnglish = {
   'Full view': 'Full view',
   'Generate HMAC': 'Generate HMAC',
   'Git Sync': 'Git Sync',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     '{project} project defaults inherited by its workflows',
@@ -1196,7 +1194,6 @@ export const baseEnglish = {
   'Terminal is turned off': 'Terminal is turned off',
   'Set {setting} on the server to enable it.':
     'Set {setting} on the server to enable it.',
-  'Git sync is not configured': 'Git sync is not configured',
   'No active queues': 'No active queues',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.',
@@ -3316,6 +3313,10 @@ export const baseEnglish = {
     'Define steps in YAML. Each step runs a command.',
   'Open Workflows': 'Open Workflows',
   'Scheduling guide': 'Scheduling guide',
+  'Sync workflows with Git': 'Sync workflows with Git',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.',
+  'Set up Git sync': 'Set up Git sync',
   'Connect an account': 'Connect an account',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',

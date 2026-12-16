@@ -103,6 +103,7 @@ Run and step metadata:
 | `${context.step.repeat_index}` | Zero-based execution index of a step with `repeat_policy`; also `DAG_RUN_STEP_REPEAT_INDEX` |
 | `${context.trigger.type}` | Run trigger type when trigger metadata is available |
 | `${context.trigger.actor}` | Trigger actor when trigger metadata includes one |
+| `${context.a2a.context_id}` | `contextId` of the A2A task of a run an A2A client started: the one the client sent, else the run ID; also `DAGU_A2A_CONTEXT_ID`. The client chooses it, so read `"$DAGU_A2A_CONTEXT_ID"` in shell |
 
 Path metadata:
 

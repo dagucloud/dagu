@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"testing/iotest"
@@ -51,6 +52,62 @@ func TestService_StartWithOverlongInterval(t *testing.T) {
 
 	require.NoError(t, impl.Start(t.Context()))
 	require.NoError(t, impl.Stop())
+}
+
+// UpdateConfig ends the auto sync of the settings it replaces, also one
+// that a start in flight began after the caller's Stop, so the next Start
+// runs the new settings instead of finding the old loop running.
+func TestService_UpdateConfigEndsAutoSync(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{Enabled: true, Repository: "r", Branch: "main",
+		AutoSync: AutoSyncConfig{Enabled: true, Interval: 3600}}
+	impl, _ := newTestService(t, cfg)
+	require.NoError(t, impl.Start(t.Context()))
+
+	next := *cfg
+	next.AutoSync.Interval = 60
+	require.NoError(t, impl.UpdateConfig(t.Context(), &next))
+	ended := make(chan struct{})
+	go func() {
+		impl.loops.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the auto sync of the replaced settings still runs")
+	}
+	require.NoError(t, impl.Start(t.Context()))
+	require.NoError(t, impl.Stop())
+}
+
+// A change of repository replaces the clone whole: a clone that cannot be
+// moved aside stays as it is, and the change is refused.
+func TestService_UpdateConfigKeepsCloneOnFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the process cannot write")
+	}
+	t.Parallel()
+	impl, _ := newTestService(t, testCfgReadOnly)
+	clone := impl.gitClient.repoPath
+	head := filepath.Join(clone, ".git", "HEAD")
+	require.NoError(t, os.MkdirAll(filepath.Dir(head), 0o750))
+	require.NoError(t, os.WriteFile(head, []byte("ref: refs/heads/main\n"), 0o600))
+	require.NoError(t, os.Chmod(filepath.Dir(clone), 0o500))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(clone), 0o750) })
+
+	next := *testCfgReadOnly
+	next.Repository = "other"
+	require.Error(t, impl.UpdateConfig(t.Context(), &next))
+	assert.FileExists(t, head)
+	current, err := impl.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "r", current.Repository)
+
+	require.NoError(t, os.Chmod(filepath.Dir(clone), 0o750))
+	require.NoError(t, impl.UpdateConfig(t.Context(), &next))
+	assert.NoDirExists(t, clone)
+	assert.NoDirExists(t, clone+".previous")
 }
 
 func TestSelectRepoWikiDirCompatibility(t *testing.T) {

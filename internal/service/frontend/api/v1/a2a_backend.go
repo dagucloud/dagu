@@ -4,6 +4,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -181,7 +182,9 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 		func(req *intake.QueueRequest) {
 			req.TriggerSubject = triggerSubject(adm.Subject)
 			req.RetryDisabled = true
-			req.A2AContextID = adm.ContextID
+			// Stored even when the message has none, so every attempt of the
+			// run reads the contextId GetTask reports, a resume included.
+			req.A2AContextID = cmp.Or(adm.ContextID, adm.RunID)
 		})
 	return invalidParams(ctx, err)
 }

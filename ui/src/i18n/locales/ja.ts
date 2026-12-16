@@ -845,8 +845,6 @@ export const baseJapanese = {
   'Full view': '全画面表示',
   'Generate HMAC': 'HMAC を生成',
   'Git Sync': 'Git 同期',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git 同期により、ワークフロー定義と Wiki ページをリモートの Git リポジトリと同期できます。サーバー設定で構成してください。',
   Global: 'グローバル',
   '{project} project defaults inherited by its workflows':
     '{project} プロジェクトのワークフローに継承されるデフォルト',
@@ -1212,7 +1210,6 @@ export const baseJapanese = {
   'Terminal is turned off': 'ターミナルは無効です',
   'Set {setting} on the server to enable it.':
     'サーバーで {setting} を設定すると有効になります。',
-  'Git sync is not configured': 'Git 同期は設定されていません',
   'No active queues': 'アクティブなキューはありません',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     'サーバー設定で定義したキューと、実行中または待機中の実行があるキューがここに表示されます。',
@@ -3349,6 +3346,10 @@ export const baseJapanese = {
     'YAML でステップを定義します。各ステップはコマンドを 1 つ実行します。',
   'Open Workflows': 'ワークフローを開く',
   'Scheduling guide': 'スケジュールのガイド',
+  'Sync workflows with Git': 'Git でワークフローを同期',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'DAG と Wiki ページを GitHub などの Git リポジトリに置きます。変更をプルし、ここでの編集をコミットとして公開できます。',
+  'Set up Git sync': 'Git 同期を設定',
   'Connect an account': 'アカウントを接続',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',

@@ -857,8 +857,6 @@ export const baseGerman = {
   'Full view': 'Vollansicht',
   'Generate HMAC': 'HMAC erzeugen',
   'Git Sync': 'Git-Abgleich',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Der Git-Abgleich gleicht Ablauf-Definitionen und Wiki-Seiten mit einem entfernten Git-Repository ab. Einrichten in den Server-Einstellungen.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Vorgaben des Projekts {project}, die seine Abläufe erben',
@@ -1225,7 +1223,6 @@ export const baseGerman = {
   'Terminal is turned off': 'Terminal ist abgeschaltet',
   'Set {setting} on the server to enable it.':
     'Zum Einschalten {setting} auf dem Server setzen.',
-  'Git sync is not configured': 'Git-Abgleich ist nicht eingerichtet',
   'No active queues': 'Keine aktiven Warteschlangen',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     'Hier erscheinen die in der Serverkonfiguration definierten Warteschlangen sowie jede mit laufenden oder wartenden Läufen.',
@@ -3359,6 +3356,10 @@ export const baseGerman = {
     'Schritte in YAML definieren. Jeder Schritt führt einen Befehl aus.',
   'Open Workflows': 'Abläufe öffnen',
   'Scheduling guide': 'Anleitung Zeitpläne',
+  'Sync workflows with Git': 'Workflows mit Git synchronisieren',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'Bewahren Sie DAGs und Wiki-Seiten in einem Git-Repository auf, etwa auf GitHub: Pullen Sie Änderungen daraus, und veröffentlichen Sie hier vorgenommene Änderungen als Commits.',
+  'Set up Git sync': 'Git-Sync einrichten',
   'Connect an account': 'Konto verbinden',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Melden Sie sich einmal bei einem OAuth-Konto an, damit Abläufe seine APIs und MCP-Tools über seinen Namen aufrufen.',

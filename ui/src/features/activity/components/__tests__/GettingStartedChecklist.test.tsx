@@ -182,6 +182,14 @@ describe('GettingStartedChecklist', () => {
     ).toHaveAttribute('href', '/connections?workspace=ops');
   });
 
+  it('links the git sync step to its page', () => {
+    renderChecklist([{ id: 'git', done: false }]);
+
+    expect(
+      screen.getByRole('link', { name: 'Set up Git sync' })
+    ).toHaveAttribute('href', '/git-sync');
+  });
+
   it('points at the Workflows page without the sample', () => {
     renderChecklist([{ id: 'run', done: false }]);
 

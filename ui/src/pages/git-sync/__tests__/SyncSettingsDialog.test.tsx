@@ -4,16 +4,37 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SyncAuthConfigType, type components } from '@/api/v1/schema';
+import {
+  SyncAuthConfigType,
+  SyncConfigResponseSource,
+  SyncGitHubAccountStatus,
+  type components,
+} from '@/api/v1/schema';
 import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 type SyncConfig = components['schemas']['SyncConfigResponse'];
 
-const client = vi.hoisted(() => ({ PUT: vi.fn() }));
+const client = vi.hoisted(() => ({ PUT: vi.fn(), POST: vi.fn() }));
+// The answer of each query by its path; an absent one is still loading.
+const queries = vi.hoisted(
+  () => ({}) as Record<string, { data?: unknown; error?: unknown }>
+);
 
 vi.mock('@/hooks/api', () => ({
   useClient: () => client,
+  useQuery: (path: string, init: unknown) =>
+    init === null ? {} : { mutate: vi.fn(), ...queries[path] },
 }));
+
+const ACCOUNTS_PATH = '/sync/github-accounts';
+const REPOSITORIES_PATH = '/sync/github-accounts/{accountId}/repositories';
+const CONSOLE_URL = 'https://console.dagu.sh/settings/github';
+
+const ACME = {
+  accountId: '42',
+  login: 'acme',
+  status: SyncGitHubAccountStatus.connected,
+};
 
 const STORED: SyncConfig = {
   enabled: true,
@@ -25,12 +46,20 @@ const STORED: SyncConfig = {
   autoSync: { enabled: true, onStartup: false, interval: 600 },
   commit: { authorName: 'Ops', authorEmail: 'ops@example.com' },
   inventoryPath: '',
+  source: SyncConfigResponseSource.settings,
+};
+
+// Settings of a project never set up.
+const UNSET: SyncConfig = {
+  enabled: false,
+  branch: '',
+  source: SyncConfigResponseSource.settings,
 };
 
 function renderDialog(config: SyncConfig = STORED) {
   const onSaved = vi.fn();
   const onClose = vi.fn();
-  render(
+  const dialog = () => (
     <SyncSettingsDialog
       open
       config={config}
@@ -42,7 +71,10 @@ function renderDialog(config: SyncConfig = STORED) {
       onSaved={onSaved}
     />
   );
-  return { onSaved, onClose };
+  const { rerender } = render(dialog());
+  // Renders the dialog again, with the queries' answers as they are now.
+  const refresh = () => rerender(dialog());
+  return { onSaved, onClose, refresh };
 }
 
 function sentBody() {
@@ -52,6 +84,9 @@ function sentBody() {
 beforeEach(() => {
   vi.clearAllMocks();
   client.PUT.mockResolvedValue({ data: STORED });
+  for (const path of Object.keys(queries)) delete queries[path];
+  // Without Dagu Cloud, the form keeps to its token and SSH settings.
+  queries[ACCOUNTS_PATH] = { data: { cloudConnected: false, accounts: [] } };
 });
 
 describe('SyncSettingsDialog', () => {
@@ -167,5 +202,287 @@ describe('SyncSettingsDialog', () => {
     expect(onSaved).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Repository')).toHaveValue(STORED.repository);
+  });
+
+  // A first setup on a server connected to Dagu Cloud starts from GitHub:
+  // the admin picks a repository of the account, the branch follows it, and
+  // the save adds the account to the project before saving the sync.
+  it('sets up a sync with a GitHub account of Dagu Cloud', async () => {
+    queries[ACCOUNTS_PATH] = {
+      data: { cloudConnected: true, consoleUrl: CONSOLE_URL, accounts: [ACME] },
+    };
+    queries[REPOSITORIES_PATH] = {
+      data: {
+        repositories: [
+          {
+            fullName: 'acme/dags',
+            url: 'https://github.com/acme/dags.git',
+            defaultBranch: 'trunk',
+            private: true,
+          },
+          {
+            fullName: 'acme/tools',
+            url: 'https://github.com/acme/tools.git',
+            defaultBranch: 'main',
+            private: false,
+          },
+        ],
+      },
+    };
+    client.POST.mockResolvedValue({ data: { connection: 'github-acme' } });
+    const user = userEvent.setup();
+    const { onSaved } = renderDialog(UNSET);
+
+    expect(
+      screen.getByRole('combobox', { name: 'Authentication' })
+    ).toHaveTextContent('GitHub account through Dagu Cloud');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByText('Choose a repository.')).toBeVisible();
+
+    await user.type(screen.getByLabelText('Repository'), 'dag');
+    expect(screen.queryByText('acme/tools')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /acme\/dags/ }));
+    expect(screen.getByLabelText('Branch')).toHaveValue('trunk');
+    await user.click(
+      screen.getByRole('switch', {
+        name: 'Publish edits made in Dagu to the repository',
+      })
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(client.POST).toHaveBeenCalledWith(
+      '/sync/github-accounts/{accountId}/connection',
+      {
+        params: { path: { accountId: '42' }, query: { remoteNode: 'local' } },
+        body: { write: true },
+      }
+    );
+    expect(sentBody()).toMatchObject({
+      repository: 'https://github.com/acme/dags.git',
+      branch: 'trunk',
+      pushEnabled: true,
+      auth: { type: 'connection', connection: 'github-acme' },
+    });
+  });
+
+  // With no GitHub account in the workspace, the form names the page that
+  // links one, and saves nothing.
+  it('links to Dagu Console when the workspace has no GitHub account', async () => {
+    queries[ACCOUNTS_PATH] = {
+      data: { cloudConnected: true, consoleUrl: CONSOLE_URL, accounts: [] },
+    };
+    const user = userEvent.setup();
+    renderDialog(UNSET);
+
+    expect(screen.getByRole('link', { name: 'Dagu Console' })).toHaveAttribute(
+      'href',
+      CONSOLE_URL
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByText('Choose a GitHub account.')).toBeVisible();
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(client.PUT).not.toHaveBeenCalled();
+  });
+
+  // A save that keeps the saved connection, with no more access than it
+  // has, or that turns the sync off, needs no answer from Dagu Cloud. A
+  // sync turned off whose account has no connection keeps the stored one.
+  it.each([
+    ['keeps its connection', true, 'github-acme'],
+    ['turns the sync off', false, 'github-acme'],
+    ['turns off a sync whose connection is gone', false, undefined],
+  ])('asks Dagu Cloud nothing for a save that %s', async (_, enabled, held) => {
+    queries[ACCOUNTS_PATH] = {
+      data: {
+        cloudConnected: true,
+        consoleUrl: CONSOLE_URL,
+        accounts: [{ ...ACME, connection: held }],
+      },
+    };
+    queries[REPOSITORIES_PATH] = {
+      data: {
+        repositories: [
+          {
+            fullName: 'acme/dags',
+            url: 'https://github.com/acme/dags.git',
+            defaultBranch: 'main',
+            private: false,
+          },
+        ],
+      },
+    };
+    const user = userEvent.setup();
+    const { onSaved } = renderDialog({
+      ...STORED,
+      auth: { type: SyncAuthConfigType.connection, connection: 'github-acme' },
+    });
+
+    if (!enabled) {
+      await user.click(
+        screen.getByRole('switch', { name: 'Sync with a Git repository' })
+      );
+    }
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(sentBody()).toMatchObject({ enabled, auth: { type: 'connection' } });
+    expect(sentBody().auth.connection).toBe(held);
+  });
+
+  // Another account reaches other repositories, so picking one drops the
+  // repository of the account before it.
+  it('asks for a repository of the account picked', async () => {
+    queries[ACCOUNTS_PATH] = {
+      data: {
+        cloudConnected: true,
+        consoleUrl: CONSOLE_URL,
+        accounts: [
+          { ...ACME, connection: 'github-acme' },
+          {
+            accountId: '7',
+            login: 'globex',
+            status: SyncGitHubAccountStatus.connected,
+          },
+        ],
+      },
+    };
+    queries[REPOSITORIES_PATH] = { data: { repositories: [] } };
+    const user = userEvent.setup();
+    renderDialog({
+      ...STORED,
+      auth: { type: SyncAuthConfigType.connection, connection: 'github-acme' },
+    });
+
+    await user.click(screen.getByRole('combobox', { name: 'GitHub account' }));
+    await user.click(screen.getByRole('option', { name: 'globex' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(screen.getByText('Choose a repository.')).toBeVisible();
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(client.PUT).not.toHaveBeenCalled();
+  });
+
+  it('keeps the authentication in use when the accounts arrive', async () => {
+    delete queries[ACCOUNTS_PATH];
+    const user = userEvent.setup();
+    const { refresh } = renderDialog(UNSET);
+
+    await user.type(
+      screen.getByLabelText('Repository'),
+      'https://example.com/acme/dags.git'
+    );
+    queries[ACCOUNTS_PATH] = {
+      data: { cloudConnected: true, consoleUrl: CONSOLE_URL, accounts: [ACME] },
+    };
+    refresh();
+
+    expect(screen.getByLabelText('Repository')).toHaveValue(
+      'https://example.com/acme/dags.git'
+    );
+    expect(screen.getByLabelText('Token')).toBeVisible();
+  });
+
+  it('asks again for an account picked that is gone', async () => {
+    const globex = {
+      accountId: '7',
+      login: 'globex',
+      status: SyncGitHubAccountStatus.connected,
+    };
+    const acme = { ...ACME, connection: 'github-acme' };
+    queries[ACCOUNTS_PATH] = {
+      data: {
+        cloudConnected: true,
+        consoleUrl: CONSOLE_URL,
+        accounts: [acme, globex],
+      },
+    };
+    queries[REPOSITORIES_PATH] = { data: { repositories: [] } };
+    const user = userEvent.setup();
+    const { refresh } = renderDialog({
+      ...STORED,
+      auth: { type: SyncAuthConfigType.connection, connection: 'github-acme' },
+    });
+
+    await user.click(screen.getByRole('combobox', { name: 'GitHub account' }));
+    await user.click(screen.getByRole('option', { name: 'globex' }));
+    queries[ACCOUNTS_PATH] = {
+      data: { cloudConnected: true, consoleUrl: CONSOLE_URL, accounts: [acme] },
+    };
+    refresh();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(screen.getByText('Choose a GitHub account.')).toBeVisible();
+    expect(client.PUT).not.toHaveBeenCalled();
+  });
+
+  // Dagu Cloud's accounts are needed only to pick another account or to
+  // push where the saved sync did not.
+  it('saves a sync that keeps its connection without the accounts', async () => {
+    queries[ACCOUNTS_PATH] = {
+      error: { status: 502, message: 'Dagu Cloud did not answer' },
+    };
+    const user = userEvent.setup();
+    renderDialog({
+      ...STORED,
+      auth: { type: SyncAuthConfigType.connection, connection: 'github-acme' },
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(client.PUT).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(client.PUT).toHaveBeenCalled());
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(sentBody().auth).toEqual({
+      type: 'connection',
+      connection: 'github-acme',
+    });
+  });
+
+  // A sync that leaves its GitHub account for a token stops naming the
+  // project's connection.
+  it('drops the connection of a sync that moves to a token', async () => {
+    queries[ACCOUNTS_PATH] = {
+      data: {
+        cloudConnected: true,
+        consoleUrl: CONSOLE_URL,
+        accounts: [{ ...ACME, connection: 'github-acme' }],
+      },
+    };
+    queries[REPOSITORIES_PATH] = {
+      data: {
+        repositories: [
+          {
+            fullName: 'acme/dags',
+            url: 'https://github.com/acme/dags.git',
+            defaultBranch: 'main',
+            private: false,
+          },
+        ],
+      },
+    };
+    const user = userEvent.setup();
+    renderDialog({
+      ...STORED,
+      auth: { type: SyncAuthConfigType.connection, connection: 'github-acme' },
+    });
+
+    expect(screen.getByRole('radio', { name: /acme\/dags/ })).toBeChecked();
+    await user.click(screen.getByRole('combobox', { name: 'Authentication' }));
+    await user.click(
+      screen.getByRole('option', { name: 'Access token over HTTPS' })
+    );
+    await user.type(screen.getByLabelText('Token'), 'ghp_new');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(client.PUT).toHaveBeenCalled());
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(sentBody().auth).toEqual({
+      type: 'token',
+      connection: '',
+      token: 'ghp_new',
+    });
   });
 });
