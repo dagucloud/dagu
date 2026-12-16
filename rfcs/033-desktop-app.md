@@ -165,12 +165,13 @@ dismisses the error.
 - Settings → Profile names the profile that Dagu runs, the profile of the
   login shell or the separate one, with its config file, workflow folder
   and data folder. "Use Shell Profile…" and "Use Separate Profile…" switch
-  to the other one: the app checks it as on the first launch, names the MCP
-  clients that need setting up again, and on confirmation restarts Dagu
-  with it while runs in progress keep running. When Dagu does not start
-  with it, the app goes back to the profile before and says why. Each
-  profile keeps its desktop user, browser password and kept credentials
-  while the other one runs.
+  to the other one: the app checks it as on the first launch, names the
+  shell credentials it keeps in the keychain and the MCP clients that may
+  need setting up again, and on confirmation keeps those credentials and
+  restarts Dagu with it while runs in progress keep running. When Dagu
+  does not start with it, the app goes back to the profile before and says
+  why. Each profile keeps its desktop user, browser password and kept
+  credential names while the other one runs.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
   Settings shows the web address for the normal browser sign-in page.
 - Without a tray, as on GNOME without an indicator extension, the app stays

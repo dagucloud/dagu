@@ -24,6 +24,8 @@ const WIDTH: f64 = 560.0;
 
 /// What the first start found for the welcome panel.
 pub(crate) struct Welcome {
+    /// The ID of the profile whose shell the credentials come from.
+    pub(super) profile: String,
     /// The desktop user, as whom browsers sign in, when the app bound one.
     pub(super) username: Option<String>,
     /// Whether browsers sign in with the browser password that the keychain
@@ -85,6 +87,19 @@ pub(super) fn open(app: &AppHandle, welcome: Welcome) {
     }
 }
 
+/// Closes the welcome panel, whose credentials are of a profile that no
+/// longer runs, and forgets them.
+pub(super) fn close(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Mutex<Welcome>>() {
+        state.lock().unwrap().credentials.clear();
+    }
+    if let Some(window) = app.get_webview_window(LABEL)
+        && let Err(err) = window.close()
+    {
+        eprintln!("Dagu Desktop: cannot close the welcome panel: {err}");
+    }
+}
+
 /// Reports whether url is a file of the app's own pages.
 fn is_page(url: &Url) -> bool {
     if cfg!(windows) {
@@ -110,18 +125,44 @@ pub(crate) async fn read_welcome(
 /// Has the host keep the shell credentials names in the keychain, and
 /// restart Dagu so that it gets them.
 #[tauri::command]
-pub(crate) async fn keep_credentials(
-    app: AppHandle,
-    welcome: State<'_, Mutex<Welcome>>,
-    names: Vec<String>,
-) -> Result<(), String> {
-    let credentials: BTreeMap<String, String> = {
+pub(crate) async fn keep_credentials(app: AppHandle, names: Vec<String>) -> Result<(), String> {
+    // A switch of the profile waits for dialogs, and the credentials for it.
+    let kept = {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            super::switch::between_switches(|| keep(&app, &names))
+        })
+        .await
+        .map_err(|err| err.to_string())?
+    };
+    kept?;
+    crate::tray::poll_now(&app);
+    // A service that lacked the credentials may start only now.
+    super::bind_after_restart(&app);
+    Ok(())
+}
+
+/// Has the host keep the shell credentials names of the welcome panel, as
+/// long as their profile runs.
+fn keep(app: &AppHandle, names: &[String]) -> Result<(), String> {
+    let welcome = app.state::<Mutex<Welcome>>();
+    let (profile, credentials) = {
         let welcome = welcome.lock().unwrap();
-        names
+        let credentials: BTreeMap<String, String> = names
             .iter()
             .filter_map(|name| Some((name.clone(), welcome.credentials.get(name)?.clone())))
-            .collect()
+            .collect();
+        (welcome.profile.clone(), credentials)
     };
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
+    let running = settings::read(&service::settings_file(&desktop))
+        .map_err(|err| err.to_string())?
+        .profile
+        .and_then(|profile| profile.id);
+    if running.as_deref() != Some(profile.as_str()) {
+        return Err(t("welcome.otherProfile").to_owned());
+    }
     if credentials.is_empty() {
         return Err(t("welcome.chooseCredential").to_owned());
     }
@@ -131,9 +172,6 @@ pub(crate) async fn keep_credentials(
         .unwrap()
         .credentials
         .retain(|name, _| !names.contains(name));
-    crate::tray::poll_now(&app);
-    // A service that lacked the credentials may start only now.
-    super::bind_after_restart(&app);
     Ok(())
 }
 
@@ -161,6 +199,7 @@ mod tests {
     #[test]
     fn view_holds_no_credential() {
         let welcome = Welcome {
+            profile: "profile-1".to_owned(),
             username: Some("alice".to_owned()),
             browser_password: true,
             credentials: BTreeMap::from([("DAGU_AUTH_TOKEN_SECRET".to_owned(), SECRET.to_owned())]),

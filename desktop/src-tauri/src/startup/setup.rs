@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use super::prompt::Typed;
 use crate::i18n::{t, tf};
-use crate::service::credentials::{BROWSER_PASSWORD, Store};
+use crate::service::credentials::{BROWSER_PASSWORD, Store, hand_over_browser_password};
 use crate::service::{self, Command, State, settings};
 use crate::window::{Binding, DesktopRoute, Locator, Refusal};
 
@@ -91,7 +91,8 @@ pub(super) fn bind(
         return Ok(Bind::Unbound);
     }
     let _binding = BINDING.lock().unwrap_or_else(PoisonError::into_inner);
-    if accepted() {
+    // The profile may have changed meanwhile, which restarts the service.
+    if !ready(locator) || accepted() {
         return Ok(Bind::Unbound);
     }
     let username = account_name();
@@ -134,6 +135,35 @@ pub(super) fn bind(
     })
     .map_err(|err| err.to_string())?;
     Ok(Bind::Bound(binding.username))
+}
+
+/// Makes the profile `to`, which record writes to the settings file, the
+/// desktop profile in place of `from`, with the sign-in of its desktop
+/// user: `from` keeps its browser password, the one that `to` kept comes
+/// back, and locator then finds `to`. No bind runs meanwhile, so that each
+/// binding and browser password stays with the profile it was made for.
+/// When record fails, the browser password goes back to `from`.
+pub(super) fn change_profile<T>(
+    locator: &Locator,
+    keys: &dyn Store,
+    from: Option<&str>,
+    to: &str,
+    record: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let _binding = BINDING.lock().unwrap_or_else(PoisonError::into_inner);
+    let from = from.filter(|from| *from != to);
+    if let Some(from) = from {
+        hand_over_browser_password(keys, from, to)?;
+    }
+    let recorded = record().inspect_err(|_| {
+        if let Some(from) = from
+            && let Err(err) = hand_over_browser_password(keys, to, from)
+        {
+            eprintln!("Dagu Desktop: {err}");
+        }
+    })?;
+    locator.set_profile(to);
+    Ok(recorded)
 }
 
 /// Reports whether the service answers on the local socket and has no
@@ -408,5 +438,32 @@ mod tests {
 
         assert_eq!(bound, Bind::NoSignIn);
         assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
+    }
+
+    // The browser password follows the desktop profile, and stays when the
+    // profile cannot be recorded.
+    #[test]
+    fn change_profile_hands_over_the_sign_in() {
+        let desktop = Desktop::new(PROFILE, empty);
+        let locator = desktop.locator();
+        let keys = Keys::default();
+        keys.set(BROWSER_PASSWORD, "first").unwrap();
+        let other = "1".repeat(PROFILE.len());
+
+        let failed = change_profile(&locator, &keys, Some(PROFILE), &other, || {
+            Err::<(), _>("cannot record".to_owned())
+        });
+
+        assert_eq!(failed, Err("cannot record".to_owned()));
+        assert_eq!(
+            keys.get(BROWSER_PASSWORD).unwrap().as_deref(),
+            Some("first")
+        );
+        assert_eq!(locator.profile_id().as_deref(), Some(PROFILE));
+
+        change_profile(&locator, &keys, Some(PROFILE), &other, || Ok(())).unwrap();
+
+        assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
+        assert_eq!(locator.profile_id(), Some(other));
     }
 }

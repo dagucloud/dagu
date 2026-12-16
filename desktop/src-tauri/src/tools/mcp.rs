@@ -138,7 +138,7 @@ pub(crate) fn clients() -> Vec<&'static Client> {
 
 /// Returns the names of the clients whose configuration runs the bridge of
 /// the app's copy of `dagu`, with an API key of the profile that Dagu
-/// serves.
+/// served when Settings set them up.
 pub(crate) fn set_up_clients() -> Vec<&'static str> {
     match (service::account_home(), service::desktop_folder()) {
         (Ok(home), Ok(desktop)) => set_up_in(&home, &desktop),

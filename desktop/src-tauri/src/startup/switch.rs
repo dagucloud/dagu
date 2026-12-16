@@ -13,14 +13,16 @@
 //!   v  eligibility, then the startup decision
 //!   not eligible, or another Dagu serves it ------> says why
 //!   |
-//!   v  the user confirms, told of signs of another Dagu and of MCP
-//!   |  clients whose keys stay with the profile before
-//! hand the sign-in over, record the profile, restart Dagu
+//!   v  the user confirms, told of the shell credentials to keep, signs of
+//!   |  another Dagu, and MCP clients whose keys may stay with the profile
+//!   |  before
+//! hand the sign-in over, record the profile, close the welcome panel of
+//! the profile before, keep the credentials and restart Dagu
 //!   |
 //!   v  Dagu answers on the local socket?
 //!   no:  record the profile before again, restart Dagu, say why
 //!   yes: bind the desktop user, show Dagu at its start page, and the
-//!        welcome panel when the shell has credentials or settings to tell of
+//!        welcome panel when the shell has settings to tell of
 //! ```
 
 use std::collections::BTreeMap;
@@ -37,14 +39,15 @@ use super::import::{self, DAGS_DIR, Report, Verdict};
 use super::welcome::{self, Welcome};
 use super::{CANCEL, setup};
 use crate::i18n::{t, tf};
-use crate::service::credentials::{Keychain, hand_over_browser_password};
+use crate::service::credentials::Keychain;
 use crate::service::{self, Command, settings};
 use crate::tray;
 use crate::window::{self, Locator};
 
 const SWITCH: &str = "switch.button";
 
-/// Orders the switches of this process.
+/// Orders the switches of this process, and the credentials that the
+/// welcome panel keeps, which are of one profile.
 static SWITCHING: Mutex<()> = Mutex::new(());
 
 /// The profile that the user switches to.
@@ -122,17 +125,21 @@ fn switch(app: &AppHandle, target: Target) -> Result<String, String> {
     }
 
     let locator = Arc::clone(&app.state::<Arc<Locator>>());
-    hand_over_browser_password(&Keychain, &running, &report.profile_id)?;
-    let previous = match import::record(&desktop, &report) {
-        Ok(previous) => previous,
-        Err(err) => {
-            let _ = hand_over_browser_password(&Keychain, &report.profile_id, &running);
-            return Err(err);
-        }
-    };
-    match take_on(app, &locator, &report.profile_id) {
+    let previous = setup::change_profile(
+        &locator,
+        &Keychain,
+        Some(&running),
+        &report.profile_id,
+        || import::record(&desktop, &report),
+    )?;
+    welcome::close(app);
+    match take_on(app, &locator, report.credential_values.clone()) {
         Ok(true) => {}
-        Ok(false) => return Ok(t("switch.onceStarted").to_owned()),
+        Ok(false) => {
+            // The host that keeps them does not run yet.
+            open_welcome(app, &desktop, report, None);
+            return Ok(t("switch.onceStarted").to_owned());
+        }
         Err(why) => {
             let back = previous
                 .ok_or_else(|| t("socket.noProfile").to_owned())
@@ -152,6 +159,13 @@ fn switch(app: &AppHandle, target: Target) -> Result<String, String> {
         Target::Separate => "switch.nowSeparate",
     })
     .to_owned())
+}
+
+/// Runs keep, which keeps credentials of the profile that runs, while no
+/// switch changes the profile.
+pub(super) fn between_switches<T>(keep: impl FnOnce() -> T) -> T {
+    let _switching = SWITCHING.lock().unwrap_or_else(PoisonError::into_inner);
+    keep()
 }
 
 /// Returns the signs of another Dagu that may use the profile of report,
@@ -180,8 +194,9 @@ fn other_dagu(desktop: &Path, report: &Report, target: Target) -> Result<Vec<Str
 }
 
 /// Returns the question that confirms the switch to the profile of report,
-/// with the signs of another Dagu that may use it and the MCP clients that
-/// use a key of the profile that runs.
+/// with the shell credentials that the keychain then keeps, the signs of
+/// another Dagu that may use the profile, and the MCP clients that may use
+/// a key of the profile that runs.
 fn confirmation(target: Target, report: &Report, signs: &[String], clients: &[&str]) -> String {
     let folder = |setting: &str| report.paths.get(setting).map_or("", String::as_str);
     let question = match target {
@@ -195,6 +210,14 @@ fn confirmation(target: Target, report: &Report, signs: &[String], clients: &[&s
             ("data", &folder(import::DATA_DIR)),
         ],
     )];
+    if !report.credential_values.is_empty() {
+        let names: Vec<&str> = report
+            .credential_values
+            .keys()
+            .map(String::as_str)
+            .collect();
+        parts.push(tf("switch.credentials", &[("names", &names.join(", "))]));
+    }
     if !signs.is_empty() {
         let signs: String = signs.iter().map(|sign| format!("\n- {sign}")).collect();
         parts.push(tf(
@@ -208,8 +231,8 @@ fn confirmation(target: Target, report: &Report, signs: &[String], clients: &[&s
     parts.join("\n\n")
 }
 
-/// Returns the MCP clients that Settings set up with a key of the profile
-/// that runs.
+/// Returns the MCP clients that Settings set up, with a key of the profile
+/// that ran then.
 #[cfg(unix)]
 fn mcp_clients() -> Vec<&'static str> {
     crate::tools::mcp::set_up_clients()
@@ -221,18 +244,27 @@ fn mcp_clients() -> Vec<&'static str> {
     Vec::new()
 }
 
-/// Has Dagu run the profile id, which the settings file records: the
-/// window shows the profile's start page, and Dagu restarts, also when Quit
-/// stopped it, until it answers on the local socket. It returns false when
-/// the background service does not run, which then starts with the profile,
-/// or why Dagu did not start.
-fn take_on(app: &AppHandle, locator: &Locator, id: &str) -> Result<bool, String> {
-    locator.set_profile(id);
+/// Has Dagu run the profile that locator finds, which the settings file
+/// records: the window shows the profile's start page, the host keeps
+/// credentials for it, and Dagu restarts, also when Quit stopped it, until
+/// it answers on the local socket. It returns false when the background
+/// service does not run, which then starts with the profile, or why Dagu
+/// did not start.
+fn take_on(
+    app: &AppHandle,
+    locator: &Locator,
+    credentials: BTreeMap<String, String>,
+) -> Result<bool, String> {
     // The window shows the splash page until Dagu answers.
     window::open_start_page(app);
     tray::poll_now(app);
     tray::start_after_quit()?;
-    match service::send(Command::Restart) {
+    let restarted = if credentials.is_empty() {
+        service::send(Command::Restart)
+    } else {
+        service::keep(credentials)
+    };
+    match restarted {
         Err(err) if err == service::NOT_RUNNING => return Ok(false),
         sent => sent?,
     };
@@ -256,13 +288,20 @@ fn go_back(
     report: &Report,
     running: &str,
 ) -> Result<(), String> {
-    hand_over_browser_password(&Keychain, &report.profile_id, running)?;
-    settings::update(&service::settings_file(desktop), |settings| {
-        settings::set_profile(settings, previous);
-        true
-    })
-    .map_err(|err| err.to_string())?;
-    if take_on(app, locator, running)? {
+    setup::change_profile(
+        locator,
+        &Keychain,
+        Some(&report.profile_id),
+        running,
+        || {
+            settings::update(&service::settings_file(desktop), |settings| {
+                settings::set_profile(settings, previous);
+                true
+            })
+            .map_err(|err| err.to_string())
+        },
+    )?;
+    if take_on(app, locator, BTreeMap::new())? {
         super::bind_desktop_user(app, desktop, locator);
         super::show_dagu(app, locator, false);
     }
@@ -291,6 +330,7 @@ fn open_welcome(app: &AppHandle, desktop: &Path, report: Report, username: Optio
     welcome::open(
         app,
         Welcome {
+            profile: report.profile_id,
             username,
             browser_password: super::kept_browser_password(),
             credentials,
@@ -303,8 +343,11 @@ fn open_welcome(app: &AppHandle, desktop: &Path, report: Report, username: Optio
 mod tests {
     use super::*;
 
-    // The question names the folders of the profile, and tells of the
-    // signs of another Dagu and of the MCP clients to set up again.
+    const SECRET: &str = "secret-value-1";
+
+    // The question names the folders of the profile and the shell
+    // credentials that the keychain keeps, never their values, and tells
+    // of the signs of another Dagu and of the MCP clients to set up again.
     #[test]
     fn confirmation_tells_what_the_switch_changes() {
         let report: Report = serde_json::from_value(serde_json::json!({
@@ -319,6 +362,11 @@ mod tests {
         .unwrap();
 
         let question = confirmation(Target::Shell, &report, &[], &[]);
+        let mut report = report;
+        report.credential_values = BTreeMap::from([
+            ("DAGU_AUTH_TOKEN_SECRET".to_owned(), SECRET.to_owned()),
+            ("DAGU_ENCRYPTION_KEY".to_owned(), SECRET.to_owned()),
+        ]);
         let warned = confirmation(
             Target::Shell,
             &report,
@@ -329,6 +377,8 @@ mod tests {
         assert!(question.contains("/home/alice/.dagu/dags"));
         assert!(question.contains("/home/alice/.dagu_data"));
         assert!(warned.starts_with(&question));
+        assert!(warned.contains("DAGU_AUTH_TOKEN_SECRET, DAGU_ENCRYPTION_KEY"));
+        assert!(!warned.contains(SECRET));
         assert!(warned.contains("\n- A Dagu server of this profile runs as process 7"));
         assert!(warned.contains("Cursor, VS Code"));
     }

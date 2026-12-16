@@ -132,6 +132,10 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
     let recorded = settings::read(&service::settings_file(&desktop))
         .map_err(|err| err.to_string())?
         .profile;
+    let recorded_id = recorded
+        .as_ref()
+        .and_then(|profile| profile.id.clone())
+        .filter(|id| import::is_profile_id(id));
     let mut candidate = match recorded {
         Some(settings::Profile {
             id: Some(id),
@@ -176,7 +180,14 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
         }
     }
     if let Candidate::Imported { report, .. } = &candidate {
-        import::record(&desktop, report)?;
+        // A profile that ran before keeps its sign-in.
+        setup::change_profile(
+            &locator,
+            &Keychain,
+            recorded_id.as_deref(),
+            &report.profile_id,
+            || import::record(&desktop, report),
+        )?;
     }
     start_after_quit(app);
     // The background service runs the recorded profile once the OS service
@@ -208,6 +219,7 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
         welcome::open(
             app,
             Welcome {
+                profile: report.profile_id,
                 username,
                 browser_password: kept_browser_password(),
                 credentials: report.credential_values,
