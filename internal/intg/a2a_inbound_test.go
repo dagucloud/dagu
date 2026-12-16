@@ -640,6 +640,9 @@ func TestA2AKeysOfOneAccountShareTasks(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, status.TriggerSubject)
 	assert.Equal(t, first.account, status.TriggerSubject.ID)
+	// A message without a contextId records the run ID as one, so every
+	// attempt of the run, a resume after a person acts included, reads it.
+	assert.Equal(t, task.ID, status.A2AContextID)
 
 	got := taskFrom(t, env.rpc(t, "hello", second.secret, "GetTask", map[string]any{"id": task.ID}))
 	assert.Equal(t, task.ID, got.ID)

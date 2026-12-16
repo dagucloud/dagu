@@ -311,12 +311,14 @@ Rules:
 
 | Field | Availability | Meaning |
 | --- | --- | --- |
-| `context.a2a.context_id` | Runs with trigger type `a2a` | The `contextId` of the run's A2A task, as `GetTask` reports it: the one the client sent, else the run ID. |
+| `context.a2a.context_id` | Every attempt of a run an A2A client started | The `contextId` of the run's A2A task, as `GetTask` reports it: the one the client sent, else the run ID. |
 
 Rules:
 
-- Runs of any other trigger type do not have `context.a2a.context_id`. This
-  includes a sub-DAG run of an A2A run.
+- An attempt that resumes the run after a person acts keeps
+  `context.a2a.context_id`, though its trigger type is `retry`.
+- Other runs do not have `context.a2a.context_id`. This includes a sub-DAG
+  run of an A2A run.
 
 `context.paths` fields:
 
@@ -462,7 +464,7 @@ A2A projection:
 
 | Environment variable | Source | Availability |
 | --- | --- | --- |
-| `DAGU_A2A_CONTEXT_ID` | `context.a2a.context_id` | A2A-triggered runs only. |
+| `DAGU_A2A_CONTEXT_ID` | `context.a2a.context_id` | Runs an A2A client started only. |
 
 Rules:
 
@@ -531,7 +533,7 @@ Availability rules:
   storage unless artifact storage is explicitly disabled.
 - Profile context is available only when a runtime profile was selected.
 - Webhook context is available only for webhook-triggered runs.
-- A2A context is available only for A2A-triggered runs.
+- A2A context is available only for runs an A2A client started.
 - Push-back context is available only for step executions caused by an
   approval or human-task push-back cycle.
 

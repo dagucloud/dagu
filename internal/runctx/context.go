@@ -396,8 +396,8 @@ func WithTriggerActor(actor string) ContextOption {
 	}
 }
 
-// WithA2AContextID sets the contextId the A2A client sent. An A2A run that
-// was sent none uses its run ID.
+// WithA2AContextID sets the contextId of the run's A2A task. An A2A run
+// given none uses its run ID.
 func WithA2AContextID(contextID string) ContextOption {
 	return func(o *contextOptions) {
 		o.A2AContextID = contextID

@@ -2126,7 +2126,7 @@ func (a *Agent) statusSourceTarget() *ir.DAGRunStatus {
 	return a.retryTarget
 }
 
-// a2aContextID is the contextId the A2A client sent with the run, or empty.
+// a2aContextID is the contextId stored with the run's A2A task, or empty.
 func (a *Agent) a2aContextID() string {
 	if source := a.statusSourceTarget(); source != nil {
 		return source.A2AContextID
