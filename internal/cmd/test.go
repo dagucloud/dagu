@@ -104,8 +104,8 @@ as GitHub Actions and GitLab show as per-case results.
 --keep keeps each case directory and reports its path. -v also prints the
 steps the default mock replaced, the waits approved automatically, and the
 notifications each case would have sent. Without --run and --update, a COVER
-line counts the steps and handlers that no case reached, and those that no case
-reaching them asserts; -v names them.
+line counts the steps and handlers that no case reached, and those that the
+cases reaching them leave unasserted; -v names them.
 
 --init writes the test file of the DAG file given as the one argument, with
 default_mock: {}, a mock for each step that the default mock cannot handle,
