@@ -22562,6 +22562,9 @@ components:
           description: "When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back."
         run:
           $ref: "#/components/schemas/DAGRunActivityRun"
+        workspace:
+          type: string
+          description: "The workspace of the run's DAG, from its `workspace` label; absent when the DAG has none"
       required:
         - changedAt
         - run

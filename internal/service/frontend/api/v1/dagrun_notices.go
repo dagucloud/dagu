@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // runNoticeLimit bounds the changes kept, and so the size of one read: about
@@ -112,10 +113,12 @@ func (n *runNotices) record(changes []*eventstore.DAGRunStatusSnapshot) {
 				run.Error = &message
 			}
 		}
-		n.changes = append(n.changes, runNotice{
-			notice: api.DAGRunNotice{ChangedAt: n.last, Run: run},
-			labels: ir.NewLabels(status.Labels),
-		})
+		labels := ir.NewLabels(status.Labels)
+		notice := api.DAGRunNotice{ChangedAt: n.last, Run: run}
+		if name, ok := workspace.WorkspaceNameFromLabels(labels); ok {
+			notice.Workspace = &name
+		}
+		n.changes = append(n.changes, runNotice{notice: notice, labels: labels})
 	}
 	if extra := len(n.changes) - runNoticeLimit; extra > 0 {
 		n.changes = slices.Delete(n.changes, 0, extra)

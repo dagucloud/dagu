@@ -140,6 +140,17 @@
       t('settings.savedStartup'),
     );
   });
+  element('notified').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-unmute]');
+    if (!button) return;
+    const source = { kind: button.dataset.unmute, name: button.dataset.name };
+    run(
+      'set_muted',
+      { source, muted: false },
+      t('settings.savingNotifications'),
+      t('settings.saved'),
+    );
+  });
   element('notified').addEventListener('change', (event) => {
     const status = event.target.dataset.status;
     if (!status) return;

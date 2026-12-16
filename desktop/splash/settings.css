@@ -155,6 +155,10 @@ h3, label {
   margin-top: 4px;
 }
 
+.muted-name {
+  overflow-wrap: anywhere;
+}
+
 code, kbd, input[type="number"], .check {
   font: 12px/1.45 ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 }

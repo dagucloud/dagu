@@ -8932,6 +8932,8 @@ export interface components {
              */
             changedAt: number;
             run: components["schemas"]["DAGRunActivityRun"];
+            /** @description The workspace of the run's DAG, from its `workspace` label; absent when the DAG has none */
+            workspace?: string;
         };
         /** @description The latest change of the root runs of a DAG file */
         DAGRunChange: {
