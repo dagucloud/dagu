@@ -62,6 +62,9 @@ type Account struct {
 	Status      string `json:"status"`
 	Reason      string `json:"reason"`
 	ConnectedBy string `json:"connected_by"`
+	// ConfigureURL is where a GitHub account's owner chooses the
+	// repositories that the GitHub App reaches, or empty.
+	ConfigureURL string `json:"configure_url"`
 }
 
 // TokenRequest asks for a token of one account.

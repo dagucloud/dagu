@@ -11473,6 +11473,8 @@ export interface components {
             statusReason?: string;
             /** @description The name of the project's connection to the account, if it has one */
             connection?: string;
+            /** @description GitHub's page where the account's owner chooses the repositories that Dagu Cloud's GitHub App reaches, when Dagu Cloud names it */
+            configureUrl?: string;
         };
         SyncGitHubRepositories: {
             repositories: components["schemas"]["SyncGitHubRepository"][];

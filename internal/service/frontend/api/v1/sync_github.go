@@ -65,6 +65,7 @@ func (a *API) ListSyncGitHubAccounts(ctx context.Context, _ api.ListSyncGitHubAc
 			Login:        account.Account,
 			Status:       api.SyncGitHubAccountStatusConnected,
 			StatusReason: ptrOf(account.Reason),
+			ConfigureUrl: ptrOf(account.ConfigureURL),
 		}
 		if account.Status == string(api.SyncGitHubAccountStatusNeedsReconnect) {
 			item.Status = api.SyncGitHubAccountStatusNeedsReconnect
