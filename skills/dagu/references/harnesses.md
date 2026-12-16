@@ -181,6 +181,12 @@ HTTP uses the ACP SDK's experimental Streamable HTTP profile, with connection an
 session SSE streams; endpoints must implement that profile.
 
 All transports capture assistant text as stdout and support ordered fallback.
+`with.session` continues an ACP session: a non-empty ID is loaded with `session/load`
+only when the agent advertises `loadSession`; otherwise, or when the load fails, the step
+fails without starting a new session or a fallback provider. History replayed by the load is
+not part of stdout. Declare `outputs: [{name: session_id}]` to read the session ID of a
+successful turn (also for a new session); the same applies to `action: agent.run` with an
+ACP provider. Remote steps accept `session` too.
 `with.stdin` is appended to the prompt after a blank line. `with.acp_permission`
 defaults to `deny`; `allow` selects only an offered `allow_once` permission and
 never grants persistent approval. A DAG-level `acp_permission` applies only to
@@ -189,7 +195,7 @@ fails the attempt. Only `end_turn` succeeds. A graceful Stop sends
 `session/cancel` and waits for the agent to end its turn; a forced Stop (after
 `max_clean_up_time_sec`) or a timeout also closes the connection. Stop skips
 fallback. Use `timeout_sec` to bound a turn. Client filesystem/terminal
-callbacks, interactive authentication, session resume, and local adapters inside
+callbacks, interactive authentication, `session/resume`, and local adapters inside
 containers are unsupported; remote steps ignore a DAG-level `container:`.
 
 ## DAG-Level Defaults and Fallback

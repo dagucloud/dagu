@@ -187,6 +187,7 @@ examples of this spec show the inner part.
 | `system` | string | Optional. Text that the CLI adds to its instructions. |
 | `provider` | string | The step MUST give it. It MUST be an agent provider. See [Provider](#provider). |
 | `connection`, `model`, `effort` | string | The model of the step, as [Spec 093](093-model-connections.md#keys) defines these keys. See [Model](#model). |
+| `session` | string | Optional. The ACP session to continue; see [Text and ACP agents](#text-and-acp-agents). A non-empty literal. |
 | `dags` | list | Optional. The DAG tools of [Spec 090](090-agent-tools.md). Each entry has a `name` and optional `params`. |
 | `tools` | map | Optional. The tool map of [Spec 090](090-agent-tools.md): the category `builtin`. See [Built-in tools](#built-in-tools). |
 | `mcp_servers` | list | Optional. The MCP servers. An entry names an `mcp` connection ([Spec 095](095-mcp-servers.md#one-key)), or names a server with `url`: the inline entry of [Spec 090](090-agent-tools.md#mcp-servers). |
@@ -366,6 +367,7 @@ The error of `output_schema` names the step key `output_schema`.
 | `mcp_servers` | an MCP gateway |
 | `output_schema` | a schema input |
 | `connection`, `model`, `effort` | a model adapter |
+| `session` | an ACP session (an entry with `protocol: acp`) |
 
 ### Text and ACP agents
 
@@ -384,7 +386,10 @@ on its own sign-in.
   answers.
 - An ACP agent is an entry with `protocol: acp`. The text of its answer is the text result. Dagu
   denies each permission that the agent asks for. A failed turn fails the attempt with the kind
-  `error` and the reason `turn_failed`.
+  `error` and the reason `turn_failed`. `with.session` continues an ACP session as
+  [Spec 067](067-harness.md#session-continuation) states: only an ACP provider takes the key, a
+  failed `session/load` fails the step with no new session, and a step that declares the output
+  `session_id` publishes the session ID of a successful turn.
 
 The step publishes no `tool_calls`, since Dagu cannot see the calls of such an agent.
 

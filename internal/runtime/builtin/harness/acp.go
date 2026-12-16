@@ -51,6 +51,10 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		policy, _ = raw.(string)
 		delete(flags, acpPermissionKey)
 	}
+	session, err := takeACPSession(flags)
+	if err != nil {
+		return nil, err
+	}
 	if policy != "deny" && policy != "allow" {
 		return nil, errors.New("harness: acp_permission must be deny or allow")
 	}
@@ -67,6 +71,12 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	}()
 	client, releaseClient := e.newACPClient(spool, policy == "allow")
 	defer releaseClient()
+	client.load = acp.SessionId(session)
+	defer func() {
+		if err == nil {
+			err = publishACPSession(ctx, e.step, client)
+		}
+	}()
 	// Register before setup so a Stop that arrives while the agent starts is not lost.
 	e.mu.Lock()
 	if e.stopRequested {
@@ -252,17 +262,14 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if init.ProtocolVersion < 1 || init.ProtocolVersion > acp.ProtocolVersionNumber {
 		return fmt.Errorf("unsupported protocol version %d", init.ProtocolVersion)
 	}
-	session, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: directory, McpServers: []acp.McpServer{}})
+	sessionID, err := openACPSession(ctx, conn, client, init, directory)
 	if err != nil {
-		return fmt.Errorf("new session (authenticate the adapter before running Dagu): %w", err)
-	}
-	if session.SessionId == "" {
-		return errors.New("agent returned an empty session ID")
+		return err
 	}
 	client.mu.Lock()
-	client.conn, client.session = conn, session.SessionId
+	client.conn, client.session = conn, sessionID
 	client.mu.Unlock()
-	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: session.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
+	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	// The SDK can still deliver queued updates after the response; they must not
@@ -293,6 +300,10 @@ type acpHarnessClient struct {
 	cancelled bool
 	finished  bool
 	progress  chan struct{}
+	// load is the session to load, or "" for a new one. loading is set while
+	// the agent replays its history.
+	load    acp.SessionId
+	loading bool
 }
 
 var _ acp.Client = (*acpHarnessClient)(nil)
@@ -349,7 +360,7 @@ func (c *acpHarnessClient) cancelTurn() bool {
 func (c *acpHarnessClient) SessionUpdate(_ context.Context, params acp.SessionNotification) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if params.SessionId != c.session || c.finished {
+	if params.SessionId != c.session || c.finished || c.loading {
 		return nil
 	}
 	select {

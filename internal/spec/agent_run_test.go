@@ -671,6 +671,24 @@ func TestAgentRunNeeds(t *testing.T) {
 	}
 }
 
+// The session key continues an ACP session, so only an ACP provider takes it.
+func TestAgentRunSession(t *testing.T) {
+	t.Parallel()
+
+	const head = "harnesses:\n  acp-agent: { protocol: acp, binary: codex-acp }\n"
+	dag, err := loadAgentRun(t, t.TempDir(), head+"steps:\n  - action: agent.run\n    with: { provider: acp-agent, prompt: hi, session: s1 }\n")
+	require.NoError(t, err)
+	assert.Equal(t, "s1", dag.Steps[0].AgentRun.Session)
+	assert.Equal(t, "s1", dag.Steps[0].ExecutorConfig.Config["session"])
+
+	dag, err = loadAgentRun(t, t.TempDir(), head+"steps:\n  - action: agent.run\n    with: { provider: acp-agent, prompt: hi }\n")
+	require.NoError(t, err)
+	assert.NotContains(t, dag.Steps[0].ExecutorConfig.Config, "session")
+
+	_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    with: { provider: claude, prompt: hi, session: s1 }\n")
+	require.ErrorContains(t, err, `the provider "claude" lacks an ACP session, which session needs`)
+}
+
 // The tool map of a claude step keeps the builtin category apart from the DAG
 // tools.
 func TestAgentRunKeepsTheBuiltinTools(t *testing.T) {

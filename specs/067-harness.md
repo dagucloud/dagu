@@ -521,8 +521,8 @@ steps:
 ```
 
 Supply tokens through workflow environment/secrets settings. Remote steps accept
-`provider`, `fallback`, and `acp_permission`, not adapter CLI flags. Of the
-DAG-level `harness:` options, remote steps inherit only `acp_permission`, also
+`provider`, `fallback`, `acp_permission`, and `session`, not adapter CLI flags. Of the
+DAG-level `harness:` options, remote steps inherit only `acp_permission` and `session`, also
 when a variable selects the provider; options set on the step are still rejected.
 `url` and `cwd` values that reference variables are validated after resolution.
 Headers sent over `ws://` or `http://` to a non-loopback host produce a warning
@@ -553,7 +553,8 @@ an overall turn deadline. Disconnects do not automatically reconnect or replay w
 
 All three transports use the same Go ACP SDK, protocol negotiation, session setup,
 prompt handling, permissions, output capture, cancellation, and provider fallback.
-Each execution creates a fresh session. Local processes inherit step environment,
+Each execution creates a fresh session unless `with.session` names one to continue
+(see [Session continuation](#session-continuation)). Local processes inherit step environment,
 working directory, and resource limits; remote agent processes remain server-owned.
 
 Assistant text chunks become step stdout and can feed downstream output variables.
@@ -566,6 +567,43 @@ applies only to steps whose provider uses ACP; CLI steps never receive it as a f
 not a sandbox around the agent's own tools. A denial selects an offered reject
 option and fails the attempt.
 
+### Session continuation
+
+`with.session` is an ACP control option, like `acp_permission`: it is never forwarded as an
+adapter CLI flag, and CLI (non-ACP) providers treat it as before. It accepts a string.
+
+- Absent or empty: the execution creates a new session with `session/new`.
+- Non-empty: Dagu calls `session/load` with that ID and the step working directory (the
+  configured `cwd` for remote agents), only when the agent advertised the `loadSession`
+  capability in `initialize`. Otherwise the attempt fails with `agent does not support loading
+  sessions`. Dagu never falls back to `session/new`.
+- A failed `session/load`, including an unknown ID, fails the step with the agent's error. Such a
+  failure never starts a fallback provider, so a conversation is not replaced or moved to
+  another agent. Cancellation and Stop behave as for a new session.
+- The history that the agent replays during `session/load` is discarded; only text of the
+  new prompt reaches stdout.
+- The loaded session ID is published as the step output `session_id` when the step declares
+  it (`outputs: [{name: session_id}]`) and the attempt succeeds. Dagu appends
+  `session_id=<id>` to `DAGU_OUTPUT_FILE`, so the output is read as any file-declared output
+  (`${steps.<id>.outputs.session_id}`). A new session publishes the ID that the agent returned.
+  A failed attempt publishes nothing.
+- Permissions, `acp_permission`, and output capture apply unchanged. Session persistence
+  across connections is up to the agent.
+
+```yaml
+steps:
+  - id: reply
+    action: harness.run
+    with:
+      provider: agent
+      session: "${params.SESSION_ID}"
+      prompt: "${params.PROMPT}"
+    outputs:
+      - name: session_id
+    stdout:
+      outputs: answer
+```
+
 A graceful Stop sends `session/cancel` and waits for the agent to end the turn.
 A forced Stop, issued once `max_clean_up_time_sec` elapses, and a timeout send
 `session/cancel` and then interrupt the transport. Local process trees are
@@ -576,8 +614,7 @@ code (143 for graceful termination, 137 for forced termination); timeouts report
 124. A local adapter that exits on its own after a failed turn keeps its exit code.
 Session updates report progress at most once per second during long turns.
 
-Client filesystem/terminal callbacks, local ACP adapters in containers, session
-resume, interactive authentication, and MCP injection are not included. Remote
+Client filesystem/terminal callbacks, local ACP adapters in containers, `session/resume`, interactive authentication, and MCP injection are not included. Remote
 steps ignore a DAG-level `container:`. Adapters authenticate beforehand.
 
 ### Verification

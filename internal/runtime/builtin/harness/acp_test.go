@@ -41,6 +41,7 @@ func TestACPAgent(_ *testing.T) {
 	send := func(value any) { _ = json.NewEncoder(os.Stdout).Encode(value) }
 	scanner := bufio.NewScanner(os.Stdin)
 	var promptID any
+	sid := "test-session"
 	for scanner.Scan() {
 		var msg struct {
 			ID     any             `json:"id"`
@@ -57,7 +58,7 @@ func TestACPAgent(_ *testing.T) {
 		}
 		chunk := func(text string) {
 			send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
-				"sessionId": "test-session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}},
+				"sessionId": sid, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}},
 			}})
 		}
 		switch msg.Method {
@@ -69,7 +70,22 @@ func TestACPAgent(_ *testing.T) {
 			if mode == "noise" {
 				_, _ = os.Stdout.WriteString("adapter banner\n")
 			}
-			respond(map[string]any{"protocolVersion": version, "agentCapabilities": map[string]any{}})
+			caps := map[string]any{"loadSession": mode != "noload"}
+			respond(map[string]any{"protocolVersion": version, "agentCapabilities": caps})
+		case "session/load":
+			var params struct {
+				SessionID string `json:"sessionId"`
+				Cwd       string
+			}
+			_ = json.Unmarshal(msg.Params, &params)
+			if params.SessionID == "missing" || !filepath.IsAbs(params.Cwd) {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session"}})
+				continue
+			}
+			sid = params.SessionID
+			_ = os.WriteFile("loaded", []byte(sid), 0o600)
+			chunk("history:old turn;")
+			respond(map[string]any{})
 		case "session/new":
 			var params struct{ Cwd string }
 			_ = json.Unmarshal(msg.Params, &params)
@@ -217,6 +233,121 @@ func TestACPRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+// acpSessionStep returns a step that runs prompt on the agent of mode, with
+// the session option and the declared output session_id.
+func acpSessionStep(mode, session string) (ir.Step, *ir.DAG) {
+	binary, _ := os.Executable()
+	cfg := map[string]any{"provider": "agent"}
+	if session != "" {
+		cfg["session"] = session
+	}
+	step := ir.Step{
+		ExecutorConfig: ir.ExecutorConfig{Config: cfg},
+		Commands:       []ir.CommandEntry{{Command: "hello"}},
+		Outputs:        []ir.StepOutputDeclaration{{Name: "session_id"}},
+	}
+	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"agent": {Protocol: "acp", Binary: binary, PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", mode}}}}
+	return step, dag
+}
+
+// TestACPSession checks session continuation: a fresh session by default, a
+// loaded one without its replayed history in stdout, and clear failures.
+func TestACPSession(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, mode, session string
+		wantOut, wantErr    string
+		wantOutput          string
+	}{
+		{name: "fresh", mode: "echo", wantOut: "reply:hello", wantOutput: "session_id=test-session\n"},
+		{name: "load", mode: "echo", session: "prev", wantOut: "reply:hello", wantOutput: "session_id=prev\n"},
+		{name: "unsupported", mode: "noload", session: "prev", wantErr: "does not support loading sessions"},
+		{name: "unknown", mode: "echo", session: "missing", wantErr: "unknown session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			step, dag := acpSessionStep(tc.mode, tc.session)
+			outputFile := filepath.Join(t.TempDir(), "output")
+			require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
+			ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+outputFile)
+			exec, err := newHarness(ctx, step)
+			require.NoError(t, err)
+			var out, stderr bytes.Buffer
+			exec.SetStdout(&out)
+			exec.SetStderr(&stderr)
+			err = exec.Run(ctx)
+			published, readErr := os.ReadFile(outputFile)
+			require.NoError(t, readErr)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Empty(t, out.String())
+				require.Empty(t, published, "a failed turn publishes no session ID")
+				return
+			}
+			require.NoError(t, err, stderr.String())
+			require.Equal(t, tc.wantOut, out.String())
+			require.Equal(t, tc.wantOutput, string(published))
+			if tc.session != "" {
+				loaded, err := os.ReadFile(filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+				require.NoError(t, err)
+				require.Equal(t, tc.session, string(loaded))
+			}
+		})
+	}
+}
+
+// A failed session load must not fall back to another agent or a new session.
+func TestACPSessionNoFallback(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("echo", "missing")
+	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.ErrorContains(t, exec.Run(ctx), "unknown session")
+	require.Empty(t, out.String())
+	require.NotContains(t, stderr.String(), "trying fallback")
+}
+
+// A turn on a loaded session is cancelled by session/cancel as a fresh one is.
+func TestACPSessionCancel(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("wait", "prev")
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	e := exec.(*harnessExecutor)
+	done := make(chan error, 1)
+	go func() { done <- e.Run(ctx) }()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(e.workDir, "prompted"))
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)))
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ACP process did not stop")
+	}
+	require.FileExists(t, filepath.Join(e.workDir, "loaded"))
+	require.FileExists(t, filepath.Join(e.workDir, "cancelled"))
+}
+
+// The session option must be a string, and is no adapter flag.
+func TestACPSessionType(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("echo", "")
+	step.ExecutorConfig.Config["session"] = 7
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	require.ErrorContains(t, exec.Run(ctx), "session must be a string")
 }
 
 // TestACPContainer verifies that unsupported container execution fails explicitly.

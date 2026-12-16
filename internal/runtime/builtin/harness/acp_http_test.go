@@ -57,7 +57,7 @@ func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 			w.Header().Set("Content-Type", "application/json")
 			var request struct{ ID any }
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
-			_ = json.NewEncoder(w).Encode(result(request.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}))
+			_ = json.NewEncoder(w).Encode(result(request.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": mode != "noload"}}))
 			return
 		}
 		assert.Equal(t, "connection", r.Header.Get("Acp-Connection-Id"))
@@ -111,6 +111,16 @@ func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 			}
 			w.WriteHeader(http.StatusAccepted)
 			switch msg.Method {
+			case "session/load":
+				assert.Equal(t, "session", r.Header.Get("Acp-Session-Id"))
+				if mode == "badsession" {
+					session <- map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session"}}
+					return
+				}
+				session <- map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+					"sessionId": "session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "history;"}},
+				}}
+				session <- result(msg.ID, map[string]any{})
 			case "session/new":
 				assert.Equal(t, "/remote/workspace", msg.Params.Cwd)
 				connection <- result(msg.ID, map[string]any{"sessionId": "session"})
@@ -342,4 +352,34 @@ func TestACPRemoteClientReleaseClosesBusyConnections(t *testing.T) {
 		_ = response.Body.Close()
 	}
 	require.Error(t, err, "a released client dials nothing new")
+}
+
+// TestACPHTTPSession checks session loading without replayed history, and its failures.
+func TestACPHTTPSession(t *testing.T) {
+	for _, tc := range []struct{ mode, session, wantError string }{
+		{mode: "echo", session: "session"},
+		{mode: "noload", session: "session", wantError: "does not support loading sessions"},
+		{mode: "badsession", session: "session", wantError: "unknown session"},
+	} {
+		t.Run(tc.mode+tc.session, func(t *testing.T) {
+			peer := newACPHTTPPeer(t, tc.mode)
+			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "http", URL: peer.server.URL, Cwd: "/remote/workspace", Headers: map[string]string{"Authorization": "Bearer test-token"}}
+			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "remote", "session": tc.session, "fallback": []any{map[string]any{"provider": "remote"}}}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
+			ctx := newHarnessTestContext(t, &ir.DAG{Harnesses: ir.HarnessDefinitions{"remote": def}}, step)
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			exec, err := newHarness(ctx, step)
+			require.NoError(t, err)
+			var out bytes.Buffer
+			exec.SetStdout(&out)
+			err = exec.Run(ctx)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				require.Empty(t, out.String())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "http:hello", out.String())
+		})
+	}
 }

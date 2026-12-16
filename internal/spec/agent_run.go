@@ -27,7 +27,7 @@ import (
 // agentRunWithKeys lists the keys of the with of an agent.run step.
 var agentRunWithKeys = []string{
 	"prompt", "system", "provider", "connection", "model", "effort",
-	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", mcpServersKey,
+	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", mcpServersKey, "session",
 }
 
 // agentRunAction is the name of the action.
@@ -154,6 +154,9 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	}
 	if run.Effort != "" {
 		compiled.With["effort"] = run.Effort
+	}
+	if run.Session != "" {
+		compiled.With["session"] = run.Session
 	}
 	return &compiled, run, nil
 }
@@ -302,6 +305,8 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		add(err)
 		run.MaxToolCalls = number
 	}
+	run.Session, _, err = src.str("session")
+	add(err)
 	add(inheritAgentRunModel(ctx, src, run))
 
 	errs = append(errs, compileAgentRunToolKeys(ctx, src, run, provider)...)
@@ -523,6 +528,8 @@ var agentRunNeedTable = []agentRunNeed{
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.GatewayMissed != nil }},
 	{outputSchemaKey, "a schema input",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Schema }},
+	{"session", "an ACP session",
+		func(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Type() == ir.AgentACP }},
 	{"connection", "a model adapter", hasModelAdapter},
 	{"model", "a model adapter", hasModelAdapter},
 	{"effort", "a model adapter", hasModelAdapter},
