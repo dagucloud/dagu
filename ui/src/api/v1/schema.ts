@@ -107,6 +107,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/desktop/administrators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the administrators that bind accepts
+         * @description Lists the usernames of the enabled administrators who sign in with a password, whom
+         *     bind accepts, so that Dagu Desktop can name them when it asks for one. The desktop
+         *     service serves it on the local socket only, under builtin authentication; elsewhere
+         *     it answers 404.
+         *
+         */
+        get: operations["desktopAdministrators"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/desktop/bind": {
         parameters: {
             query?: never;
@@ -10721,6 +10745,11 @@ export interface components {
             /** @description Password of the administrator */
             password: string;
         };
+        /** @description The administrators that a desktop bind accepts */
+        DesktopAdministrators: {
+            /** @description Usernames of the enabled administrators who sign in with a password */
+            usernames: string[];
+        };
         /** @description The binding of the desktop user, which Dagu Desktop records in its settings */
         DesktopUserBinding: {
             /** @description Identity of the user store */
@@ -13259,6 +13288,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not served here */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    desktopAdministrators: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The administrators, sorted by username */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopAdministrators"];
                 };
             };
             /** @description Not served here */
