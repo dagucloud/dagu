@@ -324,8 +324,9 @@ function SettingsForm({
     }
   };
 
-  // git_sync in config.yaml sets the default project's settings, which
-  // the form then shows without letting them change.
+  // git_sync in config.yaml or its environment variables set the default
+  // project's settings, which the form then shows without letting them
+  // change.
   const fromConfig = config.source === SyncConfigResponseSource.config;
 
   return (
@@ -336,10 +337,11 @@ function SettingsForm({
           className="mb-5 rounded-md bg-muted p-3 text-sm text-muted-foreground"
         >
           <I18nTemplate
-            text="{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here."
+            text="{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here."
             values={{
               setting: <code className="text-xs">git_sync</code>,
               file: <code className="text-xs">config.yaml</code>,
+              variables: <code className="text-xs">DAGU_GITSYNC_*</code>,
             }}
           />
         </p>

@@ -52,10 +52,10 @@ export const gitSyncMessages = defineMessages({
     'Git sync settings saved': 'Git sync settings saved',
     'Git sync is off': 'Git sync is off',
     'Git sync is off for {project}': 'Git sync is off for {project}',
-    '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
-      '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.',
-    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
-      '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.',
+    '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
+      '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.',
+    '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
+      '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.',
     'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
       'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.',
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
@@ -111,10 +111,10 @@ export const gitSyncMessages = defineMessages({
     'Git sync settings saved': 'Git 同步设置已保存',
     'Git sync is off': 'Git 同步已关闭',
     'Git sync is off for {project}': '{project} 的 Git 同步已关闭',
-    '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
-      '这些设置由服务器 {file} 中的 {setting} 决定。请在那里修改，或从中删除 {setting}，即可在此处设置。',
-    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
-      '服务器 {file} 中的 {setting} 关闭了 Git 同步。请在那里开启，或从中删除 {setting}，即可在此处设置。',
+    '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
+      '这些设置由服务器 {file} 中的 {setting} 或 {variables} 环境变量决定。请在那里修改，或删除它们，即可在此处设置。',
+    '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
+      '服务器 {file} 中的 {setting} 或 {variables} 环境变量关闭了 Git 同步。请在那里开启，或删除它们，即可在此处设置。',
     'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
       '将 DAG 和 Wiki 页面与 Git 仓库同步，从中拉取更改，并发布在这里所做的编辑。',
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
@@ -172,10 +172,10 @@ export const gitSyncMessages = defineMessages({
     'Git sync settings saved': 'Git 同期の設定を保存しました',
     'Git sync is off': 'Git 同期はオフです',
     'Git sync is off for {project}': '{project} の Git 同期はオフです',
-    '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
-      'この設定はサーバーの {file} にある {setting} で決まっています。そちらで変更するか、そこから {setting} を削除すると、ここで設定できます。',
-    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
-      'サーバーの {file} にある {setting} が Git 同期をオフにしています。そちらでオンにするか、そこから {setting} を削除すると、ここで設定できます。',
+    '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
+      'この設定はサーバーの {file} にある {setting}、または環境変数 {variables} で決まっています。そちらで変更するか、それらを削除すると、ここで設定できます。',
+    '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
+      'サーバーの {file} にある {setting}、または環境変数 {variables} が Git 同期をオフにしています。そちらでオンにするか、それらを削除すると、ここで設定できます。',
     'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
       'DAG と Wiki ページを Git リポジトリと同期し、変更をプルしたり、ここでの編集を公開したりできます。',
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
@@ -237,10 +237,10 @@ export const gitSyncMessages = defineMessages({
     'Git sync settings saved': 'Git-Sync-Einstellungen gespeichert',
     'Git sync is off': 'Git-Sync ist aus',
     'Git sync is off for {project}': 'Git-Sync ist für {project} aus',
-    '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
-      '{setting} in der {file} des Servers legt diese Einstellungen fest. Ändern Sie sie dort, oder entfernen Sie {setting} daraus, um sie hier festzulegen.',
-    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
-      '{setting} in der {file} des Servers schaltet Git-Sync aus. Schalten Sie es dort ein, oder entfernen Sie {setting} daraus, um es hier einzurichten.',
+    '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
+      '{setting} in der {file} des Servers oder die Umgebungsvariablen {variables} legen diese Einstellungen fest. Ändern Sie sie dort, oder entfernen Sie sie, um sie hier festzulegen.',
+    '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
+      '{setting} in der {file} des Servers oder die Umgebungsvariablen {variables} schalten Git-Sync aus. Schalten Sie es dort ein, oder entfernen Sie sie, um es hier einzurichten.',
     'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
       'Synchronisieren Sie DAGs und Wiki-Seiten mit einem Git-Repository, um Änderungen daraus zu pullen und hier vorgenommene Änderungen zu veröffentlichen.',
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
@@ -301,10 +301,10 @@ export const gitSyncMessages = defineMessages({
     'Git sync is off': 'La synchronisation Git est désactivée',
     'Git sync is off for {project}':
       'La synchronisation Git est désactivée pour {project}',
-    '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
-      '{setting} dans le fichier {file} du serveur définit ces paramètres. Modifiez-les là-bas, ou retirez-en {setting} pour les définir ici.',
-    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
-      '{setting} dans le fichier {file} du serveur désactive la synchronisation Git. Activez-la là-bas, ou retirez-en {setting} pour la configurer ici.',
+    '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
+      '{setting} dans le fichier {file} du serveur ou les variables d’environnement {variables} définissent ces paramètres. Modifiez-les là-bas, ou retirez-les pour les définir ici.',
+    '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
+      '{setting} dans le fichier {file} du serveur ou les variables d’environnement {variables} désactivent la synchronisation Git. Activez-la là-bas, ou retirez-les pour la configurer ici.',
     'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
       'Synchronisez les DAG et les pages Wiki avec un dépôt Git, pour en récupérer les changements et y publier les modifications faites ici.',
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':

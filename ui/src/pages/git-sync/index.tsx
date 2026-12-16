@@ -38,6 +38,7 @@ import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import dayjs from '@/lib/dayjs';
+import { DEFAULT_PROJECT_NAME } from '@/lib/project';
 import { cn } from '@/lib/utils';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
@@ -257,7 +258,16 @@ export default function GitSyncPage() {
     projects.find((p) => p.name === project)?.displayName || project;
 
   const status = statusData as SyncStatusResponse | undefined;
-  const config = configData as SyncConfigResponse | undefined;
+  const config = useMemo(() => {
+    const response = configData as SyncConfigResponse | undefined;
+    // A remote node older than source keeps a change of the default
+    // project's settings only until it restarts, so they stay read-only.
+    const defaultProject = !projectsOn || project === DEFAULT_PROJECT_NAME;
+    if (!response || response.source || !defaultProject) {
+      return response;
+    }
+    return { ...response, source: SyncConfigResponseSource.config };
+  }, [configData, projectsOn, project]);
   const settingsFromConfig = config?.source === SyncConfigResponseSource.config;
 
   const reconcile = useSyncReconcile({
@@ -723,10 +733,11 @@ export default function GitSyncPage() {
           description={
             settingsFromConfig ? (
               <I18nTemplate
-                text="{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here."
+                text="{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here."
                 values={{
                   setting: <code className="text-xs">git_sync</code>,
                   file: <code className="text-xs">config.yaml</code>,
+                  variables: <code className="text-xs">DAGU_GITSYNC_*</code>,
                 }}
               />
             ) : isAdmin ? (

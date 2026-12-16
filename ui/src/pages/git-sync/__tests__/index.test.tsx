@@ -93,14 +93,21 @@ function renderPage(search = '?type=file', projects = PROJECTS_OFF) {
 // The settings of a project that never saved any, as the server returns
 // them: the auth type is empty. With source config, git_sync in
 // config.yaml sets them and turns the sync off.
+// withoutSync serves git sync turned off, with settings from source, or
+// with none named, as a remote node older than source answers, when null.
 function withoutSync(
-  source: SyncConfigResponseSource = SyncConfigResponseSource.settings
+  source: SyncConfigResponseSource | null = SyncConfigResponseSource.settings
 ) {
   mocks.useQuery.mockImplementation((path: string) =>
     path === '/sync/status'
       ? { data: { enabled: false }, mutate: mocks.mutateStatus }
       : {
-          data: { enabled: false, branch: '', auth: { type: '' }, source },
+          data: {
+            enabled: false,
+            branch: '',
+            auth: { type: '' },
+            ...(source && { source }),
+          },
           mutate: mocks.mutateConfig,
         }
   );
@@ -290,13 +297,31 @@ describe('GitSyncPage', () => {
     withoutSync(SyncConfigResponseSource.config);
     renderPage('', { ...WEATHER, project: 'default' });
 
-    expect(screen.getByText(/turns Git sync off/)).toHaveTextContent(
-      'git_sync in the server’s config.yaml turns Git sync off. Turn it on there, or remove git_sync from it to set it up here.'
+    expect(screen.getByText(/turn Git sync off/)).toHaveTextContent(
+      'git_sync in the server’s config.yaml or the DAGU_GITSYNC_* environment variables turn Git sync off. Turn it on there, or remove them to set it up here.'
     );
     expect(
       screen.queryByRole('button', { name: 'Set up Git sync' })
     ).not.toBeInTheDocument();
   });
+
+  // A remote node older than source keeps a change of the default
+  // project's settings only until it restarts; another project's it keeps.
+  it.each([
+    ['default', false],
+    ['weather', true],
+  ])(
+    'offers setup of %s on a remote node without source: %s',
+    (project, offered) => {
+      mocks.isAdmin = true;
+      withoutSync(null);
+      renderPage('', { ...WEATHER, project });
+
+      expect(
+        screen.queryByRole('button', { name: 'Set up Git sync' }) !== null
+      ).toBe(offered);
+    }
+  );
 
   it('shows settings that config.yaml sets without letting them change', () => {
     render(
@@ -318,7 +343,7 @@ describe('GitSyncPage', () => {
     );
 
     expect(screen.getByRole('note')).toHaveTextContent(
-      'git_sync in the server’s config.yaml sets these settings.'
+      'git_sync in the server’s config.yaml or the DAGU_GITSYNC_* environment variables set these settings.'
     );
     expect(screen.getByLabelText('Repository')).toHaveValue(
       'https://github.com/acme/dags.git'

@@ -628,7 +628,7 @@ func TestProjectSyncsGitSyncFromConfig(t *testing.T) {
 
 	err := replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "release"})
 	requireAPIError(t, err, http.StatusConflict,
-		"git_sync in the server's config.yaml sets the default project's git sync; change it there, or remove git_sync from config.yaml to set it in the UI")
+		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI")
 	current, err := global.GetConfig(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "main", current.Branch)
@@ -658,7 +658,7 @@ func TestGitSyncAPIKeepsSettings(t *testing.T) {
 	fromConfig := newAPI(gitsync.NewConfigFromGlobal(config.GitSyncConfig{Enabled: true, Repository: testSyncRepo, Branch: "release"}))
 	err = replaceConfig(t.Context(), fromConfig, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
 	requireAPIError(t, err, http.StatusConflict,
-		"git_sync in the server's config.yaml sets the default project's git sync; change it there, or remove git_sync from config.yaml to set it in the UI")
+		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI")
 	assert.Equal(t, "main", readStoredGitSync(t, defaults.GitSyncStore).Branch)
 }
 

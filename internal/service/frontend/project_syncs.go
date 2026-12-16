@@ -834,7 +834,7 @@ func (p *projectSyncs) restart(proj project.Project, running *projectSync, setti
 var errGitSyncFromConfig = &apiv1.Error{
 	HTTPStatus: http.StatusConflict,
 	Code:       api.ErrorCodeConflict,
-	Message:    "git_sync in the server's config.yaml sets the default project's git sync; change it there, or remove git_sync from config.yaml to set it in the UI",
+	Message:    "git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI",
 }
 
 // saveGitSync applies update to git_sync's settings that the default

@@ -1209,8 +1209,8 @@ Rules:
 - `git_sync` in `config.yaml`, or its environment variables, sets the
   default project's git sync when it turns it on or names a repository.
   The settings then say so, and a change of them through the API is
-  refused with `409`: the error says to change `config.yaml`, or to remove
-  `git_sync` from it to set the settings in the UI.
+  refused with `409`: the error says to change them there, or to remove
+  them to set the settings in the UI.
 - Otherwise, as for every other project, only an admin sets the project's
   repository, branch, path in the repository, and credentials, a token or
   an SSH key, in the UI or API.
