@@ -25,13 +25,15 @@ import {
 import { IconButton } from '@/components/ui/icon-button';
 import { RelativeTime } from '@/components/ui/relative-time';
 import { useQuery } from '@/hooks/api';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
+import { WIDE_QUERY } from '@/lib/breakpoints';
 import { cn } from '@/lib/utils';
 import { SyncDiff, type DiffView } from './SyncDiff';
 import type { SyncRow } from './SyncItemList';
 import { syncKindIcons, syncKindLabels } from './sync-kind';
-import { statusMeta } from './sync-status';
+import { STATUS_POLL_MS, statusMeta } from './sync-status';
 
 const DIFF_VIEW_KEY = 'dagu.gitSync.diffView';
 const SHORT_COMMIT = 7;
@@ -81,27 +83,43 @@ export function SyncItemPanel({
   row,
   remoteNode,
   actions,
+  refreshKey,
   onClose,
 }: {
   row: SyncRow;
   remoteNode: string;
   actions: SyncItemActions;
+  /** Changes when the reader asks for fresh data. */
+  refreshKey: number;
   /** Shows a close button, as in a dialog. */
   onClose?: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const { itemId, item, kind } = row;
-  const [view, setView] = useDiffView();
-  const { data, error, mutate } = useQuery('/sync/items/{itemId}/diff', {
-    params: { path: { itemId }, query: { remoteNode } },
+  const [chosenView, setView] = useDiffView();
+  // A phone has no room for two columns.
+  const roomy = useMediaQuery(WIDE_QUERY, true);
+  const view = roomy ? chosenView : 'unified';
+  const { buttons, menu } = useItemActions({
+    itemId,
+    status: item.status,
+    ...actions,
   });
+  // The status tracks no hash of an untracked or conflicting file, so the
+  // file follows the status poll to show edits made since.
+  const { data, error, mutate } = useQuery(
+    '/sync/items/{itemId}/diff',
+    { params: { path: { itemId }, query: { remoteNode } } },
+    { refreshInterval: STATUS_POLL_MS }
+  );
 
-  // A pull, a publish or an edit changes what the diff shows.
+  // A pull, a publish, an edit or a refresh changes what the diff shows.
   const version = [
     item.status,
     item.localHash,
     item.baseCommit,
     item.remoteCommit,
+    refreshKey,
   ].join('|');
   const seen = React.useRef(version);
   React.useEffect(() => {
@@ -112,6 +130,7 @@ export function SyncItemPanel({
 
   const diff = data?.itemId === itemId ? data : undefined;
   const twoSided =
+    roomy &&
     !!diff &&
     !diff.binary &&
     !diff.remoteDeleted &&
@@ -120,6 +139,18 @@ export function SyncItemPanel({
     diff.status !== SyncStatus.synced;
   const Icon = syncKindIcons[kind];
   const meta = statusMeta[item.status];
+  // Beside the name, the actions wrap under it when the two do not fit. A
+  // dialog, which may be as narrow as a phone, gives them a row of their own.
+  const actionRow = buttons && (
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-1.5',
+        !onClose && 'ml-auto'
+      )}
+    >
+      {buttons}
+    </div>
+  );
 
   let body: React.ReactNode;
   if (diff) {
@@ -141,33 +172,37 @@ export function SyncItemPanel({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="shrink-0 space-y-1 border-b px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <Icon
-            className="size-4 shrink-0 text-muted-foreground"
-            aria-label={ts(syncKindLabels[kind].singular)}
-            role="img"
-          />
-          <h2
-            className="min-w-0 truncate font-mono text-sm font-medium"
-            title={item.filePath}
-          >
-            {item.displayName}
-          </h2>
-          <span
-            className={cn(
-              'shrink-0 rounded px-1.5 py-px text-[11px] font-medium',
-              meta.tag
-            )}
-          >
-            {ts(meta.label)}
-          </span>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <ItemActions itemId={itemId} status={item.status} {...actions} />
-            {onClose && (
-              <IconButton icon={X} label={ts('Close')} onClick={onClose} />
-            )}
+        <div className="flex items-start gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
+            <div className="flex h-7 min-w-0 flex-[1_1_10rem] items-center gap-2">
+              <Icon
+                className="size-4 shrink-0 text-muted-foreground"
+                aria-label={ts(syncKindLabels[kind].singular)}
+                role="img"
+              />
+              <h2
+                className="min-w-0 truncate font-mono text-sm font-medium"
+                title={item.filePath}
+              >
+                {item.displayName}
+              </h2>
+              <span
+                className={cn(
+                  'shrink-0 rounded px-1.5 py-px text-[11px] font-medium',
+                  meta.tag
+                )}
+              >
+                {ts(meta.label)}
+              </span>
+            </div>
+            {!onClose && actionRow}
           </div>
+          <MoreMenu items={menu} />
+          {onClose && (
+            <IconButton icon={X} label={ts('Close')} onClick={onClose} />
+          )}
         </div>
+        {onClose && actionRow}
         <div className="flex min-h-6 items-center gap-3 text-xs text-muted-foreground">
           <StatusLine row={row} />
           {twoSided && (
@@ -273,7 +308,7 @@ function StatusLine({ row }: { row: SyncRow }): React.ReactElement {
         />
       );
   }
-  return <p className="min-w-0 truncate">{line}</p>;
+  return <p className="min-w-0">{line}</p>;
 }
 
 /** The short form of a commit hash, with the full one in its tooltip. */
@@ -289,10 +324,10 @@ export function CommitHash({ hash }: { hash: string }): React.ReactElement {
 }
 
 /**
- * The actions of an item's status, the usual ones as buttons and the rest
- * in a menu. Those that write to the repository need publishing on.
+ * The actions of an item's status: the usual ones as buttons, the rest for
+ * a menu. Those that write to the repository need publishing on.
  */
-function ItemActions({
+function useItemActions({
   itemId,
   status,
   canWrite,
@@ -305,9 +340,9 @@ function ItemActions({
 }: SyncItemActions & {
   itemId: string;
   status: SyncStatus;
-}): React.ReactElement | null {
+}): { buttons: React.ReactNode; menu: MenuAction[] } {
   const { ts } = useI18n();
-  if (!canWrite) return null;
+  if (!canWrite) return { buttons: null, menu: [] };
 
   const publish = pushEnabled && (
     <Button variant="primary" size="xs" onClick={() => onPublish(itemId)}>
@@ -323,70 +358,73 @@ function ItemActions({
         : ts('Discard changes')}
     </Button>
   );
-  const forget = {
+  const forget: MenuAction = {
     label: ts('Stop tracking'),
     icon: EyeOff,
     run: () => onForget(itemId),
   };
-  const move = pushEnabled && {
+  const move: MenuAction | false = pushEnabled && {
     label: ts('Move or rename'),
     icon: ArrowRightLeft,
     run: () => onMove(itemId),
   };
-  const remove = pushEnabled && {
+  const remove: MenuAction | false = pushEnabled && {
     label: ts('Delete from the repository'),
     icon: Trash2,
     run: () => onDelete(itemId),
     destructive: true,
   };
+  const menu = (...items: (MenuAction | false)[]) =>
+    items.filter((item): item is MenuAction => !!item);
 
   switch (status) {
     case SyncStatus.modified:
-      return (
-        <>
-          {discard}
-          {publish}
-          <MoreMenu items={[move, remove]} />
-        </>
-      );
+      return {
+        buttons: (
+          <>
+            {discard}
+            {publish}
+          </>
+        ),
+        menu: menu(move, remove),
+      };
     case SyncStatus.untracked:
-      return (
-        <>
-          {publish}
-          <MoreMenu items={[forget]} />
-        </>
-      );
+      return { buttons: publish || null, menu: [forget] };
     case SyncStatus.conflict:
-      return (
-        <>
-          {discard}
-          {publish}
-          <MoreMenu items={[move, remove, forget]} />
-        </>
-      );
+      return {
+        buttons: (
+          <>
+            {discard}
+            {publish}
+          </>
+        ),
+        menu: menu(move, remove, forget),
+      };
     case SyncStatus.missing:
-      return (
-        <>
-          <Button variant="outline" size="xs" onClick={forget.run}>
-            <EyeOff />
-            {forget.label}
-          </Button>
-          {remove && (
-            <Button
-              variant="outline"
-              size="xs"
-              className="text-destructive hover:text-destructive"
-              onClick={remove.run}
-            >
-              <Trash2 />
-              {remove.label}
+      return {
+        buttons: (
+          <>
+            <Button variant="outline" size="xs" onClick={forget.run}>
+              <EyeOff />
+              {forget.label}
             </Button>
-          )}
-          <MoreMenu items={[move]} />
-        </>
-      );
+            {remove && (
+              <Button
+                variant="outline"
+                size="xs"
+                className="text-destructive hover:text-destructive"
+                onClick={remove.run}
+              >
+                <Trash2 />
+                {remove.label}
+              </Button>
+            )}
+          </>
+        ),
+        menu: menu(move),
+      };
     default:
-      return <MoreMenu items={[move, remove]} />;
+      return { buttons: null, menu: menu(move, remove) };
   }
 }
 
@@ -400,11 +438,10 @@ type MenuAction = {
 function MoreMenu({
   items,
 }: {
-  items: (MenuAction | false)[];
+  items: MenuAction[];
 }): React.ReactElement | null {
   const { ts } = useI18n();
-  const shown = items.filter((item): item is MenuAction => !!item);
-  if (shown.length === 0) return null;
+  if (items.length === 0) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -418,7 +455,7 @@ function MoreMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-44">
-        {shown.map(({ label, icon: Icon, run, destructive }) => (
+        {items.map(({ label, icon: Icon, run, destructive }) => (
           <DropdownMenuItem
             key={label}
             onSelect={run}

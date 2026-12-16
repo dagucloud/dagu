@@ -201,6 +201,35 @@ describe('GitSyncPage', () => {
     ).not.toBeInTheDocument();
   });
 
+  // Without matchMedia the page lays out for a narrow window, where the
+  // file a link names opens in a dialog.
+  it('opens the file a link names', () => {
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    expect(screen.getByRole('dialog', { name: itemID })).toBeVisible();
+  });
+
+  // Replacing the repository's version is agreed to when the dialog opens,
+  // not read from a status that a refresh changes while it is open.
+  it('never forces a publish whose conflict appears later', async () => {
+    const user = userEvent.setup();
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
+    mocks.useQuery('/sync/status').data.items[0].status = SyncStatus.conflict;
+    await user.type(
+      screen.getByRole('textbox', { name: 'Commit message' }),
+      'Tweak{Enter}'
+    );
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith('/sync/items/{itemId}/publish', {
+        params: { path: { itemId: itemID }, query: { remoteNode: 'local' } },
+        body: { message: 'Tweak', force: false },
+      })
+    );
+  });
+
   it('batch publishes comma-containing item IDs unchanged', async () => {
     const user = userEvent.setup();
     renderPage();

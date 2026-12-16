@@ -5,6 +5,9 @@ import { SyncStatus, type components } from '@/api/v1/schema';
 
 type SyncItem = components['schemas']['SyncItem'];
 
+/** How often the page reads the sync status, and the file it shows. */
+export const STATUS_POLL_MS = 30_000;
+
 /** The order of the status sections: what needs a decision comes first. */
 export const STATUS_ORDER: SyncStatus[] = [
   SyncStatus.conflict,

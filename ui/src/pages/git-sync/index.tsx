@@ -89,7 +89,7 @@ import {
   syncKindLabels,
   type SyncKind,
 } from './sync-kind';
-import { isPublishable, STATUS_ORDER } from './sync-status';
+import { isPublishable, STATUS_ORDER, STATUS_POLL_MS } from './sync-status';
 import { useSyncReconcile } from './useSyncReconcile';
 import {
   EmptyState,
@@ -155,10 +155,15 @@ export default function GitSyncPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [editingSettings, setEditingSettings] = useState(false);
-  const [publishItem, setPublishItem] = useState<string | null>(null);
+  // Replacing the repository's version is agreed to when the dialog opens,
+  // so a conflict that a refresh reveals later is never forced.
+  const [publishTarget, setPublishTarget] = useState<{
+    itemId: string;
+    force: boolean;
+  } | null>(null);
   const [itemMessage, setItemMessage] = useState('');
   const [commitMessage, setCommitMessage] = useState('');
-  const [openItem, setOpenItem] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [revertItem, setRevertItem] = useState<string | null>(null);
   const [forgetItem, setForgetItem] = useState<string | null>(null);
   const [deleteItem, setDeleteItem] = useState<string | null>(null);
@@ -194,7 +199,7 @@ export default function GitSyncPage() {
         query: { remoteNode },
       },
     },
-    { refreshInterval: 30000 }
+    { refreshInterval: STATUS_POLL_MS }
   );
 
   // Fetch sync config
@@ -356,7 +361,6 @@ export default function GitSyncPage() {
     [syncRows, typeFilter, query]
   );
 
-  const changeCount = syncRows.filter(isChange).length;
   const shownChangeCount = filteredRows.filter(isChange).length;
   // Synced files fold while changes are shown; a search opens every section.
   const isExpanded = useCallback(
@@ -391,11 +395,12 @@ export default function GitSyncPage() {
         ? (firstShown ?? null)
         : null;
   const activeRow = activeId ? rowByID.get(activeId) : undefined;
-  const openRow = openItem ? rowByID.get(openItem) : undefined;
+  // A narrow window shows the active file in a dialog, so moving through the
+  // rows there only moves the focus.
+  const dialogRow = wide ? undefined : activeRow;
 
   const activate = (itemId: string, open: boolean) => {
-    setActiveItem(itemId);
-    if (open && !wide) setOpenItem(itemId);
+    if (open || wide) setActiveItem(itemId);
   };
 
   // "/" moves to the filter, as in most code hosts.
@@ -477,8 +482,8 @@ export default function GitSyncPage() {
   );
 
   const batchMessage = defaultCommitMessage(publishableSelectedIds, ts);
-  const publishRow = publishItem ? rowByID.get(publishItem) : undefined;
-  const publishConflict = publishRow?.item.status === SyncStatus.conflict;
+  const publishItem = publishTarget?.itemId ?? null;
+  const publishConflict = !!publishTarget?.force;
   const missingCount = status?.counts?.missing || 0;
 
   // Handlers
@@ -509,6 +514,7 @@ export default function GitSyncPage() {
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
+    setRefreshKey((key) => key + 1);
     try {
       await mutateStatus();
     } finally {
@@ -541,7 +547,7 @@ export default function GitSyncPage() {
         return;
       }
       showToast(ts('Published {item}', { item: itemId }));
-      setPublishItem(null);
+      setPublishTarget(null);
       setItemMessage('');
       publishSucceeded([itemId]);
     } catch (err) {
@@ -554,11 +560,12 @@ export default function GitSyncPage() {
   const handlePublishSelected = async () => {
     if (publishableSelectedIds.length === 0 || isPublishing) return;
     setIsPublishing(true);
+    const draft = commitMessage;
     try {
       const response = await client.POST('/sync/publish-all', {
         params: { query: { remoteNode } },
         body: {
-          message: commitMessage.trim() || batchMessage,
+          message: draft.trim() || batchMessage,
           itemIds: publishableSelectedIds,
         },
       });
@@ -566,17 +573,32 @@ export default function GitSyncPage() {
         showError(response.error.message || 'Publish failed');
         return;
       }
-      const syncedCount = response.data?.synced?.length || 0;
-      showToast(
-        ts(
-          syncedCount === 1
-            ? 'Published {count} item'
-            : 'Published {count} items',
-          { count: syncedCount }
-        )
-      );
-      setCommitMessage('');
-      publishSucceeded(publishableSelectedIds);
+      // A batch publishes what it can; the files that failed stay selected.
+      const published = response.data?.synced ?? [];
+      const failures = response.data?.errors ?? [];
+      if (published.length > 0) {
+        showToast(
+          ts(
+            published.length === 1
+              ? 'Published {count} item'
+              : 'Published {count} items',
+            { count: published.length }
+          )
+        );
+        // A message typed while the publish ran is for the next one.
+        setCommitMessage((current) => (current === draft ? '' : current));
+      }
+      if (failures.length > 0) {
+        showError(
+          ts('Some files were not published'),
+          undefined,
+          undefined,
+          failures.map(({ itemId, message }) =>
+            itemId ? `${itemId}: ${message}` : message
+          )
+        );
+      }
+      publishSucceeded(published);
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Publish failed');
     } finally {
@@ -621,7 +643,10 @@ export default function GitSyncPage() {
     pushEnabled,
     onPublish: (itemId) => {
       setItemMessage('');
-      setPublishItem(itemId);
+      setPublishTarget({
+        itemId,
+        force: rowByID.get(itemId)?.item.status === SyncStatus.conflict,
+      });
     },
     onDiscard: setRevertItem,
     onForget: setForgetItem,
@@ -928,14 +953,16 @@ export default function GitSyncPage() {
             </Select>
           </div>
 
-          {changeCount === 0 && syncRows.length > 0 && !query && (
-            <p className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
-              <CircleCheck className="size-3.5 text-success" aria-hidden />
-              {ts('Everything is in sync with {branch}', {
-                branch: status.branch ?? '',
-              })}
-            </p>
-          )}
+          {status.summary === SyncSummary.synced &&
+            syncRows.length > 0 &&
+            !query && (
+              <p className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
+                <CircleCheck className="size-3.5 text-success" aria-hidden />
+                {ts('Everything is in sync with {branch}', {
+                  branch: status.branch ?? '',
+                })}
+              </p>
+            )}
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             <SyncItemList
@@ -952,14 +979,15 @@ export default function GitSyncPage() {
                   : null
               }
               isExpanded={isExpanded}
-              onToggleSection={toggleSection}
+              onToggleSection={query ? undefined : toggleSection}
               sectionActions={sectionActions}
               empty={listEmpty}
             />
           </div>
 
-          {canPublish && publishableIds.length > 0 && (
+          {canPublish && (publishableIds.length > 0 || selectedInRows > 0) && (
             <PublishComposer
+              publishable={publishableIds.length > 0}
               count={publishableSelectedIds.length}
               branch={status.branch ?? ''}
               defaultMessage={batchMessage}
@@ -1003,6 +1031,7 @@ export default function GitSyncPage() {
                 row={activeRow}
                 remoteNode={remoteNode}
                 actions={itemActions}
+                refreshKey={refreshKey}
               />
             ) : (
               <div className="flex h-full items-center justify-center p-6 text-center text-xs text-muted-foreground">
@@ -1017,23 +1046,24 @@ export default function GitSyncPage() {
 
       {/* A narrow window shows a file in a dialog. */}
       <Dialog
-        open={!wide && !!openRow}
-        onOpenChange={(open) => !open && setOpenItem(null)}
+        open={!!dialogRow}
+        onOpenChange={(open) => !open && setActiveItem(null)}
       >
         <DialogContent
           hideCloseButton
           className="flex h-[85vh] max-w-5xl flex-col gap-0 overflow-hidden p-0"
         >
-          <DialogTitle className="sr-only">{openRow?.itemId}</DialogTitle>
+          <DialogTitle className="sr-only">{dialogRow?.itemId}</DialogTitle>
           <DialogDescription className="sr-only">
             {ts('How the file differs from the repository')}
           </DialogDescription>
-          {openRow && (
+          {dialogRow && (
             <SyncItemPanel
-              row={openRow}
+              row={dialogRow}
               remoteNode={remoteNode}
               actions={itemActions}
-              onClose={() => setOpenItem(null)}
+              refreshKey={refreshKey}
+              onClose={() => setActiveItem(null)}
             />
           )}
         </DialogContent>
@@ -1041,8 +1071,10 @@ export default function GitSyncPage() {
 
       {/* Publish one item */}
       <Dialog
-        open={!!publishItem}
-        onOpenChange={(open) => !open && !isPublishing && setPublishItem(null)}
+        open={!!publishTarget}
+        onOpenChange={(open) =>
+          !open && !isPublishing && setPublishTarget(null)
+        }
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -1085,7 +1117,7 @@ export default function GitSyncPage() {
                 variant="ghost"
                 size="sm"
                 disabled={isPublishing}
-                onClick={() => setPublishItem(null)}
+                onClick={() => setPublishTarget(null)}
               >
                 {ts('Cancel')}
               </Button>
@@ -1139,7 +1171,7 @@ export default function GitSyncPage() {
         onConfirm={async () => {
           if (forgetItem && (await reconcile.handleForget(forgetItem))) {
             setForgetItem(null);
-            setOpenItem(null);
+            setActiveItem(null);
           }
         }}
         onCancel={() => setForgetItem(null)}
@@ -1157,7 +1189,7 @@ export default function GitSyncPage() {
         onConfirm={async (force) => {
           if (deleteItem && (await reconcile.handleDelete(deleteItem, force))) {
             setDeleteItem(null);
-            setOpenItem(null);
+            setActiveItem(null);
           }
         }}
         onCancel={() => setDeleteItem(null)}
@@ -1177,7 +1209,6 @@ export default function GitSyncPage() {
             (await reconcile.handleMove(moveItem, newItemId, message, force))
           ) {
             setMoveItem(null);
-            setOpenItem(null);
             setActiveItem(newItemId);
           }
         }}

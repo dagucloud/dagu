@@ -37,7 +37,8 @@ type SyncItemListProps = {
   } | null;
   /** Whether a section shows its rows. */
   isExpanded: (status: SyncStatus) => boolean;
-  onToggleSection: (status: SyncStatus) => void;
+  /** Absent while every section shows, as during a search. */
+  onToggleSection?: (status: SyncStatus) => void;
   /** Controls next to a section's name, such as actions on all its rows. */
   sectionActions?: (status: SyncStatus) => React.ReactNode;
   /** Shown in place of the sections when there are no rows. */
@@ -129,7 +130,6 @@ export function SyncItemList({
             <div className="sticky top-0 z-10 flex h-8 items-center gap-2 border-b border-border/60 bg-card px-3">
               {selection && (
                 <Checkbox
-                  tabIndex={-1}
                   checked={
                     picked === 0
                       ? false
@@ -149,7 +149,8 @@ export function SyncItemList({
                 type="button"
                 aria-expanded={open}
                 aria-controls={listId}
-                onClick={() => onToggleSection(status)}
+                disabled={!onToggleSection}
+                onClick={() => onToggleSection?.(status)}
                 title={ts(meta.hint)}
                 className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium text-foreground outline-none focus-visible:underline"
               >

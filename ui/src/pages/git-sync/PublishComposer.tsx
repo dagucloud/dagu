@@ -22,9 +22,11 @@ const IS_APPLE =
 /**
  * Commits the selected changes to the branch, with a message that defaults
  * to one naming them. Ctrl+Enter, or Cmd+Enter on a Mac, publishes from the
- * message. The menu acts on the whole selection.
+ * message. The menu acts on the whole selection, and stays when no file can
+ * be published.
  */
 export function PublishComposer({
+  publishable,
   count,
   branch,
   defaultMessage,
@@ -37,6 +39,8 @@ export function PublishComposer({
   onDeleteSelected,
   onClearSelection,
 }: {
+  /** Whether any item can be published. */
+  publishable: boolean;
   /** The selected items that can be published. */
   count: number;
   branch: string;
@@ -55,46 +59,63 @@ export function PublishComposer({
   const ready = count > 0 && !publishing;
   return (
     <div className="shrink-0 space-y-2 border-t bg-surface-variant/50 p-3">
-      <Textarea
-        value={message}
-        onChange={(event) => onMessageChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            if (ready) onPublish();
-          }
-        }}
-        placeholder={defaultMessage}
-        aria-label={ts('Commit message')}
-        rows={2}
-        spellCheck
-        className="min-h-0 resize-none bg-card text-xs"
-      />
+      {publishable && (
+        <Textarea
+          value={message}
+          onChange={(event) => onMessageChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === 'Enter' &&
+              (event.metaKey || event.ctrlKey) &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              if (ready) onPublish();
+            }
+          }}
+          placeholder={defaultMessage}
+          aria-label={ts('Commit message')}
+          rows={2}
+          spellCheck
+          className="min-h-0 resize-none bg-card text-xs"
+        />
+      )}
       <div className="flex items-center gap-1.5">
-        <Button
-          variant="primary"
-          size="sm"
-          className="min-w-0 flex-1"
-          disabled={!ready}
-          onClick={onPublish}
-        >
-          {publishing ? <Spinner /> : <ArrowUpFromLine />}
-          <span className="truncate">
-            {count === 0
-              ? ts('Select files to publish')
-              : ts(
-                  count === 1
-                    ? 'Publish {count} file to {branch}'
-                    : 'Publish {count} files to {branch}',
-                  { count, branch }
-                )}
-          </span>
-          {ready && (
-            <Kbd className="ml-1 border-white/25 bg-white/15 text-primary-foreground">
-              {IS_APPLE ? '⌘↵' : 'Ctrl+↵'}
-            </Kbd>
-          )}
-        </Button>
+        {publishable ? (
+          <Button
+            variant="primary"
+            size="sm"
+            className="min-w-0 flex-1"
+            disabled={!ready}
+            onClick={onPublish}
+          >
+            {publishing ? <Spinner /> : <ArrowUpFromLine />}
+            <span className="truncate">
+              {count === 0
+                ? ts('Select files to publish')
+                : ts(
+                    count === 1
+                      ? 'Publish {count} file to {branch}'
+                      : 'Publish {count} files to {branch}',
+                    { count, branch }
+                  )}
+            </span>
+            {ready && (
+              <Kbd className="ml-1 border-white/25 bg-white/15 text-primary-foreground">
+                {IS_APPLE ? '⌘↵' : 'Ctrl+↵'}
+              </Kbd>
+            )}
+          </Button>
+        ) : (
+          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {ts(
+              selectedCount === 1
+                ? '{count} file selected'
+                : '{count} files selected',
+              { count: selectedCount }
+            )}
+          </p>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

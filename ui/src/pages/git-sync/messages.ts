@@ -182,6 +182,9 @@ export const gitSyncMessages = defineMessages({
     'The repository changed this file too. Publishing replaces its version with the one here.':
       'The repository changed this file too. Publishing replaces its version with the one here.',
     'Replace and publish': 'Replace and publish',
+    '{count} file selected': '{count} file selected',
+    '{count} files selected': '{count} files selected',
+    'Some files were not published': 'Some files were not published',
   },
   'zh-CN': {
     'Loading the settings...': '正在加载设置...',
@@ -350,6 +353,9 @@ export const gitSyncMessages = defineMessages({
     'The repository changed this file too. Publishing replaces its version with the one here.':
       '仓库中也更改了此文件。发布会用此处的版本替换仓库中的版本。',
     'Replace and publish': '替换并发布',
+    '{count} file selected': '已选择 {count} 个文件',
+    '{count} files selected': '已选择 {count} 个文件',
+    'Some files were not published': '部分文件未发布',
   },
   ja: {
     'Loading the settings...': '設定を読み込んでいます...',
@@ -530,6 +536,9 @@ export const gitSyncMessages = defineMessages({
     'The repository changed this file too. Publishing replaces its version with the one here.':
       'リポジトリでもこのファイルが変更されています。公開すると、リポジトリの版がここの版に置き換わります。',
     'Replace and publish': '置き換えて公開',
+    '{count} file selected': '{count} 件のファイルを選択中',
+    '{count} files selected': '{count} 件のファイルを選択中',
+    'Some files were not published': '一部のファイルを公開できませんでした',
   },
   de: {
     'Loading the settings...': 'Einstellungen werden geladen …',
@@ -717,6 +726,10 @@ export const gitSyncMessages = defineMessages({
     'The repository changed this file too. Publishing replaces its version with the one here.':
       'Das Repository hat diese Datei ebenfalls geändert. Veröffentlichen ersetzt dessen Version durch die von hier.',
     'Replace and publish': 'Ersetzen und veröffentlichen',
+    '{count} file selected': '{count} Datei ausgewählt',
+    '{count} files selected': '{count} Dateien ausgewählt',
+    'Some files were not published':
+      'Einige Dateien wurden nicht veröffentlicht',
   },
   fr: {
     'Loading the settings...': 'Chargement des réglages…',
@@ -902,5 +915,8 @@ export const gitSyncMessages = defineMessages({
     'The repository changed this file too. Publishing replaces its version with the one here.':
       'Le dépôt a aussi modifié ce fichier. Publier remplace sa version par celle d’ici.',
     'Replace and publish': 'Remplacer et publier',
+    '{count} file selected': '{count} fichier sélectionné',
+    '{count} files selected': '{count} fichiers sélectionnés',
+    'Some files were not published': 'Certains fichiers n’ont pas été publiés',
   },
 });
