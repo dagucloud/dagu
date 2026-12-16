@@ -1,7 +1,16 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ChevronRight, Link2, Loader2, Save, Undo2, X } from 'lucide-react';
+import {
+  CircleCheck,
+  ChevronRight,
+  Link2,
+  Loader2,
+  PlugZap,
+  Save,
+  Undo2,
+  X,
+} from 'lucide-react';
 import React from 'react';
 import {
   SyncAuthConfigType,
@@ -343,6 +352,8 @@ function SettingsForm({
   const [form, setForm] = React.useState<Form>(() => formOf(config));
   const [submitted, setSubmitted] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [testing, setTesting] = React.useState(false);
+  const [reached, setReached] = React.useState(false);
 
   // git_sync in config.yaml or its environment variables set the default
   // project's settings, which the form then shows without letting them
@@ -506,6 +517,30 @@ function SettingsForm({
       setError(getQueryErrorMessage(err, ts('The request failed.')));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Tests the saved settings, not the changes in the form.
+  const testConnection = async () => {
+    setTesting(true);
+    setReached(false);
+    setError(null);
+    try {
+      const { data, error: apiError } = await client.POST(
+        '/sync/test-connection',
+        { params: { query: { remoteNode } } }
+      );
+      if (apiError || !data) {
+        setError(getQueryErrorMessage(apiError, ts('The request failed.')));
+      } else if (data.success) {
+        setReached(true);
+      } else {
+        setError(data.error || ts('The request failed.'));
+      }
+    } catch (err) {
+      setError(getQueryErrorMessage(err, ts('The request failed.')));
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -779,13 +814,45 @@ function SettingsForm({
             {error}
           </div>
         )}
+        {reached && (
+          <p
+            role="status"
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+          >
+            <CircleCheck className="h-4 w-4 text-success" aria-hidden />
+            {ts('The saved settings reach the repository.')}
+          </p>
+        )}
+      </fieldset>
+      <DialogFooter className="mt-5">
+        {!setup && (
+          <Button
+            type="button"
+            variant="outline"
+            className="sm:mr-auto"
+            disabled={saving || testing}
+            onClick={testConnection}
+          >
+            {testing ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <PlugZap className="h-4 w-4" />
+            )}
+            {ts('Test connection')}
+          </Button>
+        )}
         {!fromConfig && (
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onCancel}>
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={saving}
+              onClick={onCancel}
+            >
               <X className="h-4 w-4" />
               {ts('Cancel')}
             </Button>
-            <Button type="submit" variant="primary">
+            <Button type="submit" variant="primary" disabled={saving}>
               {saving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : setup ? (
@@ -801,9 +868,9 @@ function SettingsForm({
                   ? ts('Connect')
                   : ts('Save')}
             </Button>
-          </DialogFooter>
+          </>
         )}
-      </fieldset>
+      </DialogFooter>
     </form>
   );
 }

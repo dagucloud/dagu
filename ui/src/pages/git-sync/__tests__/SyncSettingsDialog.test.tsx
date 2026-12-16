@@ -208,6 +208,33 @@ describe('SyncSettingsDialog', () => {
   });
 
   // A longer interval overflows the server's timer.
+  it.each([
+    [
+      'status',
+      { data: { success: true } },
+      'The saved settings reach the repository.',
+    ],
+    [
+      'alert',
+      { data: { success: false, error: 'authentication required' } },
+      'authentication required',
+    ],
+  ] as const)(
+    'tests the saved settings and shows the answer as %s',
+    async (role, answer, shown) => {
+      client.POST.mockResolvedValue(answer);
+      const user = userEvent.setup();
+      renderDialog();
+
+      await user.click(screen.getByRole('button', { name: 'Test connection' }));
+
+      expect(client.POST).toHaveBeenCalledWith('/sync/test-connection', {
+        params: { query: { remoteNode: 'local' } },
+      });
+      expect(await screen.findByRole(role)).toHaveTextContent(shown);
+    }
+  );
+
   it('refuses an interval longer than a year', async () => {
     const user = userEvent.setup();
     renderDialog();

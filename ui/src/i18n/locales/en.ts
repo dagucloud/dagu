@@ -956,7 +956,6 @@ export const baseEnglish = {
   'Last 7 days': 'Last 7 days',
   'Last Run': 'Last Run',
   'Last secret rotation:': 'Last secret rotation:',
-  'Last Sync': 'Last Sync',
   'Last Triggered': 'Last Triggered',
   'Last triggered:': 'Last triggered:',
   'Last updated:': 'Last updated:',
@@ -2645,7 +2644,6 @@ export const baseEnglish = {
   'Dequeue {count} Runs': 'Dequeue {count} Runs',
   'Environment variable is supplied by a run':
     'Environment variable is supplied by a run',
-  'Every {count} seconds': 'Every {count} seconds',
   executable: 'executable',
   'Full access including user management':
     'Full access including user management',

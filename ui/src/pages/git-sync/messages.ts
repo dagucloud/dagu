@@ -61,7 +61,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.',
     'Set up Git sync': 'Set up Git sync',
-    'Edit settings': 'Edit settings',
     'skill file': 'skill file',
     'skill files': 'skill files',
     skill: 'skill',
@@ -89,6 +88,9 @@ export const gitSyncMessages = defineMessages({
       'The GitHub App no longer reaches {repository}. Pick another one, or choose it again.',
     'Repository source': 'Repository source',
     'Git URL': 'Git URL',
+    'The saved settings reach the repository.':
+      'The saved settings reach the repository.',
+    'Synced {time}': 'Synced {time}',
     'Repository URL': 'Repository URL',
     'More options': 'More options',
     Connect: 'Connect',
@@ -150,7 +152,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       '管理员可以在 Git 同步设置中，将 DAG 和 Wiki 页面与 Git 仓库同步。',
     'Set up Git sync': '设置 Git 同步',
-    'Edit settings': '编辑设置',
     'skill file': '技能文件',
     'skill files': '技能文件',
     skill: '技能',
@@ -178,6 +179,8 @@ export const gitSyncMessages = defineMessages({
       'GitHub App 已无法访问 {repository}。请选择其他仓库，或重新选择它。',
     'Repository source': '仓库来源',
     'Git URL': 'Git URL',
+    'The saved settings reach the repository.': '已保存的设置可以访问该仓库。',
+    'Synced {time}': '{time}已同步',
     'Repository URL': '仓库 URL',
     'More options': '更多选项',
     Connect: '连接',
@@ -240,7 +243,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       '管理者は、Git 同期の設定で、DAG と Wiki ページを Git リポジトリと同期できます。',
     'Set up Git sync': 'Git 同期を設定',
-    'Edit settings': '設定を編集',
     'skill file': 'スキルファイル',
     'skill files': 'スキルファイル',
     skill: 'スキル',
@@ -269,6 +271,9 @@ export const gitSyncMessages = defineMessages({
       'GitHub App は {repository} にアクセスできなくなりました。別のリポジトリを選ぶか、再度選択してください。',
     'Repository source': 'リポジトリの場所',
     'Git URL': 'Git URL',
+    'The saved settings reach the repository.':
+      '保存済みの設定でリポジトリにアクセスできます。',
+    'Synced {time}': '{time}に同期',
     'Repository URL': 'リポジトリの URL',
     'More options': 'その他のオプション',
     Connect: '接続',
@@ -335,7 +340,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       'Ein Administrator kann DAGs und Wiki-Seiten in den Git-Sync-Einstellungen mit einem Git-Repository synchronisieren.',
     'Set up Git sync': 'Git-Sync einrichten',
-    'Edit settings': 'Einstellungen bearbeiten',
     'skill file': 'Skill-Datei',
     'skill files': 'Skill-Dateien',
     skill: 'Skill',
@@ -364,6 +368,9 @@ export const gitSyncMessages = defineMessages({
       'Die GitHub App erreicht {repository} nicht mehr. Wählen Sie ein anderes aus, oder wählen Sie es erneut aus.',
     'Repository source': 'Quelle des Repositorys',
     'Git URL': 'Git-URL',
+    'The saved settings reach the repository.':
+      'Die gespeicherten Einstellungen erreichen das Repository.',
+    'Synced {time}': 'Synchronisiert {time}',
     'Repository URL': 'Repository-URL',
     'More options': 'Weitere Optionen',
     Connect: 'Verbinden',
@@ -430,7 +437,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       'Un administrateur peut synchroniser les DAG et les pages Wiki avec un dépôt Git dans les réglages de synchronisation Git.',
     'Set up Git sync': 'Configurer la synchronisation Git',
-    'Edit settings': 'Modifier les réglages',
     'skill file': 'fichier de compétence',
     'skill files': 'fichiers de compétence',
     skill: 'compétence',
@@ -458,6 +464,9 @@ export const gitSyncMessages = defineMessages({
       'La GitHub App n’accède plus à {repository}. Choisissez-en un autre, ou sélectionnez-le à nouveau.',
     'Repository source': 'Source du dépôt',
     'Git URL': 'URL Git',
+    'The saved settings reach the repository.':
+      'Les réglages enregistrés accèdent au dépôt.',
+    'Synced {time}': 'Synchronisé {time}',
     'Repository URL': 'URL du dépôt',
     'More options': 'Plus d’options',
     Connect: 'Connecter',
