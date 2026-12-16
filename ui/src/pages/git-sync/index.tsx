@@ -46,7 +46,6 @@ import {
   EyeOff,
   FileCode,
   GitBranch,
-  Pencil,
   RefreshCw,
   Settings,
   Trash2,
@@ -175,7 +174,6 @@ export default function GitSyncPage() {
   // State
   const [isPulling, setIsPulling] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
-  const [showConfig, setShowConfig] = useState(false);
   const [editingSettings, setEditingSettings] = useState(false);
   const [publishModal, setPublishModal] = useState<{
     open: boolean;
@@ -486,23 +484,6 @@ export default function GitSyncPage() {
     />
   );
 
-  const handleTestConnection = async () => {
-    try {
-      const response = await client.POST('/sync/test-connection', {
-        params: { query: { remoteNode } },
-      });
-      if (response.error) {
-        showError(response.error.message || 'Connection test failed');
-      } else if (response.data?.success) {
-        showToast('Connection successful', { variant: 'info' });
-      } else {
-        showError(response.data?.error || 'Connection test failed');
-      }
-    } catch (err) {
-      showError(err instanceof Error ? err.message : 'Connection test failed');
-    }
-  };
-
   const handleViewDiff = async (itemId: string) => {
     // Fetch data first, then open modal
     try {
@@ -786,6 +767,18 @@ export default function GitSyncPage() {
               <I18nText text={summaryConfig[status.summary]?.label ?? ''} />
             </span>
           )}
+          {status?.lastSyncAt && (
+            <span
+              className="text-xs text-muted-foreground"
+              title={dayjs(status.lastSyncAt).format('YYYY-MM-DD HH:mm:ss')}
+            >
+              {ts('Synced {time}', {
+                time: dayjs(status.lastSyncAt)
+                  .locale(locale === 'zh-CN' ? 'zh-cn' : locale)
+                  .fromNow(),
+              })}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1">
           <Button
@@ -885,17 +878,17 @@ export default function GitSyncPage() {
               <RefreshCw className="h-4 w-4" />
             </Button>
           </I18nProps>
-          <I18nProps>
+          {isAdmin && (
             <Button
               variant="ghost"
               size="sm"
               className="h-8 w-8 p-0"
-              onClick={() => setShowConfig(true)}
-              title="Configuration"
+              onClick={() => setEditingSettings(true)}
+              title={ts('Git sync settings')}
             >
               <Settings className="h-4 w-4" />
             </Button>
-          </I18nProps>
+          )}
         </div>
       </div>
 
@@ -1155,89 +1148,6 @@ export default function GitSyncPage() {
         </Table>
       </div>
 
-      {/* Configuration Modal */}
-      <Dialog open={showConfig} onOpenChange={setShowConfig}>
-        <DialogContent className="sm:max-w-sm">
-          <div className="space-y-3 text-sm">
-            <div>
-              <span className="text-muted-foreground text-xs">
-                <I18nText text={'Repository'} />
-              </span>
-              <div className="font-mono text-xs mt-0.5 select-all overflow-x-auto whitespace-nowrap scrollbar-thin">
-                {config?.repository || '-'}
-              </div>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">
-                <I18nText text={'Branch'} />
-              </span>
-              <span className="font-mono text-xs">{config?.branch || '-'}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">
-                <I18nText text={'Push'} />
-              </span>
-              <span className="text-xs">
-                {config?.pushEnabled ? (
-                  <I18nText text={'Enabled'} />
-                ) : (
-                  <I18nText text={'Disabled'} />
-                )}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">
-                <I18nText text={'Auto-sync'} />
-              </span>
-              <span className="text-xs">
-                {config?.autoSync?.enabled ? (
-                  ts('Every {count} seconds', {
-                    count: config.autoSync.interval || 300,
-                  })
-                ) : (
-                  <I18nText text="Off" />
-                )}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">
-                <I18nText text={'Last Sync'} />
-              </span>
-              <span className="text-xs">
-                {status?.lastSyncAt ? (
-                  dayjs(status.lastSyncAt).format('MMM D, HH:mm')
-                ) : (
-                  <I18nText text={'Never'} />
-                )}
-              </span>
-            </div>
-            {isAdmin && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full mt-2"
-                onClick={() => {
-                  setShowConfig(false);
-                  setEditingSettings(true);
-                }}
-              >
-                <Pencil className="h-4 w-4" />
-                {ts('Edit settings')}
-              </Button>
-            )}
-            {isAdmin && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full mt-2"
-                onClick={handleTestConnection}
-              >
-                <I18nText text={'Test connection'} />
-              </Button>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
       {settingsDialog}
 
       {/* Publish Modal */}

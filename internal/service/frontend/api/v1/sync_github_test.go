@@ -47,8 +47,11 @@ func checkSyncGitHubAccounts(t *testing.T, projects bool, owner string) {
 	assert.True(t, accounts.CloudConnected)
 	assert.Equal(t, new(a.cloud.GitHubPage()), accounts.ConsoleUrl)
 	assert.True(t, strings.HasSuffix(*accounts.ConsoleUrl, "/settings/github"))
+	assert.Equal(t, new(a.cloud.GitHubInstall()), accounts.InstallUrl)
+	assert.True(t, strings.HasSuffix(*accounts.InstallUrl, "/settings/github/install"))
 	require.Len(t, accounts.Accounts, 1, "Google accounts are not listed")
 	assert.Equal(t, "Acme", accounts.Accounts[0].Login)
+	assert.Equal(t, new("https://github.com/organizations/Acme/settings/installations/7"), accounts.Accounts[0].ConfigureUrl)
 	assert.Nil(t, accounts.Accounts[0].Connection)
 
 	connect := func(write bool) string {
@@ -219,7 +222,8 @@ func newGitHubSyncAPI(t *testing.T, projects bool) (*API, connection.Store) {
 	t.Helper()
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/servers/connections/list", r.URL.Path)
-		_, _ = w.Write([]byte(`[{"provider":"github","account":"Acme","account_id":"42","status":"connected"},` +
+		_, _ = w.Write([]byte(`[{"provider":"github","account":"Acme","account_id":"42","status":"connected",` +
+			`"configure_url":"https://github.com/organizations/Acme/settings/installations/7"},` +
 			`{"provider":"google","account":"ops@example.com","account_id":"g-1","status":"connected"}]`))
 	}))
 	t.Cleanup(cloud.Close)

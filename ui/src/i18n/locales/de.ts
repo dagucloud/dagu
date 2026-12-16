@@ -979,7 +979,6 @@ export const baseGerman = {
   'Last 7 days': 'Letzte 7 Tage',
   'Last Run': 'Letzter Lauf',
   'Last secret rotation:': 'Letzter Geheimnis-Wechsel:',
-  'Last Sync': 'Letzter Abgleich',
   'Last Triggered': 'Zuletzt ausgelöst',
   'Last triggered:': 'Zuletzt ausgelöst:',
   'Last updated:': 'Zuletzt aktualisiert:',
@@ -2678,7 +2677,6 @@ export const baseGerman = {
   'Dequeue {count} Runs': '{count} Läufe herausnehmen',
   'Environment variable is supplied by a run':
     'Umgebungsvariable kommt aus einem Lauf',
-  'Every {count} seconds': 'Alle {count} Sekunden',
   executable: 'ausführbar',
   'Full access including user management':
     'Vollzugriff einschließlich Benutzerverwaltung',

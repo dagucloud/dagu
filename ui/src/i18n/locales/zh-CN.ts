@@ -937,7 +937,6 @@ export const baseChinese = {
   'Last 7 days': '最近 7 天',
   'Last Run': '上次运行',
   'Last secret rotation:': '上次密钥轮换:',
-  'Last Sync': '上次同步',
   'Last Triggered': '上次触发',
   'Last triggered:': '最后触发:',
   'Last updated:': '最后更新：',
@@ -2571,7 +2570,6 @@ export const baseChinese = {
   'Dequeue {count} Run': '将 {count} 个 DAG 运行出队',
   'Dequeue {count} Runs': '将 {count} 个 DAG 运行出队',
   'Environment variable is supplied by a run': '环境变量由运行提供',
-  'Every {count} seconds': '每 {count} 秒',
   executable: '可执行',
   'Full access including user management': '完全访问权限，包括用户管理',
   'Individual secrets that workflows reference with {reference}.':

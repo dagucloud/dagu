@@ -181,6 +181,9 @@ type CloudCredentials struct {
 	LicenseID       string
 	ServerID        string
 	HeartbeatSecret string
+	// WorkspaceID is the ID of the Dagu Console workspace that owns the
+	// license.
+	WorkspaceID string
 	// Free is set while the license is on free monitoring.
 	Free bool
 	// Plan is the plan the license names, which changes as a trial starts or
@@ -229,6 +232,7 @@ func StoredCloudCredentials(store ActivationStore, pubKey ed25519.PublicKey, clo
 			LicenseID:       claims.ID,
 			ServerID:        ad.ServerID,
 			HeartbeatSecret: ad.HeartbeatSecret,
+			WorkspaceID:     claims.Subject,
 			Free:            claims.IsFree(),
 			Plan:            claims.Plan,
 		}, true

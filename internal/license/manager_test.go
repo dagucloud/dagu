@@ -1774,6 +1774,7 @@ func TestStoredCloudCredentials(t *testing.T) {
 	pub, priv := testKeyPair(t)
 	claims := validClaims()
 	claims.ID = "lic-1"
+	claims.Subject = "ws-1"
 	store := &mockActivationStore{}
 	creds := StoredCloudCredentials(store, pub, "https://console.example/")
 
@@ -1788,6 +1789,7 @@ func TestStoredCloudCredentials(t *testing.T) {
 		LicenseID:       "lic-1",
 		ServerID:        "srv-1",
 		HeartbeatSecret: "hb-secret",
+		WorkspaceID:     "ws-1",
 		Plan:            "pro",
 	}, got)
 

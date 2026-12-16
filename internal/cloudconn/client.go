@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -24,8 +25,14 @@ import (
 const (
 	listPath  = "/api/v1/servers/connections/list"
 	tokenPath = "/api/v1/servers/connections/token" //nolint:gosec // a URL path, not a credential
-	// githubPagePath is Dagu Console's page that links GitHub accounts.
-	githubPagePath = "/settings/github"
+	// githubPagePath is Dagu Console's page that links GitHub accounts, and
+	// githubInstallPath the address that starts linking one.
+	githubPagePath    = "/settings/github"
+	githubInstallPath = githubPagePath + "/install"
+	// workspaceParam names the workspace that a Dagu Console link opens.
+	workspaceParam = "ws"
+	// githubWeb is where GitHub's pages are.
+	githubWeb = "https://github.com/"
 	// replyLimit bounds what is read of Dagu Cloud's answer.
 	replyLimit = 1 << 20
 	// requestTimeout bounds each request to Dagu Cloud.
@@ -62,6 +69,9 @@ type Account struct {
 	Status      string `json:"status"`
 	Reason      string `json:"reason"`
 	ConnectedBy string `json:"connected_by"`
+	// ConfigureURL is GitHub's page where a GitHub account's owner chooses
+	// the repositories that the GitHub App reaches, or empty.
+	ConfigureURL string `json:"configure_url"`
 }
 
 // TokenRequest asks for a token of one account.
@@ -144,18 +154,40 @@ func (c *Client) Connected() bool {
 // GitHubPage returns the URL of Dagu Console's page that links GitHub
 // accounts to the workspace, or "" while the server is not connected.
 func (c *Client) GitHubPage() string {
+	return c.consolePage(githubPagePath)
+}
+
+// GitHubInstall returns the URL that starts linking a GitHub account to the
+// workspace in Dagu Console, or "" while the server is not connected.
+func (c *Client) GitHubInstall() string {
+	return c.consolePage(githubInstallPath)
+}
+
+// consolePage returns the URL of path in Dagu Console, naming the
+// workspace, so that a session in another workspace is asked to switch.
+func (c *Client) consolePage(path string) string {
 	creds, ok := c.creds()
 	if !ok {
 		return ""
 	}
-	return strings.TrimRight(creds.CloudURL, "/") + githubPagePath
+	page := strings.TrimRight(creds.CloudURL, "/") + path
+	if creds.WorkspaceID != "" {
+		page += "?" + url.Values{workspaceParam: {creds.WorkspaceID}}.Encode()
+	}
+	return page
 }
 
-// List returns the accounts that Dagu Cloud holds for the workspace.
+// List returns the accounts that Dagu Cloud holds for the workspace. A
+// configure URL is kept only on GitHub, as the admin follows it as one.
 func (c *Client) List(ctx context.Context) ([]Account, error) {
 	var accounts []Account
 	if err := c.post(ctx, listPath, map[string]any{}, &accounts); err != nil {
 		return nil, err
+	}
+	for i := range accounts {
+		if !strings.HasPrefix(accounts[i].ConfigureURL, githubWeb) {
+			accounts[i].ConfigureURL = ""
+		}
 	}
 	return accounts, nil
 }
