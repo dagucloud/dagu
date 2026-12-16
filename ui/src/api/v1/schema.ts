@@ -11460,6 +11460,8 @@ export interface components {
         SyncGitHubAccounts: {
             /** @description Whether the server is connected to Dagu Cloud */
             cloudConnected: boolean;
+            /** @description Dagu Console's page that links GitHub accounts to the workspace, present while the server is connected to Dagu Cloud */
+            consoleUrl?: string;
             accounts: components["schemas"]["SyncGitHubAccount"][];
         };
         SyncGitHubAccount: {

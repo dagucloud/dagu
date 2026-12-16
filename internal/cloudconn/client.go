@@ -24,6 +24,8 @@ import (
 const (
 	listPath  = "/api/v1/servers/connections/list"
 	tokenPath = "/api/v1/servers/connections/token"
+	// githubPagePath is Dagu Console's page that links GitHub accounts.
+	githubPagePath = "/settings/github"
 	// replyLimit bounds what is read of Dagu Cloud's answer.
 	replyLimit = 1 << 20
 	// requestTimeout bounds each request to Dagu Cloud.
@@ -126,6 +128,16 @@ func New(credentials func() (license.CloudCredentials, bool)) *Client {
 func (c *Client) Connected() bool {
 	_, ok := c.creds()
 	return ok
+}
+
+// GitHubPage returns the URL of Dagu Console's page that links GitHub
+// accounts to the workspace, or "" while the server is not connected.
+func (c *Client) GitHubPage() string {
+	creds, ok := c.creds()
+	if !ok {
+		return ""
+	}
+	return strings.TrimRight(creds.CloudURL, "/") + githubPagePath
 }
 
 // List returns the accounts that Dagu Cloud holds for the workspace.

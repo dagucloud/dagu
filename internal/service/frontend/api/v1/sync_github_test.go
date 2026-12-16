@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,8 @@ func TestSyncGitHubAccounts(t *testing.T) {
 	require.NoError(t, err)
 	accounts := listed.(apigen.ListSyncGitHubAccounts200JSONResponse)
 	assert.True(t, accounts.CloudConnected)
+	assert.Equal(t, new(a.cloud.GitHubPage()), accounts.ConsoleUrl)
+	assert.True(t, strings.HasSuffix(*accounts.ConsoleUrl, "/settings/github"))
 	require.Len(t, accounts.Accounts, 1, "Google accounts are not listed")
 	assert.Equal(t, "Acme", accounts.Accounts[0].Login)
 	assert.Nil(t, accounts.Accounts[0].Connection)

@@ -29,10 +29,17 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { useClient } from '@/hooks/api';
+import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
-import { getQueryErrorMessage } from '@/lib/queryErrors';
+import { getQueryErrorMessage, getQueryErrorStatus } from '@/lib/queryErrors';
+import {
+  GitHubAccountField,
+  GitHubRepositoryField,
+  isGitHubRepository,
+  type GitHubAccount,
+  type GitHubAccounts,
+} from './GitHubFields';
 
 type SyncConfig = components['schemas']['SyncConfigResponse'];
 type SyncConfigUpdate = components['schemas']['SyncConfigUpdateRequest'];
@@ -41,6 +48,8 @@ type SyncConfigUpdate = components['schemas']['SyncConfigUpdateRequest'];
 const DEFAULT_INTERVAL_SECONDS = 300;
 // One year. A longer interval overflows the server's timer.
 const MAX_INTERVAL_SECONDS = 31_536_000;
+// The status of a server that holds no connections.
+const HTTP_SERVICE_UNAVAILABLE = 503;
 
 /** A credential the server never returns: a new value, or its removal. */
 type Secret = { value: string; remove: boolean };
@@ -53,7 +62,10 @@ type Form = {
   branch: string;
   path: string;
   pushEnabled: boolean;
-  authType: SyncAuthConfigType;
+  /** Null until set up: GitHub when Dagu Cloud can serve it, else token. */
+  authType: SyncAuthConfigType | null;
+  /** The GitHub account picked, or "" for the one the settings name. */
+  accountId: string;
   token: Secret;
   sshKey: Secret;
   sshPassphrase: Secret;
@@ -66,15 +78,19 @@ type Form = {
 };
 
 type Problems = Partial<
-  Record<'repository' | 'branch' | 'token' | 'sshKey' | 'interval', string>
+  Record<
+    'account' | 'token' | 'sshKey' | 'repository' | 'branch' | 'interval',
+    string
+  >
 >;
 
 // The field of each problem, in the order of the form.
 const PROBLEM_FIELDS: Record<keyof Problems, string> = {
-  repository: 'sync-repository',
-  branch: 'sync-branch',
+  account: 'sync-github-account',
   token: 'sync-token',
   sshKey: 'sync-ssh-key',
+  repository: 'sync-repository',
+  branch: 'sync-branch',
   interval: 'sync-interval',
 };
 
@@ -86,11 +102,8 @@ function formOf(config: SyncConfig): Form {
     branch: config.branch || 'main',
     path: config.path ?? '',
     pushEnabled: config.pushEnabled ?? false,
-    // Settings never saved have no type yet.
-    authType:
-      config.auth?.type === SyncAuthConfigType.ssh
-        ? SyncAuthConfigType.ssh
-        : SyncAuthConfigType.token,
+    authType: config.repository ? storedAuthType(config) : null,
+    accountId: '',
     token: KEEP,
     sshKey: KEEP,
     sshPassphrase: KEEP,
@@ -102,6 +115,32 @@ function formOf(config: SyncConfig): Form {
     authorEmail: config.commit?.authorEmail ?? '',
     inventoryPath: config.inventoryPath ?? '',
   };
+}
+
+function storedAuthType(config: SyncConfig): SyncAuthConfigType {
+  switch (config.auth?.type) {
+    case SyncAuthConfigType.ssh:
+      return SyncAuthConfigType.ssh;
+    case SyncAuthConfigType.connection:
+      return SyncAuthConfigType.connection;
+    default:
+      return SyncAuthConfigType.token;
+  }
+}
+
+/**
+ * The account a form shows before one is picked: the one whose connection
+ * the settings name, or the only one.
+ */
+function defaultAccount(
+  accounts: GitHubAccount[],
+  config: SyncConfig
+): GitHubAccount | undefined {
+  const name = config.auth?.connection;
+  return (
+    accounts.find((account) => name && account.connection === name) ??
+    (accounts.length === 1 ? accounts[0] : undefined)
+  );
 }
 
 /** Reports whether a credential has a value once the form is saved. */
@@ -126,10 +165,26 @@ function parseInterval(text: string): number | null {
     : null;
 }
 
-function requestOf(form: Form, config: SyncConfig): SyncConfigUpdate {
+/**
+ * The request that saves form as authType. A sync that authenticates with
+ * a GitHub account names connection, the project's connection to it; any
+ * other drops the connection the settings named.
+ */
+function requestOf(
+  form: Form,
+  config: SyncConfig,
+  authType: SyncAuthConfigType,
+  connection?: string
+): SyncConfigUpdate {
   const token = secretUpdate(form.token);
   const sshKey = secretUpdate(form.sshKey);
   const sshPassphrase = secretUpdate(form.sshPassphrase);
+  let connectionUpdate: { connection?: string } = {};
+  if (authType === SyncAuthConfigType.connection) {
+    connectionUpdate = { connection };
+  } else if (config.auth?.connection) {
+    connectionUpdate = { connection: '' };
+  }
   return {
     enabled: form.enabled,
     repository: form.repository.trim(),
@@ -137,7 +192,8 @@ function requestOf(form: Form, config: SyncConfig): SyncConfigUpdate {
     path: form.path.trim(),
     pushEnabled: form.pushEnabled,
     auth: {
-      type: form.authType,
+      type: authType,
+      ...connectionUpdate,
       ...(token !== undefined ? { token } : {}),
       ...(sshKey !== undefined ? { sshKey } : {}),
       ...(sshPassphrase !== undefined ? { sshPassphrase } : {}),
@@ -265,22 +321,58 @@ function SettingsForm({
   const set = <K extends keyof Form>(key: K, value: Form[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
 
+  // git_sync in config.yaml or its environment variables set the default
+  // project's settings, which the form then shows without letting them
+  // change.
+  const fromConfig = config.source === SyncConfigResponseSource.config;
+
+  // The GitHub accounts of Dagu Cloud, read again when the window regains
+  // focus after one was linked in Dagu Console. A server that cannot hold
+  // them, without projects or connections, offers no GitHub.
+  const {
+    data: github,
+    error: githubError,
+    mutate: reloadGitHub,
+  } = useQuery(
+    '/sync/github-accounts',
+    fromConfig ? null : { params: { query: { remoteNode } } },
+    { revalidateOnFocus: true }
+  );
+  const offersGitHub =
+    getQueryErrorStatus(githubError) !== HTTP_SERVICE_UNAVAILABLE ||
+    config.auth?.type === SyncAuthConfigType.connection;
+  const authType =
+    form.authType ??
+    (github?.cloudConnected
+      ? SyncAuthConfigType.connection
+      : SyncAuthConfigType.token);
+  const accounts = github?.accounts ?? [];
+  const account =
+    accounts.find((item) => item.accountId === form.accountId) ??
+    defaultAccount(accounts, config);
+  const usesGitHub = authType === SyncAuthConfigType.connection;
+
   const tokenSet = !!config.auth?.tokenSet;
   const sshKeySet = !!config.auth?.sshKeySet;
   const problems: Problems = {};
   if (form.enabled) {
-    if (!form.repository.trim()) {
+    if (usesGitHub) {
+      if (!account) problems.account = ts('Choose a GitHub account.');
+      else if (!isGitHubRepository(form.repository)) {
+        problems.repository = ts('Choose a repository.');
+      }
+    } else if (!form.repository.trim()) {
       problems.repository = ts('Enter the repository URL.');
     }
     if (!form.branch.trim()) problems.branch = ts('Enter a branch.');
     if (
-      form.authType === SyncAuthConfigType.token &&
+      authType === SyncAuthConfigType.token &&
       !willHold(form.token, tokenSet)
     ) {
       problems.token = ts('Enter a token to sync.');
     }
     if (
-      form.authType === SyncAuthConfigType.ssh &&
+      authType === SyncAuthConfigType.ssh &&
       !willHold(form.sshKey, sshKeySet)
     ) {
       problems.sshKey = ts('Paste the private key to sync.');
@@ -308,9 +400,31 @@ function SettingsForm({
     setSaving(true);
     setError(null);
     try {
+      // The account becomes a connection of the project first, one that
+      // writes when the sync publishes.
+      let connection: string | undefined;
+      if (usesGitHub && account) {
+        const { data: connected, error: connectError } = await client.POST(
+          '/sync/github-accounts/{accountId}/connection',
+          {
+            params: {
+              path: { accountId: account.accountId },
+              query: { remoteNode },
+            },
+            body: { write: form.pushEnabled },
+          }
+        );
+        if (connectError || !connected) {
+          setError(
+            getQueryErrorMessage(connectError, ts('The request failed.'))
+          );
+          return;
+        }
+        connection = connected.connection;
+      }
       const { data, error: apiError } = await client.PUT('/sync/config', {
         params: { query: { remoteNode } },
-        body: requestOf(form, config),
+        body: requestOf(form, config, authType, connection),
       });
       if (apiError || !data) {
         setError(getQueryErrorMessage(apiError, ts('The request failed.')));
@@ -323,11 +437,6 @@ function SettingsForm({
       setSaving(false);
     }
   };
-
-  // git_sync in config.yaml or its environment variables set the default
-  // project's settings, which the form then shows without letting them
-  // change.
-  const fromConfig = config.source === SyncConfigResponseSource.config;
 
   return (
     <form onSubmit={save} noValidate>
@@ -355,42 +464,12 @@ function SettingsForm({
           onChange={(value) => set('enabled', value)}
         />
 
-        <div className="space-y-3">
-          <TextField
-            id="sync-repository"
-            label={ts('Repository')}
-            value={form.repository}
-            onChange={(value) => set('repository', value)}
-            placeholder="https://github.com/acme/dags.git"
-            problem={shown.repository}
-            mono
-          />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <TextField
-              id="sync-branch"
-              label={ts('Branch')}
-              value={form.branch}
-              onChange={(value) => set('branch', value)}
-              problem={shown.branch}
-              mono
-            />
-            <TextField
-              id="sync-path"
-              label={ts('Folder in the repository')}
-              value={form.path}
-              onChange={(value) => set('path', value)}
-              hint={ts('Empty syncs the whole repository.')}
-              mono
-            />
-          </div>
-        </div>
-
         <fieldset className="space-y-3">
           <legend className="mb-3 text-sm font-medium">
             {ts('Authentication')}
           </legend>
           <Select
-            value={form.authType}
+            value={authType}
             onValueChange={(value) =>
               set('authType', value as SyncAuthConfigType)
             }
@@ -404,6 +483,11 @@ function SettingsForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              {offersGitHub && (
+                <SelectItem value={SyncAuthConfigType.connection}>
+                  {ts('GitHub account through Dagu Cloud')}
+                </SelectItem>
+              )}
               <SelectItem value={SyncAuthConfigType.token}>
                 {ts('Access token over HTTPS')}
               </SelectItem>
@@ -412,7 +496,17 @@ function SettingsForm({
               </SelectItem>
             </SelectContent>
           </Select>
-          {form.authType === SyncAuthConfigType.token ? (
+          {authType === SyncAuthConfigType.connection && (
+            <GitHubAccountField
+              github={github}
+              error={githubError}
+              onRetry={() => void reloadGitHub()}
+              account={account}
+              onChange={(value) => set('accountId', value)}
+              problem={shown.account}
+            />
+          )}
+          {authType === SyncAuthConfigType.token && (
             <SecretField
               id="sync-token"
               label={ts('Token')}
@@ -421,7 +515,8 @@ function SettingsForm({
               onChange={(value) => set('token', value)}
               problem={shown.token}
             />
-          ) : (
+          )}
+          {authType === SyncAuthConfigType.ssh && (
             <>
               <SecretField
                 id="sync-ssh-key"
@@ -442,6 +537,57 @@ function SettingsForm({
             </>
           )}
         </fieldset>
+
+        <div className="space-y-3">
+          {usesGitHub ? (
+            account &&
+            github && (
+              <GitHubRepositoryField
+                key={account.accountId}
+                remoteNode={remoteNode}
+                account={account}
+                consoleUrl={github.consoleUrl}
+                repository={form.repository}
+                onPick={(repo) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    repository: repo.url,
+                    branch: repo.defaultBranch,
+                  }))
+                }
+                problem={shown.repository}
+              />
+            )
+          ) : (
+            <TextField
+              id="sync-repository"
+              label={ts('Repository')}
+              value={form.repository}
+              onChange={(value) => set('repository', value)}
+              placeholder="https://github.com/acme/dags.git"
+              problem={shown.repository}
+              mono
+            />
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextField
+              id="sync-branch"
+              label={ts('Branch')}
+              value={form.branch}
+              onChange={(value) => set('branch', value)}
+              problem={shown.branch}
+              mono
+            />
+            <TextField
+              id="sync-path"
+              label={ts('Folder in the repository')}
+              value={form.path}
+              onChange={(value) => set('path', value)}
+              hint={ts('Empty syncs the whole repository.')}
+              mono
+            />
+          </div>
+        </div>
 
         <fieldset className="space-y-3">
           <legend className="mb-3 text-sm font-medium">

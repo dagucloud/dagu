@@ -27226,6 +27226,9 @@ components:
         cloudConnected:
           type: boolean
           description: "Whether the server is connected to Dagu Cloud"
+        consoleUrl:
+          type: string
+          description: "Dagu Console's page that links GitHub accounts to the workspace, present while the server is connected to Dagu Cloud"
         accounts:
           type: array
           items:
