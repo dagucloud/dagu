@@ -249,13 +249,11 @@ export function useNavigationSections(): {
           text: t('navigation.nodes'),
           icon: <Server size={16} />,
         },
-        // While projects are on, each project can set up its own sync.
-        canAccessGitSync &&
-          (config.gitSyncEnabled || projectsOn) && {
-            to: '/git-sync',
-            text: t('navigation.gitSync'),
-            icon: <GitBranch size={16} />,
-          },
+        canAccessGitSync && {
+          to: '/git-sync',
+          text: t('navigation.gitSync'),
+          icon: <GitBranch size={16} />,
+        },
         // Admins find API keys under Administration.
         !isAdmin &&
           canManageAPIKeys && {

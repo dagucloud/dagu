@@ -857,8 +857,6 @@ export const baseGerman = {
   'Full view': 'Vollansicht',
   'Generate HMAC': 'HMAC erzeugen',
   'Git Sync': 'Git-Abgleich',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Der Git-Abgleich gleicht Ablauf-Definitionen und Wiki-Seiten mit einem entfernten Git-Repository ab. Einrichten in den Server-Einstellungen.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Vorgaben des Projekts {project}, die seine Abläufe erben',
@@ -1225,7 +1223,6 @@ export const baseGerman = {
   'Terminal is turned off': 'Terminal ist abgeschaltet',
   'Set {setting} on the server to enable it.':
     'Zum Einschalten {setting} auf dem Server setzen.',
-  'Git sync is not configured': 'Git-Abgleich ist nicht eingerichtet',
   'No active queues': 'Keine aktiven Warteschlangen',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     'Hier erscheinen die in der Serverkonfiguration definierten Warteschlangen sowie jede mit laufenden oder wartenden Läufen.',

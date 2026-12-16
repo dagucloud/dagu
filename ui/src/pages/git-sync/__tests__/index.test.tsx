@@ -247,7 +247,7 @@ describe('GitSyncPage', () => {
     renderPage('', WEATHER);
 
     expect(
-      screen.getByText(/An admin can sync the DAGs and Wiki pages/)
+      screen.getByText(/An admin can sync DAGs and Wiki pages/)
     ).toBeVisible();
     expect(
       screen.queryByRole('button', { name: 'Set up Git sync' })
@@ -267,13 +267,31 @@ describe('GitSyncPage', () => {
     ).toBeVisible();
   });
 
+  it('lets admins set up git sync while projects are off', async () => {
+    mocks.isAdmin = true;
+    withoutSync();
+    const user = userEvent.setup();
+    renderPage('');
+
+    expect(
+      screen.getByRole('heading', { name: 'Git sync is off' })
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
+
+    expect(
+      screen.getByText(
+        'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
+      )
+    ).toBeVisible();
+  });
+
   it('names config.yaml when it turns the default project’s sync off', () => {
     mocks.isAdmin = true;
     withoutSync(SyncConfigResponseSource.config);
     renderPage('', { ...WEATHER, project: 'default' });
 
     expect(screen.getByText(/turns Git sync off/)).toHaveTextContent(
-      'git_sync in the server’s config.yaml turns Git sync off for this project. Turn it on there, or remove git_sync from it to set it up here.'
+      'git_sync in the server’s config.yaml turns Git sync off. Turn it on there, or remove git_sync from it to set it up here.'
     );
     expect(
       screen.queryByRole('button', { name: 'Set up Git sync' })

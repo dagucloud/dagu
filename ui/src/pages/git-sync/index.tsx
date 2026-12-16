@@ -250,12 +250,9 @@ export default function GitSyncPage() {
     },
   });
 
-  // While projects are on, every project keeps its own git sync settings,
-  // which admins change here, unless git_sync in config.yaml sets the
-  // default project's.
+  // Admins change the git sync settings here, unless git_sync in
+  // config.yaml sets the default project's.
   const { enabled: projectsOn, project, projects } = useProjects();
-  const ownsSyncSettings = projectsOn;
-  const canEditSettings = isAdmin && ownsSyncSettings;
   const projectLabel =
     projects.find((p) => p.name === project)?.displayName || project;
 
@@ -466,7 +463,7 @@ export default function GitSyncPage() {
     }
   };
 
-  const settingsDialog = canEditSettings && (
+  const settingsDialog = isAdmin && (
     <SyncSettingsDialog
       open={editingSettings}
       config={config}
@@ -712,36 +709,38 @@ export default function GitSyncPage() {
   }
 
   // Not configured state
-  if (!status.enabled && ownsSyncSettings) {
+  if (!status.enabled) {
     return (
       <>
         <EmptyState
           headingLevel={1}
           icon={<GitBranch />}
-          title={ts('Git sync is off for {project}', {
-            project: projectLabel,
-          })}
+          title={
+            projectsOn
+              ? ts('Git sync is off for {project}', { project: projectLabel })
+              : ts('Git sync is off')
+          }
           description={
             settingsFromConfig ? (
               <I18nTemplate
-                text="{setting} in the server’s {file} turns Git sync off for this project. Turn it on there, or remove {setting} from it to set it up here."
+                text="{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here."
                 values={{
                   setting: <code className="text-xs">git_sync</code>,
                   file: <code className="text-xs">config.yaml</code>,
                 }}
               />
-            ) : canEditSettings ? (
+            ) : isAdmin ? (
               ts(
-                'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.'
+                'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.'
               )
             ) : (
               ts(
-                'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.'
+                'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.'
               )
             )
           }
           action={
-            canEditSettings &&
+            isAdmin &&
             !settingsFromConfig && (
               <Button onClick={() => setEditingSettings(true)}>
                 <Settings className="h-4 w-4" />
@@ -752,22 +751,6 @@ export default function GitSyncPage() {
         />
         {settingsDialog}
       </>
-    );
-  }
-  if (!status.enabled) {
-    return (
-      <EmptyState
-        headingLevel={1}
-        icon={<GitBranch />}
-        title={<I18nText text={'Git sync is not configured'} />}
-        description={
-          <I18nText
-            text={
-              'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.'
-            }
-          />
-        }
-      />
     );
   }
 
@@ -1217,7 +1200,7 @@ export default function GitSyncPage() {
                 )}
               </span>
             </div>
-            {canEditSettings && (
+            {isAdmin && (
               <Button
                 variant="outline"
                 size="sm"

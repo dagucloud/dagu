@@ -8,6 +8,8 @@ export const gitSyncMessages = defineMessages({
   en: {
     'Loading the settings...': 'Loading the settings...',
     'Git sync settings': 'Git sync settings',
+    'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
     'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
     'Enter the repository URL.': 'Enter the repository URL.',
@@ -28,8 +30,8 @@ export const gitSyncMessages = defineMessages({
     Publishing: 'Publishing',
     'Publish edits made in Dagu to the repository':
       'Publish edits made in Dagu to the repository',
-    'Off makes the DAGs of the project read-only here: they change only in the repository.':
-      'Off makes the DAGs of the project read-only here: they change only in the repository.',
+    'Off makes the DAGs read-only here: they change only in the repository.':
+      'Off makes the DAGs read-only here: they change only in the repository.',
     'Commit author name': 'Commit author name',
     'Commit author email': 'Commit author email',
     'Pull from the repository on a schedule':
@@ -48,15 +50,16 @@ export const gitSyncMessages = defineMessages({
     'The settings are saved, with a warning':
       'The settings are saved, with a warning',
     'Git sync settings saved': 'Git sync settings saved',
+    'Git sync is off': 'Git sync is off',
     'Git sync is off for {project}': 'Git sync is off for {project}',
     '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
       '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.',
-    '{setting} in the server’s {file} turns Git sync off for this project. Turn it on there, or remove {setting} from it to set it up here.':
-      '{setting} in the server’s {file} turns Git sync off for this project. Turn it on there, or remove {setting} from it to set it up here.',
-    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
-      'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.',
-    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
-      'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.',
+    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
+      '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.',
+    'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
+      'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.',
+    'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
+      'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.',
     'Set up Git sync': 'Set up Git sync',
     'Edit settings': 'Edit settings',
     'skill file': 'skill file',
@@ -66,6 +69,8 @@ export const gitSyncMessages = defineMessages({
   'zh-CN': {
     'Loading the settings...': '正在加载设置...',
     'Git sync settings': 'Git 同步设置',
+    'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      '将 DAG 和 Wiki 页面与 Git 仓库同步。保存后立即生效，凭据会加密存储。',
     'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       '将 {project} 的 DAG 和 Wiki 页面与 Git 仓库同步。保存后立即生效，凭据会加密存储。',
     'Enter the repository URL.': '请输入仓库 URL。',
@@ -86,8 +91,8 @@ export const gitSyncMessages = defineMessages({
     Publishing: '发布',
     'Publish edits made in Dagu to the repository':
       '将在 Dagu 中所做的编辑发布到仓库',
-    'Off makes the DAGs of the project read-only here: they change only in the repository.':
-      '关闭后，此项目的 DAG 在这里为只读：只能在仓库中更改。',
+    'Off makes the DAGs read-only here: they change only in the repository.':
+      '关闭后，DAG 在这里为只读：只能在仓库中更改。',
     'Commit author name': '提交作者名称',
     'Commit author email': '提交作者邮箱',
     'Pull from the repository on a schedule': '按计划从仓库拉取',
@@ -104,15 +109,16 @@ export const gitSyncMessages = defineMessages({
     'Remove the stored {credential}': '删除已存储的{credential}',
     'The settings are saved, with a warning': '设置已保存，但有一条警告',
     'Git sync settings saved': 'Git 同步设置已保存',
+    'Git sync is off': 'Git 同步已关闭',
     'Git sync is off for {project}': '{project} 的 Git 同步已关闭',
     '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
       '这些设置由服务器 {file} 中的 {setting} 决定。请在那里修改，或从中删除 {setting}，即可在此处设置。',
-    '{setting} in the server’s {file} turns Git sync off for this project. Turn it on there, or remove {setting} from it to set it up here.':
-      '服务器 {file} 中的 {setting} 关闭了此项目的 Git 同步。请在那里开启，或从中删除 {setting}，即可在此处设置。',
-    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
-      '将此项目的 DAG 和 Wiki 页面与 Git 仓库同步，从中拉取更改，并发布在这里所做的编辑。',
-    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
-      '管理员可以在此项目的 Git 同步设置中，将其 DAG 和 Wiki 页面与 Git 仓库同步。',
+    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
+      '服务器 {file} 中的 {setting} 关闭了 Git 同步。请在那里开启，或从中删除 {setting}，即可在此处设置。',
+    'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
+      '将 DAG 和 Wiki 页面与 Git 仓库同步，从中拉取更改，并发布在这里所做的编辑。',
+    'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
+      '管理员可以在 Git 同步设置中，将 DAG 和 Wiki 页面与 Git 仓库同步。',
     'Set up Git sync': '设置 Git 同步',
     'Edit settings': '编辑设置',
     'skill file': '技能文件',
@@ -122,6 +128,8 @@ export const gitSyncMessages = defineMessages({
   ja: {
     'Loading the settings...': '設定を読み込んでいます...',
     'Git sync settings': 'Git 同期の設定',
+    'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'DAG と Wiki ページを Git リポジトリと同期します。保存するとすぐに反映され、認証情報は暗号化して保存されます。',
     'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       '{project} の DAG と Wiki ページを Git リポジトリと同期します。保存するとすぐに反映され、認証情報は暗号化して保存されます。',
     'Enter the repository URL.': 'リポジトリの URL を入力してください。',
@@ -143,8 +151,8 @@ export const gitSyncMessages = defineMessages({
     Publishing: '公開',
     'Publish edits made in Dagu to the repository':
       'Dagu で行った編集をリポジトリに公開する',
-    'Off makes the DAGs of the project read-only here: they change only in the repository.':
-      'オフにすると、このプロジェクトの DAG はここでは読み取り専用になり、リポジトリでのみ変更できます。',
+    'Off makes the DAGs read-only here: they change only in the repository.':
+      'オフにすると、DAG はここでは読み取り専用になり、リポジトリでのみ変更できます。',
     'Commit author name': 'コミット作成者の名前',
     'Commit author email': 'コミット作成者のメールアドレス',
     'Pull from the repository on a schedule': 'リポジトリから定期的にプルする',
@@ -162,15 +170,16 @@ export const gitSyncMessages = defineMessages({
     'The settings are saved, with a warning':
       '設定を保存しましたが、警告があります',
     'Git sync settings saved': 'Git 同期の設定を保存しました',
+    'Git sync is off': 'Git 同期はオフです',
     'Git sync is off for {project}': '{project} の Git 同期はオフです',
     '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
       'この設定はサーバーの {file} にある {setting} で決まっています。そちらで変更するか、そこから {setting} を削除すると、ここで設定できます。',
-    '{setting} in the server’s {file} turns Git sync off for this project. Turn it on there, or remove {setting} from it to set it up here.':
-      'サーバーの {file} にある {setting} が、このプロジェクトの Git 同期をオフにしています。そちらでオンにするか、そこから {setting} を削除すると、ここで設定できます。',
-    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
-      'このプロジェクトの DAG と Wiki ページを Git リポジトリと同期し、変更をプルしたり、ここでの編集を公開したりできます。',
-    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
-      '管理者は、このプロジェクトの Git 同期の設定で、DAG と Wiki ページを Git リポジトリと同期できます。',
+    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
+      'サーバーの {file} にある {setting} が Git 同期をオフにしています。そちらでオンにするか、そこから {setting} を削除すると、ここで設定できます。',
+    'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
+      'DAG と Wiki ページを Git リポジトリと同期し、変更をプルしたり、ここでの編集を公開したりできます。',
+    'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
+      '管理者は、Git 同期の設定で、DAG と Wiki ページを Git リポジトリと同期できます。',
     'Set up Git sync': 'Git 同期を設定',
     'Edit settings': '設定を編集',
     'skill file': 'スキルファイル',
@@ -180,6 +189,8 @@ export const gitSyncMessages = defineMessages({
   de: {
     'Loading the settings...': 'Einstellungen werden geladen …',
     'Git sync settings': 'Git-Sync-Einstellungen',
+    'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'Synchronisiert DAGs und Wiki-Seiten mit einem Git-Repository. Eine Speicherung wirkt sofort, und Zugangsdaten werden verschlüsselt gespeichert.',
     'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       'Synchronisiert die DAGs und Wiki-Seiten von {project} mit einem Git-Repository. Eine Speicherung wirkt sofort, und Zugangsdaten werden verschlüsselt gespeichert.',
     'Enter the repository URL.': 'Geben Sie die URL des Repositorys ein.',
@@ -203,8 +214,8 @@ export const gitSyncMessages = defineMessages({
     Publishing: 'Veröffentlichen',
     'Publish edits made in Dagu to the repository':
       'In Dagu vorgenommene Änderungen im Repository veröffentlichen',
-    'Off makes the DAGs of the project read-only here: they change only in the repository.':
-      'Aus macht die DAGs des Projekts hier schreibgeschützt: Sie ändern sich nur im Repository.',
+    'Off makes the DAGs read-only here: they change only in the repository.':
+      'Aus macht die DAGs hier schreibgeschützt: Sie ändern sich nur im Repository.',
     'Commit author name': 'Name des Commit-Autors',
     'Commit author email': 'E-Mail des Commit-Autors',
     'Pull from the repository on a schedule':
@@ -224,15 +235,16 @@ export const gitSyncMessages = defineMessages({
     'The settings are saved, with a warning':
       'Die Einstellungen sind gespeichert, mit einer Warnung',
     'Git sync settings saved': 'Git-Sync-Einstellungen gespeichert',
+    'Git sync is off': 'Git-Sync ist aus',
     'Git sync is off for {project}': 'Git-Sync ist für {project} aus',
     '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
       '{setting} in der {file} des Servers legt diese Einstellungen fest. Ändern Sie sie dort, oder entfernen Sie {setting} daraus, um sie hier festzulegen.',
-    '{setting} in the server’s {file} turns Git sync off for this project. Turn it on there, or remove {setting} from it to set it up here.':
-      '{setting} in der {file} des Servers schaltet Git-Sync für dieses Projekt aus. Schalten Sie es dort ein, oder entfernen Sie {setting} daraus, um es hier einzurichten.',
-    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
-      'Synchronisieren Sie die DAGs und Wiki-Seiten dieses Projekts mit einem Git-Repository, um Änderungen daraus zu pullen und hier vorgenommene Änderungen zu veröffentlichen.',
-    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
-      'Ein Administrator kann die DAGs und Wiki-Seiten dieses Projekts in seinen Git-Sync-Einstellungen mit einem Git-Repository synchronisieren.',
+    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
+      '{setting} in der {file} des Servers schaltet Git-Sync aus. Schalten Sie es dort ein, oder entfernen Sie {setting} daraus, um es hier einzurichten.',
+    'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
+      'Synchronisieren Sie DAGs und Wiki-Seiten mit einem Git-Repository, um Änderungen daraus zu pullen und hier vorgenommene Änderungen zu veröffentlichen.',
+    'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
+      'Ein Administrator kann DAGs und Wiki-Seiten in den Git-Sync-Einstellungen mit einem Git-Repository synchronisieren.',
     'Set up Git sync': 'Git-Sync einrichten',
     'Edit settings': 'Einstellungen bearbeiten',
     'skill file': 'Skill-Datei',
@@ -242,6 +254,8 @@ export const gitSyncMessages = defineMessages({
   fr: {
     'Loading the settings...': 'Chargement des réglages…',
     'Git sync settings': 'Réglages de synchronisation Git',
+    'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'Synchronise les DAG et les pages Wiki avec un dépôt Git. Un enregistrement prend effet immédiatement, et les identifiants sont stockés chiffrés.',
     'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       'Synchronise les DAG et les pages Wiki de {project} avec un dépôt Git. Un enregistrement prend effet immédiatement, et les identifiants sont stockés chiffrés.',
     'Enter the repository URL.': 'Saisissez l’URL du dépôt.',
@@ -263,8 +277,8 @@ export const gitSyncMessages = defineMessages({
     Publishing: 'Publication',
     'Publish edits made in Dagu to the repository':
       'Publier dans le dépôt les modifications faites dans Dagu',
-    'Off makes the DAGs of the project read-only here: they change only in the repository.':
-      'Désactivée, les DAG du projet sont en lecture seule ici\u00a0: ils ne changent que dans le dépôt.',
+    'Off makes the DAGs read-only here: they change only in the repository.':
+      'Désactivée, les DAG sont en lecture seule ici\u00a0: ils ne changent que dans le dépôt.',
     'Commit author name': 'Nom de l’auteur des commits',
     'Commit author email': 'E-mail de l’auteur des commits',
     'Pull from the repository on a schedule':
@@ -284,16 +298,17 @@ export const gitSyncMessages = defineMessages({
     'The settings are saved, with a warning':
       'Les réglages sont enregistrés, avec un avertissement',
     'Git sync settings saved': 'Réglages de synchronisation Git enregistrés',
+    'Git sync is off': 'La synchronisation Git est désactivée',
     'Git sync is off for {project}':
       'La synchronisation Git est désactivée pour {project}',
     '{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here.':
       '{setting} dans le fichier {file} du serveur définit ces paramètres. Modifiez-les là-bas, ou retirez-en {setting} pour les définir ici.',
-    '{setting} in the server’s {file} turns Git sync off for this project. Turn it on there, or remove {setting} from it to set it up here.':
-      '{setting} dans le fichier {file} du serveur désactive la synchronisation Git pour ce projet. Activez-la là-bas, ou retirez-en {setting} pour la configurer ici.',
-    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
-      'Synchronisez les DAG et les pages Wiki de ce projet avec un dépôt Git, pour en récupérer les changements et y publier les modifications faites ici.',
-    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
-      'Un administrateur peut synchroniser les DAG et les pages Wiki de ce projet avec un dépôt Git dans ses réglages de synchronisation Git.',
+    '{setting} in the server’s {file} turns Git sync off. Turn it on there, or remove {setting} from it to set it up here.':
+      '{setting} dans le fichier {file} du serveur désactive la synchronisation Git. Activez-la là-bas, ou retirez-en {setting} pour la configurer ici.',
+    'Sync DAGs and Wiki pages with a Git repository, to pull changes from it and publish edits made here.':
+      'Synchronisez les DAG et les pages Wiki avec un dépôt Git, pour en récupérer les changements et y publier les modifications faites ici.',
+    'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
+      'Un administrateur peut synchroniser les DAG et les pages Wiki avec un dépôt Git dans les réglages de synchronisation Git.',
     'Set up Git sync': 'Configurer la synchronisation Git',
     'Edit settings': 'Modifier les réglages',
     'skill file': 'fichier de compétence',

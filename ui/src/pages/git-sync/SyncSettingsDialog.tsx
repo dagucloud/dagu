@@ -166,14 +166,15 @@ type SyncSettingsDialogProps = {
   configError: unknown;
   onRetry: () => void;
   remoteNode: string;
-  /** The display name of the project the settings belong to. */
+  /** The display name of the project the settings belong to, or empty
+   * while projects are off. */
   projectName: string;
   onClose: () => void;
   onSaved: (config: SyncConfig) => void;
 };
 
 /**
- * Edits the Git sync settings of a project other than the default one.
+ * Edits the Git sync settings of a project.
  * Credentials are write-only: the dialog shows only whether each is set,
  * keeps it unless the admin types a new one, and removes it on request. A
  * refused save keeps the dialog open with the server's reason.
@@ -224,10 +225,14 @@ export function SyncSettingsDialog({
         <DialogHeader>
           <DialogTitle>{ts('Git sync settings')}</DialogTitle>
           <DialogDescription>
-            {ts(
-              'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
-              { project: projectName }
-            )}
+            {projectName
+              ? ts(
+                  'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
+                  { project: projectName }
+                )
+              : ts(
+                  'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
+                )}
           </DialogDescription>
         </DialogHeader>
         {body}
@@ -444,7 +449,7 @@ function SettingsForm({
             id="sync-push"
             label={ts('Publish edits made in Dagu to the repository')}
             hint={ts(
-              'Off makes the DAGs of the project read-only here: they change only in the repository.'
+              'Off makes the DAGs read-only here: they change only in the repository.'
             )}
             checked={form.pushEnabled}
             onChange={(value) => set('pushEnabled', value)}
