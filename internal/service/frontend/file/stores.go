@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
@@ -34,6 +35,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/license"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
@@ -399,16 +401,19 @@ func newConnectEngine(
 		Source: eventstore.Source{Service: eventstore.SourceServiceServer},
 	})
 	stores.RecordConnectionStatus = recorder.Record
+	stores.Cloud = cloudconn.New(storedCloudCredentials(ctx, cfg, server))
 	// The server runs long, so its broker caches no token: a reconnect or
 	// a status change reaches the next request.
 	tokens, err := broker.New(broker.Config{
 		Store:          connections,
 		Locks:          server.ConnectionLocks(),
 		OnStatusChange: recorder.Record,
+		Cloud:          stores.Cloud,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
+	stores.ConnectionTokens = tokens
 	stores.NotificationConnections, err = mailauth.NewNotificationConnections(connections, server.ConnectionLocks(), recorder.Record)
 	if err != nil {
 		return nil, nil, err
@@ -465,6 +470,18 @@ func newConnectEngine(
 	stores.ToolCatalog = catalog
 	stores.StaticMCP = static
 	return connections, engine, nil
+}
+
+// storedCloudCredentials returns a function that reads the server's Dagu
+// Cloud credentials from its stored license, or nil when the license key
+// that verifies it cannot be loaded.
+func storedCloudCredentials(ctx context.Context, cfg *config.Config, server *persisfile.ServerStores) func() (license.CloudCredentials, bool) {
+	key, err := license.PublicKey()
+	if err != nil {
+		logger.Warn(ctx, "Connections that Dagu Cloud holds are unavailable: the license public key could not be loaded", tag.Error(err))
+		return nil
+	}
+	return license.StoredCloudCredentials(server.LicenseStore(ctx), key, cfg.License.CloudURL)
 }
 
 // auditOpener returns a Config.Audit over store, or nil while audit

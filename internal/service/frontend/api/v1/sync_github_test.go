@@ -1,0 +1,144 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apigen "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/license"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+)
+
+// An admin lists the GitHub accounts that Dagu Cloud holds, adds one to the
+// default project as a connection, and raises it to write for pushing. The
+// listing then names the connection.
+func TestSyncGitHubAccounts(t *testing.T) {
+	t.Parallel()
+	a, store := newGitHubSyncAPI(t)
+	ctx := asSyncUser(auth.RoleAdmin)
+
+	listed, err := a.ListSyncGitHubAccounts(ctx, apigen.ListSyncGitHubAccountsRequestObject{})
+	require.NoError(t, err)
+	accounts := listed.(apigen.ListSyncGitHubAccounts200JSONResponse)
+	assert.True(t, accounts.CloudConnected)
+	require.Len(t, accounts.Accounts, 1, "Google accounts are not listed")
+	assert.Equal(t, "Acme", accounts.Accounts[0].Login)
+	assert.Nil(t, accounts.Accounts[0].Connection)
+
+	connect := func(write bool) string {
+		t.Helper()
+		resp, err := a.ConnectSyncGitHubAccount(ctx, apigen.ConnectSyncGitHubAccountRequestObject{
+			AccountId: "42", Body: &apigen.SyncGitHubConnectionRequest{Write: write}})
+		require.NoError(t, err)
+		return resp.(apigen.ConnectSyncGitHubAccount200JSONResponse).Connection
+	}
+	assert.Equal(t, "github-acme", connect(false))
+	conn, err := store.Get(ctx, connection.Key{Workspace: project.DefaultName, Name: "github-acme"})
+	require.NoError(t, err)
+	assert.Equal(t, connection.HolderCloud, conn.Holder)
+	assert.Equal(t, "42", conn.CloudAccount)
+	assert.Equal(t, connection.AccessRead, reposAccess(conn))
+
+	assert.Equal(t, "github-acme", connect(true))
+	conn, err = store.Get(ctx, conn.Key())
+	require.NoError(t, err)
+	assert.Equal(t, connection.AccessWrite, reposAccess(conn))
+	assert.Equal(t, "github-acme", connect(false), "nothing lowers the access")
+
+	listed, err = a.ListSyncGitHubAccounts(ctx, apigen.ListSyncGitHubAccountsRequestObject{})
+	require.NoError(t, err)
+	assert.Equal(t, new("github-acme"), listed.(apigen.ListSyncGitHubAccounts200JSONResponse).Accounts[0].Connection)
+
+	_, err = a.ConnectSyncGitHubAccount(ctx, apigen.ConnectSyncGitHubAccountRequestObject{
+		AccountId: "7", Body: &apigen.SyncGitHubConnectionRequest{}})
+	assert.Equal(t, errGitHubAccountNotFound, err)
+	_, err = a.ListSyncGitHubAccounts(asSyncUser(auth.RoleManager), apigen.ListSyncGitHubAccountsRequestObject{})
+	assert.Equal(t, errInsufficientPermissions, err)
+}
+
+// A git sync that authenticates with a connection names a GitHub
+// connection of the project, syncs a GitHub repository, and pushes only
+// with a connection that writes.
+func TestSyncConfigConnection(t *testing.T) {
+	t.Parallel()
+	a, store := newGitHubSyncAPI(t)
+	ctx := asSyncUser(auth.RoleAdmin)
+	_, err := store.Create(ctx, &connection.Connection{
+		Workspace: project.DefaultName, Name: "github-acme", Provider: connection.ProviderGitHub,
+		Holder: connection.HolderCloud, CloudAccount: "42",
+		Services: []connection.Service{{Name: githubReposService, Access: connection.AccessRead}},
+	})
+	require.NoError(t, err)
+
+	update := func(repository, name string, push bool) error {
+		_, err := a.UpdateSyncConfig(ctx, apigen.UpdateSyncConfigRequestObject{Body: &apigen.UpdateSyncConfigJSONRequestBody{
+			Enabled: new(true), Repository: &repository, Branch: new("main"), PushEnabled: &push,
+			Auth: &apigen.SyncAuthConfig{Type: apigen.SyncAuthConfigTypeConnection, Connection: &name},
+		}})
+		return err
+	}
+	require.NoError(t, update("https://github.com/acme/dags.git", "github-acme", false))
+	for _, tt := range []struct {
+		repository, connection string
+		push                   bool
+		want                   string
+	}{
+		{"https://github.com/acme/dags.git", "", false, "needs a connection"},
+		{"https://gitlab.com/acme/dags.git", "github-acme", false, "https://github.com/owner/name"},
+		{"https://github.com/acme/dags.git", "github-other", false, `no connection "github-other"`},
+		{"https://github.com/acme/dags.git", "github-acme", true, "pushing needs write access"},
+	} {
+		err := update(tt.repository, tt.connection, tt.push)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), tt.want)
+		var apiErr *Error
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusBadRequest, apiErr.HTTPStatus)
+	}
+}
+
+// newGitHubSyncAPI returns an API bound to the default project, with a
+// connection store and a Dagu Cloud that holds a GitHub account, Acme with
+// ID 42, and a Google account.
+func newGitHubSyncAPI(t *testing.T) (*API, connection.Store) {
+	t.Helper()
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/servers/connections/list", r.URL.Path)
+		_, _ = w.Write([]byte(`[{"provider":"github","account":"Acme","account_id":"42","status":"connected"},` +
+			`{"provider":"google","account":"ops@example.com","account_id":"g-1","status":"connected"}]`))
+	}))
+	t.Cleanup(cloud.Close)
+	cfg := &config.Config{
+		Paths:              config.PathsConfig{DataDir: t.TempDir()},
+		ProjectsEnabled:    true,
+		ConnectionsEnabled: true,
+	}
+	store, err := persisfile.NewServerStores(cfg).ConnectionStore()
+	require.NoError(t, err)
+	a := newSyncAPIForTest(&mockSyncService{})
+	a.authService = syncAuthService{}
+	a.connectionStore = store
+	a.dagRunMgr = runtime.NewManager(nil, nil, cfg, runtime.WithManagerProject(project.DefaultName))
+	a.cloud = cloudconn.New(func() (license.CloudCredentials, bool) {
+		return license.CloudCredentials{CloudURL: cloud.URL, LicenseID: "lic-1", ServerID: "srv-1", HeartbeatSecret: "secret"}, true
+	})
+	return a, store
+}
+
+func asSyncUser(role auth.Role) context.Context {
+	return auth.WithUser(context.Background(), &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()})
+}

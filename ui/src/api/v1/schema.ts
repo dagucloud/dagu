@@ -3928,6 +3928,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sync/github-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List GitHub accounts for git sync
+         * @description Lists the GitHub accounts that Dagu Cloud's GitHub App reaches for this server's workspace, each with the name of the project's connection to it, if any. Only an admin may. cloudConnected is false, with no accounts, while the server is not connected to Dagu Cloud.
+         */
+        get: operations["listSyncGitHubAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sync/github-accounts/{accountId}/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the repositories of a GitHub account
+         * @description Lists the repositories that Dagu Cloud's GitHub App reaches in the account, up to 1,000. Only an admin may.
+         */
+        get: operations["listSyncGitHubRepositories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sync/github-accounts/{accountId}/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a GitHub account to the project
+         * @description Adds the account to the project as a GitHub connection that Dagu Cloud holds, named github-<login>, or returns the project's connection to it. write raises the connection's repository access to write, which pushing needs; nothing lowers it. Only an admin may. The change is audited.
+         */
+        post: operations["connectSyncGitHubAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sync/items/{itemId}/diff": {
         parameters: {
             query?: never;
@@ -11397,10 +11457,46 @@ export interface components {
             message?: string;
             error?: string;
         };
+        SyncGitHubAccounts: {
+            /** @description Whether the server is connected to Dagu Cloud */
+            cloudConnected: boolean;
+            accounts: components["schemas"]["SyncGitHubAccount"][];
+        };
+        SyncGitHubAccount: {
+            /** @description The GitHub account's numeric ID */
+            accountId: string;
+            login: string;
+            /** @enum {string} */
+            status: SyncGitHubAccountStatus;
+            statusReason?: string;
+            /** @description The name of the project's connection to the account, if it has one */
+            connection?: string;
+        };
+        SyncGitHubRepositories: {
+            repositories: components["schemas"]["SyncGitHubRepository"][];
+        };
+        SyncGitHubRepository: {
+            /** @description owner/name */
+            fullName: string;
+            /** @description The HTTPS URL that git sync takes as its repository */
+            url: string;
+            defaultBranch: string;
+            private: boolean;
+        };
+        SyncGitHubConnectionRequest: {
+            /** @description Whether the connection must be able to push */
+            write: boolean;
+        };
+        SyncGitHubConnection: {
+            /** @description The name of the project's connection to the account */
+            connection: string;
+        };
         /** @description Git authentication configuration */
         SyncAuthConfig: {
             /** @enum {string} */
             type: SyncAuthConfigType;
+            /** @description For type connection: the name of the project's GitHub connection, whose tokens Dagu Cloud hands out for the repository, which is then https://github.com/owner/name. */
+            connection?: string;
             /** @description Personal access token (write-only). An empty string clears it. */
             token?: string;
             /** @description Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only git_sync in config.yaml names a key file; an update takes sshKey, and refuses a key path. */
@@ -11663,7 +11759,10 @@ export interface components {
             secrets: components["schemas"]["SecretResponse"][];
             total: number;
         };
-        /** @enum {string} */
+        /**
+         * @description github is a GitHub account that Dagu Cloud holds; git sync adds it to a project.
+         * @enum {string}
+         */
         ConnectionProviderName: ConnectionProviderName;
         /**
          * @description web for the server callback, desktop for loopback and paste, and public for a client without a secret.
@@ -12959,6 +13058,8 @@ export interface components {
         LibrarySelector: string;
         /** @description Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
         ProjectSearchSelector: string;
+        /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
+        GitHubAccountID: string;
         /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
         ProjectSelector: string;
         /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
@@ -25865,6 +25966,118 @@ export interface operations {
             };
         };
     };
+    listSyncGitHubAccounts: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The accounts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGitHubAccounts"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSyncGitHubRepositories: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
+                accountId: components["parameters"]["GitHubAccountID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repositories */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGitHubRepositories"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    connectSyncGitHubAccount: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
+                accountId: components["parameters"]["GitHubAccountID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncGitHubConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description The project's connection to the account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGitHubConnection"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getSyncItemDiff: {
         parameters: {
             query?: {
@@ -35172,9 +35385,14 @@ export enum SyncItemKind {
     a2a_publishing = "a2a-publishing",
     skill = "skill"
 }
+export enum SyncGitHubAccountStatus {
+    connected = "connected",
+    needs_reconnect = "needs_reconnect"
+}
 export enum SyncAuthConfigType {
     token = "token",
-    ssh = "ssh"
+    ssh = "ssh",
+    connection = "connection"
 }
 export enum SyncConfigResponseSource {
     config = "config",
@@ -35231,7 +35449,8 @@ export enum ConnectionProviderName {
     google = "google",
     oauth2 = "oauth2",
     mcp = "mcp",
-    model = "model"
+    model = "model",
+    github = "github"
 }
 export enum OAuthClientType {
     web = "web",

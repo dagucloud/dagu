@@ -9,6 +9,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
@@ -95,6 +96,12 @@ type Stores struct {
 	// its tokens to the process's notification service. Its broker caches
 	// tokens, so a burst of notifications reads the token state once.
 	NotificationConnections broker.Connections
+	// ConnectionTokens hands out the tokens of the server's own uses of
+	// connections, such as git sync's. It is nil while Connections is.
+	ConnectionTokens broker.Source
+	// Cloud reads the accounts that Dagu Cloud holds for the server's
+	// workspace. It is nil while Connections is.
+	Cloud *cloudconn.Client
 	// RecordConnectionStatus records a status change that this process
 	// made to a connection or an OAuth app.
 	RecordConnectionStatus func(context.Context, broker.StatusChange)

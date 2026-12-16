@@ -584,6 +584,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if setup.ProjectStores != nil {
 		running := *gitSync
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores, &running, stores.DefaultGitSync)
+		if stores.Connections != nil && stores.ConnectionTokens != nil {
+			projectGitSyncs.connections, projectGitSyncs.tokens = stores.Connections, stores.ConnectionTokens
+		}
 	}
 	syncSvc := initSyncService(ctx, cfg, gitSync, stores.Inventory, projectGitSyncs, dr)
 	switch {
@@ -810,6 +813,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if stores.Connections != nil && stores.Connect != nil {
 		apiOpts = append(apiOpts,
 			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog, stores.StaticMCP),
+			apiv1.WithCloud(stores.Cloud),
 			apiv1.WithModelCatalog(stores.ModelCatalog),
 			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
 		)
@@ -1222,7 +1226,8 @@ func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.C
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}
 	if projects != nil {
-		opts = append(opts, gitsync.WithExcludedPaths(projects.excluded))
+		opts = append(opts, gitsync.WithExcludedPaths(projects.excluded),
+			gitsync.WithTokenSource(projects.tokenSource(project.DefaultName)))
 	}
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 
