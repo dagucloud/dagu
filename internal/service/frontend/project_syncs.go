@@ -873,13 +873,16 @@ func (p *projectSyncs) saveGitSync(ctx context.Context, svc gitsync.Service, upd
 		if err != nil {
 			return fmt.Errorf("the settings did not change: %w", err)
 		}
-		maps.Copy(projects, stored)
-		for _, name := range slices.Sorted(maps.Keys(projects)) {
-			if blocked[name] {
-				continue
-			}
-			if err := gitsync.CheckProjectSync(settings, name, projects[name], nil); err != nil {
-				return err
+		// This server runs its projects' settings until it hears of those
+		// stored, so both count.
+		for _, settingsOf := range []map[string]*gitsync.Config{projects, stored} {
+			for _, name := range slices.Sorted(maps.Keys(settingsOf)) {
+				if blocked[name] {
+					continue
+				}
+				if err := gitsync.CheckProjectSync(settings, name, settingsOf[name], nil); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

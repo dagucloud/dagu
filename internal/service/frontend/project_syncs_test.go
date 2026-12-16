@@ -593,7 +593,7 @@ func TestProjectSyncsSaveFailure(t *testing.T) {
 // a change of repository removes the clone of the previous one.
 func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	cfg := &config.Config{}
-	syncs, _ := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
+	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
 		"ops": {Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki"},
 	})
 	global := gitsync.NewService(&gitsync.Config{}, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
@@ -617,6 +617,17 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	assert.Equal(t, "dags", current.Path)
 	assert.Equal(t, "dags", readStoredGitSync(t, syncs.defaultStore).Path)
 	assert.NoDirExists(t, clone)
+
+	// Another server moved ops to docs, which this server has not heard of
+	// and still runs ops in wiki. A save here checks against both.
+	ops, err := syncs.lookup(projects["ops"])
+	require.NoError(t, err)
+	store, err := ops.stores.GitSyncStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "docs"}))
+	err = replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki"})
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project ops")
 }
 
 // While config.yaml sets git_sync, a change of its settings through the
@@ -663,17 +674,6 @@ func TestGitSyncAPIKeepsSettings(t *testing.T) {
 	assert.Equal(t, "main", readStoredGitSync(t, defaults.GitSyncStore).Branch)
 }
 
-// A save that the store refuses leaves the clone of the previous repository
-// and the settings that ran, and settings that cannot be read keep the
-// server from starting without their read-only mode.
-func TestGitSyncAPIRefusedSave(t *testing.T) {
-	root := t.TempDir()
-	cfg := &config.Config{}
-	cfg.Paths.DataDir = filepath.Join(root, "data")
-	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
-	require.NoError(t, err)
-	running := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"}
 // A git_sync in config.yaml that is off but names a repository still sets
 // the git sync, so the server shows its settings and refuses a change.
 func TestGitSyncAPIConfigOff(t *testing.T) {
@@ -696,6 +696,17 @@ func TestGitSyncAPIConfigOff(t *testing.T) {
 		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI")
 }
 
+// A save that the store refuses leaves the clone of the previous repository
+// and the settings that ran, and settings that cannot be read keep the
+// server from starting without their read-only mode.
+func TestGitSyncAPIRefusedSave(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = filepath.Join(root, "data")
+	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
+	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	require.NoError(t, err)
+	running := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"}
 	svc := gitsync.NewService(running, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
 	api := &gitSyncAPI{Service: svc, ctx: t.Context(), dataDir: cfg.Paths.DataDir, open: defaults.GitSyncStore}
 	clone := filepath.Join(cfg.Paths.DataDir, "gitsync", "repo")
