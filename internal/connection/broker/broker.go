@@ -219,6 +219,9 @@ type gateEntry struct {
 type request struct {
 	// resource is the token's key in the token state.
 	resource string
+	// named is the resource as the caller named it. GitHub may match a
+	// repository's name by its case, so Dagu Cloud gets this one.
+	named    string
 	minTTL   time.Duration
 	rejected string
 	// failures is the count of failed refreshes of resource that the call
@@ -293,7 +296,7 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 	if err != nil {
 		return "", 0, err
 	}
-	req.resource = key
+	req.resource, req.named = key, resource
 	gate, release := b.acquire(gateKey{connectionID: conn.ID, resource: key})
 	defer release()
 
@@ -719,7 +722,7 @@ func (b *Broker) cloudToken(
 	token, err := b.cloud.Token(callCtx, cloudconn.TokenRequest{
 		Provider:  conn.Provider,
 		AccountID: conn.CloudAccount,
-		Resource:  req.resource,
+		Resource:  req.named,
 		Scopes:    conn.RequestedScopes(),
 		MinTTL:    req.minTTL,
 		Rejected:  req.rejected,

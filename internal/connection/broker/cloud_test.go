@@ -31,18 +31,20 @@ func TestCloudToken(t *testing.T) {
 
 	token, expiresIn, err := f.process(t, cloud.use).Token(f.ctx(t), conn, "Acme/Dags", minTTL)
 	require.NoError(t, err)
-	assert.Equal(t, "ghs-acme/dags", token)
+	assert.Equal(t, "ghs-Acme/Dags", token)
 	assert.InDelta(t, time.Hour, expiresIn, float64(time.Minute))
 	req := cloud.request(t, 0)
 	assert.Equal(t, connection.ProviderGitHub, req.Provider)
 	assert.Equal(t, "42", req.AccountID)
-	assert.Equal(t, "acme/dags", req.Resource)
+	// GitHub gets the repository's name as written; the token serves it
+	// in any case.
+	assert.Equal(t, "Acme/Dags", req.Resource)
 	assert.Contains(t, req.Scopes, "contents:write")
 	assert.Equal(t, minTTL, req.MinTTL)
 
 	token, _, err = f.process(t, cloud.use).Token(f.ctx(t), conn, "acme/dags", minTTL)
 	require.NoError(t, err)
-	assert.Equal(t, "ghs-acme/dags", token)
+	assert.Equal(t, "ghs-Acme/Dags", token)
 	assert.Equal(t, 1, cloud.calls())
 	state, err := f.store.TokenState(context.Background(), conn)
 	require.NoError(t, err)
@@ -53,8 +55,6 @@ func TestCloudToken(t *testing.T) {
 	assert.Equal(t, 2, cloud.calls())
 }
 
-// Dagu Cloud's refusal of the account marks the connection as needing a
-// reconnect. The connection still asks, and the token Dagu Cloud hands out
 // A Dagu Cloud that does not answer in time fails the request, and the
 // failure is recorded for the repository like any other.
 func TestCloudTokenTimesOut(t *testing.T) {
@@ -69,6 +69,8 @@ func TestCloudTokenTimesOut(t *testing.T) {
 	assert.NotEmpty(t, state.RefreshErrors["acme/dags"].Reason)
 }
 
+// Dagu Cloud's refusal of the account marks the connection as needing a
+// reconnect. The connection still asks, and the token Dagu Cloud hands out
 // once someone reconnects the account in Dagu Console restores it.
 func TestCloudTokenReconnect(t *testing.T) {
 	t.Parallel()
@@ -150,10 +152,10 @@ func newCloudFixture(t *testing.T) (*fixture, *connection.Connection) {
 // gets each request and its number, counting from 1.
 type fakeCloud struct {
 	answer func(n int, req cloudconn.TokenRequest) (cloudconn.Token, error)
-
-	mu       sync.Mutex
 	// hang makes each request wait until its context ends.
 	hang bool
+
+	mu       sync.Mutex
 	requests []cloudconn.TokenRequest
 }
 
@@ -162,12 +164,12 @@ func (c *fakeCloud) Token(ctx context.Context, req cloudconn.TokenRequest) (clou
 	c.requests = append(c.requests, req)
 	n := len(c.requests)
 	c.mu.Unlock()
-	return c.answer(n, req)
-}
 	if c.hang {
 		<-ctx.Done()
 		return cloudconn.Token{}, ctx.Err()
 	}
+	return c.answer(n, req)
+}
 
 // use makes a broker ask c.
 func (c *fakeCloud) use(cfg *broker.Config) {
