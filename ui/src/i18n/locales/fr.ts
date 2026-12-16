@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -42,9 +43,6 @@ export const baseFrench = {
   'Incident routing': 'Routage des incidents',
   'Open and resolve incidents when workflows fail.':
     'Ouvrir et résoudre des incidents quand des workflows échouent.',
-  'More API keys': 'Plus de clés d’API',
-  'Create API keys beyond the Community limit of two.':
-    'Créer des clés d’API au-delà des deux autorisées par l’édition Community.',
   'License status updated.': 'Statut de la licence mis à jour.',
   Included: 'Inclus',
   'Setup guide': 'Guide de configuration',
@@ -445,8 +443,6 @@ export const baseFrench = {
   'Commit Message': 'Message de commit',
   community: 'community',
   'Community Edition': 'Édition Community',
-  'Community installs can manage up to 2 API keys.':
-    'Les installations Community peuvent gérer jusqu’à 2 clés d’API.',
   'Complete task': 'Terminer la tâche',
   completed: 'terminé',
   'Page not found': 'Page introuvable',
@@ -785,8 +781,6 @@ export const baseFrench = {
   'Execution history was not found.': 'Historique d’exécution introuvable.',
   'Execution:': 'Exécution\u00a0:',
   Executions: 'Exécutions',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    'Les clés existantes restent actives, mais la création de nouvelles clés est bloquée jusqu’à ce que les clés en trop soient révoquées ou qu’une licence soit configurée.',
   'Existing open incidents still resolve when the workflow recovers.':
     'Les incidents déjà ouverts sont tout de même résolus quand le workflow se rétablit.',
   'exit codes:': 'codes de sortie\u00a0:',
@@ -3245,10 +3239,6 @@ export const baseFrench = {
   'Connect and start trial': 'Connecter et démarrer l’essai',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console cesse de superviser ce serveur, et sa place gratuite devient disponible pour un autre serveur.',
-  'The Free plan supports up to 2 API keys.':
-    'L’offre gratuite permet jusqu’à 2 clés d’API.',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    'Les clés existantes restent actives. Révoquez une clé pour en créer une autre, ou passez à l’offre Team ou Pro pour lever la limite.',
   'Public URL': 'URL publique',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     'Recevoir via Dagu Cloud des webhooks de services sur Internet, comme GitHub ou Stripe. Les livraisons y restent en attente jusqu’à 7 jours tant que ce serveur est hors ligne.',
@@ -3415,7 +3405,6 @@ export const baseFrench = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Connectez-vous une fois à un compte OAuth pour que les workflows appellent ses API et ses outils MCP par son nom.',
   'Open Connections': 'Ouvrir les connexions',
-  'Connect an MCP client': 'Connecter un client MCP',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     'L’exemple fourni simule un appel d’API instable : il échoue une fois, puis réussit grâce à la nouvelle tentative automatique.',
   'Open the sample': 'Ouvrir l’exemple',
@@ -3428,11 +3417,8 @@ export const baseFrench = {
     'Surveille ce serveur de l’extérieur : alerte quand il tombe ou qu’un workflow échoue.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'Ce serveur envoie lui-même les échecs vers Slack, Teams, Telegram, un e-mail ou un webhook.',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    'Les clients qui atteignent ce serveur, comme Claude Code, se connectent avec une clé d’API.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     'Des clients n’importe où, comme ChatGPT, se connectent via Dagu Cloud avec OAuth. Aucun port ouvert ni IP publique.',
-  'Create an API key': 'Créer une clé d’API',
   'Set up remote MCP': 'Configurer le MCP distant',
   'Create a workflow': 'Créer un workflow',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3769,6 +3755,7 @@ export const french = {
   ...workspaceMessages.fr,
   ...backfillMessages.fr,
   ...addWorkerMessages.fr,
+  ...mcpClientMessages.fr,
   ...nodeTestMessages.fr,
   ...workerNodeMessages.fr,
   ...workerAdminMessages.fr,

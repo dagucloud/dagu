@@ -281,7 +281,7 @@ export interface paths {
         put?: never;
         /**
          * Create API key
-         * @description Full key returned only in this response. Community edition installs can create up to 2 API keys.
+         * @description Full key returned only in this response.
          */
         post: operations["createAPIKey"];
         delete?: never;
@@ -381,7 +381,7 @@ export interface paths {
         put?: never;
         /**
          * Create service account key
-         * @description Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys. Community edition installs can create up to 2 API keys in all.
+         * @description Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys.
          */
         post: operations["createServiceAccountKey"];
         delete?: never;

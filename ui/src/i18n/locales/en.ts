@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -40,9 +41,6 @@ export const baseEnglish = {
   'Incident routing': 'Incident routing',
   'Open and resolve incidents when workflows fail.':
     'Open and resolve incidents when workflows fail.',
-  'More API keys': 'More API keys',
-  'Create API keys beyond the Community limit of two.':
-    'Create API keys beyond the Community limit of two.',
   'License status updated.': 'License status updated.',
   Included: 'Included',
   'Setup guide': 'Setup guide',
@@ -433,8 +431,6 @@ export const baseEnglish = {
   'Commit Message': 'Commit Message',
   community: 'community',
   'Community Edition': 'Community Edition',
-  'Community installs can manage up to 2 API keys.':
-    'Community installs can manage up to 2 API keys.',
   'Complete task': 'Complete task',
   completed: 'completed',
   'Page not found': 'Page not found',
@@ -762,8 +758,6 @@ export const baseEnglish = {
   'Execution history was not found.': 'Execution history was not found.',
   'Execution:': 'Execution:',
   Executions: 'Executions',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.',
   'Existing open incidents still resolve when the workflow recovers.':
     'Existing open incidents still resolve when the workflow recovers.',
   'exit codes:': 'exit codes:',
@@ -3157,10 +3151,6 @@ export const baseEnglish = {
   'Connect and start trial': 'Connect and start trial',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console stops monitoring this server, and its free slot becomes available to another server.',
-  'The Free plan supports up to 2 API keys.':
-    'The Free plan supports up to 2 API keys.',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.',
   'Public URL': 'Public URL',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.',
@@ -3319,7 +3309,6 @@ export const baseEnglish = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',
   'Open Connections': 'Open Connections',
-  'Connect an MCP client': 'Connect an MCP client',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.',
   'Open the sample': 'Open the sample',
@@ -3332,11 +3321,8 @@ export const baseEnglish = {
     'Watches this server from outside: alerts when it goes down or a workflow fails.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'This server posts failures to Slack, Teams, Telegram, email, or a webhook.',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    'Clients that can reach this server, such as Claude Code, connect with an API key.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.',
-  'Create an API key': 'Create an API key',
   'Set up remote MCP': 'Set up remote MCP',
   'Create a workflow': 'Create a workflow',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3661,6 +3647,7 @@ export const english = {
   ...workspaceMessages.en,
   ...backfillMessages.en,
   ...addWorkerMessages.en,
+  ...mcpClientMessages.en,
   ...nodeTestMessages.en,
   ...workerNodeMessages.en,
   ...workerAdminMessages.en,

@@ -201,6 +201,7 @@
   "update.cannotCheck": "Impossible de rechercher des mises à jour : {err}",
   "mcp.chooseClient": "Choisissez un client MCP.",
   "mcp.chooseRole": "Choisissez un rôle.",
+  "mcp.notFound": "{client} n’est pas sur cet ordinateur. Lancez-le une fois, puis configurez-le.",
   "mcp.cannotAdd": "Impossible d’ajouter Dagu à {path} : {err}",
   "mcp.notUtf8": "Le chemin du dossier de Dagu Desktop n’est pas en UTF-8.",
   "mcp.cannotCreateKey": "Impossible de créer une clé d’API pour {client} : {err}",

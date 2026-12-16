@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -42,9 +43,6 @@ export const baseJapanese = {
   'Incident routing': 'インシデントルーティング',
   'Open and resolve incidents when workflows fail.':
     'ワークフローの失敗に応じてインシデントを作成・解決します。',
-  'More API keys': 'APIキー数の拡張',
-  'Create API keys beyond the Community limit of two.':
-    'Communityの上限である2個を超えてAPIキーを作成できます。',
   'License status updated.': 'ライセンス状態を更新しました。',
   Included: '利用可能',
   'Setup guide': '設定ガイド',
@@ -439,8 +437,6 @@ export const baseJapanese = {
   'Commit Message': 'コミットメッセージ',
   community: 'コミュニティ',
   'Community Edition': 'コミュニティエディション',
-  'Community installs can manage up to 2 API keys.':
-    'コミュニティ版では最大2つのAPIキーを管理できます。',
   'Complete task': 'タスクを完了',
   completed: '完了',
   'Page not found': 'ページが見つかりません',
@@ -771,8 +767,6 @@ export const baseJapanese = {
   'Execution history was not found.': '実行履歴が見つかりませんでした。',
   'Execution:': '実行:',
   Executions: '実行',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    '既存のキーは有効のままですが、追加のキーが失効するかライセンスが設定されるまで、新しいキーの作成はブロックされます。',
   'Existing open incidents still resolve when the workflow recovers.':
     'ワークフローが回復すると、既存の未解決インシデントも解決されます。',
   'exit codes:': '終了コード:',
@@ -3187,10 +3181,6 @@ export const baseJapanese = {
   'Connect and start trial': '接続してトライアルを開始',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console はこのサーバーの監視を停止し、無料枠は他のサーバーで使えるようになります。',
-  'The Free plan supports up to 2 API keys.':
-    '無料プランでは最大2つのAPIキーを管理できます。',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    '既存のキーは有効のままです。キーを 1 つ失効させると新しいキーを作成できます。Team または Pro に移行すると上限がなくなります。',
   'Public URL': '公開 URL',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     'Dagu Cloud を通じて、GitHub や Stripe などインターネット上のサービスから Webhook を受け取ります。このサーバーがオフラインの間、配信は Dagu Cloud で最大 7 日間待機します。',
@@ -3352,7 +3342,6 @@ export const baseJapanese = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',
   'Open Connections': '接続を開く',
-  'Connect an MCP client': 'MCP クライアントを接続する',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     '同梱のサンプルは不安定な API 呼び出しを再現します。1 回目は失敗し、自動リトライで成功します。',
   'Open the sample': 'サンプルを開く',
@@ -3365,11 +3354,8 @@ export const baseJapanese = {
     'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    'Claude Code など、このサーバーに届くクライアントが API キーで接続します。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     'ChatGPT などどこにあるクライアントも、Dagu Cloud 経由で OAuth で接続します。ポートの開放もパブリック IP も不要です。',
-  'Create an API key': 'API キーを作成',
   'Set up remote MCP': 'リモート MCP を設定',
   'Create a workflow': 'ワークフローを作成',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3694,6 +3680,7 @@ export const japanese = {
   ...workspaceMessages.ja,
   ...backfillMessages.ja,
   ...addWorkerMessages.ja,
+  ...mcpClientMessages.ja,
   ...nodeTestMessages.ja,
   ...workerNodeMessages.ja,
   ...workerAdminMessages.ja,

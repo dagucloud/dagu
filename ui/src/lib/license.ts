@@ -50,12 +50,6 @@ export const licensedFeatures = [
     description: 'Open and resolve incidents when workflows fail.',
     href: '/incident-policies',
   },
-  {
-    id: 'api-keys',
-    title: 'More API keys',
-    description: 'Create API keys beyond the Community limit of two.',
-    href: '/api-keys',
-  },
 ] as const;
 
 export type LicensedFeature = (typeof licensedFeatures)[number]['id'];
@@ -100,9 +94,7 @@ export function hasLicensedFeature(
 ): boolean {
   return (
     hasActiveLicense(license) &&
-    (feature === 'incidents' ||
-      feature === 'api-keys' ||
-      license.features.includes(feature))
+    (feature === 'incidents' || license.features.includes(feature))
   );
 }
 

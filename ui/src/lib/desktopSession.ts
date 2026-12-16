@@ -33,6 +33,16 @@ export type WebSocketLike = Pick<
 /** What became of a file that Dagu Desktop saves. */
 export type SaveOutcome = 'saved' | 'cancelled';
 
+/** An MCP client whose configuration Dagu Desktop writes. */
+export interface DesktopMCPClient {
+  id: string;
+  name: string;
+  /** The name of the API key that the app creates for the client. */
+  keyName: string;
+  /** Whether the client has run in the user's account, so the app can set it up. */
+  found: boolean;
+}
+
 /**
  * The bridge that Dagu Desktop defines as `window.daguDesktop` before the
  * UI loads; it makes the page a desktop session. Each method sends a
@@ -86,6 +96,19 @@ export interface DesktopBridge {
    * or checks for one and tells the user in a dialog.
    */
   updateApp?(): Promise<void>;
+  /**
+   * The MCP clients that the app sets up. An app that sets up none, as on
+   * Windows, or one older than MCP setup in the window, has neither this
+   * nor setUpMCPClient.
+   */
+  mcpClients?(): Promise<DesktopMCPClient[]>;
+  /**
+   * Creates an API key with role for the client and writes the client's
+   * configuration with it, as Settings does. The key never reaches the
+   * page. It resolves with what to tell the user and rejects with why it
+   * failed.
+   */
+  setUpMCPClient?(client: string, role: string): Promise<string>;
 }
 
 declare global {
