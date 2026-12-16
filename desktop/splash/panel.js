@@ -60,14 +60,16 @@ window.addEventListener('dagu:notifications', () => {
 
 // Lists the workflows and workspaces whose notifications are muted, each
 // with a button that unmutes it, on a page with the list. A focused button
-// stays focused when its row is drawn again.
+// stays focused when its row is drawn again; when its row is gone, as after
+// an unmute, the focus moves to the row that takes its place, or to the
+// heading of an empty list.
 function showMuted(workflows, workspaces) {
   const heading = element('muted');
   if (!heading) return;
   const t = desktopText.t;
-  const focused = document.activeElement?.dataset?.unmute
-    ? document.activeElement.dataset
-    : undefined;
+  const shown = [...heading.parentElement.querySelectorAll('[data-unmute]')];
+  const index = shown.indexOf(document.activeElement);
+  const focused = shown[index]?.dataset;
   const rows = [
     ...workflows.map((name) => ({ kind: 'workflow', name })),
     ...workspaces.map((name) => ({ kind: 'workspace', name })),
@@ -96,12 +98,15 @@ function showMuted(workflows, workspaces) {
   element('muted-hint').textContent = t(
     rows.length ? 'notifications.mutedHint' : 'notifications.mutedNone',
   );
-  const again = rows
-    .map((row) => row.lastChild)
-    .find(({ dataset }) =>
-      dataset.unmute === focused?.unmute && dataset.name === focused?.name
-    );
-  again?.focus({ preventScroll: true });
+  if (index < 0) return;
+  const buttons = rows.map((row) => row.lastChild);
+  const again =
+    buttons.find(({ dataset }) =>
+      dataset.unmute === focused.unmute && dataset.name === focused.name
+    ) ??
+    buttons[Math.min(index, buttons.length - 1)] ??
+    heading.querySelector('h3');
+  again.focus({ preventScroll: true });
 }
 
 // Each panel reads its own view. Commands that restart Dagu can fail after

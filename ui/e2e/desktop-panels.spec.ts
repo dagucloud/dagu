@@ -440,8 +440,10 @@ test('settings turns off the notices of one status @webkit', async ({
   await expect(page.getByRole('checkbox', { name: /^Failed/ })).toBeChecked();
 });
 
-// Each muted workflow and workspace has an Unmute button, which leaves the
-// focus on the next one.
+// Each muted workflow and workspace has an Unmute button. From the
+// keyboard, the focus moves on to the next one, or to the list's heading
+// once it is empty. The notifications reach the page after the view, so
+// they come late here.
 test('settings unmutes a muted workflow or workspace @webkit', async ({
   page,
 }) => {
@@ -460,28 +462,34 @@ test('settings unmutes a muted workflow or workspace @webkit', async ({
       muted[kind] = muted[kind].filter((listed) => listed !== name);
       return null;
     },
-    () => ({
-      ...notifications,
-      mutedWorkflows: muted.workflow,
-      mutedWorkspaces: muted.workspace,
-    })
+    async () => {
+      const read = {
+        ...notifications,
+        mutedWorkflows: muted.workflow,
+        mutedWorkspaces: muted.workspace,
+      };
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return read;
+    }
   );
   const hint = page.locator('#muted-hint');
   await expect(hint).toHaveText(messages.messages['notifications.mutedHint']);
 
-  await page.getByRole('button', { name: 'Unmute etl' }).click();
+  await page.getByRole('button', { name: 'Unmute etl' }).focus();
+  await page.keyboard.press('Enter');
 
-  await expect
-    .poll(() => saved)
-    .toEqual([{ source: { kind: 'workflow', name: 'etl' }, muted: false }]);
   await expect(page.getByRole('button', { name: 'Unmute etl' })).toHaveCount(0);
   const ops = page.getByRole('button', { name: 'Unmute ops' });
   await expect(ops).toBeFocused();
 
-  await ops.click();
+  await page.keyboard.press('Enter');
 
   await expect(hint).toHaveText(messages.messages['notifications.mutedNone']);
-  expect(saved).toHaveLength(2);
+  await expect(page.getByRole('heading', { name: 'Muted' })).toBeFocused();
+  expect(saved).toEqual([
+    { source: { kind: 'workflow', name: 'etl' }, muted: false },
+    { source: { kind: 'workspace', name: 'ops' }, muted: false },
+  ]);
 });
 
 test('welcome asks to allow notifications, then opens their settings @webkit', async ({

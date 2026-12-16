@@ -140,21 +140,16 @@
       t('settings.savedStartup'),
     );
   });
-  // Unmuting leaves the focus on the next muted workflow or workspace.
-  element('notified').addEventListener('click', async (event) => {
+  element('notified').addEventListener('click', (event) => {
     const button = event.target.closest('[data-unmute]');
     if (!button) return;
-    const listed = () => [...element('notified').querySelectorAll('[data-unmute]')];
-    const index = listed().indexOf(button);
     const source = { kind: button.dataset.unmute, name: button.dataset.name };
-    await run(
+    run(
       'set_muted',
       { source, muted: false },
       t('settings.savingNotifications'),
       t('settings.saved'),
     );
-    const rest = listed();
-    rest[Math.min(index, rest.length - 1)]?.focus({ preventScroll: true });
   });
   element('notified').addEventListener('change', (event) => {
     const status = event.target.dataset.status;
