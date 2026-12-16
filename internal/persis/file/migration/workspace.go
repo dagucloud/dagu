@@ -365,17 +365,24 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 	return labels, err
 }
 
-// v2Workspaces returns the names of the v2 workspaces, sorted.
+// v2Workspaces returns the names of the v2 workspaces, sorted, and none
+// when their directory cannot be read.
 func v2Workspaces(ctx context.Context, cfg *config.Config) ([]string, error) {
 	if cfg.Paths.WorkspacesDir == "" {
 		return nil, nil
 	}
+	var list []*workspace.Workspace
 	store, err := persisfile.NewServerStores(cfg).WorkspaceStore()
-	if err != nil {
-		return nil, fmt.Errorf("read the workspaces: %w", err)
+	if err == nil {
+		list, err = store.List(ctx)
 	}
-	list, err := store.List(ctx)
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		// v2 ran as this user, so it could not read them either.
+		logger.Warn(ctx, "Migrating without the v2 workspaces, whose directory cannot be read",
+			tag.Dir(cfg.Paths.WorkspacesDir), tag.Error(err))
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("read the workspaces: %w", err)
 	}
 	names := make([]string, 0, len(list))
