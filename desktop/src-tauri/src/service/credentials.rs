@@ -88,15 +88,13 @@ pub(crate) fn browser_password(profile: &str) -> String {
 
 /// Makes the browser password that an earlier version kept, under no
 /// profile, the one of the profile `profile`, which was the desktop profile
-/// then. A password that the profile keeps already stays.
+/// then. Only an earlier version writes that item, as after a downgrade, so
+/// it is newer than the profile's own and replaces it.
 pub(crate) fn adopt_browser_password(keys: &dyn Store, profile: &str) -> Result<(), String> {
     let Some(password) = keys.get(BROWSER_PASSWORD)? else {
         return Ok(());
     };
-    let account = browser_password(profile);
-    if keys.get(&account)?.is_none() {
-        keys.set(&account, &password)?;
-    }
+    keys.set(&browser_password(profile), &password)?;
     keys.delete(BROWSER_PASSWORD)
 }
 
@@ -193,7 +191,8 @@ mod tests {
     }
 
     // The browser password that an earlier version kept becomes the
-    // profile's, and a password that the profile keeps already stays.
+    // profile's, also over one the profile has: an earlier version writes
+    // it only after a downgrade, as when Settings set a new password there.
     #[test]
     fn adopt_the_browser_password_of_an_earlier_version() {
         let keys = Keys::default();
@@ -204,11 +203,14 @@ mod tests {
         let shell = browser_password("shell");
         assert_eq!(keys.get(&shell).unwrap().as_deref(), Some("kept-before"));
         assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
-        keys.set(BROWSER_PASSWORD, "stale").unwrap();
+        keys.set(BROWSER_PASSWORD, "set-after-downgrade").unwrap();
 
         adopt_browser_password(&keys, "shell").unwrap();
 
-        assert_eq!(keys.get(&shell).unwrap().as_deref(), Some("kept-before"));
+        assert_eq!(
+            keys.get(&shell).unwrap().as_deref(),
+            Some("set-after-downgrade")
+        );
         assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
     }
 }
