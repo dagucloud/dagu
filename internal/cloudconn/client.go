@@ -124,6 +124,17 @@ func New(credentials func() (license.CloudCredentials, bool)) *Client {
 	return &Client{credentials: credentials, http: &http.Client{Timeout: requestTimeout}}
 }
 
+// ForServer returns a client that reads the credentials which the server's
+// license activation keeps in store. Without the license's public key, the
+// client is never connected and the error says why.
+func ForServer(store license.ActivationStore, cloudURL string) (*Client, error) {
+	key, err := license.PublicKey()
+	if err != nil {
+		return New(nil), fmt.Errorf("load the license public key: %w", err)
+	}
+	return New(license.StoredCloudCredentials(store, key, cloudURL)), nil
+}
+
 // Connected reports whether the server is connected to Dagu Cloud.
 func (c *Client) Connected() bool {
 	_, ok := c.creds()

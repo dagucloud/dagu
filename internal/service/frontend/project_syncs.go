@@ -164,17 +164,7 @@ func (p *projectSyncs) tokenSource(project string) gitsync.TokenSource {
 	if p.connections == nil || p.tokens == nil {
 		return nil
 	}
-	return func(ctx context.Context, name, repository string) (string, error) {
-		conn, err := p.connections.Get(ctx, connection.Key{Workspace: project, Name: name})
-		if err != nil {
-			return "", err
-		}
-		if conn.Provider != connection.ProviderGitHub {
-			return "", fmt.Errorf("connection %q is not a GitHub connection", name)
-		}
-		token, _, err := p.tokens.Token(ctx, conn, repository, broker.StepMinTTL)
-		return token, err
-	}
+	return gitsync.ConnectionTokens(p.connections, p.tokens, project)
 }
 
 // follow starts following the store cache. global is git_sync's service,
