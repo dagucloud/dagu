@@ -768,6 +768,11 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 						updateStatCache(state.Items[item.id], fi, checkedAt)
 					}
 					conflicts = append(conflicts, item.id)
+				} else if !neverSynced {
+					// The pulled commit holds the edit's base too, and stays
+					// in the clone where an earlier one may not, as after a
+					// change of repository.
+					itemState.BaseCommit = pullResult.CurrentCommit
 				}
 				return false, nil
 			}
