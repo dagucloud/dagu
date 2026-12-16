@@ -2878,12 +2878,19 @@ func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
 func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 	s.mu.Lock()
 	previous := s.cfg
+	var aside string
 	if previous != nil && (previous.Repository != cfg.Repository || previous.Branch != cfg.Branch) {
 		// A clone fetches only the branch it was made for, and refuses to
-		// reach another repository than the one it was made from.
-		if err := fileutil.RemoveAll(s.gitClient.repoPath); err != nil {
+		// reach another repository than the one it was made from. It is
+		// moved aside in one step, so a failure keeps it whole.
+		aside = s.gitClient.repoPath + ".previous"
+		err := fileutil.RemoveAll(aside)
+		if err == nil {
+			err = fileutil.Rename(s.gitClient.repoPath, aside)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			s.mu.Unlock()
-			return fmt.Errorf("remove the clone of the previous repository or branch: %w", err)
+			return fmt.Errorf("set aside the clone of the previous repository or branch: %w", err)
 		}
 	}
 	s.cfg = cfg
@@ -2907,6 +2914,11 @@ func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 		pull = s.markPathPull()
 	}
 	s.mu.Unlock()
+	if aside != "" {
+		// A clone left aside goes with the next change of repository or
+		// branch.
+		_ = fileutil.RemoveAll(aside)
+	}
 	if pull {
 		s.loops.Go(func() { s.pullPath(context.WithoutCancel(ctx)) })
 	}
