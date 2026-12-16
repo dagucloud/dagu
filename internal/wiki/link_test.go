@@ -76,6 +76,11 @@ func TestExtractWikiLinks(t *testing.T) {
 			links:   []WikiLink{{Target: "kept"}, {Target: "also-kept"}},
 		},
 		{
+			name:    "multiline inline code spans line-leading triple-backtick inline code",
+			content: "use `code\n```[[ignored]]``` and [[also-ignored]]\nend` and [[kept]]",
+			links:   []WikiLink{{Target: "kept"}},
+		},
+		{
 			name:    "inline code excluded",
 			content: "use `[[ignored]]` but [[kept]]",
 			links:   []WikiLink{{Target: "kept"}},
