@@ -594,6 +594,10 @@ func (c *Collection) collect(prefix string, since, until *time.Time) ([]*persis.
 // leaves, and a file at neither path of its record.
 func (c *Collection) walkRecords(prefix string, fn func(path, rel, id string) error) error {
 	return c.walk(prefix, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			// A folder missing or removed during the walk holds no records.
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -632,7 +636,7 @@ func (c *Collection) walk(prefix string, fn fs.WalkDirFunc) error {
 		return err
 	}
 	for _, root := range roots {
-		if err := filepath.WalkDir(root, fn); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := filepath.WalkDir(root, fn); err != nil {
 			return err
 		}
 	}

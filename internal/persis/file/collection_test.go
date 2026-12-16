@@ -431,3 +431,29 @@ func TestFileCollectionListingIgnoresLockMetadata(t *testing.T) {
 	require.Len(t, page.Records, 1)
 	assert.Equal(t, record.ID, page.Records[0].ID)
 }
+
+// Another process deletes the last record of a folder, and so the folder,
+// while a listing runs. The listing passes over the folder and still lists
+// the records after it.
+func TestFileCollectionListingSkipsRemovedFolder(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	col := file.NewCollection(root)
+	for _, id := range []string{"a/item", "b/item", "c/item"} {
+		require.NoError(t, col.Put(ctx, &persis.Record{ID: id, Data: []byte(`{}`)}))
+	}
+
+	// The listing has read the collection folder when it reaches a/item, so
+	// it visits the folder b after the delete has removed it.
+	other := file.NewCollection(root)
+	var ids []string
+	require.NoError(t, col.VisitRecordIDs("", func(id string) {
+		if id == "a/item" {
+			require.NoError(t, other.Delete(ctx, "b/item"))
+		}
+		ids = append(ids, id)
+	}))
+	assert.Equal(t, []string{"a/item", "c/item"}, ids)
+}
