@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
@@ -593,16 +594,7 @@ func (c *Collection) collect(prefix string, since, until *time.Time) ([]*persis.
 // file, as a rewrite that stops between writing one and removing the other
 // leaves, and a file at neither path of its record.
 func (c *Collection) walkRecords(prefix string, fn func(path, rel, id string) error) error {
-	return c.walk(prefix, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == recordLockDirectoryName || dirlock.IsLockDirectoryName(d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
+	return c.walk(prefix, func(path string) error {
 		if !strings.HasSuffix(path, ".json") {
 			return nil
 		}
@@ -626,13 +618,46 @@ func (c *Collection) walkRecords(prefix string, fn func(path, rel, id string) er
 	})
 }
 
-func (c *Collection) walk(prefix string, fn fs.WalkDirFunc) error {
+// walk calls fn with the path of each file in the folders that can hold
+// records matching prefix.
+func (c *Collection) walk(prefix string, fn func(path string) error) error {
 	roots, err := c.walkRoots(prefix)
 	if err != nil {
 		return err
 	}
 	for _, root := range roots {
-		if err := filepath.WalkDir(root, fn); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := walkFiles(root, fn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// walkFiles calls fn with the path of each file under dir, passing over lock
+// folders and a folder that is missing or removed during the walk.
+func walkFiles(dir string, fn func(path string) error) error {
+	if name := filepath.Base(dir); name == recordLockDirectoryName || dirlock.IsLockDirectoryName(name) {
+		return nil
+	}
+	// On Windows, opening a folder that another process is removing answers
+	// "Access is denied"; fileutil waits until it is gone and then reports it
+	// missing. A root that is a file, such as a.json for the prefix
+	// "a.json/", holds no records either.
+	entries, err := fileutil.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if entry.IsDir() {
+			err = walkFiles(path, fn)
+		} else {
+			err = fn(path)
+		}
+		if err != nil {
 			return err
 		}
 	}

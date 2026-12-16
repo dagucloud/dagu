@@ -19,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -914,11 +915,12 @@ func TestWebhooks_EnableHMAC_StrictRequiresSignature(t *testing.T) {
 func TestWebhooks_EnableHMAC_NotSupportedReturnsNotImplemented(t *testing.T) {
 	t.Parallel()
 
-	// A file where the encryption key's directory belongs leaves the
-	// webhook store without an encryptor.
+	// A file where the encryption key's directory goes leaves the server
+	// no key to read or make.
 	server := setupWebhookTestServer(t, func(cfg *config.Config) {
-		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DataDir, "auth"), []byte("not-a-directory"), 0o600))
+		keyDir := filepath.Dir(crypto.KeyFile(cfg.Paths.DataDir))
+		require.NoError(t, os.MkdirAll(filepath.Dir(keyDir), 0o750))
+		require.NoError(t, os.WriteFile(keyDir, []byte("not-a-directory"), 0o600))
 	})
 	token := getWebhookAdminToken(t, server)
 

@@ -41,6 +41,7 @@ var modelPresets = []modelPreset{
 	{"anthropic", ProtocolAnthropicMessages, "https://api.anthropic.com", AuthXAPIKey, false, "/v1/models"},
 	{"openai", ProtocolOpenAIResponses, "https://api.openai.com/v1", AuthBearer, false, "/models"},
 	{"openai", ProtocolOpenAIChat, "https://api.openai.com/v1", AuthBearer, false, ""},
+	{"google-gemini", ProtocolGeminiGenerateContent, "https://generativelanguage.googleapis.com", AuthXGoogAPIKey, false, ""},
 	{"google-gemini", ProtocolOpenAIChat, "https://generativelanguage.googleapis.com/v1beta/openai", AuthBearer, false, "/models"},
 	{"mistral", ProtocolOpenAIChat, "https://api.mistral.ai/v1", AuthBearer, false, "/models"},
 	// The models URL of deepseek is still to verify, so it has none yet.
@@ -104,7 +105,7 @@ func ModelPresets() []ModelPreset {
 		})
 	}
 	custom := ModelPreset{Name: presetCustom}
-	for _, protocol := range []Protocol{ProtocolAnthropicMessages, ProtocolOpenAIChat, ProtocolOpenAIResponses} {
+	for _, protocol := range protocols {
 		custom.Protocols = append(custom.Protocols, ModelPresetProtocol{Protocol: protocol})
 	}
 	return append(presets, custom)
@@ -142,9 +143,7 @@ func IsPresetPathSegment(segment string) bool {
 // accepts the scheme http. lookupModelPreset returns false when the preset
 // has no row for the protocol.
 func lookupModelPreset(name string, protocol Protocol) (modelPreset, bool) {
-	switch protocol {
-	case ProtocolAnthropicMessages, ProtocolOpenAIChat, ProtocolOpenAIResponses:
-	default:
+	if !slices.Contains(protocols, protocol) {
 		return modelPreset{}, false
 	}
 	if name == presetCustom {

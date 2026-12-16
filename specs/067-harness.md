@@ -87,7 +87,8 @@ names or an arbitrary custom CLI wired in through `harnesses:`.
 A harness step is written `action: harness.run` with exactly one of
 `with.prompt` or `with.prompt_files`. The resulting prompt becomes the step's
 command text (equivalent to a `run:` step's command), and `with.stdin`, when set, is piped to the
-process's stdin as a separate script body. `with.provider` selects either
+process's stdin as a separate script body. A built-in CLI provider that does not read stdin
+beside its prompt gets `with.stdin` after the prompt and a blank line instead. `with.provider` selects either
 a built-in CLI provider name or a name defined under the DAG's top-level
 `harnesses:` block; an unknown name fails with `unknown provider`.
 
@@ -199,12 +200,12 @@ repository there using the existing container volume configuration.
 ### Containerized execution
 
 A step-level `container:` block runs the resolved provider's binary inside
-an image-created container, using that binary as its entrypoint.
+an image-created container, using that binary as its entrypoint. The
+process in a container reads the same standard input as on the host, which
+ends after its last byte.
 `dagu validate` checks the general harness configuration. The following
 container-specific restrictions are checked at runtime:
 
-- `prompt_mode: stdin` fails with `harness: containerized harness does not
-  support stdin input`.
 - `container.name` is rejected for image-mode harness steps. Running inside
   an existing container uses `container.exec`.
 - `provider: opencode` with `managed: true` fails with `harness: managed
@@ -224,46 +225,69 @@ fails with the last config's own error.
 
 ### Skills
 
-`with.skills` is an array of `{source, name}` entries. `source` is a GitHub
-`owner/repo`, optionally followed by `@<tag>` or `@<full 40-character commit
-SHA>`. `name` is a lowercase skill name of at most 64 characters, unique within
-the step. Skills are declared on the step only, not on a `with.fallback` entry
-or in DAG-level `harness:` defaults. An explicit empty list clears skills that
-a handler would otherwise inherit.
+`with.skills` is an array. An item is either a skill name, which names a skill
+of the skills directory ([Spec 096](096-skills.md)), or a `{source, name}`
+entry, which names a skill from GitHub. `source` is a GitHub `owner/repo`,
+optionally followed by `@<tag>` or `@<full 40-character commit SHA>`. `name`
+is a lowercase skill name of at most 64 characters. A name is unique within
+the step, whichever kind its item is. Skills are declared on the step only,
+not on a `with.fallback` entry or in DAG-level `harness:` defaults. An
+explicit empty list clears skills that a handler would otherwise inherit. A
+handler that a DAG writes with its own list replaces the inherited list,
+names included.
 
-Every provider a step with skills may run, fallbacks included, must be one of
-the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
+Within a DAG, a skill name has one source: a skill of the skills directory and
+a skill from GitHub, or two different GitHub sources, cannot share a name.
+
+`dagu validate` reads each named skill of the skills directory as `chat.completion`
+does ([Spec 090](090-agent-tools.md#skill-errors)): a skill that does not
+exist or breaks the format of Spec 096 is refused, and so are skills above the
+limits of a step. The run records the name, description and hash of each,
+and a step on a worker gets their files as
+[Spec 091](091-agent-node.md#the-contract) states.
+
+Every provider a step with skills may run, fallbacks included, must run on the
+host: not in a container, not on a node target, not as a remote ACP agent, and
+not as managed OpenCode. An `opencode` step that does not set `managed: true`
+runs the local CLI. A skill of the skills directory works with any such
+provider, an entry of `harnesses` included. A skill from GitHub also needs one
+of the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
 `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
-`qwen`, running on the host: not in a container, not on a node target, and not
-as managed OpenCode. An `opencode` step that does not set `managed: true` runs
-the local CLI. When skills are declared, `with.cd` (codex), `with.dir`
-(opencode) and `with.workspace` (cursor) must name the step's working
-directory.
+`qwen`. When skills are declared, `with.cd` (codex), `with.workspace`
+(cursor) and `with.cwd` (omp) must name the step's working directory.
 
-Before each provider attempt, Dagu installs every skill with the skills
-installer. A lockfile in the `dagu` binary pins the installer and every
-package it loads; npm installs them once per tools directory and checks each
-against its integrity hash. Dagu then publishes the complete skill directory
-into the step's working directory, under the project directory the installer
-selects for that provider (for example `.claude/skills/<name>` or
-`.agents/skills/<name>`). A tag is fetched as `refs/tags/<tag>`, never as a
-branch of the same name, and a commit must match the fetched commit exactly.
-A source without a revision uses the repository's default branch.
+Before each provider attempt, Dagu puts every skill in the step's working
+directory, under the skills folder of a project folder: the folder where the
+skills installer puts skills for the attempt's CLI (for example
+`.claude/skills/<name>`), or `.agents/skills/<name>` for a provider that has
+none. Dagu reads a skill of the skills directory as it is at that moment and
+copies its whole folder. A file with an execute bit keeps it in the copy, so
+the agent can run a script of the skill directly. Dagu installs a skill from
+GitHub with the skills installer. A lockfile in the `dagu` binary pins the
+installer and every package it loads; npm installs them once per tools
+directory and checks each against its integrity hash. Dagu then publishes the
+complete skill directory. A tag is fetched as `refs/tags/<tag>`, never as a
+branch of the same name, and a commit must match the fetched commit exactly. A
+source without a revision uses the repository's default branch.
 
 An existing skill directory with identical contents is reused. The comparison
-ignores entries the installer never copies: files named `metadata.json` and
-directories named `.git`, `__pycache__` or `__pypackages__`. A directory
-that Dagu published earlier, and that has not changed since, is replaced with
-the new contents. Any other existing directory is left in place and the step
-fails. A directory Dagu published from the same full commit SHA with the same
-installer, unchanged since, is reused without installing again, so it needs no
-network. The prompt ends with a line asking the agent to load the named skills
-through its own skill discovery.
+ignores directories named `__pycache__` or `__pypackages__`, which running a
+skill can create. For a skill from GitHub, it also ignores the other entries
+that the installer never copies: files named `metadata.json` and directories
+named `.git`. A directory that Dagu published earlier, and that has not
+changed since, is replaced with the new contents. Any other existing directory
+is left in place and the step fails. A directory Dagu published from the same
+full commit SHA with the same installer, unchanged since, is reused without
+installing again, so it needs no network. The prompt of each attempt ends with
+a line that asks the agent to load the skills, and names each skill with the
+absolute path of the `SKILL.md` of its copy, so an agent without its own skill
+discovery can read it.
 
 npm and the installer receive only the host, proxy, certificate and npm
 settings of the step's environment, not workflow variables or secrets. Unless
 the DAG declares `nodejs/node` among its `tools`, Dagu adds Node.js for the
-installer and puts it on the `PATH` of the steps that declare skills only.
+installer and puts it on the `PATH` of the steps that declare skills from
+GitHub only.
 
 ### MCP servers
 
@@ -311,7 +335,10 @@ with the attempt's secret fails the step with
 `gateway_unavailable`, and no `fallback` entry runs, since the attempt may
 already have had effects. A CLI that exits non-zero falls back as
 [Fallback](#fallback) states. A coordinator that does not serve the
-gateway fails the step once, before any attempt, with no fallback.
+gateway fails a step whose `mcp_servers` names a connection once, before
+any attempt, with no fallback. A step whose entries are all inline does
+not need the coordinator, as Spec 095
+[Inline Entries](095-mcp-servers.md#inline-entries) states.
 A `Retry-After` hold of a connection lasts across the step's `fallback`
 attempts, as Spec 095 [Limits](095-mcp-servers.md#limits) states.
 
@@ -357,8 +384,8 @@ binary, unlike a remote action's schema. It checks:
   with with.skills`.
 - `with.mcp_servers` that breaks a rule of
   [MCP servers](#mcp-servers), on a provider without an MCP adapter for
-  example: `harness provider "pi" cannot use mcp_servers: Dagu has no MCP
-  adapter for pi; remove mcp_servers, or use claude`.
+  example: `harness provider "amp" cannot use mcp_servers: Dagu has no MCP
+  adapter for amp; remove mcp_servers, or use claude`.
 - Skills with an unsupported provider: `harness skills are not supported
   for provider "<name>"`; with managed OpenCode: `harness skills do not
   support managed OpenCode`; on a containerized step: `skills require
@@ -377,11 +404,10 @@ exists on disk or in `PATH` -- that is deferred to run time.
   process's own real exit code, and its own stdout/stderr are captured as
   usual -- this is a real process failure, not a wrapper-level validation
   error.
-- A containerized step (`container:` set) whose provider's `prompt_mode` is
-  `stdin`, whose `container.name` is set (image mode), or whose
-  `provider: opencode` step sets `managed: true`: each fails as described
-  above in Containerized execution, before any container daemon is
-  contacted.
+- A containerized step (`container:` set) whose `container.name` is set
+  (image mode), or whose `provider: opencode` step sets `managed: true`:
+  each fails as described above in Containerized execution, before any
+  container daemon is contacted.
 - A step with skills that runs in a container or on a node target fails
   with `harness: skills require trusted host-local execution`. A skill that cannot be installed or published fails
   the step with `harness: provision skill "<name>": ...` before that

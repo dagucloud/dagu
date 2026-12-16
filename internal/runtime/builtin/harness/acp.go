@@ -15,6 +15,7 @@ import (
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -22,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 const (
@@ -38,7 +38,7 @@ const (
 )
 
 // runACP executes one prompt over the configured ACP transport and spools its text output.
-func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig) (stdout *os.File, err error) {
+func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, prompt string) (stdout *os.File, err error) {
 	e.exitCode = 1
 	// A DAG-level container does not apply to agents reached over the network.
 	remote := cfg.definition != nil && cfg.definition.IsRemote()
@@ -82,7 +82,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig) (st
 	}()
 	switch cfg.definition.Transport {
 	case ir.HarnessTransportWebSocket, ir.HarnessTransportHTTP:
-		if err = e.runACPRemote(ctx, cfg, client); err != nil {
+		if err = e.runACPRemote(ctx, cfg, client, prompt); err != nil {
 			return nil, err
 		}
 		if _, err = spool.Seek(0, io.SeekStart); err != nil {
@@ -97,10 +97,15 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig) (st
 	tw := executor.NewTailWriterWithEncoding(e.stderrWriter(), 0, env.LogEncodingCharset)
 	e.stderrTail = tw
 	args := append([]string(nil), cfg.definition.PrefixArgs...)
-	args = append(args, configToFlags(flags, cfg.definition)...)
+	args = append(args, agentcli.Custom(cfg.definition).Flags(flags)...)
 	cmd, err := e.invocationCommand(ctx, cfg, args, nil, nil, tw)
 	if err != nil {
 		return nil, err
+	}
+	if e.step.AgentRun != nil {
+		// An agent of agent.run gets no variable that holds a secret and no
+		// variable of Dagu (Spec 103).
+		cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), tw)
 	}
 	cmd.Dir, err = filepath.Abs(cmd.Dir)
 	if err != nil {
@@ -123,7 +128,12 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig) (st
 	// Bound cleanup when agent descendants keep the stderr pipe open.
 	cmd.WaitDelay = time.Second
 	e.mu.Lock()
-	process, err := sandbox.StartManagedProcess(ctx, cmd)
+	var process *cmdutil.ManagedProcess
+	if e.step.AgentRun != nil {
+		process, err = startAgentProcess(cmd, e.step.Name, runSecrets(ctx), nil)
+	} else {
+		process, err = cmdutil.StartManagedProcess(cmd)
+	}
 	if err != nil {
 		e.mu.Unlock()
 		return nil, fmt.Errorf("harness: start ACP agent: %w", err)
@@ -162,7 +172,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig) (st
 		_ = input.Close()
 		_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 	})()
-	if err = e.acpTurn(ctx, conn, client, cmd.Dir); err != nil {
+	if err = e.acpTurn(ctx, conn, client, cmd.Dir, prompt); err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
@@ -232,8 +242,9 @@ func watchACPCancellation(ctx context.Context, conn *acp.ClientSideConnection, c
 	}
 }
 
-// acpTurn negotiates ACP v1, creates a session, and checks the prompt result.
-func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConnection, client *acpHarnessClient, directory string) error {
+// acpTurn negotiates ACP v1, creates a session, sends prompt, and checks the
+// prompt result.
+func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConnection, client *acpHarnessClient, directory, prompt string) error {
 	init, err := conn.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber})
 	if err != nil {
 		return fmt.Errorf("initialize: %w", err)
@@ -251,7 +262,6 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	client.mu.Lock()
 	client.conn, client.session = conn, session.SessionId
 	client.mu.Unlock()
-	prompt := promptAndScript(e.effectivePrompt(), e.script)
 	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: session.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	client.mu.Lock()
 	defer client.mu.Unlock()

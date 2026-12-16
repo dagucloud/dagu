@@ -34,7 +34,8 @@ This spec does not define:
 
 - scheduler, queue, coordinator, or worker behavior. A test runs the DAG
   locally, in the `dagu test` process, also when the DAG sets `queue` or
-  `worker_selector`.
+  `worker_selector`. So do the child DAGs of its real steps, also under the
+  distributed default execution mode.
 - the restart loop of a service DAG (Spec 080). A case is one run of the
   DAG, with the retries its DAG-level `retry_policy` makes.
 - tests of `type: agent` DAGs (Spec 032)
@@ -127,6 +128,13 @@ holds command substitution in backtick or `$()` form (Spec 011). Any other
 `eval` runs no command.
 
 The case directory is the temporary directory a case runs in.
+
+A step or handler is reached by a case when it started in the case's run. A
+skipped step, and a step aborted before it started, such as one after a failed
+step, are not reached. It is asserted by the case when the case's
+`expect.steps` has a key for it. A case counts for coverage when it
+ran and its `expect` was checked, so an invalid case, a case that timed out,
+and a case whose run could not complete do not.
 
 An invalid test file runs none of its cases. An invalid case runs none of its
 steps.
@@ -341,6 +349,7 @@ Case fields:
 | `mocks` | map | no | Replaces the file's mock of each step it names |
 | `default_mock` | map | no | Replaces the file's `default_mock` |
 | `real` | list | no | Added to the file's `real` |
+| `children` | map | no | Mocks and `real` steps for the child DAGs of real steps. See [Steps of a Real Child](#steps-of-a-real-child) |
 | `expect` | map | yes | Assertions. See [Assertions](#assertions) |
 
 Rules:
@@ -914,10 +923,13 @@ Rules:
   publishes their children's outputs as a list, not by name, so a mock's
   `outputs` publish as given, as the step's named outputs.
 - A real `dag.run` step, or a real `parallel` step with `dag.run`, starts its
-  children in the same case. A child gets no mocks and no `real`, so a source
-  of the fail-closed rule in the child DAG makes the case invalid. So does a
-  child DAG that cannot be resolved before the case starts, such as one
-  named by a step output.
+  children in the same case. Without a `children` entry
+  ([Steps of a Real Child](#steps-of-a-real-child)), a child gets no mocks and
+  no `real`, so a source of the fail-closed rule in the child DAG makes the
+  case invalid. So does a child DAG that cannot be resolved before the case
+  starts, such as one named by a step output, and a child step that waits
+  for a person, with or without values, since a test cannot settle a wait of
+  a child. Mock the calling step instead.
 - A real `dag.enqueue` step, or a real `parallel` step with `dag.enqueue`,
   queues its children in the case directory, where nothing runs them.
 - A mock on a `foreach` step that is not side-effect free, and a mock that
@@ -930,6 +942,57 @@ Rules:
   outputs.
 - `real` takes no `foreach` step. A `foreach` step in `real` makes the case
   invalid.
+
+### Steps of a Real Child
+
+A case can mock steps of a real child. The case field `children` maps the key
+of a step that calls the child, by `name` or `id` and not the child DAG's
+name, to an entry with the fields `mocks` and `real`. They take the forms of
+the case's `mocks` and `real`, with the child's step keys. An entry takes no
+other field, so a child has no `default_mock` or `expect`. A lifecycle
+handler of the child takes a mock or `real` under the key
+`handler_on.<event>`. A `review` in a child's mock makes the case invalid,
+because a test cannot settle a wait of a child.
+
+Rules:
+
+- Each step of the child follows the first rule that applies: a step in the
+  entry's `mocks` is mocked, a step in its `real` runs for real, a
+  side-effect-free step follows [Side-Effect-Free
+  Actions](#side-effect-free-actions), and any other step makes the case
+  invalid before any step runs.
+- A child inherits nothing from the case: not `default_mock`, `params`,
+  `secrets`, or `precondition`. The child satisfies the fail-closed rule on
+  its own.
+- Each calling step with an entry has its own mock state for the whole case,
+  in memory. A retry of the calling step, or a resume in the case, continues
+  the result sequences of the child's mocks. Two steps that call one child DAG
+  have independent entries and state. A step with no entry is unchanged.
+- A child step gets no assertions: `expect` takes no `LastCall` or
+  notification expectation for it.
+- A real child step with a redirect, such as `stdout: file`, passes, but the
+  case does not keep the file at its configured path, as for other children.
+
+The case is invalid, before any step runs, when:
+
+- a `children` key names no step, a handler, a step that does not run for
+  real, or a step that is not a `dag.run` step
+- the calling step is a `parallel` step or has `nodes`
+- two keys name one step
+- the child DAG name is dynamic, containing `$`
+- an entry names a step that the child does not have, or sets a field other
+  than `mocks` and `real`
+- the child has a `dag.run` step of its own
+- the child has a source of the fail-closed rule that no field of the entry
+  handles, such as a secret or a DAG-level precondition that runs a command.
+  Mock the calling step instead.
+- a precondition or side-effect step of the child is not handled by the
+  entry
+- a step of the child waits for a person. Mock the calling step instead.
+
+Deferred: mocks for `foreach` bodies, dynamic child resolution, assertions on
+child steps, grandchildren, and new CLI flags. `children` affects only
+`dagu test`.
 
 ### Build DAGs
 
@@ -1428,6 +1491,13 @@ Rules:
   `The tested DAG does not load: <error>`, one line per load error.
 - In an invalid case, field errors come first, sorted by their field, then
   the unhandled sources in their order.
+- Without `--run` and `--update`, a DAG file with a coverage gap has one
+  line, after the last case, file, or `-v` line and before the blank line:
+  `COVER  <dag>: <n> not reached, <m> reached but unasserted`, with a part
+  left out when its count is 0. `<dag>` is the DAG file's path as `<file>`
+  writes it. A DAG with no gap has no line. With `-v`, the line is followed
+  by `Not reached: <steps>.` and `Reached but unasserted: <steps>.`, each
+  left out when empty. See [Coverage](#coverage).
 - A blank line, then the summary, end the report:
   - `Cases: <passed> passed`, followed by `, <failed> failed` when a case
     failed and `, <errors> errors` when a case is invalid;
@@ -1448,12 +1518,42 @@ Rules:
   - A failure line is red. An error line keeps the default color.
   - `Add this to the case:`, `Add this to the test file:`, and the fix
     under each are cyan.
+  - `COVER`, its line, and its `-v` lines are dim.
   - The `-v` lines, the case directory line, and the `Expect` line are dim.
     A kept host value keeps the default color.
   - Each count of the summary is bold. Unless it is `0`, the passed count
     is green, and the failed, error, invalid test file, and DAGs that do
     not load counts are red. The rest of the summary, the count of DAGs
     without tests included, keeps the default color.
+
+#### Coverage
+
+Coverage gaps are informational. They change no exit status, add no flag,
+and appear in neither the JUnit report nor a threshold. They are collected
+from the cases that count for coverage (see [Terms](#terms)), for each tested
+DAG file, so the test files of one DAG give one entry. Real and replaced
+steps, and lifecycle handlers, are treated alike. DAGs are reported in the
+order their first case ends.
+
+- A step or handler is not reached when no counted case reached it.
+- A step or handler is reached but unasserted when a counted case reached it
+  and no counted case that reached it has an `expect.steps` key for it. An
+  assertion in a case that did not reach it, such as `deploy: aborted` after
+  a failed build, does not count.
+- A step or handler is in at most one list: one that no counted case reached
+  is only in `not reached`.
+- With `--run`, no coverage is reported, since a subset of cases shows false
+  gaps. With `--update`, none is reported either, since the rewritten `expect`
+  asserts every step.
+
+```text
+COVER  workflows/release.yaml: 1 not reached, 1 reached but unasserted
+       Not reached: handler_on.failure.
+       Reached but unasserted: publish.
+```
+
+The detail lines are written with `-v` only. Labels are in the order the DAG
+declares its steps, then its handlers.
 
 #### JSON Report
 
@@ -1471,6 +1571,7 @@ Top-level fields:
 | `cases` | always | One object per case that ran or was invalid, in run order |
 | `invalid_files` | when a test file or a DAG without tests is invalid | One object per invalid test file, in run order, then one per DAG without tests that fails to load |
 | `untested_dags` | when a DAG without tests loads | `<file>` of each DAG without tests that loads, in report order |
+| `coverage` | without `--run` and `--update`, when a DAG has a coverage gap | One coverage object per DAG with a gap, in report order |
 
 Case object:
 
@@ -1514,6 +1615,12 @@ Error object: `source`, the label, present when the error has one, and
 Notification object: `kind`, which is `mail_on.failure`, `mail_on.success`,
 `mail_on.wait`, or `mail_on_error`; `step`, present for `mail_on_error`; and
 `to`, the list of recipients.
+
+Coverage object: `dag`, the DAG file as the text report writes it;
+`not_reached`, present when any, the labels of the steps and handlers no
+counted case reached; and `unasserted`, present when any, the labels of those
+that a counted case reached without asserting them. Labels are in the order
+of the text report. See [Coverage](#coverage).
 
 Invalid file object: `file`, and `errors`, a list of error objects. For a
 DAG without tests, `file` names the DAG file.

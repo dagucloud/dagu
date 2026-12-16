@@ -81,6 +81,31 @@ spec:
 	assert.Equal(t, "nginx:1.27\n", out.String())
 }
 
+func TestPickJSONLargeNumberRaw(t *testing.T) {
+	t.Parallel()
+
+	out := runDataPick(t, map[string]any{
+		"from":   "json",
+		"select": ".id",
+		"raw":    true,
+		"data":   `{"id":12345678}`,
+	})
+
+	assert.Equal(t, "12345678\n", out.String())
+}
+
+func TestConvertJSONLargeNumberToCSV(t *testing.T) {
+	t.Parallel()
+
+	out := runDataConvert(t, map[string]any{
+		"from": "json",
+		"to":   "csv",
+		"data": `[{"id":12345678,"ratio":0.5}]`,
+	})
+
+	assert.Equal(t, "id,ratio\n12345678,0.5\n", out.String())
+}
+
 func TestPickCSVRowAsJSON(t *testing.T) {
 	t.Parallel()
 

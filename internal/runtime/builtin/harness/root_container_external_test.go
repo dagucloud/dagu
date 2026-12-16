@@ -34,24 +34,6 @@ func TestRunOnce_RootContainerWithoutSharedClientFails(t *testing.T) {
 	assert.Equal(t, 1, exec.ExitCode())
 }
 
-func TestRunOnce_RootContainerStdinProviderRejectedBeforeSharedClientLookup(t *testing.T) {
-	dag := testRootContainerDAG(t)
-	step := ir.Step{Name: "review"}
-	ctx := testHarnessContext(t, dag, step)
-	exec := harness.NewTestExecutorForTest(step, "inspect repo", "stdin context", dag.WorkingDir)
-	cfg := harness.NewTestProviderConfigForTest("stdin-agent", ir.HarnessDefinition{
-		Binary:     "stdin-agent",
-		PromptMode: ir.HarnessPromptModeStdin,
-	}, map[string]any{"provider": "stdin-agent"})
-
-	_, err := exec.RunOnceForTest(ctx, cfg)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "does not support stdin")
-	assert.NotContains(t, err.Error(), "no shared container client")
-	assert.Equal(t, 1, exec.ExitCode())
-}
-
 func TestSharedContainerHarnessEnvForTest_FiltersHostPathRuntimeVariables(t *testing.T) {
 	got := harness.SharedContainerHarnessEnvForTest(map[string]string{
 		"API_TOKEN":                                "secret",

@@ -7,6 +7,7 @@ import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus } from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
+import { CLI_PROVIDERS } from '@/test/cliProviders';
 import type { CanvasViewHandle, VisualCanvasProps } from '../../contracts';
 import {
   catalogSample,
@@ -2452,7 +2453,7 @@ describe('VisualCanvas AI slots', () => {
       value: {
         name: 'ask',
         action: 'agent.run',
-        with: { provider: 'claude', connection: 'main', model: 'opus' },
+        with: { provider: 'tooled', connection: 'main', model: 'opus' },
       },
     }),
   ]);
@@ -2557,7 +2558,7 @@ describe('VisualCanvas AI slots', () => {
         value: {
           name: 'ask',
           action: 'agent.run',
-          with: { provider: 'claude', ...values },
+          with: { provider: 'tooled', ...values },
         },
       }),
     ]);
@@ -2565,6 +2566,7 @@ describe('VisualCanvas AI slots', () => {
       model,
       names: makeNames(model),
       issues: { byStep: {}, dag: [] },
+      clis: CLI_PROVIDERS,
     });
   }
 
@@ -2621,16 +2623,6 @@ describe('VisualCanvas AI slots', () => {
     expect(within(skills).getByTestId('ve-slot-count')).toHaveTextContent('7');
     fireEvent.click(within(skills).getByRole('button', { name: '+2 more' }));
     expect(props.onCommand).toHaveBeenLastCalledWith(opened('with.skills[5]'));
-  });
-
-  it('marks an agent step that runs with the sandbox', () => {
-    const { unmount } = renderCanvas({ graph: askGraph({ sandbox: true }) });
-    expect(
-      screen.getByRole('img', { name: 'Runs in the sandbox' })
-    ).toBeInTheDocument();
-    unmount();
-    renderCanvas({ graph: agentGraph });
-    expect(screen.queryByTestId('ve-node-sandbox')).toBeNull();
   });
 
   // The run view opens the read-only form of the step at the row.

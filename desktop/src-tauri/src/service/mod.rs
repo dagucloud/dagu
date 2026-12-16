@@ -42,8 +42,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Instant, SystemTime};
 
+pub(crate) use credentials::OTHER_PROFILE;
 use credentials::{Credentials, Keychain, Store};
-pub(crate) use ipc::{NOT_RUNNING, keep, send};
+pub(crate) use ipc::{NOT_RUNNING, keep, send, status_in};
 pub(crate) use launch::{is_dagu_variable, url_port};
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use os::config_home;
@@ -136,11 +137,13 @@ fn serve() -> io::Result<()> {
     #[cfg(not(target_os = "linux"))]
     let credentials: Box<dyn Credentials> = Box::new(Keychain);
     let (supervisor, requests) = Supervisor::new(paths, inherited, credentials);
-    ipc::serve(listener, move |command, keep| {
+    ipc::serve(listener, move |command, keep, profile| {
         // The host keeps the items it reads, so that the keychain lets it
         // read them without asking.
         if !keep.is_empty() {
-            credentials::keep(&settings, &keep, |name, value| Keychain.set(name, value))?;
+            credentials::keep(&settings, profile.as_deref(), &keep, |name, value| {
+                Keychain.set(name, value)
+            })?;
         }
         requests.send(command)
     });
@@ -298,9 +301,38 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 pub(crate) mod testing {
+    use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::credentials::{Credentials, Store};
+
+    /// Stands in for the keychain.
+    #[derive(Default)]
+    pub(crate) struct Keys(pub(crate) Mutex<BTreeMap<String, String>>);
+
+    impl Credentials for Keys {
+        fn get(&self, name: &str) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().get(name).cloned())
+        }
+    }
+
+    impl Store for Keys {
+        fn set(&self, name: &str, value: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(name.to_owned(), value.to_owned());
+            Ok(())
+        }
+
+        fn delete(&self, name: &str) -> Result<(), String> {
+            self.0.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
 
     /// A Desktop folder of a test, removed when the test ends.
     pub(crate) struct TestDir(pub(crate) PathBuf);

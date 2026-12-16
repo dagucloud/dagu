@@ -42,12 +42,3 @@ type Attempt interface {
 	SnapshotWorkDir(ctx context.Context, localDir string) error
 	Close(ctx context.Context) error
 }
-
-// PrivateWorkDirAttempt is an Attempt whose work directory can lie in a
-// private folder of its run (Spec 103).
-type PrivateWorkDirAttempt interface {
-	// MaterializePrivateWorkDir is MaterializeWorkDir that also returns the
-	// private folder of the run: the folder directly above the work
-	// directory, which holds files of the run only, or "" when it has none.
-	MaterializePrivateWorkDir(ctx context.Context) (workDir, privateDir string, err error)
-}

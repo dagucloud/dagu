@@ -30,6 +30,9 @@ type traits struct {
 	// modelKey: a connection holds a model API key, which only model steps
 	// use, and no token.
 	modelKey bool
+	// cloudHeld: Dagu Cloud holds every connection and hands out its
+	// tokens, so a connection has no app and no grant.
+	cloudHeld bool
 }
 
 var providerTraits = map[Provider]traits{
@@ -44,6 +47,10 @@ var providerTraits = map[Provider]traits{
 	ProviderOAuth2: {},
 	ProviderModel: {
 		modelKey: true,
+	},
+	ProviderGitHub: {
+		presets:   true,
+		cloudHeld: true,
 	},
 }
 
@@ -75,6 +82,12 @@ func (p Provider) ResourceBound() bool {
 // which only model steps use, and no token.
 func (p Provider) HoldsModelKey() bool {
 	return providerTraits[p].modelKey
+}
+
+// CloudHeld reports whether Dagu Cloud holds every connection of p and
+// hands out its tokens.
+func (p Provider) CloudHeld() bool {
+	return providerTraits[p].cloudHeld
 }
 
 // needsAgentFlag reports whether calling a preset's MCP server of p for a

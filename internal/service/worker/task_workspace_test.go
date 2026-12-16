@@ -11,7 +11,6 @@ import (
 	goruntime "runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -44,17 +43,17 @@ func TestRemoteWorkspacePrefixKeepsSimilarTargetsApart(t *testing.T) {
 	assert.NotEqual(t, dotted, underscored)
 }
 
-// Each attempt of a run gets a new private folder that only the worker user
-// can pass, so that two attempts at once, or a folder that another user made
-// first, never share a workspace (Spec 103, "Isolation", rule 3).
-func TestRemoteWorkspacePrivateDir(t *testing.T) {
+// Each attempt of a run gets a new folder that only the worker user can pass,
+// so that two attempts at once, or a folder that another user made first,
+// never share a workspace.
+func TestRemoteWorkspaceRunDir(t *testing.T) {
 	t.Parallel()
 
 	task := &coordinatorv1.Task{Target: "etl", DagRunId: "run-1"}
-	first, _, err := remoteWorkspacePrivateDir(task, config.SandboxConfig{})
+	first, err := remoteWorkspaceRunDir(task)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(first) })
-	second, _, err := remoteWorkspacePrivateDir(task, config.SandboxConfig{})
+	second, err := remoteWorkspaceRunDir(task)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(second) })
 

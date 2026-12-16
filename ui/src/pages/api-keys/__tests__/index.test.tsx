@@ -27,7 +27,7 @@ import {
 import APIKeysPage from '..';
 import { APIKeyFormModal } from '../APIKeyFormModal';
 import { accessDraftOf, accessError } from '../keyForm';
-import { buildMCPServerURL } from '../mcpSetupPrompt';
+import { buildMCPServerURL } from '@/features/mcp-clients/mcpSetupPrompt';
 import userEvent from '@/test/userEvent';
 
 const auth = vi.hoisted(() => ({ admin: true }));
@@ -69,7 +69,7 @@ const appBarValue = {
   workspaces: [],
 };
 
-function makeConfig(licenseOverrides: Partial<Config['license']> = {}): Config {
+function makeConfig(authMode: Config['authMode'] = 'builtin'): Config {
   return {
     apiURL: '/api/v1',
     basePath: '/',
@@ -81,7 +81,7 @@ function makeConfig(licenseOverrides: Partial<Config['license']> = {}): Config {
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
     initialWorkspaces: [],
-    authMode: 'builtin',
+    authMode,
     setupRequired: false,
     oidcEnabled: false,
     oidcButtonLabel: '',
@@ -112,7 +112,6 @@ function makeConfig(licenseOverrides: Partial<Config['license']> = {}): Config {
       community: true,
       source: '',
       warningCode: '',
-      ...licenseOverrides,
     },
     paths: {
       dagsDir: '',
@@ -163,13 +162,13 @@ const NO_PROJECTS: ProjectContextValue = {
 };
 
 function renderPage({
-  license,
   apiKeys,
   projects = NO_PROJECTS,
+  authMode,
 }: {
-  license?: Partial<Config['license']>;
   apiKeys: APIKey[];
   projects?: ProjectContextValue;
+  authMode?: Config['authMode'];
 }) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -178,7 +177,7 @@ function renderPage({
   vi.stubGlobal('fetch', fetchMock);
 
   render(
-    <ConfigContext.Provider value={makeConfig(license)}>
+    <ConfigContext.Provider value={makeConfig(authMode)}>
       <AppBarContext.Provider value={appBarValue}>
         <ProjectContext.Provider value={projects}>
           <MemoryRouter>
@@ -280,6 +279,25 @@ describe('APIKeysPage', () => {
 
   // A service account's key takes the account's access, so the form asks
   // for the account instead of access and an owner.
+  // Only built-in authentication keeps API keys, so without it the page
+  // offers no agent setup that would fail.
+  it.each([
+    ['builtin', true],
+    ['none', false],
+  ] as const)(
+    'with %s authentication, offers to connect an agent: %s',
+    async (authMode, offered) => {
+      renderPage({ apiKeys: [makeAPIKey('1')], authMode });
+
+      expect((await screen.findAllByText('api-key-1')).length).toBeGreaterThan(
+        0
+      );
+      expect(
+        screen.queryAllByRole('button', { name: 'Connect an AI agent' })
+      ).toHaveLength(offered ? 1 : 0);
+    }
+  );
+
   it('creates a key for a service account', async () => {
     const user = userEvent.setup();
     client.GET.mockResolvedValue({
@@ -604,82 +622,6 @@ describe('APIKeysPage', () => {
     rerender(page('worker-1'));
 
     expect(screen.queryAllByText('api-key-1')).toHaveLength(0);
-  });
-
-  it('warns and disables creation when a community install reaches 2 API keys', async () => {
-    renderPage({
-      apiKeys: [makeAPIKey('1'), makeAPIKey('2')],
-    });
-
-    expect(
-      await screen.findByText(/Community installs can manage up to 2 API keys/i)
-    ).toBeVisible();
-    expect(
-      screen.getByRole('button', { name: /create api key/i })
-    ).toBeDisabled();
-  });
-
-  it('does not warn licensed installs with more than 2 API keys', async () => {
-    renderPage({
-      license: {
-        valid: true,
-        plan: 'pro',
-        expiry: '2026-05-22T00:00:00Z',
-        features: ['audit', 'rbac'],
-        community: false,
-        source: 'file',
-      },
-      apiKeys: [makeAPIKey('1'), makeAPIKey('2'), makeAPIKey('3')],
-    });
-
-    await waitFor(() => {
-      expect(screen.getAllByText('api-key-3')[0]).toBeVisible();
-    });
-
-    expect(
-      screen.queryByText(/Community installs can manage up to 2 API keys/i)
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: /create api key/i })
-    ).toBeEnabled();
-  });
-
-  it('names the free plan when it reaches 2 API keys', async () => {
-    renderPage({
-      license: {
-        valid: true,
-        plan: 'free',
-        features: [],
-        community: false,
-        source: 'file',
-      },
-      apiKeys: [makeAPIKey('1'), makeAPIKey('2')],
-    });
-
-    expect(
-      await screen.findByText('The Free plan supports up to 2 API keys.')
-    ).toBeVisible();
-    expect(screen.getByText(/Revoke a key to create another/)).toBeVisible();
-    expect(
-      screen.getByRole('button', { name: /create api key/i })
-    ).toBeDisabled();
-  });
-
-  it('warns when an inactive loaded license reaches 2 API keys', async () => {
-    renderPage({
-      license: {
-        valid: false,
-        gracePeriod: false,
-        community: false,
-        plan: 'pro',
-        source: 'file',
-      },
-      apiKeys: [makeAPIKey('1'), makeAPIKey('2')],
-    });
-
-    expect(
-      await screen.findByText(/Community installs can manage up to 2 API keys/i)
-    ).toBeVisible();
   });
 
   // When a user's key's effective access differs from its own, the row

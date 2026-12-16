@@ -317,20 +317,6 @@ var (
 			message:       ir.NoAgentRunWorkerReadyMessage,
 		},
 	}
-	noSandboxWorkerConditionDefs = []queuedConditionDef{
-		{
-			conditionType: dagRunConditionRunnable,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoSandboxWorkerRunnableMessage,
-		},
-		{
-			conditionType: dagRunConditionWorkerReady,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoSandboxWorkerReadyMessage,
-		},
-	}
 	noProjectWorkerConditionDefs = []queuedConditionDef{
 		{
 			conditionType: dagRunConditionRunnable,
@@ -1759,11 +1745,10 @@ func workerAvailableInSnapshot(
 	// The consumers other than agent.run tell a worker that lacks only
 	// agent.run from one that lacks more.
 	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
-		return consumer == spec.ConnectionConsumerAgentRun
+		return spec.IsAgentRunConsumer(consumer)
 	})
-	needsSandbox := dag.NeedsSandbox()
 	healthyWorkers := 0
-	tooOld, withoutAgentRun, withoutSandbox, withoutProjects := false, false, false, false
+	tooOld, withoutAgentRun, withoutProjects := false, false, false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
@@ -1773,10 +1758,8 @@ func workerAvailableInSnapshot(
 			continue
 		}
 		// Only a worker that runs each connection consumer of the DAG runs
-		// it, only one with projects runs another project's run, and only one
-		// that reports the sandbox mode user runs a sandboxed agent step, as
-		// only such a worker claims it. The sandbox comes last, so it is what
-		// is missing only for a worker that passes the rest.
+		// it, and only one with projects runs another project's run, as only
+		// such a worker claims it.
 		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
 			if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, others) {
 				withoutAgentRun = true
@@ -1789,15 +1772,9 @@ func workerAvailableInSnapshot(
 			withoutProjects = true
 			continue
 		}
-		if !dispatch.MeetsSandboxNeed(reportedSandboxMode(record), needsSandbox) {
-			withoutSandbox = true
-			continue
-		}
 		return true, nil
 	}
 	switch {
-	case withoutSandbox:
-		return false, noSandboxWorkerConditionDefs
 	case withoutProjects:
 		return false, noProjectWorkerConditionDefs
 	case withoutAgentRun:
@@ -1834,9 +1811,6 @@ func queuedDispatchCondition(err error) []queuedConditionDef {
 	if isNoAgentRunWorker(err) {
 		return noAgentRunWorkerConditionDefs
 	}
-	if isNoSandboxWorker(err) {
-		return noSandboxWorkerConditionDefs
-	}
 	if isNoMatchingWorker(err) {
 		return noMatchingWorkerConditionDefs
 	}
@@ -1870,21 +1844,6 @@ func isNoConnectionWorker(err error) bool {
 // agent.run step when no matching worker runs agent.run.
 func isNoAgentRunWorker(err error) bool {
 	return strings.Contains(errorMessage(err), "no worker runs agent.run")
-}
-
-// reportedSandboxMode returns the sandbox mode of the record, empty when a
-// coordinator that predates the mode wrote it.
-func reportedSandboxMode(record dispatch.WorkerHeartbeatRecord) string {
-	if record.SandboxMode == nil {
-		return ""
-	}
-	return *record.SandboxMode
-}
-
-// isNoSandboxWorker reports the coordinator's refusal of a DAG with a
-// sandboxed agent step when no matching worker has a sandbox mode.
-func isNoSandboxWorker(err error) bool {
-	return strings.Contains(errorMessage(err), "no worker has a sandbox")
 }
 
 func isNoAvailableWorker(err error) bool {
@@ -1946,8 +1905,7 @@ func handoffOutcomeUnknown(err error) bool {
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node
 // that no coordinator can reach, whose node no longer names its worker, or
 // that the coordinator refused because the worker is offline, being
-// removed, without projects for another project's run, or without a
-// sandbox mode for a run that needs one.
+// removed, or without projects for another project's run.
 func isWorkerNodeUnreachable(err error) bool {
 	if errors.Is(err, intake.ErrNoCoordinator) || errors.Is(err, intake.ErrWorkerNodeChanged) {
 		return true
@@ -1955,7 +1913,7 @@ func isWorkerNodeUnreachable(err error) bool {
 	message := errorMessage(err)
 	return strings.Contains(message, `worker node "`) &&
 		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
-			isNoProjectWorker(err) || isNoSandboxWorker(err) || isNoAgentRunWorker(err))
+			isNoProjectWorker(err) || isNoAgentRunWorker(err))
 }
 
 func errorMessage(err error) string {

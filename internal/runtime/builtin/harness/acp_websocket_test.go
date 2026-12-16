@@ -285,8 +285,8 @@ func TestACPWebSocketTLS(t *testing.T) {
 	client := &acpHarnessClient{out: &out}
 	conn := acp.NewClientSideConnection(client, stream, stream)
 	defer func() { _ = socket.CloseNow(); <-conn.Done() }()
-	e := &harnessExecutor{prompt: "hello"}
-	require.NoError(t, e.acpTurn(t.Context(), conn, client, def.Cwd))
+	e := &harnessExecutor{}
+	require.NoError(t, e.acpTurn(t.Context(), conn, client, def.Cwd, "hello"))
 	require.Equal(t, "remote:hello", out.String())
 }
 

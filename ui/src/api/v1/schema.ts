@@ -107,6 +107,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/desktop/administrators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the administrators that bind accepts
+         * @description Lists the usernames of the enabled administrators who sign in with a password, whom
+         *     bind accepts, so that Dagu Desktop can name them when it asks for one. The desktop
+         *     service serves it on the local socket only, under builtin authentication; elsewhere
+         *     it answers 404.
+         *
+         */
+        get: operations["desktopAdministrators"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/desktop/bind": {
         parameters: {
             query?: never;
@@ -257,7 +281,7 @@ export interface paths {
         put?: never;
         /**
          * Create API key
-         * @description Full key returned only in this response. Community edition installs can create up to 2 API keys.
+         * @description Full key returned only in this response.
          */
         post: operations["createAPIKey"];
         delete?: never;
@@ -357,7 +381,7 @@ export interface paths {
         put?: never;
         /**
          * Create service account key
-         * @description Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys. Community edition installs can create up to 2 API keys in all.
+         * @description Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys.
          */
         post: operations["createServiceAccountKey"];
         delete?: never;
@@ -3894,10 +3918,70 @@ export interface paths {
         get: operations["getSyncConfig"];
         /**
          * Update Git sync configuration
-         * @description Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits.
+         * @description Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are kept and applied the same way, unless git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them: then a change is refused with 409. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits.
          */
         put: operations["updateSyncConfig"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sync/github-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List GitHub accounts for git sync
+         * @description Lists the GitHub accounts that Dagu Cloud's GitHub App reaches for this server's workspace, each with the name of the project's connection to it, if any. Only an admin may. cloudConnected is false, with no accounts, while the server is not connected to Dagu Cloud.
+         */
+        get: operations["listSyncGitHubAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sync/github-accounts/{accountId}/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the repositories of a GitHub account
+         * @description Lists the repositories that Dagu Cloud's GitHub App reaches in the account, up to 1,000. Only an admin may.
+         */
+        get: operations["listSyncGitHubRepositories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sync/github-accounts/{accountId}/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a GitHub account to the project
+         * @description Adds the account to the project as a GitHub connection that Dagu Cloud holds, named github-<login>, or returns the project's connection to it. write raises the connection's repository access to write, which pushing needs; nothing lowers it. Only an admin may. The change is audited.
+         */
+        post: operations["connectSyncGitHubAccount"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4147,6 +4231,26 @@ export interface paths {
          * @description Deletes the whole folder of a skill with every file. After 204 the skill is gone for every reader. A file that the server cannot remove stays in a hidden folder until a later skill delete removes it. Send If-Match with the hash that the client read. Requires developer role or above.
          */
         delete: operations["deleteSkill"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{name}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate or import a complete skill
+         * @description Supply every file, including SKILL.md. If-None-Match: * requires a new name. If-Match requires the current skill hash and replaces the whole folder, removing files absent from the input. A dry run validates the same files and precondition without publishing them. Requires developer role or above.
+         */
+        post: operations["importSkill"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5734,6 +5838,26 @@ export interface paths {
          * @description Lists every provider, with available false for one this server cannot connect yet, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user.
          */
         get: operations["listConnectionProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cli-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the built-in CLI providers
+         * @description Lists the built-in CLIs that harness.run runs, each also a provider of agent.run (Spec 091), with what a step of each one takes: the model protocols and effort levels of its adapter, its built-in tools, and the keys of agent.run whose capability it has. The list is fixed for the build of the server, and the response reads no file. Needs a signed-in user.
+         */
+        get: operations["listCliProviders"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8868,6 +8992,8 @@ export interface components {
              */
             changedAt: number;
             run: components["schemas"]["DAGRunActivityRun"];
+            /** @description The workspace of the run's DAG, from its `workspace` label; absent when the DAG has none */
+            workspace?: string;
         };
         /** @description The latest change of the root runs of a DAG file */
         DAGRunChange: {
@@ -10681,6 +10807,11 @@ export interface components {
             /** @description Password of the administrator */
             password: string;
         };
+        /** @description The administrators that a desktop bind accepts */
+        DesktopAdministrators: {
+            /** @description Usernames of the enabled administrators who sign in with a password */
+            usernames: string[];
+        };
         /** @description The binding of the desktop user, which Dagu Desktop records in its settings */
         DesktopUserBinding: {
             /** @description Identity of the user store */
@@ -11326,15 +11457,57 @@ export interface components {
             message?: string;
             error?: string;
         };
+        SyncGitHubAccounts: {
+            /** @description Whether the server is connected to Dagu Cloud */
+            cloudConnected: boolean;
+            /** @description Dagu Console's page that links GitHub accounts to the workspace, present while the server is connected to Dagu Cloud */
+            consoleUrl?: string;
+            /** @description Dagu Console's address that starts linking a GitHub account to the workspace on GitHub, present while the server is connected to Dagu Cloud */
+            installUrl?: string;
+            accounts: components["schemas"]["SyncGitHubAccount"][];
+        };
+        SyncGitHubAccount: {
+            /** @description The GitHub account's numeric ID */
+            accountId: string;
+            login: string;
+            /** @enum {string} */
+            status: SyncGitHubAccountStatus;
+            statusReason?: string;
+            /** @description The name of the project's connection to the account, if it has one */
+            connection?: string;
+            /** @description GitHub's page where the account's owner chooses the repositories that Dagu Cloud's GitHub App reaches, when Dagu Cloud names it */
+            configureUrl?: string;
+        };
+        SyncGitHubRepositories: {
+            repositories: components["schemas"]["SyncGitHubRepository"][];
+        };
+        SyncGitHubRepository: {
+            /** @description owner/name */
+            fullName: string;
+            /** @description The HTTPS URL that git sync takes as its repository */
+            url: string;
+            defaultBranch: string;
+            private: boolean;
+        };
+        SyncGitHubConnectionRequest: {
+            /** @description Whether the connection must be able to push */
+            write: boolean;
+        };
+        SyncGitHubConnection: {
+            /** @description The name of the project's connection to the account */
+            connection: string;
+        };
         /** @description Git authentication configuration */
         SyncAuthConfig: {
             /** @enum {string} */
             type: SyncAuthConfigType;
+            /** @description For type connection: the name of the project's GitHub connection, whose tokens Dagu Cloud hands out for the repository, which is then https://github.com/owner/name. */
+            connection?: string;
             /** @description Personal access token (write-only). An empty string clears it. */
             token?: string;
-            /** @description Path to SSH private key on the server. Only the default project's git sync reads a key file; another project takes sshKey. */
+            /** @description Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only git_sync in config.yaml names a key file; an update takes sshKey, and refuses a key path. */
             sshKeyPath?: string;
-            /** @description SSH private key in PEM form (write-only). An empty string clears it. */
+            /** @description SSH private key in PEM form (write-only). Unlike a key file, it never names a key in ssh-agent. An empty string clears it. */
             sshKey?: string;
             /** @description Passphrase of the SSH key (write-only). An empty string clears it. */
             sshPassphrase?: string;
@@ -11371,6 +11544,11 @@ export interface components {
             inventoryPath?: string;
             /** @description What a save that succeeded left undone, such as files of the default project that git_sync synced in a path the project took over and that could not be removed. Absent when there is none. */
             warnings?: string[];
+            /**
+             * @description Where the settings come from: config when git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them, which the API then does not change; settings when the UI or API set them. Absent from a remote node older than the field, whose default project's settings come from its config.yaml.
+             * @enum {string}
+             */
+            source?: SyncConfigResponseSource;
         };
         /** @description Request to update Git sync configuration */
         SyncConfigUpdateRequest: {
@@ -11587,7 +11765,10 @@ export interface components {
             secrets: components["schemas"]["SecretResponse"][];
             total: number;
         };
-        /** @enum {string} */
+        /**
+         * @description github is a GitHub account that Dagu Cloud holds; git sync adds it to a project.
+         * @enum {string}
+         */
         ConnectionProviderName: ConnectionProviderName;
         /**
          * @description web for the server callback, desktop for loopback and paste, and public for a client without a secret.
@@ -11751,10 +11932,10 @@ export interface components {
             /** @description model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect. */
             sharedKey?: string;
             /**
-             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers.
+             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. Absent for a github connection, whose grant Dagu Cloud holds.
              * @enum {string}
              */
-            grant: ConnectionGrant;
+            grant?: ConnectionGrant;
             /** @description static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it. */
             host?: string;
             /** @description static mcp only: whether the connection holds a token. No response holds the token or a value derived from it. */
@@ -11831,7 +12012,7 @@ export interface components {
             updatedAt: string;
         };
         /**
-         * @description The header that carries a model connection's key: x-api-key, or Authorization with bearer.
+         * @description The header that carries a model connection's key: x-api-key, x-goog-api-key, or Authorization with bearer.
          * @enum {string}
          */
         ModelAuth: ModelAuth;
@@ -11930,7 +12111,7 @@ export interface components {
             provider?: CreateConnectionRequestProvider;
             /** @description model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes. */
             preset?: string;
-            /** @description model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, or openai-responses. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any. */
+            /** @description model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, openai-responses, or gemini-generate-content. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any. */
             protocols?: {
                 [key: string]: components["schemas"]["ModelProtocolRequest"];
             };
@@ -12070,7 +12251,7 @@ export interface components {
             hasModelsUrl: boolean;
         };
         /**
-         * @description The form of a model API: Anthropic Messages, OpenAI Chat Completions, or OpenAI Responses.
+         * @description The form of a model API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, or the Gemini API's generateContent.
          * @enum {string}
          */
         ModelProtocolName: ModelProtocolName;
@@ -12079,12 +12260,50 @@ export interface components {
          * @enum {string}
          */
         EffortLevel: EffortLevel;
+        CliProviderListResponse: {
+            /** @description The built-in CLIs, sorted by name. */
+            providers: components["schemas"]["CliProvider"][];
+        };
+        /** @description A built-in CLI of harness.run, which is also a provider of agent.run (Spec 091). */
+        CliProvider: {
+            /** @description The provider name that a step gives the CLI. */
+            name: string;
+            /** @description The program that a step of the CLI runs. */
+            binary: string;
+            agentRun: components["schemas"]["CliAgentRun"];
+            /** @description The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 "Choosing the Protocol"). Empty for a CLI with no adapter, which runs on its own sign-in. */
+            protocols: components["schemas"]["CliProtocol"][];
+            /** @description The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 "Capabilities"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway. */
+            agentRunKeys: string[];
+            /** @description The built-in tools that an agent.run step of the CLI can turn on, in the order read, write, edit, search, shell (Spec 091 "Built-in tools"). Empty for a CLI that has none, or that cannot turn its own tools off. */
+            builtinTools: components["schemas"]["CliBuiltinTool"][];
+        };
+        /**
+         * @description How agent.run runs the CLI: driven, as its section of Spec 091 states, or as a text agent, whose stdout is the result.
+         * @enum {string}
+         */
+        CliAgentRun: CliAgentRun;
+        CliProtocol: {
+            protocol: components["schemas"]["ModelProtocolName"];
+            /** @description The effort levels that the CLI accepts on a model connection of this protocol, from the lowest. Empty for a CLI that takes none. */
+            efforts: components["schemas"]["EffortLevel"][];
+        };
+        CliBuiltinTool: {
+            name: components["schemas"]["BuiltinToolName"];
+            /** @description The other tools that the CLI turns on only together with this one, so a step that names this tool names them too. */
+            together: components["schemas"]["BuiltinToolName"][];
+        };
+        /**
+         * @description A built-in tool of an agent.run step (Spec 090 "The builtin category").
+         * @enum {string}
+         */
+        BuiltinToolName: BuiltinToolName;
         ModelChoiceListResponse: {
             /** @description The connection that the DAG's llm block names, from the DAG or the project's base config. Absent when it names none. */
             llmConnection?: string;
             /** @description The model of the llm block when it names one model and llmConnection. Absent otherwise. */
             llmModel?: string;
-            /** @description The effort levels the consumer accepts, from the lowest. Empty for chat.completion, which takes thinking instead. */
+            /** @description The effort levels the consumer accepts on any of its protocols, from the lowest, as validation checks a step whose connection it does not read. A connection that the step can use lists those of its protocol. Empty for chat.completion, which takes thinking instead. */
             efforts: components["schemas"]["EffortLevel"][];
             /** @description The model aliases that the CLI's adapter lists, such as sonnet for claude. A step's model takes one, which passes to the CLI unchanged. Empty for chat.completion and for a CLI without aliases. */
             aliases: string[];
@@ -12099,6 +12318,8 @@ export interface components {
             disabledReason?: string;
             /** @description The model IDs that requests may name. Empty allows every model. */
             allowedModels: string[];
+            /** @description The effort levels that the consumer accepts on protocol, from the lowest. Empty when the step cannot use the connection, and for chat.completion. */
+            efforts: components["schemas"]["EffortLevel"][];
             /** @description The models of the stored catalog, in the provider's order. Empty for a connection with no models URL, or before a good read. */
             models: components["schemas"]["ModelChoiceModel"][];
             /** @description True when the catalog's last good read stopped at its limit, so models may lack a model the provider serves. */
@@ -12114,7 +12335,7 @@ export interface components {
             id: string;
             /** @description The provider's name for people. Absent when it gives none. */
             displayName?: string;
-            /** @description The effort levels that both the consumer and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model. */
+            /** @description The effort levels that both the consumer, on the protocol of the connection, and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model. */
             efforts: components["schemas"]["EffortLevel"][];
         };
         ConnectionProviderListResponse: {
@@ -12418,7 +12639,7 @@ export interface components {
         };
         /** @description The credentials a node uses. Secrets appear as references, never as values. */
         InventoryNodeAuth: {
-            /** @description Path of the private key, read on the host that opens the connection */
+            /** @description Path of the private key, or of the public key of a key that ssh-agent holds, read on the host that opens the connection */
             keyPath?: string;
             /** @description Secret reference of the private key */
             keySecret?: string;
@@ -12845,6 +13066,8 @@ export interface components {
         LibrarySelector: string;
         /** @description Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
         ProjectSearchSelector: string;
+        /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
+        GitHubAccountID: string;
         /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
         ProjectSelector: string;
         /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
@@ -13181,6 +13404,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not served here */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    desktopAdministrators: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The administrators, sorted by username */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopAdministrators"];
                 };
             };
             /** @description Not served here */
@@ -25693,13 +25954,125 @@ export interface operations {
                     "application/json": components["schemas"]["SyncConfigResponse"];
                 };
             };
-            /** @description The project would take over a path where the default project has unpublished edits to files git_sync syncs; the error names them */
+            /** @description git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's settings, or the project would take over a path where the default project has unpublished edits to files git_sync syncs; the error says which */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSyncGitHubAccounts: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The accounts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGitHubAccounts"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSyncGitHubRepositories: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
+                accountId: components["parameters"]["GitHubAccountID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repositories */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGitHubRepositories"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    connectSyncGitHubAccount: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
+                accountId: components["parameters"]["GitHubAccountID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncGitHubConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description The project's connection to the account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncGitHubConnection"];
                 };
             };
             /** @description Unexpected error */
@@ -26628,6 +27001,106 @@ export interface operations {
                 };
             };
             /** @description The request has no If-Match header */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    importSkill: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+                dryRun?: boolean;
+            };
+            header?: {
+                "If-Match"?: string;
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description name of the skill, the name of its folder. A new skill MUST follow the name rule of the Agent Skills format (checked by the server). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    files: {
+                        /** @description File path relative to the skill folder */
+                        path: string;
+                        /**
+                         * Format: byte
+                         * @description Base64-encoded file bytes, at most 4 MiB per file and 16 MiB per skill before encoding
+                         */
+                        content: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description The validated or saved skill */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillWriteResult"];
+                };
+            };
+            /** @description Invalid name, path or skill contents */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillError"];
+                };
+            };
+            /** @description Requires developer role or above */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The skill exists, changed or cannot be replaced safely */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillError"];
+                };
+            };
+            /** @description Request exceeds 24 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Missing precondition */
             428: {
                 headers: {
                     [name: string]: unknown;
@@ -33034,6 +33507,47 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    listCliProviders: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The built-in CLI providers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CliProviderListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listModelChoices: {
         parameters: {
             query: {
@@ -33043,8 +33557,8 @@ export interface operations {
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description The name of the DAG whose step picks a model. */
                 dag: string;
-                /** @description What uses the connection: chat.completion, or the CLI of an agent.run or harness.run step. */
-                consumer: PathsModelChoicesGetParametersQueryConsumer;
+                /** @description What uses the connection: chat.completion, or the built-in CLI of an agent.run or harness.run step, which needs a model adapter (GET /cli-providers). */
+                consumer: string;
             };
             header?: never;
             path?: never;
@@ -34187,13 +34701,6 @@ export enum PathsWikiGetParametersQueryOrder {
     asc = "asc",
     desc = "desc"
 }
-export enum PathsModelChoicesGetParametersQueryConsumer {
-    chat_completion = "chat.completion",
-    claude = "claude",
-    codex = "codex",
-    opencode = "opencode",
-    pi = "pi"
-}
 export enum DAGRunActivityQueueBlockedReason {
     noMatchingWorker = "noMatchingWorker",
     noAvailableWorker = "noAvailableWorker",
@@ -34883,11 +35390,21 @@ export enum SyncItemKind {
     doc_asset = "doc-asset",
     file = "file",
     calendar = "calendar",
-    a2a_publishing = "a2a-publishing"
+    a2a_publishing = "a2a-publishing",
+    skill = "skill"
+}
+export enum SyncGitHubAccountStatus {
+    connected = "connected",
+    needs_reconnect = "needs_reconnect"
 }
 export enum SyncAuthConfigType {
     token = "token",
-    ssh = "ssh"
+    ssh = "ssh",
+    connection = "connection"
+}
+export enum SyncConfigResponseSource {
+    config = "config",
+    settings = "settings"
 }
 export enum CreateRemoteNodeRequestAuthType {
     none = "none",
@@ -34940,7 +35457,8 @@ export enum ConnectionProviderName {
     google = "google",
     oauth2 = "oauth2",
     mcp = "mcp",
-    model = "model"
+    model = "model",
+    github = "github"
 }
 export enum OAuthClientType {
     web = "web",
@@ -34986,6 +35504,7 @@ export enum ConnectionStatus {
 }
 export enum ModelAuth {
     x_api_key = "x-api-key",
+    x_goog_api_key = "x-goog-api-key",
     bearer = "bearer"
 }
 export enum CatalogModelEfforts {
@@ -35032,7 +35551,8 @@ export enum ConnectionRedirectMode {
 export enum ModelProtocolName {
     anthropic_messages = "anthropic-messages",
     openai_chat = "openai-chat",
-    openai_responses = "openai-responses"
+    openai_responses = "openai-responses",
+    gemini_generate_content = "gemini-generate-content"
 }
 export enum EffortLevel {
     low = "low",
@@ -35040,6 +35560,17 @@ export enum EffortLevel {
     high = "high",
     xhigh = "xhigh",
     max = "max"
+}
+export enum CliAgentRun {
+    driven = "driven",
+    text = "text"
+}
+export enum BuiltinToolName {
+    read = "read",
+    write = "write",
+    edit = "edit",
+    search = "search",
+    shell = "shell"
 }
 export enum ConnectionAuthorizationPhase {
     waiting = "waiting",

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -133,20 +134,20 @@ func TestCLIStepsCanTakeLLMConnection(t *testing.T) {
 	var snapshot ir.DAG
 	require.NoError(t, json.Unmarshal(data, &snapshot))
 
-	own := ir.HarnessModelConnection{Attempt: 0, Provider: "claude", Name: "anthropic-team", Model: "claude-opus-4-6"}
+	own := agentcli.ModelConnection{Attempt: 0, Provider: "claude", Name: "anthropic-team", Model: "claude-opus-4-6"}
 	for _, dag := range []*ir.DAG{loaded, &snapshot} {
 		for _, inherit := range []bool{false, true} {
-			assert.Equal(t, []ir.HarnessModelConnection{own}, ir.HarnessModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, inherit))
+			assert.Equal(t, []agentcli.ModelConnection{own}, agentcli.ModelConnections(dag.Steps[0], dag.Harnesses, dag.LLM, inherit))
 		}
-		assert.Empty(t, ir.HarnessModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, false))
-		assert.Equal(t, []ir.HarnessModelConnection{
+		assert.Empty(t, agentcli.ModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, false))
+		assert.Equal(t, []agentcli.ModelConnection{
 			{Attempt: 0, Provider: "claude", Name: "anthropic-main", Model: "claude-sonnet-4-6", Inherited: true},
 			{Attempt: 1, Provider: "codex", Name: "anthropic-main", Model: "gpt-5", Inherited: true},
-		}, ir.HarnessModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, true))
+		}, agentcli.ModelConnections(dag.Steps[1], dag.Harnesses, dag.LLM, true))
 		assert.Equal(t, []ir.ConnectionRef{{Name: "anthropic-team", Consumers: []string{"claude"}}}, dag.Connections)
 		assert.Equal(t, []ir.ConnectionRef{{Name: "anthropic-main", Consumers: []string{"claude", "codex"}}}, dag.InheritedConnections)
 		assert.Equal(t, []string{
-			spec.ConnectionConsumerModel, spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex,
+			spec.ConnectionConsumerModel, "model.claude", "model.codex",
 		}, spec.ConnectionConsumers(dag))
 		assert.Empty(t, spec.MissingModelConnections(dag))
 	}
@@ -182,7 +183,7 @@ steps:
     with: {provider: claude, prompt: Review., settings: ./mine.json}
   - id: code
     action: harness.run
-    with: {provider: pi, model: gpt-5, effort: max, prompt: Code.}
+    with: {provider: droid, model: gpt-5, effort: max, prompt: Code.}
 `), spec.WithBaseConfigContent([]byte(`
 handler_on:
   init:
@@ -197,7 +198,7 @@ handler_on:
 	assert.Equal(t, []string{
 		`step "review": field 'with.model': connection "anthropic-main" needs a model: set model, or set llm.model in the DAG beside llm.connection: anthropic-main`,
 		`step "review": field 'with.settings': option_conflict: option "settings" changes the provider, base URL, credential, or server of claude, which connection "anthropic-main" decides`,
-		`step "code": field 'with.effort': effort_unsupported: the provider "pi" accepts the effort levels low, medium, high, xhigh`,
+		`step "code": field 'with.effort': effort_unsupported: the provider "droid" accepts the effort levels low, medium, high, xhigh`,
 		`step "onInit": field 'with.model': connection "anthropic-main" needs a model: set model, or set llm.model in the DAG beside llm.connection: anthropic-main`,
 	}, got)
 }
@@ -231,6 +232,44 @@ steps:
 	assertMissingConnections(t, []string{
 		`step "inherit": field 'with.connection': connection_required: ai.require_connections is on, and codex cannot take llm.connection "anthropic-main" (protocol_mismatch), so it would use the CLI's own sign-in; set connection`,
 	}, errs)
+}
+
+// kilo accepts fewer effort levels on gemini-generate-content than on its
+// other protocols. An attempt on a model connection whose CLI does not
+// accept its level on the protocol of the connection fails with
+// effort_unsupported, which names the step, the key, and the protocol
+// (Spec 093 "CLIs").
+func TestProtocolEffortErrors(t *testing.T) {
+	t.Parallel()
+
+	loaded, err := spec.LoadYAML(t.Context(), []byte(`
+steps:
+  - id: gemini
+    action: harness.run
+    with: {provider: kilo, connection: gemini-main, model: gemini-3-pro, effort: xhigh, prompt: Code.}
+  - id: openai
+    action: harness.run
+    with: {provider: kilo, connection: openai-main, model: gpt-5, effort: xhigh, prompt: Code.}
+  - id: agent
+    action: agent.run
+    with: {provider: kilo, connection: gemini-main, model: gemini-3-pro, effort: max, prompt: Code.}
+`))
+	require.NoError(t, err)
+	protocols := map[string]connection.Protocol{
+		"gemini-main": connection.ProtocolGeminiGenerateContent,
+		"openai-main": connection.ProtocolOpenAIChat,
+	}
+	errs := spec.ProtocolEffortErrors(loaded, false, func(use agentcli.ModelConnection) (connection.Protocol, error) {
+		return protocols[use.Name], nil
+	})
+	got := make([]string, 0, len(errs))
+	for _, err := range errs {
+		got = append(got, err.Error())
+	}
+	assert.Equal(t, []string{
+		`step "gemini": field 'with.effort': effort_unsupported: the provider "kilo" accepts the effort levels low, medium, high on gemini-generate-content`,
+		`step "agent": field 'with.effort': effort_unsupported: the provider "kilo" accepts the effort levels low, medium, high on gemini-generate-content`,
+	}, got)
 }
 
 func assertMissingConnections(t *testing.T, want []string, errs []error) {

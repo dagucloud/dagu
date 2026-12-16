@@ -23,8 +23,8 @@ export function ForgetDialog({
   return (
     <I18nProps>
       <ConfirmModal
-        title="Forget Sync Item"
-        buttonText={isForgetting ? 'Forgetting...' : 'Forget'}
+        title="Stop tracking"
+        buttonText={isForgetting ? 'Stopping...' : 'Stop tracking'}
         visible={open}
         dismissModal={onCancel}
         onSubmit={onConfirm}

@@ -1207,6 +1207,8 @@ code standards.
 
 Dagu is maintained by Yota Hamada ([@yohamta0](https://github.com/yohamta0)) and [contributors](https://github.com/dagucloud/dagu/graphs/contributors). Contributions of all kinds are welcome. See the [Contribution Guide](./CONTRIBUTING.md) for details.
 
+Special thanks to Ghansham ([@ghansham](https://github.com/ghansham)) and Kriyanshi ([@kriyanshii](https://github.com/kriyanshii)) of the Space Applications Centre, ISRO, and to Arky ([@arky](https://github.com/arky)), [@SCcagg5](https://github.com/SCcagg5), and Tom Brandenburg ([@tbrandenburg](https://github.com/tbrandenburg)). The [Credits](https://docs.dagu.sh/overview/credits) page lists who built what.
+
 <a href="https://github.com/dagucloud/dagu/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=dagucloud/dagu" />
 </a>

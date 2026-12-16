@@ -4,12 +4,19 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -705,10 +712,73 @@ func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, erro
 	return gitsync.ExcludedPaths(ctx.Config, global, syncs), nil
 }
 
+// gitSyncSettings returns git_sync's settings: those of config.yaml, or
+// those the default project keeps when config.yaml does not set them.
+func gitSyncSettings(ctx *Context) (*gitsync.Config, error) {
+	if ctx.Config.GitSync.IsSet() {
+		return gitsync.NewConfigFromGlobal(ctx.Config.GitSync), nil
+	}
+	settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, project.DefaultName)
+	if err != nil {
+		return nil, err
+	}
+	store, err := settings.GitSyncStore()
+	if err != nil {
+		return nil, fmt.Errorf("read the git sync settings of the default project: %w", err)
+	}
+	stored, err := store.Get(ctx)
+	if stored == nil {
+		if err != nil {
+			return nil, fmt.Errorf("read the git sync settings of the default project: %w", err)
+		}
+		return &gitsync.Config{}, nil
+	}
+	if err != nil {
+		// The settings stand without the credentials, as on the server; a
+		// command that needs them fails at the repository.
+		logger.Warn(ctx, "Failed to decrypt the git sync credentials of the default project; an admin sets them again in its git sync settings",
+			tag.Error(err))
+	}
+	return stored, nil
+}
+
+// syncConnectionTokens returns the tokens of the default project's GitHub
+// connections, which Dagu Cloud hands out with the server's license. It
+// fails while experimental_connections is off, as the server's sync does.
+func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
+	if !ctx.Config.ConnectionsEnabled {
+		return nil, connection.ErrDisabled
+	}
+	conns, err := ctx.serverStores.ConnectionStore()
+	if err != nil {
+		return nil, fmt.Errorf("read the connections of the default project: %w", err)
+	}
+	cloud, err := cloudconn.ForServer(ctx.serverStores.LicenseStore(ctx), ctx.Config.License.CloudURL)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := broker.New(broker.Config{
+		Store:          conns,
+		Locks:          ctx.serverStores.ConnectionLocks(),
+		OnStatusChange: ctx.connectionStatusRecorder(eventstore.SourceServiceCLI).Record,
+		Cloud:          cloud,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gitsync.ConnectionTokens(conns, tokens, project.DefaultName), nil
+}
+
 // newSyncService creates a new GitSync service from the context configuration.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
-	syncCfg := gitsync.NewConfigFromGlobal(ctx.Config.GitSync)
+	syncCfg, err := gitSyncSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if !syncCfg.Enabled {
+		if !syncCfg.FromConfigFile {
+			return nil, errors.New("git sync is off for the default project: set it up on its Git sync page, or in git_sync of config.yaml")
+		}
 		return nil, fmt.Errorf("git sync is not enabled, set gitSync.enabled=true in your config")
 	}
 	opts := []gitsync.ServiceOption{
@@ -728,6 +798,13 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 			return nil, err
 		}
 		opts = append(opts, gitsync.WithInventories(inventories))
+	}
+	if syncCfg.Auth.Type == gitsync.AuthTypeConnection {
+		tokens, err := syncConnectionTokens(ctx)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, gitsync.WithTokenSource(tokens))
 	}
 	excluded, err := projectSyncExclusions(ctx, syncCfg)
 	if err != nil {

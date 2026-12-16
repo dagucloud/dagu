@@ -62,6 +62,24 @@ type BuiltinTools struct {
 	Shell *BuiltinShell `json:"shell,omitempty"`
 }
 
+// Names returns the names of the built-in tools that b turns on, in the
+// order read, write, edit, search, shell. A nil b turns on none.
+func (b *BuiltinTools) Names() []string {
+	if b == nil {
+		return nil
+	}
+	var names []string
+	for _, tool := range []struct {
+		name string
+		on   bool
+	}{{"read", b.Read}, {"write", b.Write}, {"edit", b.Edit}, {"search", b.Search}, {"shell", b.Shell != nil}} {
+		if tool.on {
+			names = append(names, tool.name)
+		}
+	}
+	return names
+}
+
 // BuiltinShell holds the command patterns of the shell tool. A pattern is a
 // command prefix. A final " *" means any arguments.
 type BuiltinShell struct {

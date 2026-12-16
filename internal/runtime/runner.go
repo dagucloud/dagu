@@ -31,7 +31,6 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/samples"
 	"github.com/dagucloud/dagu/v2/internal/telemetry"
 	"go.opentelemetry.io/otel"
@@ -266,16 +265,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 	// If one of the conditions does not met, cancel the execution.
 	rCtx := MustDAGContext(ctx)
-	// The DAG preconditions run before any step gate, so they check the work
-	// directory here (Spec 103, "Isolation", rule 3), and hold the private
-	// folder of an isolated run as a step gate does.
-	unlockFolder, folderErr := shareRunFolder(ctx)
-	if folderErr == nil {
-		folderErr = checkWorkDir(ctx)
-	}
-	if folderErr != nil {
-		r.abortRun(ctx, plan, folderErr)
-	} else if len(rCtx.DAG.Preconditions) > 0 {
+	if len(rCtx.DAG.Preconditions) > 0 {
 		r.setPreconditionResults(conditionResults(rCtx.DAG.Preconditions))
 		shell, err := ResolveDAGShell(withSharedSecretContext(ctx))
 		if err != nil {
@@ -306,7 +296,6 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			}
 		}
 	}
-	unlockFolder()
 
 	// Execute init handler after preconditions pass, before steps
 	if !r.isCanceled() {
@@ -886,7 +875,6 @@ ExecRepeat: // repeat execution
 		}
 		cont.beforeExecution(node)
 		execErr := r.execNode(attemptCtx, node, progressCh)
-		runAborted := errors.Is(execErr, sandbox.ErrRunAborted)
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
 			committed, commitErr := commitBuildAttempt(attemptCtx, node, buildSession, stagingPath)
@@ -895,12 +883,7 @@ ExecRepeat: // repeat execution
 			}
 			execErr = commitErr
 		}
-		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr, !cont.spent() && !runAborted)
-		if runAborted {
-			// The step fails first, so that the stop does not abort it. Dagu
-			// cannot give a safe work directory to a later step.
-			r.abortRun(ctx, plan, execErr)
-		}
+		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr, !cont.spent())
 		// The sample is of the execution alone, without the retry wait.
 		cont.afterExecution(ctx, node, execErr)
 		if isRetriable {
@@ -1100,16 +1083,6 @@ func withStepTraceContext(ctx context.Context) context.Context {
 func hasStepLocalEntry(scope *cmnvalue.EnvScope, key string) bool {
 	entry, ok := scope.GetEntry(key)
 	return ok && (entry.Source == cmnvalue.EnvSourceStepEnv || entry.Source == cmnvalue.EnvSourceOutput)
-}
-
-// abortRun stops the run after a sandboxed agent step that Dagu could not end
-// safely (Spec 103, "Isolation"): a process of the restricted user survives, or
-// a git folder changed. The steps that run get a forced stop, and no other step
-// starts.
-func (r *Runner) abortRun(ctx context.Context, plan *Plan, err error) {
-	logger.Error(ctx, "Stopping the run after a sandboxed agent step", tag.Error(err))
-	r.setLastError(err)
-	r.Stop(ctx, plan, cmdutil.ForceTermination(), nil, false)
 }
 
 func (r *Runner) setLastError(err error) {
@@ -2124,7 +2097,7 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	shouldRetry = node.retryPolicy.ShouldRetry(exitCode)
 	// An agent attempt that ended auth_required is never retried: a new
 	// attempt with the same credential cannot succeed (Spec 091).
-	if agentErr, ok := executor.AsAgentError(execErr); ok && agentErr.Kind == executor.AgentKindAuthRequired {
+	if agentErr, ok := executor.AsAgentError(execErr); ok && agentErr.Kind == ir.AgentKindAuthRequired {
 		shouldRetry = false
 	}
 	// An attempt that may have changed something it could not confirm is
@@ -2409,10 +2382,9 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		}
 		r.setLastError(execErr)
 
-	case r.runDeadlineEnded(ctx) && !errors.Is(execErr, sandbox.ErrRunAborted):
+	case r.runDeadlineEnded(ctx):
 		// The run's deadline passed (non-context error case), so the step
-		// is not retried and the deadline is the run's error. A step that
-		// broke its isolation still fails.
+		// is not retried and the deadline is the run's error.
 		logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
 		node.SetStatus(ir.NodeAborted)
 		r.recordDeadline(ctx)
@@ -2545,14 +2517,8 @@ func (r *Runner) reloadNodeOutputs(ctx context.Context, node *Node) context.Cont
 
 // evalRepeatCondition evaluates the node's repeat condition. One that runs a
 // command takes the outcome the condition override scripts for the node's
-// latest execution, when it scripts one. It first waits for the end of an
-// sandboxed agent step of the run.
+// latest execution, when it scripts one.
 func (r *Runner) evalRepeatCondition(ctx context.Context, shell []string, node *Node, c *ir.Condition) error {
-	leaveGate, err := enterReaderGate(ctx, node)
-	if err != nil {
-		return err
-	}
-	defer leaveGate()
 	var scripted *bool
 	if r.conditions != nil {
 		scripted = r.conditions.RepeatCondition(node.Step())

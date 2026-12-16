@@ -3,13 +3,14 @@
 
 /// The commands of the app. Each window may call only those that its
 /// capability grants: the window of Dagu those of the stream adapter, of
-/// downloads, of the language and of the update (`capabilities/window.json`, RFC 033
-/// §Desktop window), every panel the one that reads its texts, and
+/// downloads, of the language, of the update and of MCP setup
+/// (`capabilities/window.json`, RFC 033 §Desktop window), every panel the
+/// one that reads its texts, and
 /// Settings and the welcome panel their own (`capabilities/settings.json`,
 /// `capabilities/welcome.json`), both the commands that read and set up the
 /// notifications, Settings alone the one that turns them off by status, and
-/// only the shortcuts panel may save keyboard preferences. The app has `install_cli`
-/// and `set_up_mcp_client` only on macOS and Linux.
+/// only the shortcuts panel may save keyboard preferences. The app has `install_cli`,
+/// `set_up_mcp_client` and `read_mcp_clients` only on macOS and Linux.
 const COMMANDS: &[&str] = &[
     "open_event_source",
     "open_web_socket",
@@ -26,6 +27,8 @@ const COMMANDS: &[&str] = &[
     "save_shortcuts",
     "save_port",
     "save_coordinator",
+    "switch_profile",
+    "show_profile_path",
     "show_peer_token",
     "show_browser_password",
     "change_browser_password",
@@ -38,10 +41,12 @@ const COMMANDS: &[&str] = &[
     "read_notifications",
     "set_up_notifications",
     "set_notified",
+    "set_muted",
     "read_welcome",
     "keep_credentials",
     "install_cli",
     "set_up_mcp_client",
+    "read_mcp_clients",
 ];
 
 fn main() {

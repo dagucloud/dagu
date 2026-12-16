@@ -170,7 +170,7 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	chosen := connection.Protocol(protocol)
 	stepChose := func(consumers []string) bool {
 		return slices.ContainsFunc(consumers, func(consumer string) bool {
-			protocol, err := conn.ProtocolFor(consumer)
+			protocol, err := conn.ProtocolFor(spec.RefConsumer(consumer))
 			return err == nil && protocol == chosen
 		})
 	}
@@ -189,12 +189,28 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	}, nil
 }
 
-// relayLease runs the identity checks 1 and 2, as the connection token call
-// does: the caller proves the dispatch of the attempt and holds its fresh
-// lease. A failure is a gRPC error, whose refusals carry denied and name
-// feature as what a run of another project cannot use yet; a storage error
-// is Internal.
+// relayLease runs the identity checks 1 and 2 of dispatchLease for a run of
+// the default project. A refusal names feature as what a run of another
+// project cannot use yet.
 func (h *Handler) relayLease(ctx context.Context, id relayIdentity, denied, feature string) (*dispatch.DAGRunLease, error) {
+	lease, err := h.dispatchLease(ctx, id, denied)
+	if err != nil {
+		return nil, err
+	}
+	// The call names no project, so the run of a lease that names one is out
+	// of its reach (Spec 094, "Open Items").
+	if lease.Project != (dispatch.ProjectScope{}) {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"%s: %s are not supported yet on workers for runs of a project other than the default one or of library DAGs", denied, feature)
+	}
+	return lease, nil
+}
+
+// dispatchLease runs the identity checks 1 and 2, as the connection token
+// call does: the caller proves the dispatch of the attempt and holds its
+// fresh lease. A failure is a gRPC error, whose refusals carry denied; a
+// storage error is Internal.
+func (h *Handler) dispatchLease(ctx context.Context, id relayIdentity, denied string) (*dispatch.DAGRunLease, error) {
 	// Such a call is refused whatever the lease holds, so it is refused
 	// before the lease is read and tells nothing about the attempt.
 	if id.claimToken == "" && h.callerCertificate(ctx) == nil {
@@ -207,12 +223,6 @@ func (h *Handler) relayLease(ctx context.Context, id relayIdentity, denied, feat
 	}
 	if !h.dispatchedToCaller(ctx, lease, id.claimToken) {
 		return nil, status.Error(codes.PermissionDenied, denied)
-	}
-	// The call names no project, so the run of a lease that names one is out
-	// of its reach (Spec 094, "Open Items").
-	if lease.Project != (dispatch.ProjectScope{}) {
-		return nil, status.Errorf(codes.PermissionDenied,
-			"%s: %s are not supported yet on workers for runs of a project other than the default one or of library DAGs", denied, feature)
 	}
 	return lease, nil
 }

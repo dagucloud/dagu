@@ -22,11 +22,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -41,7 +41,9 @@ const gatewayConnection = "docs"
 // refused, when set, is the refusal of every step, as the gateway of a run
 // on a worker under a coordinator that does not serve it gives.
 type fakeMCPGateway struct {
-	tools      []string
+	tools []string
+	// schema, when set, is the input schema of each tool.
+	schema     json.RawMessage
 	refused    error
 	listing    chan struct{}
 	limitUntil time.Time
@@ -83,8 +85,12 @@ func (g *fakeMCPGateway) Tools(ctx context.Context, _ *connection.Connection) (*
 		return nil, ctx.Err()
 	}
 	catalog := &connection.Catalog{Service: "mcp", Generation: 1, ListedAt: time.Now()}
+	schema := g.schema
+	if schema == nil {
+		schema = json.RawMessage(`{"type":"object"}`)
+	}
 	for _, name := range g.tools {
-		catalog.Tools = append(catalog.Tools, connection.Tool{Name: name, Hash: "h-" + name, InputSchema: json.RawMessage(`{"type":"object"}`)})
+		catalog.Tools = append(catalog.Tools, connection.Tool{Name: name, Hash: "h-" + name, InputSchema: schema})
 	}
 	return catalog, nil
 }
@@ -125,7 +131,7 @@ func gatewayServer(t *testing.T, run *cliRun) (url, secret string) {
 		} `json:"mcpServers"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(run.file(t, "mcp.json")), &config))
-	server, ok := config.MCPServers[agenttools.MCPGatewayServerName]
+	server, ok := config.MCPServers[agentcli.GatewayServer]
 	require.True(t, ok, "the MCP config has the server dagu_gateway")
 	assert.Equal(t, "http", server.Type)
 	secret, ok = strings.CutPrefix(server.Headers["Authorization"], "Bearer ")
@@ -220,29 +226,29 @@ func TestAgentRunClaudeGatewayUnreached(t *testing.T) {
 		// call makes a request to the gateway before the CLI exits, and
 		// refused one that the gateway refuses.
 		call, refused bool
-		kind          executor.AgentFailureKind
+		kind          ir.AgentFailureKind
 		reason        string
 		exitCode      int
 	}{
 		"failed at start": {
 			init: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"failed"}]}` + "\n",
-			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
 		},
 		"connected with no request": {
 			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}` + "\n" + success, code: "0",
-			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
 		},
 		"a refused request": {
 			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}` + "\n" + success, code: "0", refused: true,
-			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
 		},
 		"a request with no system/init": {
 			stream: success, code: "0", call: true,
-			kind: executor.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
+			kind: ir.AgentKindError, reason: "gateway_unavailable", exitCode: 1,
 		},
 		"auth_required keeps its kind": {
 			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":401}`, code: "1",
-			kind: executor.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -409,6 +415,31 @@ func TestAgentRunClaudeGatewayStartFailures(t *testing.T) {
 	require.ErrorContains(t, err, `the tool "`+long+`" of mcp:docs gets the name "mcp__dagu_gateway__docs__`+long+`", of 65 characters, above the limit of 64`)
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 	assert.Equal(t, 1, gateway.attemptsEnded())
+}
+
+// A tool that declares an input that the CLI adds to each tool for its own
+// use, such as wait_for_previous of gemini, as a property or only in its
+// required list, fails the step before the CLI starts, with an error that
+// names the tool and the input: a DAG tool of the tool bridge and a tool of
+// the MCP gateway alike.
+func TestAgentRunAddedInput(t *testing.T) {
+	t.Parallel()
+	step := ir.AgentRun{Connection: "anthropic-main", Model: "gemini-2.5-pro", Prompt: "Review.",
+		CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}}}
+	run, err := setUpStep(t, "gemini", agentRunStepOf("gemini", step), nil,
+		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", Description: "Look up a ticket",
+			ParamDefs: []ir.ParamDef{{Name: "wait_for_previous", Type: ir.ParamDefTypeString}},
+			YamlData:  []byte("name: lookup\nparams: [wait_for_previous]\nsteps:\n  - run: echo\n")}}))
+	require.NoError(t, err)
+	require.ErrorContains(t, run.exec.Run(run.ctx), `the tool "lookup" declares the input "wait_for_previous", which the CLI adds to each tool for its own use`)
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
+	step.CLI, step.MCPServers = nil, []ir.MCPServer{{Connection: gatewayConnection}}
+	gateway := &fakeMCPGateway{tools: []string{"search"}, schema: json.RawMessage(`{"type":"object","required":["wait_for_previous"]}`)}
+	run, err = setUpStep(t, "gemini", agentRunStepOf("gemini", step), nil, runtime.WithMCPGateway(gateway))
+	require.NoError(t, err)
+	require.ErrorContains(t, run.exec.Run(run.ctx), `the tool "search" of mcp:docs declares the input "wait_for_previous", which the CLI adds to each tool for its own use`)
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
 // errOlderCoordinator is the refusal of the gateway of a run on a worker under

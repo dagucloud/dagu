@@ -128,6 +128,15 @@ var presets = []Preset{
 		),
 		Preview: true,
 	},
+	// repos serves the repositories that Dagu Cloud's GitHub App reaches. A
+	// scope is a GitHub permission and its level.
+	{
+		Provider:    ProviderGitHub,
+		Name:        "repos",
+		RESTHosts:   []string{"github.com"},
+		ReadScopes:  []string{"contents:read"},
+		WriteScopes: []string{"contents:write"},
+	},
 }
 
 // userScopes are asked for by every connection of a provider that signs in

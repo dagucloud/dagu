@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -30,8 +31,9 @@ type DesktopUser interface {
 	Bind(userID string) (authservice.Binding, error)
 }
 
-// WithDesktopUser serves setup and bind of user, the desktop user, on the
-// local socket of the desktop service.
+// WithDesktopUser serves setup and bind of user, the desktop user, and the
+// administrators that bind accepts, on the local socket of the desktop
+// service.
 func WithDesktopUser(user DesktopUser) APIOption {
 	return func(a *API) {
 		a.desktopUser = user
@@ -106,12 +108,30 @@ func (a *API) DesktopBind(ctx context.Context, request api.DesktopBindRequestObj
 	return api.DesktopBind200JSONResponse(binding), nil
 }
 
-// hideDesktopRoutes answers setup and bind of the desktop user with 404
-// wherever the API does not serve them, before their body is read.
+// DesktopAdministrators lists the usernames of the enabled administrators
+// who sign in with a password, whom bind accepts.
+func (a *API) DesktopAdministrators(ctx context.Context, _ api.DesktopAdministratorsRequestObject) (api.DesktopAdministratorsResponseObject, error) {
+	users, err := a.authService.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	usernames := []string{}
+	for _, user := range users {
+		if user.IsPasswordAdmin() {
+			usernames = append(usernames, user.Username)
+		}
+	}
+	slices.Sort(usernames)
+	return api.DesktopAdministrators200JSONResponse{Usernames: usernames}, nil
+}
+
+// hideDesktopRoutes answers the desktop user's routes with 404 wherever the
+// API does not serve them, before their body is read.
 func (a *API) hideDesktopRoutes(mountedAPIPath string) func(http.Handler) http.Handler {
 	routes := map[string]bool{
-		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/setup"): true,
-		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/bind"):  true,
+		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/setup"):          true,
+		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/bind"):           true,
+		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/administrators"): true,
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

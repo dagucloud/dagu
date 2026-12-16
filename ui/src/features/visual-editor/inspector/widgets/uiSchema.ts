@@ -204,8 +204,6 @@ function modelSectionUiSchema(
   return uiSchema;
 }
 
-/** The key of agent.run that runs its CLI in the sandbox (Spec 103). */
-export const SANDBOX_PROPERTY = 'sandbox';
 /** The key of the system message of agent.run and chat.completion. */
 const SYSTEM_PROPERTY = 'system';
 
@@ -222,8 +220,7 @@ const SYSTEM_PROPERTY = 'system';
  * arrays, get their own entries. The config of a model step, by action,
  * gets its Model section (`modelSectionUiSchema`), whose titles translate
  * renders in the reader's language. The system message of agent.run and
- * chat.completion is a text area, and the sandbox key of agent.run is a
- * switch.
+ * chat.completion is a text area.
  */
 export function buildUiSchema(
   withSchema: JSONSchema,
@@ -262,14 +259,6 @@ export function buildUiSchema(
     properties.includes(SYSTEM_PROPERTY)
   ) {
     uiSchema[SYSTEM_PROPERTY] = { 'ui:widget': 'textarea' };
-  }
-  if (action === 'agent.run' && properties.includes(SANDBOX_PROPERTY)) {
-    uiSchema[SANDBOX_PROPERTY] = {
-      'ui:widget': 'Switch',
-      'ui:description': translate(
-        'The agent CLI runs as a restricted user, on a host or worker with a sandbox.'
-      ),
-    };
   }
   return uiSchema;
 }

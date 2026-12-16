@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -37,6 +38,9 @@ const (
 	readTargetWikiPage   = "wiki_page"
 	readTargetWikiSearch = "wiki_search"
 	readTargetWorkbook   = "workbook"
+	readTargetSkills     = "skills"
+	readTargetSkill      = "skill"
+	readTargetSkillFile  = "skill_file"
 
 	readTargetNodes       = "nodes"
 	readTargetNode        = "node"
@@ -88,8 +92,8 @@ const (
 )
 
 type readInput struct {
-	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, connection, or reference."`
-	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, run_logs, and step_log targets, node name for the node target, or connection name for the connection target."`
+	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, connection, or reference."`
+	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, run_logs, and step_log targets, node name for the node target, connection name for the connection target, or skill name for the skill and skill_file targets."`
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
 	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
 	StepName     string `json:"stepName,omitempty" jsonschema:"Step name for the step_log, foreach_items, and foreach_item targets."`
@@ -97,7 +101,7 @@ type readInput struct {
 	BodyStepName string `json:"bodyStepName,omitempty" jsonschema:"Body step name inside a foreach item for the step_log target; requires item."`
 	Query        string `json:"query,omitempty" jsonschema:"URL query string for list targets, for example page=1&perPage=100 or status=running."`
 	Workspace    string `json:"workspace,omitempty" jsonschema:"Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global (when omitted) or a workspace name; default is not accepted."`
-	Path         string `json:"path,omitempty" jsonschema:"Wiki page path without the .md extension (required for wiki_page), or a workbook file path the server can read (required for workbook)."`
+	Path         string `json:"path,omitempty" jsonschema:"Wiki page path without the .md extension (required for wiki_page), a workbook file path the server can read (required for workbook), or the path of a file of a skill, such as references/guide.md (required for skill_file)."`
 	Password     string `json:"password,omitempty" jsonschema:"Password of a protected workbook. Optional for workbook; not recorded in the audit log."`
 	Search       string `json:"search,omitempty" jsonschema:"Search text. Required for wiki_search and dag_search."`
 	Prefix       string `json:"prefix,omitempty" jsonschema:"Wiki page path prefix. Optional for wiki and wiki_search."`
@@ -125,12 +129,12 @@ func readToolInputSchema(connections bool) json.RawMessage {
 		"properties": {
 			"target": {
 				"type": "string",
-				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "runs", "run", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "connections", "connection"],
+				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "runs", "run", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "connections", "connection"],
 				"description": "Read target."
 			},
 			"name": {
 				"type": "string",
-				"description": "DAG name, node name for the node target, connection name for the connection target, or reference topic name."
+				"description": "DAG name, node name for the node target, connection name for the connection target, or reference topic name. For skill and skill_file, the skill name."
 			},
 			"dagRunId": {
 				"type": "string",
@@ -162,7 +166,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"path": {
 				"type": "string",
-				"description": "Wiki page path without the .md extension (required for wiki_page), or a workbook file path the server can read (required for workbook)."
+				"description": "Wiki page path without the .md extension (required for wiki_page), a workbook file path the server can read (required for workbook), or the path of a file of a skill, such as references/guide.md (required for skill_file)."
 			},
 			"password": {
 				"type": "string",
@@ -243,7 +247,7 @@ func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (
 	})
 	if err != nil {
 		readErr := classifyReadToolError(input, err)
-		if readErr.Details == nil && isDAGNotFound(err) && scopeErr == nil {
+		if readErr.Details == nil && isDAGNotFound(err) && scopeErr == nil && !isSkillReadTarget(input.Target) {
 			readErr.Details = svc.didYouMeanDetails(scoped, input.Name)
 		}
 		return readErrorResult(readErr), nil
@@ -328,6 +332,22 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 	case readTargetWikiSearch:
 		if err = svc.requireAPI(); err == nil {
 			data, err = svc.searchWikiPages(ctx, input.space, input.Search, input.Prefix, input.Cursor, input.Limit)
+		}
+	case readTargetSkills:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.listSkills(ctx)
+		}
+	case readTargetSkill:
+		if err = svc.requireAPI(); err == nil {
+			var detail daguapi.SkillDetail
+			detail, err = svc.getSkill(ctx, input.Name)
+			if err == nil {
+				data = normalizeSkill(detail)
+			}
+		}
+	case readTargetSkillFile:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.readSkillFile(ctx, input.Name, input.Path)
 		}
 	case readTargetWorkbook:
 		// A workbook can be any file the server can read, so describing one
@@ -1113,7 +1133,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 	if input.Workspace != "" && !workspaceTarget {
 		return invalidTargetField(input.Target, readFieldWorkspace)
 	}
-	if input.Path != "" && input.Target != readTargetWikiPage && input.Target != readTargetWorkbook {
+	if input.Path != "" && input.Target != readTargetWikiPage && input.Target != readTargetWorkbook && input.Target != readTargetSkillFile {
 		return invalidTargetField(input.Target, readFieldPath)
 	}
 	if input.Password != "" && input.Target != readTargetWorkbook {
@@ -1245,6 +1265,37 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		}
 		if err := workbook.CheckExtension(input.Path); err != nil {
 			return invalidTargetValue(input.Target, readFieldPath, err.Error())
+		}
+	case readTargetSkills:
+		if input.Name != "" {
+			return invalidTargetField(input.Target, readFieldName)
+		}
+		if input.DAGRunID != "" {
+			return invalidTargetField(input.Target, readFieldDAGRunID)
+		}
+		if input.Query != "" {
+			return invalidTargetField(input.Target, readFieldQuery)
+		}
+	case readTargetSkill, readTargetSkillFile:
+		if input.Name == "" {
+			return missingTargetField(input.Target, readFieldName)
+		}
+		if !skill.IsSafeFolderName(input.Name) {
+			return invalidTargetValue(input.Target, readFieldName, "The name field must be the name of a skill folder: no path separator, no leading dot, 255 bytes at most.")
+		}
+		if input.DAGRunID != "" {
+			return invalidTargetField(input.Target, readFieldDAGRunID)
+		}
+		if input.Query != "" {
+			return invalidTargetField(input.Target, readFieldQuery)
+		}
+		if input.Target == readTargetSkillFile {
+			if input.Path == "" {
+				return missingTargetField(input.Target, readFieldPath)
+			}
+			if _, err := skill.CheckExistingPath(input.Path); err != nil {
+				return invalidTargetValue(input.Target, readFieldPath, "Invalid skill file path: "+err.Error())
+			}
 		}
 	case readTargetWikiPage:
 		if input.Name != "" {

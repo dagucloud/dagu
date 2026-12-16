@@ -13,7 +13,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	// Registers the built-in actions the parser checks steps against.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -2852,7 +2851,20 @@ steps:
       skills:
         - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
           name: test-driven-development
+        - refund-policy
 `,
+		},
+		{
+			name: "RejectSkillNameWithUpperCase",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Draft the reply
+      provider: claude
+      skills: [Refund-Policy]
+`,
+			wantErr: "steps",
 		},
 		{
 			name: "RejectSkillsInHarnessDefaults",
@@ -2947,25 +2959,6 @@ steps:
 			require.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
-}
-
-// The editors suggest the built-in providers from the schema, so its list
-// must name the providers that the runtime knows.
-func TestDAGSchemaHarnessProvidersMatchRuntime(t *testing.T) {
-	t.Parallel()
-
-	var doc struct {
-		Definitions struct {
-			HarnessProvider struct {
-				AnyOf []struct {
-					Enum []string `json:"enum"`
-				} `json:"anyOf"`
-			} `json:"harnessProvider"`
-		} `json:"definitions"`
-	}
-	require.NoError(t, json.Unmarshal(DAGSchemaJSON, &doc))
-	require.NotEmpty(t, doc.Definitions.HarnessProvider.AnyOf)
-	require.Equal(t, ir.BuiltinCLIHarnessProviderNames(), doc.Definitions.HarnessProvider.AnyOf[0].Enum)
 }
 
 func TestDAGSchemaRepoCopyMatchesEmbeddedSchema(t *testing.T) {
@@ -3714,6 +3707,20 @@ steps:
 steps:
   - action: chat.completion
     with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{connection: docs, tools: [" "]}]}
+`, false},
+		{"chat mcp_servers inline entry", `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: hi
+      mcp_servers: [{name: docs, url: "https://docs.example.com/mcp", headers: {x-api-key: "${DOCS_KEY}"}, unattended: [search]}]
+`, true},
+		{"chat mcp_servers inline entry named dagu", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{name: dagu, url: "https://docs.example.com/mcp"}]}
 `, false},
 		{"chat mcp_servers entry without connection", `
 steps:

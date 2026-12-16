@@ -8,9 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
@@ -111,11 +115,16 @@ func (s projectSyncService) GetConfig(context.Context) (*gitsync.Config, error) 
 }
 
 // UpdateConfig applies update to the project's stored git sync settings,
-// saves the result, and applies it at once. A project's credentials are
-// kept in its settings, so its SSH key is the key itself, never a file on
-// the server.
+// saves the result, and applies it at once.
 func (s projectSyncService) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
-	return s.syncs.save(ctx, s.project, func(cfg *gitsync.Config) error {
+	return s.syncs.save(ctx, s.project, storedUpdate(update))
+}
+
+// storedUpdate returns update followed by the checks of settings that a
+// project keeps with its other settings. Their credentials are kept there,
+// so their SSH key is the key itself, never a file on the server.
+func storedUpdate(update func(*gitsync.Config) error) func(*gitsync.Config) error {
+	return func(cfg *gitsync.Config) error {
 		if err := update(cfg); err != nil {
 			return err
 		}
@@ -132,7 +141,7 @@ func (s projectSyncService) UpdateConfig(ctx context.Context, update func(*gitsy
 			}
 		}
 		return nil
-	})
+	}
 }
 
 // TestConnection tests the project's repository with its settings, also
@@ -144,7 +153,8 @@ func (s projectSyncService) TestConnection(ctx context.Context) (*gitsync.Connec
 	}
 	// The service only reaches the repository; it touches no file.
 	paths := running.stores.Paths
-	return gitsync.NewService(s.syncs.settingsOf(s.project), paths.DAGsDir, "", "", paths.StateDir).TestConnection(ctx)
+	return gitsync.NewService(s.syncs.settingsOf(s.project), paths.DAGsDir, "", "", paths.StateDir,
+		gitsync.WithTokenSource(s.syncs.tokenSource(s.project.Name))).TestConnection(ctx)
 }
 
 func (s projectSyncService) Pull(ctx context.Context) (*gitsync.SyncResult, error) {
@@ -205,42 +215,69 @@ func (s projectSyncService) GetSyncItemDiff(ctx context.Context, itemID string) 
 	})
 }
 
-// checkedGitSync is git_sync's service, whose settings changes are refused
-// when the git sync of a project would conflict with them.
+// checkedGitSync is git_sync's service with project git syncs. A change of
+// its settings is kept with the default project's settings, as a project's
+// is, and is refused when git_sync in config.yaml sets them or the git sync
+// of a project would conflict with it.
 type checkedGitSync struct {
 	gitsync.Service
 	projects *projectSyncs
 }
 
 func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
-	return updateGitSyncConfig(ctx, g.Service, update, func(ctx context.Context, cfg *gitsync.Config) error {
-		return g.projects.updateGitSync(ctx, g.Service, cfg)
-	})
+	cfg, err := g.projects.saveGitSync(ctx, g.Service, storedUpdate(update))
+	return cfg, nil, err
 }
 
 // gitSyncAPI is git_sync's service as the API takes it without project git
-// syncs.
+// syncs. A change of its settings is kept with the default project's
+// settings, and is refused while git_sync in config.yaml sets them.
 type gitSyncAPI struct {
 	gitsync.Service
+	// ctx is the server's, in which the auto sync runs.
+	ctx context.Context
+	// dataDir is the data directory, which servers sharing it lock while
+	// one saves.
+	dataDir string
+	// open opens the default project's git sync settings.
+	open func() (*store.GitSyncStore, error)
+	// onSave is called with the settings that a save applied, or is nil.
+	onSave func(*gitsync.Config)
+	// saves lets one settings change at a time through.
+	saves sync.Mutex
 }
 
-func (g gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
-	return updateGitSyncConfig(ctx, g.Service, update, g.Service.UpdateConfig)
-}
-
-// updateGitSyncConfig applies update to the settings of svc, git_sync's
-// service, and saves the result with save.
-func updateGitSyncConfig(ctx context.Context, svc gitsync.Service, update func(*gitsync.Config) error,
-	save func(context.Context, *gitsync.Config) error) (*gitsync.Config, []string, error) {
-	cfg, err := svc.GetConfig(ctx)
+func (g *gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
+	g.saves.Lock()
+	defer g.saves.Unlock()
+	previous, err := g.GetConfig(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := update(cfg); err != nil {
+	if previous.FromConfigFile {
+		return nil, nil, errGitSyncFromConfig
+	}
+	saved, err := saveDefaultGitSync(ctx, g.Service, g.dataDir, g.open, storedUpdate(update), nil)
+	g.startAutoSync()
+	if err != nil {
 		return nil, nil, err
 	}
-	if err := save(ctx, cfg); err != nil {
-		return nil, nil, err
+	if g.onSave != nil {
+		g.onSave(saved)
 	}
-	return cfg, nil, nil
+	return saved, nil, nil
+}
+
+// startAutoSync starts the auto sync in the background, when the settings
+// that the service runs turn it on.
+func (g *gitSyncAPI) startAutoSync() {
+	cfg, err := g.GetConfig(g.ctx)
+	if err != nil || !autoStarts(cfg) {
+		return
+	}
+	go func() {
+		if err := g.Start(g.ctx); err != nil {
+			logger.Error(g.ctx, "Failed to start git sync auto-sync", tag.Error(err))
+		}
+	}()
 }

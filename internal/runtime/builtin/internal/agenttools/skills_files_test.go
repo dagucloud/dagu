@@ -13,25 +13,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// withFiles is a skill with a reference and a script, as the loader keeps it.
-func withFiles() ir.SkillEntry {
-	e := skillEntry("guide", "Read the references.")
-	e.Hash = strings.Repeat("a", 64)
-	e.Files = []ir.SkillFile{
-		{Path: "references/a.md", Size: 4, Text: new("# A\n")},
-		{Path: "scripts/run.sh", Size: 8, Text: new("echo hi\n")},
-	}
-	return e
+// guideFiles are a reference and a script of the skill guide.
+var guideFiles = map[string]string{"references/a.md": "# A\n", "scripts/run.sh": "echo hi\n"}
+
+// filesRegistry builds the catalog of a step whose skills directory holds
+// the skill guide with files, and with the cfg of the step.
+func filesRegistry(t *testing.T, files map[string]string, cfg ir.LLMConfig) (*ToolRegistry, error) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg.Skills = []ir.SkillEntry{writeSkill(t, dir, "guide", "Read the references.", files)}
+	return BuildToolRegistry(skillsContext(t, dir, nil), &cfg)
 }
 
 func TestReadSkillFileToolExistsOnlyWhenAFileIsReadable(t *testing.T) {
 	t.Parallel()
 
-	plain, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{skillEntry("refund", "Body")}})
+	plain, err := skillRegistry(t, "refund", "Body")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"load_skill"}, toolNames(plain))
 
-	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{withFiles()}})
+	registry, err := filesRegistry(t, guideFiles, ir.LLMConfig{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"load_skill", "read_skill_file"}, toolNames(registry))
 }
@@ -41,10 +42,7 @@ func TestBuildToolRegistryReadSkillFileCountsAgainstMaxTools(t *testing.T) {
 	t.Parallel()
 
 	limit := 1
-	_, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{
-		Skills:   []ir.SkillEntry{withFiles()},
-		MaxTools: &limit,
-	})
+	_, err := filesRegistry(t, guideFiles, ir.LLMConfig{MaxTools: &limit})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "2 tools, above max_tools 1")
 }
@@ -52,7 +50,7 @@ func TestBuildToolRegistryReadSkillFileCountsAgainstMaxTools(t *testing.T) {
 func TestExecutor_LoadSkillListsTheFilesAndKeepsAHashFreeCatalog(t *testing.T) {
 	t.Parallel()
 
-	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{withFiles()}})
+	registry, err := filesRegistry(t, guideFiles, ir.LLMConfig{})
 	require.NoError(t, err)
 	exec := NewToolExecutor(registry, "")
 	got := callSkillTool(t, exec, "load_skill", `{"name":"guide"}`)
@@ -63,13 +61,14 @@ func TestExecutor_LoadSkillListsTheFilesAndKeepsAHashFreeCatalog(t *testing.T) {
 	assert.True(t, strings.HasSuffix(got.Content, "</skill_content>"))
 
 	// The catalog never changes: no hash, no count, no time.
-	assert.NotContains(t, registry.SkillSet().systemText(), strings.Repeat("a", 64))
+	hash := registry.SkillSet().Definitions(func(text string) string { return text })[0].Hash
+	assert.NotContains(t, registry.SkillSet().systemText(), hash)
 }
 
 func TestExecutor_ReadSkillFile(t *testing.T) {
 	t.Parallel()
 
-	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{withFiles()}})
+	registry, err := filesRegistry(t, guideFiles, ir.LLMConfig{})
 	require.NoError(t, err)
 	exec := NewToolExecutor(registry, "")
 
@@ -97,9 +96,8 @@ func TestExecutor_ReadSkillFile(t *testing.T) {
 func TestReadSkillFileRefusesALargeFile(t *testing.T) {
 	t.Parallel()
 
-	e := withFiles()
-	e.Files = append(e.Files, ir.SkillFile{Path: "references/big.md", Size: 256*1024 + 1})
-	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{e}})
+	big := strings.Repeat("x", 256*1024+1)
+	registry, err := filesRegistry(t, map[string]string{"references/a.md": "# A\n", "references/big.md": big}, ir.LLMConfig{})
 	require.NoError(t, err)
 	exec := NewToolExecutor(registry, "")
 	got := callSkillTool(t, exec, "read_skill_file", `{"name":"guide","path":"references/big.md"}`)
@@ -107,11 +105,9 @@ func TestReadSkillFileRefusesALargeFile(t *testing.T) {
 	listed := callSkillTool(t, exec, "load_skill", `{"name":"guide"}`)
 	assert.NotContains(t, listed.Content, "big.md", "load_skill lists only the files that the model can read")
 
-	only := skillEntry("large", "Only a large file.")
-	only.Files = []ir.SkillFile{{Path: "references/big.md", Size: 256*1024 + 1}}
-	registry, err = BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{only}})
+	registry, err = filesRegistry(t, map[string]string{"references/big.md": big}, ir.LLMConfig{})
 	require.NoError(t, err)
-	got = callSkillTool(t, NewToolExecutor(registry, ""), "read_skill_file", `{"name":"large","path":"references/a.md"}`)
+	got = callSkillTool(t, NewToolExecutor(registry, ""), "read_skill_file", `{"name":"guide","path":"references/a.md"}`)
 	assert.True(t, strings.HasSuffix(got.Error, "the files that you can read: none"), got.Error)
 }
 
@@ -119,11 +115,11 @@ func TestReadSkillFileRefusesALargeFile(t *testing.T) {
 func TestSkillFileListsAreCut(t *testing.T) {
 	t.Parallel()
 
-	e := skillEntry("guide", "Read the references.")
+	files := make(map[string]string, 101)
 	for i := range 101 {
-		e.Files = append(e.Files, ir.SkillFile{Path: fmt.Sprintf("references/r%03d.md", i), Size: 1, Text: new("x")})
+		files[fmt.Sprintf("references/r%03d.md", i)] = "x"
 	}
-	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{e}})
+	registry, err := filesRegistry(t, files, ir.LLMConfig{})
 	require.NoError(t, err)
 	exec := NewToolExecutor(registry, "")
 

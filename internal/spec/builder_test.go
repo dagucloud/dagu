@@ -3941,12 +3941,12 @@ func TestHarnessMCPServersRefused(t *testing.T) {
 		{
 			name:  "NoAdapter",
 			field: "with.provider",
-			want:  `harness provider "pi" cannot use mcp_servers: Dagu has no MCP adapter for pi`,
+			want:  `harness provider "amp" cannot use mcp_servers: Dagu has no MCP adapter for amp`,
 			yaml: `
 steps:
   - action: harness.run
     with:
-      provider: pi
+      provider: amp
       prompt: Review this repository
       mcp_servers: [github]
 `,

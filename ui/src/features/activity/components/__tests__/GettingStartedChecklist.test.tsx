@@ -22,7 +22,8 @@ const freshSteps: GettingStartedStep[] = [
 
 function renderChecklist(
   steps: GettingStartedStep[] = freshSteps,
-  onDismiss = vi.fn()
+  onDismiss = vi.fn(),
+  onConnectAgent = vi.fn()
 ) {
   render(
     <MemoryRouter>
@@ -34,20 +35,25 @@ function renderChecklist(
           } as never
         }
       >
-        <GettingStartedChecklist steps={steps} onDismiss={onDismiss} />
+        <GettingStartedChecklist
+          steps={steps}
+          onDismiss={onDismiss}
+          onConnectAgent={onConnectAgent}
+        />
       </AppBarContext.Provider>
     </MemoryRouter>
   );
-  return { onDismiss };
+  return { onDismiss, onConnectAgent };
 }
 
-// An option card as shown: name, price, what it does, action, and target.
+// An option card as shown: name, price, what it does, action, and the page
+// its link opens, or null for a button.
 type ShownOption = [
   name: string,
   price: string,
   detail: string,
   action: string,
-  href: string,
+  href: string | null,
 ];
 
 // Picks a step in the list, and returns the panel that shows it.
@@ -121,7 +127,7 @@ describe('GettingStartedChecklist', () => {
       ],
     ],
     [
-      'Connect an MCP client',
+      'Connect an AI agent',
       [
         [
           'Remote MCP',
@@ -133,9 +139,9 @@ describe('GettingStartedChecklist', () => {
         [
           'Local MCP',
           'Free',
-          'with an API key',
-          'Create an API key',
-          '/api-keys',
+          'with a key of their own',
+          'Connect an agent',
+          null,
         ],
       ],
     ],
@@ -152,10 +158,30 @@ describe('GettingStartedChecklist', () => {
       const option = within(panel).getByRole('group', { name });
       expect(option).toHaveTextContent(price);
       expect(option).toHaveTextContent(detail);
-      expect(
-        within(option).getByRole('link', { name: action })
-      ).toHaveAttribute('href', href);
+      if (href === null) {
+        expect(
+          within(option).getByRole('button', { name: action })
+        ).toBeVisible();
+      } else {
+        expect(
+          within(option).getByRole('link', { name: action })
+        ).toHaveAttribute('href', href);
+      }
     }
+  });
+
+  // The caller keeps the dialog, which outlives the checklist once the
+  // key it makes completes the last step.
+  it('asks to connect an agent', () => {
+    const { onConnectAgent } = renderChecklist();
+
+    fireEvent.click(
+      within(pick('Connect an AI agent')).getByRole('button', {
+        name: 'Connect an agent',
+      })
+    );
+
+    expect(onConnectAgent).toHaveBeenCalledWith(true);
   });
 
   it('offers only the options the user may take', () => {
@@ -180,6 +206,14 @@ describe('GettingStartedChecklist', () => {
     expect(
       screen.getByRole('link', { name: 'Open Connections' })
     ).toHaveAttribute('href', '/connections?workspace=ops');
+  });
+
+  it('links the git sync step to its page', () => {
+    renderChecklist([{ id: 'git', done: false }]);
+
+    expect(
+      screen.getByRole('link', { name: 'Set up Git sync' })
+    ).toHaveAttribute('href', '/git-sync');
   });
 
   it('points at the Workflows page without the sample', () => {

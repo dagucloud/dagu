@@ -62,6 +62,10 @@ type Step struct {
 	// order written (Spec 067 "MCP servers"): nil without the key, and empty
 	// with an empty list.
 	HarnessMCPServers []MCPServer `json:"harnessMCPServers,omitzero"`
+	// HarnessSkills are the skills of the skills directory that a harness.run
+	// step names in with.skills, in the order written (Spec 067 "Skills").
+	// Its skills from GitHub stay in the executor config.
+	HarnessSkills []SkillEntry `json:"harnessSkills,omitempty"`
 	// Stdin is the file whose contents are piped to the standard input.
 	Stdin string `json:"stdin,omitempty"`
 	// Stdout is the file to store the standard output.

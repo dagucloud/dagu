@@ -1,12 +1,15 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { X } from 'lucide-react';
+import { ExternalLink, X } from 'lucide-react';
 import { useId, useMemo, useState, type ReactElement } from 'react';
+import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
+import { skillsPath } from '@/pages/skills/paths';
 import { RefusedBadge } from '@/pages/skills/SkillIssues';
 import type { ValidationIssue } from '../../../contracts';
 import { stepFieldMerged, stepFieldShared } from '../../../doc';
@@ -317,6 +320,8 @@ export function SkillsSection({
   fieldIssues,
   docText,
 }: SkillsSectionProps): ReactElement {
+  const { t } = useI18n();
+  const project = useRequestProject();
   const names = readStepSkills(step.value.with);
   const shared = useMemo(() => {
     const path = ['with', SKILLS_PROPERTY];
@@ -397,6 +402,15 @@ export function SkillsSection({
             : fieldIssues[FIELD_PATH]
         }
       />
+      <Link
+        to={skillsPath(project)}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
+      >
+        {t('navigation.manageSkills')}
+        <ExternalLink className="size-3" aria-hidden />
+      </Link>
     </div>
   );
 }

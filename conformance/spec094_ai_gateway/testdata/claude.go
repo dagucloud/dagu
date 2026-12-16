@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -21,12 +22,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// claude is a fake Claude Code CLI. It writes the variables that the
-// adapter sets or removes, and its arguments, to cli.txt in its working
-// directory, prints the relay secret to stderr, and sends one message
-// request with the model of --model to ANTHROPIC_BASE_URL, with
-// ANTHROPIC_API_KEY as its key, or the body of body.json when its working
-// directory holds that file. It sends nothing to a base URL that is not
+// claude is a fake Claude Code CLI. It works in the project, the parent of
+// the folder of its executable, since an agent.run step runs it in an empty
+// folder of the attempt. It writes the variables that the adapter sets or
+// removes, and its arguments, to cli.txt, prints the relay secret to
+// stderr, and sends one message request with the model of --model to
+// ANTHROPIC_BASE_URL, with ANTHROPIC_API_KEY as its key, or the body of
+// body.json when the project holds that file. It sends nothing to a base URL that is not
 // loopback, and follows no redirect. It acknowledges the n-th ping event of
 // the answer, once it has arrived, by creating ping-<n>.txt. It prints the answer to stdout. When
 // the answer is not 200, it writes the status and the body to refusal.txt
@@ -38,6 +40,13 @@ import (
 // the server as connected. The fake of Spec 091
 // covers the rest of agent.run.
 func main() {
+	exe, err := os.Executable()
+	if err != nil {
+		fail(err)
+	}
+	if err := os.Chdir(filepath.Dir(filepath.Dir(exe))); err != nil {
+		fail(err)
+	}
 	stream := slices.Contains(os.Args, "stream-json")
 	if stream {
 		calls, err := os.OpenFile("calls.txt", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)

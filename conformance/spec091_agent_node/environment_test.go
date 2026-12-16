@@ -4,24 +4,20 @@
 package spec091_agent_node_test
 
 import (
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // An agent.run step starts its CLI with no secret of the run, with exactly
 // one DAGU_ variable, DAGU_OUTPUT_FILE, and with the PATH of its step. A
 // variable whose value holds a secret, such as the output: variable of an
 // earlier step, does not reach the CLI, and the step log names it; an
-// ordinary output: variable does. Without sandbox: true it runs as the Dagu
-// user, which its log says (Spec 103).
+// ordinary output: variable does (Spec 103).
 func TestAgentStepEnvironment(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.env = append(p.env, "SPEC091_TOKEN=spec091-token-value")
 	p.start("environment.yaml").ExpectExitCode(0)
 
@@ -39,7 +35,6 @@ func TestAgentStepEnvironment(t *testing.T) {
 	assert.True(t, strings.HasPrefix(p.file("path.1.txt"), p.dagu.ProjectPath("bin")), "the CLI keeps the PATH of its step")
 
 	stderr := p.log(p.node("environment", "review").Stderr)
-	assert.Contains(t, stderr, "sandbox: off (this step runs as the Dagu user)")
 	assert.Contains(t, stderr, "agent: the variable LEAKED holds the value of a secret of the run and does not reach the CLI")
 	assert.NotContains(t, stderr, "spec091-token-value")
 }
@@ -49,7 +44,7 @@ func TestAgentStepEnvironment(t *testing.T) {
 // names the param (Spec 103).
 func TestChildAgentStepEnvironment(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.env = append(p.env, "SPEC091_TOKEN=spec091-child-token")
 	p.start("child_environment.yaml").ExpectExitCode(0)
 
@@ -58,17 +53,4 @@ func TestChildAgentStepEnvironment(t *testing.T) {
 	stderr := p.log(p.node("child-review", "review").Stderr)
 	assert.Contains(t, stderr, "agent: the variable FORWARDED holds the value of a secret of the run and does not reach the CLI")
 	assert.NotContains(t, stderr, "spec091-child-token")
-}
-
-// On a host without a sandbox, an agent.run step with sandbox: true fails
-// before its CLI starts, and the error names the step and the configuration
-// file where Dagu looked for one (Spec 103, "Default and errors").
-func TestSandboxedAgentStepNeedsHostSandbox(t *testing.T) {
-	t.Parallel()
-	p := newProject(t)
-	result := p.start("sandboxed.yaml")
-	result.ExpectNonZeroExitCode()
-	require.Contains(t, result.Stdout()+result.Stderr(), `agent step "review": with.sandbox: true needs a sandbox on this host: set "sandbox: {mode: user}" in `+
-		strconv.Quote(filepath.Join(p.home, "config.yaml"))+` on Linux, or set with.sandbox: false`)
-	require.Zero(t, p.attempts(), "the CLI did not start")
 }

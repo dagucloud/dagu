@@ -409,6 +409,7 @@ var externalOperations = map[string][]externalCheck{
 	"DownloadSkills": {{extauthz.ActionSkillsRead, scopeProject}},
 
 	"UpdateSkill":     {{extauthz.ActionSkillsWrite, scopeProject}},
+	"ImportSkill":     {{extauthz.ActionSkillsWrite, scopeProject}},
 	"DeleteSkill":     {{extauthz.ActionSkillsWrite, scopeProject}},
 	"PutSkillFile":    {{extauthz.ActionSkillsWrite, scopeProject}},
 	"DeleteSkillFile": {{extauthz.ActionSkillsWrite, scopeProject}},
@@ -502,6 +503,7 @@ var externalOperations = map[string][]externalCheck{
 	"RenameLicenseServer":            {{extauthz.ActionLicenseWrite, scopeServer}},
 
 	"GetOpenapiJson":         {{extauthz.ActionServerRead, scopeServer}},
+	"ListCliProviders":       {{extauthz.ActionServerRead, scopeServer}},
 	"GetSchedulerStatus":     {{extauthz.ActionServerRead, scopeServer}},
 	"GetSchedulerPauseState": {{extauthz.ActionServerRead, scopeServer}},
 	"GetCoordinatorStatus":   {{extauthz.ActionServerRead, scopeServer}},

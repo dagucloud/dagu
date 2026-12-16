@@ -38,6 +38,9 @@ func init() {
 		"XDG_CACHE_HOME",  // User cache (usually ~/.cache)
 		"XDG_STATE_HOME",  // User state (usually ~/.local/state)
 
+		// ssh-agent socket, so ssh and git in a step use the agent's keys
+		"SSH_AUTH_SOCK",
+
 		// Docker daemon connection (used by Docker SDK's client.FromEnv)
 		"DOCKER_HOST",        // Docker daemon address
 		"DOCKER_TLS_VERIFY",  // Enable TLS verification

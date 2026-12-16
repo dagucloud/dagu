@@ -322,6 +322,17 @@
   // until the user chooses one there.
   let locale = __LOCALE__;
 
+  // MCP setup, which the app does natively, so the key never reaches the
+  // page (RFC 033 §Port, discovery and readiness). The app has it on macOS
+  // and Linux only.
+  const mcp = __MCP__
+    ? {
+        mcpClients: () => invoke('read_mcp_clients').catch(failWithError),
+        setUpMCPClient: (client, role) =>
+          invoke('set_up_mcp_client', { client, role }).catch(failWithError),
+      }
+    : {};
+
   // The app tells the page when the user picks a language in its panels.
   window.addEventListener('dagu:locale', (event) => {
     if (typeof event.detail === 'string') locale = event.detail;
@@ -355,6 +366,7 @@
       setLocale,
       // Updates the app as its menu does, which tells the user in a dialog.
       updateApp: () => invoke('update_app').catch(failWithError),
+      ...mcp,
       openEventSource: (url, headers) => new DesktopEventSource(url, headers),
       openWebSocket: (url, headers) => new DesktopWebSocket(url, headers),
       postStream,

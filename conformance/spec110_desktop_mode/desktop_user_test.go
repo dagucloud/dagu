@@ -93,9 +93,9 @@ func TestDesktopSetup(t *testing.T) {
 }
 
 // TestDesktopUserBinding shows bind accepting only an enabled administrator
-// of the users folder, giving the folder its identity, and the binding that
-// Dagu Desktop records applying at the next start, with a new generation,
-// only to the users folder it names.
+// of the users folder, whom the socket names, giving the folder its
+// identity, and the binding that Dagu Desktop records applying at the next
+// start, with a new generation, only to the users folder it names.
 func TestDesktopUserBinding(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
@@ -108,6 +108,11 @@ func TestDesktopUserBinding(t *testing.T) {
 
 	status, _, _ := request(t, http.DefaultClient, http.MethodPost, service.api+"/desktop/bind", nil, alice)
 	assert.Equal(t, http.StatusNotFound, status)
+	status, _, _ = request(t, http.DefaultClient, http.MethodGet, service.api+"/desktop/administrators", nil, nil)
+	assert.Equal(t, http.StatusNotFound, status)
+	status, administrators, _ := request(t, service.socket, http.MethodGet, service.socketAPI+"/desktop/administrators", nil, nil)
+	require.Equal(t, http.StatusOK, status, administrators)
+	assert.Equal(t, map[string]any{"usernames": []any{"alice"}}, administrators)
 	status, _, _ = request(t, service.socket, http.MethodPost, service.socketAPI+"/desktop/bind", nil,
 		map[string]string{"username": "alice", "password": "wrong-password"})
 	assert.Equal(t, http.StatusUnauthorized, status)

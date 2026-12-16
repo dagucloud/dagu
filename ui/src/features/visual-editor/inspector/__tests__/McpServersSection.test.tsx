@@ -19,6 +19,11 @@ import { ParametersSection } from '../sections/Parameters';
 import { ping, ready, readyOf, tracker } from './mcpFixtures';
 import { realSchema } from './realSchema';
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useConnectionAccess: () => ({ canTest: true, canManage: true }),
@@ -349,7 +354,7 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
   });
 
   // The loader trims the provider.
-  it.each(['claude', ' claude '])(
+  it.each(['tooled', ' tooled '])(
     'offers a pick on an agent.run step of %j',
     (provider) => {
       setup(
@@ -362,14 +367,10 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
   );
 
   it.each([
-    [
-      'agent.run',
-      'codex',
-      'Only the agent CLI claude can use MCP servers in this version of Dagu.',
-    ],
+    ['agent.run', 'paired', 'This agent CLI cannot use MCP servers.'],
     [
       'harness.run',
-      'claude',
+      'tooled',
       'harness.run steps cannot use MCP servers in this version of Dagu.',
     ],
   ])('says why a %s step of %s offers no pick', (action, provider, reason) => {

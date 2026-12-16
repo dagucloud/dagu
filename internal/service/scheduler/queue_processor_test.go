@@ -1363,7 +1363,8 @@ func (s *pagedQueueScanStore) ListCursor(
 	end := min(start+limit, s.itemCount)
 	items := make([]queuedomain.QueuedItemData, 0, end-start)
 	for i := start; i < end; i++ {
-		items = append(items, testQueuedItem{id: fmt.Sprintf("item-%03d", i), err: s.itemErr})
+		id := fmt.Sprintf("item-%03d", i)
+		items = append(items, testQueuedItem{id: id, ref: &ir.DAGRunRef{Name: "dag", ID: id}, err: s.itemErr})
 	}
 	hasMore := end < s.itemCount
 	nextCursor := ""
@@ -1389,8 +1390,10 @@ func (s *queueScanProcRepository) CountAlive(context.Context, string) (int, erro
 	return s.alive, s.err
 }
 
+// IsRunAlive fails, so a dispatch stops before it reads the run repository,
+// which the processors of these scan tests do not have.
 func (s *queueScanProcRepository) IsRunAlive(context.Context, string, ir.DAGRunRef) (bool, error) {
-	return false, nil
+	return false, errors.New("run liveness is outside these scan tests")
 }
 
 func (s *queueScanProcRepository) setAlive(alive int) {

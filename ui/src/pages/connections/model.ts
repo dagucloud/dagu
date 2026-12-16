@@ -9,6 +9,7 @@ import {
   ModelProtocolName,
   type components,
 } from '@/api/v1/schema';
+import type { CliProvider } from '@/lib/cliProviders';
 
 type Connection = components['schemas']['Connection'];
 type ModelPreset = components['schemas']['ModelPreset'];
@@ -36,36 +37,31 @@ export const SHARED_KEY = 'shared';
 export const MODEL_READ_TIMEOUT_MS = (300 + 5 + 5) * 1000;
 
 /**
- * The protocols that each consumer of a model connection accepts, as Spec
- * 093 "Choosing the Protocol" lists them.
+ * The protocols that a chat.completion step accepts, as Spec 093 "Choosing
+ * the Protocol" lists them. Each CLI lists its own.
  */
-const CONSUMER_PROTOCOLS: readonly [string, readonly ModelProtocolName[]][] = [
-  [
-    'chat.completion',
-    [ModelProtocolName.anthropic_messages, ModelProtocolName.openai_chat],
-  ],
-  ['claude', [ModelProtocolName.anthropic_messages]],
-  ['codex', [ModelProtocolName.openai_responses]],
-  [
-    'opencode',
-    [ModelProtocolName.anthropic_messages, ModelProtocolName.openai_chat],
-  ],
-  [
-    'pi',
-    [
-      ModelProtocolName.anthropic_messages,
-      ModelProtocolName.openai_responses,
-      ModelProtocolName.openai_chat,
-    ],
-  ],
+const CHAT_COMPLETION_PROTOCOLS: readonly ModelProtocolName[] = [
+  ModelProtocolName.anthropic_messages,
+  ModelProtocolName.openai_chat,
 ];
 
-/** The consumers that accept one of the connection's protocols. */
-export function worksWith(connection: Connection): string[] {
+/**
+ * The consumers that accept one of the connection's protocols:
+ * chat.completion, then each CLI of clis with such a model adapter.
+ */
+export function worksWith(
+  connection: Connection,
+  clis: readonly CliProvider[]
+): string[] {
   const served = Object.keys(connection.protocols ?? {});
-  return CONSUMER_PROTOCOLS.filter(([, protocols]) =>
-    protocols.some((protocol) => served.includes(protocol))
-  ).map(([consumer]) => consumer);
+  const accepts = (protocols: readonly ModelProtocolName[]) =>
+    protocols.some((protocol) => served.includes(protocol));
+  return [
+    ...(accepts(CHAT_COMPLETION_PROTOCOLS) ? ['chat.completion'] : []),
+    ...clis
+      .filter((cli) => accepts(cli.protocols.map((entry) => entry.protocol)))
+      .map((cli) => cli.name),
+  ];
 }
 
 /**

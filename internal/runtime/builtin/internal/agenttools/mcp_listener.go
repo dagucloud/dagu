@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,9 +23,6 @@ import (
 // gateway.
 
 const (
-	// MCPGatewayServerName is the name of the server of the gateway in the
-	// MCP config of the CLI.
-	MCPGatewayServerName = "dagu_gateway"
 	// maxGatewayRequestBytes bounds the body of one request of the CLI, and
 	// maxGatewayHeaderBytes its headers.
 	maxGatewayRequestBytes = 1 << 20
@@ -39,8 +37,12 @@ type MCPListener struct {
 
 	session   *MCPSession
 	resultMax int
+	// cliInputs are the inputs that a call drops.
+	cliInputs []string
 	tools     []*mcpsdk.Tool
 	server    *mcpsdk.Server
+	// log records each admitted call, in its order.
+	log *CallLog
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -54,13 +56,15 @@ type MCPListener struct {
 // StartMCPListener starts the listener of session on a random free port of
 // 127.0.0.1 with a new secret. ctx is the context of the step, and a call
 // ends when the listener closes. A result fits resultMax bytes; 0 sets no
-// limit.
-func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int) (*MCPListener, error) {
+// limit. calls records each call that the listener admits, or is nil.
+// cliInputs are the inputs that the CLI adds to each tool, which the
+// listener drops from each call.
+func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int, calls *CallLog, cliInputs []string) (*MCPListener, error) {
 	srv, listener, err := listenLoopback("the MCP gateway")
 	if err != nil {
 		return nil, err
 	}
-	l := &MCPListener{loopbackServer: srv, session: session, resultMax: resultMax, tools: []*mcpsdk.Tool{}}
+	l := &MCPListener{loopbackServer: srv, session: session, resultMax: resultMax, cliInputs: cliInputs, log: calls, tools: []*mcpsdk.Tool{}}
 	for _, tool := range session.offered() {
 		l.tools = append(l.tools, &mcpsdk.Tool{
 			Name:        tool.Name,
@@ -69,7 +73,7 @@ func StartMCPListener(ctx context.Context, session *MCPSession, resultMax int) (
 		})
 	}
 	// The list of tools never changes within the attempt.
-	l.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: MCPGatewayServerName, Version: "v1"},
+	l.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: agentcli.GatewayServer, Version: "v1"},
 		&mcpsdk.ServerOptions{Capabilities: &mcpsdk.ServerCapabilities{Tools: &mcpsdk.ToolCapabilities{}}})
 	l.server.AddReceivingMiddleware(l.route)
 	l.ctx, l.cancel = context.WithCancel(ctx)
@@ -135,6 +139,7 @@ func (l *MCPListener) call(ctx context.Context, req *mcpsdk.CallToolRequest) *mc
 		return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "the MCP gateway is closed"}}, IsError: true}
 	}
 	defer l.calls.Done()
+	l.log.add(agentcli.GatewayServer, req.Params.Name)
 	callCtx, cancel := context.WithCancel(l.ctx)
 	defer cancel()
 	// The SDK detaches the context of a request from its HTTP request, so a
@@ -145,7 +150,7 @@ func (l *MCPListener) call(ctx context.Context, req *mcpsdk.CallToolRequest) *mc
 	}
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	text, isError := l.session.CallTool(callCtx, req.Params.Name, req.Params.Arguments, l.resultMax)
+	text, isError := l.session.CallTool(callCtx, req.Params.Name, withoutInputs(req.Params.Arguments, l.cliInputs), l.resultMax)
 	return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}}, IsError: isError}
 }
 

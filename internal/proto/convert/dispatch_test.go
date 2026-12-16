@@ -227,11 +227,11 @@ func TestDispatchTaskTargetNodesRoundTrips(t *testing.T) {
 }
 
 // The skills of a dispatched run cross the wire whole, so the worker runs the
-// steps with the bodies that the run received.
+// steps with the skills that the run received.
 func TestDispatchTaskSkillsRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
 	protoTask, err := convert.DispatchTaskToProto(&dispatch.DispatchTask{Skills: skills})
 	require.NoError(t, err)
 	got, err := convert.ProtoToDispatchTask(protoTask)

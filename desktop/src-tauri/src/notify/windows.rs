@@ -16,9 +16,10 @@ use tauri::AppHandle;
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{
-    NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotifier,
+    NotificationSetting, ToastActivatedEventArgs, ToastNotification, ToastNotificationManager,
+    ToastNotifier,
 };
-use windows_core::{HSTRING, IInspectable};
+use windows_core::{HSTRING, IInspectable, Interface};
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
 
@@ -139,21 +140,31 @@ fn notifier(toasts: &Toasts) -> windows_core::Result<ToastNotifier> {
     ToastNotificationManager::CreateToastNotifierWithId(&toasts.app_id)
 }
 
-/// Shows notice as a toast, which opens its target when clicked.
+/// Shows notice as a toast, which opens its target when clicked, and does
+/// the action of a button when the user chooses it.
 fn show(toasts: &Toasts, notice: &Notice) -> windows_core::Result<()> {
     let content = XmlDocument::new()?;
-    content.LoadXml(&HSTRING::from(format!(
-        "<toast><visual><binding template=\"ToastGeneric\">\
-         <text>{}</text><text>{}</text>\
-         </binding></visual></toast>",
-        escape(&notice.title),
-        escape(&notice.body)
-    )))?;
+    content.LoadXml(&HSTRING::from(xml(notice)))?;
     let toast = ToastNotification::CreateToastNotification(&content)?;
-    let (app, target) = (toasts.app.clone(), notice.target.clone());
+    let (app, target, actions) = (
+        toasts.app.clone(),
+        notice.target.clone(),
+        notice.actions.clone(),
+    );
     toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
-        move |_, _| {
-            super::open(&app, target.clone());
+        move |_, args| {
+            // A click on the toast has no arguments, and a button has the
+            // key of its action.
+            let button = args
+                .ok()
+                .and_then(|args| args.cast::<ToastActivatedEventArgs>())
+                .and_then(|args| args.Arguments())
+                .map(|arguments| arguments.to_string())
+                .unwrap_or_default();
+            match actions.iter().find(|action| action.button() == button) {
+                Some(action) => super::act(&app, action.clone()),
+                None => super::open(&app, target.clone()),
+            }
             Ok(())
         },
     ))?;
@@ -166,9 +177,64 @@ fn show(toasts: &Toasts, notice: &Notice) -> windows_core::Result<()> {
     Ok(())
 }
 
-/// Escapes text for the content of an XML element.
+/// Returns the content of the toast of notice, with a button for each of
+/// its actions.
+fn xml(notice: &Notice) -> String {
+    let buttons: String = notice
+        .actions
+        .iter()
+        .map(|action| {
+            format!(
+                "<action content=\"{}\" arguments=\"{}\"/>",
+                escape(action.label()),
+                action.button()
+            )
+        })
+        .collect();
+    let actions = if buttons.is_empty() {
+        String::new()
+    } else {
+        format!("<actions>{buttons}</actions>")
+    };
+    format!(
+        "<toast><visual><binding template=\"ToastGeneric\">\
+         <text>{}</text><text>{}</text>\
+         </binding></visual>{actions}</toast>",
+        escape(&notice.title),
+        escape(&notice.body)
+    )
+}
+
+/// Escapes text for the content of an XML element or the value of an
+/// attribute.
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notify::{Action, Target};
+
+    // The toast of a notice has a button for each of its actions, also when
+    // its text holds markup.
+    #[test]
+    fn a_toast_has_a_button_for_each_action() {
+        let notice = Notice {
+            kind: "failed",
+            title: "<etl> & \"co\" failed".to_owned(),
+            body: String::new(),
+            target: Target::Dagu,
+            actions: Action::mutes("0b1c", "etl", Some("ops")),
+        };
+        let content = XmlDocument::new().unwrap();
+        content.LoadXml(&HSTRING::from(xml(&notice))).unwrap();
+        let buttons = content
+            .GetElementsByTagName(&HSTRING::from("action"))
+            .unwrap();
+        assert_eq!(buttons.Length().unwrap(), 2);
+    }
 }

@@ -41,11 +41,17 @@ const a2aDAGSpec = `params:
     type: string
 outputs:
   answer: ${say.outputs.answer}
+  context: ${say.outputs.context}
 steps:
   - id: say
-    run: printf 'answer=%s\n' "$PROMPT" >> "$DAGU_OUTPUT_FILE"
+    env:
+      - CONTEXT_REF=${context.a2a.context_id}
+    run: |
+      printf 'answer=%s\n' "$PROMPT" >> "$DAGU_OUTPUT_FILE"
+      printf 'context=%s|%s\n' "$DAGU_A2A_CONTEXT_ID" "$CONTEXT_REF" >> "$DAGU_OUTPUT_FILE"
     outputs:
       - name: answer
+      - name: context
 `
 
 const a2aFailingSpec = `params:
@@ -416,7 +422,9 @@ func TestA2ATaskLifecycle(t *testing.T) {
 	done := taskFrom(t, env.rpc(t, "hello", alice.secret, "GetTask", map[string]any{"id": first.ID}))
 	require.Len(t, done.Artifacts, 1)
 	assert.Equal(t, "outputs", done.Artifacts[0].ArtifactID)
-	assert.JSONEq(t, `{"answer":"hi"}`, string(done.Artifacts[0].Parts[0].Data))
+	// The step reads the task's contextId from its environment and from
+	// ${context.a2a.context_id}.
+	assert.JSONEq(t, `{"answer":"hi","context":"ctx-1|ctx-1"}`, string(done.Artifacts[0].Parts[0].Data))
 	assert.Equal(t, "ctx-1", done.ContextID)
 
 	// A replay after the run ended, as a client retrying a lost answer sends,
@@ -631,6 +639,9 @@ func TestA2AKeysOfOneAccountShareTasks(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, status.TriggerSubject)
 	assert.Equal(t, first.account, status.TriggerSubject.ID)
+	// A message without a contextId records the run ID as one, so every
+	// attempt of the run, a resume after a person acts included, reads it.
+	assert.Equal(t, task.ID, status.A2AContextID)
 
 	got := taskFrom(t, env.rpc(t, "hello", second.secret, "GetTask", map[string]any{"id": task.ID}))
 	assert.Equal(t, task.ID, got.ID)

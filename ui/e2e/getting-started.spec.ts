@@ -88,7 +88,7 @@ test('guides a fresh install through its first steps @webkit', async ({
   await page.goto('/');
 
   const checklist = page.getByRole('region', { name: 'Getting started' });
-  await expect(checklist).toContainText('0 of 6 done');
+  await expect(checklist).toContainText('0 of 7 done');
   await expect(
     checklist.getByRole('link', { name: 'Open the sample' })
   ).toHaveAttribute('href', '/dags/example-06-retry-on-failure');
@@ -99,9 +99,7 @@ test('guides a fresh install through its first steps @webkit', async ({
   await expect(
     checklist.getByRole('link', { name: 'Connect to Dagu Cloud' })
   ).toHaveAttribute('href', '/settings#monitoring');
-  await checklist
-    .getByRole('button', { name: 'Connect an MCP client' })
-    .click();
+  await checklist.getByRole('button', { name: 'Connect an AI agent' }).click();
   await expect(
     checklist.getByRole('link', { name: 'Set up remote MCP' })
   ).toHaveAttribute('href', '/settings#remote-access');

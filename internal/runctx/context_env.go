@@ -42,6 +42,9 @@ func buildManagedDAGRunEnvs(
 	if options.Project != "" {
 		envs[runenv.EnvKeyProject] = options.Project
 	}
+	if options.A2AContextID != "" {
+		envs[runenv.EnvKeyA2AContextID] = options.A2AContextID
+	}
 	paramsJSON := dag.ParamsJSON
 	if options.paramsJSON != nil {
 		paramsJSON = *options.paramsJSON

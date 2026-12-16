@@ -19,6 +19,7 @@ describe('sync-kind', () => {
       'a2a-publishing',
       'doc',
       'doc-asset',
+      'skill',
       'file',
     ]);
     for (const kind of syncKindFilters) {
@@ -30,8 +31,8 @@ describe('sync-kind', () => {
   it('parses only known kinds from the URL', () => {
     expect(parseSyncKind('doc-asset')).toBe('doc-asset');
     expect(parseSyncKind('doc')).toBe('doc');
-    expect(parseSyncKind('bogus')).toBe('dag');
-    expect(parseSyncKind(null)).toBe('dag');
+    expect(parseSyncKind('bogus')).toBeNull();
+    expect(parseSyncKind(null)).toBeNull();
   });
 
   it('normalizes API kinds including attachments', () => {
@@ -39,6 +40,7 @@ describe('sync-kind', () => {
     expect(normalizeSyncItemKind(SyncItemKind.doc)).toBe('doc');
     expect(normalizeSyncItemKind(SyncItemKind.doc_asset)).toBe('doc-asset');
     expect(normalizeSyncItemKind(SyncItemKind.file)).toBe('file');
+    expect(normalizeSyncItemKind(SyncItemKind.skill)).toBe('skill');
     expect(normalizeSyncItemKind(SyncItemKind.calendar)).toBe('calendar');
     expect(normalizeSyncItemKind(SyncItemKind.a2a_publishing)).toBe(
       'a2a-publishing'

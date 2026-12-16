@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -35,9 +36,9 @@ import (
 	projectpkg "github.com/dagucloud/dagu/v2/internal/project"
 )
 
-// fakeCLI builds testdata/<name>.go, with the MCP client of the tool bridge
-// that every fake shares, once for every test.
-func fakeCLI(name string) func() ([]byte, error) {
+// fakeCLI builds the fake CLI name from the files sources of testdata, once
+// for every test.
+func fakeCLI(name string, sources ...string) func() ([]byte, error) {
 	return sync.OnceValues(func() ([]byte, error) {
 		dir, err := os.MkdirTemp("", "spec091-"+name+"-")
 		if err != nil {
@@ -45,7 +46,11 @@ func fakeCLI(name string) func() ([]byte, error) {
 		}
 		defer func() { _ = fileutil.RemoveAll(dir) }()
 		path := filepath.Join(dir, name)
-		output, err := exec.Command("go", "build", "-o", path, "testdata/"+name+".go", "testdata/bridge_client.go").CombinedOutput()
+		args := []string{"build", "-o", path}
+		for _, source := range sources {
+			args = append(args, "testdata/"+source)
+		}
+		output, err := exec.Command("go", args...).CombinedOutput()
 		if err != nil {
 			return nil, fmt.Errorf("build the fake %s: %w\n%s", name, err, output)
 		}
@@ -53,24 +58,43 @@ func fakeCLI(name string) func() ([]byte, error) {
 	})
 }
 
-// skipCodexLaunch skips a case that starts the codex CLI on Windows, where
-// this version refuses a codex step before its CLI starts (Spec 091
-// §Status). TestCodexRefusedOnWindows covers the refusal there.
-func skipCodexLaunch(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip(`this version does not run the provider "codex" on Windows`)
+// fakeCLIs are the fakes of the CLIs that agent.run drives, by provider
+// name: the fake of a CLI builds testdata/<name>.go with testdata/fake.go,
+// the runtime that every fake shares.
+var fakeCLIs = func() map[string]func() ([]byte, error) {
+	fakes := map[string]func() ([]byte, error){}
+	for _, cli := range drivenCLIs() {
+		fakes[cli.Name] = fakeCLI(cli.Harness.Binary, cli.Name+".go", "fake.go")
 	}
+	return fakes
+}()
+
+// drivenCLIs returns the built-in CLIs that agent.run drives.
+func drivenCLIs() []*agentcli.CLI {
+	var clis []*agentcli.CLI
+	for _, cli := range agentcli.All() {
+		if cli.Agent != nil {
+			clis = append(clis, cli)
+		}
+	}
+	return clis
 }
 
-// fakeCLIs are the fake CLIs of the agent providers.
-var fakeCLIs = map[string]func() ([]byte, error){"claude": fakeCLI("claude"), "codex": fakeCLI("codex")}
+// modelConnections are the model connections of a project, by the protocol
+// that each serves.
+var modelConnections = map[connection.Protocol]string{
+	connection.ProtocolAnthropicMessages:     "anthropic-main",
+	connection.ProtocolOpenAIResponses:       "openai-main",
+	connection.ProtocolOpenAIChat:            "openai-chat-main",
+	connection.ProtocolGeminiGenerateContent: "gemini-main",
+}
 
-// project is a project with the fake claude and codex first in the PATH of
-// dagu, and in the default project of its own home the model connections
-// anthropic-main, which serves anthropic-messages, and openai-main, which
-// serves openai-responses. The model API of the connections is a stub that
-// fails the test when called: the fake CLIs never call it.
+// project is a project with the fakes of the CLIs that its test names first
+// in the PATH of dagu, and in the default project of its own home a model
+// connection of modelConnections for each protocol. The model API of the
+// connections is a stub that fails the test when called, unless the project
+// answers model requests: the fake CLIs call it only in the contract
+// scenarios auth and turns.
 type project struct {
 	t    *testing.T
 	dagu *harness.Runner
@@ -78,20 +102,34 @@ type project struct {
 	env  []string
 }
 
-func newProject(t *testing.T) *project {
+// newProject returns a project with the fakes of clis, CLIs that agent.run
+// drives, by provider name.
+func newProject(t *testing.T, clis ...string) *project {
 	t.Helper()
-	return newProjectOn(t, "127.0.0.1")
+	return newProjectOn(t, "127.0.0.1", clis...)
 }
 
 // newProjectOn is newProject with the stub of the model API on the address
 // host. A run on a worker needs one that is not local to the coordinator.
-func newProjectOn(t *testing.T, host string) *project {
+func newProjectOn(t *testing.T, host string, clis ...string) *project {
+	t.Helper()
+	return newProjectWith(t, host, 0, clis...)
+}
+
+// newProjectWith is newProjectOn with a model API that answers each request
+// with status, or fails the test for status 0.
+func newProjectWith(t *testing.T, host string, status int, clis ...string) *project {
 	t.Helper()
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	require.NoError(t, err)
 	stub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("the model API got %s %s", r.Method, r.URL.Path)
-		w.WriteHeader(http.StatusInternalServerError)
+		if status == 0 {
+			t.Errorf("the model API got %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("{}"))
 	}))
 	_ = stub.Listener.Close()
 	stub.Listener = listener
@@ -103,13 +141,10 @@ func newProjectOn(t *testing.T, host string) *project {
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
-	for name, endpoint := range map[string]connection.Protocol{
-		"anthropic-main": connection.ProtocolAnthropicMessages,
-		"openai-main":    connection.ProtocolOpenAIResponses,
-	} {
-		auth := connection.AuthXAPIKey
-		if endpoint == connection.ProtocolOpenAIResponses {
-			auth = connection.AuthBearer
+	for endpoint, name := range modelConnections {
+		auth := connection.AuthBearer
+		if endpoint == connection.ProtocolAnthropicMessages {
+			auth = connection.AuthXAPIKey
 		}
 		endpoints := map[connection.Protocol]connection.ModelEndpoint{endpoint: {BaseURL: stub.URL, Auth: auth}}
 		conn, err := store.Create(ctx, &connection.Connection{
@@ -127,13 +162,17 @@ func newProjectOn(t *testing.T, host string) *project {
 
 	dagu := harness.NewRunner(t)
 	require.NoError(t, os.MkdirAll(dagu.ProjectPath("bin"), 0o750))
-	for name, build := range fakeCLIs {
+	for _, name := range clis {
+		build, ok := fakeCLIs[name]
+		require.True(t, ok, "no fake of the CLI %q", name)
 		data, err := build()
 		require.NoError(t, err)
+		cli, _ := agentcli.Lookup(name)
+		binary := cli.Harness.Binary
 		if runtime.GOOS == "windows" {
-			name += ".exe"
+			binary += ".exe"
 		}
-		require.NoError(t, os.WriteFile(dagu.ProjectPath(filepath.Join("bin", name)), data, 0o755)) //nolint:gosec // the fake CLI runs
+		require.NoError(t, os.WriteFile(dagu.ProjectPath(filepath.Join("bin", binary)), data, 0o755)) //nolint:gosec // the fake CLI runs
 	}
 	return &project{t: t, dagu: dagu, home: home, env: []string{
 		"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir, "DAGU_EXPERIMENTAL_CONNECTIONS=true",
@@ -243,26 +282,50 @@ func (p *project) log(name string) string {
 }
 
 // expectNotInFiles fails when a file of the project or of the home holds
-// text. It passes over a file that a running service removes during the
-// walk, and lock files, which Windows does not let others read.
+// text.
 func (p *project) expectNotInFiles(text string) {
 	p.t.Helper()
 	require.NotEmpty(p.t, text)
-	for _, dir := range []string{p.home, p.dagu.ProjectPath(".")} {
-		require.NoError(p.t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") {
-				return err
-			}
-			data, err := fileutil.ReadFile(path)
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			require.NoError(p.t, err)
-			require.NotContains(p.t, string(data), text, path)
-			return nil
-		}))
+	expectNotInDirs(p.t, text, p.home, p.dagu.ProjectPath("."))
+}
+
+// expectNotInDirs fails when a file under one of dirs holds text.
+func expectNotInDirs(t *testing.T, text string, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		eachFile(t, dir, func(path, data string) {
+			require.NotContains(t, data, text, path)
+		})
+	}
+}
+
+// eachFile calls visit with each file under dir and its text. It passes over
+// a file or folder that a running service removes during the walk, and lock
+// files, which Windows does not let others read while a service holds the
+// lock.
+func eachFile(t *testing.T, dir string, visit func(path, text string)) {
+	t.Helper()
+	// Windows denies opening a file or folder that another process is
+	// removing; fileutil waits until it is gone and then reports it missing.
+	entries, err := fileutil.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	require.NoError(t, err)
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if entry.IsDir() {
+			eachFile(t, path, visit)
+			continue
+		}
+		if strings.HasSuffix(path, ".flock") {
+			continue
+		}
+		data, err := fileutil.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		require.NoError(t, err)
+		visit(path, string(data))
 	}
 }

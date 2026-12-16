@@ -37,17 +37,21 @@ tauri-plugin-updater = "2.14.1"
 tungstenite = "0.30.0"
 
 [target.'cfg(unix)'.dependencies]
+jsonc-parser = { version = "0.34.2", features = ["cst"] }
 libc = "0.2.191"
+toml_edit = "0.25.21"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSError", "NSString"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSSet", "NSString"] }
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
   "std",
   "block2",
   "UNNotification",
+  "UNNotificationAction",
+  "UNNotificationCategory",
   "UNNotificationContent",
   "UNNotificationRequest",
   "UNNotificationResponse",

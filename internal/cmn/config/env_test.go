@@ -46,6 +46,10 @@ func TestLoadBaseEnv(t *testing.T) {
 		{"DOCKER_CERT_PATH", true},
 		{"DOCKER_API_VERSION", true},
 
+		// The ssh-agent socket passes through on every platform, so ssh and
+		// git in a step use the agent's keys.
+		{"SSH_AUTH_SOCK", true},
+
 		// Docker credentials must NOT leak through the global env.
 		{"DOCKER_AUTH_CONFIG", false},
 

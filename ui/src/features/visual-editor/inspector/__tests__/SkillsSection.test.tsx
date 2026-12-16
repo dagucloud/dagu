@@ -17,6 +17,11 @@ import { realSchema } from './realSchema';
 
 type SkillSummary = components['schemas']['SkillSummary'];
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock(
   '@monaco-editor/react',
   async () => (await import('./monacoMock')).monacoModule
@@ -114,7 +119,7 @@ function dagText(action: string, ...withLines: string[]): string {
 const chat = (...lines: string[]) =>
   dagText('chat.completion', 'prompt: hi', ...lines);
 const agent = (...lines: string[]) =>
-  dagText('agent.run', 'provider: claude', 'prompt: hi', ...lines);
+  dagText('agent.run', 'provider: tooled', 'prompt: hi', ...lines);
 
 /**
  * Renders the form of the first step of text as the editor does, in the
@@ -187,6 +192,14 @@ afterEach(() => {
 });
 
 describe.skipIf(!realSchema)('Skills section', () => {
+  it('opens the project skills in a new tab without leaving the draft', () => {
+    setup(agent());
+    const link = within(skills()).getByRole('link', { name: 'Manage skills' });
+    expect(link).toHaveAttribute('href', '/skills?project=payments');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(reads.requests).toHaveLength(0);
+  });
+
   // A pick appends the name and keeps the comments of the other names.
   it('adds a picked skill', () => {
     listed([skill('refund-policy'), skill('tone')]);

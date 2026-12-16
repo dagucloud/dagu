@@ -5,7 +5,9 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"os"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -46,10 +48,20 @@ func SharedContainerHarnessEnvForTest(userEnv map[string]string) []string {
 	return sharedContainerHarnessEnv(userEnv)
 }
 
-// MountSkillsForTest mounts skills from files, as the step stepName of the
-// DAG dagName mounts them, without isolation.
-func MountSkillsForTest(ctx context.Context, files runtime.SkillFiles, dagName, stepName string, skills []ir.SkillEntry) (string, func() error, error) {
-	return mountSkills(ctx, nil, func(ctx context.Context, entry ir.SkillEntry) (string, error) {
-		return files.SkillsDir(ctx, dagName, stepName, entry)
-	}, skills)
+// MountSkillsForTest mounts skills from source, as an attempt of claude in
+// the step stepName of the DAG dagName mounts them, and returns the func
+// that ends the attempt.
+func MountSkillsForTest(ctx context.Context, source runtime.SkillFiles, dagName, stepName string, skills []ir.SkillEntry) (string, func() error, error) {
+	ctx = runtime.NewContext(ctx, &ir.DAG{Name: dagName}, "run-1", "", runtime.WithSkillFiles(source))
+	files := &attemptFiles{prefix: "dagu-claude-"}
+	mount, err := mountSkills(ctx, stepName, files, claudeSkillFiles, skills)
+	end := func() error {
+		var log strings.Builder
+		files.close(&log)
+		if log.Len() > 0 {
+			return errors.New(log.String())
+		}
+		return nil
+	}
+	return mount.dir, end, err
 }

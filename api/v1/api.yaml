@@ -256,6 +256,38 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /desktop/administrators:
+    get:
+      summary: "List the administrators that bind accepts"
+      description: |
+        Lists the usernames of the enabled administrators who sign in with a password, whom
+        bind accepts, so that Dagu Desktop can name them when it asks for one. The desktop
+        service serves it on the local socket only, under builtin authentication; elsewhere
+        it answers 404.
+      operationId: "desktopAdministrators"
+      tags:
+        - "auth"
+      security: []
+      responses:
+        "200":
+          description: "The administrators, sorted by username"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopAdministrators"
+        "404":
+          description: "Not served here"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /desktop/bind:
     post:
       summary: "Bind an administrator as the desktop user"
@@ -692,7 +724,7 @@ paths:
 
     post:
       summary: "Create API key"
-      description: "Full key returned only in this response. Community edition installs can create up to 2 API keys."
+      description: "Full key returned only in this response."
       operationId: "createAPIKey"
       tags:
         - "api-keys"
@@ -1106,7 +1138,7 @@ paths:
   /service-accounts/{serviceAccountId}/keys:
     post:
       summary: "Create service account key"
-      description: "Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys. Community edition installs can create up to 2 API keys in all."
+      description: "Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys."
       operationId: "createServiceAccountKey"
       tags:
         - "service-accounts"
@@ -10334,7 +10366,7 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update Git sync configuration"
-      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits."
+      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are kept and applied the same way, unless git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them: then a change is refused with 409. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits."
       operationId: "updateSyncConfig"
       tags:
         - "sync"
@@ -10355,11 +10387,91 @@ paths:
               schema:
                 $ref: "#/components/schemas/SyncConfigResponse"
         "409":
-          description: "The project would take over a path where the default project has unpublished edits to files git_sync syncs; the error names them"
+          description: "git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's settings, or the project would take over a path where the default project has unpublished edits to files git_sync syncs; the error says which"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sync/github-accounts:
+    get:
+      summary: "List GitHub accounts for git sync"
+      description: "Lists the GitHub accounts that Dagu Cloud's GitHub App reaches for this server's workspace, each with the name of the project's connection to it, if any. Only an admin may. cloudConnected is false, with no accounts, while the server is not connected to Dagu Cloud."
+      operationId: "listSyncGitHubAccounts"
+      tags:
+        - "sync"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+      responses:
+        "200":
+          description: "The accounts"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncGitHubAccounts"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sync/github-accounts/{accountId}/repositories:
+    get:
+      summary: "List the repositories of a GitHub account"
+      description: "Lists the repositories that Dagu Cloud's GitHub App reaches in the account, up to 1,000. Only an admin may."
+      operationId: "listSyncGitHubRepositories"
+      tags:
+        - "sync"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/GitHubAccountID"
+      responses:
+        "200":
+          description: "The repositories"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncGitHubRepositories"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sync/github-accounts/{accountId}/connection:
+    post:
+      summary: "Add a GitHub account to the project"
+      description: "Adds the account to the project as a GitHub connection that Dagu Cloud holds, named github-<login>, or returns the project's connection to it. write raises the connection's repository access to write, which pushing needs; nothing lowers it. Only an admin may. The change is audited."
+      operationId: "connectSyncGitHubAccount"
+      tags:
+        - "sync"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/GitHubAccountID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncGitHubConnectionRequest"
+      responses:
+        "200":
+          description: "The project's connection to the account"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncGitHubConnection"
         default:
           description: "Unexpected error"
           content:
@@ -11124,6 +11236,100 @@ paths:
                 $ref: "#/components/schemas/SkillError"
         "428":
           description: "The request has no If-Match header"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /skills/{name}/import:
+    post:
+      summary: "Validate or import a complete skill"
+      description: "Supply every file, including SKILL.md. If-None-Match: * requires a new name. If-Match requires the current skill hash and replaces the whole folder, removing files absent from the input. A dry run validates the same files and precondition without publishing them. Requires developer role or above."
+      operationId: "importSkill"
+      tags:
+        - "skills"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/SkillName"
+        - name: If-Match
+          in: header
+          schema:
+            type: string
+        - name: If-None-Match
+          in: header
+          schema:
+            type: string
+        - name: dryRun
+          in: query
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 256
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [path, content]
+                    properties:
+                      path:
+                        type: string
+                        description: "File path relative to the skill folder"
+                        maxLength: 512
+                      content:
+                        type: string
+                        format: byte
+                        description: "Base64-encoded file bytes, at most 4 MiB per file and 16 MiB per skill before encoding"
+      responses:
+        "200":
+          description: "The validated or saved skill"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillWriteResult"
+        "400":
+          description: "Invalid name, path or skill contents"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillError"
+        "403":
+          description: "Requires developer role or above"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The skill exists, changed or cannot be replaced safely"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillError"
+        "413":
+          description: "Request exceeds 24 MiB"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428":
+          description: "Missing precondition"
           content:
             application/json:
               schema:
@@ -16072,6 +16278,35 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /cli-providers:
+    get:
+      summary: "List the built-in CLI providers"
+      description: "Lists the built-in CLIs that harness.run runs, each also a provider of agent.run (Spec 091), with what a step of each one takes: the model protocols and effort levels of its adapter, its built-in tools, and the keys of agent.run whose capability it has. The list is fixed for the build of the server, and the response reads no file. Needs a signed-in user."
+      operationId: "listCliProviders"
+      tags:
+        - "dags"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The built-in CLI providers"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CliProviderListResponse"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /model-choices:
     get:
       summary: "List the model choices of a step"
@@ -16091,15 +16326,9 @@ paths:
         - name: consumer
           in: query
           required: true
-          description: "What uses the connection: chat.completion, or the CLI of an agent.run or harness.run step."
+          description: "What uses the connection: chat.completion, or the built-in CLI of an agent.run or harness.run step, which needs a model adapter (GET /cli-providers)."
           schema:
             type: string
-            enum:
-              - chat.completion
-              - claude
-              - codex
-              - opencode
-              - pi
       responses:
         "200":
           description: "The model choices"
@@ -17049,6 +17278,14 @@ components:
       in: query
       description: "Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does."
       required: false
+      schema:
+        type: string
+
+    GitHubAccountID:
+      name: accountId
+      in: path
+      description: "A GitHub account's numeric ID, as listSyncGitHubAccounts returns it"
+      required: true
       schema:
         type: string
 
@@ -22413,6 +22650,9 @@ components:
           description: "When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back."
         run:
           $ref: "#/components/schemas/DAGRunActivityRun"
+        workspace:
+          type: string
+          description: "The workspace of the run's DAG, from its `workspace` label; absent when the DAG has none"
       required:
         - changedAt
         - run
@@ -25811,6 +26051,18 @@ components:
         - username
         - password
 
+    DesktopAdministrators:
+      type: object
+      description: "The administrators that a desktop bind accepts"
+      properties:
+        usernames:
+          type: array
+          items:
+            type: string
+          description: "Usernames of the enabled administrators who sign in with a password"
+      required:
+        - usernames
+
     DesktopUserBinding:
       type: object
       description: "The binding of the desktop user, which Dagu Desktop records in its settings"
@@ -26655,6 +26907,7 @@ components:
         - file
         - calendar
         - a2a-publishing
+        - skill
 
     SyncItem:
       type: object
@@ -26964,6 +27217,100 @@ components:
       required:
         - success
 
+    SyncGitHubAccounts:
+      type: object
+      required:
+        - cloudConnected
+        - accounts
+      properties:
+        cloudConnected:
+          type: boolean
+          description: "Whether the server is connected to Dagu Cloud"
+        consoleUrl:
+          type: string
+          description: "Dagu Console's page that links GitHub accounts to the workspace, present while the server is connected to Dagu Cloud"
+        installUrl:
+          type: string
+          description: "Dagu Console's address that starts linking a GitHub account to the workspace on GitHub, present while the server is connected to Dagu Cloud"
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncGitHubAccount"
+
+    SyncGitHubAccount:
+      type: object
+      required:
+        - accountId
+        - login
+        - status
+      properties:
+        accountId:
+          type: string
+          description: "The GitHub account's numeric ID"
+        login:
+          type: string
+        status:
+          type: string
+          enum:
+            - connected
+            - needs_reconnect
+        statusReason:
+          type: string
+        connection:
+          type: string
+          description: "The name of the project's connection to the account, if it has one"
+        configureUrl:
+          type: string
+          description: "GitHub's page where the account's owner chooses the repositories that Dagu Cloud's GitHub App reaches, when Dagu Cloud names it"
+
+    SyncGitHubRepositories:
+      type: object
+      required:
+        - repositories
+      properties:
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncGitHubRepository"
+
+    SyncGitHubRepository:
+      type: object
+      required:
+        - fullName
+        - url
+        - defaultBranch
+        - private
+      properties:
+        fullName:
+          type: string
+          description: "owner/name"
+        url:
+          type: string
+          description: "The HTTPS URL that git sync takes as its repository"
+        defaultBranch:
+          type: string
+        private:
+          type: boolean
+
+    SyncGitHubConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - write
+      properties:
+        write:
+          type: boolean
+          description: "Whether the connection must be able to push"
+
+    SyncGitHubConnection:
+      type: object
+      required:
+        - connection
+      properties:
+        connection:
+          type: string
+          description: "The name of the project's connection to the account"
+
     SyncAuthConfig:
       type: object
       description: "Git authentication configuration"
@@ -26973,16 +27320,20 @@ components:
           enum:
             - token
             - ssh
+            - connection
+        connection:
+          type: string
+          description: "For type connection: the name of the project's GitHub connection, whose tokens Dagu Cloud hands out for the repository, which is then https://github.com/owner/name."
         token:
           type: string
           description: "Personal access token (write-only). An empty string clears it."
           writeOnly: true
         sshKeyPath:
           type: string
-          description: "Path to SSH private key on the server. Only the default project's git sync reads a key file; another project takes sshKey."
+          description: "Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only git_sync in config.yaml names a key file; an update takes sshKey, and refuses a key path."
         sshKey:
           type: string
-          description: "SSH private key in PEM form (write-only). An empty string clears it."
+          description: "SSH private key in PEM form (write-only). Unlike a key file, it never names a key in ssh-agent. An empty string clears it."
           writeOnly: true
         sshPassphrase:
           type: string
@@ -27056,6 +27407,13 @@ components:
           items:
             type: string
           description: "What a save that succeeded left undone, such as files of the default project that git_sync synced in a path the project took over and that could not be removed. Absent when there is none."
+        source:
+          type: string
+          x-go-type-skip-optional-pointer: true
+          enum:
+            - config
+            - settings
+          description: "Where the settings come from: config when git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them, which the API then does not change; settings when the UI or API set them. Absent from a remote node older than the field, whose default project's settings come from its config.yaml."
       required:
         - enabled
 
@@ -27537,11 +27895,13 @@ components:
 
     ConnectionProviderName:
       type: string
+      description: "github is a GitHub account that Dagu Cloud holds; git sync adds it to a project."
       enum:
         - google
         - oauth2
         - mcp
         - model
+        - github
 
     OAuthClientType:
       type: string
@@ -27846,7 +28206,6 @@ components:
         - workspace
         - provider
         - app
-        - grant
         - services
         - scopes
         - boundHosts
@@ -27872,7 +28231,8 @@ components:
           description: "model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect."
         grant:
           type: string
-          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers."
+          x-go-type-skip-optional-pointer: true
+          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. Absent for a github connection, whose grant Dagu Cloud holds."
           enum:
             - authorization_code
             - device_code
@@ -28000,9 +28360,10 @@ components:
 
     ModelAuth:
       type: string
-      description: "The header that carries a model connection's key: x-api-key, or Authorization with bearer."
+      description: "The header that carries a model connection's key: x-api-key, x-goog-api-key, or Authorization with bearer."
       enum:
         - x-api-key
+        - x-goog-api-key
         - bearer
 
     ModelProtocol:
@@ -28207,7 +28568,7 @@ components:
           description: "model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes."
         protocols:
           type: object
-          description: "model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, or openai-responses. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any."
+          description: "model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, openai-responses, or gemini-generate-content. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any."
           additionalProperties:
             $ref: "#/components/schemas/ModelProtocolRequest"
         modelsUrl:
@@ -28505,11 +28866,12 @@ components:
 
     ModelProtocolName:
       type: string
-      description: "The form of a model API: Anthropic Messages, OpenAI Chat Completions, or OpenAI Responses."
+      description: "The form of a model API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, or the Gemini API's generateContent."
       enum:
         - anthropic-messages
         - openai-chat
         - openai-responses
+        - gemini-generate-content
 
     EffortLevel:
       type: string
@@ -28520,6 +28882,97 @@ components:
         - high
         - xhigh
         - max
+
+    CliProviderListResponse:
+      type: object
+      required:
+        - providers
+      properties:
+        providers:
+          type: array
+          description: "The built-in CLIs, sorted by name."
+          items:
+            $ref: "#/components/schemas/CliProvider"
+
+    CliProvider:
+      type: object
+      description: "A built-in CLI of harness.run, which is also a provider of agent.run (Spec 091)."
+      required:
+        - name
+        - binary
+        - agentRun
+        - protocols
+        - agentRunKeys
+        - builtinTools
+      properties:
+        name:
+          type: string
+          description: "The provider name that a step gives the CLI."
+        binary:
+          type: string
+          description: "The program that a step of the CLI runs."
+        agentRun:
+          $ref: "#/components/schemas/CliAgentRun"
+        protocols:
+          type: array
+          description: "The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 \"Choosing the Protocol\"). Empty for a CLI with no adapter, which runs on its own sign-in."
+          items:
+            $ref: "#/components/schemas/CliProtocol"
+        agentRunKeys:
+          type: array
+          description: "The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 \"Capabilities\"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway."
+          items:
+            type: string
+        builtinTools:
+          type: array
+          description: "The built-in tools that an agent.run step of the CLI can turn on, in the order read, write, edit, search, shell (Spec 091 \"Built-in tools\"). Empty for a CLI that has none, or that cannot turn its own tools off."
+          items:
+            $ref: "#/components/schemas/CliBuiltinTool"
+
+    CliAgentRun:
+      type: string
+      description: "How agent.run runs the CLI: driven, as its section of Spec 091 states, or as a text agent, whose stdout is the result."
+      enum:
+        - driven
+        - text
+
+    CliProtocol:
+      type: object
+      required:
+        - protocol
+        - efforts
+      properties:
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+        efforts:
+          type: array
+          description: "The effort levels that the CLI accepts on a model connection of this protocol, from the lowest. Empty for a CLI that takes none."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
+
+    CliBuiltinTool:
+      type: object
+      required:
+        - name
+        - together
+      properties:
+        name:
+          $ref: "#/components/schemas/BuiltinToolName"
+        together:
+          type: array
+          description: "The other tools that the CLI turns on only together with this one, so a step that names this tool names them too."
+          items:
+            $ref: "#/components/schemas/BuiltinToolName"
+
+    BuiltinToolName:
+      type: string
+      description: "A built-in tool of an agent.run step (Spec 090 \"The builtin category\")."
+      enum:
+        - read
+        - write
+        - edit
+        - search
+        - shell
 
     ModelChoiceListResponse:
       type: object
@@ -28536,7 +28989,7 @@ components:
           description: "The model of the llm block when it names one model and llmConnection. Absent otherwise."
         efforts:
           type: array
-          description: "The effort levels the consumer accepts, from the lowest. Empty for chat.completion, which takes thinking instead."
+          description: "The effort levels the consumer accepts on any of its protocols, from the lowest, as validation checks a step whose connection it does not read. A connection that the step can use lists those of its protocol. Empty for chat.completion, which takes thinking instead."
           items:
             $ref: "#/components/schemas/EffortLevel"
         aliases:
@@ -28556,6 +29009,7 @@ components:
         - name
         - preset
         - allowedModels
+        - efforts
         - models
         - truncated
       properties:
@@ -28573,6 +29027,11 @@ components:
           description: "The model IDs that requests may name. Empty allows every model."
           items:
             type: string
+        efforts:
+          type: array
+          description: "The effort levels that the consumer accepts on protocol, from the lowest. Empty when the step cannot use the connection, and for chat.completion."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
         models:
           type: array
           description: "The models of the stored catalog, in the provider's order. Empty for a connection with no models URL, or before a good read."
@@ -28600,7 +29059,7 @@ components:
           description: "The provider's name for people. Absent when it gives none."
         efforts:
           type: array
-          description: "The effort levels that both the consumer and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model."
+          description: "The effort levels that both the consumer, on the protocol of the connection, and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model."
           items:
             $ref: "#/components/schemas/EffortLevel"
 
@@ -29209,7 +29668,7 @@ components:
       properties:
         keyPath:
           type: string
-          description: "Path of the private key, read on the host that opens the connection"
+          description: "Path of the private key, or of the public key of a key that ssh-agent holds, read on the host that opens the connection"
         keySecret:
           type: string
           description: "Secret reference of the private key"

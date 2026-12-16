@@ -16,9 +16,11 @@ stream ZIP files. A `chat.completion` step uses skills as
 [Spec 090](090-agent-tools.md#skills) states, also on a worker, an `agent.run` step of `claude`
 mounts them in a local run as [Spec 091](091-agent-node.md#skills-of-claude) states, the tool bridge
 of an `agent.run` step of `codex` serves them in a local run as
-[Spec 091](091-agent-node.md#the-provider-codex) states, and `dagu validate` refuses a skill with an
-error. The Skills page of [User interface](#user-interface) lists, shows, edits, deletes and
-downloads skills.
+[Spec 091](091-agent-node.md#the-provider-codex) states, a `harness.run` step copies them into its
+working directory for any provider that runs on the host as [Spec 067](067-harness.md#skills)
+states, and `dagu validate` refuses a skill with an error. The Skills page of [User interface](#user-interface) lists, imports, shows, edits, deletes and
+downloads skills. The MCP tools read and change skills through the routes of [The API](#the-api), as
+[Spec 021](021-mcp-read-tool.md) and [Spec 022](022-mcp-change-tool.md#skill-changes) state.
 
 ## Scope
 
@@ -33,11 +35,11 @@ This spec defines:
 
 This spec does not define:
 
-- the use of a skill by a step: the `skills` key, `chat.completion` and `agent.run`
+- the use of a skill by a step: the `skills` key, `chat.completion`, `agent.run` and `harness.run`
 - the record of the version of a skill that a run uses, and its transfer to a worker. See
   [Spec 090](090-agent-tools.md#skill-list) and [Spec 091](091-agent-node.md#skills).
 - `dagu validate` for skills. See [Spec 090](090-agent-tools.md#skill-errors).
-- the upload of a ZIP file, a command that checks a skill, and the other items of [Open items](#open-items)
+- a command that checks a skill and the other items of [Open items](#open-items)
 
 ## Goal
 
@@ -52,7 +54,6 @@ can share the folder.
 
 - Spec 090: Agent Tools
 - Spec 091: Agent Node
-- Spec 092: Agent Runs on Workers
 - Spec 093: Model Connections
 
 ## Terms
@@ -210,7 +211,9 @@ Instances can also each keep their own copy of the DAGs directory and sync the c
 Each copy then has its own lock, so the lock and the precondition guard the writes to one copy only.
 Two instances can each accept a write with the same hash. Dagu does not merge the two changes: the
 git sync meets them as changes of any other file of the DAGs directory and settles them by its own
-rules. Each instance then reads the files that the sync leaves, with their hash.
+rules. Each instance then reads the files that the sync leaves, with their hash. Dagu's Git Sync
+lists each file that a skill can hold as an item of the kind `skill`, also one made on this instance
+that the repository does not have yet, and keeps its execute bit.
 
 A read can use a cache in the process. The key of the cache is the path of the folder and the data of
 each entry: the path, the kind, the mode, the size, the modification time and, on Linux and macOS,
@@ -232,8 +235,9 @@ before the rename. It refuses the request with the status 400 and the rule `fold
 `symlink`, and it changes nothing. A delete can remove a link at the end of the path, and never its
 target. A client that sends the hash of such a skill gets the same refusal.
 
-A change of several files is several writes. A client writes the files of `references/`,
+A client editing individual files writes the files of `references/`,
 `assets/` and `scripts/` first and `SKILL.md` last. Each write returns the new hash.
+A whole-skill import publishes all files of one skill together.
 
 A reader tolerates a skill that a writer changes at the same time. It lists the folder, reads the files and lists the
 folder again. When the two lists differ, the reader starts again, at most 4 times. A skill that
@@ -278,12 +282,12 @@ The text has no other line.
 ### Preconditions and conflicts
 
 Every write of the API carries the precondition of the client. Here a write is every route that
-changes a skill: both `PUT` routes and both `DELETE` routes.
+changes a skill, including the whole-skill import.
 
 - `If-Match: <hash>` applies the write only when the skill still has this hash. The value can be in a
   pair of quotes, and a prefix `W/` is ignored. A value that is not 64 hexadecimal characters gives 400.
 - `If-None-Match: *` applies the write only when the skill folder does not exist. This creates a skill.
-  Of the writes, only `PUT /skills/{name}` accepts this header. Another value, or the header on
+  Only `PUT /skills/{name}` and `POST /skills/{name}/import` accept this header. Another value, or the header on
   another write, gives 400. So a delete and a file write need `If-Match`.
 
 A write with both headers gives 400.
@@ -335,7 +339,8 @@ signed-in user when authentication is on. A write, a delete and a file write nee
 role or above, and the permission `write_dags`.
 
 A JSON body of a skill route has a closed schema. An unknown field gives the status 400, and so
-does a second JSON value after the first. A JSON body above 8 MiB gives the status 413. The check applies to every `Content-Type`. The error never quotes
+does a second JSON value after the first. A JSON body above 8 MiB gives the status 413,
+except for a whole-skill import, whose limit is 24 MiB including base64 encoding. The check applies to every `Content-Type`. The error never quotes
 a value of the body. A request for a remote node gets the check of that node. The body of
 `PUT /skills/{name}/files` is the bytes of the file, with the type `application/octet-stream`.
 Another type, or none, gives 400. An empty body writes an empty file, such as a `.gitkeep`, whatever
@@ -346,6 +351,7 @@ its type.
 | `GET /skills` | List the folders of the skills directory, sorted by name. |
 | `GET /skills/{name}` | Read one skill: the raw `SKILL.md`, the hash, the files, the errors and the warnings. |
 | `PUT /skills/{name}` | Create or replace `SKILL.md`. Body `{content}`. |
+| `POST /skills/{name}/import` | Validate or publish one complete skill. Body `{files: [{path, content}]}`. |
 | `DELETE /skills/{name}` | Delete the whole folder with every file. |
 | `GET /skills/{name}/files?path=` | Stream one file, exactly as stored. The header `ETag` holds the hash. |
 | `PUT /skills/{name}/files?path=` | Write one file of `references/`, `assets/` or `scripts/`. The body holds the bytes. |
@@ -393,6 +399,14 @@ limits. It also refuses a file of `references/` or `scripts/` that is not UTF-8.
 the issues in `issues`. A write can leave the skill with another error, for example a file at the root
 that a person added. Such a write succeeds, and the result lists the error.
 
+For an import, each path is relative to the skill folder and each content value is base64.
+The files MUST include `SKILL.md` and pass all folder and format checks. Paths cannot contain
+a colon or repeat, including with different case. With `dryRun=true` the server checks the
+precondition and returns the proposed `SkillWriteResult` without publishing it. A write checks
+the precondition again under the skill lock. A replacement removes files absent from the request.
+The server refuses replacement with 409 when the filesystem cannot exchange folders atomically
+or the existing skill has errors. Links give 400.
+
 The status codes:
 
 | Status | Code | Case |
@@ -407,8 +421,8 @@ A path MUST be relative, with `/` separators, and without an empty, `.` or `..` 
 reads or writes a file outside the folder of the skill. The name of a skill in a route MUST be a
 folder name: no separator, no leading dot, at most 255 bytes. A new skill MUST follow the name rule.
 
-The API writes an audit event for each change: `skill_update`, `skill_delete`, `skill_file_write`,
-`skill_file_delete` and `skill_download`. The resource of the event has the type `skill` and the
+The API records `skill_import`, `skill_update`, `skill_delete`, `skill_file_write`,
+`skill_file_delete` and `skill_download` in the audit log. The resource of the event has the type `skill` and the
 name of the skill as its ID.
 
 ## Download as ZIP
@@ -452,7 +466,8 @@ resource ID is the name when it holds one skill.
 
 ## User interface
 
-The sidebar has a page **Skills** next to Library. It works on the skills of the selected project
+The sidebar lists **Skills** under **Resources**. The Skills section of a chat or agent step
+links to the same page in a new tab. The page works on the skills of the selected project
 through the API, also on a remote node.
 
 - The page lists the skills by name, with the description, the errors and the warnings that the API
@@ -460,6 +475,11 @@ through the API, also on a remote node.
 - A skill opens on its own page. The page shows `SKILL.md`, the list of the files and the errors
   and the warnings of the skill. A file that the API marks as text opens in the editor. Another
   file shows its size only.
+- Markdown preview renders the current text, including unsaved edits, without the YAML front
+  matter. Relative links open files in the same skill. The preview displays local raster images,
+  remote images as alt text and fenced blocks as code. Switching views preserves the draft and
+  undo history. In either view, Cmd+S on macOS and Ctrl+S on Windows and Linux save the open
+  file when **Save** is enabled.
 - A user who may write a skill, as [The API](#the-api) states, can create a skill, edit `SKILL.md`
   and the text files, add a file, replace a file with a file from the computer, delete a file and
   delete the skill. Other users see the skill read-only.
@@ -472,6 +492,14 @@ through the API, also on a remote node.
   saved. The address of a skill names its project, and a change never moves to the skill of the
   same name in another project or on another node.
 - The delete of a skill and of a file asks first, and the question names the skill or the file.
+- **Add skill** accepts a Markdown file, folder, ZIP or public GitHub URL. The page also accepts
+  local files and folders by drag and drop. The browser reads GitHub files at one commit.
+  A repository search skips skill definitions under `testdata`, `fixtures` and `__fixtures__`.
+  An explicit GitHub folder URL includes those definitions. The browser finds skills by
+  `SKILL.md` and shows the included and skipped files. Only new skills are selected by default.
+  The user chooses each replacement and reviews the files it removes.
+  The page checks every selected skill with a dry run before the user confirms. The page stops
+  at the first failed write and reports any skills already imported.
 - The page downloads one skill, or the skills that the user picks, as a ZIP file. It refuses a file
   above 4 MiB and a download of more than 100 skills before it sends a request.
 
@@ -599,6 +627,8 @@ The binary-level tests are in `conformance/spec096_skills/`. The unit tests are 
 | `TestDeleteRemovesTheLockFolder` (unit) | A delete removes the lock folder of the skill. |
 | `TestDeleteRemovesWhatEarlierDeletesLeft` (unit) | A delete removes the hidden folders that earlier deletes left. |
 | `TestClosedBodyMiddleware` (unit) | A skills body with an unknown field, a wrong type, a second JSON value or more than 8 MiB is refused for every `Content-Type`, and the error quotes no value. A file body passes as `application/octet-stream` only, and an empty body passes with any type. |
+| `TestSkillImport` (unit) | A dry run leaves the name free. Import preserves binary files and refuses to create a second copy. |
+| `TestImportSkill` (unit) | Invalid files and stale hashes leave the old folder intact. A replacement removes absent files. |
 | `TestSkillsPutNeedsAPrecondition` (unit) | `PUT /skills/{name}` gives 428 with no precondition and 400 for an `If-Match` that is not 64 hexadecimal characters. |
 | `TestSkillsPutChainAndConflict` (unit) | A create, an update with the hash, a stale hash and a change on disk give 200 or 409 with the current hash. An invalid `SKILL.md` gives 400 with its rules. |
 | `TestSkillsFiles` (unit) | The file routes chain the hashes, write and read an empty file, apply the rules of the folder, the 4 MiB limit and the preconditions, and delete an entry that breaks the layout. |
@@ -621,7 +651,6 @@ The binary-level tests are in `conformance/spec096_skills/`. The unit tests are 
 
 ## Open items
 
-- The upload of a ZIP file to create or replace skills (import).
 - A command `dagu skills validate` that checks a folder without a DAG.
 - Extra skill directories, such as `.agents/skills`, with an explicit key in the configuration file.
   A skill name in two directories is then an error, not a choice of one.

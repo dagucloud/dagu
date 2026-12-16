@@ -128,24 +128,24 @@ func newConnectionRun(t *testing.T) connectionRun {
 			"unlabeled": {Name: "unlabeled", Connections: []ir.ConnectionRef{{Name: "notify"}}},
 			"models": {
 				Name:        "models",
-				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
 			"inherits": {
 				Name:                 "inherits",
 				LLM:                  &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
-				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
 			"mixed": {
 				Name:                 "mixed",
 				LLM:                  &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
-				Connections:          []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerCodex}}},
-				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+				Connections:          []ir.ConnectionRef{{Name: "work", Consumers: []string{"codex"}}},
+				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
 			"docs-inherits": {
 				Name:                 "docs-inherits",
 				LLM:                  &ir.LLMConfig{Connection: "docs"},
 				MCPConnections:       []ir.ConnectionRef{{Name: "docs", Consumers: []string{connection.ConsumerMCPServers}}},
-				InheritedConnections: []ir.ConnectionRef{{Name: "docs", Consumers: []string{connection.ConsumerClaude}}},
+				InheritedConnections: []ir.ConnectionRef{{Name: "docs", Consumers: []string{"claude"}}},
 			},
 		},
 	}

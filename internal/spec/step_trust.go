@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
@@ -177,8 +176,6 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 		errs = append(errs, foreachBodyTrustErrors(ts.path, step)...)
 	}
 
-	errs = append(errs, validateAgentOutputReferences(dag, steps)...)
-
 	// An empty list also makes the step scope; JSON keeps only this flag of it.
 	dag.SecretStepScope = dag.HasSecretStepScope()
 	for _, ts := range steps {
@@ -329,191 +326,6 @@ func eachString(v reflect.Value, visit func(string)) {
 	}
 }
 
-// validateAgentOutputReferences rejects a reference to an output of an
-// agent.run step in a field whose text runs as a command (Spec 104), and a
-// reference by name to a variable that holds such an output: the output:
-// variable of the step, or an env entry set from the output. Dagu writes the
-// value into that text, so the value would run as code with the rights of the
-// worker. Only a plain $NAME that Dagu leaves to the shell stays valid. The
-// prompt and the system text of an agent.run step take no such reference in
-// any form, since the model reads them, and neither do the fixed inputs of the
-// DAG tools in its with.dags.
-func validateAgentOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorList {
-	scopes := agentOutputScopes(steps)
-	if !slices.ContainsFunc(slices.Collect(maps.Values(scopes)), outputScope.hasSources) {
-		return nil
-	}
-	byPath := agentEnvVariables(steps, scopes)
-	var errs ir.ErrorList
-	reported := make(map[string]struct{})
-	report := func(field ReferenceField, what, source, hint string) {
-		key := field.OwnerStepPath + "\x00" + what
-		if _, done := reported[key]; done {
-			return
-		}
-		reported[key] = struct{}{}
-		advice := hint + " in a run that sh or bash runs on this host"
-		if field.agentText {
-			advice = "the prompt and the system text of agent.run take no data of an agent.run step"
-			if field.fixedToolInput {
-				advice = "a fixed input of a DAG tool of agent.run takes no data of an agent.run step"
-			}
-		}
-		errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
-			fmt.Errorf("step %q refers to %s, data of the agent.run step %q: %s",
-				field.OwnerStepName, what, source, advice)))
-	}
-	for _, field := range ReferenceFields(dag) {
-		if field.OwnerStepPath == "" || !field.runsAsCommand() && !field.agentText {
-			continue
-		}
-		scope := scopes[field.OwnerStepPath]
-		for _, ref := range field.Field.StepTextReferences(field.Value) {
-			if source, ok := scope.sources[ref.StepName]; ok {
-				report(field, ref.Expression, source, `make it the whole value of an env entry, and read it as "$NAME"`)
-			}
-		}
-		owner := byPath[field.OwnerStepPath]
-		leftToShell := field.Field.ReachesShell() && owner.step != nil && shellReadsNames(dag, owner.step)
-		for _, name := range cmnvalue.InsertedEnvNames(field.Value, leftToShell) {
-			source, ok := scope.variables[name]
-			if !ok {
-				source, ok = owner.env[name]
-			}
-			if ok {
-				report(field, fmt.Sprintf("the variable %q", name), source, fmt.Sprintf(`read it as "$%s"`, name))
-			}
-		}
-	}
-	return errs
-}
-
-// outputScope holds the agent.run steps whose data a step can refer to.
-// sources maps the name and the ID of each to its name, and variables maps
-// the output: variable of each to its name.
-type outputScope struct {
-	sources   map[string]string
-	variables map[string]string
-}
-
-func (s outputScope) hasSources() bool { return len(s.sources) > 0 }
-
-// with returns a copy of s that also holds each agent.run step of steps.
-func (s outputScope) with(steps []*ir.Step) outputScope {
-	scope := outputScope{sources: maps.Clone(s.sources), variables: maps.Clone(s.variables)}
-	for _, step := range steps {
-		if step.AgentRun == nil {
-			continue
-		}
-		scope.sources[step.Name] = step.Name
-		if step.ID != "" {
-			scope.sources[step.ID] = step.Name
-		}
-		if step.Output != "" {
-			scope.variables[step.Output] = step.Name
-		}
-	}
-	return scope
-}
-
-// agentOutputScopes maps the path of each step, foreach body steps at any
-// depth included, to its outputScope: the steps and handlers of the DAG, and
-// for a body step also the steps of each body that holds it (Spec 018, "Body
-// Step Scope").
-func agentOutputScopes(steps []trustStep) map[string]outputScope {
-	top := make([]*ir.Step, 0, len(steps))
-	for _, ts := range steps {
-		top = append(top, ts.step)
-	}
-	scopes := make(map[string]outputScope)
-	var walk func(path string, step *ir.Step, scope outputScope)
-	walk = func(path string, step *ir.Step, scope outputScope) {
-		scopes[path] = scope
-		if step.Foreach == nil {
-			return
-		}
-		body := make([]*ir.Step, 0, len(step.Foreach.Steps))
-		for i := range step.Foreach.Steps {
-			body = append(body, &step.Foreach.Steps[i])
-		}
-		bodyScope := scope.with(body)
-		for i, bodyStep := range body {
-			walk(fmt.Sprintf("%s.foreach.steps[%d]", path, i), bodyStep, bodyScope)
-		}
-	}
-	empty := outputScope{sources: map[string]string{}, variables: map[string]string{}}
-	topScope := empty.with(top)
-	for _, ts := range steps {
-		walk(ts.path, ts.step, topScope)
-	}
-	return scopes
-}
-
-// shellReadsNames reports whether Dagu leaves a plain $NAME in the run or the
-// script of step to the shell: the step runs a command on its host, and its
-// shell, or else the shell of the DAG, is sh, bash or another POSIX shell.
-func shellReadsNames(dag *ir.DAG, step *ir.Step) bool {
-	switch step.ExecutorConfig.Type {
-	case "", "command", "shell":
-	default:
-		return false
-	}
-	shell := step.Shell
-	if shell == "" {
-		shell = dag.Shell
-	}
-	return cmdutil.IsUnixLikeShell(shell) || cmdutil.IsNixShell(shell)
-}
-
-// agentEnvStep is a step with the names of its env entries that hold data of
-// an agent.run step, each with that step.
-type agentEnvStep struct {
-	step *ir.Step
-	env  map[string]string
-}
-
-// agentEnvVariables maps the path of each step, foreach body steps at any
-// depth included, to the step and its env entries that hold data of an
-// agent.run step in the outputScope of the step in scopes. A body step also
-// gets the env of its foreach step.
-func agentEnvVariables(steps []trustStep, scopes map[string]outputScope) map[string]agentEnvStep {
-	byPath := make(map[string]agentEnvStep)
-	var walk func(path string, step *ir.Step, inherited map[string]string)
-	walk = func(path string, step *ir.Step, inherited map[string]string) {
-		env := maps.Clone(inherited)
-		if env == nil {
-			env = make(map[string]string)
-		}
-		scope := scopes[path]
-		for i, entry := range step.Env {
-			name, value, _ := strings.Cut(entry, "=")
-			for _, ref := range cmnvalue.StepEnvField(fmt.Sprintf("%s.env[%d]", path, i)).StepTextReferences(value) {
-				if source, ok := scope.sources[ref.StepName]; ok {
-					env[name] = source
-				}
-			}
-			for _, ref := range cmnvalue.InsertedEnvNames(value, false) {
-				if source, ok := scope.variables[ref]; ok {
-					env[name] = source
-				} else if source, ok := env[ref]; ok {
-					env[name] = source
-				}
-			}
-		}
-		byPath[path] = agentEnvStep{step: step, env: env}
-		if step.Foreach == nil {
-			return
-		}
-		for i := range step.Foreach.Steps {
-			walk(fmt.Sprintf("%s.foreach.steps[%d]", path, i), &step.Foreach.Steps[i], env)
-		}
-	}
-	for _, ts := range steps {
-		walk(ts.path, ts.step, nil)
-	}
-	return byPath
-}
-
 // withWrittenEnv returns fields with the DAG's own env entries as written.
 // Loading resolves them from the process environment, which holds the value of
 // an env secret, so a loaded value may no longer name the secret it read.
@@ -629,8 +441,9 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 	reported := make(map[string]struct{})
 	for _, field := range fields {
 		// validateToolInputSecrets refuses each secret in a fixed tool input,
+		// and validateCLIMCPSecrets each in an inline entry of a CLI step,
 		// whatever the step lists.
-		if field.fixedToolInput {
+		if field.fixedToolInput || field.cliMCPCredential {
 			continue
 		}
 		if agentPath != "" && field.OwnerStepPath == agentPath {
