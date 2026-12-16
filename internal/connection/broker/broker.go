@@ -712,9 +712,11 @@ func (b *Broker) cloudToken(
 	if b.cloud == nil {
 		return connection.AccessToken{}, nil, refreshFailed(conn, cloudconn.ErrNotConnected.Error())
 	}
-	ctx, cancel := context.WithTimeout(ctx, b.locks.StaleThreshold()/2)
+	// The bound covers the call alone, so a failure is still recorded
+	// after the call timed out.
+	callCtx, cancel := context.WithTimeout(ctx, b.locks.StaleThreshold()/2)
 	defer cancel()
-	token, err := b.cloud.Token(ctx, cloudconn.TokenRequest{
+	token, err := b.cloud.Token(callCtx, cloudconn.TokenRequest{
 		Provider:  conn.Provider,
 		AccountID: conn.CloudAccount,
 		Resource:  req.resource,

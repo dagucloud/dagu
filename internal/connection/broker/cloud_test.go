@@ -55,6 +55,20 @@ func TestCloudToken(t *testing.T) {
 
 // Dagu Cloud's refusal of the account marks the connection as needing a
 // reconnect. The connection still asks, and the token Dagu Cloud hands out
+// A Dagu Cloud that does not answer in time fails the request, and the
+// failure is recorded for the repository like any other.
+func TestCloudTokenTimesOut(t *testing.T) {
+	t.Parallel()
+	f, conn := newCloudFixture(t)
+	cloud := &fakeCloud{hang: true}
+
+	_, _, err := f.process(t, cloud.use, shortTokenCalls).Token(f.ctx(t), conn, "acme/dags", minTTL)
+	require.ErrorIs(t, err, broker.ErrRefreshFailed)
+	state, err := f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.NotEmpty(t, state.RefreshErrors["acme/dags"].Reason)
+}
+
 // once someone reconnects the account in Dagu Console restores it.
 func TestCloudTokenReconnect(t *testing.T) {
 	t.Parallel()
@@ -138,16 +152,22 @@ type fakeCloud struct {
 	answer func(n int, req cloudconn.TokenRequest) (cloudconn.Token, error)
 
 	mu       sync.Mutex
+	// hang makes each request wait until its context ends.
+	hang bool
 	requests []cloudconn.TokenRequest
 }
 
-func (c *fakeCloud) Token(_ context.Context, req cloudconn.TokenRequest) (cloudconn.Token, error) {
+func (c *fakeCloud) Token(ctx context.Context, req cloudconn.TokenRequest) (cloudconn.Token, error) {
 	c.mu.Lock()
 	c.requests = append(c.requests, req)
 	n := len(c.requests)
 	c.mu.Unlock()
 	return c.answer(n, req)
 }
+	if c.hang {
+		<-ctx.Done()
+		return cloudconn.Token{}, ctx.Err()
+	}
 
 // use makes a broker ask c.
 func (c *fakeCloud) use(cfg *broker.Config) {
