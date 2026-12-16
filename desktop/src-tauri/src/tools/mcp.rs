@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use jsonc_parser::ParseOptions;
-use jsonc_parser::cst::{CstInputValue, CstRootNode};
+use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::State;
@@ -535,18 +535,51 @@ fn parse_json(data: Option<&[u8]>, servers: &str) -> Result<CstRootNode, String>
         Some(data) => std::str::from_utf8(data).map_err(|err| err.to_string())?,
         None => "{}",
     };
-    let config =
-        CstRootNode::parse(text, &ParseOptions::default()).map_err(|err| err.to_string())?;
+    // Comments and trailing commas only: the clients read the rest as JSON,
+    // and an edit keeps a looser text as unreadable as it was.
+    let options = ParseOptions {
+        allow_comments: true,
+        allow_trailing_commas: true,
+        allow_loose_object_property_names: false,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
+    };
+    let config = CstRootNode::parse(text, &options).map_err(|err| err.to_string())?;
     let Some(object) = config.object_value() else {
         return Err("it is not a JSON object".to_owned());
     };
+    // A client takes the last of two members with one name, and an edit
+    // changes the first.
+    if members_named(&object, servers) > 1 {
+        return Err(format!("it has {servers} twice"));
+    }
     if object
         .get(servers)
         .is_some_and(|_| object.object_value(servers).is_none())
     {
         return Err(format!("{servers} is not a JSON object"));
     }
+    if object
+        .object_value(servers)
+        .is_some_and(|servers| members_named(&servers, SERVER) > 1)
+    {
+        return Err(format!("{servers} has {SERVER} twice"));
+    }
     Ok(config)
+}
+
+/// Returns how many members of object have name.
+fn members_named(object: &CstObject, name: &str) -> usize {
+    object
+        .properties()
+        .iter()
+        .filter(|member| member.decoded_name().as_deref() == Some(name))
+        .count()
 }
 
 /// Returns value as a value of a JSON configuration.
@@ -742,30 +775,39 @@ mod tests {
         assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["Cursor"]);
     }
 
-    // A configuration that cannot take Dagu, such as one whose servers are
-    // not an object, stays as it is, and no key is created.
+    // A configuration that cannot take Dagu as its client reads it stays as
+    // it is, and no key is created.
     #[test]
     fn set_up_leaves_an_unreadable_configuration() {
-        let desktop = Desktop::new(PROFILE, api_keys);
-        let home = TestDir::new();
-        fs::create_dir(home.0.join(".claude")).unwrap();
-        let config = home.0.join(".claude.json");
-        let before = "// my settings\n{\"mcpServers\": []}";
-        fs::write(&config, before).unwrap();
+        for before in [
+            // Its servers are not an object.
+            "// my settings\n{\"mcpServers\": []}",
+            // JSON.parse refuses a missing comma.
+            "{\"theme\": \"dark\" \"mcpServers\": {}}",
+            // The client reads the last of two members, an edit the first.
+            "{\"mcpServers\": {}, \"mcpServers\": {}}",
+            "{\"mcpServers\": {\"dagu\": {}, \"dagu\": {}}}",
+        ] {
+            let desktop = Desktop::new(PROFILE, api_keys);
+            let home = TestDir::new();
+            fs::create_dir(home.0.join(".claude")).unwrap();
+            let config = home.0.join(".claude.json");
+            fs::write(&config, before).unwrap();
 
-        let err = set_up(
-            &home.0,
-            &desktop.dir.0,
-            &home.0.join("app-dagu"),
-            &desktop.locator(),
-            "claude-code",
-            "viewer",
-        )
-        .unwrap_err();
+            let err = set_up(
+                &home.0,
+                &desktop.dir.0,
+                &home.0.join("app-dagu"),
+                &desktop.locator(),
+                "claude-code",
+                "viewer",
+            )
+            .unwrap_err();
 
-        assert!(err.starts_with("Cannot add Dagu to"), "{err}");
-        assert_eq!(fs::read_to_string(&config).unwrap(), before);
-        assert!(desktop.received.try_recv().is_err());
+            assert!(err.starts_with("Cannot add Dagu to"), "{before}: {err}");
+            assert_eq!(fs::read_to_string(&config).unwrap(), before);
+            assert!(desktop.received.try_recv().is_err(), "{before}");
+        }
     }
 
     // An error about a configuration names the line, never its text, which
