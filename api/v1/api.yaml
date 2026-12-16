@@ -27288,6 +27288,7 @@ components:
 
     SyncGitHubConnectionRequest:
       type: object
+      additionalProperties: false
       required:
         - write
       properties:
