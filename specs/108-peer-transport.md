@@ -1311,11 +1311,10 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
   of [Messages](#messages).
 - A coordinator that does not answer within the dial timeout gets that
   message, not a transport error.
-- A worker with projects on fails a coordinator that answers its call
-  without projects, as one older than the worker does, with the reason the
-  worker logs when it takes no task from it. The call's answer says whether
-  the coordinator serves projects; a worker that does not read it checks
-  as before.
+- A worker fails a coordinator that answers its call without projects,
+  as one older than v3.0 does, with the reason the worker logs when it
+  takes no task from it. The call's answer says whether the coordinator
+  serves projects; a worker older than v3.0 does not read it.
 - It never enrolls, never consumes an invite, registers no worker, takes no
   task, and opens or ends no h2c window. Over h2c, the coordinator lists the
   host among its [h2c callers](#h2c-callers), as for any call that is not a
