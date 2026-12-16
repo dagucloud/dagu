@@ -25,7 +25,7 @@ import {
   type InventoryDefaults,
   type InventoryRecord,
 } from './inventoryChanges';
-import { Field } from './FormField';
+import { CredentialsHint, Field } from './FormField';
 import { RefusalNotice } from './RefusalNotice';
 
 /** The fields the form shows. Other defaults are kept as they are. */
@@ -141,6 +141,7 @@ export function InventoryDialog({
                 onChange={(e) => set('port')(e.target.value)}
               />
             </Field>
+            <CredentialsHint />
             <Field label="Key file">
               <Input
                 placeholder="~/.ssh/id_ed25519"

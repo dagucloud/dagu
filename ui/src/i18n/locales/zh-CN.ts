@@ -3488,6 +3488,9 @@ export const baseChinese = {
   'Key secret': '密钥的 Secret',
   'Password secret': '密码的 Secret',
   'Passphrase secret': '口令的 Secret',
+  'Signs in with': '登录方式',
+  'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects':
+    '发起连接的主机上 ~/.ssh 中的默认密钥，然后是 ssh-agent 中的密钥',
   'Host key': '主机密钥',
   'Strict checking': '严格检查',
   'Off: any key is accepted': '关闭：接受任何密钥',

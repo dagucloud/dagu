@@ -3625,6 +3625,9 @@ export const baseJapanese = {
   'Key secret': '鍵のシークレット',
   'Password secret': 'パスワードのシークレット',
   'Passphrase secret': 'パスフレーズのシークレット',
+  'Signs in with': 'サインイン方法',
+  'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects':
+    '接続するホストの ~/.ssh にある既定の鍵、次に ssh-agent の鍵',
   'Host key': 'ホスト鍵',
   'Strict checking': '厳密な検証',
   'Off: any key is accepted': 'オフ：どの鍵も受け入れます',
