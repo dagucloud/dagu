@@ -137,10 +137,12 @@ pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
 
 /// Shows path, an absolute path, in the file manager: selected in Finder on
 /// macOS, else the folder itself or the folder that holds the file. A path
-/// that does not exist yet shows the nearest folder above it that does.
+/// that does not exist yet shows the nearest folder above it that does,
+/// or the file that stands in its way.
 pub(crate) fn reveal(path: &Path) -> io::Result<()> {
     match path.ancestors().find(|found| found.exists()) {
-        Some(found) if found == path => select(path),
+        // Opening a file would launch it.
+        Some(found) if found == path || !found.is_dir() => select(found),
         Some(folder) => open(folder),
         None => Err(io::Error::from(io::ErrorKind::NotFound)),
     }
