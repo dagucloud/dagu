@@ -51,16 +51,17 @@ func (f *connectionsFixture) getConnection(ctx context.Context, ws, name string)
 	return apigen.Connection(resp.(apigen.GetConnection200JSONResponse)), nil
 }
 
-// An admin adds a shared key and shares it with workspaces. Each gets a
+// An admin adds a shared key and shares it with projects. Each gets a
 // connected connection of the key's name that holds no key and shows the
-// key's preset and name, and the share list names them. A workspace with a
+// key's preset and name, and the share list names them. A project with a
 // connection of the name, also one on the key, refuses the share, named,
-// and so does all projects while projects are off. No response or audit
-// entry holds the key.
+// and a missing project refuses it too. No response or audit entry holds
+// the key.
 func TestShareSharedKey(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
+	registerProject(t, f.dataDir, "dev")
 	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 
 	_, err := f.createSharedKey(opsManager(), &apigen.CreateOAuthAppRequest{Name: "openai-team", Preset: new("openai"), Key: new(testModelKey)})
@@ -76,9 +77,9 @@ func TestShareSharedKey(t *testing.T) {
 
 	_, err = f.share(opsManager(), app.Id, "ops")
 	requireForbidden(t, err)
-	shared, err := f.share(admin, app.Id, "ops", "global")
+	shared, err := f.share(admin, app.Id, "ops", "default")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ops", "global"}, shared)
+	assert.Equal(t, []string{"ops", "default"}, shared)
 	conn, err := f.getConnection(opsManager(), "ops", "openai-team")
 	require.NoError(t, err)
 	assert.Equal(t, app.Id, conn.App)
@@ -92,15 +93,15 @@ func TestShareSharedKey(t *testing.T) {
 
 	listed, err := f.api.ListOAuthAppShares(admin, apigen.ListOAuthAppSharesRequestObject{AppId: app.Id})
 	require.NoError(t, err)
-	assert.Equal(t, apigen.ListOAuthAppShares200JSONResponse{All: false, Projects: []string{"global", "ops"}}, listed)
+	assert.Equal(t, apigen.ListOAuthAppShares200JSONResponse{All: false, Projects: []string{"default", "ops"}}, listed)
 
 	_, err = f.share(admin, app.Id, "ops")
 	requireStatus(t, http.StatusConflict, err)
 	assert.ErrorContains(t, err, "ops")
 	_, err = f.api.ShareOAuthApp(admin, apigen.ShareOAuthAppRequestObject{AppId: app.Id, Body: &apigen.ShareOAuthAppRequest{All: new(true)}})
-	requireStatus(t, http.StatusBadRequest, err)
+	requireStatus(t, http.StatusConflict, err)
 	_, err = f.share(admin, app.Id, "dev", "absent")
-	requireStatus(t, http.StatusNotFound, err)
+	requireStatus(t, http.StatusBadRequest, err)
 
 	_, err = f.api.CreateConnection(admin, apigen.CreateConnectionRequestObject{
 		Params: apigen.CreateConnectionParams{Workspace: new("dev")},

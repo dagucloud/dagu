@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
@@ -47,7 +47,7 @@ func TestModelCatalogConfiguration(t *testing.T) {
 		connection.ProtocolOpenAIChat: {BaseURL: provider.URL + "/v1", Auth: connection.AuthBearer},
 	}
 	conn, err := store.Create(server.Context, &connection.Connection{
-		Workspace: secret.GlobalWorkspace, Name: "local", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Workspace: project.DefaultName, Name: "local", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "vllm", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)

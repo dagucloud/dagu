@@ -110,39 +110,3 @@ func TestUsers_ProjectGrants(t *testing.T) {
 		})
 	}
 }
-
-// While projects are off, /users takes and returns what it did before
-// projects: grants in a request are ignored and none are returned.
-func TestUsers_ProjectGrantsWhileOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	adminToken := getAdminToken(t, server)
-
-	grants := api.ProjectGrants{{Project: "payments", Role: api.UserRoleDeveloper}}
-	created := createUser(t, server, adminToken, api.CreateUserRequest{
-		Username:      "dave",
-		Password:      "testpass123",
-		Role:          api.UserRoleDeveloper,
-		ProjectGrants: &grants,
-	})
-	assert.Nil(t, created.ProjectGrants)
-	assert.Equal(t, api.UserRoleDeveloper, created.Role)
-
-	resp := server.Client().Patch("/api/v1/users/"+created.Id, api.UpdateUserRequest{ProjectGrants: &grants}).
-		WithBearerToken(adminToken).
-		ExpectStatus(http.StatusOK).
-		Send(t)
-	var updated api.UserResponse
-	resp.Unmarshal(t, &updated)
-	assert.Nil(t, updated.User.ProjectGrants)
-
-	resp = server.Client().Get("/api/v1/users").
-		WithBearerToken(adminToken).
-		ExpectStatus(http.StatusOK).
-		Send(t)
-	var list api.UsersListResponse
-	resp.Unmarshal(t, &list)
-	for _, user := range list.Users {
-		assert.Nil(t, user.ProjectGrants, user.Username)
-	}
-}

@@ -17,7 +17,8 @@ import (
 // labeled lines: it asserts the DAGs-directory line names the project
 // directory itself, and the data-directory line names DAGU_HOME's own
 // "data" subdirectory, so a build that resolved either to the wrong path
-// (or to another DAG-run's home) would fail this test.
+// (or to another DAG-run's home) would fail this test. The run state lines
+// name the default project's state directory, where runs live.
 func TestConfigShowsResolvedPaths(t *testing.T) {
 	t.Parallel()
 
@@ -33,6 +34,7 @@ func TestConfigShowsResolvedPaths(t *testing.T) {
 
 	requireLineContains(t, result.Stdout(), "DAGs directory:", dagu.ProjectPath("."))
 	requireLineContains(t, result.Stdout(), "Data directory:", filepath.Join(home, "data"))
+	requireLineContains(t, result.Stdout(), "DAG runs:", filepath.Join(home, "data", "projects", "default", "runs"))
 }
 
 // TestConfigLoadsNamedTimeZone proves the tz setting accepts an IANA name on a

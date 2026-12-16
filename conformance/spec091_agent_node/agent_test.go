@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	projectpkg "github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // fakeCLI builds the fake CLI name from the files sources of testdata, once
@@ -89,7 +90,7 @@ var modelConnections = map[connection.Protocol]string{
 }
 
 // project is a project with the fakes of the CLIs that its test names first
-// in the PATH of dagu, and in workspace ops of its own home a model
+// in the PATH of dagu, and in the default project of its own home a model
 // connection of modelConnections for each protocol. The model API of the
 // connections is a stub that fails the test when called, unless the project
 // answers model requests: the fake CLIs call it only in the contract
@@ -147,7 +148,7 @@ func newProjectWith(t *testing.T, host string, status int, clis ...string) *proj
 		}
 		endpoints := map[connection.Protocol]connection.ModelEndpoint{endpoint: {BaseURL: stub.URL, Auth: auth}}
 		conn, err := store.Create(ctx, &connection.Connection{
-			Workspace: "ops", Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Workspace: projectpkg.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 			Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 		})
 		require.NoError(t, err)
@@ -265,7 +266,17 @@ func (p *project) node(dag, step string) *ir.Node {
 // stream returns the stream file of node, next to its stdout log.
 func (p *project) stream(node *ir.Node) string {
 	p.t.Helper()
-	data, err := fileutil.ReadFile(node.Stdout + ".stream.jsonl")
+	return p.log(node.Stdout + ".stream.jsonl")
+}
+
+// log returns the log file name, which a run record keeps relative to its
+// project's log directory.
+func (p *project) log(name string) string {
+	p.t.Helper()
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(p.home, "data")}}
+	paths, err := cfg.ProjectPaths(projectpkg.DefaultName)
+	require.NoError(p.t, err)
+	data, err := fileutil.ReadFile(filepath.Join(paths.LogDir, name))
 	require.NoError(p.t, err)
 	return string(data)
 }

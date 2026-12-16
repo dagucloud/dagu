@@ -29,9 +29,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// With projects on, the runs of two projects that hold a secret, profile
-// defaults, and a profile of the same names each resolve their own
-// project's values, whatever workspace a run names.
+// The runs of two projects that hold a secret, profile defaults, and a
+// profile of the same names each resolve their own project's values,
+// whatever workspace a run names.
 func TestRuntimeStoresResolveInProject(t *testing.T) {
 	t.Parallel()
 
@@ -60,11 +60,11 @@ func TestRuntimeStoresResolveInProject(t *testing.T) {
 	}
 }
 
-// While projects are on, the status change of a connection of project ops
-// is recorded in ops's event store, so ops's notification monitor sends it
-// through ops's routes and the default project's routes never see it. The
-// notification connection's change stays in the default project's store
-// and goes through its routes.
+// The status change of a connection of project ops is recorded in ops's
+// event store, so ops's notification monitor sends it through ops's routes
+// and the default project's routes never see it. The notification
+// connection's change stays in the default project's store and goes
+// through its routes.
 func TestConnectionEventsInProject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -98,7 +98,7 @@ func TestConnectionEventsInProject(t *testing.T) {
 		}, "tester")
 		require.NoError(t, err)
 		require.NoError(t, store.SaveChannel(ctx, channel))
-		svc := notificationservice.New(store, nil, notificationservice.WithProjectsEnabled(true), notificationservice.WithProject(name))
+		svc := notificationservice.New(store, nil, notificationservice.WithProject(name))
 		_, err = svc.SaveRouteSet(ctx, &notificationmodel.RouteSet{Scope: notificationmodel.RouteScopeGlobal, Enabled: true,
 			Routes: []notificationmodel.Route{{ID: name + "-route", ChannelID: name + "-hook", Enabled: true,
 				Events: []eventstore.EventType{eventstore.TypeConnectionNeedsAttention}}}}, "tester")
@@ -111,27 +111,6 @@ func TestConnectionEventsInProject(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string][]string{project.DefaultName: {".notification/notify"}, "ops": {"ops/mail"}}, routed)
-}
-
-// While projects are off, a workspace's connection reports in the default
-// project's store, whose workspace routes send it.
-func TestConnectionEventsWithoutProjects(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	cfg := runtimeStoresConfig(t)
-	cfg.ProjectsEnabled = false
-	cfg.EventStore.Enabled = true
-	dir := t.TempDir()
-	c := &Context{Context: ctx, Config: cfg, serverStores: file.NewServerStores(cfg), connectionEvents: newEventService(ctx, cfg, dir)}
-	c.connectionStatusRecorder(eventstore.SourceServiceCLI).Record(ctx, broker.StatusChange{
-		Connection: connection.Key{Workspace: "ops", Name: "mail"}, ConnectionID: "mail",
-		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
-	})
-
-	changes := recordedConnectionChanges(t, dir)
-	require.Len(t, changes, 1)
-	assert.Equal(t, []eventstore.ConnectionName{{Workspace: "ops", Name: "mail"}}, changes[0].Connections)
 }
 
 // recordedConnectionChanges commits the events in the event store at dir
@@ -155,12 +134,12 @@ func recordedConnectionChanges(t *testing.T, dir string) []*eventstore.Connectio
 	return changes
 }
 
-// runtimeStoresConfig returns a config with projects on and its paths in a
-// temporary directory.
+// runtimeStoresConfig returns a config with its paths in a temporary
+// directory.
 func runtimeStoresConfig(t *testing.T) *config.Config {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.ProjectsDir = filepath.Join(root, "projects")
 	cfg.Paths.DataDir = filepath.Join(root, "data")

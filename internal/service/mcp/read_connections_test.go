@@ -23,6 +23,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
@@ -172,7 +174,8 @@ func readConnectionTarget(t *testing.T, ctx context.Context, svc *Service, args 
 }
 
 // newConnectionReadFixture returns a service over an API that holds the
-// connection work in the workspace ops, created on a Google app.
+// connection work in the workspace ops, which is also a registered project,
+// created on a Google app.
 func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 	t.Helper()
 	dataDir := t.TempDir()
@@ -180,6 +183,8 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 		Paths:              config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")},
 		ConnectionsEnabled: true,
 	}
+	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)

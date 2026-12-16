@@ -106,20 +106,17 @@ type SubCmdBuilder struct {
 
 // NewSubCmdBuilder returns a new SubCmdBuilder initialized from cfg.
 // It sets Executable to cfg.Paths.Executable, ConfigFile to cfg.Paths.ConfigFileUsed,
-// and base environment to cfg.Core.BaseEnv. While projects are on, its
-// commands address the default project until ForProject names another.
+// and base environment to cfg.Core.BaseEnv. Its commands address the
+// default project until ForProject names another.
 func NewSubCmdBuilder(cfg *config.Config) *SubCmdBuilder {
-	b := &SubCmdBuilder{
+	return &SubCmdBuilder{
 		executable: cfg.Paths.Executable,
 		configFile: cfg.Paths.ConfigFileUsed,
 		baseEnv:    cfg.Core.BaseEnv,
 		homeEnv:    envEntry(cfg.Core.BaseEnv.AsSlice(), daguHomeEnvKey),
-	}
-	if cfg.ProjectsEnabled {
 		// A child must not address a project by its working directory.
-		b.project = project.DefaultName
+		project: project.DefaultName,
 	}
-	return b
 }
 
 // ForProject returns a copy of b whose commands address the named project

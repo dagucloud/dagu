@@ -150,15 +150,13 @@ func testDAGEntries(dags ...*ir.DAG) []DAGEntry {
 }
 
 type testProfileResolver struct {
-	profile       string
-	err           error
-	dagName       string
-	workspaceName string
+	profile string
+	err     error
+	dagName string
 }
 
-func (r *testProfileResolver) ResolveProfile(_ context.Context, dagName string, workspaceName string) (string, error) {
+func (r *testProfileResolver) ResolveProfile(_ context.Context, dagName string) (string, error) {
 	r.dagName = dagName
-	r.workspaceName = workspaceName
 	return r.profile, r.err
 }
 
@@ -2189,7 +2187,6 @@ func TestTickPlanner_ProfileScopedStartSchedules(t *testing.T) {
 	require.Len(t, runs, 1)
 	assert.Equal(t, "prod", runs[0].Schedule.Profile)
 	assert.Equal(t, "profile-scoped-start-dag", resolver.dagName)
-	assert.Equal(t, "ops", resolver.workspaceName)
 }
 
 func TestTickPlanner_ProfileScopedStartSchedulesWithoutDefaultProfile(t *testing.T) {

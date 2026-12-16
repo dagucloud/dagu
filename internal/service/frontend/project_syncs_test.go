@@ -41,7 +41,7 @@ func TestProjectSyncs(t *testing.T) {
 	remote := filepath.Join(root, "remote")
 	initSyncRemote(t, remote, "main.yaml", "ops/etl.yaml", "projects/ops/stray.yaml")
 
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
@@ -134,7 +134,7 @@ func TestProjectSyncs(t *testing.T) {
 // a project marked deleting has settings this process never read, as after
 // a restart during a delete.
 func TestProjectSyncsUnknownSettings(t *testing.T) {
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cache := persisfile.NewProjectStoreCache(projectregistry.New(t.TempDir()), &persisfile.ProjectStores{}, nil, nil)
 	syncs := newProjectSyncs(context.Background(), cfg, cache, &gitsync.Config{}, nil)
 	t.Cleanup(syncs.stop)
@@ -719,7 +719,7 @@ func TestGitSyncAPIRefusedSave(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, testSyncRepo, current.Repository)
 
-	file := filepath.Join(cfg.Paths.DataDir, "git-sync", "config.json")
+	file := filepath.Join(defaults.Paths.SettingsDir, "git-sync", "config.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
 	require.NoError(t, os.WriteFile(file, []byte("{"), 0o600))
 	_, err = storedGitSync(t.Context(), defaults.GitSyncStore)
@@ -806,7 +806,6 @@ func startProjectSyncs(t *testing.T, cfg *config.Config, settings map[string]*gi
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	root := t.TempDir()
-	cfg.ProjectsEnabled = true
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")

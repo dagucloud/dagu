@@ -326,10 +326,11 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultProfileSetGetClear(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	_, ok = globalResp.(apigen.UpdateGlobalRuntimeProfileDefaults400JSONResponse)
+	_, ok = globalResp.(apigen.UpdateGlobalRuntimeProfileDefaults200JSONResponse)
 	require.True(t, ok)
-	_, err = profileStore.GetInherited(ctx, profile.GlobalInheritedRef())
-	require.ErrorIs(t, err, profile.ErrNotFound)
+	stored, err = profileStore.GetInherited(ctx, profile.GlobalInheritedRef())
+	require.NoError(t, err)
+	assert.Equal(t, "local", stored.DefaultProfile)
 
 	for _, tt := range []struct {
 		name       string
@@ -560,41 +561,6 @@ steps:
 	assert.Empty(t, noProfileStatus.ProfileName)
 }
 
-// The default profile that workspace ops names applies to a started run of
-// a DAG labelled with ops only while projects are off.
-func TestRuntimeProfilesAPI_WorkspaceDefaultProfileNeedsProjectsOff(t *testing.T) {
-	t.Parallel()
-
-	for projectsOn, want := range map[bool]string{false: "prod", true: ""} {
-		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
-			t.Parallel()
-
-			server := testhelper.SetupServer(t, testhelper.WithConfigMutator(func(cfg *config.Config) {
-				cfg.ProjectsEnabled = projectsOn
-			}))
-			server.Client().Post("/api/v1/workspaces", apigen.CreateWorkspaceJSONRequestBody{Name: "ops"}).
-				ExpectStatus(http.StatusCreated).Send(t)
-			server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{Name: "prod"}).
-				ExpectStatus(http.StatusCreated).Send(t)
-			server.Client().Patch("/api/v1/profiles/_workspaces/ops", apigen.UpdateWorkspaceRuntimeProfileDefaultsJSONRequestBody{
-				DefaultProfile: new("prod"),
-			}).ExpectStatus(http.StatusOK).Send(t)
-			const dagName = "workspace-default-profile"
-			spec := "labels: [workspace=ops]\nsteps:\n  - run: echo ok\n"
-			server.Client().Post("/api/v1/dags", apigen.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
-				ExpectStatus(http.StatusCreated).Send(t)
-
-			var started apigen.ExecuteDAG200JSONResponse
-			server.Client().Post("/api/v1/dags/"+dagName+"/start", apigen.ExecuteDAGJSONRequestBody{}).
-				ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
-			status := waitForStoredDAGRunStatus(t, server, dagName, started.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-				return status.Status == ir.Succeeded
-			})
-			assert.Equal(t, want, status.ProfileName)
-		})
-	}
-}
-
 // A run of an unsaved edit takes the default profile of the DAG file it is a
 // draft of, as a start of that file would, also a protected one without an
 // administrator. Without draftOf it runs without a profile.
@@ -656,53 +622,43 @@ steps:
 	}).WithBearerToken(developerToken).ExpectStatus(http.StatusNotFound).Send(t)
 }
 
-func TestRuntimeProfilesAPI_WorkspaceDefaultProfileRun(t *testing.T) {
+// A run that selects no profile, of a DAG without a default profile of its
+// own, uses the project's default profile.
+func TestRuntimeProfilesAPI_ProjectDefaultProfileRun(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
-		t, server, adminToken, "workspace-default-profile-manager", "managerpass1", apigen.UserRoleManager,
+		t, server, adminToken, "project-default-profile-manager", "managerpass1", apigen.UserRoleManager,
 	)
 	operatorToken := createRuntimeProfileUserToken(
-		t, server, adminToken, "workspace-default-profile-operator", "operatorpass1", apigen.UserRoleOperator,
+		t, server, adminToken, "project-default-profile-operator", "operatorpass1", apigen.UserRoleOperator,
 	)
-
-	server.Client().Post("/api/v1/workspaces", apigen.CreateWorkspaceRequest{
-		Name: "ops",
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
 		Name: "local",
 	}).WithBearerToken(managerToken).ExpectStatus(http.StatusCreated).Send(t)
-	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
-		Name:      "prod",
-		Protected: new(true),
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
-	protectedProfile := apigen.RuntimeProfileName("prod")
-	server.Client().Patch("/api/v1/profiles/_workspaces/ops", apigen.UpdateWorkspaceRuntimeProfileDefaultsJSONRequestBody{
-		DefaultProfile: &protectedProfile,
-	}).WithBearerToken(managerToken).ExpectStatus(http.StatusForbidden).Send(t)
-
+	// Only an admin sets the default project's profile defaults.
 	localProfile := apigen.RuntimeProfileName("local")
-	server.Client().Patch("/api/v1/profiles/_workspaces/ops", apigen.UpdateWorkspaceRuntimeProfileDefaultsJSONRequestBody{
-		DefaultProfile: &localProfile,
-	}).WithBearerToken(managerToken).ExpectStatus(http.StatusOK).Send(t)
+	defaults := apigen.UpdateGlobalRuntimeProfileDefaultsJSONRequestBody{DefaultProfile: &localProfile}
+	server.Client().Patch("/api/v1/profiles/_global", defaults).
+		WithBearerToken(managerToken).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Patch("/api/v1/profiles/_global", defaults).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
 
-	dagName := "workspace_default_profile_dag"
+	dagName := "project_default_profile_dag"
 	spec := `
-labels:
-  - workspace=ops
 steps:
   - name: main
-    run: echo workspace default profile
+    run: echo project default profile
 `
 	server.Client().Post("/api/v1/dags", apigen.CreateNewDAGJSONRequestBody{
 		Name: dagName,
 		Spec: &spec,
 	}).WithBearerToken(managerToken).ExpectStatus(http.StatusCreated).Send(t)
 
-	runID := "uses-workspace-default-profile"
+	runID := "uses-project-default-profile"
 	server.Client().Post(fmt.Sprintf("/api/v1/dags/%s/start", dagName), apigen.ExecuteDAGJSONRequestBody{
 		DagRunId: &runID,
 	}).WithBearerToken(operatorToken).ExpectStatus(http.StatusOK).Send(t)

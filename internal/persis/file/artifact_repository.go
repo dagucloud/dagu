@@ -25,10 +25,11 @@ func WithArtifactRecordCache(cache *fileutil.Cache[*fileartifact.Record]) Artifa
 	}
 }
 
-// NewArtifactRepository connects file storage to the shared artifact repository.
+// NewArtifactRepository opens the artifacts in paths.artifact_dir, as v2
+// lays them out.
 func NewArtifactRepository(cfg *config.Config, opts ...ArtifactRepositoryOption) *persis.ArtifactRepository {
 	paths := v2ProjectPaths(cfg.Paths)
-	return newArtifactRepository(paths.ArtifactDir, runPaths(cfg, paths, true), opts...)
+	return newArtifactRepository(paths.ArtifactDir, v2RunPaths(paths), opts...)
 }
 
 // newArtifactRepository opens the artifacts kept in dir, whose run records

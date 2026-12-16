@@ -17,12 +17,11 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
-// A worker that predates projects, or has them off, would run another
-// project's task as one of the default project, so it claims only
-// default-project tasks.
+// A worker that predates projects would run another project's task as one
+// of the default project, so it claims only default-project tasks.
 
-// servesProjects reports whether the coordinator has projects on, and so
-// serves the tasks of every project.
+// servesProjects reports whether the coordinator has a ProjectSource, and
+// so serves the tasks of every project.
 func (h *Handler) servesProjects() bool {
 	return h != nil && h.projects != nil
 }
@@ -34,7 +33,7 @@ func (h *Handler) logDefaultOnlyWorker(ctx context.Context, workerID, workerVers
 	if !h.servesProjects() {
 		return
 	}
-	logger.Warn(ctx, "Worker gets only tasks of the default project's own DAGs: it runs a Dagu version without projects, or has projects off; upgrade it to the coordinator's version and turn projects on",
+	logger.Warn(ctx, "Worker gets only tasks of the default project's own DAGs: it runs a Dagu version without projects; upgrade it to the coordinator's version",
 		tag.WorkerID(workerID),
 		slog.String("worker-version", workerVersion),
 		slog.String("coordinator-version", config.Version))
@@ -61,7 +60,7 @@ func projectWorkerShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coor
 	if len(without) > named {
 		list += fmt.Sprintf(" and %d more", len(without)-named)
 	}
-	return fmt.Errorf("%w: %s; upgrade them to %s and turn projects on", errNoProjectWorkers, list, daguVersion(config.Version))
+	return fmt.Errorf("%w: %s; upgrade them to %s", errNoProjectWorkers, list, daguVersion(config.Version))
 }
 
 // daguVersion names a Dagu version as logs and errors show it.

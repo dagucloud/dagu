@@ -53,15 +53,15 @@ type publishingFolder struct {
 }
 
 // publishingFolders returns the publishing folders that exist: the default
-// project's, paths.a2a_dir, first, then with projects on the a2a folder of
-// each other project's DAG directory. A folder is known by its identity on
-// disk, so a path that reaches it through a link names it too.
+// project's, paths.a2a_dir, first, then the a2a folder of each other
+// project's DAG directory. A folder is known by its identity on disk, so a
+// path that reaches it through a link names it too.
 func (c *Context) publishingFolders() ([]publishingFolder, error) {
 	var folders []publishingFolder
 	if info, err := os.Stat(c.Config.Paths.A2ADir); err == nil {
 		folders = append(folders, publishingFolder{project: project.DefaultName, info: info})
 	}
-	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+	if c.projectStores == nil {
 		return folders, nil
 	}
 	projects, err := projectregistry.New(c.Config.Paths.DataDir).List(c)

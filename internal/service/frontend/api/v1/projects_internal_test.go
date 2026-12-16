@@ -45,7 +45,7 @@ func TestDeleteProjectAuditsAccountsOfFailedDelete(t *testing.T) {
 	first := auth.ServiceAccount{ID: "sa-first", Name: "first-bot"}
 	second := auth.ServiceAccount{ID: "sa-second", Name: "second-bot"}
 	store := &restAuditStore{}
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
 	a := &API{
 		auditService:  audit.New(store),

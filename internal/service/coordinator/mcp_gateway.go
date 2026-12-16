@@ -554,7 +554,7 @@ func (h *Handler) authorizeMCP(ctx context.Context, id relayIdentity, connName, 
 	if err := h.awaitMCPStep(ctx, auth); err != nil {
 		return ctx, nil, mcpStatusRefusal(err)
 	}
-	owner, ok := h.connectionOwner(ctx, dag)
+	owner, ok := h.connectionOwner(ctx)
 	if !ok {
 		return ctx, nil, mcpRefusal(runctx.MCPConnectionForbidden, "connection %q: the DAG's workspace labels name no single valid workspace", connName)
 	}

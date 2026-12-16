@@ -210,21 +210,18 @@ func TestSlotRunIDAcrossMigration(t *testing.T) {
 			}}
 			dag := &ir.DAG{Name: "invoices", Schedule: []ir.Schedule{mustParseSchedule(t, "0 * * * *")}}
 
-			v2Paths, err := cfg.ProjectPaths(project.DefaultName)
-			require.NoError(t, err)
 			ranID := planSlotRunID(t, cfg.Paths.DataDir, dag, slot)
-			_, err = testutil.NewFileDAGRunRepository(v2Paths.DAGRunsDir, persis.DAGRunRepositoryOptions{}).
+			_, err := testutil.NewFileDAGRunRepository(cfg.Paths.DAGRunsDir, persis.DAGRunRepositoryOptions{}).
 				CreateAttempt(ctx, dag, slot, ranID, persis.DAGRunCreateAttemptOptions{})
 			require.NoError(t, err)
 
 			// Migration registers the project and moves its runs.
-			cfg.ProjectsEnabled = true
 			registered, err := register(ctx, projectregistry.New(cfg.Paths.DataDir))
 			require.NoError(t, err)
 			paths, err := cfg.ProjectPaths(registered.Name)
 			require.NoError(t, err)
 			require.NoError(t, fileutil.MkdirAll(filepath.Dir(paths.DAGRunsDir), 0o750))
-			require.NoError(t, fileutil.Rename(v2Paths.DAGRunsDir, paths.DAGRunsDir))
+			require.NoError(t, fileutil.Rename(cfg.Paths.DAGRunsDir, paths.DAGRunsDir))
 
 			restarted, err := projectregistry.New(cfg.Paths.DataDir).GetByID(ctx, registered.ID)
 			require.NoError(t, err)

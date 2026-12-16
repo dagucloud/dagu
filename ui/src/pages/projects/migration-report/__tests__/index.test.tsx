@@ -50,6 +50,7 @@ const REPORT = {
       profileDefaults: 0,
       notificationRoutes: 0,
       incidentPolicies: 1,
+      views: 2,
     },
   ],
   moves: [
@@ -106,6 +107,7 @@ describe('MigrationReportPage', () => {
     // Only the kinds of settings that moved are listed.
     expect(cells.getByText('Secrets: 2')).toBeVisible();
     expect(cells.getByText('Incident policies: 1')).toBeVisible();
+    expect(cells.getByText('Saved views: 2')).toBeVisible();
     expect(cells.queryByText('Profile defaults: 0')).toBeNull();
 
     expect(screen.getByText('/data/dag-runs')).toBeVisible();

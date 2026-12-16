@@ -132,7 +132,6 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 		// neither.
 		cfg.DAGRunRepository = runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{})
 		cfg.SkillsDir = t.TempDir()
-		cfg.ProjectsEnabled = true
 		projectSkills := skillsDir
 		if opts.linkedSkills {
 			projectSkills = filepath.Join(t.TempDir(), "skills")

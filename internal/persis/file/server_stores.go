@@ -33,8 +33,8 @@ import (
 )
 
 // ServerStores holds the stores that every project shares, kept in
-// paths.data_dir whether or not projects are on. A store that writes when
-// it opens, such as one that needs the encryption key, opens on each call.
+// paths.data_dir. A store that writes when it opens, such as one that
+// needs the encryption key, opens on each call.
 type ServerStores struct {
 	ServiceRegistry serviceregistry.ServiceRegistry
 	// ProjectReleases records in this process's service registry entries
@@ -53,7 +53,7 @@ type ServerStores struct {
 	// project's DAGs.
 	Calendars *spec.CalendarSource
 	// QueueStore holds the queues defined in config.yaml, which every
-	// project shares. It is nil while projects are off.
+	// project shares.
 	QueueStore *store.ServerQueueStore
 
 	cfg     *config.Config
@@ -81,12 +81,8 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 	pauses := store.NewSchedulerPauseStore(backend.Collection(persis.CollectionSchedulerProcess))
 	projects := projectregistry.New(cfg.Paths.DataDir)
 	inPlace := projects.InPlace(cfg.Paths.ProjectsDir)
-	var queues *store.ServerQueueStore
-	if cfg.ProjectsEnabled {
-		queues = store.NewServerQueueStore(backend.Collection(persis.CollectionQueue))
-	}
 	return &ServerStores{
-		QueueStore:      queues,
+		QueueStore:      store.NewServerQueueStore(backend.Collection(persis.CollectionQueue)),
 		ServiceRegistry: registry,
 		ProjectReleases: registry,
 		DispatchTaskStore: store.NewDispatchTaskStore(
@@ -233,16 +229,10 @@ func (s *ServerStores) StoredConnectionStore() (connection.Store, error) {
 // ConnectionStore opens the store of OAuth apps, connections, their token
 // state, and their tool catalogs, encrypted with the server's key. It
 // creates the directories of the apps and the notification connection.
-// While projects are on, each project's connections are in its settings
-// directory, and a connection's owner is its project.
+// Each project's connections are in its settings directory, and a
+// connection's owner is its project.
 func (s *ServerStores) ConnectionStore() (connection.Store, error) {
-	var st connection.Store
-	var err error
-	if s.cfg.ProjectsEnabled {
-		st, err = s.projectConnectionStore(projectregistry.New(s.cfg.Paths.DataDir))
-	} else {
-		st, err = s.serverConnectionStore()
-	}
+	st, err := s.projectConnectionStore(projectregistry.New(s.cfg.Paths.DataDir))
 	if err != nil {
 		return nil, err
 	}
@@ -266,8 +256,8 @@ func (s *ServerStores) serverConnectionStore() (*store.ConnectionStore, error) {
 	)
 }
 
-// projectConnectionStore opens the store of the connections while projects
-// are on, with the projects that registry holds.
+// projectConnectionStore opens the store of the connections with the
+// projects that registry holds.
 func (s *ServerStores) projectConnectionStore(registry project.Registry) (*projectConnections, error) {
 	server, err := s.serverConnectionStore()
 	if err != nil {

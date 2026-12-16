@@ -21,7 +21,7 @@ import (
 // that is shared with all projects. It does nothing while connections are
 // off or no app was ever stored.
 func shareKeysWithAll(ctx context.Context, cfg *config.Config, registry project.Registry, name string, held func() error) error {
-	if !cfg.ConnectionsEnabled || !cfg.ProjectsEnabled {
+	if !cfg.ConnectionsEnabled {
 		return nil
 	}
 	stores := NewServerStores(cfg)

@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/view"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -349,6 +350,44 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A view v2 saved for workspace billing moves to billing's project, where it
+// serves the whole project, as billing's other settings do. A view of every
+// workspace stays in the default project.
+func TestRunGivesProjectsWorkspaceViews(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	v2Views := store.NewViewStore(persisfile.NewBackend(in.cfg.Paths).Collection(persis.CollectionViews))
+	for _, v := range []*view.View{
+		{ID: "billing-runs", Name: "Billing runs", Type: view.TypeRun, Workspace: "billing", Default: true},
+		{ID: "all-runs", Name: "All runs", Type: view.TypeRun},
+	} {
+		v.Normalize()
+		require.NoError(t, v2Views.Create(ctx, v))
+	}
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+
+	server := persisfile.NewServerStores(in.cfg)
+	views := func(name string) []*view.View {
+		t.Helper()
+		settings, err := persisfile.NewProjectSettings(in.cfg, server, name)
+		require.NoError(t, err)
+		list, err := settings.ViewStore().List(ctx)
+		require.NoError(t, err)
+		return list
+	}
+	billing := views("billing")
+	require.Len(t, billing, 1)
+	assert.Equal(t, "billing-runs", billing[0].ID)
+	assert.Empty(t, billing[0].Workspace)
+	assert.Equal(t, view.WorkspaceScopeAll, billing[0].WorkspaceScope)
+	assert.True(t, billing[0].Default)
+	defaults := views(project.DefaultName)
+	require.Len(t, defaults, 1)
+	assert.Equal(t, "all-runs", defaults[0].ID)
+}
+
 func policyIDs(set *incident.PolicySet) []string {
 	var ids []string
 	for _, p := range set.Policies {
@@ -391,8 +430,7 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	key.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "con", Role: auth.RoleDeveloper}}}
 	key.ServiceAccountID = "sa-ci"
 	require.NoError(t, keys.Create(ctx, key))
-	// A key made with projects on holds project grants, and keeps them as
-	// they are.
+	// A key that holds project grants keeps them as they are.
 	projectKey, err := auth.NewAPIKey("deploy", "", auth.RoleViewer, "deploy-hash", "dagu_deploy", "admin")
 	require.NoError(t, err)
 	projectKey.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}

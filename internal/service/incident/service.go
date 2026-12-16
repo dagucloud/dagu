@@ -42,9 +42,6 @@ type Service struct {
 	incidentsEnabled func() bool
 	publicURL        func() string
 	retry            DeliveryRetryConfig
-	// projectsEnabled keeps a DAG's workspace label from choosing the
-	// policies its DAG policy inherits.
-	projectsEnabled bool
 	// project names the project whose runs the service reports.
 	project string
 	// projectID is the ID of that project.
@@ -117,19 +114,10 @@ func WithDeliveryRetry(cfg DeliveryRetryConfig) Option {
 	}
 }
 
-// WithProjectsEnabled resolves a run's incident policies in its project
-// alone while enabled: the DAG's policy set, then the project's. The
-// workspace its DAG's label names adds no policy set.
-func WithProjectsEnabled(enabled bool) Option {
-	return func(s *Service) {
-		s.projectsEnabled = enabled
-	}
-}
-
 // WithProject names the project whose runs the service reports, by its ID
-// and name. While projects are on, links to a run's page name it, so that
-// they open there, and the incidents of a project other than the default
-// one are kept apart from other projects' by its ID.
+// and name. Links to a run's page name it, so that they open there, and the
+// incidents of a project other than the default one are kept apart from
+// other projects' by its ID.
 func WithProject(id, name string) Option {
 	return func(s *Service) {
 		s.projectID = id
@@ -357,8 +345,8 @@ type testOptions struct {
 
 // HideProviderErrors logs the error of a failed test delivery, which can
 // name the provider's webhook URL, and reports the delivery by the
-// provider's type and name instead. The report keeps the parts of the
-// cause that hold no secret, except while projects are on.
+// provider's type and name instead, with no part of the cause, since users
+// see no provider's URL.
 func HideProviderErrors() TestOption {
 	return func(o *testOptions) { o.hideErrors = true }
 }
@@ -415,48 +403,7 @@ func (s *Service) testError(result *TestResult, err error, options testOptions) 
 		slog.String("provider", result.ProviderName),
 		slog.String("error", err.Error()),
 	)
-	cause := ""
-	// While projects are on, users see no provider's URL, so no part of the
-	// cause is kept.
-	if !s.projectsEnabled {
-		if c := safeDeliveryCause(err); c != "" {
-			cause = ": " + c
-		}
-	}
-	return fmt.Sprintf("delivery to %s provider %q failed%s; see the server log", result.ProviderType, result.ProviderName, cause)
-}
-
-// safeDeliveryCause describes err by its parts that hold no secret of the
-// provider: the status of a failed response; the operation, a URL preview,
-// and the cause of a failed request; or the whole of a safeError. It returns
-// "" for other errors.
-func safeDeliveryCause(err error) string {
-	if status, ok := errors.AsType[httpStatusError](err); ok {
-		return fmt.Sprintf("incident provider returned HTTP %d", status.code)
-	}
-	if urlErr, ok := errors.AsType[*url.Error](err); ok {
-		return fmt.Sprintf("%s %q: %v", urlErr.Op, incidentmodel.PreviewSecret(urlErr.URL), urlErr.Err)
-	}
-	if safe, ok := errors.AsType[safeError](err); ok {
-		return safe.Error()
-	}
-	return ""
-}
-
-// safeError marks an error whose message holds no secret of the
-// provider, so a hidden test error can keep it.
-type safeError struct {
-	err error
-}
-
-func (e safeError) Error() string { return e.err.Error() }
-
-func (e safeError) Unwrap() error { return e.err }
-
-// safeErrorf formats an error as fmt.Errorf does and marks it safeError.
-// Arguments must hold no secret.
-func safeErrorf(format string, args ...any) error {
-	return safeError{err: fmt.Errorf(format, args...)}
+	return fmt.Sprintf("delivery to %s provider %q failed; see the server log", result.ProviderType, result.ProviderName)
 }
 
 func (s *Service) NotificationDestinations() []string {
@@ -769,19 +716,6 @@ func (s *Service) effectivePolicySetForEvent(ctx context.Context, event chatbrid
 			slog.String("error", err.Error()),
 		)
 	}
-	workspaceName := eventWorkspaceName(event)
-	if workspaceName != "" && !s.projectsEnabled {
-		if policySet, err := s.loadPolicySet(ctx, incidentmodel.PolicyScopeWorkspace, workspaceName, ""); err == nil {
-			if !policySet.InheritParent {
-				return policySet
-			}
-		} else if !errors.Is(err, incidentmodel.ErrPolicySetNotFound) {
-			s.logger.Warn("Failed to load workspace incident policy set",
-				slog.String("workspace", workspaceName),
-				slog.String("error", err.Error()),
-			)
-		}
-	}
 	policySet, err := s.loadPolicySet(ctx, incidentmodel.PolicyScopeGlobal, "", "")
 	if err != nil {
 		if !errors.Is(err, incidentmodel.ErrPolicySetNotFound) {
@@ -832,11 +766,6 @@ func (s *Service) incidentEventSupported(event chatbridge.NotificationEvent) boo
 	if event.Status == nil || event.Status.Name == "" || event.Status.BackfillID != "" {
 		return false
 	}
-	// While projects are on, a workspace label is an ordinary label, so a
-	// malformed one stops nothing.
-	if _, state := eventWorkspace(event); state == workspace.WorkspaceLabelInvalid && !s.projectsEnabled {
-		return false
-	}
 	if event.Type == eventstore.TypeDAGRunFailed {
 		return isFinalFailure(event.Status)
 	}
@@ -866,17 +795,10 @@ func eventWorkspace(event chatbridge.NotificationEvent) (string, workspace.Works
 }
 
 // stateMatchesEvent reports whether event is a run of the DAG whose
-// incident state is state. While projects are on, a DAG name is unique in
-// its project, and the workspace label takes no part.
+// incident state is state. A DAG name is unique in its project, and the
+// workspace label takes no part.
 func (s *Service) stateMatchesEvent(state *incidentmodel.IncidentState, event chatbridge.NotificationEvent) bool {
-	if state == nil || event.Status == nil || state.DAGName != event.Status.Name {
-		return false
-	}
-	if s.projectsEnabled {
-		return true
-	}
-	workspaceName, workspaceState := eventWorkspace(event)
-	return workspaceState != workspace.WorkspaceLabelInvalid && state.Workspace == workspaceName
+	return state != nil && event.Status != nil && state.DAGName == event.Status.Name
 }
 
 func findPolicy(policySet *incidentmodel.PolicySet, policyID string) (incidentmodel.Policy, bool) {
@@ -962,14 +884,12 @@ func parseStateDestinationID(value string) parsedStateDestination {
 }
 
 // dedupKey returns the key that identifies the incident of event's DAG at
-// the provider of providerID. DAG names repeat across projects, so while
-// projects are on, the key of a project other than the default one names
-// the project's ID. The default project's keys, and every key while
-// projects are off, name no project, so they equal the keys sent before
-// projects were turned on.
+// the provider of providerID. DAG names repeat across projects, so the key
+// of a project other than the default one names the project's ID. The
+// default project's keys name no project, so they equal the keys v2 sent.
 func (s *Service) dedupKey(providerID string, event chatbridge.NotificationEvent) string {
 	var projectID string
-	if s.projectsEnabled && !strings.EqualFold(s.project, project.DefaultName) {
+	if !strings.EqualFold(s.project, project.DefaultName) {
 		projectID = s.projectID
 	}
 	return systemDedupKey(providerID, projectID, event)
@@ -1182,8 +1102,7 @@ func responseBodySuffix(body []byte) string {
 	return ": " + string(body)
 }
 
-// httpStatusError reports a response outside 2xx. Its body can echo the
-// request, so safeDeliveryCause keeps only the status.
+// httpStatusError reports a response outside 2xx.
 type httpStatusError struct {
 	code int
 	body string
@@ -1254,27 +1173,27 @@ func validateOutboundURL(ctx context.Context, rawURL string, allowInsecureHTTP, 
 		return err
 	}
 	if req.URL.Scheme == "http" && !allowInsecureHTTP {
-		return safeErrorf("webhook url must use https unless allowInsecureHttp is enabled")
+		return errors.New("webhook url must use https unless allowInsecureHttp is enabled")
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return safeErrorf("webhook url must use http or https")
+		return errors.New("webhook url must use http or https")
 	}
 	host := req.URL.Hostname()
 	if host == "" {
-		return safeErrorf("webhook url host is required")
+		return errors.New("webhook url host is required")
 	}
 	if allowPrivateNetwork {
 		return nil
 	}
 	if isPrivateHostLiteral(host) {
-		return safeErrorf("webhook url targets loopback or private network")
+		return errors.New("webhook url targets loopback or private network")
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return rejectPrivateAddress(addr)
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		return safeErrorf("resolve webhook host: %w", err)
+		return fmt.Errorf("resolve webhook host: %w", err)
 	}
 	for _, addr := range addrs {
 		if parsed, ok := netip.AddrFromSlice(addr.IP); ok {
@@ -1293,7 +1212,7 @@ func isPrivateHostLiteral(host string) bool {
 
 func rejectPrivateAddress(addr netip.Addr) error {
 	if netutil.IsPrivateAddr(addr) {
-		return safeErrorf("webhook url resolves to loopback or private network")
+		return errors.New("webhook url resolves to loopback or private network")
 	}
 	return nil
 }
@@ -1412,13 +1331,9 @@ type runLinks struct {
 }
 
 // runLinks returns the links of the service's runs, which name their
-// project only while projects are on.
+// project.
 func (s *Service) runLinks() runLinks {
-	links := runLinks{publicURL: s.publicURL()}
-	if s.projectsEnabled {
-		links.project = s.project
-	}
-	return links
+	return runLinks{publicURL: s.publicURL(), project: s.project}
 }
 
 // run returns the path of the page of the run status reports, with

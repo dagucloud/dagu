@@ -12,10 +12,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
@@ -64,38 +62,25 @@ func SetupScheduler(t *testing.T, opts ...HelperOption) *Scheduler {
 	helper.Config.Scheduler.LockStaleThreshold = 30 * time.Second
 	helper.Config.Scheduler.LockRetryInterval = 50 * time.Millisecond
 
-	// Create additional stores needed for scheduler
-	ds, err := file.NewDAGRepository(helper.Config, file.WithDAGSkipExamples(true))
-	require.NoError(t, err)
-	dagRunRepository := file.NewDAGRunRepository(helper.Config)
-	ps := newProcRepository(helper.Config)
-	qs := store.NewQueueStore(helper.Backend.Collection(persis.CollectionQueue))
+	// The scheduler serves the default project's stores, which the helper
+	// opens, as the runs it starts do.
 	pauseStore := store.NewSchedulerPauseStore(helper.Backend.Collection(persis.CollectionSchedulerProcess))
-
-	// Create DAG run manager
-	drm := runtime.NewManager(dagRunRepository, ps, helper.Config)
 
 	// Create entry reader
 	coordinatorCli := coordinator.New(helper.ServiceRegistry, CoordinatorClientConfig(helper.Config.Paths.DataDir))
 	em := filedag.NewFileEntryReader(
 		helper.Config.Paths.DAGsDir,
-		ds,
+		helper.DAGRepository,
 		helper.Config.DAGDiscovery.Recursive,
 		helper.Config.Paths.BaseConfig,
-		helper.Config.WorkspaceBaseConfigDir(),
+		"",
 		filedag.WatchCalendars(helper.Config.Paths.CalendarsDir),
 	)
-
-	// Update helper with scheduler-specific stores
-	helper.DAGRepository = ds
-	helper.DAGRunRepository = dagRunRepository
-	helper.ProcRepository = ps
-	helper.DAGRunMgr = drm
 
 	sch := &Scheduler{
 		Helper:         helper,
 		EntryReader:    em,
-		QueueStore:     qs,
+		QueueStore:     helper.QueueStore,
 		CoordinatorCli: coordinatorCli,
 		PauseStore:     pauseStore,
 	}

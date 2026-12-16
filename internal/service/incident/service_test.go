@@ -8,11 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,69 +21,10 @@ import (
 	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
 )
 
-func TestServiceNotificationDestinationsUseDAGWorkspaceGlobalInheritance(t *testing.T) {
-	store := newMemoryStore(t)
-	globalProvider := store.saveProvider(t, "Global", incidentmodel.ProviderPagerDuty)
-	workspaceProvider := store.saveProvider(t, "Workspace", incidentmodel.ProviderPagerDuty)
-	dagProvider := store.saveProvider(t, "DAG", incidentmodel.ProviderPagerDuty)
-	globalSet := store.savePolicySet(t, &incidentmodel.PolicySet{
-		Scope:   incidentmodel.PolicyScopeGlobal,
-		Enabled: true,
-		Policies: []incidentmodel.Policy{{
-			ProviderID: globalProvider.ID,
-			Enabled:    true,
-		}},
-	})
-	workspaceSet := store.savePolicySet(t, &incidentmodel.PolicySet{
-		Scope:         incidentmodel.PolicyScopeWorkspace,
-		Workspace:     "ops",
-		Enabled:       true,
-		InheritParent: false,
-		Policies: []incidentmodel.Policy{{
-			ProviderID: workspaceProvider.ID,
-			Enabled:    true,
-		}},
-	})
-	dagSet := store.savePolicySet(t, &incidentmodel.PolicySet{
-		Scope:         incidentmodel.PolicyScopeDAG,
-		DAGName:       "daily-file",
-		Enabled:       true,
-		InheritParent: false,
-		Policies: []incidentmodel.Policy{{
-			ProviderID: dagProvider.ID,
-			Enabled:    true,
-		}},
-	})
-	svc := New(store)
-	event := failedEvent("daily", "run-1")
-	event.DAGFile = "daily-file"
-	event.Status.Labels = []string{"workspace=ops"}
-
-	destinations := svc.NotificationDestinationsForEvent(event)
-	require.Len(t, destinations, 1)
-	assert.Equal(t, dagSet.Policies[0].ID, parsePolicyDestinationID(destinations[0]).PolicyID)
-
-	require.NoError(t, store.DeletePolicySet(context.Background(), incidentmodel.PolicyScopeDAG, "", "daily-file"))
-	destinations = svc.NotificationDestinationsForEvent(event)
-	require.Len(t, destinations, 1)
-	assert.Equal(t, workspaceSet.Policies[0].ID, parsePolicyDestinationID(destinations[0]).PolicyID)
-
-	workspaceSet.InheritParent = true
-	store.savePolicySet(t, workspaceSet)
-	destinations = svc.NotificationDestinationsForEvent(event)
-	require.Len(t, destinations, 1)
-	assert.Equal(t, globalSet.Policies[0].ID, parsePolicyDestinationID(destinations[0]).PolicyID)
-
-	event.Status.Labels = []string{"workspace=ops", "workspace=engineering"}
-	assert.Empty(t, svc.NotificationDestinationsForEvent(event))
-}
-
-// While projects are on, a DAG's policy set inherits its project's policies
-// alone: the policy set of the workspace its label names, which would stop
-// that inheritance while projects are off, is passed over.
+// A DAG's policy set inherits its project's policies alone: the policy set
+// of the workspace its label names is passed over.
 func TestServiceProjectsSkipWorkspacePolicies(t *testing.T) {
 	store := newMemoryStore(t)
 	projectProvider := store.saveProvider(t, "Project", incidentmodel.ProviderPagerDuty)
@@ -108,7 +47,7 @@ func TestServiceProjectsSkipWorkspacePolicies(t *testing.T) {
 		Enabled:  true,
 		Policies: []incidentmodel.Policy{{ProviderID: dagProvider.ID, Enabled: true}},
 	})
-	svc := New(store, WithProjectsEnabled(true))
+	svc := New(store)
 	event := failedEvent("daily", "run-1")
 	event.Status.Labels = []string{"workspace=ops"}
 
@@ -324,9 +263,8 @@ func TestServiceIgnoresBackfillRuns(t *testing.T) {
 	assert.Empty(t, svc.NotificationDestinationsForEvent(backfillSuccess), "a backfill run leaves the live incident open")
 }
 
-// While projects are on, a malformed workspace label is an ordinary label:
-// a failure of its run opens an incident, and its recovery resolves it.
-// While projects are off, the label stops both.
+// A malformed workspace label is an ordinary label: a failure of its run
+// opens an incident, and its recovery resolves it.
 func TestServiceProjectsIgnoreMalformedWorkspaceLabel(t *testing.T) {
 	store := newMemoryStore(t)
 	provider := store.saveProvider(t, "PagerDuty", incidentmodel.ProviderPagerDuty)
@@ -352,9 +290,7 @@ func TestServiceProjectsIgnoreMalformedWorkspaceLabel(t *testing.T) {
 	recovery.Status = cloneStatus(failure.Status)
 	recovery.Status.Status = ir.Succeeded
 
-	assert.Empty(t, New(store, WithHTTPClient(client)).NotificationDestinationsForEvent(failure))
-
-	svc := New(store, WithHTTPClient(client), WithProjectsEnabled(true))
+	svc := New(store, WithHTTPClient(client))
 	for _, event := range []chatbridge.NotificationEvent{failure, recovery} {
 		destinations := svc.NotificationDestinationsForEvent(event)
 		require.Len(t, destinations, 1, event.Type)
@@ -363,113 +299,6 @@ func TestServiceProjectsIgnoreMalformedWorkspaceLabel(t *testing.T) {
 		}, false))
 	}
 	assert.Equal(t, []string{"trigger", "resolve"}, actions)
-}
-
-func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
-	var (
-		requestsMu sync.Mutex
-		requests   []map[string]any
-	)
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		defer func() { _ = req.Body.Close() }()
-		var payload map[string]any
-		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
-			return nil, err
-		}
-		requestsMu.Lock()
-		requests = append(requests, payload)
-		requestsMu.Unlock()
-		return &http.Response{
-			StatusCode: http.StatusAccepted,
-			Header:     make(http.Header),
-			Body:       io.NopCloser(strings.NewReader(`{}`)),
-		}, nil
-	})}
-
-	store := newMemoryStore(t)
-	provider := store.saveProvider(t, "PagerDuty", incidentmodel.ProviderPagerDuty)
-	const (
-		opsDedupKey         = "ops-dedup-key"
-		engineeringDedupKey = "engineering-dedup-key"
-	)
-	saveOpenState := func(workspace, dedupKey string) {
-		state, err := incidentmodel.NormalizeState(&incidentmodel.IncidentState{
-			ProviderID: provider.ID,
-			PolicyID:   workspace + "-policy",
-			Workspace:  workspace,
-			DAGName:    "daily",
-			DedupKey:   dedupKey,
-			Status:     incidentmodel.IncidentStatusOpen,
-		})
-		require.NoError(t, err)
-		require.NoError(t, store.SaveState(context.Background(), state))
-	}
-	saveOpenState("ops", opsDedupKey)
-	saveOpenState("engineering", engineeringDedupKey)
-
-	svc := New(store, WithHTTPClient(client))
-	success := failedEvent("daily", "run-1")
-	success.Type = eventstore.TypeDAGRunSucceeded
-	success.Status.Status = ir.Succeeded
-	success.Status.Error = ""
-	success.Status.Labels = []string{"workspace=engineering"}
-	success.DAGFile = "daily-file"
-	require.Equal(t, []string{stateDestinationID(provider.ID, engineeringDedupKey)}, svc.NotificationDestinationsForEvent(success))
-
-	eventStore := newMonitorEventStore()
-	saved := make(chan incidentmodel.IncidentState, 8)
-	store.watchSaves(saved)
-	eventService := eventstore.New(eventStore)
-	cfg := chatbridge.DefaultNotificationMonitorConfig()
-	cfg.PollInterval = 5 * time.Millisecond
-	cfg.SuccessWindow = 5 * time.Millisecond
-	cfg.UrgentWindow = 5 * time.Millisecond
-	cfg.SeenEvictInterval = time.Hour
-	monitor := chatbridge.NewNotificationMonitor(
-		eventService,
-		nil,
-		nil,
-		svc,
-		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		cfg,
-	)
-	stopMonitor := testutil.StartContextRunner(t, monitor)
-	defer stopMonitor()
-	// Events emitted before the monitor captures its starting cursor are
-	// skipped, so the event waits for that.
-	receive(t, eventStore.started, "the monitor to start")
-
-	require.NoError(t, eventService.Emit(context.Background(), eventstore.NewDAGRunEvent(
-		eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"},
-		eventstore.TypeDAGRunSucceeded,
-		success.Status,
-		map[string]any{eventstore.DAGFileNameDataKey: "daily-file"},
-	)))
-
-	var engineeringState incidentmodel.IncidentState
-	for engineeringState.DedupKey != engineeringDedupKey || engineeringState.Status != incidentmodel.IncidentStatusResolved {
-		engineeringState = receive(t, saved, "the resolved engineering incident")
-	}
-	store.watchSaves(nil)
-	assert.Equal(t, "engineering-policy", engineeringState.PolicyID)
-	opsState, err := store.GetState(context.Background(), provider.ID, opsDedupKey)
-	require.NoError(t, err)
-	assert.Equal(t, incidentmodel.IncidentStatusOpen, opsState.Status)
-
-	requestsMu.Lock()
-	recordedRequests := append([]map[string]any(nil), requests...)
-	requestsMu.Unlock()
-	require.Len(t, recordedRequests, 1)
-	request := recordedRequests[0]
-	assert.Equal(t, "resolve", request["event_action"])
-	assert.Equal(t, engineeringDedupKey, request["dedup_key"])
-
-	require.True(t, svc.FlushNotificationBatch(context.Background(), stateDestinationID(provider.ID, opsDedupKey), chatbridge.NotificationBatch{
-		Events: []chatbridge.NotificationEvent{success},
-	}, false))
-	opsState, err = store.GetState(context.Background(), provider.ID, opsDedupKey)
-	require.NoError(t, err)
-	assert.Equal(t, incidentmodel.IncidentStatusOpen, opsState.Status)
 }
 
 func TestServiceReopenedIncidentUsesFreshOpenedAt(t *testing.T) {
@@ -600,8 +429,7 @@ func TestServiceSolarWindsTriggerAndResolvePayloads(t *testing.T) {
 	assert.NotContains(t, requests[1], "description")
 }
 
-// Run links name the run's project only while projects are on, so links
-// stay as they were while projects are off.
+// Run links name the run's project.
 func TestIncidentRunLinksProject(t *testing.T) {
 	t.Parallel()
 
@@ -611,18 +439,13 @@ func TestIncidentRunLinksProject(t *testing.T) {
 		wantURL string
 	}{
 		{
-			name:    "ProjectsOff",
+			name:    "WithoutProject",
+			opts:    []Option{},
+			wantURL: "https://dagu.example.com/dag-runs/daily/run-1",
+		},
+		{
+			name:    "Project",
 			opts:    []Option{WithProject("p-1", "ops team")},
-			wantURL: "https://dagu.example.com/dag-runs/daily/run-1",
-		},
-		{
-			name:    "ProjectsOnWithoutProject",
-			opts:    []Option{WithProjectsEnabled(true)},
-			wantURL: "https://dagu.example.com/dag-runs/daily/run-1",
-		},
-		{
-			name:    "ProjectsOn",
-			opts:    []Option{WithProjectsEnabled(true), WithProject("p-1", "ops team")},
 			wantURL: "https://dagu.example.com/dag-runs/daily/run-1?project=ops+team",
 		},
 	}
@@ -638,10 +461,9 @@ func TestIncidentRunLinksProject(t *testing.T) {
 	}
 }
 
-// A DAG name can repeat across projects, so while projects are on, the
-// dedup key of an incident in a project other than the default one names
-// the project's ID, which a rename keeps. The default project's keys, and
-// every key while projects are off, stay those that v2 sent.
+// A DAG name can repeat across projects, so the dedup key of an incident in
+// a project other than the default one names the project's ID, which a
+// rename keeps. The default project's keys stay those that v2 sent.
 func TestIncidentDedupKeyProject(t *testing.T) {
 	t.Parallel()
 
@@ -652,12 +474,11 @@ func TestIncidentDedupKeyProject(t *testing.T) {
 		return New(nil, opts...).dedupKey("pd-1", event)
 	}
 
-	assert.Equal(t, v2Key, key(WithProject("p-1", "payments")))
-	assert.Equal(t, v2Key, key(WithProjectsEnabled(true), WithProject("p-0", "default")))
-	payments := key(WithProjectsEnabled(true), WithProject("p-1", "payments"))
+	assert.Equal(t, v2Key, key(WithProject("p-0", "default")))
+	payments := key(WithProject("p-1", "payments"))
 	assert.NotEqual(t, v2Key, payments)
-	assert.NotEqual(t, payments, key(WithProjectsEnabled(true), WithProject("p-2", "infra")))
-	assert.Equal(t, payments, key(WithProjectsEnabled(true), WithProject("p-1", "billing")))
+	assert.NotEqual(t, payments, key(WithProject("p-2", "infra")))
+	assert.Equal(t, payments, key(WithProject("p-1", "billing")))
 }
 
 // A step failure leaves the run-level error empty; incident text and details
@@ -752,75 +573,4 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
-}
-
-type monitorEventStore struct {
-	mu     sync.Mutex
-	events []*eventstore.Event
-	// started is closed when the monitor first reads the head cursor, which
-	// it does once it starts.
-	started   chan struct{}
-	startOnce sync.Once
-}
-
-// receive returns the next value of ch. A stall fails the test, naming what
-// it waited for, after 30 seconds, or sooner to stay inside the test
-// deadline, so the report and deferred cleanup still run. The limit only
-// bounds a stall: the value normally arrives at once.
-func receive[T any](t *testing.T, ch <-chan T, what string) T {
-	t.Helper()
-	limit := 30 * time.Second
-	if deadline, ok := t.Deadline(); ok {
-		if remaining := time.Until(deadline) - 15*time.Second; remaining > 0 && remaining < limit {
-			limit = remaining
-		}
-	}
-	timer := time.NewTimer(limit)
-	defer timer.Stop()
-	select {
-	case v := <-ch:
-		return v
-	case <-timer.C:
-		t.Fatalf("timed out waiting for %s", what)
-		var zero T
-		return zero
-	}
-}
-
-func newMonitorEventStore() *monitorEventStore {
-	return &monitorEventStore{started: make(chan struct{})}
-}
-
-var _ eventstore.Store = (*monitorEventStore)(nil)
-var _ eventstore.NotificationReader = (*monitorEventStore)(nil)
-
-func (s *monitorEventStore) Emit(_ context.Context, event *eventstore.Event) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = append(s.events, event)
-	return nil
-}
-
-func (s *monitorEventStore) Query(context.Context, eventstore.QueryFilter) (*eventstore.QueryResult, error) {
-	return &eventstore.QueryResult{}, nil
-}
-
-func (s *monitorEventStore) NotificationHeadCursor(context.Context) (eventstore.DAGRunCursor, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.startOnce.Do(func() { close(s.started) })
-	return s.cursor(), nil
-}
-
-func (s *monitorEventStore) ReadNotificationEvents(_ context.Context, cursor eventstore.DAGRunCursor) ([]*eventstore.Event, eventstore.DAGRunCursor, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	index := int(cursor.Normalize().CommittedOffsets["events"])
-	return append([]*eventstore.Event(nil), s.events[index:]...), s.cursor(), nil
-}
-
-func (s *monitorEventStore) cursor() eventstore.DAGRunCursor {
-	return eventstore.DAGRunCursor{
-		CommittedOffsets: map[string]int64{"events": int64(len(s.events))},
-	}
 }

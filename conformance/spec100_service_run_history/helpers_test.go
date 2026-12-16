@@ -121,8 +121,9 @@ func (p *project) startScheduler() *harness.Process {
 	return proc
 }
 
-// startServer starts `dagu server` on the DAGs of the project and waits for
-// its health route.
+// startServer starts `dagu server` on the DAGs of the project and waits
+// until its health route reports healthy. On a fresh home the server first
+// migrates state behind a gate whose health answers "migrating".
 func (p *project) startServer() {
 	p.t.Helper()
 	port := harness.FreePort(p.t)
@@ -144,8 +145,9 @@ func (p *project) startServer() {
 		require.NoError(p.t, err)
 		resp, err := client.Do(req)
 		if err == nil {
+			body, readErr := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+			if readErr == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), `"status":"healthy"`) {
 				return
 			}
 		}

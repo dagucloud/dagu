@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -29,10 +31,7 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	cfg := v2Install(t.TempDir())
-	v2 := *cfg
-	v2.ProjectsEnabled = false
-	v2Conns, err := persisfile.NewServerStores(&v2).ConnectionStore()
-	require.NoError(t, err)
+	v2Conns := v2ConnectionStore(t, cfg)
 	add := func(workspace, name string) *connection.Connection {
 		t.Helper()
 		created, err := v2Conns.Create(ctx, &connection.Connection{
@@ -54,7 +53,7 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	shared := add(secret.GlobalWorkspace, "shared-google")
 	work := add("ops", "work-google")
 	add("", connection.NotificationName)
-	_, err = v2Conns.SaveCatalog(ctx, work, &connection.Catalog{Service: "gmail", Tools: []connection.Tool{{Name: "search"}}})
+	_, err := v2Conns.SaveCatalog(ctx, work, &connection.Catalog{Service: "gmail", Tools: []connection.Tool{{Name: "search"}}})
 	require.NoError(t, err)
 
 	report := &Report{}
@@ -113,11 +112,8 @@ func TestConnectionsPlannerReadsLinkedDir(t *testing.T) {
 	require.NoError(t, os.MkdirAll(elsewhere, 0o750))
 	require.NoError(t, os.MkdirAll(data, 0o750))
 	require.NoError(t, os.Symlink(elsewhere, filepath.Join(data, "connections")))
-	v2 := *cfg
-	v2.ProjectsEnabled = false
-	v2Conns, err := persisfile.NewServerStores(&v2).ConnectionStore()
-	require.NoError(t, err)
-	_, err = v2Conns.Create(ctx, &connection.Connection{
+	v2Conns := v2ConnectionStore(t, cfg)
+	_, err := v2Conns.Create(ctx, &connection.Connection{
 		Workspace: "ops", Name: "work-google", Provider: connection.ProviderGoogle, App: "app-1",
 		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})
@@ -129,4 +125,23 @@ func TestConnectionsPlannerReadsLinkedDir(t *testing.T) {
 		From: filepath.Join(data, "connections", "ops"),
 		To:   filepath.Join(data, "projects", "ops", "settings", "connections"),
 	})
+}
+
+// v2ConnectionStore opens the connection store as v2 keeps it, with every
+// workspace's connections under <data_dir>/connections.
+func v2ConnectionStore(t *testing.T, cfg *config.Config) connection.Store {
+	t.Helper()
+	enc, err := persisfile.NewServerStores(cfg).Encryptor()
+	require.NoError(t, err)
+	backend := persisfile.NewBackend(cfg.Paths)
+	store, err := persisfile.NewConnectionStore(
+		backend.Collection(persis.CollectionOAuthApps),
+		backend.Collection(persis.CollectionConnections),
+		backend.Collection(persis.CollectionConnectionTokens),
+		backend.Collection(persis.CollectionConnectionCatalogs),
+		backend.Lock(persis.CollectionConnections),
+		enc,
+	)
+	require.NoError(t, err)
+	return store
 }

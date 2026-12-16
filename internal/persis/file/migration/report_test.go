@@ -17,9 +17,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/notification"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/view"
 	// The build of a DAG reads the skills of a step only for the actions
 	// that the built-in executors register.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
@@ -176,18 +180,30 @@ func TestPreviewCountsWorkspaceSettings(t *testing.T) {
 		ID: "b", Scope: incident.PolicyScopeWorkspace, Workspace: "billing", Enabled: true, Policies: []incident.Policy{policy},
 	}))
 
+	v2Views := store.NewViewStore(persisfile.NewBackend(in.cfg.Paths).Collection(persis.CollectionViews))
+	for _, v := range []*view.View{
+		{ID: "billing-board", Name: "Billing board", Workspace: "billing"},
+		{ID: "all-runs", Name: "All runs", Type: view.TypeRun},
+	} {
+		v.Normalize()
+		require.NoError(t, v2Views.Create(ctx, v))
+	}
+
 	report, err := Preview(ctx, in.cfg, nil)
 	require.NoError(t, err)
 
-	// Secrets, profile defaults, notification routes, incident policies.
-	counts := make(map[string][4]int)
+	// Secrets, profile defaults, notification routes, incident policies,
+	// saved views.
+	counts := make(map[string][5]int)
 	for _, p := range report.Projects {
-		counts[p.Name] = [4]int{p.Secrets, p.ProfileDefaults, p.NotificationRoutes, p.IncidentPolicies}
+		counts[p.Name] = [5]int{p.Secrets, p.ProfileDefaults, p.NotificationRoutes, p.IncidentPolicies, p.Views}
 	}
-	assert.Equal(t, map[string][4]int{"billing": {2, 1, 0, 1}, "con-2": {0, 0, 1, 0}}, counts)
-	i := slices.IndexFunc(report.Moves, func(mv ReportMove) bool { return filepath.Base(mv.From) == "secrets" })
-	require.GreaterOrEqual(t, i, 0)
-	assert.NotEmpty(t, report.Moves[i].Note)
+	assert.Equal(t, map[string][5]int{"billing": {2, 1, 0, 1, 1}, "con-2": {0, 0, 1, 0, 0}}, counts)
+	for _, dir := range []string{"secrets", "views"} {
+		i := slices.IndexFunc(report.Moves, func(mv ReportMove) bool { return filepath.Base(mv.From) == dir })
+		require.GreaterOrEqual(t, i, 0, dir)
+		assert.NotEmpty(t, report.Moves[i].Note, dir)
+	}
 }
 
 // The preview lists the DAG files whose DAGs change: a file under

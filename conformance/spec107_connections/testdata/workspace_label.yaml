@@ -5,4 +5,4 @@ steps:
     run: echo executed > executed.txt
   - name: unread
     action: mcp.call
-    with: {connection: shared-google, server: gmail, tool: search_threads}
+    with: {connection: work-google, server: gmail, tool: search_threads}

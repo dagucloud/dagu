@@ -53,10 +53,12 @@ func WithDAGRunLatestStatusToday(latestStatusToday bool) DAGRunRepositoryOption 
 	}
 }
 
-// NewDAGRunRepository connects file storage to the shared DAG-run repository.
+// NewDAGRunRepository opens the runs in the directories the paths settings
+// name, as v2 lays them out. Project stores open their runs with
+// NewProjectStores.
 func NewDAGRunRepository(cfg *config.Config, opts ...DAGRunRepositoryOption) *persis.DAGRunRepository {
 	paths := v2ProjectPaths(cfg.Paths)
-	return newDAGRunRepository(cfg, paths, EphemeralDAGRunsDir(paths.DAGRunsDir), runPaths(cfg, paths, true), opts...)
+	return newDAGRunRepository(cfg, paths, EphemeralDAGRunsDir(paths.DAGRunsDir), v2RunPaths(paths), opts...)
 }
 
 // newDAGRunRepository opens the runs of the project whose directories are p.
@@ -111,16 +113,21 @@ func newDAGRunRepository(
 }
 
 // runPaths returns how the run records of the project whose directories are
-// p store the paths of logs, step output, and artifacts. Records store them
-// relative to p's log and artifact directories while projects are on. With
-// v2Runs, an absolute path under a v2 directory reads as the same path under
-// p's.
+// p store the paths of logs, step output, and artifacts: relative to p's log
+// and artifact directories. With v2Runs, an absolute path under a v2
+// directory reads as the same path under p's.
 func runPaths(cfg *config.Config, p config.ProjectPaths, v2Runs bool) runpath.Mapper {
 	var v2 runpath.Dirs
 	if v2Runs {
 		v2 = runpath.Dirs{Log: cfg.Paths.LogDir, Artifact: cfg.Paths.ArtifactDir}
 	}
-	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir}, v2, cfg.ProjectsEnabled)
+	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir}, v2, true)
+}
+
+// v2RunPaths returns how run records in the v2 directories p store the paths
+// of logs, step output, and artifacts: as given, as v2 stores them.
+func v2RunPaths(p config.ProjectPaths) runpath.Mapper {
+	return runpath.New(runpath.Dirs{Log: p.LogDir, Artifact: p.ArtifactDir}, runpath.Dirs{}, false)
 }
 
 // followBackfillRetry has the backfill of a retried run follow the retry.

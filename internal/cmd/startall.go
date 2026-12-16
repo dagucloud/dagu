@@ -467,8 +467,8 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	// Stop all services gracefully
 	logger.Info(ctx, "Stopping all services")
 
-	// Stop coordinator first to unregister from service registry, which,
-	// while projects are on, the process leaves with the server instead
+	// Stop coordinator first. The process leaves the service registry with
+	// the server, not with the coordinator.
 	if coord != nil {
 		if err := coord.Stop(ctx); err != nil {
 			logger.Error(ctx, "Failed to stop coordinator",

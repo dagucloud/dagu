@@ -8,28 +8,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // connectionTokens hands out the tokens of a connection, as a
 // broker.Source does.
 type connectionTokens interface {
 	Token(ctx context.Context, conn *connection.Connection, resource string, minTTL time.Duration) (string, time.Duration, error)
-}
-
-// DefaultConnectionOwner returns the owner of the connections that the
-// default project's git sync authenticates with: the default project while
-// projects are on, and otherwise the global workspace, which holds the
-// connections of DAGs without a workspace label.
-func DefaultConnectionOwner(cfg *config.Config) string {
-	if cfg.ProjectsEnabled {
-		return project.DefaultName
-	}
-	return secret.GlobalWorkspace
 }
 
 // ConnectionTokens returns the tokens that a git sync authenticates with:

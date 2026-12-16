@@ -44,16 +44,16 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
-// connectionRun is an attempt that worker-1 runs of a DAG in workspace ops
-// that declares the connection work, calling its service mail. Its local
-// DAG calendar calls work's calendar, which is not one of its services,
-// unlabeled declares notify, the name of the notification connection,
-// models declares work for claude, inherits declares work only as
-// llm.connection that claude can take, and mixed declares work for codex
-// and as llm.connection that claude can take. The DAG names docs only in
-// mcp_servers, and docs-inherits names docs in mcp_servers and as
-// llm.connection that claude can take. The attempt was dispatched with the claim token claim-1 and
-// accepted with the worker certificate cert-a.
+// connectionRun is an attempt that worker-1 runs of a DAG in the default
+// project that declares the connection work, calling its service mail. Its
+// local DAG calendar calls work's calendar, which is not one of its
+// services, unlabeled declares notify, the name of the notification
+// connection, models declares work for claude, inherits declares work only
+// as llm.connection that claude can take, and mixed declares work for
+// codex and as llm.connection that claude can take. The DAG names docs
+// only in mcp_servers, and docs-inherits names docs in mcp_servers and as
+// llm.connection that claude can take. The attempt was dispatched with the
+// claim token claim-1 and accepted with the worker certificate cert-a.
 type connectionRun struct {
 	handler    *coordinator.Handler
 	attemptKey string
@@ -90,7 +90,7 @@ func newConnectionRun(t *testing.T) connectionRun {
 	require.NoError(t, err)
 	for _, conn := range []*connection.Connection{
 		{
-			Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
+			Workspace: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
 			Grant:            connection.GrantAuthorizationCode,
 			Services:         []connection.Service{{Name: "mail", Access: connection.AccessRead}},
 			BoundHosts:       []string{"api.example.com"},
@@ -118,37 +118,31 @@ func newConnectionRun(t *testing.T) connectionRun {
 
 	dag := &ir.DAG{
 		Name:           "mail-dag",
-		Labels:         ir.NewLabels([]string{"workspace=ops"}),
 		Connections:    []ir.ConnectionRef{{Name: "work", Servers: []string{"mail"}}},
 		MCPConnections: []ir.ConnectionRef{{Name: "docs", Consumers: []string{connection.ConsumerMCPServers}}},
 		LocalDAGs: map[string]*ir.DAG{
 			"calendar": {
 				Name:        "calendar",
-				Labels:      ir.NewLabels([]string{"workspace=ops"}),
 				Connections: []ir.ConnectionRef{{Name: "work", Servers: []string{"calendar"}}},
 			},
 			"unlabeled": {Name: "unlabeled", Connections: []ir.ConnectionRef{{Name: "notify"}}},
 			"models": {
 				Name:        "models",
-				Labels:      ir.NewLabels([]string{"workspace=ops"}),
 				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
 			"inherits": {
 				Name:                 "inherits",
-				Labels:               ir.NewLabels([]string{"workspace=ops"}),
 				LLM:                  &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
 				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
 			"mixed": {
 				Name:                 "mixed",
-				Labels:               ir.NewLabels([]string{"workspace=ops"}),
 				LLM:                  &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
 				Connections:          []ir.ConnectionRef{{Name: "work", Consumers: []string{"codex"}}},
 				InheritedConnections: []ir.ConnectionRef{{Name: "work", Consumers: []string{"claude"}}},
 			},
 			"docs-inherits": {
 				Name:                 "docs-inherits",
-				Labels:               ir.NewLabels([]string{"workspace=ops"}),
 				LLM:                  &ir.LLMConfig{Connection: "docs"},
 				MCPConnections:       []ir.ConnectionRef{{Name: "docs", Consumers: []string{connection.ConsumerMCPServers}}},
 				InheritedConnections: []ir.ConnectionRef{{Name: "docs", Consumers: []string{"claude"}}},
@@ -360,12 +354,12 @@ func TestResolveConnectionTokenInheritedMixed(t *testing.T) {
 func (r connectionRun) modelWork(t *testing.T) connection.Key {
 	t.Helper()
 	ctx := context.Background()
-	key := connection.Key{Workspace: "ops", Name: "work"}
+	key := connection.Key{Workspace: project.DefaultName, Name: "work"}
 	if err := r.conns.Delete(ctx, key); !errors.Is(err, connection.ErrNotFound) {
 		require.NoError(t, err)
 	}
 	conn, err := r.conns.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Workspace: project.DefaultName, Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},
@@ -389,10 +383,10 @@ func TestResolveConnectionTokenStatic(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
 	ctx := context.Background()
-	key := connection.Key{Workspace: "ops", Name: "work"}
+	key := connection.Key{Workspace: project.DefaultName, Name: "work"}
 	require.NoError(t, run.conns.Delete(ctx, key))
 	conn, err := run.conns.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Workspace: project.DefaultName, Name: "work", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
@@ -429,7 +423,7 @@ func TestResolveConnectionTokenGatewayOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := run.conns.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
+		Workspace: project.DefaultName, Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: "https://docs.example.com/mcp/path-secret",
 	})
 	require.NoError(t, err)
@@ -474,7 +468,7 @@ func TestResolveConnectionTokenNeedsAttention(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			run := newConnectionRun(t)
-			conn, err := run.conns.Get(context.Background(), connection.Key{Workspace: "ops", Name: "work"})
+			conn, err := run.conns.Get(context.Background(), connection.Key{Workspace: project.DefaultName, Name: "work"})
 			require.NoError(t, err)
 			_, err = run.conns.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
 				st.Status = tt.status
@@ -522,8 +516,7 @@ func TestResolveConnectionTokenDenied(t *testing.T) {
 	})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err), "another worker")
 
-	// A DAG without a workspace label resolves in .global, never to the
-	// notification connection.
+	// A run resolves in its project, never to the notification connection.
 	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "notify", DagName: "unlabeled"})
 	assert.Equal(t, codes.NotFound, status.Code(err))
 
@@ -622,14 +615,14 @@ func (p oneProject) Stores(_ context.Context, scope dispatch.ProjectScope) (*coo
 
 func (p oneProject) Projects() []dispatch.ProjectScope { return []dispatch.ProjectScope{p.scope} }
 
-// While projects are on, a run on a worker resolves the connections of the
-// project its lease names, whatever its DAG's workspace label, and a
-// missing connection's error names the project.
+// A run on a worker resolves the connections of the project its lease
+// names, whatever its DAG's workspace label, and a missing connection's
+// error names the project.
 func TestResolveConnectionTokenProjectRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	data := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true, Paths: config.PathsConfig{DataDir: data, DAGsDir: filepath.Join(data, "dags")}}
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: data, DAGsDir: filepath.Join(data, "dags")}}
 	weather, err := projectregistry.New(data).Create(ctx, project.CreateInput{Name: "weather"})
 	require.NoError(t, err)
 	conns, err := file.NewServerStores(cfg).ConnectionStore()
@@ -676,7 +669,6 @@ func TestResolveConnectionTokenProjectRun(t *testing.T) {
 		DAGRunRepository:    newRepo(),
 		DAGRunLeaseStore:    leases,
 		StaleLeaseThreshold: time.Minute,
-		ProjectsEnabled:     true,
 		Projects:            oneProject{scope: scope, stores: &coordinator.ProjectStores{Name: "weather", DAGRunRepository: repo}},
 	})
 	check := func(name string) error {

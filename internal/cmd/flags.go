@@ -79,13 +79,11 @@ var (
 		bindViper: true,
 	}
 
-	// projectsDirFlag stays hidden while projects are off by default.
 	projectsDirFlag = commandLineFlag{
 		name:      "projects-dir",
 		usage:     "Directory containing the DAG directories of projects (default: $HOME/.config/dagu/projects)",
 		bindViper: true,
 		viperKey:  "paths.projects_dir",
-		hidden:    true,
 	}
 
 	hostFlag = commandLineFlag{
@@ -133,7 +131,7 @@ var (
 
 	labelsFlag = commandLineFlag{
 		name:  "labels",
-		usage: "Additional labels (comma-separated key=value or key-only, e.g., workspace=foo,env=prod)",
+		usage: "Additional labels (comma-separated key=value or key-only, e.g., team=data,env=prod)",
 	}
 
 	tagsFlag = commandLineFlag{
@@ -614,6 +612,9 @@ func initFlags(cmd *cobra.Command, additionalFlags ...commandLineFlag) {
 
 	for _, flag := range allFlags {
 		registerFlag(cmd, flag)
+	}
+	if refusesProjectFlag(cmd.Name()) {
+		_ = cmd.Flags().MarkHidden(projectFlag.name)
 	}
 }
 

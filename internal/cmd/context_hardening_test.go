@@ -183,84 +183,42 @@ func TestNewContext_ProjectsDirFlag(t *testing.T) {
 func TestNewContext_OverlappingPaths(t *testing.T) {
 	t.Parallel()
 
-	newCommand := func(t *testing.T, switchOn bool) (*cobra.Command, string) {
-		t.Helper()
-		home := t.TempDir()
-		// Quoted, so a temp path with a YAML control character stays whole.
-		content := "paths:\n  data_dir: " + strconv.Quote(home) + "\n"
-		if switchOn {
-			content += "experimental_projects: true\n"
-		}
-		configPath := filepath.Join(home, "config.yaml")
-		require.NoError(t, os.WriteFile(configPath, []byte(content), 0o600))
+	home := t.TempDir()
+	// Quoted, so a temp path with a YAML control character stays whole.
+	content := "paths:\n  data_dir: " + strconv.Quote(home) + "\n"
+	configPath := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o600))
+	command := &cobra.Command{Use: "status"}
+	initFlags(command)
+	command.SetContext(context.Background())
+	require.NoError(t, command.Flags().Set("dagu-home", home))
+	require.NoError(t, command.Flags().Set("config", configPath))
 
-		command := &cobra.Command{Use: "status"}
-		initFlags(command)
-		command.SetContext(context.Background())
-		require.NoError(t, command.Flags().Set("dagu-home", home))
-		require.NoError(t, command.Flags().Set("config", configPath))
-		return command, home
-	}
-
-	t.Run("Refused", func(t *testing.T) {
-		t.Parallel()
-		command, home := newCommand(t, true)
-
-		_, err := NewContext(command, nil)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "paths.projects_dir "+strconv.Quote(filepath.Join(home, "projects"))+" is <data_dir>/projects")
-		assert.NoDirExists(t, filepath.Join(home, "contexts"), "refused before any store starts")
-	})
-
-	t.Run("SwitchOff", func(t *testing.T) {
-		t.Parallel()
-		command, _ := newCommand(t, false)
-
-		_, err := NewContext(command, nil)
-		require.NoError(t, err)
-	})
+	_, err := NewContext(command, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "paths.projects_dir "+strconv.Quote(filepath.Join(home, "projects"))+" is <data_dir>/projects")
+	assert.NoDirExists(t, filepath.Join(home, "contexts"), "refused before any store starts")
 }
 
-// With projects on, a command that reads state migrates it before any store
-// opens it. With projects off, nothing about migration is written.
+// A command that reads state migrates it before any store opens it.
 func TestNewContext_MigratesState(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		name     string
-		switchOn bool
-	}{
-		{name: "SwitchOn", switchOn: true},
-		{name: "SwitchOff"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			home := t.TempDir()
-			configPath := filepath.Join(home, "config.yaml")
-			content := "# empty\n"
-			if tc.switchOn {
-				content = "experimental_projects: true\n"
-			}
-			require.NoError(t, os.WriteFile(configPath, []byte(content), 0o600))
-			command := &cobra.Command{Use: "status"}
-			initFlags(command)
-			command.SetContext(context.Background())
-			require.NoError(t, command.Flags().Set("dagu-home", home))
-			require.NoError(t, command.Flags().Set("config", configPath))
+	home := t.TempDir()
+	configPath := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte("# empty\n"), 0o600))
+	command := &cobra.Command{Use: "status"}
+	initFlags(command)
+	command.SetContext(context.Background())
+	require.NoError(t, command.Flags().Set("dagu-home", home))
+	require.NoError(t, command.Flags().Set("config", configPath))
 
-			ctx, err := NewContext(command, nil)
-			require.NoError(t, err)
+	ctx, err := NewContext(command, nil)
+	require.NoError(t, err)
 
-			migrationDir := filepath.Join(ctx.Config.Paths.DataDir, "migration")
-			if !tc.switchOn {
-				assert.NoDirExists(t, migrationDir)
-				return
-			}
-			status, err := os.ReadFile(filepath.Join(migrationDir, "status.json"))
-			require.NoError(t, err)
-			assert.Contains(t, string(status), `"phase": "done"`)
-		})
-	}
+	status, err := os.ReadFile(filepath.Join(ctx.Config.Paths.DataDir, "migration", "status.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(status), `"phase": "done"`)
 }
 
 func writeTestConfig(t *testing.T, home, contextsDir string) string {

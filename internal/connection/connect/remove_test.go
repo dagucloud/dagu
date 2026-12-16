@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
@@ -55,22 +56,22 @@ func TestRemoveKeepsSharedGrant(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
-		workspace string
+		project   string
 		clientID  string
 		accountID string
 		want      []string
 	}{
-		{name: "OtherWorkspace", workspace: "dev", clientID: "client", accountID: "sub-1"},
+		{name: "OtherProject", project: "dev", clientID: "client", accountID: "sub-1"},
 		{name: "Notification", clientID: "client", accountID: "sub-1"},
-		{name: "OtherAccount", workspace: "dev", clientID: "client", accountID: "sub-2", want: []string{"rt-0"}},
-		{name: "OtherClient", workspace: "dev", clientID: "other", accountID: "sub-1", want: []string{"rt-0"}},
+		{name: "OtherAccount", project: "dev", clientID: "client", accountID: "sub-2", want: []string{"rt-0"}},
+		{name: "OtherClient", project: "dev", clientID: "other", accountID: "sub-1", want: []string{"rt-0"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.connect(t, "sub-1")
-			f.addConnection(t, tt.workspace, tt.clientID, tt.accountID)
+			f.addConnection(t, tt.project, tt.clientID, tt.accountID)
 
 			require.NoError(t, f.engine.Remove(context.Background(), f.conn))
 			assert.Equal(t, tt.want, f.provider.revokedTokens())
@@ -527,11 +528,16 @@ func (f *fixture) consented(t *testing.T) *connect.Authorization {
 	return auth
 }
 
-// addConnection adds a connection in workspace, on a new app with
-// clientID, whose live tokens are of accountID.
-func (f *fixture) addConnection(t *testing.T, workspace, clientID, accountID string) *connection.Connection {
+// addConnection adds a connection in project, or the notification
+// connection when project is empty, on a new app with clientID, whose live
+// tokens are of accountID.
+func (f *fixture) addConnection(t *testing.T, project, clientID, accountID string) *connection.Connection {
 	t.Helper()
 	ctx := context.Background()
+	name := "work"
+	if project == "" {
+		name = connection.NotificationName
+	}
 	app, err := f.store.CreateApp(ctx, &connection.App{
 		Name:         "Other",
 		Provider:     connection.ProviderOAuth2,
@@ -545,8 +551,8 @@ func (f *fixture) addConnection(t *testing.T, workspace, clientID, accountID str
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: workspace,
-		Name:      "work",
+		Workspace: project,
+		Name:      name,
 		Provider:  connection.ProviderOAuth2,
 		App:       app.ID,
 		Grant:     connection.GrantAuthorizationCode,
@@ -568,11 +574,14 @@ func (f *fixture) assertRemoved(t *testing.T) {
 	assert.ErrorIs(t, err, connection.ErrNotFound)
 }
 
-// files returns the record files of the collection in dir.
+// files returns the record files of the collection in dir of the fixture's
+// project.
 func (f *fixture) files(t *testing.T, dir string) []string {
 	t.Helper()
+	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: f.dataDir}}).ProjectPaths(f.conn.Workspace)
+	require.NoError(t, err)
 	var files []string
-	err := filepath.WalkDir(filepath.Join(f.dataDir, dir), func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(filepath.Join(paths.SettingsDir, dir), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".json") {
 			files = append(files, path)
 		}

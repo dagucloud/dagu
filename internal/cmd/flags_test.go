@@ -55,14 +55,13 @@ func TestHiddenHierarchyFlagsStillParse(t *testing.T) {
 	assert.Equal(t, "root-dag:root-run", rootRetry)
 }
 
-// Commands that take --dags also take --projects-dir, kept out of usage
-// while projects are off by default.
-func TestProjectsDirFlagHiddenFromUsage(t *testing.T) {
+// Commands that take --dags also take --projects-dir and list it in usage.
+func TestProjectsDirFlag(t *testing.T) {
 	t.Parallel()
 
 	for _, command := range []*cobra.Command{cmd.Server(), cmd.Scheduler(), cmd.StartAll()} {
 		require.NotNil(t, command.Flags().Lookup("projects-dir"), command.Name())
-		assert.NotContains(t, command.UsageString(), "--projects-dir", command.Name())
+		assert.Contains(t, command.UsageString(), "--projects-dir", command.Name())
 	}
 }
 

@@ -433,9 +433,8 @@ func cloudReportSettingsFile(cfg *config.Config) string {
 // Dagu Cloud go and how busy the machine is, as resources samples it. When
 // cloud.report is off, it only tells Dagu Console that the server no longer
 // reports, if it reported before. Reports carry the audit level, and what
-// waits to be sent while an audit shipper runs. While projects are on, the
-// reports cover every project in projects. It returns nil when monitoring
-// is nil.
+// waits to be sent while an audit shipper runs. The reports cover every
+// project in projects. It returns nil when monitoring is nil.
 func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *cloudaccess.Service, resources *resource.Service,
 	audit cloudreport.Audit, projects *persisfile.ProjectStoreCache) *cloudreport.Reporter {
 	if monitoring == nil {
@@ -538,8 +537,8 @@ func closedOnce() (<-chan struct{}, func()) {
 // cloudReportQueues reads the server's queues for reports: what waits and
 // runs in each, on the server and on distributed workers, and how many may
 // run at once. A queue store that cannot sum up its queues leaves them out.
-// While projects are on, the store holds the queues config.yaml defines,
-// and each project's own queues come with the project.
+// The store holds the queues config.yaml defines, and each project's own
+// queues come with the project. A nil projects reads the command's queues.
 func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) cloudreport.Queues {
 	capacity := func(name string) int {
 		// A DAG's own queue runs one at a time; a global queue as
@@ -574,7 +573,7 @@ func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) clo
 }
 
 // sharedQueueNames names the queues config.yaml defines, which every
-// project shares while projects are on.
+// project shares.
 func sharedQueueNames(cfg *config.Config) []string {
 	if !cfg.Queues.Enabled {
 		return nil

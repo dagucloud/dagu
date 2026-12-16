@@ -1,5 +1,4 @@
 working_dir: .
-labels: [workspace=ops]
 params:
   - name: target
     default: "http://127.0.0.1:9/v1/items"

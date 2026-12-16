@@ -6,7 +6,6 @@ package spec102_projects_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,27 +15,26 @@ import (
 
 // TestFirstStartMovesDefaultProjectState proves Spec 102 "First Start" and
 // "What Moves" for an install without workspaces. A run finished on v2 and a
-// run still running when the first start with projects on begins: the first
-// start cancels the live run and waits for its process to exit, then moves
-// the default project's runs and logs into its state directory, where its
-// commands read them as before.
+// run still running when the first start begins: the first start cancels
+// the live run and waits for its process to exit, then moves the default
+// project's runs and logs into its state directory, where its commands read
+// them as before.
 func TestFirstStartMovesDefaultProjectState(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
-	v2 := []string{"DAGU_HOME=" + home}
-	v3 := append([]string{"DAGU_EXPERIMENTAL_PROJECTS=true"}, v2...)
+	v3 := []string{"DAGU_HOME=" + home}
 	finished := writeDAGFile(t, filepath.Join(home, "dags", "finished.yaml"), "steps:\n  - id: greet\n    run: echo moved-with-its-run\n")
 	live := writeDAGFile(t, filepath.Join(home, "dags", "live.yaml"), "steps:\n  - id: wait\n    run: sleep 120\n")
 
-	dagu.RunWithEnv(v2, "start", finished).ExpectExitCode(0)
-	running := dagu.StartWithEnv(v2, "start", live)
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	for !strings.Contains(dagu.RunWithEnv(v2, "history", "live").Stdout(), "Running") {
-		require.True(t, time.Now().Before(deadline), "the run did not start: %s", running.FailureOutput())
-		time.Sleep(100 * time.Millisecond)
-	}
+	v2 := newV2Install(t, home)
+	v2.run(t, finished)
+	running := v2.start(t, live)
+	require.Eventually(t, func() bool {
+		status, err := running.Status(t.Context())
+		return err == nil && status.Status == "running"
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the run did not start")
 
 	history := dagu.RunWithEnv(v3, "history", "finished")
 	history.ExpectExitCode(0)
@@ -58,6 +56,37 @@ func TestFirstStartMovesDefaultProjectState(t *testing.T) {
 	for _, dir := range []string{"data/dag-runs", "logs/finished"} {
 		require.NoDirExists(t, filepath.Join(home, filepath.FromSlash(dir)))
 	}
+}
+
+// TestStatelessCommandsLeaveStateAlone proves Spec 102 "First Start": a
+// command that reads no state neither migrates nor creates a project's
+// state, so the first start that migrates finds nothing in its way.
+func TestStatelessCommandsLeaveStateAlone(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "dagu")
+	dagu := harness.NewRunner(t)
+	for _, args := range [][]string{{"config"}, {"context", "list"}, {"project"}} {
+		dagu.RunWithEnv([]string{"DAGU_HOME=" + home}, args...).ExpectExitCode(0)
+	}
+
+	for _, dir := range []string{"migration", "projects"} {
+		require.NoDirExists(t, filepath.Join(home, "data", dir))
+	}
+}
+
+// TestQuietFirstStart proves Spec 102 "First Start": on a new install, the
+// first command migrates without logging, so its stderr holds nothing of
+// the migration.
+func TestQuietFirstStart(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "dagu")
+	dag := writeDAGFile(t, filepath.Join(t.TempDir(), "greet.yaml"), "steps:\n  - id: greet\n    run: echo hello\n")
+	result := harness.NewRunner(t).RunWithEnv([]string{"DAGU_HOME=" + home}, "validate", dag)
+	result.ExpectExitCode(0)
+	result.ExpectStderr("")
+	require.DirExists(t, filepath.Join(home, "data", "migration"), "the command did not migrate")
 }
 
 func writeDAGFile(t *testing.T, path, content string) string {

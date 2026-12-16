@@ -67,7 +67,7 @@ var legacyArtifactDirPattern = regexp.MustCompile(`^[0-9]{4}$`)
 // DAG name of keys keys in the stores on from, paired with where the stores
 // on to keep it: its runs, ephemeral runs, run work directories, logs,
 // artifacts, queue, the DAG state it keeps for itself and for its sub-DAG
-// runs, and slot index. Both are a project's paths while projects are on.
+// runs, and slot index. Both are a project's paths.
 // A path that does not exist is left out. DAGFileStatePaths returns the
 // state that a DAG's file name keys.
 func DAGStatePaths(from, to config.ProjectPaths, keys DAGStateKeys) ([]DAGStatePath, error) {

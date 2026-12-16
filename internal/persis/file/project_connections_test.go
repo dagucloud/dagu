@@ -60,7 +60,7 @@ type sharedKeyFixture struct {
 func newSharedKeyFixture(t *testing.T) *sharedKeyFixture {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true, ConnectionsEnabled: true, Paths: config.PathsConfig{
+	cfg := &config.Config{ConnectionsEnabled: true, Paths: config.PathsConfig{
 		DAGsDir:     filepath.Join(root, "dags"),
 		ProjectsDir: filepath.Join(root, "projects"),
 		DataDir:     filepath.Join(root, "data"),

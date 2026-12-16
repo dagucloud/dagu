@@ -199,11 +199,12 @@ func TestResolveTokenSecret(t *testing.T) {
 func TestNewStoresFailsWhenEventStorageIsUnavailable(t *testing.T) {
 	t.Parallel()
 
+	// The default project's event store is under paths.data_dir.
 	blocker := filepath.Join(t.TempDir(), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
 	cfg := &config.Config{
 		EventStore: config.EventStoreConfig{Enabled: true},
-		Paths:      config.PathsConfig{EventStoreDir: filepath.Join(blocker, "events")},
+		Paths:      config.PathsConfig{DataDir: blocker},
 	}
 
 	_, err := newStores(t, cfg)
@@ -296,7 +297,7 @@ func TestNewStoresReportConnectionChanges(t *testing.T) {
 
 	ctx := t.Context()
 	conn, err := stores.Connections.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2, App: "app", Grant: connection.GrantClientCredentials,
+		Workspace: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: "app", Grant: connection.GrantClientCredentials,
 	})
 	require.NoError(t, err)
 	update := func(fn func(*connection.TokenState)) {
@@ -314,10 +315,9 @@ func TestNewStoresReportConnectionChanges(t *testing.T) {
 	assert.Equal(t, int32(2), changes.Load())
 }
 
-// While projects are on, the server records the status change of a
-// project's connection in that project's event store, where the project's
-// notification monitor reads it, and the notification connection's in the
-// default project's.
+// The server records the status change of a project's connection in that
+// project's event store, where the project's notification monitor reads
+// it, and the notification connection's in the default project's.
 func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 	t.Parallel()
 
@@ -329,7 +329,6 @@ func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 			DataDir:     filepath.Join(root, "data"),
 		},
 		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
-		ProjectsEnabled:    true,
 		ConnectionsEnabled: true,
 	}
 	cfg.EventStore.Enabled = true

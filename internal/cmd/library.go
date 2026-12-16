@@ -25,7 +25,7 @@ var errLibraryEnqueue = errors.New("library DAGs cannot be queued; no scheduler 
 // library stores when the DAG file that args name is a library DAG. A
 // sub-DAG run stays in the stores of its root's run.
 func (c *Context) inLibraryOf(args []string) (*Context, error) {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil || len(args) == 0 ||
+	if c.projectStores == nil || len(args) == 0 ||
 		!takesDAGFile(commandFamilyName(c.Command)) || c.isSubDAGRunCommand() {
 		return c, nil
 	}
@@ -63,9 +63,9 @@ func (c *Context) inLibrary() bool {
 }
 
 // libraryDAGFile reports whether the DAG file at path is a library DAG of
-// the addressed project. It is false while projects are off.
+// the addressed project.
 func (c *Context) libraryDAGFile(path string) (bool, error) {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+	if c.projectStores == nil {
 		return false, nil
 	}
 	stores, err := c.projectStores.RunStores(c, path)
@@ -77,11 +77,8 @@ func (c *Context) libraryDAGFile(path string) (bool, error) {
 
 // dispatchProject returns the scope in which the coordinator records the
 // runs the command sends to workers: those of the addressed project's own
-// DAGs, or of its library DAGs. It is the zero scope while projects are off.
+// DAGs, or of its library DAGs.
 func (c *Context) dispatchProject() dispatch.ProjectScope {
-	if !c.Config.ProjectsEnabled {
-		return dispatch.ProjectScope{}
-	}
 	scope := dispatch.ProjectScope{Library: c.inLibrary()}
 	if !strings.EqualFold(c.project.Name, project.DefaultName) {
 		scope.ID = c.project.ID
@@ -90,18 +87,19 @@ func (c *Context) dispatchProject() dispatch.ProjectScope {
 }
 
 // subDAGStateStore returns how a child run finds its state store, or nil
-// while projects are off.
+// when the command opened no project's stores.
 func (c *Context) subDAGStateStore() func(ctx context.Context, path string) (dagrun.StateStore, error) {
-	if c.projectStores == nil || !c.Config.ProjectsEnabled {
+	if c.projectStores == nil {
 		return nil
 	}
 	return c.projectStores.StateStoreFor
 }
 
 // enqueueStores returns how dag.enqueue finds the stores that record the run
-// it admits, or nil while projects are off. A library DAG's run is refused.
+// it admits, or nil when the command opened no project's stores. A library
+// DAG's run is refused.
 func (c *Context) enqueueStores() func(ctx context.Context, path string) (coordinator.EnqueueStores, error) {
-	if c.projectStores == nil || !c.Config.ProjectsEnabled {
+	if c.projectStores == nil {
 		return nil
 	}
 	stores := c.projectStores

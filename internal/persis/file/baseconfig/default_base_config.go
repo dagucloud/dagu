@@ -8,11 +8,12 @@ package baseconfig
 // This serves as a discoverable reference for all inheritable DAG settings.
 const defaultBaseConfig = `# Base DAG Configuration
 # =====================
-# Values defined here are inherited by ALL DAGs.
+# Values defined here are inherited by the default project's DAGs.
+# Every other project reads base.yaml in its own DAG directory instead.
 # Individual DAGs can override any setting.
-# Precedence: global base -> workspace base -> DAG.
+# Precedence: base config -> DAG.
 # Set skip_if_successful: false in a DAG to override an inherited true.
-# Changes to global or workspace defaults are reloaded automatically.
+# Changes to this file are reloaded automatically.
 # Environment variables (env:) are additive — DAG env vars append to these.
 #
 # Settings with sensible defaults are enabled below. Uncomment others as needed.
@@ -101,7 +102,8 @@ catchup_window: "6h"
 # queue: default
 
 # -- Environment Variables --
-# Global env vars inherited by all DAGs. DAG-level env vars are appended (not replaced).
+# Env vars inherited by the DAGs that read this file. DAG-level env vars are
+# appended (not replaced).
 # env:
 #   - LOG_LEVEL: "info"
 #   - ENVIRONMENT: "production"

@@ -1,5 +1,4 @@
 working_dir: .
-labels: [workspace=ops]
 steps:
   - id: remove
     run: rm -r skills/review-guide

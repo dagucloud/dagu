@@ -709,8 +709,7 @@ func readFullOutputsFile(t *testing.T, th test.Helper, dag *ir.DAG) *ir.DAGRunOu
 	t.Helper()
 
 	// Find the attempt directory
-	dagRunsDir := th.Config.Paths.DAGRunsDir
-	dagRunDir := filepath.Join(dagRunsDir, dag.Name, "dag-runs")
+	dagRunDir := filepath.Join(th.ProjectPaths.DAGRunsDir, dag.Name, "dag-runs")
 
 	// Walk to find the outputs.json file
 	var outputsPath string

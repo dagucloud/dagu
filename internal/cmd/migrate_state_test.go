@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -64,23 +62,6 @@ func TestV2RunStopperRetriesFailedStop(t *testing.T) {
 	requireAborting(t, attempt)
 }
 
-// A process with projects off warns on a data directory that migration
-// moved to projects, and stays quiet on one it did not.
-func TestWarnMigratedWithProjectsOff(t *testing.T) {
-	t.Parallel()
-	cfg := v2StopperConfig(t)
-	var out bytes.Buffer
-	ctx := logger.WithFixedLogger(context.Background(), logger.NewLogger(logger.WithWriter(&out)))
-
-	warnMigrated(ctx, cfg)
-	assert.Empty(t, out.String())
-
-	require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Run(ctx))
-	cfg.ProjectsEnabled = false
-	warnMigrated(ctx, cfg)
-	assert.Contains(t, out.String(), "migrated to projects")
-}
-
 // In desktop mode, a process other than the desktop service refuses state
 // that needs a migration and migrates nothing. It replaces the runtime
 // folder check, so it does not run in parallel.
@@ -123,18 +104,19 @@ func useRuntimeFolderCheck(t *testing.T, check func(desktop.ProfileID) error) {
 }
 
 // A command group run without a subcommand, or with --help, only prints its
-// help: it neither migrates nor creates any state, even with projects on.
+// help: it neither migrates nor creates any state.
 func TestHelpReadsNoState(t *testing.T) {
 	t.Parallel()
 	commands := []*cobra.Command{Nodes(), Secret(), Profile(), Connection(), Computer(), Browser(),
-		Backfill(), Calendar(), HumanTask(), Xlsx()}
+		Backfill(), Calendar(), HumanTask(), Xlsx(), Project()}
 	for _, args := range [][]string{
 		{"nodes"}, {"secret"}, {"profile"}, {"connection"}, {"connection", "add"}, {"connection", "apps"},
 		{"computer"}, {"computer", "cache"}, {"browser"}, {"browser", "cache"}, {"browser", "session"},
-		{"browser", "writes"}, {"backfill"}, {"calendar"}, {"human-task"}, {"xlsx", "cache"},
+		{"browser", "writes"}, {"backfill"}, {"calendar"}, {"human-task"}, {"xlsx", "cache"}, {"project"},
 		{"nodes", "--help"}, {"secret", "--help"}, {"profile", "--help"}, {"connection", "--help"},
+		{"project", "--help"},
 	} {
-		h := newProjectsHome(t, true)
+		h := newProjectsHome(t)
 		before := treeOf(t, h.home)
 		stdout, stderr, err := h.runDagu(t, commands, args...)
 		require.NoError(t, err, "%v: %s", args, stderr)
@@ -160,7 +142,7 @@ var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, []string, e
 func v2StopperConfig(t *testing.T) *config.Config {
 	t.Helper()
 	data := filepath.Join(t.TempDir(), "data")
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths = config.PathsConfig{
 		DataDir:     data,
 		DAGRunsDir:  filepath.Join(data, "dag-runs"),

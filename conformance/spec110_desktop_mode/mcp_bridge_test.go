@@ -43,6 +43,7 @@ func TestMCPBridgeRelays(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	install.writeServerProfile(t)
+	install.launch(t)
 	port := harness.FreePort(t)
 	first := install.startSocketServer(t, "start-all", port, builtinAuthEnv...)
 	waitForOutput(t, first, serverListening)

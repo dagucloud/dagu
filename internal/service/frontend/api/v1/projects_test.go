@@ -165,8 +165,6 @@ func TestProjectServedOnceCreated(t *testing.T) {
 		Send(t)
 }
 
-// TestProjectsOff proves that /projects answers as a path that does not
-// exist while projects are off, a body that does not decode included.
 // A server whose DAGs are read-only deletes no project, since a delete
 // removes the project's DAG directory.
 func TestDeleteProjectNeedsDAGWrites(t *testing.T) {
@@ -182,29 +180,6 @@ func TestDeleteProjectNeedsDAGWrites(t *testing.T) {
 		Send(t)
 	_, err := projectregistry.New(server.Config.Paths.DataDir).Get(context.Background(), "payments")
 	require.NoError(t, err)
-}
-
-func TestProjectsOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	adminToken := getAdminToken(t, server)
-	absent := server.Client().Get("/api/v1/no-such-path").WithBearerToken(adminToken).Send(t)
-	require.Equal(t, http.StatusNotFound, absent.Response.StatusCode())
-
-	for _, request := range []*test.Request{
-		server.Client().Get("/api/v1/projects"),
-		server.Client().Post("/api/v1/projects", api.CreateProjectRequest{Name: "ops"}),
-		server.Client().Post("/api/v1/projects", "not an object"),
-		server.Client().Patch("/api/v1/projects/ops", api.UpdateProjectRequest{DisplayName: new("Ops")}),
-		server.Client().Delete("/api/v1/projects/ops"),
-		server.Client().Get("/api/v1/projects/migration-report"),
-	} {
-		resp := request.WithBearerToken(adminToken).Send(t)
-		assert.Equal(t, absent.Response.StatusCode(), resp.Response.StatusCode())
-		assert.Equal(t, absent.Body, resp.Body)
-		assert.Equal(t, absent.Response.Header().Get("Content-Type"), resp.Response.Header().Get("Content-Type"))
-	}
-	assert.NoDirExists(t, filepath.Join(server.Config.Paths.ProjectsDir, "ops"))
 }
 
 // TestProjectsMigrationReport proves that the report the migration recorded

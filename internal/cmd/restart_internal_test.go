@@ -18,7 +18,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
@@ -29,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/proc"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -482,12 +482,15 @@ func TestRestartStopWorkerRetryReplaced(t *testing.T) {
 func TestRestartStopRetryBeingAdmitted(t *testing.T) {
 	t.Parallel()
 
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.ProjectsEnabled = false }))
+	th := test.Setup(t)
 	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
 	const runID = "retry-admitted"
 	// The run that admits the retry is another process, with a lock of its
 	// own on the same process group.
-	admitter := file.NewProcRepository(th.Config)
+	stores, err := file.NewProjectStores(th.Context, th.Config, file.NewServerStores(th.Config),
+		project.Project{Name: project.DefaultName}, file.ProjectStoreOptions{})
+	require.NoError(t, err)
+	admitter := stores.ProcRepository
 	// A run that started a minute ago is past the startup grace of a repair.
 	startedAt := time.Now().Add(-time.Minute)
 	stopped := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0)

@@ -766,7 +766,7 @@ func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gitsync.ConnectionTokens(conns, tokens, gitsync.DefaultConnectionOwner(ctx.Config)), nil
+	return gitsync.ConnectionTokens(conns, tokens, project.DefaultName), nil
 }
 
 // newSyncService creates a new GitSync service from the context configuration.
@@ -806,12 +806,10 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		}
 		opts = append(opts, gitsync.WithTokenSource(tokens))
 	}
-	if ctx.Config.ProjectsEnabled {
-		excluded, err := projectSyncExclusions(ctx, syncCfg)
-		if err != nil {
-			return nil, err
-		}
-		opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
+	excluded, err := projectSyncExclusions(ctx, syncCfg)
+	if err != nil {
+		return nil, err
 	}
+	opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }

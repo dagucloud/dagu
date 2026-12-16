@@ -598,7 +598,7 @@ func (a *API) updateInheritedRuntimeProfile(
 	if body == nil {
 		return api.InheritedRuntimeProfileResponse{}, ptrOf(runtimeProfileBadRequest("Request body is required")), nil
 	}
-	defaultProfile, clientErr, err := a.resolveInheritedDefaultProfile(ctx, ref, body.DefaultProfile)
+	defaultProfile, clientErr, err := a.resolveInheritedDefaultProfile(ctx, body.DefaultProfile)
 	if clientErr != nil || err != nil {
 		return api.InheritedRuntimeProfileResponse{}, clientErr, err
 	}
@@ -636,14 +636,10 @@ func (a *API) updateInheritedRuntimeProfile(
 
 func (a *API) resolveInheritedDefaultProfile(
 	ctx context.Context,
-	ref profilepkg.InheritedRef,
 	defaultProfile *string,
 ) (string, *api.Error, error) {
 	if defaultProfile == nil {
 		return "", nil, nil
-	}
-	if !profilepkg.IsWorkspaceInheritedStorageName(ref.StorageName()) {
-		return "", ptrOf(runtimeProfileBadRequest("defaultProfile is only supported for workspace defaults")), nil
 	}
 	profileName, err := a.ensureRunnableRuntimeProfile(ctx, *defaultProfile)
 	if err != nil {

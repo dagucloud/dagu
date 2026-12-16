@@ -47,7 +47,7 @@ type schedulerHealth struct {
 // schedule is a scheduled DAG in a report: its next run, and the latest
 // slot that came due with what came of it.
 type schedule struct {
-	// Project is zero while projects are off.
+	// Project is zero in a report of protocol 2.
 	Project     reportedProject `json:"project,omitzero"`
 	Workflow    string          `json:"workflow"`
 	NextRun     string          `json:"next_run"`

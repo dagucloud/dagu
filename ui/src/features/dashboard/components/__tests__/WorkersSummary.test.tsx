@@ -70,7 +70,7 @@ function Where() {
   );
 }
 
-// Renders the list on a page of the default project while projects are on.
+// Renders the list on a page of the default project.
 function renderInProject(workers: Worker[]) {
   const projects = {
     enabled: true,

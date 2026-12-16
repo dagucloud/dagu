@@ -1,5 +1,4 @@
 working_dir: .
-labels: [workspace=ops]
 smtp:
   host: mcp.example.com
   username: ops@example.com

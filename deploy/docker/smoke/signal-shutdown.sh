@@ -53,7 +53,7 @@ import json
 import pathlib
 import sys
 
-statuses = list(pathlib.Path(sys.argv[1]).glob("data/dag-runs/**/status.jsonl"))
+statuses = list(pathlib.Path(sys.argv[1]).glob("data/**/status.jsonl"))
 assert len(statuses) == 1, f"expected one run status file, found {statuses}"
 status = json.loads(statuses[0].read_text().splitlines()[-1])
 assert status["status"] == 3, f"expected persisted aborted status, got {status}"

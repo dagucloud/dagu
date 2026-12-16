@@ -13,7 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
-// The notification settings own one connection, outside every workspace,
+// The notification settings own one connection, outside every project,
 // which connects through its own REST paths in paste mode. The settings'
 // SMTP block then signs in through it and takes no password beside it, and
 // no DAG can name it. Removing it leaves none.

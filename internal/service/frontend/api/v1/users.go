@@ -49,7 +49,7 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 }
 
 // userGrants returns the projects in which an admin grants users roles, or
-// nil while projects are off, when users have no project grants.
+// nil while the API surface of projects is off.
 func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
 	if a.projectAccess == nil {
 		return nil, nil
@@ -58,7 +58,7 @@ func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
 }
 
 // toAPIUser converts user, naming each project of its grants. Grants are
-// left out while projects are off.
+// left out while the API surface of projects is off.
 func (m *apiKeyManager) toAPIUser(user *auth.User) api.User {
 	apiUser := toAPIUser(user)
 	apiUser.ProjectGrants = m.namedGrants(user.ProjectGrants)

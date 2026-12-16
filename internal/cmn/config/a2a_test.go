@@ -73,8 +73,8 @@ func TestLoad_A2ADirEqualToDAGsDir(t *testing.T) {
 
 func TestDiscoverySkipRootsForProject(t *testing.T) {
 	cfg := &Config{Paths: PathsConfig{DAGsDir: "/srv/dags", A2ADir: "/srv/agents"}}
-	assert.Equal(t, []string{"/srv/agents"}, cfg.DiscoverySkipRootsFor("/srv/dags"))
-	assert.Equal(t, []string{"/srv/agents", filepath.Join("/srv/projects/x", "a2a")}, cfg.DiscoverySkipRootsFor("/srv/projects/x"))
+	assert.Equal(t, []string{"/srv/dags", "/srv/agents"}, cfg.DiscoverySkipRootsFor("/srv/dags"))
+	assert.Equal(t, []string{"/srv/dags", "/srv/agents", filepath.Join("/srv/projects/x", "a2a")}, cfg.DiscoverySkipRootsFor("/srv/projects/x"))
 }
 
 func TestLoad_A2ADirAliasOfDAGsDir(t *testing.T) {

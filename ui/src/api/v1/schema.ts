@@ -13000,6 +13000,8 @@ export interface components {
             notificationRoutes: number;
             /** @description The number of the workspace's own incident policies that moved into the project */
             incidentPolicies: number;
+            /** @description The number of the views saved for the workspace that moved into the project */
+            views: number;
         };
         MigrationReportMove: {
             from: string;

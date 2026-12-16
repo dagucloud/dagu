@@ -22,6 +22,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -127,7 +129,7 @@ steps:
 func TestAgent_InheritedConnectionUnusable(t *testing.T) {
 	t.Parallel()
 
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	stores := projectStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	ctx := context.Background()
@@ -313,14 +315,26 @@ steps:
 	require.Empty(t, checker.checks)
 }
 
-// A run's steps get the connections of the DAG's workspace, and the run
+// projectStores returns the server stores of a new data directory in which
+// projects are registered.
+func projectStores(t *testing.T, projects ...string) *file.ServerStores {
+	t.Helper()
+	dataDir := t.TempDir()
+	for _, name := range projects {
+		_, err := projectregistry.New(dataDir).Create(context.Background(), project.CreateInput{Name: name})
+		require.NoError(t, err)
+	}
+	return file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
+}
+
+// A run's steps get the connections of the run's project, and the run
 // keeps each token it receives, so a later change of the stored token does
 // not reach it.
 func TestStoreConnections(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	stores := projectStores(t, "ops", "sales")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -373,7 +387,7 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 
 	ctx := context.Background()
 	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	stores := projectStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -417,7 +431,7 @@ func TestMCPGatewayPending(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	stores := projectStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -448,7 +462,7 @@ func TestMCPGatewayCheckRefreshesNothing(t *testing.T) {
 
 	ctx := context.Background()
 	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	stores := projectStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -490,7 +504,7 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	stores := projectStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{

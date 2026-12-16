@@ -30,8 +30,8 @@ import (
 
 const projectHookSpec = "steps:\n  - name: s\n    command: echo hi\n"
 
-// projectWebhookServer is a server with projects on, whose
-// webhook requests reach every registered project.
+// projectWebhookServer is a server whose webhook requests reach every
+// registered project.
 type projectWebhookServer struct {
 	test.Server
 	stores *persisfile.ServerStores
@@ -66,7 +66,6 @@ func setupProjectWebhookServer(t *testing.T, projects ...project.CreateInput) *p
 	late := &lateWebhookProjects{}
 	server := test.SetupServer(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
 			cfg.Server.Auth.Mode = config.AuthModeBuiltin
 			cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
 			cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
@@ -231,21 +230,4 @@ func TestProjectWebhookNotOpenUnavailable(t *testing.T) {
 
 	server.trigger(t, "weather/hook", "dagu_wh_token", http.StatusServiceUnavailable)
 	server.trigger(t, "hook", "dagu_wh_token", http.StatusServiceUnavailable)
-}
-
-// While projects are off, a per-project URL is not found.
-func TestProjectWebhookOffNotFound(t *testing.T) {
-	t.Parallel()
-	server := setupWebhookTestServer(t)
-	token := getWebhookAdminToken(t, server)
-	createTestDAG(t, server, token, "plain")
-	resp := server.Client().Post("/api/v1/dags/plain/webhook", nil).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	var created api.WebhookCreateResponse
-	resp.Unmarshal(t, &created)
-
-	server.Client().Post("/api/v1/webhooks/default/plain", api.WebhookRequest{}).
-		WithBearerToken(created.Token).ExpectStatus(http.StatusNotFound).Send(t)
-	server.Client().Post("/api/v1/webhooks/plain", api.WebhookRequest{}).
-		WithBearerToken(created.Token).ExpectStatus(http.StatusOK).Send(t)
 }
