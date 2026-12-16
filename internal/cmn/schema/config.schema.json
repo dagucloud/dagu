@@ -1925,7 +1925,7 @@
         },
         "ssh_passphrase": {
           "type": "string",
-          "description": "Passphrase for the SSH key. Without it, the server's ssh-agent signs an encrypted key it holds."
+          "description": "Passphrase for the SSH key. Without it, the server's ssh-agent signs an encrypted key in OpenSSH format that it holds; for an encrypted PEM key, set ssh_key_path to its .pub file."
         },
         "ssh_passphrase_file": {
           "type": "string",

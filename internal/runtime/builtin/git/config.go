@@ -183,7 +183,7 @@ var configSchema = &jsonschema.Schema{
 		"username":            {Type: "string", Description: "Username for HTTPS password authentication, or the SSH user for ssh_key_path. The SSH user defaults to the user in the repository URL, then git."},
 		"password":            {Type: "string", Description: "HTTPS password for repository authentication."},
 		"ssh_key_path":        {Type: "string", Description: "Path to an SSH private key for repository authentication, or to the public key (.pub) of a key that ssh-agent holds."},
-		"ssh_passphrase":      {Type: "string", Description: "Passphrase of an encrypted ssh_key_path. Without it, ssh-agent signs when it holds the key."},
+		"ssh_passphrase":      {Type: "string", Description: "Passphrase of an encrypted ssh_key_path. Without it, ssh-agent signs a key in OpenSSH format that it holds; for an encrypted PEM key, set ssh_key_path to its .pub file."},
 	},
 }
 

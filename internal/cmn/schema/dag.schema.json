@@ -10397,7 +10397,7 @@
         },
         "ssh_passphrase": {
           "type": "string",
-          "description": "Passphrase of an encrypted ssh_key_path. Without it, ssh-agent signs when it holds the key."
+          "description": "Passphrase of an encrypted ssh_key_path. Without it, ssh-agent signs a key in OpenSSH format that it holds; for an encrypted PEM key, set ssh_key_path to its .pub file."
         }
       },
       "description": "Configuration for action: git.checkout."
