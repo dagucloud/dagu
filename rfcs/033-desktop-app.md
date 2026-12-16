@@ -141,10 +141,12 @@ dismisses the error.
 - The notification of a run has the buttons Mute Workflow and, when the
   run's DAG is in a workspace, Mute Workspace. A muted workflow or
   workspace tells of no run, nor counts in a shared notification; the tray
-  lists its runs still. A mute says so in a notification with an Unmute
-  button, which opens Settings → Notifications. There, the muted workflows
-  and workspaces each have an Unmute button. Each profile has its own
-  mutes, while the switches of the statuses hold for every profile.
+  lists its runs still. A mute says so in a notification: its Unmute
+  button undoes the mute at once, and a click on it opens Settings →
+  Notifications. There, the muted workflows and workspaces each have an
+  Unmute button. Each profile has its own mutes, and a button mutes in
+  the profile of its notification, also after a switch. The switches of
+  the statuses hold for every profile.
 - Pause Schedules and Resume Schedules in Settings and the tray share
   one scheduler state. A pause keeps the service running and allows
   manual and webhook runs. The web UI shows "Paused from Dagu Desktop".
