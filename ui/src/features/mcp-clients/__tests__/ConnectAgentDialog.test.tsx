@@ -12,15 +12,22 @@ type APIKey = components['schemas']['APIKey'];
 
 const api = vi.hoisted(() => ({ POST: vi.fn(), DELETE: vi.fn() }));
 // The key list that the server returns, which a test changes as calls
-// arrive.
-const server = vi.hoisted(() => ({ keys: [] as APIKey[] }));
+// arrive. Undefined while the read is pending, or after error.
+const server = vi.hoisted(() => ({
+  keys: [] as APIKey[] | undefined,
+  error: undefined as Error | undefined,
+}));
 const desktop = vi.hoisted(() => ({
   bridge: undefined as Partial<DesktopBridge> | undefined,
 }));
 
 vi.mock('@/hooks/api', () => ({
   useClient: () => api,
-  useQuery: () => ({ data: { apiKeys: server.keys }, mutate: vi.fn() }),
+  useQuery: () => ({
+    data: server.keys && { apiKeys: server.keys },
+    error: server.error,
+    mutate: vi.fn(),
+  }),
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ basePath: '/dagu', authMode: 'builtin' }),
@@ -63,6 +70,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   server.keys = [];
+  server.error = undefined;
   desktop.bridge = undefined;
 });
 
@@ -162,6 +170,32 @@ describe('ConnectAgentDialog', () => {
     expect(tile).toHaveTextContent('Key expired');
     fireEvent.click(tile);
     expect(screen.getByRole('button', { name: 'Replace key' })).toBeVisible();
+  });
+
+  // The key list names the key a new one replaces, so a connection waits
+  // for it, and a failed read says why.
+  it('connects once the key list is read', () => {
+    server.keys = undefined;
+    const view = renderDialog();
+    fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
+    expect(screen.getByRole('button', { name: 'Create key' })).toBeDisabled();
+
+    server.error = new Error('Not authenticated');
+    view.rerender(
+      <MemoryRouter>
+        <ConnectAgentDialog onClose={vi.fn()} />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Not authenticated');
+
+    server.keys = [];
+    server.error = undefined;
+    view.rerender(
+      <MemoryRouter>
+        <ConnectAgentDialog onClose={vi.fn()} />
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('button', { name: 'Create key' })).toBeEnabled();
   });
 
   it('shows why the server refused the key', async () => {

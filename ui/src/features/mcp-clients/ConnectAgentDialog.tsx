@@ -34,6 +34,7 @@ import { useClient, useQuery } from '@/hooks/api';
 import { usePageVisible } from '@/hooks/usePageVisible';
 import { useI18n } from '@/i18n/I18nProvider';
 import { desktopBridge, type DesktopMCPClient } from '@/lib/desktopSession';
+import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { cn } from '@/lib/utils';
 import { buildMCPServerURL } from './mcpSetupPrompt';
 import {
@@ -185,7 +186,11 @@ export function ConnectAgentDialog({
     );
   // The key list is read again until the agent's first call.
   const awaited = result && visible ? result : null;
-  const { data: keyList, mutate } = useQuery(
+  const {
+    data: keyList,
+    error: keyListError,
+    mutate,
+  } = useQuery(
     '/api-keys',
     { params: { query: { remoteNode: LOCAL_NODE } } },
     {
@@ -281,7 +286,18 @@ export function ConnectAgentDialog({
         onRole={setRole}
         result={result}
         busy={busy}
-        problem={problem}
+        // A connection waits for the key list, which names the key it
+        // replaces.
+        ready={keys !== undefined}
+        problem={
+          problem ??
+          (keyListError && !keys
+            ? getQueryErrorMessage(
+                keyListError,
+                ts('The server did not respond.')
+              )
+            : null)
+        }
         url={buildMCPServerURL(config.basePath)}
         onConnect={() => void connect(chosen)}
         onBack={() => {
@@ -472,6 +488,7 @@ function ClientSetup({
   onRole,
   result,
   busy,
+  ready,
   problem,
   url,
   onConnect,
@@ -486,6 +503,8 @@ function ClientSetup({
   onRole: (role: UserRole) => void;
   result: Result | null;
   busy: boolean;
+  /** Whether the key list is read, without which no connection starts. */
+  ready: boolean;
   problem: string | null;
   url: string;
   onConnect: () => void;
@@ -579,7 +598,7 @@ function ClientSetup({
               variant="primary"
               className="h-8"
               onClick={onConnect}
-              disabled={busy}
+              disabled={busy || !ready}
             >
               {busy && <Spinner className="h-3.5 w-3.5" />}
               {ts(

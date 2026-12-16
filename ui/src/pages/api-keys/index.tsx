@@ -333,8 +333,10 @@ function APIKeysList() {
         </div>
         <div className="flex items-center gap-2">
           {/* The dialog connects agents to this server's own endpoint, with
-              keys for every workspace, which only an admin may create. */}
+              keys for every workspace, which only an admin may create, and
+              only built-in authentication keeps keys. */}
           {isAdmin &&
+            config.authMode === 'builtin' &&
             (appBarContext.selectedRemoteNode || 'local') === 'local' && (
               <Button
                 onClick={() => setConnectingAgent(true)}

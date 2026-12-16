@@ -69,7 +69,7 @@ const appBarValue = {
   workspaces: [],
 };
 
-function makeConfig(): Config {
+function makeConfig(authMode: Config['authMode'] = 'builtin'): Config {
   return {
     apiURL: '/api/v1',
     basePath: '/',
@@ -81,7 +81,7 @@ function makeConfig(): Config {
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
     initialWorkspaces: [],
-    authMode: 'builtin',
+    authMode,
     setupRequired: false,
     oidcEnabled: false,
     oidcButtonLabel: '',
@@ -164,9 +164,11 @@ const NO_PROJECTS: ProjectContextValue = {
 function renderPage({
   apiKeys,
   projects = NO_PROJECTS,
+  authMode,
 }: {
   apiKeys: APIKey[];
   projects?: ProjectContextValue;
+  authMode?: Config['authMode'];
 }) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -175,7 +177,7 @@ function renderPage({
   vi.stubGlobal('fetch', fetchMock);
 
   render(
-    <ConfigContext.Provider value={makeConfig()}>
+    <ConfigContext.Provider value={makeConfig(authMode)}>
       <AppBarContext.Provider value={appBarValue}>
         <ProjectContext.Provider value={projects}>
           <MemoryRouter>
@@ -277,6 +279,25 @@ describe('APIKeysPage', () => {
 
   // A service account's key takes the account's access, so the form asks
   // for the account instead of access and an owner.
+  // Only built-in authentication keeps API keys, so without it the page
+  // offers no agent setup that would fail.
+  it.each([
+    ['builtin', true],
+    ['none', false],
+  ] as const)(
+    'with %s authentication, offers to connect an agent: %s',
+    async (authMode, offered) => {
+      renderPage({ apiKeys: [makeAPIKey('1')], authMode });
+
+      expect((await screen.findAllByText('api-key-1')).length).toBeGreaterThan(
+        0
+      );
+      expect(
+        screen.queryAllByRole('button', { name: 'Connect an AI agent' })
+      ).toHaveLength(offered ? 1 : 0);
+    }
+  );
+
   it('creates a key for a service account', async () => {
     const user = userEvent.setup();
     client.GET.mockResolvedValue({
