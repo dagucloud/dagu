@@ -395,6 +395,7 @@ func TestProjectSettingsGitSyncWithoutKey(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory the process cannot write")
 	}
+	t.Setenv("DAGU_ENCRYPTION_KEY", "")
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
 	// An empty key file in a directory the server cannot write leaves it
 	// no key to read and none to make.

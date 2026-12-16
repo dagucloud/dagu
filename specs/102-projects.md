@@ -1216,7 +1216,9 @@ Rules:
   an SSH key, in the UI or API.
 - Settings set in the UI or API are kept with the project's settings. The
   credentials are encrypted with the server's key, and no response returns
-  them.
+  them. A server that cannot resolve its key still starts: it saves
+  settings without credentials, and refuses a change of settings that hold
+  credentials, so none is lost.
 - Settings set in the UI or API take the SSH key itself, never a key file
   on the server, and a repository URL without credentials.
 - No response, audit entry, or log shows the credentials that the
