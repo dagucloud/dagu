@@ -7,20 +7,16 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gossh "golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -42,75 +38,6 @@ func newAgentKey(t *testing.T) agentKey {
 	public, err := gossh.NewPublicKey(pub)
 	require.NoError(t, err)
 	return agentKey{private: priv, public: public}
-}
-
-// startAgent serves an ssh-agent holding keys, and points SSH_AUTH_SOCK at
-// it. It returns the agent's socket.
-func startAgent(t *testing.T, keys ...any) string {
-	t.Helper()
-	keyring := agent.NewKeyring()
-	for _, key := range keys {
-		require.NoError(t, keyring.Add(agent.AddedKey{PrivateKey: key}))
-	}
-	return serveAgentSocket(t, func(conn net.Conn) {
-		_ = agent.ServeAgent(keyring, conn)
-	})
-}
-
-// startSilentAgent serves an ssh-agent that accepts connections and never
-// answers, as one waiting for a person to approve a request does. It returns
-// the agent's socket.
-func startSilentAgent(t *testing.T) string {
-	t.Helper()
-	return serveAgentSocket(t, func(conn net.Conn) {
-		_, _ = io.Copy(io.Discard, conn)
-	})
-}
-
-// serveAgentSocket listens on a new socket that SSH_AUTH_SOCK names, and
-// calls serve for each connection, closing the connection when serve returns
-// or the test ends. It returns the socket.
-func serveAgentSocket(t *testing.T, serve func(net.Conn)) string {
-	t.Helper()
-	// A short directory keeps the socket path within the platform's limit.
-	dir, err := os.MkdirTemp("", "agent")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "sock")
-	listener, err := net.Listen("unix", socket)
-	require.NoError(t, err)
-
-	var (
-		wg    sync.WaitGroup
-		mu    sync.Mutex
-		conns []net.Conn
-	)
-	wg.Go(func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			conns = append(conns, conn)
-			mu.Unlock()
-			wg.Go(func() {
-				serve(conn)
-				_ = conn.Close()
-			})
-		}
-	})
-	t.Cleanup(func() {
-		_ = listener.Close()
-		mu.Lock()
-		for _, conn := range conns {
-			_ = conn.Close()
-		}
-		mu.Unlock()
-		wg.Wait()
-	})
-	t.Setenv("SSH_AUTH_SOCK", socket)
-	return socket
 }
 
 // withoutAgent unsets SSH_AUTH_SOCK. Windows then falls back to the OpenSSH
@@ -177,7 +104,7 @@ func openContext(ctx context.Context, cfg Config) error {
 func TestAgentKeysWithoutCredentials(t *testing.T) {
 	useHome(t, nil)
 	other, deploy := newAgentKey(t), newAgentKey(t)
-	startAgent(t, other.private, deploy.private)
+	harness.StartSSHAgent(t, other.private, deploy.private)
 	target := startKeyServer(t, deploy.public)
 
 	require.NoError(t, open(t, hopConfig(target, ir.SSHAuth{})))
@@ -193,7 +120,7 @@ func TestAgentKeysWithoutCredentials(t *testing.T) {
 // authentication attempts.
 func TestAgentPublicKeyFile(t *testing.T) {
 	deploy := newAgentKey(t)
-	startAgent(t, newAgentKey(t).private, newAgentKey(t).private, deploy.private)
+	harness.StartSSHAgent(t, newAgentKey(t).private, newAgentKey(t).private, deploy.private)
 	pubPath := filepath.Join(t.TempDir(), "deploy.pub")
 	require.NoError(t, os.WriteFile(pubPath, gossh.MarshalAuthorizedKey(deploy.public), 0600))
 	server := startKeyServer(t, deploy.public)
@@ -213,11 +140,11 @@ func TestAgentEncryptedKeyFile(t *testing.T) {
 	t.Run("Held", func(t *testing.T) {
 		private, err := gossh.ParseRawPrivateKey([]byte(key.plain))
 		require.NoError(t, err)
-		startAgent(t, private)
+		harness.StartSSHAgent(t, private)
 		require.NoError(t, open(t, hopConfig(server, ir.SSHAuth{Key: keyPath})))
 	})
 	t.Run("NotHeld", func(t *testing.T) {
-		startAgent(t, newAgentKey(t).private)
+		harness.StartSSHAgent(t, newAgentKey(t).private)
 		err := open(t, hopConfig(server, ir.SSHAuth{Key: keyPath}))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "the key is encrypted and no passphrase is set; ssh-agent at ")
@@ -230,7 +157,7 @@ func TestAgentEncryptedKeyFile(t *testing.T) {
 func TestDefaultKeyFilesBeforeAgentKeys(t *testing.T) {
 	key := newTestKey(t)
 	useHome(t, map[string]string{"id_ed25519": key.plain})
-	startAgent(t, newAgentKey(t).private)
+	harness.StartSSHAgent(t, newAgentKey(t).private)
 	server := startKeyServer(t, key.public)
 
 	require.NoError(t, open(t, hopConfig(server, ir.SSHAuth{})))
@@ -246,7 +173,7 @@ func TestDefaultKeyNotInAgent(t *testing.T) {
 	other := newAgentKey(t)
 
 	t.Run("AgentKeySignsIn", func(t *testing.T) {
-		startAgent(t, other.private)
+		harness.StartSSHAgent(t, other.private)
 		server := startKeyServer(t, key.public, other.public)
 		require.NoError(t, open(t, hopConfig(server, ir.SSHAuth{})))
 	})
@@ -260,7 +187,7 @@ func TestDefaultKeyNotInAgent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			socket := startAgent(t, tt.agent...)
+			socket := harness.StartSSHAgent(t, tt.agent...)
 			server := startKeyServer(t, key.public)
 			err := open(t, hopConfig(server, ir.SSHAuth{}))
 			require.ErrorContains(t, err, keyPath+": the key is encrypted and no passphrase is set; ssh-agent at "+socket+
@@ -326,7 +253,7 @@ func TestAuthErrorsWithoutAgent(t *testing.T) {
 // naming the agent.
 func TestAgentHoldsNoKeys(t *testing.T) {
 	useHome(t, nil)
-	socket := startAgent(t)
+	socket := harness.StartSSHAgent(t)
 	server := startKeyServer(t, newAgentKey(t).public)
 
 	err := open(t, hopConfig(server, ir.SSHAuth{}))
@@ -342,7 +269,7 @@ func TestAgentRequestsEndWithHandshake(t *testing.T) {
 	deploy := newAgentKey(t)
 	pubPath := filepath.Join(t.TempDir(), "deploy.pub")
 	require.NoError(t, os.WriteFile(pubPath, gossh.MarshalAuthorizedKey(deploy.public), 0600))
-	socket := startSilentAgent(t)
+	socket := harness.StartSilentSSHAgent(t)
 	server := startKeyServer(t, deploy.public)
 
 	tests := []struct {
