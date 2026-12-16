@@ -2083,9 +2083,10 @@ func TestLoad_LoadLegacyFields(t *testing.T) {
 // a repository, so a repository with git sync off keeps the UI's settings
 // from applying.
 func TestLoad_GitSyncIsSet(t *testing.T) {
-	off := loadFromYAML(t, "git_sync:\n  enabled: false\n  repository: https://github.com/example/dags.git\n")
+	off := loadFromYAML(t, "git_sync:\n  enabled: false\n  repository: https://github.com/example/dags.git\n  branch: release\n")
 	assert.True(t, off.GitSync.IsSet())
 	assert.False(t, off.GitSync.Enabled)
+	assert.Equal(t, "release", off.GitSync.Branch)
 
 	unset := loadFromYAML(t, "git_sync:\n  enabled: false\n")
 	assert.False(t, unset.GitSync.IsSet())
