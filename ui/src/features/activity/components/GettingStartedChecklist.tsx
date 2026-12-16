@@ -18,6 +18,7 @@ const STEP_TITLES: Record<GettingStartedStep['id'], string> = {
   run: 'Run a workflow',
   create: 'Create your own workflow',
   schedule: 'Put a workflow on a schedule',
+  git: 'Sync workflows with Git',
   alert: 'Get alerted when something fails',
   account: 'Connect an account',
   ai: 'Connect an MCP client',
@@ -164,6 +165,19 @@ function StepDetail({ step }: { step: GettingStartedStep }) {
               {ts('Scheduling guide')}
               <ExternalLink aria-hidden="true" />
             </a>
+          </Button>
+        </>
+      );
+    case 'git':
+      return (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {ts(
+              'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.'
+            )}
+          </p>
+          <Button asChild size="sm" variant="primary" className="self-start">
+            <Link to="/git-sync">{ts('Set up Git sync')}</Link>
           </Button>
         </>
       );

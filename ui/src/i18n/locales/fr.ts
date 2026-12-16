@@ -3409,6 +3409,10 @@ export const baseFrench = {
     'Définissez des étapes en YAML. Chaque étape exécute une commande.',
   'Open Workflows': 'Ouvrir les workflows',
   'Scheduling guide': 'Guide de planification',
+  'Sync workflows with Git': 'Synchroniser les workflows avec Git',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'Gardez les DAG et les pages Wiki dans un dépôt Git, par exemple sur GitHub\u00a0: récupérez-en les changements, et publiez les modifications faites ici sous forme de commits.',
+  'Set up Git sync': 'Configurer la synchronisation Git',
   'Connect an account': 'Connecter un compte',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Connectez-vous une fois à un compte OAuth pour que les workflows appellent ses API et ses outils MCP par son nom.',

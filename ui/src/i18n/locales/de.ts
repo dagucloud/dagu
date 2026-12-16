@@ -3356,6 +3356,10 @@ export const baseGerman = {
     'Schritte in YAML definieren. Jeder Schritt führt einen Befehl aus.',
   'Open Workflows': 'Abläufe öffnen',
   'Scheduling guide': 'Anleitung Zeitpläne',
+  'Sync workflows with Git': 'Workflows mit Git synchronisieren',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'Bewahren Sie DAGs und Wiki-Seiten in einem Git-Repository auf, etwa auf GitHub: Pullen Sie Änderungen daraus, und veröffentlichen Sie hier vorgenommene Änderungen als Commits.',
+  'Set up Git sync': 'Git-Sync einrichten',
   'Connect an account': 'Konto verbinden',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Melden Sie sich einmal bei einem OAuth-Konto an, damit Abläufe seine APIs und MCP-Tools über seinen Namen aufrufen.',
