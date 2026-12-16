@@ -74,7 +74,8 @@ type Service interface {
 	// GetConfig returns the current configuration.
 	GetConfig(ctx context.Context) (*Config, error)
 
-	// UpdateConfig updates the configuration.
+	// UpdateConfig updates the configuration and stops the auto-sync
+	// background worker, which Start starts again with it.
 	UpdateConfig(ctx context.Context, cfg *Config) error
 
 	// Release hands paths, relative to the repository's root, to another
@@ -2868,6 +2869,7 @@ func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
 // UpdateConfig updates the configuration. A change of path starts a pull
 // of the new path, which publish, delete, and move wait for. A change of
 // repository or branch removes the clone, which the next pull makes again.
+// The auto sync stops, for the caller to start again with the new settings.
 func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 	s.mu.Lock()
 	previous := s.cfg
@@ -2881,6 +2883,14 @@ func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 	}
 	s.cfg = cfg
 	s.gitClient = NewGitClient(cfg, filepath.Join(s.dataDir, "gitsync", "repo"))
+	// A start in flight, which read the previous settings, ends here. Its
+	// loop is not waited for, as a pull in it waits for mu.
+	s.loopMu.Lock()
+	if s.running {
+		close(s.stopCh)
+		s.running = false
+	}
+	s.loopMu.Unlock()
 	pull := false
 	if cfg.Enabled && previous != nil && cleanRepoPath(previous.Path) != cleanRepoPath(cfg.Path) {
 		if state, err := s.stateManager.GetState(); err == nil && state.Path == "" && state.LastSyncCommit != "" {
@@ -3161,13 +3171,6 @@ func (s *serviceImpl) TestConnection(ctx context.Context) (*ConnectionResult, er
 
 // Start starts the auto-sync background worker.
 func (s *serviceImpl) Start(ctx context.Context) error {
-	s.mu.Lock()
-	cfg := s.cfg
-	s.mu.Unlock()
-	if !cfg.Enabled {
-		return nil
-	}
-
 	s.loopMu.Lock()
 	if s.running {
 		s.loopMu.Unlock()
@@ -3177,6 +3180,20 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	stop := make(chan struct{})
 	s.stopCh = stop
 	s.loopMu.Unlock()
+
+	// The settings are read once the worker runs, so that UpdateConfig,
+	// which stops it, either comes first or ends this start.
+	s.mu.Lock()
+	cfg := s.cfg
+	s.mu.Unlock()
+	if !cfg.Enabled {
+		s.loopMu.Lock()
+		if s.stopCh == stop {
+			s.running = false
+		}
+		s.loopMu.Unlock()
+		return nil
+	}
 
 	// Initial sync on startup. A path the configuration changed to since
 	// the last pull is pulled at once, as publish, delete, and move wait

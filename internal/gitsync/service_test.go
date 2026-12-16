@@ -53,6 +53,33 @@ func TestService_StartWithOverlongInterval(t *testing.T) {
 	require.NoError(t, impl.Stop())
 }
 
+// UpdateConfig ends the auto sync of the settings it replaces, also one
+// that a start in flight began after the caller's Stop, so the next Start
+// runs the new settings instead of finding the old loop running.
+func TestService_UpdateConfigEndsAutoSync(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{Enabled: true, Repository: "r", Branch: "main",
+		AutoSync: AutoSyncConfig{Enabled: true, Interval: 3600}}
+	impl, _ := newTestService(t, cfg)
+	require.NoError(t, impl.Start(t.Context()))
+
+	next := *cfg
+	next.AutoSync.Interval = 60
+	require.NoError(t, impl.UpdateConfig(t.Context(), &next))
+	ended := make(chan struct{})
+	go func() {
+		impl.loops.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the auto sync of the replaced settings still runs")
+	}
+	require.NoError(t, impl.Start(t.Context()))
+	require.NoError(t, impl.Stop())
+}
+
 func TestSelectRepoWikiDirCompatibility(t *testing.T) {
 	repoDir := t.TempDir()
 	service := &serviceImpl{
