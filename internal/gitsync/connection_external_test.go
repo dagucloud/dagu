@@ -15,13 +15,20 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // A git sync takes the token of the project's GitHub connection that it
 // names, for the repository it syncs, and of no other project's.
 func TestConnectionTokens(t *testing.T) {
 	t.Parallel()
-	conns, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}).ConnectionStore()
+	dataDir := t.TempDir()
+	for _, name := range []string{"ops", "weather"} {
+		_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: name})
+		require.NoError(t, err)
+	}
+	conns, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}}).ConnectionStore()
 	require.NoError(t, err)
 	_, err = conns.Create(t.Context(), &connection.Connection{
 		Workspace: "ops", Name: "github-acme", Provider: connection.ProviderGitHub,
