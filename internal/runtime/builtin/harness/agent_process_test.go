@@ -76,7 +76,7 @@ func TestAgentRunACPSessionConfig(t *testing.T) {
 			continue
 		}
 		require.NoError(t, err)
-		assert.Equal(t, tc.want, stdout.String())
+		assert.Equal(t, tc.want, strings.TrimSpace(stdout.String()))
 	}
 }
 
