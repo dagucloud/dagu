@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
@@ -673,6 +674,28 @@ func TestGitSyncAPIRefusedSave(t *testing.T) {
 	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
 	require.NoError(t, err)
 	running := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"}
+// A git_sync in config.yaml that is off but names a repository still sets
+// the git sync, so the server shows its settings and refuses a change.
+func TestGitSyncAPIConfigOff(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = filepath.Join(root, "data")
+	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
+	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	require.NoError(t, err)
+	off := gitsync.NewConfigFromGlobal(config.GitSyncConfig{Repository: testSyncRepo, Branch: "release"})
+	svc := initSyncService(t.Context(), cfg, off, nil, nil, &persis.DAGRepository{})
+	require.NotNil(t, svc)
+
+	current, err := svc.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "release", current.Branch)
+	api := &gitSyncAPI{Service: svc, ctx: t.Context(), dataDir: cfg.Paths.DataDir, open: defaults.GitSyncStore}
+	err = replaceConfig(t.Context(), api, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
+	requireAPIError(t, err, http.StatusConflict,
+		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI")
+}
+
 	svc := gitsync.NewService(running, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
 	api := &gitSyncAPI{Service: svc, ctx: t.Context(), dataDir: cfg.Paths.DataDir, open: defaults.GitSyncStore}
 	clone := filepath.Join(cfg.Paths.DataDir, "gitsync", "repo")

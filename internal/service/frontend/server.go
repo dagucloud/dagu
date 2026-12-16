@@ -1208,17 +1208,12 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 	return true
 }
 
-// initSyncService returns git_sync's service, with settings syncCfg, or
-// nil while config.yaml sets them, turning it off, and projects are off. inventories are the
-// default project's node inventories, or nil. While projects are on,
+// initSyncService returns git_sync's service, with settings syncCfg.
+// inventories are the default project's node inventories, or nil. While projects are on,
 // projects is not nil: the service leaves out what they sync, and they
 // start it, also once a save turns it on. The service writes DAG files
 // under the write locks of dags.
 func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.Config, inventories gitsync.InventoryStore, projects *projectSyncs, dags *persis.DAGRepository) gitsync.Service {
-	if !syncCfg.Enabled && syncCfg.FromConfigFile && projects == nil {
-		return nil
-	}
-
 	opts := []gitsync.ServiceOption{
 		gitsync.WithA2ADir(cfg.Paths.A2ADir),
 		gitsync.WithDAGFileLocks(dags.WithFileLocks),
