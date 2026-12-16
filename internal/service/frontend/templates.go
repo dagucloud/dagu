@@ -162,7 +162,7 @@ type funcsConfig struct {
 	ProxyEnabled          bool
 	ProxyButtonLabel      string
 	TerminalEnabled       bool
-	GitSyncEnabled        bool
+	GitSyncEnabled        func() bool
 	ConnectionsEnabled    bool
 	ProjectsEnabled       bool
 	WorkspaceStore        workspacepkg.Store
@@ -256,7 +256,9 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return "true"
 		},
 		"terminalEnabled": func() string { return boolStr(cfg.TerminalEnabled) },
-		"gitSyncEnabled":  func() string { return boolStr(cfg.GitSyncEnabled) },
+		"gitSyncEnabled": func() string {
+			return boolStr(cfg.GitSyncEnabled != nil && cfg.GitSyncEnabled())
+		},
 		"connectionsEnabled": func() string {
 			return boolStr(cfg.ConnectionsEnabled)
 		},

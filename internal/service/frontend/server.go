@@ -577,6 +577,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		gitSync = stored
 	}
+	var gitSyncOn atomic.Bool
+	gitSyncOn.Store(gitSync.Enabled)
 	var projectGitSyncs *projectSyncs
 	var defaultGitSyncAPI *gitSyncAPI
 	if setup.ProjectStores != nil {
@@ -959,7 +961,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			ProxyEnabled:          cfg.Server.Auth.Proxy.Enabled,
 			ProxyButtonLabel:      cfg.Server.Auth.Proxy.ButtonLabel,
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
-			GitSyncEnabled:        gitSync.Enabled,
+			GitSyncEnabled:        gitSyncOn.Load,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
 			ProjectsEnabled:       cfg.ProjectsEnabled,
 			WorkspaceStore:        wsStore,
@@ -1106,6 +1108,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	srv.apiV1.SetGitSyncMode(gitSync.Enabled, gitSync.PushEnabled)
 	onGitSyncSave := func(settings *gitsync.Config) {
 		srv.apiV1.SetGitSyncMode(settings.Enabled, settings.PushEnabled)
+		gitSyncOn.Store(settings.Enabled)
 	}
 	if projectGitSyncs != nil {
 		projectGitSyncs.onGitSyncSave = onGitSyncSave
