@@ -283,16 +283,18 @@ describe('SyncSettingsDialog', () => {
   });
 
   // A save that keeps the saved connection, with no more access than it
-  // has, or that turns the sync off, needs no answer from Dagu Cloud.
+  // has, or that turns the sync off, needs no answer from Dagu Cloud. A
+  // sync turned off whose account has no connection keeps the stored one.
   it.each([
-    ['keeps its connection', true],
-    ['turns the sync off', false],
-  ])('asks Dagu Cloud nothing for a save that %s', async (_, enabled) => {
+    ['keeps its connection', true, 'github-acme'],
+    ['turns the sync off', false, 'github-acme'],
+    ['turns off a sync whose connection is gone', false, undefined],
+  ])('asks Dagu Cloud nothing for a save that %s', async (_, enabled, held) => {
     queries[ACCOUNTS_PATH] = {
       data: {
         cloudConnected: true,
         consoleUrl: CONSOLE_URL,
-        accounts: [{ ...ACME, connection: 'github-acme' }],
+        accounts: [{ ...ACME, connection: held }],
       },
     };
     queries[REPOSITORIES_PATH] = {
@@ -322,10 +324,41 @@ describe('SyncSettingsDialog', () => {
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(client.POST).not.toHaveBeenCalled();
-    expect(sentBody()).toMatchObject({
-      enabled,
-      auth: { type: 'connection', connection: 'github-acme' },
+    expect(sentBody()).toMatchObject({ enabled, auth: { type: 'connection' } });
+    expect(sentBody().auth.connection).toBe(held);
+  });
+
+  // Another account reaches other repositories, so picking one drops the
+  // repository of the account before it.
+  it('asks for a repository of the account picked', async () => {
+    queries[ACCOUNTS_PATH] = {
+      data: {
+        cloudConnected: true,
+        consoleUrl: CONSOLE_URL,
+        accounts: [
+          { ...ACME, connection: 'github-acme' },
+          {
+            accountId: '7',
+            login: 'globex',
+            status: SyncGitHubAccountStatus.connected,
+          },
+        ],
+      },
+    };
+    queries[REPOSITORIES_PATH] = { data: { repositories: [] } };
+    const user = userEvent.setup();
+    renderDialog({
+      ...STORED,
+      auth: { type: SyncAuthConfigType.connection, connection: 'github-acme' },
     });
+
+    await user.click(screen.getByRole('combobox', { name: 'GitHub account' }));
+    await user.click(screen.getByRole('option', { name: 'globex' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(screen.getByText('Choose a repository.')).toBeVisible();
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(client.PUT).not.toHaveBeenCalled();
   });
 
   // A sync that leaves its GitHub account for a token stops naming the

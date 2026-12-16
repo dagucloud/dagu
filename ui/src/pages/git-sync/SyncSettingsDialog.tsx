@@ -401,18 +401,19 @@ function SettingsForm({
     setError(null);
     try {
       // The account becomes a connection of the project first, one that
-      // writes when the sync publishes. Its connection serves as it is for
-      // a sync turned off, and for one that pushes no more than the saved
-      // sync did, so that such a save needs no answer from Dagu Cloud.
+      // writes when the sync publishes. A sync turned off asks Dagu Cloud
+      // nothing: it names the account's connection, or, without one, keeps
+      // the stored connection. So does a sync that keeps its connection
+      // and pushes no more than the saved sync did.
       let connection: string | undefined;
       const savedPush = config.enabled && config.pushEnabled;
       const serves =
-        !!account?.connection &&
-        (!form.enabled ||
-          (account.connection === config.auth?.connection &&
-            (!form.pushEnabled || !!savedPush)));
-      if (usesGitHub && account && serves) {
-        connection = account.connection;
+        !form.enabled ||
+        (!!account?.connection &&
+          account.connection === config.auth?.connection &&
+          (!form.pushEnabled || !!savedPush));
+      if (usesGitHub && serves) {
+        connection = account?.connection;
       } else if (usesGitHub && account) {
         const { data: connected, error: connectError } = await client.POST(
           '/sync/github-accounts/{accountId}/connection',
@@ -512,7 +513,14 @@ function SettingsForm({
               error={githubError}
               onRetry={() => void reloadGitHub()}
               account={account}
-              onChange={(value) => set('accountId', value)}
+              onChange={(value) =>
+                // Another account reaches other repositories.
+                setForm((prev) =>
+                  value === account?.accountId
+                    ? prev
+                    : { ...prev, accountId: value, repository: '' }
+                )
+              }
               problem={shown.account}
             />
           )}
