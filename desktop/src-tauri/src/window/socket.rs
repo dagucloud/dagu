@@ -19,6 +19,7 @@ use super::http;
 use super::os::{self, Socket};
 use super::streams::{EventParser, StreamEvent};
 use crate::i18n::{t, tf};
+use crate::service::State;
 
 /// How long connecting and checking a connection may take.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -363,6 +364,17 @@ impl Locator {
 
     fn profile(&self) -> Result<String, Unavailable> {
         self.profile.lock().unwrap().clone().map_err(Unavailable)
+    }
+
+    /// Reports whether Dagu Desktop's service is starting Dagu, or stopping
+    /// it to start it again, and no attempt failed: a server that does not
+    /// answer meanwhile is no failure.
+    pub(crate) fn starting(&self) -> bool {
+        crate::service::status_in(&self.run).is_ok_and(|status| match status.state {
+            State::Starting => status.message.is_none(),
+            State::Stopping => true,
+            State::Stopped | State::Running | State::Failed => false,
+        })
     }
 
     /// Checks the server and returns its report, with whether the socket

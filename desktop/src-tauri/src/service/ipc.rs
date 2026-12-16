@@ -138,6 +138,19 @@ pub(crate) fn keep(profile: &str, credentials: BTreeMap<String, String>) -> Resu
     })
 }
 
+/// Returns the status of the host whose runtime folder is run, or why it
+/// did not answer.
+pub(crate) fn status_in(run: &Path) -> Result<Status, String> {
+    exchange(
+        run,
+        &Request {
+            command: Command::Status,
+            keep: BTreeMap::new(),
+            profile: None,
+        },
+    )
+}
+
 fn send_request(request: Request) -> Result<Status, String> {
     let desktop = os::desktop_folder()
         .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
