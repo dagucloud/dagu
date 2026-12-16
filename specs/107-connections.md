@@ -415,15 +415,16 @@ A worker has neither.
 | --- | --- |
 | `name` | See [Names](#names) |
 | `project` | The owning project. Empty for the notification connection |
-| `provider` | The app's provider. A connection with no app names its own: `model` or `mcp` |
-| `app` | The app's `id`. Empty for an `api_key` connection with its own key, and for the grants `static` and `none` |
+| `provider` | The app's provider. A connection with no app names its own: `model`, `mcp`, or `github` |
+| `app` | The app's `id`. Empty for an `api_key` connection with its own key, for the grants `static` and `none`, and for `github` |
 | `grant` | `authorization_code`, `device_code`, or `client_credentials`. [Spec 093](093-model-connections.md#credentials) adds `api_key` and `none`, and [Spec 095](095-mcp-servers.md#static-credentials) adds `static` |
 | `services` | Presets, such as `gmail`, each with `read` or `write` |
 | `scopes` | Scopes added beyond the presets' scopes. The presets' own scopes are not stored |
 | `bound_hosts` | Hosts added beyond the presets' hosts. Required for `oauth2` |
 | `resource` | `mcp` only: the server's canonical URL (RFC 8707) |
 | `allow_token_export` | Off by default. Set only by an admin |
-| `holder` | `local`. `cloud` is reserved and refused |
+| `holder` | `local`, or `cloud` for `github`, whose tokens Dagu Cloud hands out. `cloud` is refused for every other provider |
+| `cloud_account` | `github` only, and required there: the numeric ID of the GitHub account in Dagu Cloud |
 
 - A metadata change by a person never changes token state, except a
   change of a `client_credentials` connection's scopes, as
@@ -647,6 +648,7 @@ the providers it connects.
 | `oauth2` | `authorization_code`, `device_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. `device_code` needs a `public` client and the device URL. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and granted scopes, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
 | `mcp` | `authorization_code`, `static` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states. A fixed token or headers as [Spec 095](095-mcp-servers.md#static-credentials) states |
 | `model` | `api_key`, `none` | A model API, as [Spec 093](093-model-connections.md) states |
+| `github` | none | A GitHub account that Dagu Cloud's GitHub App reaches, as [RFC 037](../rfcs/037-github-connections.md) proposes. The connection has no app, grant, scopes, `bound_hosts`, or `resource`, and never allows token export. Its one service is the `repos` preset. Each token serves one repository, `owner/name`, and comes from Dagu Cloud for the connection's scopes, with the server's license credentials. Dagu Cloud's refusal of the account sets `needs_reconnect`, which the account's reconnect in Dagu Console clears: the next token request still goes to Dagu Cloud, and its token sets `connected`. Another refusal fails the request and keeps the status. `GET /connection-providers` does not list it, and the UI's new connection dialog does not add one: the git sync dialog does, as [Spec 102](102-projects.md#git-sync) states |
 
 ### Service Presets
 
@@ -670,6 +672,12 @@ Google presets:
 | `chat` | `https://chatmcp.googleapis.com/mcp/v1` | `chat.googleapis.com` | `chat.googleapis.com`, `chatmcp.googleapis.com` |
 | `people` | `https://people.googleapis.com/mcp/v1` | `people.googleapis.com` | `people.googleapis.com` |
 | `search` | `https://workspacemcp.googleapis.com/mcp/v1` | none | `workspacemcp.googleapis.com` |
+
+The GitHub preset:
+
+| Service | REST hosts | `read` | `write` adds |
+| --- | --- | --- | --- |
+| `repos` | `github.com` | `contents:read` | `contents:write` |
 
 - A preset's hosts are its MCP URL's host and its REST hosts.
 - Scope sets follow each product's MCP setup guide, which lists every

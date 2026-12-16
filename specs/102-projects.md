@@ -1214,6 +1214,33 @@ Rules:
 - Otherwise, as for every other project, only an admin sets the project's
   repository, branch, path in the repository, and credentials, a token or
   an SSH key, in the UI or API.
+- Instead of credentials, a project's git sync may name one of the
+  project's GitHub connections, [Spec 107](107-connections.md#providers),
+  with `auth.type` `connection` and a repository at
+  `https://github.com/owner/name`. Each pull and push asks the connection
+  for a token of that repository and sends it as HTTPS basic
+  authentication with the user `x-access-token`. No error, status, or log
+  shows the token. A save is refused with `400` unless the connection is
+  a GitHub connection of the project and, while push is on, its `repos`
+  service writes. `git_sync` in `config.yaml` takes a token or an SSH key
+  only.
+- An admin reads the GitHub accounts that Dagu Cloud holds for the
+  server's workspace, `GET /sync/github-accounts`, each with the project's
+  connection to it, and the repositories an account reaches,
+  `GET /sync/github-accounts/{accountId}/repositories`, up to 1,000.
+  `POST /sync/github-accounts/{accountId}/connection` adds an account to
+  the project as the connection `github-<login>`, with a number added when
+  the name is taken. The connection reads repositories, or writes when
+  the request asks. A later request to write raises the project's
+  connection to the account, and nothing lowers it. Each change is
+  audited. These paths answer `503` on a server without projects or
+  connections.
+- The settings dialog offers a GitHub account first on a server connected
+  to Dagu Cloud. The admin picks an account, then one of its
+  repositories, whose default branch becomes the branch. Without a Dagu
+  Cloud connection the dialog names the settings page that makes one, and
+  with no GitHub account it links to Dagu Console's page that links one,
+  and reads the accounts again when the window regains focus.
 - Settings set in the UI or API are kept with the project's settings. The
   credentials are encrypted with the server's key, and no response returns
   them. A server that cannot resolve its key still starts: it saves
