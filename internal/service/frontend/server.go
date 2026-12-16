@@ -1232,14 +1232,18 @@ func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.C
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 
 	if autoStarts(syncCfg) && projects == nil {
-		if err := svc.Start(ctx); err != nil {
-			logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
-		} else {
+		// The first pull may take long, so the server listens meanwhile, as
+		// while projects are on.
+		go func() {
+			if err := svc.Start(ctx); err != nil {
+				logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
+				return
+			}
 			logger.Info(ctx, "Git sync auto-sync started",
 				slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
 				slog.String("branch", syncCfg.Branch),
 				slog.Int("interval", syncCfg.AutoSync.Interval))
-		}
+		}()
 	}
 
 	if syncCfg.Enabled {
