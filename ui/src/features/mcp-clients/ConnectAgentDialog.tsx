@@ -44,8 +44,8 @@ import {
   type SetupPart,
 } from './clients';
 import {
-  desktopKeyName,
   statusOf,
+  otherKeyName,
   webKeyName,
   type APIKey,
   type ClientStatus,
@@ -179,21 +179,12 @@ export function ConnectAgentDialog({
     desktopClients?.find(
       (entry) => entry.id === (client.desktopId ?? client.id)
     );
-  const keyName = (client: MCPClient) => {
-    // The app names a key after its own name of the client.
-    if (desktopSetsUp) {
-      return desktopKeyName(desktopOf(client)?.name ?? client.name);
-    }
-    const username = user?.username ?? '';
-    // A client the list lacks gets a new key each time, so that connecting
-    // a second one leaves the first connected. Key names are unique, so the
-    // name ends in a random suffix.
-    if (client.id === OTHER_CLIENT.id) {
-      const when = new Date().toISOString().slice(0, 16).replace('T', ' ');
-      const suffix = Math.random().toString(36).slice(2, 6);
-      return `MCP client ${when} ${suffix} (${username})`;
-    }
-    return webKeyName(client.name, username);
+  // The name of the client's key, which its status follows. A client the
+  // list lacks has none, since it gets a new key each time.
+  const keyName = (client: MCPClient): string | undefined => {
+    if (client.id === OTHER_CLIENT.id) return undefined;
+    if (desktopSetsUp) return desktopOf(client)?.keyName;
+    return webKeyName(client.name, user?.username ?? '');
   };
 
   const statusAfter = (list: APIKey[] | undefined, after: Result) =>
@@ -215,16 +206,17 @@ export function ConnectAgentDialog({
     }
   );
   const keys = keyList?.apiKeys;
-  const statusOfClient = (client: MCPClient): ClientStatus =>
-    client.id === OTHER_CLIENT.id
-      ? { state: 'none' }
-      : statusOf(keys, keyName(client));
+  const statusOfClient = (client: MCPClient): ClientStatus => {
+    const name = keyName(client);
+    return name ? statusOf(keys, name) : { state: 'none' };
+  };
 
   const connect = async (client: MCPClient) => {
     setBusy(true);
     setProblem(null);
     try {
-      const name = keyName(client);
+      // Connecting a second unlisted client leaves the first connected.
+      const name = keyName(client) ?? otherKeyName(user?.username ?? '');
       const previous = statusOfClient(client);
       const staleKeyId =
         previous.state === 'none' ? undefined : previous.key.id;

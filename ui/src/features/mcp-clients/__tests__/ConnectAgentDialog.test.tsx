@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
-import type { DesktopBridge } from '@/lib/desktopSession';
+import type { DesktopBridge, DesktopMCPClient } from '@/lib/desktopSession';
 import { ConnectAgentDialog } from '../ConnectAgentDialog';
 
 type APIKey = components['schemas']['APIKey'];
@@ -36,6 +36,15 @@ const SECRET = 'dagu_s3cret';
 
 function key(name: string, lastUsedAt?: string): APIKey {
   return { id: `id-${name}`, name, lastUsedAt } as APIKey;
+}
+
+// A client as Dagu Desktop lists it.
+function desktopClient(
+  id: string,
+  name: string,
+  found: boolean
+): DesktopMCPClient {
+  return { id, name, keyName: `${name} (Dagu Desktop)`, found };
 }
 
 function renderDialog() {
@@ -178,10 +187,12 @@ describe('ConnectAgentDialog', () => {
       .fn()
       .mockResolvedValue('GitHub Copilot uses Dagu.');
     desktop.bridge = {
-      mcpClients: vi.fn().mockResolvedValue([
-        { id: 'claude-code', name: 'Claude Code', found: false },
-        { id: 'copilot', name: 'GitHub Copilot', found: true },
-      ]),
+      mcpClients: vi
+        .fn()
+        .mockResolvedValue([
+          desktopClient('claude-code', 'Claude Code', false),
+          desktopClient('copilot', 'GitHub Copilot', true),
+        ]),
       setUpMCPClient,
     };
     server.keys = [key('GitHub Copilot (Dagu Desktop)')];
@@ -212,7 +223,7 @@ describe('ConnectAgentDialog', () => {
       mcpClients: vi
         .fn()
         .mockResolvedValue([
-          { id: 'claude-code', name: 'Claude Code', found: false },
+          desktopClient('claude-code', 'Claude Code', false),
         ]),
       setUpMCPClient: vi.fn(),
     };
@@ -234,9 +245,7 @@ describe('ConnectAgentDialog', () => {
   it('finds a client that ran while the dialog was open', async () => {
     const mcpClients = vi
       .fn()
-      .mockResolvedValue([
-        { id: 'claude-code', name: 'Claude Code', found: false },
-      ]);
+      .mockResolvedValue([desktopClient('claude-code', 'Claude Code', false)]);
     desktop.bridge = { mcpClients, setUpMCPClient: vi.fn() };
     renderDialog();
     fireEvent.click(await screen.findByRole('button', { name: 'Claude Code' }));
@@ -245,7 +254,7 @@ describe('ConnectAgentDialog', () => {
     ).not.toBeInTheDocument();
 
     mcpClients.mockResolvedValue([
-      { id: 'claude-code', name: 'Claude Code', found: true },
+      desktopClient('claude-code', 'Claude Code', true),
     ]);
     fireEvent.focus(window);
 

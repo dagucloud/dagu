@@ -30,9 +30,15 @@ export function webKeyName(client: string, username: string): string {
   return `${client} MCP (${username})`;
 }
 
-/** The name of the key that Dagu Desktop creates for client. */
-export function desktopKeyName(client: string): string {
-  return `${client} (Dagu Desktop)`;
+/**
+ * A new name for the key of a client that the dialog does not list. Key
+ * names are unique, so it ends in a random suffix and each such client
+ * keeps a key of its own.
+ */
+export function otherKeyName(username: string): string {
+  const when = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const suffix = Math.random().toString(36).slice(2, 6);
+  return `MCP client ${when} ${suffix} (${username})`;
 }
 
 /** The status of the client whose key is named name, as keys lists it. */

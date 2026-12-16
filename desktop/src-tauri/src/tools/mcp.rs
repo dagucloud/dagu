@@ -218,6 +218,10 @@ enum Entry {
 pub(crate) struct ClientState {
     id: &'static str,
     name: &'static str,
+    /// The name of the API key that setup creates for the client, by which
+    /// the window follows its calls.
+    #[serde(rename = "keyName")]
+    key_name: String,
     /// Whether the client ran in the user's account, so that setup can add
     /// Dagu to it.
     found: bool,
@@ -253,6 +257,11 @@ impl Client {
         self.folders.iter().any(|folder| home.join(folder).is_dir())
     }
 
+    /// Returns the name of the API key that setup creates for the client.
+    fn key_name(&self) -> String {
+        format!("{} (Dagu Desktop)", self.name)
+    }
+
     /// Returns the configuration in data, or an empty one without data,
     /// which can take Dagu, or why it cannot.
     fn parse(&self, data: Option<&[u8]>) -> Result<Config, String> {
@@ -268,19 +277,22 @@ impl Client {
     fn command(&self, data: &[u8]) -> Option<String> {
         match self.format {
             Format::Json(servers, _) => {
-                let text = std::str::from_utf8(data).ok()?;
-                let config: Value =
-                    jsonc_parser::parse_to_serde_value(text, &ParseOptions::default()).ok()?;
-                let command = config.get(servers)?.get(SERVER)?.get("command")?;
+                let config = parse_json(Some(data), servers).ok()?;
+                let command = config
+                    .object_value()?
+                    .object_value(servers)?
+                    .object_value(SERVER)?
+                    .get("command")?
+                    .value()?;
                 // opencode's command holds the arguments after the program.
-                let program = match command {
-                    Value::Array(parts) => parts.first()?,
-                    program => program,
+                let program = match command.as_array() {
+                    Some(parts) => parts.elements().into_iter().next()?,
+                    None => command,
                 };
-                Some(program.as_str()?.to_owned())
+                program.as_string_lit()?.decoded_value().ok()
             }
             Format::CodexToml => {
-                let config: DocumentMut = std::str::from_utf8(data).ok()?.parse().ok()?;
+                let config = parse_toml(Some(data)).ok()?;
                 let command = config.get(CODEX_SERVERS)?.get(SERVER)?.get("command")?;
                 Some(command.as_str()?.to_owned())
             }
@@ -292,24 +304,28 @@ impl Entry {
     /// Returns the server that runs the bridge command with key.
     fn server(self, command: &str, key: &str) -> Value {
         let env = json!({KEY_VARIABLE: key});
-        if let Entry::OpenCode = self {
-            return json!({
+        match self {
+            Entry::Plain => json!({"command": command, "args": BRIDGE_ARGS, "env": env}),
+            Entry::Stdio => json!({
+                "type": "stdio",
+                "command": command,
+                "args": BRIDGE_ARGS,
+                "env": env,
+            }),
+            Entry::Copilot => json!({
+                "type": "local",
+                "command": command,
+                "args": BRIDGE_ARGS,
+                "env": env,
+                "tools": ["*"],
+            }),
+            Entry::OpenCode => json!({
                 "type": "local",
                 "command": [command, BRIDGE_ARGS[0]],
                 "environment": env,
                 "enabled": true,
-            });
+            }),
         }
-        let mut server = json!({"command": command, "args": BRIDGE_ARGS, "env": env});
-        match self {
-            Entry::Plain | Entry::OpenCode => {}
-            Entry::Stdio => server["type"] = "stdio".into(),
-            Entry::Copilot => {
-                server["type"] = "local".into();
-                server["tools"] = json!(["*"]);
-            }
-        }
-        server
     }
 }
 
@@ -415,6 +431,7 @@ fn states_in(home: &Path, desktop: &Path) -> Vec<ClientState> {
         .map(|client| ClientState {
             id: client.id,
             name: client.name,
+            key_name: client.key_name(),
             found: client.found(home),
             set_up: fs::read(client.file(home))
                 .ok()
@@ -486,7 +503,7 @@ fn set_up(
         super::copy(desktop, source).map_err(|err| tf("error.copyDagu", &[("err", &err)]))?;
     let command = command.to_str().ok_or(t("mcp.notUtf8"))?;
     let key = locator
-        .create_mcp_key(&format!("{} (Dagu Desktop)", client.name), role)
+        .create_mcp_key(&client.key_name(), role)
         .map_err(|err| {
             tf(
                 "mcp.cannotCreateKey",
@@ -693,6 +710,12 @@ mod tests {
         assert_eq!(created["name"], "Cursor (Dagu Desktop)");
         assert_eq!(created["role"], "developer");
         assert_eq!(created["allowedSurfaces"], json!(["mcp"]));
+        // The window follows the key by the name that the app lists.
+        let listed = states_in(&home.0, &desktop.dir.0)
+            .into_iter()
+            .find(|state| state.id == "cursor")
+            .unwrap();
+        assert_eq!(json!(listed)["keyName"], created["name"]);
         let written: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         let copy = desktop.dir.0.join("bin/dagu");
         assert_eq!(

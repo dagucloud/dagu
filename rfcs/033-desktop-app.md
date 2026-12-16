@@ -646,7 +646,7 @@ token to a server it has not identified through the OS.
   that key, so the key never enters the WebView or goes to whatever holds
   the port. Settings and the window's Connect an AI agent dialog start it;
   the window learns only which clients the app knows, which of them ran
-  in the user's account, and the outcome.
+  in the user's account, the name of each one's key, and the outcome.
 - **OAuth callbacks:** web-client OAuth apps on a server without
   `public_url` register a localhost callback. The server records the full
   callback URI and serves it on the main listener when it owns that

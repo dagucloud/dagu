@@ -37,6 +37,8 @@ export type SaveOutcome = 'saved' | 'cancelled';
 export interface DesktopMCPClient {
   id: string;
   name: string;
+  /** The name of the API key that the app creates for the client. */
+  keyName: string;
   /** Whether the client has run in the user's account, so the app can set it up. */
   found: boolean;
 }
