@@ -413,6 +413,7 @@ describe('sidebar menu', () => {
       ['Artifacts', '/artifacts'],
       ['Wiki', '/wiki'],
       ['Skills', '/skills'],
+      ['Git Sync', '/git-sync'],
     ]);
     expectLinks(screen.getByRole('group', { name: 'Monitor' }), [
       ['System Status', '/system-status'],
@@ -425,7 +426,6 @@ describe('sidebar menu', () => {
       ['Base Config', '/base-config'],
       ['Calendars', '/calendars'],
       ['Nodes', '/nodes'],
-      ['Git Sync', '/git-sync'],
     ]);
     for (const name of ['Audit Logs', 'Webhooks', 'Users', 'Settings']) {
       expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
