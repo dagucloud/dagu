@@ -44,6 +44,7 @@ type gitSyncRecord struct {
 	InventoryPath string `json:"inventoryPath,omitempty"`
 
 	AuthType         string `json:"authType,omitempty"`
+	AuthConnection   string `json:"authConnection,omitempty"`
 	TokenEnc         string `json:"tokenEnc,omitempty"`
 	SSHKeyEnc        string `json:"sshKeyEnc,omitempty"`
 	SSHPassphraseEnc string `json:"sshPassphraseEnc,omitempty"`
@@ -82,7 +83,7 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 		Path:          rec.Path,
 		PushEnabled:   rec.PushEnabled,
 		InventoryPath: rec.InventoryPath,
-		Auth:          gitsync.AuthConfig{Type: rec.AuthType},
+		Auth:          gitsync.AuthConfig{Type: rec.AuthType, Connection: rec.AuthConnection},
 		AutoSync: gitsync.AutoSyncConfig{
 			Enabled:   rec.AutoSyncEnabled,
 			OnStartup: rec.AutoSyncOnStartup,
@@ -148,6 +149,7 @@ func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 		PushEnabled:       cfg.PushEnabled,
 		InventoryPath:     cfg.InventoryPath,
 		AuthType:          cfg.Auth.Type,
+		AuthConnection:    cfg.Auth.Connection,
 		AutoSyncEnabled:   cfg.AutoSync.Enabled,
 		AutoSyncOnStartup: cfg.AutoSync.OnStartup,
 		AutoSyncInterval:  cfg.AutoSync.Interval,
