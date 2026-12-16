@@ -190,10 +190,44 @@ describe('GitSyncPage', () => {
   it('lists calendars under their own filter', () => {
     renderPage('?type=calendar');
 
-    expect(screen.getByText('calendars/jp.yaml')).toBeInTheDocument();
-    expect(screen.getByText('calendar')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Calendars (1)' })).toBeVisible();
-    expect(screen.queryByText(itemID)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('combobox', { name: 'File type' })
+    ).toHaveTextContent('Calendars');
+    expect(
+      screen.getByRole('checkbox', { name: 'Select calendars/jp' })
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('checkbox', { name: `Select ${itemID}` })
+    ).not.toBeInTheDocument();
+  });
+
+  // Without matchMedia the page lays out for a narrow window, where the
+  // file a link names opens in a dialog.
+  it('opens the file a link names', () => {
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    expect(screen.getByRole('dialog', { name: itemID })).toBeVisible();
+  });
+
+  // Replacing the repository's version is agreed to when the dialog opens,
+  // not read from a status that a refresh changes while it is open.
+  it('never forces a publish whose conflict appears later', async () => {
+    const user = userEvent.setup();
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
+    mocks.useQuery('/sync/status').data.items[0].status = SyncStatus.conflict;
+    await user.type(
+      screen.getByRole('textbox', { name: 'Commit message' }),
+      'Tweak{Enter}'
+    );
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith('/sync/items/{itemId}/publish', {
+        params: { path: { itemId: itemID }, query: { remoteNode: 'local' } },
+        body: { message: 'Tweak', force: false },
+      })
+    );
   });
 
   it('batch publishes comma-containing item IDs unchanged', async () => {
@@ -205,13 +239,14 @@ describe('GitSyncPage', () => {
     });
     await waitFor(() => expect(checkbox).toBeChecked());
 
-    await user.click(screen.getByTitle('Publish 1 selected'));
-    await user.click(screen.getByRole('button', { name: 'Publish' }));
+    await user.click(
+      screen.getByRole('button', { name: /^Publish 1 file to main/ })
+    );
 
     await waitFor(() =>
       expect(mocks.post).toHaveBeenCalledWith('/sync/publish-all', {
         params: { query: { remoteNode: 'local' } },
-        body: { message: 'Batch update', itemIds: [itemID] },
+        body: { message: `Update ${itemID}`, itemIds: [itemID] },
       })
     );
   });

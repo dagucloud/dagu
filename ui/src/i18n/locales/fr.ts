@@ -405,8 +405,6 @@ export const baseFrench = {
     'Choisissez comment les requêtes s’authentifient auprès de ce webhook. Si vous activez HMAC, les appelants doivent envoyer',
   'Choose visible columns and arrange their display order.':
     'Choisissez les colonnes visibles et leur ordre d’affichage.',
-  Cleanup: 'Nettoyer',
-  'Cleanup Missing Items': 'Nettoyer les éléments manquants',
   Clear: 'Effacer',
   'Clear all': 'Tout effacer',
   'Clear all filters': 'Effacer tous les filtres',
@@ -619,15 +617,10 @@ export const baseFrench = {
   'Delete (': 'Supprimer (',
   'Delete all missing': 'Tout supprimer',
   'Delete all missing items': 'Supprimer tous les éléments manquants',
-  'Delete all missing items from remote repository':
-    'Supprimer tous les éléments manquants du dépôt distant',
   'Delete destination': 'Supprimer la destination',
   'Delete entry': 'Supprimer l’entrée',
-  'Delete from remote': 'Supprimer du dépôt distant',
-  'Delete from Remote': 'Supprimer du dépôt distant',
   'Delete incident connection': 'Supprimer la connexion d’incident',
   'Delete incident connection?': 'Supprimer la connexion d’incident\u00a0?',
-  'Delete missing': 'Supprimer les manquants',
   'Delete profile': 'Supprimer le profil',
   'Delete remote node': 'Supprimer le nœud distant',
   'Delete request accepted': 'Demande de suppression acceptée',
@@ -676,7 +669,6 @@ export const baseFrench = {
   'Discard & Reload': 'Abandonner et recharger',
   'Discard & Reload:': 'Abandonner et recharger\u00a0:',
   'Discard changes': 'Abandonner les modifications',
-  'Discard Changes': 'Abandonner les modifications',
   'Discard local changes to': 'Abandonner les modifications locales de',
   'Disk Usage': 'Utilisation du disque',
   'Dismiss license expiry notification':
@@ -735,8 +727,6 @@ export const baseFrench = {
   Enqueue: 'Mettre en file d’attente',
   'Enqueue workflow': 'Mettre le workflow en file d’attente',
   'Enqueuing...': 'Mise en file d’attente…',
-  'Enter a commit message for this change.':
-    'Saisissez un message de commit pour cette modification.',
   'Enter a new path for the Wiki page.':
     'Saisissez un nouveau chemin pour la page du wiki.',
   'Enter a path for the new Wiki page. Use / for directories.':
@@ -826,7 +816,6 @@ export const baseFrench = {
   'Filter by Run ID...': 'Filtrer par ID d’exécution…',
   'Filter by tags': 'Filtrer par tags',
   'Filter by workflow name...': 'Filtrer par nom de workflow…',
-  'Filter items by status': 'Filtrer les éléments par statut',
   'Filter outputs by key or value...': 'Filtrer les sorties par clé ou valeur…',
   Filters: 'Filtres',
   'Final failures open incidents. Later successful runs resolve them.':
@@ -839,10 +828,7 @@ export const baseFrench = {
   'Folders first': 'Dossiers d’abord',
   'Force move (override conflicts)':
     'Forcer le déplacement (passer outre les conflits)',
-  'Force publish (override conflict)':
-    'Forcer la publication (passer outre le conflit)',
   Forget: 'Oublier',
-  'Forget Sync Item': 'Oublier l’élément synchronisé',
   Format: 'Format',
   from: 'de',
   From: 'De',
@@ -966,7 +952,6 @@ export const baseFrench = {
   'Interval (days per row)': 'Intervalle (jours par ligne)',
   'is available as': 'est disponible sous la forme',
   item: 'élément',
-  Item: 'Élément',
   'items? This cannot be undone.':
     'éléments\u00a0? Cette action est irréversible.',
   Iteration: 'Itération',
@@ -1438,8 +1423,6 @@ export const baseFrench = {
   'Provider Ref': 'Référence chez le fournisseur',
   Public: 'Public',
   Publish: 'Publier',
-  'Publishing...': 'Publication…',
-  Push: 'Pousser',
   Queue: 'File d’attente',
   'Queue name is missing.': 'Le nom de la file d’attente est manquant.',
   queued: 'en file d’attente',
@@ -1904,8 +1887,6 @@ export const baseFrench = {
   'Remove this run from the queue':
     'Retirer cette exécution de la file d’attente',
   'Remove incident connection': 'Retirer la connexion d’incidents',
-  'Remove missing items from sync tracking':
-    'Retirer les éléments manquants du suivi de synchronisation',
   'Remove the license from this machine and return to community mode.':
     'Retirer la licence de cette machine et repasser en mode community.',
   'Remove this workflow override and inherit the project notification rules?':
@@ -2082,9 +2063,7 @@ export const baseFrench = {
   Search: 'Rechercher',
   'Search by ID or labels...': 'Rechercher par ID ou par étiquettes…',
   'Search workflows...': 'Rechercher des workflows…',
-  'Search git sync items': 'Rechercher des éléments de la synchronisation Git',
   'Search in loaded lines...': 'Rechercher dans les lignes chargées…',
-  'Search items...': 'Rechercher des éléments…',
   'Search queues...': 'Rechercher des files d’attente…',
   'Search scope': 'Portée de la recherche',
   'Search text...': 'Rechercher du texte…',
@@ -2123,7 +2102,6 @@ export const baseFrench = {
   selected: 'sélectionnés',
   'selected DAG run': 'exécution sélectionnée',
   'Selected workspaces': 'Espaces de travail sélectionnés',
-  'Selected:': 'Sélection\u00a0:',
   'Send Incidents To': 'Destinations des incidents',
   'Send notifications when this workflow is':
     'Envoyer des notifications quand ce workflow est\u00a0:',
@@ -2295,7 +2273,6 @@ export const baseFrench = {
     'La page a peut-être changé depuis l’ouverture de cet onglet. Rechargez-la pour utiliser la dernière version.',
   'The refresh token must have been granted with offline access and the https://mail.google.com/ scope.':
     'Le jeton d’actualisation doit avoir été accordé avec l’accès hors connexion et la portée https://mail.google.com/.',
-  'The remote file was deleted.': 'Le fichier distant a été supprimé.',
   'The selected workflow definition files will be removed.':
     'Les fichiers de définition des workflows sélectionnés seront supprimés.',
   'The step failed without an error message.':
@@ -2442,7 +2419,6 @@ export const baseFrench = {
   'View artifacts': 'Voir les artefacts',
   'View DAG': 'Voir le DAG',
   'View workflow definition': 'Voir la définition du workflow',
-  'View diff': 'Voir les différences',
   'View license status and activate a Dagu license or trial key.':
     'Consulter le statut de la licence et activer une clé de licence ou d’essai Dagu.',
   'View mode': 'Mode d’affichage',
@@ -2647,7 +2623,6 @@ export const baseFrench = {
     'Voulez-vous vraiment supprimer {name}\u00a0? Cette action est irréversible.',
   'Are you sure you want to delete the webhook for "{name}"? Any applications using this token will immediately lose access.':
     'Voulez-vous vraiment supprimer le webhook de «\u00a0{name}\u00a0»\u00a0? Les applications qui utilisent ce jeton perdront immédiatement l’accès.',
-  'Cleaning up...': 'Nettoyage…',
   delete: 'supprimer',
   retry: 'réessayer',
   reschedule: 'replanifier',
@@ -2728,14 +2703,7 @@ export const baseFrench = {
     'Exécutions multiples\u00a0: {count} exécutions de sous-DAG',
   'Multiple executions: {visible} of {total} sub DAG runs':
     'Exécutions multiples\u00a0: {visible} sur {total} exécutions de sous-DAG',
-  'No {type}': '{type}\u00a0: aucun élément',
   'No Wiki pages found': 'Aucune page du wiki trouvée',
-  'No {type} matching "{query}"':
-    '{type}\u00a0: aucun élément ne correspond à «\u00a0{query}\u00a0»',
-  'No {type} with {status} status':
-    '{type}\u00a0: aucun élément avec le statut «\u00a0{status}\u00a0»',
-  'No {type} with {status} status matching "{query}"':
-    '{type}\u00a0: aucun élément avec le statut «\u00a0{status}\u00a0» ne correspond à «\u00a0{query}\u00a0»',
   Operator: 'Opérateur',
   operator: 'opérateur',
   'Output name is not declared': 'Le nom de sortie n’est pas déclaré',
@@ -2761,7 +2729,6 @@ export const baseFrench = {
   'Script: {name}': 'Script\u00a0: {name}',
   'Secret configured': 'Secret configuré',
   'Secret configured ({preview})': 'Secret configuré ({preview})',
-  'Select all {type}': 'Tout sélectionner ({type})',
   'Select {name} {runId}': 'Sélectionner {name} {runId}',
   'Step references its own output': 'L’étape fait référence à sa propre sortie',
   'Sibling Properties ({count})': 'Propriétés de même niveau ({count})',
@@ -2803,7 +2770,6 @@ export const baseFrench = {
   '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
     'La vue «\u00a0{name}\u00a0» sera supprimée pour toutes les personnes ayant accès à la portée de cet espace de travail. Les exécutions ne sont pas affectées.',
   attachment: 'pièce jointe',
-  attachments: 'pièces jointes',
   calendar: 'calendrier',
   calendars: 'calendriers',
   'Audit ID': 'ID d’audit',
@@ -2817,9 +2783,6 @@ export const baseFrench = {
   missing: 'manquant',
   'Resource type': 'Type de ressource',
   Review: 'À examiner',
-  'supporting file': 'fichier annexe',
-  'supporting files': 'fichiers annexes',
-  Unpublished: 'Non publié',
   wiki: 'wiki',
   'Wiki page': 'page du wiki',
   'Wiki page management is not available on this server.':
@@ -2863,9 +2826,6 @@ export const baseFrench = {
   'Auto-refresh is disabled after loading older events':
     'L’actualisation automatique est désactivée après le chargement d’événements plus anciens',
   'Write permission required': 'Autorisation d’écriture requise',
-  'Push disabled in read-only mode':
-    'Impossible de pousser en mode lecture seule',
-  'Publish {count} selected': 'Publier la sélection ({count})',
   'Your Dagu {license} has expired. Features will be disabled on {date}. Please {action}.':
     'Votre {license} Dagu a expiré. Désactivation des fonctionnalités\u00a0: {date}. Veuillez {action}.',
   'Your Dagu {license} {expiry}! Please {action} to keep licensed features.':
@@ -2989,9 +2949,7 @@ export const baseFrench = {
   'Delete {count} sync item': 'Suppression de {count} élément synchronisé',
   'Delete {count} sync items': 'Suppression d’éléments synchronisés ({count})',
   'Update {item}': 'Mise à jour de {item}',
-  'Batch update': 'Mise à jour groupée',
   'Publish {item}': 'Publier {item}',
-  'Delete {count} selected': 'Supprimer la sélection ({count})',
   'Leave blank to keep existing routing key':
     'Laissez vide pour conserver la clé de routage actuelle',
   'Paste routing key': 'Collez la clé de routage',

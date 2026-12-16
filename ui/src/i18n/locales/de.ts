@@ -404,8 +404,6 @@ export const baseGerman = {
     'Wählen, wie sich Anfragen an diesem Webhook anmelden. Mit HMAC müssen Aufrufer senden:',
   'Choose visible columns and arrange their display order.':
     'Sichtbare Spalten wählen und anordnen.',
-  Cleanup: 'Aufräumen',
-  'Cleanup Missing Items': 'Fehlende Einträge aufräumen',
   Clear: 'Leeren',
   'Clear all': 'Alles löschen',
   'Clear all filters': 'Alle Filter löschen',
@@ -616,15 +614,10 @@ export const baseGerman = {
   'Delete (': 'Löschen (',
   'Delete all missing': 'Alle fehlenden löschen',
   'Delete all missing items': 'Alle fehlenden Einträge löschen',
-  'Delete all missing items from remote repository':
-    'Alle fehlenden Einträge im entfernten Repository löschen',
   'Delete destination': 'Ziel löschen',
   'Delete entry': 'Eintrag löschen',
-  'Delete from remote': 'Entfernt löschen',
-  'Delete from Remote': 'Entfernt löschen',
   'Delete incident connection': 'Störungs-Verbindung löschen',
   'Delete incident connection?': 'Störungs-Verbindung löschen?',
-  'Delete missing': 'Fehlende löschen',
   'Delete profile': 'Profil löschen',
   'Delete remote node': 'Entfernten Knoten löschen',
   'Delete request accepted': 'Löschanfrage angenommen',
@@ -671,7 +664,6 @@ export const baseGerman = {
   'Discard & Reload': 'Verwerfen & neu laden',
   'Discard & Reload:': 'Verwerfen & neu laden:',
   'Discard changes': 'Änderungen verwerfen',
-  'Discard Changes': 'Änderungen verwerfen',
   'Discard local changes to': 'Lokale Änderungen verwerfen an',
   'Disk Usage': 'Plattenbelegung',
   'Dismiss license expiry notification': 'Hinweis zum Lizenzablauf ausblenden',
@@ -728,8 +720,6 @@ export const baseGerman = {
   Enqueue: 'Einreihen',
   'Enqueue workflow': 'Ablauf einreihen',
   'Enqueuing...': 'Wird eingereiht …',
-  'Enter a commit message for this change.':
-    'Commit-Nachricht für diese Änderung eingeben.',
   'Enter a new path for the Wiki page.':
     'Neuen Pfad für die Wiki-Seite eingeben.',
   'Enter a path for the new Wiki page. Use / for directories.':
@@ -817,7 +807,6 @@ export const baseGerman = {
   'Filter by Run ID...': 'Nach Lauf-ID filtern …',
   'Filter by tags': 'Nach Tags filtern',
   'Filter by workflow name...': 'Nach Ablaufname filtern …',
-  'Filter items by status': 'Einträge nach Status filtern',
   'Filter outputs by key or value...':
     'Ausgaben nach Schlüssel oder Wert filtern …',
   Filters: 'Filter',
@@ -831,10 +820,7 @@ export const baseGerman = {
   'Folders first': 'Ordner zuerst',
   'Force move (override conflicts)':
     'Verschieben erzwingen (Konflikte überschreiben)',
-  'Force publish (override conflict)':
-    'Veröffentlichen erzwingen (Konflikt überschreiben)',
   Forget: 'Vergessen',
-  'Forget Sync Item': 'Abgleich-Eintrag vergessen',
   Format: 'Format',
   from: 'von',
   From: 'Von',
@@ -957,7 +943,6 @@ export const baseGerman = {
   'Interval (days per row)': 'Abstand (Tage je Zeile)',
   'is available as': 'ist verfügbar als',
   item: 'Eintrag',
-  Item: 'Eintrag',
   'items? This cannot be undone.':
     'Einträge? Das lässt sich nicht rückgängig machen.',
   Iteration: 'Durchgang',
@@ -1417,8 +1402,6 @@ export const baseGerman = {
   'Provider Ref': 'Anbieter-Verweis',
   Public: 'Öffentlich',
   Publish: 'Veröffentlichen',
-  'Publishing...': 'Wird veröffentlicht …',
-  Push: 'Push',
   Queue: 'Warteschlange',
   'Queue name is missing.': 'Name der Warteschlange fehlt.',
   queued: 'wartend',
@@ -1880,8 +1863,6 @@ export const baseGerman = {
   Remove: 'Entfernen',
   'Remove this run from the queue': 'Diesen Lauf aus der Warteschlange nehmen',
   'Remove incident connection': 'Störungs-Verbindung entfernen',
-  'Remove missing items from sync tracking':
-    'Fehlende Einträge aus dem Abgleich entfernen',
   'Remove the license from this machine and return to community mode.':
     'Lizenz von diesem Rechner entfernen und zum Community-Modus zurückkehren.',
   'Remove this workflow override and inherit the project notification rules?':
@@ -2054,9 +2035,7 @@ export const baseGerman = {
   Search: 'Suche',
   'Search by ID or labels...': 'Nach ID oder Labels suchen …',
   'Search workflows...': 'Abläufe durchsuchen …',
-  'Search git sync items': 'Git-Abgleich-Einträge durchsuchen',
   'Search in loaded lines...': 'In geladenen Zeilen suchen …',
-  'Search items...': 'Einträge durchsuchen …',
   'Search queues...': 'Warteschlangen durchsuchen …',
   'Search scope': 'Suchbereich',
   'Search text...': 'Text suchen …',
@@ -2092,7 +2071,6 @@ export const baseGerman = {
   selected: 'gewählt',
   'selected DAG run': 'gewählter Lauf',
   'Selected workspaces': 'Gewählte Arbeitsbereiche',
-  'Selected:': 'Gewählt:',
   'Send Incidents To': 'Störungen senden an',
   'Send notifications when this workflow is':
     'Benachrichtigen, wenn dieser Ablauf',
@@ -2264,7 +2242,6 @@ export const baseGerman = {
     'Die Seite hat sich seit dem Öffnen dieses Tabs vielleicht geändert. Für die neueste Fassung neu laden.',
   'The refresh token must have been granted with offline access and the https://mail.google.com/ scope.':
     'Das Refresh-Token muss mit Offline-Zugriff und dem Bereich https://mail.google.com/ erteilt worden sein.',
-  'The remote file was deleted.': 'Die entfernte Datei wurde gelöscht.',
   'The selected workflow definition files will be removed.':
     'Die gewählten Ablauf-Definitionsdateien werden entfernt.',
   'The step failed without an error message.':
@@ -2408,7 +2385,6 @@ export const baseGerman = {
   'View artifacts': 'Artefakte ansehen',
   'View DAG': 'DAG ansehen',
   'View workflow definition': 'Ablauf-Definition ansehen',
-  'View diff': 'Unterschiede ansehen',
   'View license status and activate a Dagu license or trial key.':
     'Lizenzstatus ansehen und eine Dagu-Lizenz oder einen Testschlüssel aktivieren.',
   'View mode': 'Ansichtsmodus',
@@ -2609,7 +2585,6 @@ export const baseGerman = {
     '{name} wirklich löschen? Das lässt sich nicht rückgängig machen.',
   'Are you sure you want to delete the webhook for "{name}"? Any applications using this token will immediately lose access.':
     'Webhook für "{name}" wirklich löschen? Anwendungen mit diesem Token verlieren sofort den Zugriff.',
-  'Cleaning up...': 'Wird aufgeräumt …',
   delete: 'löschen',
   retry: 'wiederholen',
   reschedule: 'neu einplanen',
@@ -2690,12 +2665,7 @@ export const baseGerman = {
     'Mehrfache Ausführung: {count} Unterläufe',
   'Multiple executions: {visible} of {total} sub DAG runs':
     'Mehrfache Ausführung: {visible} von {total} Unterläufen',
-  'No {type}': 'Keine {type}',
   'No Wiki pages found': 'Keine Wiki-Seiten gefunden',
-  'No {type} matching "{query}"': 'Keine {type} passend zu "{query}"',
-  'No {type} with {status} status': 'Keine {type} mit Status {status}',
-  'No {type} with {status} status matching "{query}"':
-    'Keine {type} mit Status {status} passend zu "{query}"',
   Operator: 'Operator',
   operator: 'Operator',
   'Output name is not declared': 'Ausgabename ist nicht deklariert',
@@ -2719,7 +2689,6 @@ export const baseGerman = {
   'Script: {name}': 'Skript: {name}',
   'Secret configured': 'Geheimnis eingerichtet',
   'Secret configured ({preview})': 'Geheimnis eingerichtet ({preview})',
-  'Select all {type}': 'Alle {type} wählen',
   'Select {name} {runId}': '{name} {runId} wählen',
   'Step references its own output': 'Schritt verweist auf seine eigene Ausgabe',
   'Sibling Properties ({count})': 'Benachbarte Eigenschaften ({count})',
@@ -2760,7 +2729,6 @@ export const baseGerman = {
   '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
     '„{name}“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Läufe sind nicht betroffen.',
   attachment: 'Anhang',
-  attachments: 'Anhänge',
   calendar: 'Kalender',
   calendars: 'Kalender',
   'Audit ID': 'Prüf-ID',
@@ -2774,9 +2742,6 @@ export const baseGerman = {
   missing: 'fehlt',
   'Resource type': 'Ressourcentyp',
   Review: 'Prüfen',
-  'supporting file': 'Zusatzdatei',
-  'supporting files': 'Zusatzdateien',
-  Unpublished: 'Unveröffentlicht',
   wiki: 'Wiki',
   'Wiki page': 'Wiki-Seite',
   'Wiki page management is not available on this server.':
@@ -2820,8 +2785,6 @@ export const baseGerman = {
   'Auto-refresh is disabled after loading older events':
     'Automatisches Aktualisieren ist nach dem Laden älterer Ereignisse aus',
   'Write permission required': 'Schreibrecht nötig',
-  'Push disabled in read-only mode': 'Push im Nur-Lese-Modus abgeschaltet',
-  'Publish {count} selected': '{count} gewählte veröffentlichen',
   'Your Dagu {license} has expired. Features will be disabled on {date}. Please {action}.':
     'Deine Dagu-{license} ist abgelaufen. Funktionen werden am {date} abgeschaltet. Bitte {action}.',
   'Your Dagu {license} {expiry}! Please {action} to keep licensed features.':
@@ -2942,9 +2905,7 @@ export const baseGerman = {
   'Delete {count} sync item': '{count} Abgleich-Eintrag löschen',
   'Delete {count} sync items': '{count} Abgleich-Einträge löschen',
   'Update {item}': '{item} aktualisieren',
-  'Batch update': 'Sammeländerung',
   'Publish {item}': '{item} veröffentlichen',
-  'Delete {count} selected': '{count} gewählte löschen',
   'Leave blank to keep existing routing key':
     'Leer lassen, um den vorhandenen Routing-Schlüssel zu behalten',
   'Paste routing key': 'Routing-Schlüssel einfügen',
