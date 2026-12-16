@@ -1,11 +1,11 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! MCP setup, a native action of Settings (RFC 033 §Port, discovery and
-//! readiness): the app creates the client's API key over the local socket
-//! and writes the client's configuration for the stdio bridge, `dagu mcp`
-//! (Spec 110, MCP Bridge). The key goes only to that configuration, never
-//! to the page, the settings file, or a log.
+//! MCP setup, a native action of Settings and of the Dagu window (RFC 033
+//! §Port, discovery and readiness): the app creates the client's API key
+//! over the local socket and writes the client's configuration for the
+//! stdio bridge, `dagu mcp` (Spec 110, MCP Bridge). The key goes only to
+//! that configuration, never to a page, the settings file, or a log.
 
 use std::fs;
 use std::io;
@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tauri::State;
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table};
 
 use crate::i18n::{t, tf};
 use crate::service;
@@ -25,106 +26,338 @@ const ROLES: [&str; 5] = ["viewer", "operator", "developer", "manager", "admin"]
 /// The name of Dagu among the servers of a client.
 const SERVER: &str = "dagu";
 const KEY_VARIABLE: &str = "DAGU_MCP_API_KEY";
+/// The arguments of the bridge.
+const BRIDGE_ARGS: [&str; 1] = ["mcp"];
 const MCP_SERVERS: &str = "mcpServers";
+/// The table of Codex's TOML that holds its servers.
+const CODEX_SERVERS: &str = "mcp_servers";
 
 #[cfg(target_os = "macos")]
 const CLAUDE_DESKTOP_FILE: &str = "Library/Application Support/Claude/claude_desktop_config.json";
 #[cfg(not(target_os = "macos"))]
 const CLAUDE_DESKTOP_FILE: &str = ".config/Claude/claude_desktop_config.json";
 #[cfg(target_os = "macos")]
-const VS_CODE_FILE: &str = "Library/Application Support/Code/User/mcp.json";
+const VS_CODE_FOLDER: &str = "Library/Application Support/Code/User";
 #[cfg(not(target_os = "macos"))]
-const VS_CODE_FILE: &str = ".config/Code/User/mcp.json";
+const VS_CODE_FOLDER: &str = ".config/Code/User";
 
 /// Orders the setups of this process, so that a setup never writes a key
 /// that a later one deleted.
 static SETTING_UP: Mutex<()> = Mutex::new(());
 
-/// The clients whose configuration Dagu Desktop writes.
-static CLIENTS: [Client; 4] = [
+/// The clients whose configuration Dagu Desktop writes, in the order that
+/// the pages list them. Goose and DeepSeek Harness, whose configuration is
+/// YAML, are set up from a browser.
+static CLIENTS: &[Client] = &[
     Client {
         id: "claude-code",
         name: "Claude Code",
-        file: ".claude.json",
-        folder: Some(".claude"),
-        servers: MCP_SERVERS,
-        typed: true,
+        files: &[".claude.json"],
+        folders: &[".claude"],
+        format: Format::Json(MCP_SERVERS, Entry::Stdio),
     },
     Client {
-        id: "claude-desktop",
-        name: "Claude Desktop",
-        file: CLAUDE_DESKTOP_FILE,
-        folder: None,
-        servers: MCP_SERVERS,
-        typed: false,
+        id: "codex",
+        name: "Codex",
+        files: &[".codex/config.toml"],
+        folders: &[".codex"],
+        format: Format::CodexToml,
+    },
+    Client {
+        id: "gemini",
+        name: "Gemini CLI",
+        files: &[".gemini/settings.json"],
+        folders: &[".gemini"],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
+    },
+    // VS Code reads the servers of GitHub Copilot CLI too.
+    Client {
+        id: "copilot",
+        name: "GitHub Copilot",
+        files: &[".copilot/mcp-config.json"],
+        folders: &[".copilot", VS_CODE_FOLDER],
+        format: Format::Json(MCP_SERVERS, Entry::Copilot),
+    },
+    // Each client writes the first file of files that exists.
+    Client {
+        id: "opencode",
+        name: "opencode",
+        files: &[
+            ".config/opencode/opencode.json",
+            ".config/opencode/opencode.jsonc",
+        ],
+        folders: &[".config/opencode"],
+        format: Format::Json("mcp", Entry::OpenCode),
+    },
+    Client {
+        id: "qwen",
+        name: "Qwen Code",
+        files: &[".qwen/settings.json"],
+        folders: &[".qwen"],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
+    },
+    Client {
+        id: "droid",
+        name: "Factory Droid",
+        files: &[".factory/mcp.json"],
+        folders: &[".factory"],
+        format: Format::Json(MCP_SERVERS, Entry::Stdio),
+    },
+    Client {
+        id: "amp",
+        name: "Amp",
+        files: &[".config/amp/settings.json", ".config/amp/settings.jsonc"],
+        folders: &[".config/amp"],
+        format: Format::Json("amp.mcpServers", Entry::Plain),
+    },
+    Client {
+        id: "kilo",
+        name: "Kilo CLI",
+        files: &[
+            ".config/kilo/kilo.json",
+            ".config/kilo/kilo.jsonc",
+            ".config/kilo/opencode.json",
+            ".config/kilo/opencode.jsonc",
+            ".config/kilo/config.json",
+        ],
+        folders: &[".config/kilo"],
+        format: Format::Json("mcp", Entry::OpenCode),
+    },
+    Client {
+        id: "cline",
+        name: "Cline",
+        files: &[".cline/data/settings/cline_mcp_settings.json"],
+        folders: &[".cline"],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
+    },
+    // The Kiro IDE and Kiro CLI share the folder and the file.
+    Client {
+        id: "kiro",
+        name: "Kiro",
+        files: &[".kiro/settings/mcp.json"],
+        folders: &[".kiro"],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
+    },
+    Client {
+        id: "pi",
+        name: "pi",
+        files: &[".pi/agent/mcp.json"],
+        folders: &[".pi/agent"],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
     },
     Client {
         id: "cursor",
         name: "Cursor",
-        file: ".cursor/mcp.json",
-        folder: None,
-        servers: MCP_SERVERS,
-        typed: false,
+        files: &[".cursor/mcp.json"],
+        folders: &[".cursor"],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
     },
     Client {
-        id: "vscode",
-        name: "VS Code",
-        file: VS_CODE_FILE,
-        folder: None,
-        servers: "servers",
-        typed: true,
+        id: "claude-desktop",
+        name: "Claude Desktop",
+        files: &[CLAUDE_DESKTOP_FILE],
+        folders: &[],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
+    },
+    Client {
+        id: "devin",
+        name: "Devin Desktop",
+        files: &[".config/devin/mcp_config.json"],
+        folders: &[".config/devin"],
+        format: Format::Json(MCP_SERVERS, Entry::Plain),
     },
 ];
 
-/// An MCP client whose configuration Dagu Desktop writes. The page gets its
+/// An MCP client whose configuration Dagu Desktop writes. Settings gets its
 /// ID and name.
 #[derive(Debug, Serialize)]
 pub(crate) struct Client {
     id: &'static str,
     name: &'static str,
-    /// Its configuration file, relative to the home folder.
+    /// The files that may hold its configuration, relative to the home
+    /// folder, in the order that the client reads them.
     #[serde(skip)]
-    file: &'static str,
-    /// The folder that the client makes when it first runs, relative to the
-    /// home folder, when it is not the folder of the configuration file.
+    files: &'static [&'static str],
+    /// The folders that the client makes when it first runs, relative to
+    /// the home folder; without any, the folder of its first file.
     #[serde(skip)]
-    folder: Option<&'static str>,
-    /// The member of the configuration that holds the servers by name.
+    folders: &'static [&'static str],
     #[serde(skip)]
-    servers: &'static str,
-    /// Whether a server names its transport.
+    format: Format,
+}
+
+/// How the configuration of a client holds its servers.
+#[derive(Debug, Clone, Copy)]
+enum Format {
+    /// A JSON object whose member of that name holds the servers by name,
+    /// each of that shape.
+    Json(&'static str, Entry),
+    /// The TOML of Codex.
+    CodexToml,
+}
+
+/// The shape of a server in a JSON configuration.
+#[derive(Debug, Clone, Copy)]
+enum Entry {
+    /// `command`, `args` and `env`.
+    Plain,
+    /// The same, with `"type": "stdio"`.
+    Stdio,
+    /// The same, with `"type": "local"` and `"tools": ["*"]`, which GitHub
+    /// Copilot requires to offer any tool of the server.
+    Copilot,
+    /// The command and its arguments in `command`, with `environment`, as
+    /// opencode and Kilo CLI take them.
+    OpenCode,
+}
+
+/// A client as the Dagu window lists it.
+#[derive(Debug, Serialize)]
+pub(crate) struct ClientState {
+    id: &'static str,
+    name: &'static str,
+    /// Whether the client ran in the user's account, so that setup can add
+    /// Dagu to it.
+    found: bool,
+    /// Whether its configuration runs the app's `dagu`, which the window
+    /// learns from the client's key instead.
     #[serde(skip)]
-    typed: bool,
+    set_up: bool,
+}
+
+/// A configuration that setup changes.
+enum Config {
+    Json(Map<String, Value>),
+    Toml(DocumentMut),
 }
 
 impl Client {
+    /// Returns the file of the client's configuration: the first of its
+    /// files that exists, else the first.
     fn file(&self, home: &Path) -> PathBuf {
-        home.join(self.file)
+        self.files
+            .iter()
+            .map(|file| home.join(file))
+            .find(|file| file.exists())
+            .unwrap_or_else(|| home.join(self.files[0]))
     }
 
-    /// Returns the folder that the client makes when it first runs.
-    fn folder(&self, home: &Path) -> PathBuf {
-        match self.folder {
-            Some(folder) => home.join(folder),
-            None => self.file(home).parent().unwrap_or(home).to_owned(),
+    /// Reports whether the client ran in the home folder home.
+    fn found(&self, home: &Path) -> bool {
+        if self.folders.is_empty() {
+            let file = home.join(self.files[0]);
+            return file.parent().is_some_and(Path::is_dir);
+        }
+        self.folders.iter().any(|folder| home.join(folder).is_dir())
+    }
+
+    /// Returns the configuration in data, or an empty one without data,
+    /// which can take Dagu, or why it cannot.
+    fn parse(&self, data: Option<&[u8]>) -> Result<Config, String> {
+        let data = data.filter(|data| !data.trim_ascii().is_empty());
+        match self.format {
+            Format::Json(servers, _) => parse_json(data, servers).map(Config::Json),
+            Format::CodexToml => parse_toml(data).map(Config::Toml),
         }
     }
 
-    /// Returns the server entry that runs the bridge command with key.
-    fn entry(&self, command: &str, key: &str) -> Value {
-        let mut entry = json!({
-            "command": command,
-            "args": ["mcp"],
-            "env": {KEY_VARIABLE: key},
-        });
-        if self.typed {
-            entry["type"] = "stdio".into();
+    /// Returns the program that Dagu's server runs in the configuration
+    /// data.
+    fn command(&self, data: &[u8]) -> Option<String> {
+        match self.format {
+            Format::Json(servers, _) => {
+                let config: Value = serde_json::from_slice(data).ok()?;
+                let command = config.get(servers)?.get(SERVER)?.get("command")?;
+                // opencode's command holds the arguments after the program.
+                let program = match command {
+                    Value::Array(parts) => parts.first()?,
+                    program => program,
+                };
+                Some(program.as_str()?.to_owned())
+            }
+            Format::CodexToml => {
+                let config: DocumentMut = std::str::from_utf8(data).ok()?.parse().ok()?;
+                let command = config.get(CODEX_SERVERS)?.get(SERVER)?.get("command")?;
+                Some(command.as_str()?.to_owned())
+            }
         }
-        entry
     }
 }
 
-/// Returns the clients that ran in the user's account, which the page
+impl Entry {
+    /// Returns the server that runs the bridge command with key.
+    fn server(self, command: &str, key: &str) -> Value {
+        let env = json!({KEY_VARIABLE: key});
+        if let Entry::OpenCode = self {
+            return json!({
+                "type": "local",
+                "command": [command, BRIDGE_ARGS[0]],
+                "environment": env,
+                "enabled": true,
+            });
+        }
+        let mut server = json!({"command": command, "args": BRIDGE_ARGS, "env": env});
+        match self {
+            Entry::Plain | Entry::OpenCode => {}
+            Entry::Stdio => server["type"] = "stdio".into(),
+            Entry::Copilot => {
+                server["type"] = "local".into();
+                server["tools"] = json!(["*"]);
+            }
+        }
+        server
+    }
+}
+
+impl Config {
+    /// Adds Dagu as a server of the format format that runs the bridge
+    /// command with key, in place of any server of that name.
+    fn add(&mut self, format: Format, command: &str, key: &str) {
+        match (self, format) {
+            (Config::Json(config), Format::Json(servers, entry)) => {
+                if let Some(servers) = config.get_mut(servers).and_then(Value::as_object_mut) {
+                    servers.insert(SERVER.to_owned(), entry.server(command, key));
+                }
+            }
+            (Config::Toml(config), Format::CodexToml) => {
+                let mut server = Table::new();
+                server.insert("command", toml_edit::value(command));
+                server.insert("args", toml_edit::value(Array::from_iter(BRIDGE_ARGS)));
+                let mut env = InlineTable::new();
+                env.insert(KEY_VARIABLE, key.into());
+                server.insert("env", toml_edit::value(env));
+                // Without other servers, the file gains only [mcp_servers.dagu].
+                let servers = config.entry(CODEX_SERVERS).or_insert_with(|| {
+                    let mut servers = Table::new();
+                    servers.set_implicit(true);
+                    Item::Table(servers)
+                });
+                // parse_toml lets through a table of either kind only.
+                if let Some(servers) = servers.as_inline_table_mut() {
+                    servers.insert(SERVER, server.into_inline_table().into());
+                } else if let Some(servers) = servers.as_table_mut() {
+                    servers.insert(SERVER, Item::Table(server));
+                }
+            }
+            _ => unreachable!("a configuration is parsed in its client's format"),
+        }
+    }
+
+    fn into_bytes(self) -> Result<Vec<u8>, String> {
+        let mut data = match self {
+            Config::Json(config) => {
+                serde_json::to_vec_pretty(&config).map_err(|err| err.to_string())?
+            }
+            Config::Toml(config) => config.to_string().into_bytes(),
+        };
+        if data.last() != Some(&b'\n') {
+            data.push(b'\n');
+        }
+        Ok(data)
+    }
+}
+
+/// Returns the clients that ran in the user's account, which Settings
 /// offers.
 pub(crate) fn clients() -> Vec<&'static Client> {
     let Ok(home) = service::account_home() else {
@@ -132,37 +365,49 @@ pub(crate) fn clients() -> Vec<&'static Client> {
     };
     CLIENTS
         .iter()
-        .filter(|client| client.folder(&home).is_dir())
+        .filter(|client| client.found(&home))
         .collect()
 }
 
 /// Returns the names of the clients whose configuration runs the bridge of
 /// the app's copy of `dagu`, with an API key of the profile that Dagu
-/// served when Settings set them up.
+/// served when they were set up.
 pub(crate) fn set_up_clients() -> Vec<&'static str> {
     match (service::account_home(), service::desktop_folder()) {
-        (Ok(home), Ok(desktop)) => set_up_in(&home, &desktop),
+        (Ok(home), Ok(desktop)) => states_in(&home, &desktop)
+            .into_iter()
+            .filter(|state| state.set_up)
+            .map(|state| state.name)
+            .collect(),
         _ => Vec::new(),
     }
 }
 
-/// Returns the names of the clients of the home folder home whose
-/// configuration runs the copy in the Desktop folder desktop.
-fn set_up_in(home: &Path, desktop: &Path) -> Vec<&'static str> {
+/// Returns every client that the app sets up, with whether the user's
+/// account has it.
+#[tauri::command]
+pub(crate) async fn read_mcp_clients() -> Result<Vec<ClientState>, String> {
+    let home = service::account_home().map_err(|err| tf("error.homeFolder", &[("err", &err)]))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
+    Ok(states_in(&home, &desktop))
+}
+
+/// Returns the states of the clients of the home folder home, which are set
+/// up when their configuration runs the copy in the Desktop folder desktop.
+fn states_in(home: &Path, desktop: &Path) -> Vec<ClientState> {
     let copy = desktop.join(super::FOLDER).join(super::DAGU);
     CLIENTS
         .iter()
-        .filter(|client| {
-            fs::read(client.file(home))
+        .map(|client| ClientState {
+            id: client.id,
+            name: client.name,
+            found: client.found(home),
+            set_up: fs::read(client.file(home))
                 .ok()
-                .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
-                .and_then(|config| {
-                    let command = config.get(client.servers)?.get(SERVER)?.get("command")?;
-                    Some(command.as_str()? == copy.to_str()?)
-                })
-                .unwrap_or(false)
+                .and_then(|data| client.command(&data))
+                .is_some_and(|command| Some(command.as_str()) == copy.to_str()),
         })
-        .map(|client| client.name)
         .collect()
 }
 
@@ -206,13 +451,8 @@ fn set_up(
     if !ROLES.contains(&role) {
         return Err(t("mcp.chooseRole").to_owned());
     }
-    let folder = client.folder(home);
-    if !folder.is_dir() {
-        return Err(format!(
-            "{} is not set up on this computer: {} is missing.",
-            client.name,
-            folder.display()
-        ));
+    if !client.found(home) {
+        return Err(tf("mcp.notFound", &[("client", &client.name)]));
     }
     // A link, as from a folder of dotfiles, keeps naming the file.
     let file = client.file(home);
@@ -224,7 +464,7 @@ fn set_up(
             Err(err) if err.kind() == io::ErrorKind::NotFound => None,
             Err(err) => return Err(unusable(err.to_string())),
         };
-        parse(data.as_deref(), client.servers).map_err(unusable)
+        client.parse(data.as_deref()).map_err(unusable)
     };
     // The configuration is checked before the key exists, so that a file
     // that cannot take Dagu leaves no key behind.
@@ -242,14 +482,8 @@ fn set_up(
         })?;
     // Read again, so that what the client saved meanwhile stays.
     let mut config = read()?;
-    if let Some(servers) = config
-        .get_mut(client.servers)
-        .and_then(Value::as_object_mut)
-    {
-        servers.insert(SERVER.to_owned(), client.entry(command, &key));
-    }
-    let mut data = serde_json::to_vec_pretty(&config).map_err(|err| unusable(err.to_string()))?;
-    data.push(b'\n');
+    config.add(client.format, command, &key);
+    let data = config.into_bytes().map_err(unusable)?;
     // The file holds the key, so only the user may read it.
     service::write_private(&file, &data).map_err(|err| {
         tf(
@@ -263,16 +497,16 @@ fn set_up(
     ))
 }
 
-/// Returns the configuration data, or an empty one without data, with an
-/// object as its member servers, or why it cannot take Dagu.
-fn parse(data: Option<&[u8]>, servers: &str) -> Result<Map<String, Value>, String> {
+/// Returns the JSON configuration data, or an empty one without data, with
+/// an object as its member servers, or why it cannot take Dagu.
+fn parse_json(data: Option<&[u8]>, servers: &str) -> Result<Map<String, Value>, String> {
     let mut config = match data {
-        Some(data) if !data.trim_ascii().is_empty() => match serde_json::from_slice(data) {
+        Some(data) => match serde_json::from_slice(data) {
             Ok(Value::Object(config)) => config,
             Ok(_) => return Err("it is not a JSON object".to_owned()),
             Err(err) => return Err(err.to_string()),
         },
-        _ => Map::new(),
+        None => Map::new(),
     };
     if !config
         .entry(servers)
@@ -280,6 +514,26 @@ fn parse(data: Option<&[u8]>, servers: &str) -> Result<Map<String, Value>, Strin
         .is_object()
     {
         return Err(format!("{servers} is not a JSON object"));
+    }
+    Ok(config)
+}
+
+/// Returns Codex's TOML configuration data, or an empty one without data,
+/// whose server table is a table where it is there, or why it cannot take
+/// Dagu.
+fn parse_toml(data: Option<&[u8]>) -> Result<DocumentMut, String> {
+    let Some(data) = data else {
+        return Ok(DocumentMut::new());
+    };
+    let text = std::str::from_utf8(data).map_err(|err| err.to_string())?;
+    let config: DocumentMut = text
+        .parse()
+        .map_err(|err: toml_edit::TomlError| err.to_string())?;
+    if config
+        .get(CODEX_SERVERS)
+        .is_some_and(|servers| !servers.is_table_like())
+    {
+        return Err(format!("{CODEX_SERVERS} is not a table"));
     }
     Ok(config)
 }
@@ -293,6 +547,40 @@ mod tests {
     use crate::window::testing::{Desktop, PROFILE, Received};
 
     const KEY: &str = "dagu_secret-key-1";
+
+    /// Returns the names of the clients of home that run the copy in
+    /// desktop.
+    fn set_up_names(home: &Path, desktop: &Path) -> Vec<&'static str> {
+        states_in(home, desktop)
+            .into_iter()
+            .filter(|state| state.set_up)
+            .map(|state| state.name)
+            .collect()
+    }
+
+    /// Sets up the client id in a new home folder whose file path, relative
+    /// to it, holds before, and returns the home folder, the Desktop, and
+    /// the text that setup wrote.
+    fn set_up_file(id: &str, path: &str, before: &str) -> (TestDir, Desktop, String) {
+        let desktop = Desktop::new(PROFILE, api_keys);
+        let home = TestDir::new();
+        let source = home.0.join("app-dagu");
+        fs::write(&source, "dagu").unwrap();
+        let config = home.0.join(path);
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, before).unwrap();
+        set_up(
+            &home.0,
+            &desktop.dir.0,
+            &source,
+            &desktop.locator(),
+            id,
+            "viewer",
+        )
+        .unwrap();
+        let written = fs::read_to_string(&config).unwrap();
+        (home, desktop, written)
+    }
 
     /// Lists a key that an earlier setup of Cursor made, deletes it, and
     /// creates KEY.
@@ -337,7 +625,7 @@ mod tests {
             r#"{"theme": "dark", "mcpServers": {"other": {"command": "other"}}}"#,
         )
         .unwrap();
-        assert!(set_up_in(&home.0, &desktop.dir.0).is_empty());
+        assert!(set_up_names(&home.0, &desktop.dir.0).is_empty());
 
         let told = set_up(
             &home.0,
@@ -389,7 +677,7 @@ mod tests {
         assert!(!settings.contains(KEY));
         // A switch of profile names the client, whose key stays with the
         // profile before.
-        assert_eq!(set_up_in(&home.0, &desktop.dir.0), ["Cursor"]);
+        assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["Cursor"]);
     }
 
     // A configuration that cannot take Dagu, such as one with comments,
@@ -416,5 +704,51 @@ mod tests {
         assert!(err.starts_with("Cannot add Dagu to"), "{err}");
         assert_eq!(fs::read_to_string(&config).unwrap(), before);
         assert!(desktop.received.try_recv().is_err());
+    }
+
+    // Codex's TOML keeps its comments and other servers, and gains Dagu.
+    #[test]
+    fn set_up_adds_dagu_to_codex() {
+        let before = "# my model\nmodel = \"o5\"\n\n[mcp_servers.other]\ncommand = \"other\"\n";
+        let (home, desktop, written) = set_up_file("codex", ".codex/config.toml", before);
+
+        let copy = desktop.dir.0.join("bin/dagu");
+        assert_eq!(
+            written,
+            format!(
+                "{before}\n[mcp_servers.dagu]\ncommand = \"{}\"\nargs = [\"mcp\"]\nenv = {{ DAGU_MCP_API_KEY = \"{KEY}\" }}\n",
+                copy.display()
+            )
+        );
+        assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["Codex"]);
+    }
+
+    // opencode runs the bridge from a command line of program and
+    // arguments, in the file that it reads first.
+    #[test]
+    fn set_up_adds_dagu_to_opencode() {
+        let (home, desktop, written) = set_up_file(
+            "opencode",
+            ".config/opencode/opencode.jsonc",
+            r#"{"theme": "dark"}"#,
+        );
+
+        let copy = desktop.dir.0.join("bin/dagu");
+        assert_eq!(
+            serde_json::from_str::<Value>(&written).unwrap(),
+            json!({
+                "theme": "dark",
+                "mcp": {
+                    "dagu": {
+                        "type": "local",
+                        "command": [copy.to_str().unwrap(), "mcp"],
+                        "environment": {"DAGU_MCP_API_KEY": KEY},
+                        "enabled": true
+                    }
+                }
+            })
+        );
+        assert!(!home.0.join(".config/opencode/opencode.json").exists());
+        assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["opencode"]);
     }
 }

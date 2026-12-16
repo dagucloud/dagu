@@ -201,6 +201,7 @@
   "update.cannotCheck": "Cannot check for updates: {err}",
   "mcp.chooseClient": "Choose an MCP client.",
   "mcp.chooseRole": "Choose a role.",
+  "mcp.notFound": "{client} is not on this computer. Run it once, then set it up.",
   "mcp.cannotAdd": "Cannot add Dagu to {path}: {err}",
   "mcp.notUtf8": "The path of the Dagu Desktop folder is not UTF-8.",
   "mcp.cannotCreateKey": "Cannot create an API key for {client}: {err}",

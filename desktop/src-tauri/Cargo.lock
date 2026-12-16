@@ -730,6 +730,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "toml_edit",
  "tungstenite",
  "uds_windows",
  "webkit2gtk",
@@ -4441,6 +4442,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
