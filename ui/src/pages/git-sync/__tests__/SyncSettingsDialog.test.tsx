@@ -145,6 +145,24 @@ describe('SyncSettingsDialog', () => {
     });
   });
 
+  // A sync turned off keeps its settings, and the dialog opens on it only to
+  // set the sync up again, so saving it turns the sync back on.
+  it('turns a sync that is off back on', async () => {
+    const user = userEvent.setup();
+    const { onSaved } = renderDialog({ ...STORED, enabled: false });
+
+    expect(
+      screen.getByRole('switch', { name: 'Sync with a Git repository' })
+    ).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(sentBody()).toMatchObject({
+      enabled: true,
+      repository: STORED.repository,
+    });
+  });
+
   // Auto-sync with no interval pulls only when the server starts; a save of
   // another setting must not start pulls on a schedule.
   it('keeps a sync that pulls only at startup off a schedule', async () => {

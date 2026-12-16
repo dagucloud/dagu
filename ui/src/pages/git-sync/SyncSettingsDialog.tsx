@@ -107,8 +107,9 @@ const PROBLEM_FIELDS: Record<keyof Problems, string> = {
 
 function formOf(config: SyncConfig): Form {
   return {
-    // Settings without a repository are set up for the first time.
-    enabled: config.enabled || !config.repository,
+    // The dialog opens on a sync that is off only to set it up, so saving
+    // turns the sync on.
+    enabled: true,
     repository: config.repository ?? '',
     branch: config.branch || 'main',
     path: config.path ?? '',
