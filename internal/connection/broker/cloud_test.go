@@ -24,7 +24,7 @@ import (
 func TestCloudToken(t *testing.T) {
 	t.Parallel()
 	f, conn := newCloudFixture(t)
-	cloud := &fakeCloud{answer: func(n int, req cloudconn.TokenRequest) (cloudconn.Token, error) {
+	cloud := &fakeCloud{answer: func(_ int, req cloudconn.TokenRequest) (cloudconn.Token, error) {
 		return cloudconn.Token{AccessToken: "ghs-" + req.Resource, ExpiresIn: 3600, Account: "acme", AccountID: "42",
 			Scopes: []string{"contents:write"}}, nil
 	}}
@@ -59,7 +59,7 @@ func TestCloudToken(t *testing.T) {
 func TestCloudTokenReconnect(t *testing.T) {
 	t.Parallel()
 	f, conn := newCloudFixture(t)
-	cloud := &fakeCloud{answer: func(n int, req cloudconn.TokenRequest) (cloudconn.Token, error) {
+	cloud := &fakeCloud{answer: func(n int, _ cloudconn.TokenRequest) (cloudconn.Token, error) {
 		if n == 1 {
 			return cloudconn.Token{}, &cloudconn.RefusalError{Status: http.StatusNotFound, Code: cloudconn.CodeNotConnected,
 				Message: "no such GitHub account"}

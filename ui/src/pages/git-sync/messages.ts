@@ -409,10 +409,10 @@ export const gitSyncMessages = defineMessages({
     'skill files': 'fichiers de compétence',
     skill: 'compétence',
     'GitHub account through Dagu Cloud': 'Compte GitHub via Dagu Cloud',
-    'Loading GitHub accounts...': 'Chargement des comptes GitHub...',
+    'Loading GitHub accounts...': 'Chargement des comptes GitHub…',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       'Connectez ce serveur à Dagu Cloud dans {settings} pour synchroniser avec un compte GitHub sans conserver de jeton ici.',
-    Settings: 'Paramètres',
+    Settings: 'Réglages',
     'Link a GitHub account to the workspace in {console}. This list updates when you return to this window.':
       'Liez un compte GitHub à l’espace de travail dans {console}. La liste se met à jour lorsque vous revenez à cette fenêtre.',
     'GitHub account': 'Compte GitHub',
@@ -420,7 +420,7 @@ export const gitSyncMessages = defineMessages({
     '{login} (needs reconnect)': '{login} (reconnexion requise)',
     'Dagu Cloud cannot reach {login}. Reconnect it in {console}.':
       'Dagu Cloud ne peut pas accéder à {login}. Reconnectez-le dans {console}.',
-    'Loading repositories...': 'Chargement des dépôts...',
+    'Loading repositories...': 'Chargement des dépôts…',
     'The GitHub App reaches no repository of {login}. Choose repositories in {console}.':
       'La GitHub App n’accède à aucun dépôt de {login}. Choisissez des dépôts dans {console}.',
     'No repository matches the filter.': 'Aucun dépôt ne correspond au filtre.',

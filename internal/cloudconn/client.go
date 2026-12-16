@@ -23,7 +23,7 @@ import (
 
 const (
 	listPath  = "/api/v1/servers/connections/list"
-	tokenPath = "/api/v1/servers/connections/token"
+	tokenPath = "/api/v1/servers/connections/token" //nolint:gosec // a URL path, not a credential
 	// githubPagePath is Dagu Console's page that links GitHub accounts.
 	githubPagePath = "/settings/github"
 	// replyLimit bounds what is read of Dagu Cloud's answer.
