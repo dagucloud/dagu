@@ -17,6 +17,8 @@ export type ClientStatus =
   | { state: 'connected'; key: APIKey; lastUsedAt: string }
   /** The client has a key that has made no call yet. */
   | { state: 'unused'; key: APIKey }
+  /** The client's key has expired, so its calls fail. */
+  | { state: 'expired'; key: APIKey }
   | { state: 'none' };
 
 /**
@@ -40,6 +42,7 @@ export function statusOf(
 ): ClientStatus {
   const key = keys?.find((candidate) => candidate.name === name);
   if (!key) return { state: 'none' };
+  if (key.expired) return { state: 'expired', key };
   return key.lastUsedAt
     ? { state: 'connected', key, lastUsedAt: key.lastUsedAt }
     : { state: 'unused', key };

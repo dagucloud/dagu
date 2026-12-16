@@ -11,14 +11,6 @@ import { GettingStartedChecklist } from '../GettingStartedChecklist';
 
 vi.mock('@/contexts/AuthContext', () => ({ useCanWrite: () => true }));
 vi.mock('@/hooks/api', () => ({ useClient: () => ({ POST: vi.fn() }) }));
-// The dialog has tests of its own.
-vi.mock('@/features/mcp-clients/ConnectAgentDialog', () => ({
-  ConnectAgentDialog: ({ canUseCloud }: { canUseCloud: boolean }) => (
-    <div role="dialog" aria-label="Connect an AI agent">
-      {canUseCloud && 'with Dagu Cloud'}
-    </div>
-  ),
-}));
 
 const freshSteps: GettingStartedStep[] = [
   { id: 'run', done: false, exampleFile: 'example-06-retry-on-failure' },
@@ -30,7 +22,8 @@ const freshSteps: GettingStartedStep[] = [
 
 function renderChecklist(
   steps: GettingStartedStep[] = freshSteps,
-  onDismiss = vi.fn()
+  onDismiss = vi.fn(),
+  onConnectAgent = vi.fn()
 ) {
   render(
     <MemoryRouter>
@@ -42,11 +35,15 @@ function renderChecklist(
           } as never
         }
       >
-        <GettingStartedChecklist steps={steps} onDismiss={onDismiss} />
+        <GettingStartedChecklist
+          steps={steps}
+          onDismiss={onDismiss}
+          onConnectAgent={onConnectAgent}
+        />
       </AppBarContext.Provider>
     </MemoryRouter>
   );
-  return { onDismiss };
+  return { onDismiss, onConnectAgent };
 }
 
 // An option card as shown: name, price, what it does, action, and the page
@@ -173,8 +170,10 @@ describe('GettingStartedChecklist', () => {
     }
   });
 
-  it('connects an agent in place', () => {
-    renderChecklist();
+  // The caller keeps the dialog, which outlives the checklist once the
+  // key it makes completes the last step.
+  it('asks to connect an agent', () => {
+    const { onConnectAgent } = renderChecklist();
 
     fireEvent.click(
       within(pick('Connect an AI agent')).getByRole('button', {
@@ -182,9 +181,7 @@ describe('GettingStartedChecklist', () => {
       })
     );
 
-    expect(
-      screen.getByRole('dialog', { name: 'Connect an AI agent' })
-    ).toHaveTextContent('with Dagu Cloud');
+    expect(onConnectAgent).toHaveBeenCalledWith(true);
   });
 
   it('offers only the options the user may take', () => {

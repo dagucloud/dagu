@@ -118,6 +118,39 @@ describe('ConnectAgentDialog', () => {
     expect(api.DELETE.mock.invocationCallOrder[0]).toBeLessThan(
       api.POST.mock.invocationCallOrder[0] ?? 0
     );
+    // The list still holds the old key, whose calls say nothing of the new.
+    expect(screen.getByText('Waiting for the first call')).toBeVisible();
+  });
+
+  // A try that failed after deleting the old key leaves nothing to delete.
+  it('replaces a key that is gone already', async () => {
+    server.keys = [key('Codex MCP (alice)')];
+    api.DELETE.mockResolvedValue({
+      error: { message: 'API key not found' },
+      response: { status: 404 },
+    });
+    renderDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: /Codex/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Replace key' }));
+
+    expect(await screen.findByText('Add Dagu to the agent')).toBeVisible();
+    expect(api.POST).toHaveBeenCalled();
+  });
+
+  it('offers a new key to an agent whose key expired', () => {
+    server.keys = [
+      {
+        ...key('Gemini CLI MCP (alice)', '2026-12-01T00:00:00Z'),
+        expired: true,
+      },
+    ];
+    renderDialog();
+
+    const tile = screen.getByRole('button', { name: /Gemini CLI/ });
+    expect(tile).toHaveTextContent('Key expired');
+    fireEvent.click(tile);
+    expect(screen.getByRole('button', { name: 'Replace key' })).toBeVisible();
   });
 
   it('shows why the server refused the key', async () => {
@@ -195,5 +228,29 @@ describe('ConnectAgentDialog', () => {
     expect(
       screen.queryByRole('button', { name: 'Connect' })
     ).not.toBeInTheDocument();
+  });
+
+  // The user runs the client elsewhere and comes back to the window.
+  it('finds a client that ran while the dialog was open', async () => {
+    const mcpClients = vi
+      .fn()
+      .mockResolvedValue([
+        { id: 'claude-code', name: 'Claude Code', found: false },
+      ]);
+    desktop.bridge = { mcpClients, setUpMCPClient: vi.fn() };
+    renderDialog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude Code' }));
+    expect(
+      screen.queryByRole('button', { name: 'Connect' })
+    ).not.toBeInTheDocument();
+
+    mcpClients.mockResolvedValue([
+      { id: 'claude-code', name: 'Claude Code', found: true },
+    ]);
+    fireEvent.focus(window);
+
+    expect(
+      await screen.findByRole('button', { name: 'Connect' })
+    ).toBeVisible();
   });
 });

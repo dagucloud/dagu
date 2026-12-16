@@ -6,7 +6,6 @@ import React, { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import CreateDAGButton from '@/features/dags/components/common/CreateDAGButton';
-import { ConnectAgentDialog } from '@/features/mcp-clients/ConnectAgentDialog';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { connectionsPath } from '@/pages/connections/shared';
@@ -85,15 +84,13 @@ function stepOptions(step: GettingStartedStep): Option[] {
 
 function OptionCard({
   option,
-  canUseCloud,
+  onConnectAgent,
 }: {
   option: Option;
-  /** Whether the agent dialog points web apps to Dagu Cloud. */
-  canUseCloud: boolean;
+  onConnectAgent: () => void;
 }) {
   const { ts } = useI18n();
   const titleId = useId();
-  const [connecting, setConnecting] = useState(false);
   return (
     <div
       role="group"
@@ -125,23 +122,23 @@ function OptionCard({
           size="sm"
           variant="outline"
           className="mt-1.5 self-start"
-          onClick={() => setConnecting(true)}
+          onClick={onConnectAgent}
         >
           {ts(option.action)}
         </Button>
-      )}
-      {connecting && (
-        <ConnectAgentDialog
-          canUseCloud={canUseCloud}
-          onClose={() => setConnecting(false)}
-        />
       )}
     </div>
   );
 }
 
 /** What a step is for and its action, or the options it offers. */
-function StepDetail({ step }: { step: GettingStartedStep }) {
+function StepDetail({
+  step,
+  onConnectAgent,
+}: {
+  step: GettingStartedStep;
+  onConnectAgent: (canUseCloud: boolean) => void;
+}) {
   const { ts } = useI18n();
   const options = stepOptions(step);
   if (options.length)
@@ -151,7 +148,9 @@ function StepDetail({ step }: { step: GettingStartedStep }) {
           <OptionCard
             key={option.title}
             option={option}
-            canUseCloud={step.id === 'ai' && step.canUseCloud}
+            onConnectAgent={() =>
+              onConnectAgent(step.id === 'ai' && step.canUseCloud)
+            }
           />
         ))}
       </div>
@@ -232,9 +231,16 @@ function StepDetail({ step }: { step: GettingStartedStep }) {
 export function GettingStartedChecklist({
   steps,
   onDismiss,
+  onConnectAgent,
 }: {
   steps: GettingStartedStep[];
   onDismiss: () => void;
+  /**
+   * Opens the dialog that connects an agent, which the caller keeps open
+   * after the checklist goes. canUseCloud tells whether the dialog points
+   * web apps to Dagu Cloud.
+   */
+  onConnectAgent: (canUseCloud: boolean) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const headingId = useId();
@@ -338,7 +344,7 @@ export function GettingStartedChecklist({
                 />
               )}
             </h3>
-            <StepDetail step={current} />
+            <StepDetail step={current} onConnectAgent={onConnectAgent} />
           </div>
         )}
       </div>

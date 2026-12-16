@@ -340,18 +340,20 @@ function APIKeysList() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {/* The dialog connects agents to this server's own endpoint. */}
-          {(appBarContext.selectedRemoteNode || 'local') === 'local' && (
-            <Button
-              onClick={() => setConnectingAgent(true)}
-              size="sm"
-              variant="outline"
-              className="h-8"
-            >
-              <Bot className="h-4 w-4 mr-1.5" />
-              <I18nText text={'Connect an AI agent'} />
-            </Button>
-          )}
+          {/* The dialog connects agents to this server's own endpoint, with
+              keys for every workspace, which only an admin may create. */}
+          {isAdmin &&
+            (appBarContext.selectedRemoteNode || 'local') === 'local' && (
+              <Button
+                onClick={() => setConnectingAgent(true)}
+                size="sm"
+                variant="outline"
+                className="h-8"
+              >
+                <Bot className="h-4 w-4 mr-1.5" />
+                <I18nText text={'Connect an AI agent'} />
+              </Button>
+            )}
           <Button
             onClick={() => setShowCreateModal(true)}
             size="sm"

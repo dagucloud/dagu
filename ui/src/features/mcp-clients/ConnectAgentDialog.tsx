@@ -94,15 +94,25 @@ function labelOf(client: MCPClient, ts: (source: string) => string): string {
   return client.id === OTHER_CLIENT.id ? ts(client.name) : client.name;
 }
 
-/** How a client was connected, with the name of the key it calls with. */
+/**
+ * How a client was connected, with the name of the key it calls with.
+ * staleKeyId is the client's key before the setup: the list may still hold
+ * it, and its last call says nothing of the new key.
+ */
 type Result =
   /**
    * A new key, whose secret the setup shows once. replaced tells whether it
    * took the place of the client's last key.
    */
-  | { kind: 'key'; name: string; secret: string; replaced: boolean }
+  | {
+      kind: 'key';
+      name: string;
+      secret: string;
+      replaced: boolean;
+      staleKeyId?: string;
+    }
   /** Dagu Desktop wrote the client's configuration and said so in message. */
-  | { kind: 'desktop'; name: string; message: string };
+  | { kind: 'desktop'; name: string; message: string; staleKeyId?: string };
 
 /**
  * Connects an AI agent to this server's MCP endpoint, with an API key of
@@ -140,8 +150,19 @@ export function ConnectAgentDialog({
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [focused, setFocused] = useState(0);
 
-  // Read again after a setup, which changes what the app reports.
+  // The window regains focus when the user comes back from running a client
+  // for the first time, which the app then finds.
+  useEffect(() => {
+    if (!readDesktopClients) return;
+    const onFocus = () => setFocused((count) => count + 1);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [readDesktopClients]);
+
+  // Read again on focus, on a choice, and after a setup, which changes what
+  // the app reports.
   useEffect(() => {
     if (!readDesktopClients) return;
     let live = true;
@@ -152,7 +173,7 @@ export function ConnectAgentDialog({
     return () => {
       live = false;
     };
-  }, [readDesktopClients, result]);
+  }, [readDesktopClients, result, chosen, focused]);
 
   const desktopOf = (client: MCPClient) =>
     desktopClients?.find(
@@ -163,24 +184,32 @@ export function ConnectAgentDialog({
     if (desktopSetsUp) {
       return desktopKeyName(desktopOf(client)?.name ?? client.name);
     }
+    const username = user?.username ?? '';
     // A client the list lacks gets a new key each time, so that connecting
-    // a second one leaves the first connected.
-    const name =
-      client.id === OTHER_CLIENT.id
-        ? `MCP client ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`
-        : client.name;
-    return webKeyName(name, user?.username ?? '');
+    // a second one leaves the first connected. Key names are unique, so the
+    // name ends in a random suffix.
+    if (client.id === OTHER_CLIENT.id) {
+      const when = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      const suffix = Math.random().toString(36).slice(2, 6);
+      return `MCP client ${when} ${suffix} (${username})`;
+    }
+    return webKeyName(client.name, username);
   };
 
+  const statusAfter = (list: APIKey[] | undefined, after: Result) =>
+    statusOf(
+      list?.filter((key) => key.id !== after.staleKeyId),
+      after.name
+    );
   // The key list is read again until the agent's first call.
-  const awaited = result && visible ? result.name : null;
+  const awaited = result && visible ? result : null;
   const { data: keyList, mutate } = useQuery(
     '/api-keys',
     { params: { query: { remoteNode: LOCAL_NODE } } },
     {
       revalidateOnFocus: false,
       refreshInterval: (latest?: { apiKeys: APIKey[] }) =>
-        awaited && statusOf(latest?.apiKeys, awaited).state !== 'connected'
+        awaited && statusAfter(latest?.apiKeys, awaited).state !== 'connected'
           ? WAIT_REFRESH_MS
           : 0,
     }
@@ -196,20 +225,23 @@ export function ConnectAgentDialog({
     setProblem(null);
     try {
       const name = keyName(client);
+      const previous = statusOfClient(client);
+      const staleKeyId =
+        previous.state === 'none' ? undefined : previous.key.id;
       if (setUpDesktopClient) {
         const message = await setUpDesktopClient(
           client.desktopId ?? client.id,
           role
         );
-        setResult({ kind: 'desktop', name, message });
+        setResult({ kind: 'desktop', name, message, staleKeyId });
       } else {
-        const previous = statusOfClient(client);
-        // Key names are unique, so the client's new key replaces its last.
-        if (previous.state !== 'none') {
-          const { error } = await api.DELETE('/api-keys/{keyId}', {
-            params: { path: { keyId: previous.key.id } },
+        // Key names are unique, so the client's new key replaces its last,
+        // which a try that failed after deleting it left absent.
+        if (staleKeyId) {
+          const { error, response } = await api.DELETE('/api-keys/{keyId}', {
+            params: { path: { keyId: staleKeyId } },
           });
-          if (error) throw new Error(error.message);
+          if (error && response.status !== 404) throw new Error(error.message);
         }
         const { data, error } = await api.POST('/api-keys', {
           body: {
@@ -228,10 +260,10 @@ export function ConnectAgentDialog({
           kind: 'key',
           name,
           secret: data.key,
-          replaced: previous.state !== 'none',
+          replaced: !!staleKeyId,
+          staleKeyId,
         });
       }
-      void mutate();
     } catch (err) {
       setProblem(
         err instanceof Error && err.message
@@ -239,6 +271,8 @@ export function ConnectAgentDialog({
           : ts('Could not connect {client}.', { client: labelOf(client, ts) })
       );
     } finally {
+      // Also after a failure, which may follow the deletion of the last key.
+      void mutate();
       setBusy(false);
     }
   };
@@ -259,7 +293,7 @@ export function ConnectAgentDialog({
       <ClientSetup
         client={chosen}
         before={statusOfClient(chosen)}
-        after={result ? statusOf(keys, result.name) : null}
+        after={result ? statusAfter(keys, result) : null}
         found={desktopSetsUp ? desktopOf(chosen)?.found : undefined}
         role={role}
         onRole={setRole}
@@ -408,6 +442,7 @@ function ClientTile({
   let note: string | null = null;
   if (status.state === 'connected') note = ts('Connected');
   else if (status.state === 'unused') note = ts('Not used yet');
+  else if (status.state === 'expired') note = ts('Key expired');
   else if (found === true) note = ts('On this computer');
   return (
     <button
@@ -527,7 +562,7 @@ function ClientSetup({
                 onValueChange={(value) => onRole(value as UserRole)}
                 disabled={busy}
               >
-                <SelectTrigger id={roleId} className="h-8 w-36">
+                <SelectTrigger id={roleId} className="h-7 w-36">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
