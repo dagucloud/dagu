@@ -42,6 +42,7 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
 		var promptID any
+		configLog := ""
 		send := func(messages ...any) {
 			var frame bytes.Buffer
 			for _, message := range messages {
@@ -63,8 +64,10 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 				ID     any
 				Method string
 				Params struct {
-					Cwd    string
-					Prompt []struct{ Text string }
+					Cwd      string
+					Prompt   []struct{ Text string }
+					ConfigID string `json:"configId"`
+					Value    string
 				}
 				Result json.RawMessage
 			}
@@ -76,7 +79,14 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 				send(result(msg.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}))
 			case "session/new":
 				assert.Equal(t, "/remote/workspace", msg.Params.Cwd)
-				send(result(msg.ID, map[string]any{"sessionId": "remote"}))
+				created := map[string]any{"sessionId": "remote"}
+				if r.URL.Path == "/config" {
+					created["configOptions"] = acpModelOptions("small")
+				}
+				send(result(msg.ID, created))
+			case "session/set_config_option":
+				configLog += msg.Params.ConfigID + "=" + msg.Params.Value + ";"
+				send(result(msg.ID, map[string]any{"configOptions": acpModelOptions(msg.Params.Value)}))
 			case "session/prompt":
 				prompted <- struct{}{}
 				promptID = msg.ID
@@ -104,6 +114,9 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 						"sessionId": "remote", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}},
 					}}
 				}
+				if r.URL.Path == "/config" {
+					msg.Params.Prompt[0].Text = configLog
+				}
 				send(update("remote:"), update(msg.Params.Prompt[0].Text), result(msg.ID, map[string]any{"stopReason": "end_turn"}))
 			case "session/cancel":
 				cancelled <- struct{}{}
@@ -126,6 +139,40 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 	}
 	t.Cleanup(server.Close)
 	return server, prompted, cancelled
+}
+
+// TestACPWebSocketConfig checks that session_config is applied before the
+// prompt and that an option the agent does not offer fails the attempt.
+func TestACPWebSocketConfig(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, value, want, wantError string
+	}{
+		{name: "valid", value: "big", want: "remote:model=big;"},
+		{name: "invalid", value: "huge", wantError: `"model" does not offer value "huge"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server, _, _ := newACPWebSocketPeer(t, false)
+			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "websocket", URL: strings.Replace(server.URL, "http", "ws", 1) + "/config", Cwd: "/remote/workspace"}
+			cfg := map[string]any{"provider": "remote", "session_config": []any{map[string]any{"model": tc.value}}}
+			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: cfg}, Commands: []ir.CommandEntry{{Command: "hello"}}}
+			ctx, cancel := context.WithTimeout(newHarnessTestContext(t, &ir.DAG{Harnesses: ir.HarnessDefinitions{"remote": def}}, step), 5*time.Second)
+			defer cancel()
+			exec, err := newHarness(ctx, step)
+			require.NoError(t, err)
+			var out bytes.Buffer
+			exec.SetStdout(&out)
+			err = exec.Run(ctx)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				require.Empty(t, out.String())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, out.String())
+		})
+	}
 }
 
 // Heartbeats must be WebSocket control frames, not invented ACP methods.

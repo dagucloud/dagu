@@ -364,6 +364,7 @@ The error of `output_schema` names the step key `output_schema`.
 | `skills` | a skill delivery |
 | `max_tool_iterations` | a turn limit |
 | `mcp_servers` | an MCP gateway |
+| `session_config` | an ACP session |
 | `output_schema` | a schema input |
 | `connection`, `model`, `effort` | a model adapter |
 
@@ -384,7 +385,10 @@ on its own sign-in.
   answers.
 - An ACP agent is an entry with `protocol: acp`. The text of its answer is the text result. Dagu
   denies each permission that the agent asks for. A failed turn fails the attempt with the kind
-  `error` and the reason `turn_failed`.
+  `error` and the reason `turn_failed`. `with.session_config` sets the session configuration
+  options of an ACP agent before the prompt, as [Spec 067](067-harness.md#shared-behavior)
+  states for `harness.run`: a list of single-key maps from an option ID to a string value. An
+  option or value that the agent does not offer fails the attempt.
 
 The step publishes no `tool_calls`, since Dagu cannot see the calls of such an agent.
 

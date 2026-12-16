@@ -54,6 +54,13 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	if policy != "deny" && policy != "allow" {
 		return nil, errors.New("harness: acp_permission must be deny or allow")
 	}
+	var sessionConfig []acpConfigOption
+	if raw, ok := flags[acpSessionConfigKey]; ok {
+		if sessionConfig, err = parseACPSessionConfig(raw); err != nil {
+			return nil, err
+		}
+		delete(flags, acpSessionConfigKey)
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	spool, err := newStdoutSpool()
@@ -67,6 +74,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	}()
 	client, releaseClient := e.newACPClient(spool, policy == "allow")
 	defer releaseClient()
+	client.config = sessionConfig
 	// Register before setup so a Stop that arrives while the agent starts is not lost.
 	e.mu.Lock()
 	if e.stopRequested {
@@ -262,6 +270,11 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	client.mu.Lock()
 	client.conn, client.session = conn, session.SessionId
 	client.mu.Unlock()
+	if len(client.config) > 0 {
+		if err := applyACPSessionConfig(ctx, conn, session.SessionId, session.ConfigOptions, client.config); err != nil {
+			return err
+		}
+	}
 	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: session.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	client.mu.Lock()
 	defer client.mu.Unlock()
@@ -293,6 +306,7 @@ type acpHarnessClient struct {
 	cancelled bool
 	finished  bool
 	progress  chan struct{}
+	config    []acpConfigOption
 }
 
 var _ acp.Client = (*acpHarnessClient)(nil)

@@ -264,7 +264,7 @@ func canonicalBuiltinHarnessFlagKey(key string) string {
 // spelling is kept: mcp_servers stays distinct from a raw mcp-servers flag.
 func isBuiltinHarnessReservedKey(key string) bool {
 	switch key {
-	case "provider", "fallback", "acp_permission", "mcp_servers":
+	case "provider", "fallback", "acp_permission", "session_config", "mcp_servers":
 		return true
 	default:
 		return false

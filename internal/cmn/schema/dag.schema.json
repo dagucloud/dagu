@@ -7440,6 +7440,11 @@
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
           "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). The provider needs an MCP gateway (Spec 091 \"Capabilities\")."
+        },
+        "session_config": {
+          "type": "array",
+          "items": { "type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": { "type": "string" } },
+          "description": "ACP session configuration options to set before the prompt, in order: each item maps an option ID that the agent advertises to one of its values. Only an ACP provider accepts it (Spec 067)."
         }
       },
       "required": ["prompt", "provider"],

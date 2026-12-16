@@ -48,6 +48,38 @@ func TestAgentRunACPArgumentSecret(t *testing.T) {
 	assert.Empty(t, stdout.String(), "the agent did not start")
 }
 
+// An ACP agent of agent.run applies session_config before the prompt and
+// fails the attempt for an option that it does not offer.
+func TestAgentRunACPSessionConfig(t *testing.T) {
+	t.Parallel()
+	binary, err := os.Executable()
+	require.NoError(t, err)
+	for _, tc := range []struct{ value, want, wantError string }{
+		{value: "big", want: "reply:model=big;"},
+		{value: "huge", wantError: `"model" does not offer value "huge"`},
+	} {
+		dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), Harnesses: ir.HarnessDefinitions{"agent": {
+			Protocol: ir.HarnessProtocolACP, Binary: binary,
+			PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", "config"},
+		}}}
+		step := agentRunStepOf("agent", ir.AgentRun{Prompt: "hello"})
+		step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"model": tc.value}}
+		ctx := runtime.NewContext(t.Context(), dag, "run-1", "")
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+		exec, err := newHarness(ctx, step)
+		require.NoError(t, err)
+		var stdout strings.Builder
+		exec.SetStdout(&stdout)
+		err = exec.Run(ctx)
+		if tc.wantError != "" {
+			require.ErrorContains(t, err, tc.wantError)
+			continue
+		}
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, stdout.String())
+	}
+}
+
 // filterEnv drops the variables of Dagu, but DAGU_OUTPUT_FILE, and never
 // returns nil.
 func TestFilterEnv(t *testing.T) {

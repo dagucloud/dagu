@@ -651,11 +651,18 @@ func TestAgentRunNeeds(t *testing.T) {
 		{"aider", "max_tool_iterations: 3", "max_tool_iterations", "a turn limit"},
 		{"aider", "max_tool_iterations: null", "max_tool_iterations", "a turn limit"},
 		{"cursor", "connection: openai-team", "connection", "a model adapter"},
+		{"aider", "session_config: [{ model: big }]", "session_config", "an ACP session"},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: "+tc.provider+"\n      "+tc.with)
 		require.ErrorContains(t, err, fmt.Sprintf("with.%s': the provider %q lacks %s, which %s needs", tc.key, tc.provider, tc.capability, tc.key), tc.with)
 		assert.NotContains(t, err.Error(), "unknown field", tc.with)
 	}
+
+	// An ACP agent takes session_config, and the compiled step carries it.
+	const acpAgent = "harnesses:\n  agent: { protocol: acp, binary: adapter }\n"
+	dag, err := loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: [{ model: big }, { effort: high }] }\n")
+	require.NoError(t, err)
+	assert.Equal(t, []any{map[string]any{"model": "big"}, map[string]any{"effort": "high"}}, dag.Steps[0].ExecutorConfig.Config["session_config"])
 
 	// output_schema is a key of the step itself.
 	for _, schema := range []string{"{ type: object, additionalProperties: false, properties: {} }", "null"} {
