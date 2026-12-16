@@ -967,6 +967,17 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 	if cfg.FromConfigFile {
 		source = api.SyncConfigResponseSourceConfig
 	}
+	// Settings without an authentication type sync without credentials.
+	var auth *api.SyncAuthConfig
+	if cfg.Auth.Type != "" {
+		auth = &api.SyncAuthConfig{
+			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
+			SshKeyPath:       sshKeyPath,
+			TokenSet:         new(cfg.Auth.Token != ""),
+			SshKeySet:        new(cfg.Auth.SSHKey != ""),
+			SshPassphraseSet: new(cfg.Auth.SSHPassphrase != ""),
+		}
+	}
 	return api.SyncConfigResponse{
 		Source:      source,
 		Enabled:     cfg.Enabled,
@@ -975,13 +986,7 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 		Path:        ptrOf(cfg.Path),
 		PushEnabled: ptrOf(cfg.PushEnabled),
 		// Credentials are never returned, only whether each is set.
-		Auth: &api.SyncAuthConfig{
-			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
-			SshKeyPath:       sshKeyPath,
-			TokenSet:         new(cfg.Auth.Token != ""),
-			SshKeySet:        new(cfg.Auth.SSHKey != ""),
-			SshPassphraseSet: new(cfg.Auth.SSHPassphrase != ""),
-		},
+		Auth: auth,
 		AutoSync: &api.SyncAutoSyncConfig{
 			Enabled:   cfg.AutoSync.Enabled,
 			OnStartup: cfg.AutoSync.OnStartup,

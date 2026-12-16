@@ -1092,6 +1092,16 @@ func TestSyncConfigWithoutService(t *testing.T) {
 	assert.Equal(t, apigen.SyncConfigResponseSourceConfig, cfg.Source)
 }
 
+// Settings without an authentication type sync without credentials, and
+// the response leaves auth out rather than name an empty type.
+func TestSyncConfigWithoutAuth(t *testing.T) {
+	t.Parallel()
+	svc := &configSyncService{cfg: gitsync.Config{Enabled: true, Repository: "https://github.com/acme/dags.git", Branch: "main"}}
+	resp, err := newSyncAPIForTest(svc).GetSyncConfig(t.Context(), apigen.GetSyncConfigRequestObject{})
+	require.NoError(t, err)
+	assert.Nil(t, resp.(apigen.GetSyncConfig200JSONResponse).Auth)
+}
+
 // A save that succeeded answers 200 with the settings, and with warnings
 // only when it left something undone.
 func TestSyncConfigUpdateWarnings(t *testing.T) {

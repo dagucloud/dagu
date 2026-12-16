@@ -11403,7 +11403,7 @@ export interface components {
             type: SyncAuthConfigType;
             /** @description Personal access token (write-only). An empty string clears it. */
             token?: string;
-            /** @description Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only the default project's git sync reads a key file; another project takes sshKey. */
+            /** @description Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only git_sync in config.yaml names a key file; an update takes sshKey, and refuses a key path. */
             sshKeyPath?: string;
             /** @description SSH private key in PEM form (write-only). Unlike a key file, it never names a key in ssh-agent. An empty string clears it. */
             sshKey?: string;
@@ -11443,10 +11443,10 @@ export interface components {
             /** @description What a save that succeeded left undone, such as files of the default project that git_sync synced in a path the project took over and that could not be removed. Absent when there is none. */
             warnings?: string[];
             /**
-             * @description Where the settings come from: config when git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them, which the API then does not change; settings when the UI or API set them.
+             * @description Where the settings come from: config when git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them, which the API then does not change; settings when the UI or API set them. Absent from a remote node older than the field, whose default project's settings come from its config.yaml.
              * @enum {string}
              */
-            source: SyncConfigResponseSource;
+            source?: SyncConfigResponseSource;
         };
         /** @description Request to update Git sync configuration */
         SyncConfigUpdateRequest: {
@@ -25845,7 +25845,7 @@ export interface operations {
                     "application/json": components["schemas"]["SyncConfigResponse"];
                 };
             };
-            /** @description git_sync in the server's config.yaml sets the default project's settings, or the project would take over a path where the default project has unpublished edits to files git_sync syncs; the error says which */
+            /** @description git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's settings, or the project would take over a path where the default project has unpublished edits to files git_sync syncs; the error says which */
             409: {
                 headers: {
                     [name: string]: unknown;
