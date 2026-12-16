@@ -19,6 +19,7 @@ use super::http;
 use super::os::{self, Socket};
 use super::streams::{EventParser, StreamEvent};
 use crate::i18n::{t, tf};
+use crate::service::State;
 
 /// How long connecting and checking a connection may take.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -109,6 +110,12 @@ pub(crate) enum DesktopRoute {
     Setup,
     /// Binds an enabled administrator by its password.
     Bind,
+}
+
+/// The administrators that a bind accepts.
+#[derive(Deserialize)]
+struct Administrators {
+    usernames: Vec<String>,
 }
 
 /// The desktop user that a setup or bind bound.
@@ -314,6 +321,12 @@ impl Locator {
         *self.server.lock().unwrap() = None;
     }
 
+    /// Returns the ID of the profile whose server the locator finds, or
+    /// None without one.
+    pub(crate) fn profile_id(&self) -> Option<String> {
+        self.profile.lock().unwrap().clone().ok()
+    }
+
     /// Connects to the server and checks it. It fails while the server
     /// waits to migrate its state.
     pub(super) fn connect(&self) -> Result<Connection, Unavailable> {
@@ -351,6 +364,17 @@ impl Locator {
 
     fn profile(&self) -> Result<String, Unavailable> {
         self.profile.lock().unwrap().clone().map_err(Unavailable)
+    }
+
+    /// Reports whether Dagu Desktop's service is starting Dagu, or stopping
+    /// it to start it again, and no attempt failed: a server that does not
+    /// answer meanwhile is no failure.
+    pub(crate) fn starting(&self) -> bool {
+        crate::service::status_in(&self.run).is_ok_and(|status| match status.state {
+            State::Starting => status.message.is_none(),
+            State::Stopping => true,
+            State::Stopped | State::Running | State::Failed => false,
+        })
     }
 
     /// Checks the server and returns its report, with whether the socket
@@ -471,16 +495,22 @@ impl Locator {
         call(&connection.socket, "POST", &target, &body)
     }
 
-    /// Follows topic on the server's event stream as the desktop user, and
-    /// gives receive each payload of the topic until receive returns false.
-    /// It returns when the stream ends, as when Dagu stops or restarts, and
-    /// fails when the server refuses the stream or the topic, or closes the
-    /// topic.
+    /// Follows topic on the event stream of the server of the profile
+    /// `profile` as the desktop user, and gives receive each payload of the
+    /// topic until receive returns false. It returns when the stream ends,
+    /// as when Dagu stops or restarts, or once the locator finds another
+    /// profile, and fails when the server refuses the stream or the topic,
+    /// or closes the topic.
     pub(crate) fn follow<T: DeserializeOwned>(
         &self,
         topic: &str,
+        profile: &str,
         mut receive: impl FnMut(T) -> bool,
     ) -> Result<(), String> {
+        let followed = || self.profile_id().as_deref() == Some(profile);
+        if !followed() {
+            return Ok(());
+        }
         let connection = self.connect().map_err(|err| err.0)?;
         let socket = &connection.socket;
         let target = format!(
@@ -510,9 +540,12 @@ impl Locator {
         // The topic as the server names it, once the stream subscribed it.
         let mut subscribed = None;
         for line in BufReader::new(body).lines() {
-            let Some(StreamEvent::Event { name, data, .. }) =
-                parser.line(&line.map_err(unanswered)?)
-            else {
+            let line = line.map_err(unanswered)?;
+            // The heartbeats of an idle server end the stream too.
+            if !followed() {
+                return Ok(());
+            }
+            let Some(StreamEvent::Event { name, data, .. }) = parser.line(&line) else {
                 continue;
             };
             match name.as_str() {
@@ -619,6 +652,25 @@ impl Locator {
         }
         serde_json::from_slice(&reply)
             .map_err(|err| unanswered(tf("socket.badAnswer", &[("err", &err)])))
+    }
+
+    /// Returns the usernames of the administrators that a bind accepts, or
+    /// why the server does not name them, as a server of an earlier version
+    /// does not.
+    pub(crate) fn desktop_administrators(&self) -> Result<Vec<String>, String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/desktop/administrators",
+            connection.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
+            .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        serde_json::from_slice::<Administrators>(&reply)
+            .map(|administrators| administrators.usernames)
+            .map_err(|err| tf("socket.badAnswer", &[("err", &err)]))
     }
 
     /// Returns a checked connection to the server, with the server and its
@@ -1138,7 +1190,7 @@ mod tests {
         let mut payloads = Vec::new();
 
         let err = locator
-            .follow("t:1", |payload: u32| {
+            .follow("t:1", PROFILE, |payload: u32| {
                 payloads.push(payload);
                 true
             })
@@ -1155,17 +1207,32 @@ mod tests {
             request.head
         );
         payloads.clear();
-        let stopped = locator.follow("t:1", |payload: u32| {
+        let stopped = locator.follow("t:1", PROFILE, |payload: u32| {
             payloads.push(payload);
             false
         });
         assert_eq!(stopped, Ok(()));
         assert_eq!(payloads, [1]);
 
+        // The stream of a profile ends once the locator finds another one.
+        payloads.clear();
+        let other = "0".repeat(PROFILE_ID_LENGTH);
+        let switched = locator.follow("t:1", PROFILE, |payload: u32| {
+            payloads.push(payload);
+            locator.set_profile(&other);
+            true
+        });
+        assert_eq!(switched, Ok(()));
+        assert_eq!(payloads, [1]);
+        assert_eq!(locator.follow("t:1", PROFILE, |_: u32| true), Ok(()));
+
         // A stream that refuses the topic fails at once, rather than
         // waiting on its heartbeats.
         let refused = Desktop::new(PROFILE, refused_topic);
-        let err = refused.locator().follow("t:1", |_: u32| true).unwrap_err();
+        let err = refused
+            .locator()
+            .follow("t:1", PROFILE, |_: u32| true)
+            .unwrap_err();
         assert_eq!(err, "Projects are unavailable");
     }
 

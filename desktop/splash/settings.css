@@ -189,7 +189,7 @@ dl {
   background: var(--success);
 }
 
-#worker-details, #credentials {
+#worker-details, #credentials, #profile-folders {
   margin-top: 10px;
 }
 
@@ -302,7 +302,7 @@ input.switch:checked::before {
   margin-left: auto;
 }
 
-.copy {
+.copy, .reveal {
   border: 0;
   min-height: 22px;
   padding: 4px;
@@ -316,7 +316,17 @@ input.switch:checked::before {
   mask-image: url(copy.svg);
 }
 
-.copy:hover {
+.reveal::before {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  -webkit-mask: url(folder.svg) center / contain no-repeat;
+  mask: url(folder.svg) center / contain no-repeat;
+}
+
+.copy:hover, .reveal:hover {
   color: var(--ring);
 }
 

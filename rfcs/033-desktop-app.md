@@ -99,7 +99,8 @@ Dagu is easy to install on a server and hard to install on a workstation:
 2. Dagu Desktop reads the Dagu profile of the login shell, registers the
    background service and starts it. If that profile already holds
    workflows, it first asks whether to run them in the background or to
-   start with a separate, empty profile.
+   start with a separate, empty profile. Settings → Profile switches
+   between the two later.
 3. A splash page shows while Dagu starts. Within about three seconds the
    window shows the workflows page, signed in.
 4. A welcome panel offers to turn on notifications, says that Dagu keeps
@@ -161,6 +162,20 @@ dismisses the error.
   on that launch when the desktop has a tray. The choice is remembered
   when Launch at login is off. These preferences leave the background
   service in effect.
+- Settings → Profile names the profile that Dagu runs, the profile of the
+  login shell or the separate one, with its config file, workflow folder
+  and data folder, each of which it copies or shows in the file manager.
+  "Use Shell Profile…" and "Use Separate Profile…" switch to the other one,
+  and while the separate profile runs, the menu offers "Use Shell
+  Profile…" too. The app checks the profile as on the first launch, and
+  its confirmation names the shell credentials it keeps in the keychain,
+  says when an administrator of the profile signs in once, and names the
+  MCP clients that may need setting up again. On confirmation it keeps
+  those credentials and restarts Dagu with the profile while runs in
+  progress keep running. When Dagu does not start with it, the app goes
+  back to the profile before and says why. Each profile keeps its desktop
+  user, browser password and kept credential names while the other one
+  runs.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
   Settings shows the web address for the normal browser sign-in page.
 - Without a tray, as on GNOME without an indicator extension, the app stays
@@ -287,7 +302,8 @@ of the app leaves scheduling alone. The host answers `start`, `stop` and
 `status` from the app over private IPC.
 
 A per-user `settings.json` holds startup choices, the desired state and
-whether Quit set it, the desktop profile and user binding, the port,
+whether Quit set it, the desktop profile and user binding, the binding and
+kept credential names of each profile that ran before, the port,
 coordinator choice and active version. It holds no credential and lives in the
 per-user Desktop folder: `~/Library/Application Support/Dagu Desktop`,
 `~/.local/share/dagu-desktop` or `%LOCALAPPDATA%\Dagu Desktop`.
@@ -589,12 +605,13 @@ token to a server it has not identified through the OS.
   another store; it warns when they disagree with the desktop profile, so
   the CLI and the app always use the same store unless a flag says
   otherwise. Other binaries resolve as today.
-- **Import:** on the first start, the app runs the bundled `dagu` through
-  the login shell, as Spec 109 reads `PATH`, and records the resolved
-  absolute paths and the settings that decide eligibility. On Windows the
-  source is the user and system environment from the registry. Only
-  supported non-secret `DAGU_*` settings are kept, never values that carry
-  credentials; the welcome panel lists what was not carried over.
+- **Import:** on the first start, and when Settings switches to the
+  shell's profile, the app runs the bundled `dagu` through the login
+  shell, as Spec 109 reads `PATH`, and records the resolved absolute paths
+  and the settings that decide eligibility. On Windows the source is the
+  user and system environment from the registry. Only supported non-secret
+  `DAGU_*` settings are kept, never values that carry credentials; the
+  welcome panel lists what was not carried over.
 - **Environment:** the host removes inherited `DAGU_*` variables and passes
   only the desktop profile's settings and the credentials kept in the
   keychain. Other variables pass through to steps. On macOS and Linux it

@@ -3,10 +3,11 @@
 
 //! The Settings window, a page of the app, and the commands that only it
 //! may call (`capabilities/settings.json`). The page reads and saves the
-//! settings of the service, installs the command line tool, sets up MCP
-//! clients, and opens the third-party notices. The peer token and the
-//! browser password never reach it, and show only in native dialogs when
-//! the user asks; API keys go only to the MCP client's settings.
+//! settings of the service, switches its profile, installs the command line
+//! tool, sets up MCP clients, and opens the third-party notices. The peer
+//! token and the browser password never reach it, and show only in native
+//! dialogs when the user asks; API keys go only to the MCP client's
+//! settings.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,11 +19,12 @@ use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 use super::{Tray, login, poll_now, restart, save, tell};
 use crate::i18n::{t, tf};
-use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain, Store};
+use crate::service::credentials::{self, Credentials, Keychain, Store};
 use crate::service::settings::{self, Settings, Startup};
 #[cfg(target_os = "linux")]
 use crate::service::systemd::removable;
 use crate::service::{Registration, desktop_folder, settings_file};
+use crate::startup::switch::{self, ProfileView};
 use crate::window::{self, Locator};
 
 const LABEL: &str = "settings";
@@ -54,6 +56,8 @@ const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct View {
+    /// The profile that Dagu Desktop runs.
+    profile: Option<ProfileView>,
     startup: Startup,
     tray_available: bool,
     schedules_paused: Option<bool>,
@@ -151,6 +155,7 @@ pub(crate) async fn read_settings(
         .as_ref()
         .and_then(|_| locator.desktop_username().ok());
     Ok(View {
+        profile: switch::view(&settings),
         username,
         #[cfg(unix)]
         mcp_clients: crate::tools::mcp::clients(),
@@ -229,8 +234,11 @@ pub(crate) async fn show_peer_token(app: AppHandle) -> Result<(), String> {
 /// Shows the browser password in a native dialog.
 #[tauri::command]
 pub(crate) async fn show_browser_password(app: AppHandle) -> Result<(), String> {
-    let password = Keychain
-        .get(BROWSER_PASSWORD)?
+    let profile = app.state::<Arc<Locator>>().profile_id();
+    let password = profile
+        .map(|profile| Keychain.get(&credentials::browser_password(&profile)))
+        .transpose()?
+        .flatten()
         .ok_or(t("settings.noBrowserPassword"))?;
     tell(
         &app,
@@ -245,10 +253,13 @@ pub(crate) async fn show_browser_password(app: AppHandle) -> Result<(), String> 
 /// the user brought.
 #[tauri::command]
 pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String> {
-    let user_id = read()?
+    let settings = read()?;
+    let profile = settings.profile.and_then(|profile| profile.id);
+    let (profile, user_id) = settings
         .desktop_user
         .filter(|user| user.created)
-        .map(|user| user.user_id)
+        .zip(profile)
+        .map(|(user, profile)| (profile, user.user_id))
         .ok_or(t("settings.notOwnPassword"))?;
     let message = t("settings.newPasswordQuestion");
     let buttons = MessageButtons::OkCancelCustom(
@@ -260,7 +271,9 @@ pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String
         if !window::chose(&answer, t("settings.setNewPassword")) {
             return;
         }
-        let message = match set_browser_password(&app, &user_id) {
+        // The reset goes to the profile that the check finds.
+        let set = switch::between_switches(|| set_browser_password(&app, &profile, &user_id));
+        let message = match set {
             Ok(message) | Err(message) => message,
         };
         tell(&app, message);
@@ -341,14 +354,19 @@ fn notices_of(executable: &Path) -> PathBuf {
     }
 }
 
-/// Sets a new password for the desktop user, and returns what to tell the
-/// user, with the password.
-fn set_browser_password(app: &AppHandle, user_id: &str) -> Result<String, String> {
+/// Sets a new password for the desktop user of the profile `profile`, by
+/// profile ID, while it is the desktop profile, and returns what to tell
+/// the user, with the password.
+fn set_browser_password(app: &AppHandle, profile: &str, user_id: &str) -> Result<String, String> {
+    let locator = app.state::<Arc<Locator>>();
+    if locator.profile_id().as_deref() != Some(profile) {
+        return Err(t("switch.otherProfile").to_owned());
+    }
     let password = new_password()?;
-    app.state::<Arc<Locator>>()
+    locator
         .reset_password(user_id, &password)
         .map_err(|err| tf("settings.cannotSetPassword", &[("err", &err)]))?;
-    let kept = match Keychain.set(BROWSER_PASSWORD, &password) {
+    let kept = match Keychain.set(&credentials::browser_password(profile), &password) {
         Ok(()) => String::new(),
         Err(err) => format!("\n\n{}", tf("settings.keychainFailed", &[("err", &err)])),
     };
@@ -399,6 +417,7 @@ fn view(
         .map(|data| in_folder(Path::new(data), &PEER_CA_FILE))
         .filter(|ca| ca.is_file());
     View {
+        profile: None,
         startup: settings.startup,
         tray_available,
         schedules_paused,

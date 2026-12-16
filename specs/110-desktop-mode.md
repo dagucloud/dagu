@@ -547,15 +547,17 @@ credential act as on the desktop service, under builtin authentication.
 
 #### Setup and Bind
 
-Two routes set the binding. The desktop service serves them on the socket
-only, under builtin authentication. Elsewhere they answer `404`.
+Two routes set the binding, and a third names the admins that bind
+accepts. The desktop service serves them on the socket only, under builtin
+authentication. Elsewhere they answer `404`.
 
 | Route | Body | Effect |
 | --- | --- | --- |
 | `POST <api>/desktop/setup` | `{"username": "...", "password": "..."}` | Creates an admin with that password when the users folder holds no user, and binds it |
 | `POST <api>/desktop/bind` | `{"username": "...", "password": "..."}` | Binds the enabled admin with that username and password |
+| `GET <api>/desktop/administrators` | None | Lists the usernames of the enabled admins who sign in with a password |
 
-Both answer `200` with:
+Setup and bind answer `200` with:
 
 ```json
 {"storeId": "c0b7e5d2f81a4e39", "userId": "7f3a91e0", "username": "alice"}
@@ -572,6 +574,8 @@ Rules:
   with `<username> is not an enabled administrator` for another user.
 - A setup that created the user but whose response was lost can be
   completed with a bind of the same username and password.
+- The listing answers `200` with `{"usernames": ["alice"]}`, sorted, and
+  `{"usernames": []}` when no admin signs in with a password.
 - In the desktop service, `POST <api>/auth/setup` answers `403` with
   `Set up Dagu in Dagu Desktop`, on TCP and on the socket.
 - Setup never runs over TCP. While the users folder holds no user and the

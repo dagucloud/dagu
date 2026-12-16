@@ -256,6 +256,38 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /desktop/administrators:
+    get:
+      summary: "List the administrators that bind accepts"
+      description: |
+        Lists the usernames of the enabled administrators who sign in with a password, whom
+        bind accepts, so that Dagu Desktop can name them when it asks for one. The desktop
+        service serves it on the local socket only, under builtin authentication; elsewhere
+        it answers 404.
+      operationId: "desktopAdministrators"
+      tags:
+        - "auth"
+      security: []
+      responses:
+        "200":
+          description: "The administrators, sorted by username"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopAdministrators"
+        "404":
+          description: "Not served here"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /desktop/bind:
     post:
       summary: "Bind an administrator as the desktop user"
@@ -25927,6 +25959,18 @@ components:
       required:
         - username
         - password
+
+    DesktopAdministrators:
+      type: object
+      description: "The administrators that a desktop bind accepts"
+      properties:
+        usernames:
+          type: array
+          items:
+            type: string
+          description: "Usernames of the enabled administrators who sign in with a password"
+      required:
+        - usernames
 
     DesktopUserBinding:
       type: object
