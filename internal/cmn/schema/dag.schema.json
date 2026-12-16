@@ -10393,11 +10393,11 @@
         },
         "ssh_key_path": {
           "type": "string",
-          "description": "Path to an SSH private key for repository authentication."
+          "description": "Path to an SSH private key for repository authentication, or to the public key (.pub) of a key that ssh-agent holds."
         },
         "ssh_passphrase": {
           "type": "string",
-          "description": "Passphrase for ssh_key_path."
+          "description": "Passphrase of an encrypted ssh_key_path. Without it, ssh-agent signs a key in OpenSSH format that it holds; for an encrypted PEM key, set ssh_key_path to its .pub file."
         }
       },
       "description": "Configuration for action: git.checkout."

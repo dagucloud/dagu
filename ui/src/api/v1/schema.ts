@@ -11372,9 +11372,9 @@ export interface components {
             type: SyncAuthConfigType;
             /** @description Personal access token (write-only). An empty string clears it. */
             token?: string;
-            /** @description Path to SSH private key on the server. Only the default project's git sync reads a key file; another project takes sshKey. */
+            /** @description Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only the default project's git sync reads a key file; another project takes sshKey. */
             sshKeyPath?: string;
-            /** @description SSH private key in PEM form (write-only). An empty string clears it. */
+            /** @description SSH private key in PEM form (write-only). Unlike a key file, it never names a key in ssh-agent. An empty string clears it. */
             sshKey?: string;
             /** @description Passphrase of the SSH key (write-only). An empty string clears it. */
             sshPassphrase?: string;
