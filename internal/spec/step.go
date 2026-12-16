@@ -2450,7 +2450,7 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 
 	var inherited []string
 	for key, value := range dagConfig {
-		if remoteACP && key != "provider" && key != "acp_permission" && key != "session" {
+		if remoteACP && key != "provider" && key != "acp_permission" && key != "session" && key != "session_config" {
 			continue
 		}
 		if _, exists := merged[key]; !exists {

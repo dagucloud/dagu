@@ -42,6 +42,18 @@ func TestACPAgent(_ *testing.T) {
 	scanner := bufio.NewScanner(os.Stdin)
 	var promptID any
 	sid := "test-session"
+	model, configLog := "small", ""
+	configOptions := func() []any {
+		options := []any{map[string]any{"type": "select", "id": "model", "name": "Model", "currentValue": model, "options": []any{
+			map[string]any{"value": "small", "name": "Small"}, map[string]any{"value": "big", "name": "Big"},
+		}}}
+		if model == "big" {
+			options = append(options, map[string]any{"type": "select", "id": "thought_level", "name": "Thought", "currentValue": "low", "options": []any{
+				map[string]any{"value": "low", "name": "Low"}, map[string]any{"value": "high", "name": "High"},
+			}})
+		}
+		return options
+	}
 	for scanner.Scan() {
 		var msg struct {
 			ID     any             `json:"id"`
@@ -85,14 +97,22 @@ func TestACPAgent(_ *testing.T) {
 			sid = params.SessionID
 			_ = os.WriteFile("loaded", []byte(sid), 0o600)
 			chunk("history:old turn;")
-			respond(map[string]any{})
+			loaded := map[string]any{}
+			if mode == "config" {
+				loaded["configOptions"] = configOptions()
+			}
+			respond(loaded)
 		case "session/new":
 			var params struct{ Cwd string }
 			_ = json.Unmarshal(msg.Params, &params)
 			if !filepath.IsAbs(params.Cwd) {
 				os.Exit(3)
 			}
-			respond(map[string]any{"sessionId": "test-session"})
+			created := map[string]any{"sessionId": "test-session"}
+			if mode == "config" {
+				created["configOptions"] = configOptions()
+			}
+			respond(created)
 			if mode == "blocked" {
 				// Reads the start of the prompt and no more, so the rest of
 				// its write blocks with the turn in flight.
@@ -136,6 +156,9 @@ func TestACPAgent(_ *testing.T) {
 				finish("end_turn")
 				continue
 			}
+			if mode == "config" {
+				params.Prompt[0].Text = configLog
+			}
 			for _, part := range []string{"reply:", params.Prompt[0].Text} {
 				chunk(part)
 			}
@@ -144,6 +167,14 @@ func TestACPAgent(_ *testing.T) {
 				reason = "refusal"
 			}
 			finish(reason)
+		case "session/set_config_option":
+			var raw map[string]string
+			_ = json.Unmarshal(msg.Params, &raw)
+			configLog += raw["configId"] + "=" + raw["value"] + ";"
+			if raw["configId"] == "model" {
+				model = raw["value"]
+			}
+			respond(map[string]any{"configOptions": configOptions()})
 		case "session/cancel":
 			if mode == "wait" {
 				// Cleanup that a forced kill would cut short.
@@ -348,6 +379,83 @@ func TestACPSessionType(t *testing.T) {
 	exec, err := newHarness(ctx, step)
 	require.NoError(t, err)
 	require.ErrorContains(t, exec.Run(ctx), "session must be a string")
+}
+
+// TestACPSessionConfig checks that options are applied in order before the
+// prompt, each against the options that the agent returned last.
+func TestACPSessionConfig(t *testing.T) {
+	t.Parallel()
+	pair := func(id, value string) any { return map[string]any{id: value} }
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		config    any
+		want      string
+		wantError string
+	}{
+		{name: "none", mode: "config", want: "reply:"},
+		{name: "ordered", mode: "config", config: []any{pair("model", "big"), pair("thought_level", "high")}, want: "reply:model=big;thought_level=high;"},
+		{name: "later option needs earlier", mode: "config", config: []any{pair("thought_level", "high"), pair("model", "big")}, wantError: `"thought_level" is not advertised`},
+		{name: "unknown id", mode: "config", config: []any{pair("color", "red")}, wantError: `"color" is not advertised`},
+		{name: "unknown value", mode: "config", config: []any{pair("model", "huge")}, wantError: `"model" does not offer value "huge"`},
+		{name: "not advertised", mode: "echo", config: []any{pair("model", "big")}, wantError: `"model" is not advertised`},
+		{name: "not a list", mode: "config", config: map[string]any{"model": "big"}, wantError: "session_config must be a list"},
+		{name: "not a string", mode: "config", config: []any{map[string]any{"model": 1}}, wantError: "non-empty string value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			binary, err := os.Executable()
+			require.NoError(t, err)
+			cfg := map[string]any{"provider": "test"}
+			if tc.config != nil {
+				cfg["session_config"] = tc.config
+			}
+			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: cfg}, Commands: []ir.CommandEntry{{Command: "hello"}}}
+			dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"test": {Protocol: "acp", Binary: binary, PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", tc.mode}}}}
+			ctx, cancel := context.WithTimeout(newHarnessTestContext(t, dag, step), time.Minute)
+			defer cancel()
+			exec, err := newHarness(ctx, step)
+			require.NoError(t, err)
+			var out, stderr bytes.Buffer
+			exec.SetStdout(&out)
+			exec.SetStderr(&stderr)
+			err = exec.Run(ctx)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError, stderr.String())
+				require.Empty(t, out.String())
+				return
+			}
+			require.NoError(t, err, stderr.String())
+			require.Equal(t, tc.want, out.String())
+		})
+	}
+}
+
+// A loaded session takes session_config too, after session/load returned and
+// before the prompt; the replayed history stays out of stdout.
+func TestACPSessionLoadConfig(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("config", "prev")
+	step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"model": "big"}, map[string]any{"thought_level": "high"}}
+	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+filepath.Join(t.TempDir(), "output"))
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(ctx), stderr.String())
+	require.Equal(t, "reply:model=big;thought_level=high;", out.String())
+	loaded, err := os.ReadFile(filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+	require.NoError(t, err)
+	require.Equal(t, "prev", string(loaded))
+}
+
+// acpModelOptions returns the config options of a remote fake agent that offers
+// the select option model.
+func acpModelOptions(current string) []any {
+	return []any{map[string]any{"type": "select", "id": "model", "name": "Model", "currentValue": current, "options": []any{
+		map[string]any{"value": "small", "name": "Small"}, map[string]any{"value": "big", "name": "Big"},
+	}}}
 }
 
 // TestACPContainer verifies that unsupported container execution fails explicitly.

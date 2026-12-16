@@ -46,35 +46,35 @@ func takeACPSession(flags map[string]any) (string, error) {
 // openACPSession creates a session, or loads the one that client names. A
 // failed load ends the step without a fallback, so a conversation is never
 // replaced by a new one or moved to another agent.
-func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client *acpHarnessClient, init acp.InitializeResponse, directory string) (acp.SessionId, error) {
+func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client *acpHarnessClient, init acp.InitializeResponse, directory string) (acp.SessionId, []acp.SessionConfigOption, error) {
 	if client.load == "" {
 		session, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: directory, McpServers: []acp.McpServer{}})
 		if err != nil {
-			return "", fmt.Errorf("new session (authenticate the adapter before running Dagu): %w", err)
+			return "", nil, fmt.Errorf("new session (authenticate the adapter before running Dagu): %w", err)
 		}
 		if session.SessionId == "" {
-			return "", errors.New("agent returned an empty session ID")
+			return "", nil, errors.New("agent returned an empty session ID")
 		}
-		return session.SessionId, nil
+		return session.SessionId, session.ConfigOptions, nil
 	}
 	if !init.AgentCapabilities.LoadSession {
-		return "", noFallbackError{errors.New("agent does not support loading sessions (loadSession capability not advertised)")}
+		return "", nil, noFallbackError{errors.New("agent does not support loading sessions (loadSession capability not advertised)")}
 	}
 	// Replayed history arrives as updates before the response, and is dropped.
 	client.mu.Lock()
 	client.conn, client.session, client.loading = conn, client.load, true
 	client.mu.Unlock()
-	_, err := conn.LoadSession(ctx, acp.LoadSessionRequest{Cwd: directory, McpServers: []acp.McpServer{}, SessionId: client.load})
+	loaded, err := conn.LoadSession(ctx, acp.LoadSessionRequest{Cwd: directory, McpServers: []acp.McpServer{}, SessionId: client.load})
 	client.mu.Lock()
 	client.loading = false
 	client.mu.Unlock()
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", err
+			return "", nil, err
 		}
-		return "", noFallbackError{fmt.Errorf("load session %q: %w", client.load, err)}
+		return "", nil, noFallbackError{fmt.Errorf("load session %q: %w", client.load, err)}
 	}
-	return client.load, nil
+	return client.load, loaded.ConfigOptions, nil
 }
 
 // publishACPSession appends the session ID to the step output file when the

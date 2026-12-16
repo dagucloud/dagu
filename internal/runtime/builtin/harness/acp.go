@@ -58,6 +58,13 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	if policy != "deny" && policy != "allow" {
 		return nil, errors.New("harness: acp_permission must be deny or allow")
 	}
+	var sessionConfig []acpConfigOption
+	if raw, ok := flags[acpSessionConfigKey]; ok {
+		if sessionConfig, err = parseACPSessionConfig(raw); err != nil {
+			return nil, err
+		}
+		delete(flags, acpSessionConfigKey)
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	spool, err := newStdoutSpool()
@@ -72,6 +79,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	client, releaseClient := e.newACPClient(spool, policy == "allow")
 	defer releaseClient()
 	client.load = acp.SessionId(session)
+	client.config = sessionConfig
 	defer func() {
 		if err == nil {
 			err = publishACPSession(ctx, e.step, client)
@@ -262,13 +270,18 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if init.ProtocolVersion < 1 || init.ProtocolVersion > acp.ProtocolVersionNumber {
 		return fmt.Errorf("unsupported protocol version %d", init.ProtocolVersion)
 	}
-	sessionID, err := openACPSession(ctx, conn, client, init, directory)
+	sessionID, options, err := openACPSession(ctx, conn, client, init, directory)
 	if err != nil {
 		return err
 	}
 	client.mu.Lock()
 	client.conn, client.session = conn, sessionID
 	client.mu.Unlock()
+	if len(client.config) > 0 {
+		if err := applyACPSessionConfig(ctx, conn, sessionID, options, client.config); err != nil {
+			return err
+		}
+	}
 	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	client.mu.Lock()
 	defer client.mu.Unlock()
@@ -304,6 +317,7 @@ type acpHarnessClient struct {
 	// the agent replays its history.
 	load    acp.SessionId
 	loading bool
+	config  []acpConfigOption
 }
 
 var _ acp.Client = (*acpHarnessClient)(nil)

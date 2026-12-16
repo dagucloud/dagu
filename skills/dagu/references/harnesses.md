@@ -150,6 +150,9 @@ steps:
       provider: agent
       prompt: Review this project.
       acp_permission: deny
+      session_config:           # optional, applied in order before the prompt
+        - model: ${MODEL}
+        - thought_level: high
     output: REVIEW
 ```
 
@@ -168,7 +171,7 @@ harnesses:
 ```
 
 Remote definitions reject local startup fields and adapter CLI flags, and remote
-steps inherit only `acp_permission` from DAG-level `harness:` defaults, also when
+steps inherit only `acp_permission`, `session`, and `session_config` from DAG-level `harness:` defaults, also when
 a variable selects the provider. URL, cwd,
 CA path, and header values support workflow variables. Dagu warns when headers
 go over `ws://` or `http://` to a non-loopback host. Relative CA paths resolve
@@ -186,10 +189,14 @@ only when the agent advertises `loadSession`; otherwise, or when the load fails,
 fails without starting a new session or a fallback provider. History replayed by the load is
 not part of stdout. Declare `outputs: [{name: session_id}]` to read the session ID of a
 successful turn (also for a new session); the same applies to `action: agent.run` with an
-ACP provider. Remote steps accept `session` too.
+ACP provider. Remote steps accept `session` and `session_config`.
 `with.stdin` is appended to the prompt after a blank line. `with.acp_permission`
 defaults to `deny`; `allow` selects only an offered `allow_once` permission and
-never grants persistent approval. A DAG-level `acp_permission` applies only to
+never grants persistent approval. `with.session_config` (also in `agent.run`) is a
+list of single-key maps from an option ID that the agent advertises to one of its
+values, set with `session/set_config_option` in list order before the prompt, for a new and a loaded
+(`session`) session alike; a
+missing option or unoffered value fails the attempt. A DAG-level `acp_permission` applies only to
 ACP steps; CLI providers never receive it as a flag. A denial selects the agent's reject option and
 fails the attempt. Only `end_turn` succeeds. A graceful Stop sends
 `session/cancel` and waits for the agent to end its turn; a forced Stop (after

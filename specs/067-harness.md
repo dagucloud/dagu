@@ -521,8 +521,8 @@ steps:
 ```
 
 Supply tokens through workflow environment/secrets settings. Remote steps accept
-`provider`, `fallback`, `acp_permission`, and `session`, not adapter CLI flags. Of the
-DAG-level `harness:` options, remote steps inherit only `acp_permission` and `session`, also
+`provider`, `fallback`, `acp_permission`, `session`, and `session_config`, not adapter CLI flags. Of the
+DAG-level `harness:` options, remote steps inherit only `acp_permission`, `session`, and `session_config`, also
 when a variable selects the provider; options set on the step are still rejected.
 `url` and `cwd` values that reference variables are validated after resolution.
 Headers sent over `ws://` or `http://` to a non-loopback host produce a warning
@@ -603,6 +603,30 @@ steps:
     stdout:
       outputs: answer
 ```
+
+### Session configuration
+
+`with.session_config` sets ACP session configuration options (`session/set_config_option`)
+before the prompt. It is a list of single-key maps, each from an option ID that the agent
+advertises in `configOptions` to one of its values; both are strings, so only select options
+are supported:
+
+```yaml
+session_config:
+  - model: ${MODEL}
+  - thought_level: high
+```
+
+The list, not a map, fixes the order, since a value can change which options exist. Dagu sets
+the options in list order after it creates the session, or after `session/load` returns for a
+loaded one (the replayed history is still discarded), and before the prompt. It checks each option against the
+`configOptions` that the agent returned last (the `session/new` or `session/load` response, then each
+`session/set_config_option` response). An option the agent does not advertise, a value it does
+not offer, or a boolean option fails the attempt with an error that names the option, before the
+prompt is sent. A step without `session_config` sends no `session/set_config_option`. The key is
+an ACP control option like `acp_permission`: it is never an adapter CLI flag, CLI providers
+ignore it, and a DAG-level `harness.session_config` is inherited like `acp_permission`.
+Dagu offers no model registry and no legacy `session/set_model` or `session/set_mode`.
 
 A graceful Stop sends `session/cancel` and waits for the agent to end the turn.
 A forced Stop, issued once `max_clean_up_time_sec` elapses, and a timeout send
