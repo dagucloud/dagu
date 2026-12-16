@@ -870,21 +870,9 @@ pub(crate) fn start_after_quit() -> Result<(), String> {
 /// start. A stopped service stays stopped, and without a host the settings
 /// apply at its next start. Runs in progress keep running.
 fn restart() -> Result<(), String> {
-    let before = match service::send(Command::Status) {
-        Err(err) if err == service::NOT_RUNNING => return Ok(()),
-        before => before?,
+    let Some(status) = restart_by(|| service::send(Command::Restart))? else {
+        return Ok(());
     };
-    let mut status = service::send(Command::Restart)?;
-    let deadline = Instant::now() + RESTART_WAIT;
-    while matches!(status.state, State::Stopping | State::Starting)
-        || (status.state == State::Running && status.instance_id == before.instance_id)
-    {
-        if Instant::now() >= deadline {
-            return Err(t("error.notRestartedYet").to_owned());
-        }
-        thread::sleep(RESTART_POLL);
-        status = service::send(Command::Status)?;
-    }
     match status {
         Status {
             state: State::Failed,
@@ -902,6 +890,30 @@ fn restart() -> Result<(), String> {
         } => Err(tf("error.browsersCannotReach", &[("err", &err)])),
         _ => Ok(()),
     }
+}
+
+/// Restarts the service with send, which sends the host a restart, and
+/// returns the status once the new service started or stopped, or None when
+/// no host runs. It fails once RESTART_WAIT passed.
+pub(crate) fn restart_by(
+    send: impl FnOnce() -> Result<Status, String>,
+) -> Result<Option<Status>, String> {
+    let before = match service::send(Command::Status) {
+        Err(err) if err == service::NOT_RUNNING => return Ok(None),
+        before => before?,
+    };
+    let mut status = send()?;
+    let deadline = Instant::now() + RESTART_WAIT;
+    while matches!(status.state, State::Stopping | State::Starting)
+        || (status.state == State::Running && status.instance_id == before.instance_id)
+    {
+        if Instant::now() >= deadline {
+            return Err(t("error.notRestartedYet").to_owned());
+        }
+        thread::sleep(RESTART_POLL);
+        status = service::send(Command::Status)?;
+    }
+    Ok(Some(status))
 }
 
 /// Applies change to the settings file of the user.

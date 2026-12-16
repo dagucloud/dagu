@@ -338,7 +338,7 @@ fn mcp_clients() -> Vec<&'static str> {
 /// page, the host keeps credentials for it, and Dagu restarts, also when
 /// Quit stopped it, until it answers on the local socket. It returns false
 /// when the background service does not run, which then starts with the
-/// profile, or why Dagu did not start.
+/// profile, or why Dagu did not start in time.
 fn take_on(
     app: &AppHandle,
     locator: &Locator,
@@ -349,15 +349,18 @@ fn take_on(
     window::open_start_page(app);
     tray::poll_now(app);
     tray::start_after_quit()?;
-    let restarted = if credentials.is_empty() {
-        service::send(Command::Restart)
-    } else {
-        service::keep(profile, credentials)
-    };
-    match restarted {
-        Err(err) if err == service::NOT_RUNNING => return Ok(false),
-        sent => sent?,
-    };
+    let restarted = tray::restart_by(|| {
+        if credentials.is_empty() {
+            service::send(Command::Restart)
+        } else {
+            service::keep(profile, credentials)
+        }
+    })?;
+    if restarted.is_none() {
+        return Ok(false);
+    }
+    // The wait for the socket has no limit, since Dagu may migrate the
+    // profile's data first.
     if setup::ready(locator) {
         return Ok(true);
     }
