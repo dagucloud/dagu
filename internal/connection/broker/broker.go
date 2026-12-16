@@ -1096,19 +1096,26 @@ func (r request) settle(conn *connection.Connection, app *connection.App, state 
 		return connection.AccessToken{}, false, reconnectRequired(conn, "the connection was never connected")
 	case connection.TokenStatusNeedsReconnect:
 		// The account of a cloud-held connection is reconnected in Dagu
-		// Console, which only Dagu Cloud's answer tells.
+		// Console, which only Dagu Cloud's answer tells, so the call asks
+		// it, unless a call that asked since this one began failed.
 		if conn.Provider.CloudHeld() {
-			return connection.AccessToken{}, false, nil
+			return connection.AccessToken{}, false, r.sharedFailure(conn, state)
 		}
 		return connection.AccessToken{}, false, needsReconnect(conn, state.StatusReason)
 	}
 	if at, ok := state.AccessTokens[r.resource]; ok && r.usable(at) && servesScopes(conn, at) {
 		return at, true, nil
 	}
+	return connection.AccessToken{}, false, r.sharedFailure(conn, state)
+}
+
+// sharedFailure returns the failure to get r.resource's token that another
+// call recorded in state since this call read it, or nil.
+func (r request) sharedFailure(conn *connection.Connection, state *connection.TokenState) error {
 	if e := state.RefreshErrors[r.resource]; e.Failures > r.failures && e.Reason != "" {
-		return connection.AccessToken{}, false, refreshFailed(conn, e.Reason)
+		return refreshFailed(conn, e.Reason)
 	}
-	return connection.AccessToken{}, false, nil
+	return nil
 }
 
 // usable reports whether at serves the call without a refresh. A rejected

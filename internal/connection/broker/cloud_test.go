@@ -56,6 +56,30 @@ func TestCloudToken(t *testing.T) {
 	assert.Equal(t, 2, cloud.calls())
 }
 
+// While the account needs a reconnect, a call that waited for another one
+// takes the failure that call recorded instead of asking Dagu Cloud again.
+func TestCloudTokenReconnectSharesFailure(t *testing.T) {
+	t.Parallel()
+	f, conn := newCloudFixture(t)
+	_, err := f.store.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
+		st.Status, st.StatusReason = connection.TokenStatusNeedsReconnect, "no such GitHub account"
+		return nil
+	})
+	require.NoError(t, err)
+	cloud := &fakeCloud{hang: true}
+
+	first := make(chan error, 1)
+	go func() {
+		_, _, err := f.process(t, cloud.use, shortTokenCalls).Token(f.ctx(t), conn, "acme/dags", minTTL)
+		first <- err
+	}()
+	require.Eventually(t, func() bool { return cloud.calls() == 1 }, tokenTimeout, 10*time.Millisecond)
+	_, _, err = f.process(t, cloud.use, shortTokenCalls).Token(f.ctx(t), conn, "acme/dags", minTTL)
+	require.ErrorIs(t, err, broker.ErrRefreshFailed)
+	require.ErrorIs(t, <-first, broker.ErrRefreshFailed)
+	assert.Equal(t, 1, cloud.calls())
+}
+
 // A token serves only the access it was asked for: once the connection's
 // access changes, the next request asks Dagu Cloud again, also when the
 // caller still holds the connection as it was before the change.
