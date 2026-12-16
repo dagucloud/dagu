@@ -128,9 +128,10 @@ holds command substitution in backtick or `$()` form (Spec 011). Any other
 
 The case directory is the temporary directory a case runs in.
 
-A step or handler is reached by a case when its status in the case's run is
-not `not_started`. A skipped step is reached. It is asserted by the case when
-the case's `expect.steps` has a key for it. A case counts for coverage when it
+A step or handler is reached by a case when it started in the case's run. A
+skipped step, and a step aborted before it started, such as one after a failed
+step, are not reached. It is asserted by the case when the case's
+`expect.steps` has a key for it. A case counts for coverage when it
 ran and its `expect` was checked, so an invalid case, a case that timed out,
 and a case whose run could not complete do not.
 
@@ -1434,8 +1435,8 @@ Rules:
   `The tested DAG does not load: <error>`, one line per load error.
 - In an invalid case, field errors come first, sorted by their field, then
   the unhandled sources in their order.
-- Without `--run`, a DAG file with a coverage gap has one line, after the
-  last case, file, or `-v` line and before the blank line:
+- Without `--run` and `--update`, a DAG file with a coverage gap has one
+  line, after the last case, file, or `-v` line and before the blank line:
   `COVER  <dag>: <n> not reached, <m> reached but unasserted`, with a part
   left out when its count is 0. `<dag>` is the DAG file's path as `<file>`
   writes it. A DAG with no gap has no line. With `-v`, the line is followed
@@ -1479,11 +1480,10 @@ steps, and lifecycle handlers, are treated alike. DAGs are reported in the
 order their first case ends.
 
 - A step or handler is not reached when no counted case reached it.
-- A step or handler is reached but unasserted when at least one counted case
-  reached it and that same case has no `expect.steps` key for it. An
-  assertion in a case that did not reach it, such as `deploy: skipped`
-  through a failed run that never planned it, does not make it asserted in a
-  case that reached it.
+- A step or handler is reached but unasserted when a counted case reached it
+  and no counted case that reached it has an `expect.steps` key for it. An
+  assertion in a case that did not reach it, such as `deploy: aborted` after
+  a failed build, does not count.
 - A step or handler is in at most one list: one that no counted case reached
   is only in `not reached`.
 - With `--run`, no coverage is reported, since a subset of cases shows false

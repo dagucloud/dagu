@@ -81,8 +81,9 @@ func TestTestCoverageGaps(t *testing.T) {
 	assert.Equal(t, []jsonCoverage{{DAG: dag, NotReached: []string{"handler_on.failure"}, Unasserted: []string{"publish"}}}, report.Coverage)
 }
 
-// An assertion in a case that did not reach a handler does not make it
-// asserted in a case that did.
+// An assertion counts only in a case that reached the step, and one such case
+// is enough. The failed build aborts publish before it starts, so asserting
+// publish there leaves it unasserted, while asserting build there covers it.
 func TestTestCoveragePerCase(t *testing.T) {
 	t.Parallel()
 
@@ -100,21 +101,19 @@ cases:
       steps:
         build: failed
         publish: aborted
+        handler_on.failure: succeeded
   - name: succeeds
     expect:
       status: succeeded
-      steps:
-        build: succeeded
-        publish: succeeded
-        handler_on.failure: not_started
 `)
 
-	// given the handler asserted only in the case that did not reach it
+	// given publish asserted only in the case that aborted it before it
+	// started, and build asserted in one of the two cases that ran it
 	stdout, err := runTestCommand(t, home, "-v", file)
 	require.NoError(t, err)
 
-	// then it is reached but unasserted, and it is not unreached
-	assert.Contains(t, stdout, "COVER  "+dag+": 1 reached but unasserted\n       Reached but unasserted: handler_on.failure.\n")
+	// then only publish is reached but unasserted
+	assert.Contains(t, stdout, "COVER  "+dag+": 1 reached but unasserted\n       Reached but unasserted: publish.\n")
 	assert.NotContains(t, stdout, "Not reached:")
 }
 
@@ -202,27 +201,6 @@ func countLines(out, prefix string) int {
 		}
 	}
 	return n
-}
-
-// A symbolic link to a DAG file and the file itself are one DAG.
-func TestCoverageGapsResolveSymlinks(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	target := filepath.Join(dir, "target.yaml")
-	require.NoError(t, os.WriteFile(target, []byte("steps: []\n"), 0o600))
-	link := filepath.Join(dir, "alias.yaml")
-	if err := os.Symlink(target, link); err != nil {
-		t.Skipf("symlinks are not available: %v", err)
-	}
-
-	var gaps coverageGaps
-	gaps.add(target, []stepCoverage{{label: "a", reached: true, asserted: true}, {label: "b"}})
-	gaps.add(link, []stepCoverage{{label: "a", reached: true}, {label: "b", reached: true, asserted: true}})
-
-	assert.Empty(t, gaps.gaps()[0].NotReached)
-	assert.Equal(t, []string{"a"}, gaps.gaps()[0].Unasserted)
-	assert.Len(t, gaps.gaps(), 1)
 }
 
 // A relative report path and an absolute symbolic link to it are one DAG file.

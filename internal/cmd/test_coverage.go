@@ -21,9 +21,11 @@ type stepCoverage struct {
 	label string
 	// handler is set for a lifecycle handler, whose label may equal a step's.
 	handler bool
-	// reached is set when the step or handler did not stay not_started.
+	// reached is set when the step or handler started.
 	reached bool
-	// asserted is set when the case's expect has a step assertion for it.
+	// asserted is set when the case reached the step or handler and its
+	// expect has a step assertion for it: an assertion in a case that did
+	// not reach it tests none of its behavior.
 	asserted bool
 }
 
@@ -34,9 +36,9 @@ func (c *testCase) coverage(expect dagtest.Expect, status *ir.DAGRunStatus) []st
 		cov := stepCoverage{label: label, handler: s.Handler != ""}
 		// Any attempt of the run, a retry included, may have started it.
 		cov.reached = slices.ContainsFunc(append(slices.Clone(c.ended), status), func(st *ir.DAGRunStatus) bool {
-			return nodeStatusToken(expectedNode(st, c.waited, s)) != notStartedToken
+			return nodeStarted(expectedNode(st, c.waited, s))
 		})
-		cov.asserted = slices.ContainsFunc(expect.Steps, func(e dagtest.StepExpect) bool {
+		cov.asserted = cov.reached && slices.ContainsFunc(expect.Steps, func(e dagtest.StepExpect) bool {
 			return e.Step == s.Step && e.Handler == s.Handler
 		})
 		return cov
@@ -51,15 +53,28 @@ func (c *testCase) coverage(expect dagtest.Expect, status *ir.DAGRunStatus) []st
 	return out
 }
 
+// nodeStarted reports whether a step or handler started. A skipped one did
+// not, nor did one aborted before it started, as after a failed upstream
+// step. A node that never started has an empty start time, or "-".
+func nodeStarted(node *ir.Node) bool {
+	if node == nil || node.Status == ir.NodeSkipped {
+		return false
+	}
+	return node.StartedAt != "" && node.StartedAt != "-"
+}
+
 // dagCoverage is the coverage gaps of one tested DAG file.
 type dagCoverage struct {
 	// key identifies the DAG file with symbolic links resolved, and dag
 	// names it in the report.
-	key        string
-	dag        string
-	keys       []covKey
-	reached    map[covKey]bool
-	unasserted map[covKey]bool
+	key string
+	dag string
+	// keys lists the steps and handlers in report order. reached marks
+	// those that some case reached, and asserted those that some case
+	// reached and asserted.
+	keys     []covKey
+	reached  map[covKey]bool
+	asserted map[covKey]bool
 }
 
 // covKey tells a handler from a step of the same label.
@@ -89,7 +104,7 @@ func (g *coverageGaps) add(dag string, cov []stepCoverage) {
 	}
 	i := slices.IndexFunc(g.dags, func(d *dagCoverage) bool { return d.key == key })
 	if i < 0 {
-		g.dags = append(g.dags, &dagCoverage{key: key, dag: dag, reached: map[covKey]bool{}, unasserted: map[covKey]bool{}})
+		g.dags = append(g.dags, &dagCoverage{key: key, dag: dag, reached: map[covKey]bool{}, asserted: map[covKey]bool{}})
 		i = len(g.dags) - 1
 	}
 	d := g.dags[i]
@@ -100,9 +115,9 @@ func (g *coverageGaps) add(dag string, cov []stepCoverage) {
 		}
 		if s.reached {
 			d.reached[k] = true
-			if !s.asserted {
-				d.unasserted[k] = true
-			}
+		}
+		if s.asserted {
+			d.asserted[k] = true
 		}
 	}
 }
@@ -120,10 +135,10 @@ func (g *coverageGaps) gaps() []jsonCoverage {
 	for _, d := range g.dags {
 		gap := jsonCoverage{DAG: d.dag}
 		for _, k := range d.keys {
-			if !d.reached[k] {
+			switch {
+			case !d.reached[k]:
 				gap.NotReached = append(gap.NotReached, k.label)
-			}
-			if d.unasserted[k] {
+			case !d.asserted[k]:
 				gap.Unasserted = append(gap.Unasserted, k.label)
 			}
 		}
