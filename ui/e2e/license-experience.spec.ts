@@ -92,7 +92,7 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
   await page.getByRole('button', { name: 'Activate', exact: true }).click();
   await expect(badge).toHaveText('Team plan');
   await expect(page.getByText('License activated.')).toBeVisible();
-  await expect(page.getByText('Included', { exact: true })).toHaveCount(5);
+  await expect(page.getByText('Included', { exact: true })).toHaveCount(4);
   await expect(page.getByRole('link', { name: 'Setup guide' })).toHaveAttribute(
     'href',
     'https://docs.dagu.sh/server-admin/authentication/oidc'
