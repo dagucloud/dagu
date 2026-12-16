@@ -230,40 +230,14 @@ fn account_name() -> String {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::collections::BTreeMap;
     use std::fs;
-    use std::sync::Mutex;
 
     use serde_json::Value;
 
     use super::*;
     use crate::service::credentials::Credentials;
+    use crate::service::testing::Keys;
     use crate::window::testing::{Desktop, PROFILE, Received};
-
-    /// Stands in for the keychain.
-    #[derive(Default)]
-    struct Keys(Mutex<BTreeMap<String, String>>);
-
-    impl Credentials for Keys {
-        fn get(&self, name: &str) -> Result<Option<String>, String> {
-            Ok(self.0.lock().unwrap().get(name).cloned())
-        }
-    }
-
-    impl Store for Keys {
-        fn set(&self, name: &str, value: &str) -> Result<(), String> {
-            self.0
-                .lock()
-                .unwrap()
-                .insert(name.to_owned(), value.to_owned());
-            Ok(())
-        }
-
-        fn delete(&self, name: &str) -> Result<(), String> {
-            self.0.lock().unwrap().remove(name);
-            Ok(())
-        }
-    }
 
     fn reply(status: &str, body: &str) -> Vec<u8> {
         format!(

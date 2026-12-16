@@ -27,6 +27,9 @@ const PROFILE: &str = "profile";
 const PROFILE_ID: &str = "id";
 const PROFILE_CREDENTIALS: &str = "credentials";
 const DESKTOP_USER: &str = "desktopUser";
+/// What each profile that the app ran before keeps for its next run, by
+/// profile ID.
+const OTHER_PROFILES: &str = "otherProfiles";
 const NOTIFICATIONS: &str = "notifications";
 const LOCALE: &str = "locale";
 const MUTED: &str = "muted";
@@ -114,10 +117,13 @@ pub(crate) struct DesktopUser {
 
 /// What the host passes the service of the desktop profile.
 #[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Profile {
     /// The profile ID that `dagu desktop report` printed, which only the app
     /// reads.
     pub(crate) id: Option<String>,
+    /// The profile's config file, which `dagu` reads.
+    pub(crate) config_file: Option<String>,
     /// The profile's folders by `paths.*` setting, which `dagu` applies.
     #[serde(default)]
     pub(crate) paths: BTreeMap<String, String>,
@@ -272,15 +278,65 @@ pub(crate) fn start_after_quit(settings: &mut Map<String, Value>) -> bool {
     true
 }
 
-/// Records profile as the desktop profile. A binding of the desktop user
-/// names the users folder of the profile, so it goes when the profile ID
-/// changes.
-pub(crate) fn set_profile(settings: &mut Map<String, Value>, profile: Value) {
-    let id = |profile: Option<&Value>| profile.and_then(|profile| profile.get(PROFILE_ID)).cloned();
-    if id(settings.get(PROFILE)) != id(Some(&profile)) {
-        settings.remove(DESKTOP_USER);
+/// Records profile as the desktop profile. The binding of the desktop user
+/// names the users folder of a profile, and the kept credentials come from
+/// its environment, so both stay with their profile: when the profile ID
+/// changes, the profile before keeps them in `otherProfiles` under its ID,
+/// and profile takes back those that it kept there. It returns the profile
+/// before, as it was recorded.
+pub(crate) fn set_profile(settings: &mut Map<String, Value>, mut profile: Value) -> Option<Value> {
+    let id = |profile: &Value| {
+        profile
+            .get(PROFILE_ID)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let previous = settings.remove(PROFILE);
+    let previous_id = previous.as_ref().and_then(id);
+    let profile_id = id(&profile);
+    if previous_id == profile_id {
+        settings.insert(PROFILE.to_owned(), profile);
+        return previous;
+    }
+    let mut others = match settings.remove(OTHER_PROFILES) {
+        Some(Value::Object(others)) => others,
+        _ => Map::new(),
+    };
+    let mut kept = Map::new();
+    if let Some(binding) = settings.remove(DESKTOP_USER) {
+        kept.insert(DESKTOP_USER.to_owned(), binding);
+    }
+    if let Some(credentials) = previous
+        .as_ref()
+        .and_then(|previous| previous.get(PROFILE_CREDENTIALS))
+        .filter(|credentials| {
+            credentials
+                .as_array()
+                .is_some_and(|names| !names.is_empty())
+        })
+    {
+        kept.insert(PROFILE_CREDENTIALS.to_owned(), credentials.clone());
+    }
+    if let Some(previous_id) = previous_id
+        && !kept.is_empty()
+    {
+        others.insert(previous_id, Value::Object(kept));
+    }
+    if let Some(Value::Object(mut kept)) = profile_id.and_then(|id| others.remove(&id)) {
+        if let Some(binding) = kept.remove(DESKTOP_USER) {
+            settings.insert(DESKTOP_USER.to_owned(), binding);
+        }
+        if let (Some(credentials), Some(profile)) =
+            (kept.remove(PROFILE_CREDENTIALS), profile.as_object_mut())
+        {
+            profile.insert(PROFILE_CREDENTIALS.to_owned(), credentials);
+        }
+    }
+    if !others.is_empty() {
+        settings.insert(OTHER_PROFILES.to_owned(), Value::Object(others));
     }
     settings.insert(PROFILE.to_owned(), profile);
+    previous
 }
 
 /// Records the binding of the desktop user, from a setup or bind (Spec 110,
@@ -455,6 +511,44 @@ mod tests {
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    // A profile keeps its desktop user and kept credentials while another
+    // one runs, and takes them back when it runs again.
+    #[test]
+    fn set_profile_keeps_what_each_profile_had() {
+        use serde_json::json;
+
+        let shell = json!({"id": "shell", "configFile": "/shell.yaml"});
+        let separate = json!({"id": "separate", "configFile": "/separate.yaml"});
+        let mut settings = Map::new();
+        set_profile(&mut settings, shell.clone());
+        set_desktop_user(&mut settings, "store-1", "user-1", false);
+        assert!(add_credentials(&mut settings, ["DAGU_A"]));
+
+        set_profile(&mut settings, separate.clone());
+
+        assert_eq!(settings.get(DESKTOP_USER), None);
+        assert_eq!(settings[PROFILE], separate);
+        set_desktop_user(&mut settings, "store-2", "user-2", true);
+
+        set_profile(&mut settings, shell);
+
+        let shell_user = json!({"storeId": "store-1", "userId": "user-1", "created": false});
+        assert_eq!(settings[DESKTOP_USER], shell_user);
+        assert_eq!(settings[PROFILE]["credentials"], json!(["DAGU_A"]));
+        assert_eq!(
+            settings[OTHER_PROFILES],
+            json!({"separate": {"desktopUser": {"storeId": "store-2", "userId": "user-2", "created": true}}})
+        );
+
+        set_profile(&mut settings, separate);
+
+        assert_eq!(settings[DESKTOP_USER]["userId"], "user-2");
+        assert_eq!(
+            settings[OTHER_PROFILES],
+            json!({"shell": {"desktopUser": shell_user, "credentials": ["DAGU_A"]}})
+        );
     }
 
     // The service runs whenever the app does: a start of the app undoes
