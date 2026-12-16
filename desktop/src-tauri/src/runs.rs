@@ -153,35 +153,38 @@ pub(crate) fn watch(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let mut tracker = Tracker::default();
-        let mut profile = locator.profile_id();
+        let mut tracked = locator.profile_id();
         loop {
+            let profile = locator.profile_id();
             // The changes of another profile's runs are no news: its first
             // notices show where the user starts again.
-            let current = locator.profile_id();
-            if current != profile {
+            if profile != tracked {
                 tracker = Tracker::default();
-                profile = current;
+                tracked.clone_from(&profile);
             }
-            // The stream ends when Dagu stops or restarts, and fails while
-            // it does not run or refuses the topic.
-            let _ = locator.follow(TOPIC, |notices: Notices| {
-                let first = !lists.following.swap(true, Ordering::SeqCst);
-                let new = tracker.update(&notices);
-                let changed = !new.is_empty()
-                    && (lists.reading.load(Ordering::SeqCst)
-                        || new
-                            .iter()
-                            .any(|change| changes_lists(&change.run, &lists.runs.lock().unwrap())));
-                if first || changed {
-                    let _ = refresh.send(());
-                }
-                if !new.is_empty() {
-                    for notice in notices_of(&new, &muted_statuses()) {
-                        notify::post(&notice);
+            // The stream ends when Dagu stops or restarts, or the app runs
+            // another profile, and fails while Dagu does not run or refuses
+            // the topic.
+            if let Some(profile) = &profile {
+                let _ = locator.follow(TOPIC, profile, |notices: Notices| {
+                    let first = !lists.following.swap(true, Ordering::SeqCst);
+                    let new = tracker.update(&notices);
+                    let changed = !new.is_empty()
+                        && (lists.reading.load(Ordering::SeqCst)
+                            || new.iter().any(|change| {
+                                changes_lists(&change.run, &lists.runs.lock().unwrap())
+                            }));
+                    if first || changed {
+                        let _ = refresh.send(());
                     }
-                }
-                true
-            });
+                    if !new.is_empty() {
+                        for notice in notices_of(&new, &muted_statuses()) {
+                            notify::post(&notice);
+                        }
+                    }
+                    true
+                });
+            }
             // Until the stream gives the runs again, the tray lists none
             // rather than ones that may have changed.
             lists.following.store(false, Ordering::SeqCst);

@@ -477,16 +477,22 @@ impl Locator {
         call(&connection.socket, "POST", &target, &body)
     }
 
-    /// Follows topic on the server's event stream as the desktop user, and
-    /// gives receive each payload of the topic until receive returns false.
-    /// It returns when the stream ends, as when Dagu stops or restarts, and
-    /// fails when the server refuses the stream or the topic, or closes the
-    /// topic.
+    /// Follows topic on the event stream of the server of the profile
+    /// `profile` as the desktop user, and gives receive each payload of the
+    /// topic until receive returns false. It returns when the stream ends,
+    /// as when Dagu stops or restarts, or once the locator finds another
+    /// profile, and fails when the server refuses the stream or the topic,
+    /// or closes the topic.
     pub(crate) fn follow<T: DeserializeOwned>(
         &self,
         topic: &str,
+        profile: &str,
         mut receive: impl FnMut(T) -> bool,
     ) -> Result<(), String> {
+        let followed = || self.profile_id().as_deref() == Some(profile);
+        if !followed() {
+            return Ok(());
+        }
         let connection = self.connect().map_err(|err| err.0)?;
         let socket = &connection.socket;
         let target = format!(
@@ -516,9 +522,12 @@ impl Locator {
         // The topic as the server names it, once the stream subscribed it.
         let mut subscribed = None;
         for line in BufReader::new(body).lines() {
-            let Some(StreamEvent::Event { name, data, .. }) =
-                parser.line(&line.map_err(unanswered)?)
-            else {
+            let line = line.map_err(unanswered)?;
+            // The heartbeats of an idle server end the stream too.
+            if !followed() {
+                return Ok(());
+            }
+            let Some(StreamEvent::Event { name, data, .. }) = parser.line(&line) else {
                 continue;
             };
             match name.as_str() {
@@ -1144,7 +1153,7 @@ mod tests {
         let mut payloads = Vec::new();
 
         let err = locator
-            .follow("t:1", |payload: u32| {
+            .follow("t:1", PROFILE, |payload: u32| {
                 payloads.push(payload);
                 true
             })
@@ -1161,17 +1170,32 @@ mod tests {
             request.head
         );
         payloads.clear();
-        let stopped = locator.follow("t:1", |payload: u32| {
+        let stopped = locator.follow("t:1", PROFILE, |payload: u32| {
             payloads.push(payload);
             false
         });
         assert_eq!(stopped, Ok(()));
         assert_eq!(payloads, [1]);
 
+        // The stream of a profile ends once the locator finds another one.
+        payloads.clear();
+        let other = "0".repeat(PROFILE_ID_LENGTH);
+        let switched = locator.follow("t:1", PROFILE, |payload: u32| {
+            payloads.push(payload);
+            locator.set_profile(&other);
+            true
+        });
+        assert_eq!(switched, Ok(()));
+        assert_eq!(payloads, [1]);
+        assert_eq!(locator.follow("t:1", PROFILE, |_: u32| true), Ok(()));
+
         // A stream that refuses the topic fails at once, rather than
         // waiting on its heartbeats.
         let refused = Desktop::new(PROFILE, refused_topic);
-        let err = refused.locator().follow("t:1", |_: u32| true).unwrap_err();
+        let err = refused
+            .locator()
+            .follow("t:1", PROFILE, |_: u32| true)
+            .unwrap_err();
         assert_eq!(err, "Projects are unavailable");
     }
 
