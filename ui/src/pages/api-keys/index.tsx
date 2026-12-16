@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Link } from 'react-router-dom';
-import { hasActiveLicense, isFreeLicense } from '@/lib/license';
 import { components, UserRole } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -25,7 +24,6 @@ import { useCanManageAPIKeys, useIsAdmin } from '@/contexts/AuthContext';
 import { RoleBadge } from '@/components/project/RoleBadge';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useLicense } from '@/hooks/useLicense';
 import dayjs from '@/lib/dayjs';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
@@ -52,7 +50,6 @@ import { I18nTemplate } from '@/i18n/I18nTemplate';
 
 type APIKey = components['schemas']['APIKey'];
 type APIKeyAccess = components['schemas']['APIKeyAccess'];
-const COMMUNITY_API_KEY_LIMIT = 2;
 
 /** Roles from lowest to highest. */
 const ROLE_RANK: string[] = [
@@ -240,7 +237,6 @@ export default function APIKeysPage() {
 
 function APIKeysList() {
   const config = useConfig();
-  const license = useLicense();
   const isAdmin = useIsAdmin();
   const canManage = useCanManageAPIKeys();
   const { ts } = useI18n();
@@ -255,10 +251,6 @@ function APIKeysList() {
   const [editingKey, setEditingKey] = useState<APIKey | null>(null);
   const [deletingKey, setDeletingKey] = useState<APIKey | null>(null);
   const [rotatingKey, setRotatingKey] = useState<APIKey | null>(null);
-  const activeLicense = hasActiveLicense(license);
-  const communityLimitReached =
-    !activeLicense && apiKeys.length >= COMMUNITY_API_KEY_LIMIT;
-  const freePlan = isFreeLicense(license);
 
   // Set page title
   useEffect(() => {
@@ -359,7 +351,6 @@ function APIKeysList() {
             size="sm"
             variant="primary"
             className="h-8"
-            disabled={communityLimitReached}
           >
             <Plus className="h-4 w-4 mr-1.5" />
             <I18nText text={'Create API Key'} />
@@ -370,40 +361,6 @@ function APIKeysList() {
       {error && (
         <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">
           {error}
-        </div>
-      )}
-
-      {communityLimitReached && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-foreground"
-        >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div>
-            <p className="font-medium">
-              <I18nText
-                text={
-                  freePlan
-                    ? 'The Free plan supports up to 2 API keys.'
-                    : 'Community installs can manage up to 2 API keys.'
-                }
-              />
-            </p>
-            <p className="mt-1">
-              <I18nText
-                text={
-                  freePlan
-                    ? 'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.'
-                    : 'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.'
-                }
-              />
-            </p>
-            {isAdmin && (
-              <Link to="/settings" className="mt-2 inline-block underline">
-                <I18nText text="Plan & features" />
-              </Link>
-            )}
-          </div>
         </div>
       )}
 

@@ -41,9 +41,6 @@ export const baseEnglish = {
   'Incident routing': 'Incident routing',
   'Open and resolve incidents when workflows fail.':
     'Open and resolve incidents when workflows fail.',
-  'More API keys': 'More API keys',
-  'Create API keys beyond the Community limit of two.':
-    'Create API keys beyond the Community limit of two.',
   'License status updated.': 'License status updated.',
   Included: 'Included',
   'Setup guide': 'Setup guide',
@@ -434,8 +431,6 @@ export const baseEnglish = {
   'Commit Message': 'Commit Message',
   community: 'community',
   'Community Edition': 'Community Edition',
-  'Community installs can manage up to 2 API keys.':
-    'Community installs can manage up to 2 API keys.',
   'Complete task': 'Complete task',
   completed: 'completed',
   'Page not found': 'Page not found',
@@ -763,8 +758,6 @@ export const baseEnglish = {
   'Execution history was not found.': 'Execution history was not found.',
   'Execution:': 'Execution:',
   Executions: 'Executions',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.',
   'Existing open incidents still resolve when the workflow recovers.':
     'Existing open incidents still resolve when the workflow recovers.',
   'exit codes:': 'exit codes:',
@@ -3163,10 +3156,6 @@ export const baseEnglish = {
   'Connect and start trial': 'Connect and start trial',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console stops monitoring this server, and its free slot becomes available to another server.',
-  'The Free plan supports up to 2 API keys.':
-    'The Free plan supports up to 2 API keys.',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.',
   'Public URL': 'Public URL',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.',

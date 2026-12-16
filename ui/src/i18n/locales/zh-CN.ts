@@ -42,9 +42,6 @@ export const baseChinese = {
   'Incident routing': '事件路由',
   'Open and resolve incidents when workflows fail.':
     '在工作流失败时创建并处理事件。',
-  'More API keys': '更多 API 密钥',
-  'Create API keys beyond the Community limit of two.':
-    '创建超过社区版两个上限的 API 密钥。',
   'License status updated.': '许可证状态已更新。',
   Included: '已包含',
   'Setup guide': '设置指南',
@@ -426,8 +423,6 @@ export const baseChinese = {
   'Commit Message': '提交信息',
   community: '社区',
   'Community Edition': '社区版',
-  'Community installs can manage up to 2 API keys.':
-    '社区版最多可管理 2 个 API 密钥。',
   'Complete task': '完成任务',
   completed: '已完成',
   'Page not found': '页面不存在',
@@ -746,8 +741,6 @@ export const baseChinese = {
   'Execution history was not found.': '未找到执行历史。',
   'Execution:': '执行:',
   Executions: '执行',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    '现有密钥保持有效，但在撤销额外密钥或配置许可证之前，新密钥的创建将被阻止。',
   'Existing open incidents still resolve when the workflow recovers.':
     '当工作流恢复时，现有的未解决事件仍会解决。',
   'exit codes:': '退出代码:',
@@ -3073,10 +3066,6 @@ export const baseChinese = {
   'Connect and start trial': '连接并开始试用',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console 将停止监控此服务器，其免费名额可供其他服务器使用。',
-  'The Free plan supports up to 2 API keys.':
-    '免费套餐最多支持 2 个 API 密钥。',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    '现有密钥保持有效。撤销一个密钥即可创建新密钥，或升级到 Team 或 Pro 以取消此限制。',
   'Public URL': '公共 URL',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     '通过 Dagu Cloud 接收来自互联网服务（如 GitHub 或 Stripe）的 Webhook。此服务器离线时，投递会在 Dagu Cloud 中等待最多 7 天。',

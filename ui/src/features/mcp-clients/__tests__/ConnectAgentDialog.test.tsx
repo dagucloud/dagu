@@ -166,7 +166,7 @@ describe('ConnectAgentDialog', () => {
 
   it('shows why the server refused the key', async () => {
     api.POST.mockResolvedValue({
-      error: { message: 'Community installs can manage up to 2 API keys.' },
+      error: { message: 'API key management is not available' },
     });
     renderDialog();
 
@@ -174,7 +174,7 @@ describe('ConnectAgentDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create key' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Community installs can manage up to 2 API keys.'
+      'API key management is not available'
     );
     expect(screen.getByRole('link', { name: 'Open API keys' })).toHaveAttribute(
       'href',

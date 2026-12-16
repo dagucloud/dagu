@@ -43,9 +43,6 @@ export const baseJapanese = {
   'Incident routing': 'インシデントルーティング',
   'Open and resolve incidents when workflows fail.':
     'ワークフローの失敗に応じてインシデントを作成・解決します。',
-  'More API keys': 'APIキー数の拡張',
-  'Create API keys beyond the Community limit of two.':
-    'Communityの上限である2個を超えてAPIキーを作成できます。',
   'License status updated.': 'ライセンス状態を更新しました。',
   Included: '利用可能',
   'Setup guide': '設定ガイド',
@@ -440,8 +437,6 @@ export const baseJapanese = {
   'Commit Message': 'コミットメッセージ',
   community: 'コミュニティ',
   'Community Edition': 'コミュニティエディション',
-  'Community installs can manage up to 2 API keys.':
-    'コミュニティ版では最大2つのAPIキーを管理できます。',
   'Complete task': 'タスクを完了',
   completed: '完了',
   'Page not found': 'ページが見つかりません',
@@ -772,8 +767,6 @@ export const baseJapanese = {
   'Execution history was not found.': '実行履歴が見つかりませんでした。',
   'Execution:': '実行:',
   Executions: '実行',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    '既存のキーは有効のままですが、追加のキーが失効するかライセンスが設定されるまで、新しいキーの作成はブロックされます。',
   'Existing open incidents still resolve when the workflow recovers.':
     'ワークフローが回復すると、既存の未解決インシデントも解決されます。',
   'exit codes:': '終了コード:',
@@ -3193,10 +3186,6 @@ export const baseJapanese = {
   'Connect and start trial': '接続してトライアルを開始',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console はこのサーバーの監視を停止し、無料枠は他のサーバーで使えるようになります。',
-  'The Free plan supports up to 2 API keys.':
-    '無料プランでは最大2つのAPIキーを管理できます。',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    '既存のキーは有効のままです。キーを 1 つ失効させると新しいキーを作成できます。Team または Pro に移行すると上限がなくなります。',
   'Public URL': '公開 URL',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     'Dagu Cloud を通じて、GitHub や Stripe などインターネット上のサービスから Webhook を受け取ります。このサーバーがオフラインの間、配信は Dagu Cloud で最大 7 日間待機します。',

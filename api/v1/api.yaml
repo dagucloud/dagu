@@ -724,7 +724,7 @@ paths:
 
     post:
       summary: "Create API key"
-      description: "Full key returned only in this response. Community edition installs can create up to 2 API keys."
+      description: "Full key returned only in this response."
       operationId: "createAPIKey"
       tags:
         - "api-keys"
@@ -1138,7 +1138,7 @@ paths:
   /service-accounts/{serviceAccountId}/keys:
     post:
       summary: "Create service account key"
-      description: "Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys. Community edition installs can create up to 2 API keys in all."
+      description: "Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys."
       operationId: "createServiceAccountKey"
       tags:
         - "service-accounts"

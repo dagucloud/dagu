@@ -43,9 +43,6 @@ export const baseFrench = {
   'Incident routing': 'Routage des incidents',
   'Open and resolve incidents when workflows fail.':
     'Ouvrir et résoudre des incidents quand des workflows échouent.',
-  'More API keys': 'Plus de clés d’API',
-  'Create API keys beyond the Community limit of two.':
-    'Créer des clés d’API au-delà des deux autorisées par l’édition Community.',
   'License status updated.': 'Statut de la licence mis à jour.',
   Included: 'Inclus',
   'Setup guide': 'Guide de configuration',
@@ -446,8 +443,6 @@ export const baseFrench = {
   'Commit Message': 'Message de commit',
   community: 'community',
   'Community Edition': 'Édition Community',
-  'Community installs can manage up to 2 API keys.':
-    'Les installations Community peuvent gérer jusqu’à 2 clés d’API.',
   'Complete task': 'Terminer la tâche',
   completed: 'terminé',
   'Page not found': 'Page introuvable',
@@ -786,8 +781,6 @@ export const baseFrench = {
   'Execution history was not found.': 'Historique d’exécution introuvable.',
   'Execution:': 'Exécution\u00a0:',
   Executions: 'Exécutions',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    'Les clés existantes restent actives, mais la création de nouvelles clés est bloquée jusqu’à ce que les clés en trop soient révoquées ou qu’une licence soit configurée.',
   'Existing open incidents still resolve when the workflow recovers.':
     'Les incidents déjà ouverts sont tout de même résolus quand le workflow se rétablit.',
   'exit codes:': 'codes de sortie\u00a0:',
@@ -3251,10 +3244,6 @@ export const baseFrench = {
   'Connect and start trial': 'Connecter et démarrer l’essai',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console cesse de superviser ce serveur, et sa place gratuite devient disponible pour un autre serveur.',
-  'The Free plan supports up to 2 API keys.':
-    'L’offre gratuite permet jusqu’à 2 clés d’API.',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    'Les clés existantes restent actives. Révoquez une clé pour en créer une autre, ou passez à l’offre Team ou Pro pour lever la limite.',
   'Public URL': 'URL publique',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     'Recevoir via Dagu Cloud des webhooks de services sur Internet, comme GitHub ou Stripe. Les livraisons y restent en attente jusqu’à 7 jours tant que ce serveur est hors ligne.',
