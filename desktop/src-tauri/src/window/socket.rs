@@ -111,6 +111,12 @@ pub(crate) enum DesktopRoute {
     Bind,
 }
 
+/// The administrators that a bind accepts.
+#[derive(Deserialize)]
+struct Administrators {
+    usernames: Vec<String>,
+}
+
 /// The desktop user that a setup or bind bound.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -634,6 +640,25 @@ impl Locator {
         }
         serde_json::from_slice(&reply)
             .map_err(|err| unanswered(tf("socket.badAnswer", &[("err", &err)])))
+    }
+
+    /// Returns the usernames of the administrators that a bind accepts, or
+    /// why the server does not name them, as a server of an earlier version
+    /// does not.
+    pub(crate) fn desktop_administrators(&self) -> Result<Vec<String>, String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/desktop/administrators",
+            connection.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
+            .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        serde_json::from_slice::<Administrators>(&reply)
+            .map(|administrators| administrators.usernames)
+            .map_err(|err| tf("socket.badAnswer", &[("err", &err)]))
     }
 
     /// Returns a checked connection to the server, with the server and its
