@@ -9,6 +9,7 @@ import {
   CreateAPIKeyRequestAttributionClass,
   UserRole,
 } from '@/api/v1/schema';
+import { CommandBlock, Step } from '@/components/SetupSteps';
 import { defaultWorkspaceAccess } from '@/components/WorkspaceAccessEditor';
 import { Button } from '@/components/ui/button';
 import {
@@ -29,7 +30,6 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { CommandBlock, Step } from '@/features/workers/add-worker/parts';
 import { useClient, useQuery } from '@/hooks/api';
 import { usePageVisible } from '@/hooks/usePageVisible';
 import { useI18n } from '@/i18n/I18nProvider';
