@@ -138,15 +138,17 @@ dismisses the error.
   in the welcome panel or Settings → Notifications, asks the OS for
   permission. Once the user answered, the same button opens the OS
   settings of the app's notifications.
-- The notification of a run has the buttons Mute Workflow and, when the
-  run's DAG is in a workspace, Mute Workspace. A muted workflow or
-  workspace tells of no run, nor counts in a shared notification; the tray
-  lists its runs still. A mute says so in a notification: its Unmute
+- The notification of a run has the buttons Mute Workflow and Mute
+  Project. A muted workflow or project tells of no run, nor counts in a
+  shared notification; the tray lists its runs still. A mute says so in a
+  notification, which names a project by its display name: its Unmute
   button undoes the mute at once, and a click on it opens Settings →
-  Notifications. There, the muted workflows and workspaces each have an
+  Notifications. There, the muted workflows and projects each have an
   Unmute button. Each profile has its own mutes, and a button mutes in
   the profile of its notification, also after a switch. The switches of
-  the statuses hold for every profile.
+  the statuses hold for every profile. A workspace that an earlier
+  version muted stays muted as the project that migration made of it,
+  which has its name.
 - Pause Schedules and Resume Schedules in Settings and the tray share
   one scheduler state. A pause keeps the service running and allows
   manual and webhook runs. The web UI shows "Paused from Dagu Desktop".
@@ -852,10 +854,9 @@ instruction.
   the run activity once the stream opens, and again only after a change of
   a run that it lists or that newly waits or failed, at most every 5
   seconds. While no run changes, neither costs anything. A stream that
-  ends is opened again after 10 seconds. A change names the workspace of
-  its run, which the server reads from the labels it already holds; the
-  app reads its mutes from the settings file only for changes it tells
-  of.
+  ends is opened again after 10 seconds. A change names the project of
+  its run, the one that the stream follows; the app reads its mutes from
+  the settings file only for changes it tells of.
 - On Linux, lingering keeps the user's systemd manager running with no
   session, a few megabytes of memory and no CPU while idle. The host and
   `start-all` keep running after logout as they do while the user is

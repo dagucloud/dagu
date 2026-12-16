@@ -13,7 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // runNoticeLimit bounds the changes kept, and so the size of one read: about
@@ -61,10 +61,20 @@ func (a *API) dagRunNotices(ctx context.Context) api.DAGRunNotices {
 		service[name] = struct{}{}
 	}
 	filter := a.workspaceFilterForContext(ctx)
-	return a.runNotices.read(func(name string, labels ir.Labels) bool {
+	notices := a.runNotices.read(func(name string, labels ir.Labels) bool {
 		_, isService := service[name]
 		return !isService && filter.MatchesLabels(labels)
 	})
+	// The notices are those of the project that ctx addresses.
+	own := project.Project{Name: project.DefaultName, DisplayName: project.DefaultName}
+	if access, ok := projectScopeFrom(ctx); ok {
+		own = access.Project
+	}
+	for i := range notices.Changes {
+		notices.Changes[i].Project = own.Name
+		notices.Changes[i].ProjectDisplayName = own.DisplayName
+	}
+	return notices
 }
 
 // runNotices keeps the latest changes of root runs that the run events tell
@@ -113,12 +123,10 @@ func (n *runNotices) record(changes []*eventstore.DAGRunStatusSnapshot) {
 				run.Error = &message
 			}
 		}
-		labels := ir.NewLabels(status.Labels)
-		notice := api.DAGRunNotice{ChangedAt: n.last, Run: run}
-		if name, ok := workspace.WorkspaceNameFromLabels(labels); ok {
-			notice.Workspace = &name
-		}
-		n.changes = append(n.changes, runNotice{notice: notice, labels: labels})
+		n.changes = append(n.changes, runNotice{
+			notice: api.DAGRunNotice{ChangedAt: n.last, Run: run},
+			labels: ir.NewLabels(status.Labels),
+		})
 	}
 	if extra := len(n.changes) - runNoticeLimit; extra > 0 {
 		n.changes = slices.Delete(n.changes, 0, extra)

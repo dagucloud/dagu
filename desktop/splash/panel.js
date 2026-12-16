@@ -20,7 +20,7 @@ function showNotifications({
   settings,
   muted,
   mutedWorkflows,
-  mutedWorkspaces,
+  mutedProjects,
 }) {
   const hint = element('notifications-hint');
   const button = element('notifications');
@@ -40,7 +40,7 @@ function showNotifications({
   for (const status of switches) {
     status.checked = !muted.includes(status.dataset.status);
   }
-  showMuted(mutedWorkflows, mutedWorkspaces);
+  showMuted(mutedWorkflows, mutedProjects);
   revealNotifications();
 }
 
@@ -58,12 +58,12 @@ window.addEventListener('dagu:notifications', () => {
   revealNotifications();
 });
 
-// Lists the workflows and workspaces whose notifications are muted, each
+// Lists the workflows and projects whose notifications are muted, each
 // with a button that unmutes it, on a page with the list. A focused button
 // stays focused when its row is drawn again; when its row is gone, as after
 // an unmute, the focus moves to the row that takes its place, or to the
 // heading of an empty list.
-function showMuted(workflows, workspaces) {
+function showMuted(workflows, projects) {
   const heading = element('muted');
   if (!heading) return;
   const t = desktopText.t;
@@ -72,7 +72,7 @@ function showMuted(workflows, workspaces) {
   const focused = shown[index]?.dataset;
   const rows = [
     ...workflows.map((name) => ({ kind: 'workflow', name })),
-    ...workspaces.map((name) => ({ kind: 'workspace', name })),
+    ...projects.map((name) => ({ kind: 'project', name })),
   ].map(({ kind, name }) => {
     const title = document.createElement('span');
     title.className = 'muted-name';

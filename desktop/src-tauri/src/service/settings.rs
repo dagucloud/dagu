@@ -34,10 +34,14 @@ const NOTIFICATIONS: &str = "notifications";
 const LOCALE: &str = "locale";
 const MUTED: &str = "muted";
 const MUTED_WORKFLOWS: &str = "mutedWorkflows";
+const MUTED_PROJECTS: &str = "mutedProjects";
+/// The member in which an earlier version kept the workspaces whose runs
+/// had no notices. Migration names the project of each workspace after it,
+/// so each name is that of a muted project.
 const MUTED_WORKSPACES: &str = "mutedWorkspaces";
 /// The members of the notifications that belong to the profile, as the
 /// names that they hold are the profile's.
-const PROFILE_MUTES: [&str; 2] = [MUTED_WORKFLOWS, MUTED_WORKSPACES];
+const PROFILE_MUTES: [&str; 3] = [MUTED_WORKFLOWS, MUTED_PROJECTS, MUTED_WORKSPACES];
 
 /// Orders the updates of this process, which share a temporary file name.
 static UPDATES: Mutex<()> = Mutex::new(());
@@ -82,15 +86,42 @@ impl Settings {
 
 /// The notifications that the user turned off.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(from = "StoredNotifications")]
 pub(crate) struct Notifications {
     /// The keys of the statuses of the runs whose notices are off. A status
     /// that the app tells of later starts on.
     pub(crate) muted: Vec<String>,
     /// The workflows of the profile whose runs have no notices, by name.
     pub(crate) muted_workflows: Vec<String>,
-    /// The workspaces of the profile whose runs have no notices, by name.
-    pub(crate) muted_workspaces: Vec<String>,
+    /// The projects of the profile whose runs have no notices, by name.
+    pub(crate) muted_projects: Vec<String>,
+}
+
+/// The notifications as the settings file holds them.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct StoredNotifications {
+    muted: Vec<String>,
+    muted_workflows: Vec<String>,
+    muted_projects: Vec<String>,
+    /// The workspaces that an earlier version muted, each a muted project.
+    muted_workspaces: Vec<String>,
+}
+
+impl From<StoredNotifications> for Notifications {
+    fn from(stored: StoredNotifications) -> Self {
+        let mut muted_projects = stored.muted_projects;
+        for name in stored.muted_workspaces {
+            if !muted_projects.contains(&name) {
+                muted_projects.push(name);
+            }
+        }
+        Self {
+            muted: stored.muted,
+            muted_workflows: stored.muted_workflows,
+            muted_projects,
+        }
+    }
 }
 
 /// The runs of a profile whose notices the user can mute together.
@@ -99,18 +130,17 @@ pub(crate) struct Notifications {
 pub(crate) enum Source {
     /// The runs of the workflow with the name.
     Workflow(String),
-    /// The runs of the workflows in the workspace with the name.
-    Workspace(String),
+    /// The runs of the workflows of the project with the name.
+    Project(String),
 }
 
 impl Notifications {
     /// Reports whether the user muted the notices of the runs of the
-    /// workflow name, in the workspace when it has one.
-    pub(crate) fn mutes(&self, name: &str, workspace: Option<&str>) -> bool {
+    /// workflow name, of the project when it is known.
+    pub(crate) fn mutes(&self, name: &str, project: Option<&str>) -> bool {
         self.muted_workflows.iter().any(|muted| muted == name)
-            || workspace.is_some_and(|workspace| {
-                self.muted_workspaces.iter().any(|muted| muted == workspace)
-            })
+            || project
+                .is_some_and(|project| self.muted_projects.iter().any(|muted| muted == project))
     }
 }
 
@@ -274,7 +304,7 @@ pub(crate) fn set_muted(
 ) {
     let (member, name) = match source {
         Source::Workflow(name) => (MUTED_WORKFLOWS, name),
-        Source::Workspace(name) => (MUTED_WORKSPACES, name),
+        Source::Project(name) => (MUTED_PROJECTS, name),
     };
     let resting = profile
         .filter(|profile| Some(*profile) != profile_id(settings))
@@ -284,6 +314,13 @@ pub(crate) fn set_muted(
         Some(id) => object_in(object_in(settings, OTHER_PROFILES), &id),
         None => object_in(settings, NOTIFICATIONS),
     };
+    // The workspaces that an earlier version muted become muted projects,
+    // so that an unmute of one leaves no mute of the workspace behind.
+    if let Some(Value::Array(workspaces)) = mutes.remove(MUTED_WORKSPACES) {
+        for workspace in workspaces.iter().filter_map(Value::as_str) {
+            set_listed(mutes, MUTED_PROJECTS, workspace, true);
+        }
+    }
     set_listed(mutes, member, name, muted);
 }
 
@@ -360,7 +397,7 @@ pub(crate) fn start_after_quit(settings: &mut Map<String, Value>) -> bool {
 
 /// Records profile as the desktop profile. The binding of the desktop user
 /// names the users folder of a profile, the kept credentials come from its
-/// environment, and the muted workflows and workspaces are its own, so they
+/// environment, and the muted workflows and projects are its own, so they
 /// stay with their profile: when the profile ID changes, the profile before
 /// keeps them in `otherProfiles` under its ID, and profile takes back those
 /// that it kept there. It returns the profile before, as it was recorded.
@@ -565,23 +602,25 @@ mod tests {
         assert_eq!(read(&path).unwrap().notifications.muted, ["aborted"]);
     }
 
-    // A run is muted by its workflow or its workspace, until the user
+    /// Returns the notifications that settings hold, as the app reads them.
+    fn notifications_of(settings: &Map<String, Value>) -> Notifications {
+        serde_json::from_value::<Settings>(Value::Object(settings.clone()))
+            .unwrap()
+            .notifications
+    }
+
+    // A run is muted by its workflow or its project, until the user
     // unmutes that one.
     #[test]
-    fn mutes_silence_a_workflow_or_a_workspace() {
+    fn mutes_silence_a_workflow_or_a_project() {
         let workflow = Source::Workflow("etl".to_owned());
-        let workspace = Source::Workspace("ops".to_owned());
+        let project = Source::Project("ops".to_owned());
         let mut settings = Map::new();
         set_muted(&mut settings, None, &workflow, true);
-        set_muted(&mut settings, None, &workspace, true);
+        set_muted(&mut settings, None, &project, true);
         set_muted(&mut settings, None, &workflow, true);
-        let read = |settings: &Map<String, Value>| {
-            serde_json::from_value::<Settings>(Value::Object(settings.clone()))
-                .unwrap()
-                .notifications
-        };
 
-        let muted = read(&settings);
+        let muted = notifications_of(&settings);
         assert_eq!(muted.muted_workflows, ["etl"]);
         assert!(muted.mutes("etl", None));
         assert!(muted.mutes("report", Some("ops")));
@@ -589,9 +628,40 @@ mod tests {
 
         set_muted(&mut settings, None, &workflow, false);
 
-        let muted = read(&settings);
+        let muted = notifications_of(&settings);
         assert!(!muted.mutes("etl", None));
         assert!(muted.mutes("etl", Some("ops")));
+    }
+
+    // A workspace that an earlier version muted mutes the project that
+    // migration made of it, which has its name, until the user unmutes that
+    // project.
+    #[test]
+    fn a_muted_workspace_mutes_its_project() {
+        let mut settings = serde_json::json!({"notifications": {
+            "mutedProjects": ["data"],
+            "mutedWorkspaces": ["ops", "data"],
+        }})
+        .as_object()
+        .unwrap()
+        .clone();
+
+        let muted = notifications_of(&settings);
+        assert_eq!(muted.muted_projects, ["data", "ops"]);
+        assert!(muted.mutes("etl", Some("ops")));
+
+        set_muted(
+            &mut settings,
+            None,
+            &Source::Project("ops".to_owned()),
+            false,
+        );
+
+        assert_eq!(
+            settings[NOTIFICATIONS],
+            serde_json::json!({"mutedProjects": ["data"]})
+        );
+        assert!(!notifications_of(&settings).mutes("etl", Some("ops")));
     }
 
     #[test]
@@ -674,7 +744,7 @@ mod tests {
         set_muted(
             &mut settings,
             Some("shell"),
-            &Source::Workspace("ops".to_owned()),
+            &Source::Project("ops".to_owned()),
             true,
         );
         assert_eq!(settings[NOTIFICATIONS], json!({"muted": ["succeeded"]}));
@@ -686,7 +756,7 @@ mod tests {
         assert_eq!(settings[PROFILE]["credentials"], json!(["DAGU_A"]));
         assert_eq!(
             settings[NOTIFICATIONS],
-            json!({"muted": ["succeeded"], "mutedWorkflows": ["etl"], "mutedWorkspaces": ["ops"]})
+            json!({"muted": ["succeeded"], "mutedWorkflows": ["etl"], "mutedProjects": ["ops"]})
         );
         assert_eq!(
             settings[OTHER_PROFILES],
@@ -705,7 +775,7 @@ mod tests {
                 "desktopUser": shell_user,
                 "credentials": ["DAGU_A"],
                 "mutedWorkflows": ["etl"],
-                "mutedWorkspaces": ["ops"],
+                "mutedProjects": ["ops"],
             }})
         );
     }

@@ -21730,12 +21730,17 @@ components:
           description: "When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back."
         run:
           $ref: "#/components/schemas/DAGRunActivityRun"
-        workspace:
+        project:
           type: string
-          description: "The workspace of the run's DAG, from its `workspace` label; absent when the DAG has none"
+          description: "The name of the run's project"
+        projectDisplayName:
+          type: string
+          description: "The display name of the run's project, which text that names the project shows"
       required:
         - changedAt
         - run
+        - project
+        - projectDisplayName
 
     DAGRunChange:
       type: object
