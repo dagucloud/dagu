@@ -50,6 +50,7 @@ func (a *API) ListSyncGitHubAccounts(ctx context.Context, _ api.ListSyncGitHubAc
 	}
 	resp.CloudConnected = true
 	resp.ConsoleUrl = ptrOf(a.cloud.GitHubPage())
+	resp.InstallUrl = ptrOf(a.cloud.GitHubInstall())
 	accounts, err := a.githubAccounts(ctx)
 	if err != nil {
 		return nil, err

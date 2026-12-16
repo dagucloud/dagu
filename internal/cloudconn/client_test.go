@@ -99,6 +99,41 @@ func TestGitHubRepositories(t *testing.T) {
 	assert.Equal(t, "acme/repo-1-0", repositories[0].FullName)
 }
 
+// Dagu Console's GitHub pages name the server's workspace, so that a
+// session in another workspace is asked to switch first.
+func TestGitHubPages(t *testing.T) {
+	t.Parallel()
+	client := New(func() (license.CloudCredentials, bool) {
+		return license.CloudCredentials{CloudURL: "https://console.example/", WorkspaceID: "ws-1"}, true
+	})
+	assert.Equal(t, "https://console.example/settings/github?ws=ws-1", client.GitHubPage())
+	assert.Equal(t, "https://console.example/settings/github/install?ws=ws-1", client.GitHubInstall())
+
+	assert.Empty(t, New(func() (license.CloudCredentials, bool) {
+		return license.CloudCredentials{}, false
+	}).GitHubInstall(), "a server not connected to Dagu Cloud")
+}
+
+// The admin follows an account's configure URL as GitHub's page, so the
+// list keeps it only on GitHub.
+func TestListKeepsOnlyGitHubConfigureURLs(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"provider":"github","account":"acme","configure_url":"https://github.com/settings/installations/7"},` +
+			`{"provider":"github","account":"script","configure_url":"javascript:alert(1)"},` +
+			`{"provider":"github","account":"lookalike","configure_url":"https://github.com.example/settings"}]`))
+	}))
+	t.Cleanup(server.Close)
+
+	accounts, err := newTestClient(server.URL).List(t.Context())
+	require.NoError(t, err)
+	var urls []string
+	for _, account := range accounts {
+		urls = append(urls, account.ConfigureURL)
+	}
+	assert.Equal(t, []string{"https://github.com/settings/installations/7", "", ""}, urls)
+}
+
 func newTestClient(cloudURL string) *Client {
 	return New(func() (license.CloudCredentials, bool) {
 		return license.CloudCredentials{CloudURL: cloudURL, LicenseID: "lic-1", ServerID: "srv-1", HeartbeatSecret: "secret"}, true

@@ -1226,9 +1226,12 @@ Rules:
   only.
 - An admin reads the GitHub accounts that Dagu Cloud holds for the
   server's workspace, `GET /sync/github-accounts`, each with the project's
-  connection to it and, when Dagu Cloud names it, `configureUrl`, the
-  GitHub page where the account's owner chooses the repositories that the
-  app reaches. An admin also reads the repositories an account reaches,
+  connection to it and, when Dagu Cloud names a page of GitHub,
+  `configureUrl`, where the account's owner chooses the repositories that
+  the app reaches. The answer also gives `consoleUrl`, Dagu Console's page
+  of the workspace's GitHub accounts, and `installUrl`, which starts
+  linking one on GitHub. Both name the server's workspace, so Dagu Console
+  asks a person signed in to another workspace to switch first. An admin also reads the repositories an account reaches,
   `GET /sync/github-accounts/{accountId}/repositories`, up to 1,000.
   `POST /sync/github-accounts/{accountId}/connection` adds an account to
   the project as the connection `github-<login>`, with a number added when
@@ -1244,9 +1247,9 @@ Rules:
   repositories, whose default branch becomes the branch. The list links
   to `configureUrl`, or else to Dagu Console, to choose the repositories
   the app reaches. Without a Dagu Cloud connection the dialog names the
-  settings page that makes one, and with no GitHub account it links to
-  Dagu Console's page that links one. It reads the accounts and the
-  repositories again when the window regains focus.
+  settings page that makes one. It links a GitHub account through
+  `installUrl`, with a button when the workspace has none, and reads the
+  accounts and the repositories again when the window regains focus.
 - A first setup publishes edits unless the admin turns that off, folds
   the folder, commit author, auto-sync, and node inventory options, and
   shows no switch that turns the sync off.
