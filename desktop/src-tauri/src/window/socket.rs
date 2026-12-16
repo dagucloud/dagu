@@ -579,10 +579,16 @@ impl Locator {
 
     /// Creates an API key named name for the MCP surface with role, as the
     /// desktop user, and returns its secret. It first deletes the keys of
-    /// that name, which earlier setups of the client made. Only the app
-    /// sends these requests; the window refuses them to pages.
+    /// that name, which earlier setups of the client made, and of the names
+    /// retired. Only the app sends these requests; the window refuses them
+    /// to pages.
     #[cfg(unix)]
-    pub(crate) fn create_mcp_key(&self, name: &str, role: &str) -> Result<String, String> {
+    pub(crate) fn create_mcp_key(
+        &self,
+        name: &str,
+        role: &str,
+        retired: &[&str],
+    ) -> Result<String, String> {
         let send = |method: &str, route: &str, body: &[u8]| -> Result<(u16, Vec<u8>), String> {
             let connection = self.connect().map_err(|err| err.0)?;
             let target = format!("{}/{route}", connection.api_path.trim_end_matches('/'));
@@ -595,7 +601,11 @@ impl Locator {
             return Err(api_message(&reply, status));
         }
         let keys: ApiKeys = serde_json::from_slice(&reply).map_err(badly)?;
-        for key in keys.api_keys.iter().filter(|key| key.name == name) {
+        for key in keys
+            .api_keys
+            .iter()
+            .filter(|key| key.name == name || retired.contains(&key.name.as_str()))
+        {
             if !is_route_id(&key.id) {
                 return Err("Dagu listed an API key with an invalid ID.".to_owned());
             }

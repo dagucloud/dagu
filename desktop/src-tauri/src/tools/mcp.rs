@@ -42,6 +42,14 @@ const CLAUDE_DESKTOP_FILE: &str = ".config/Claude/claude_desktop_config.json";
 const VS_CODE_FOLDER: &str = "Library/Application Support/Code/User";
 #[cfg(not(target_os = "macos"))]
 const VS_CODE_FOLDER: &str = ".config/Code/User";
+const COPILOT: &str = "copilot";
+/// What releases before VS Code read GitHub Copilot's servers set up for
+/// VS Code: a key of this name, and the `dagu` server of VS_CODE_FILE in
+/// VS_CODE_FOLDER. Setting up GitHub Copilot retires both, so that VS Code
+/// calls Dagu only with that setup's key and role.
+const VS_CODE_KEY: &str = "VS Code (Dagu Desktop)";
+const VS_CODE_FILE: &str = "mcp.json";
+const VS_CODE_SERVERS: &str = "servers";
 
 /// Orders the setups of this process, so that a setup never writes a key
 /// that a later one deleted.
@@ -74,7 +82,7 @@ static CLIENTS: &[Client] = &[
     },
     // VS Code reads the servers of GitHub Copilot CLI too.
     Client {
-        id: "copilot",
+        id: COPILOT,
         name: "GitHub Copilot",
         files: &[".copilot/mcp-config.json"],
         folders: &[".copilot", VS_CODE_FOLDER],
@@ -277,19 +285,7 @@ impl Client {
     fn command(&self, data: &[u8]) -> Option<String> {
         match self.format {
             Format::Json(servers, _) => {
-                let config = parse_json(Some(data), servers).ok()?;
-                let command = config
-                    .object_value()?
-                    .object_value(servers)?
-                    .object_value(SERVER)?
-                    .get("command")?
-                    .value()?;
-                // opencode's command holds the arguments after the program.
-                let program = match command.as_array() {
-                    Some(parts) => parts.elements().into_iter().next()?,
-                    None => command,
-                };
-                program.as_string_lit()?.decoded_value().ok()
+                json_command(&parse_json(Some(data), servers).ok()?, servers)
             }
             Format::CodexToml => {
                 let config = parse_toml(Some(data)).ok()?;
@@ -502,8 +498,10 @@ fn set_up(
     let command =
         super::copy(desktop, source).map_err(|err| tf("error.copyDagu", &[("err", &err)]))?;
     let command = command.to_str().ok_or(t("mcp.notUtf8"))?;
+    let retires_vs_code = client.id == COPILOT;
+    let retired: &[&str] = if retires_vs_code { &[VS_CODE_KEY] } else { &[] };
     let key = locator
-        .create_mcp_key(&client.key_name(), role)
+        .create_mcp_key(&client.key_name(), role, retired)
         .map_err(|err| {
             tf(
                 "mcp.cannotCreateKey",
@@ -521,10 +519,44 @@ fn set_up(
             &[("path", &file.display()), ("err", &err)],
         )
     })?;
+    if retires_vs_code {
+        retire_vs_code_server(home, command)?;
+    }
     Ok(tf(
         "mcp.ready",
         &[("client", &client.name), ("role", &role)],
     ))
+}
+
+/// Removes the `dagu` server that runs command from VS Code's own servers
+/// in the home folder home, as an earlier release wrote it. A server of the
+/// user's own stays, as does a file that VS Code cannot read either.
+fn retire_vs_code_server(home: &Path, command: &str) -> Result<(), String> {
+    let file = home.join(VS_CODE_FOLDER).join(VS_CODE_FILE);
+    let file = fs::canonicalize(&file).unwrap_or(file);
+    let Some(config) = fs::read(&file)
+        .ok()
+        .and_then(|data| parse_json(Some(&data), VS_CODE_SERVERS).ok())
+    else {
+        return Ok(());
+    };
+    if json_command(&config, VS_CODE_SERVERS).as_deref() != Some(command) {
+        return Ok(());
+    }
+    if let Some(dagu) = config
+        .object_value()
+        .and_then(|config| config.object_value(VS_CODE_SERVERS))
+        .and_then(|servers| servers.get(SERVER))
+    {
+        dagu.remove();
+    }
+    let data = Config::Json(config).into_bytes()?;
+    service::write_private(&file, &data).map_err(|err| {
+        tf(
+            "error.cannotWrite",
+            &[("path", &file.display()), ("err", &err)],
+        )
+    })
 }
 
 /// Returns the JSON configuration data, which may hold comments and
@@ -571,6 +603,23 @@ fn parse_json(data: Option<&[u8]>, servers: &str) -> Result<CstRootNode, String>
         return Err(format!("{servers} has {SERVER} twice"));
     }
     Ok(config)
+}
+
+/// Returns the program that Dagu's server runs in the JSON configuration
+/// config, whose member servers holds its servers.
+fn json_command(config: &CstRootNode, servers: &str) -> Option<String> {
+    let command = config
+        .object_value()?
+        .object_value(servers)?
+        .object_value(SERVER)?
+        .get("command")?
+        .value()?;
+    // opencode's command holds the arguments after the program.
+    let program = match command.as_array() {
+        Some(parts) => parts.elements().into_iter().next()?,
+        None => command,
+    };
+    program.as_string_lit()?.decoded_value().ok()
 }
 
 /// Returns how many members of object have name.
@@ -671,8 +720,8 @@ mod tests {
         (home, desktop, written)
     }
 
-    /// Lists a key that an earlier setup of Cursor made, deletes it, and
-    /// creates KEY.
+    /// Lists the keys that earlier setups of Cursor and of VS Code made,
+    /// deletes them, and creates KEY.
     fn api_keys(request: &Received) -> Vec<u8> {
         let reply = |status: &str, body: &str| {
             format!(
@@ -685,9 +734,11 @@ mod tests {
         if head.starts_with("GET /api/v1/api-keys ") {
             reply(
                 "200 OK",
-                r#"{"apiKeys": [{"id": "old-1", "name": "Cursor (Dagu Desktop)"}, {"id": "k2", "name": "CI"}]}"#,
+                r#"{"apiKeys": [{"id": "old-1", "name": "Cursor (Dagu Desktop)"}, {"id": "k2", "name": "CI"}, {"id": "old-vs-code", "name": "VS Code (Dagu Desktop)"}]}"#,
             )
-        } else if head.starts_with("DELETE /api/v1/api-keys/old-1 ") {
+        } else if head.starts_with("DELETE /api/v1/api-keys/old-1 ")
+            || head.starts_with("DELETE /api/v1/api-keys/old-vs-code ")
+        {
             reply("204 No Content", "")
         } else if head.starts_with("POST /api/v1/api-keys ") {
             reply(
@@ -773,6 +824,62 @@ mod tests {
         // A switch of profile names the client, whose key stays with the
         // profile before.
         assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["Cursor"]);
+    }
+
+    // VS Code reads GitHub Copilot's servers, so setting up GitHub Copilot
+    // retires what an earlier release set up for VS Code: its key, and the
+    // server of the app's dagu in VS Code's own file. Other servers stay,
+    // one of the user's own named dagu included.
+    #[test]
+    fn set_up_of_copilot_retires_the_vs_code_setup() {
+        let desktop = Desktop::new(PROFILE, api_keys);
+        let copy = desktop.dir.0.join("bin/dagu");
+        let other = json!({"command": "other"});
+        for (command, kept) in [(copy.to_str().unwrap(), false), ("my-dagu", true)] {
+            let home = TestDir::new();
+            let source = home.0.join("app-dagu");
+            fs::write(&source, "dagu").unwrap();
+            let vs_code = home.0.join(VS_CODE_FOLDER).join(VS_CODE_FILE);
+            fs::create_dir_all(vs_code.parent().unwrap()).unwrap();
+            let dagu = json!({"type": "stdio", "command": command, "args": ["mcp"]});
+            let before = json!({"servers": {"other": other, "dagu": dagu}});
+            fs::write(&vs_code, before.to_string()).unwrap();
+
+            set_up(
+                &home.0,
+                &desktop.dir.0,
+                &source,
+                &desktop.locator(),
+                COPILOT,
+                "viewer",
+            )
+            .unwrap();
+
+            let heads: Vec<_> = desktop
+                .received
+                .try_iter()
+                .map(|request| request.head.lines().next().unwrap().to_owned())
+                .collect();
+            assert_eq!(
+                heads,
+                [
+                    "GET /api/v1/api-keys HTTP/1.1",
+                    "DELETE /api/v1/api-keys/old-vs-code HTTP/1.1",
+                    "POST /api/v1/api-keys HTTP/1.1"
+                ]
+            );
+            let after: Value = serde_json::from_slice(&fs::read(&vs_code).unwrap()).unwrap();
+            let left = if kept {
+                before
+            } else {
+                json!({"servers": {"other": other}})
+            };
+            assert_eq!(after, left, "{command}");
+            let copilot: Value =
+                serde_json::from_slice(&fs::read(home.0.join(".copilot/mcp-config.json")).unwrap())
+                    .unwrap();
+            assert_eq!(copilot["mcpServers"]["dagu"]["env"][KEY_VARIABLE], KEY);
+        }
     }
 
     // A configuration that cannot take Dagu as its client reads it stays as
