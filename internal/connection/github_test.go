@@ -27,6 +27,9 @@ func TestGitHubConnectionValidate(t *testing.T) {
 		{name: "TokenExport", modify: func(c *connection.Connection) { c.AllowTokenExport = true }},
 		{name: "NoService", modify: func(c *connection.Connection) { c.Services = nil }},
 		{name: "UnknownService", modify: func(c *connection.Connection) { c.Services[0].Name = "issues" }},
+		{name: "RepeatedService", modify: func(c *connection.Connection) {
+			c.Services = append(c.Services, connection.Service{Name: "repos", Access: connection.AccessWrite})
+		}},
 	}
 	valid := func() *connection.Connection {
 		return &connection.Connection{

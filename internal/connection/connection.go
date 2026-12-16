@@ -195,6 +195,9 @@ func (c *Connection) validateCloudHeld() error {
 	if len(c.Services) == 0 {
 		return invalidf("a service is required")
 	}
+	// A service's access sets the scopes it asks for, so each service is
+	// listed once.
+	seen := make(map[string]bool, len(c.Services))
 	for _, svc := range c.Services {
 		if _, ok := LookupPreset(c.Provider, svc.Name); !ok {
 			return invalidf("unknown %s service %q", c.Provider, svc.Name)
@@ -202,6 +205,10 @@ func (c *Connection) validateCloudHeld() error {
 		if svc.Access != AccessRead && svc.Access != AccessWrite {
 			return invalidf("service %q: unknown access %q", svc.Name, svc.Access)
 		}
+		if seen[svc.Name] {
+			return invalidf("service %q is listed twice", svc.Name)
+		}
+		seen[svc.Name] = true
 	}
 	return nil
 }
