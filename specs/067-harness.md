@@ -522,7 +522,7 @@ steps:
 
 Supply tokens through workflow environment/secrets settings. Remote steps accept
 `provider`, `fallback`, `acp_permission`, `session`, and `session_config`, not adapter CLI flags. Of the
-DAG-level `harness:` options, remote steps inherit only `acp_permission`, `session`, and `session_config`, also
+DAG-level `harness:` options, remote steps inherit only `acp_permission` and `session_config`, also
 when a variable selects the provider; options set on the step are still rejected.
 `url` and `cwd` values that reference variables are validated after resolution.
 Headers sent over `ws://` or `http://` to a non-loopback host produce a warning
@@ -570,16 +570,18 @@ option and fails the attempt.
 ### Session continuation
 
 `with.session` is an ACP control option, like `acp_permission`: it is never forwarded as an
-adapter CLI flag, and CLI (non-ACP) providers treat it as before. It accepts a string.
+adapter CLI flag, and CLI (non-ACP) providers treat it as before. It accepts a string; surrounding
+whitespace is trimmed. A DAG-level `harness.session` is not inherited by steps of ACP providers, local or remote,
+since it would make every such step load the same session.
 
-- Absent or empty: the execution creates a new session with `session/new`.
+- Absent, empty, or whitespace-only: the execution creates a new session with `session/new`.
 - Non-empty: Dagu calls `session/load` with that ID and the step working directory (the
   configured `cwd` for remote agents), only when the agent advertised the `loadSession`
   capability in `initialize`. Otherwise the attempt fails with `agent does not support loading
   sessions`. Dagu never falls back to `session/new`.
 - A failed `session/load`, including an unknown ID, fails the step with the agent's error. Such a
   failure never starts a fallback provider, so a conversation is not replaced or moved to
-  another agent. Cancellation and Stop behave as for a new session.
+  another agent. The same holds for a failed `session_config` (see below). Cancellation and Stop behave as for a new session.
 - The history that the agent replays during `session/load` is discarded; only text of the
   new prompt reaches stdout.
 - The loaded session ID is published as the step output `session_id` when the step declares
@@ -621,11 +623,11 @@ The list, not a map, fixes the order, since a value can change which options exi
 the options in list order after it creates the session, or after `session/load` returns for a
 loaded one (the replayed history is still discarded), and before the prompt. It checks each option against the
 `configOptions` that the agent returned last (the `session/new` or `session/load` response, then each
-`session/set_config_option` response). An option the agent does not advertise, a value it does
+`session/set_config_option` response that carries `configOptions`; a response without them keeps the previous list). An option the agent does not advertise, a value it does
 not offer, or a boolean option fails the attempt with an error that names the option, before the
-prompt is sent. A step without `session_config` sends no `session/set_config_option`. The key is
-an ACP control option like `acp_permission`: it is never an adapter CLI flag, CLI providers
-ignore it, and a DAG-level `harness.session_config` is inherited like `acp_permission`.
+prompt is sent, and never starts a fallback provider. A step without `session_config` sends no `session/set_config_option`. The key is
+an ACP control option like `acp_permission`: it is never an adapter CLI flag of an ACP provider. It is not reserved for CLI providers, which still receive it as
+the option `--session-config` as before; `agent.run` rejects it for them. A DAG-level `harness.session_config` is inherited like `acp_permission`.
 Dagu offers no model registry and no legacy `session/set_model` or `session/set_mode`.
 
 A graceful Stop sends `session/cancel` and waits for the agent to end the turn.

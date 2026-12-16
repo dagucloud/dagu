@@ -279,7 +279,7 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	client.mu.Unlock()
 	if len(client.config) > 0 {
 		if err := applyACPSessionConfig(ctx, conn, sessionID, options, client.config); err != nil {
-			return err
+			return noFallbackError{err}
 		}
 	}
 	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})

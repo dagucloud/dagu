@@ -40,7 +40,7 @@ func takeACPSession(flags map[string]any) (string, error) {
 	if !ok {
 		return "", errors.New("harness: session must be a string")
 	}
-	return id, nil
+	return strings.TrimSpace(id), nil
 }
 
 // openACPSession creates a session, or loads the one that client names. A

@@ -38,6 +38,11 @@ func TestACPAgent(_ *testing.T) {
 		return
 	}
 	mode := os.Args[marker+1]
+	// config-quiet is config whose set_config_option responses carry no options.
+	quiet := mode == "config-quiet"
+	if quiet {
+		mode = "config"
+	}
 	send := func(value any) { _ = json.NewEncoder(os.Stdout).Encode(value) }
 	scanner := bufio.NewScanner(os.Stdin)
 	var promptID any
@@ -173,6 +178,10 @@ func TestACPAgent(_ *testing.T) {
 			configLog += raw["configId"] + "=" + raw["value"] + ";"
 			if raw["configId"] == "model" {
 				model = raw["value"]
+			}
+			if quiet {
+				respond(map[string]any{})
+				continue
 			}
 			respond(map[string]any{"configOptions": configOptions()})
 		case "session/cancel":
@@ -345,6 +354,23 @@ func TestACPSessionNoFallback(t *testing.T) {
 	require.NotContains(t, stderr.String(), "trying fallback")
 }
 
+// A failed session_config must not start a fallback provider.
+func TestACPSessionConfigNoFallback(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("config", "")
+	step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"color": "red"}}
+	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.ErrorContains(t, exec.Run(ctx), `"color" is not advertised`)
+	require.Empty(t, out.String())
+	require.NotContains(t, stderr.String(), "trying fallback")
+}
+
 // A turn on a loaded session is cancelled by session/cancel as a fresh one is.
 func TestACPSessionCancel(t *testing.T) {
 	t.Parallel()
@@ -395,6 +421,7 @@ func TestACPSessionConfig(t *testing.T) {
 	}{
 		{name: "none", mode: "config", want: "reply:"},
 		{name: "ordered", mode: "config", config: []any{pair("model", "big"), pair("thought_level", "high")}, want: "reply:model=big;thought_level=high;"},
+		{name: "response without options keeps previous", mode: "config-quiet", config: []any{pair("model", "big"), pair("model", "small")}, want: "reply:model=big;model=small;"},
 		{name: "later option needs earlier", mode: "config", config: []any{pair("thought_level", "high"), pair("model", "big")}, wantError: `"thought_level" is not advertised`},
 		{name: "unknown id", mode: "config", config: []any{pair("color", "red")}, wantError: `"color" is not advertised`},
 		{name: "unknown value", mode: "config", config: []any{pair("model", "huge")}, wantError: `"model" does not offer value "huge"`},

@@ -2447,10 +2447,15 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 	// Remote ACP agents accept no CLI options, so DAG-level options meant for
 	// other providers are not inherited.
 	remoteACP := def != nil && def.IsRemote()
+	// A DAG-level session would make every ACP step load the same session.
+	acpStep := def != nil && def.Protocol == ir.HarnessProtocolACP
 
 	var inherited []string
 	for key, value := range dagConfig {
-		if remoteACP && key != "provider" && key != "acp_permission" && key != "session" && key != "session_config" {
+		if remoteACP && key != "provider" && key != "acp_permission" && key != "session_config" {
+			continue
+		}
+		if acpStep && key == "session" {
 			continue
 		}
 		if _, exists := merged[key]; !exists {

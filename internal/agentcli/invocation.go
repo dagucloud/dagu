@@ -212,7 +212,7 @@ func (inv Invocation) flagOf(key string) string {
 const managedKey = "managed"
 
 // reservedKeys are the keys of a harness.run attempt that Dagu reads itself.
-var reservedKeys = []string{"provider", "fallback", "skills", managedKey, "acp_permission", "session_config"}
+var reservedKeys = []string{"provider", "fallback", "skills", managedKey, "acp_permission"}
 
 // IsReservedKey reports whether key is a key of a harness.run attempt that
 // Dagu reads itself, such as the provider selector, which never becomes an

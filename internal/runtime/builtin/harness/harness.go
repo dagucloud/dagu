@@ -1183,7 +1183,7 @@ func dropInheritedRemoteOptions(cfg *providerConfig, metadata map[string]any) {
 		}
 	}
 	for _, key := range keys {
-		if !agentcli.IsReservedKey(key) && key != acpSessionKey {
+		if !agentcli.IsReservedKey(key) && key != acpSessionConfigKey {
 			delete(cfg.flags, key)
 		}
 	}

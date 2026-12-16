@@ -57,7 +57,9 @@ func applyACPSessionConfig(ctx context.Context, conn *acp.ClientSideConnection, 
 		if err != nil {
 			return fmt.Errorf("session_config option %q: %w", want.id, err)
 		}
-		current = response.ConfigOptions
+		if len(response.ConfigOptions) > 0 {
+			current = response.ConfigOptions
+		}
 	}
 	return nil
 }
