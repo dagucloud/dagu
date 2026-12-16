@@ -372,7 +372,7 @@ function ClientPicker({
               <h3 className="text-xs font-medium text-muted-foreground">
                 {ts(title)}
               </h3>
-              <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
                 {members.map((client) => (
                   <ClientTile
                     key={client.id}
@@ -393,7 +393,7 @@ function ClientPicker({
           )}
         </p>
       ) : (
-        <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
           <ClientTile
             client={OTHER_CLIENT}
             status={{ state: 'none' }}
@@ -441,17 +441,18 @@ function ClientTile({
       type="button"
       onClick={() => onChoose(client)}
       className={cn(
-        'flex min-h-10 items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        // The note sits under the name, so that no name is cut short.
+        'flex min-h-10 flex-col items-start justify-center gap-0.5 rounded-md border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         found === false && 'text-muted-foreground'
       )}
     >
-      <span className="min-w-0 truncate font-medium">
+      <span className="min-w-0 break-words font-medium">
         {labelOf(client, ts)}
       </span>
       {note && (
         <span
           className={cn(
-            'flex shrink-0 items-center gap-1 text-xs',
+            'flex items-center gap-1 text-xs',
             status.state === 'connected'
               ? 'text-success'
               : 'text-muted-foreground'
