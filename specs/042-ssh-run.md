@@ -64,6 +64,9 @@ These rules apply to `ssh.run`, `sftp.upload`, `sftp.download`, and DAG-level
   Authentication Agent service. Dagu asks the agent for its keys at every
   connection, so a key added with `ssh-add` during a run is offered from the
   next connection.
+- A connection waits for the agent to answer, as when the agent asks a
+  person to approve the request, until the step's timeout, a stop, or the
+  end of a node test ends it. The error then names the agent.
 - Each distinct ref that the auth methods of a DAG use resolves once, at run
   start, next to `secrets:`. Every connection, step, and `foreach` item reads
   that value. A ref that an auth method does not use is not resolved.

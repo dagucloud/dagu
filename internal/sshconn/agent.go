@@ -45,21 +45,19 @@ func (a sshAgent) keys(ctx context.Context) ([]ssh.PublicKey, error) {
 // answers, such as one waiting for a person to approve it.
 func (a sshAgent) with(ctx context.Context, fn func(agent.ExtendedAgent) error) error {
 	conn, err := dialAgent(ctx, a.addr)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
+	if err == nil {
+		contextConn := newContextConn(ctx, conn)
+		defer func() { _ = contextConn.Close() }()
+		err = fn(agent.NewClient(contextConn))
+	}
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return fmt.Errorf("ssh-agent at %s did not answer: %w", a.addr, ctx.Err())
+	default:
 		return fmt.Errorf("ssh-agent at %s: %w", a.addr, err)
 	}
-	contextConn := newContextConn(ctx, conn)
-	defer func() { _ = contextConn.Close() }()
-	if err := fn(agent.NewClient(contextConn)); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		return fmt.Errorf("ssh-agent at %s: %w", a.addr, err)
-	}
-	return nil
 }
 
 // agentSigner signs with a private key that ssh-agent holds, so Dagu never

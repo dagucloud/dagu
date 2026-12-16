@@ -119,8 +119,8 @@ func defaultKeys(ctx context.Context, auth ir.SSHAuth, prefix string) (hopAuth, 
 			if signers := offeredKeys(ctx, files, held, sshAgent); len(signers) > 0 {
 				return signers, nil
 			}
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, ctxErr
+			if err != nil && ctx.Err() != nil {
+				return nil, err // The agent did not answer in time.
 			}
 			if err == nil {
 				err = fmt.Errorf("ssh-agent at %s holds no keys", sshAgent.addr)

@@ -154,10 +154,7 @@ func (c *Client) dialViaBastion(ctx context.Context) (*ssh.Client, error) {
 	})
 	if err != nil {
 		_ = bastionConn.Close()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
-		return nil, err
+		return nil, handshakeError(ctx, err)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		_ = client.Close()
@@ -204,10 +201,7 @@ func dialContext(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.
 	ncc, chans, reqs, err := ssh.NewClientConn(contextConn, addr, cfg)
 	if err != nil {
 		_ = contextConn.Close()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
-		return nil, err
+		return nil, handshakeError(ctx, err)
 	}
 
 	client := ssh.NewClient(ncc, chans, reqs)
@@ -216,6 +210,16 @@ func dialContext(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.
 		return nil, ctxErr
 	}
 	return client, nil
+}
+
+// handshakeError returns err, or the error that ended ctx when it ended
+// during the handshake. An err that wraps it, such as one that names the
+// ssh-agent the handshake waited on, is kept.
+func handshakeError(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+		return ctxErr
+	}
+	return err
 }
 
 type contextConn struct {

@@ -58,10 +58,11 @@ func startAgent(t *testing.T, keys ...any) string {
 }
 
 // startSilentAgent serves an ssh-agent that accepts connections and never
-// answers, as one waiting for a person to approve a request does.
-func startSilentAgent(t *testing.T) {
+// answers, as one waiting for a person to approve a request does. It returns
+// the agent's socket.
+func startSilentAgent(t *testing.T) string {
 	t.Helper()
-	serveAgentSocket(t, func(conn net.Conn) {
+	return serveAgentSocket(t, func(conn net.Conn) {
 		_, _ = io.Copy(io.Discard, conn)
 	})
 }
@@ -336,12 +337,13 @@ func TestAgentHoldsNoKeys(t *testing.T) {
 // A request to an agent that never answers ends with the handshake that
 // made it, both when the agent is asked for its keys and when it is asked
 // to sign, so cancelling a step or a node test does not wait on the agent.
+// The error names the agent that did not answer.
 func TestAgentRequestsEndWithHandshake(t *testing.T) {
 	useHome(t, nil)
 	deploy := newAgentKey(t)
 	pubPath := filepath.Join(t.TempDir(), "deploy.pub")
 	require.NoError(t, os.WriteFile(pubPath, gossh.MarshalAuthorizedKey(deploy.public), 0600))
-	startSilentAgent(t)
+	socket := startSilentAgent(t)
 	server := startKeyServer(t, deploy.public)
 
 	tests := []struct {
@@ -360,6 +362,7 @@ func TestAgentRequestsEndWithHandshake(t *testing.T) {
 			select {
 			case err := <-done:
 				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorContains(t, err, "ssh-agent at "+socket+" did not answer")
 			case <-time.After(10 * time.Second):
 				t.Fatal("the handshake waited on the agent past its context")
 			}
