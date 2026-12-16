@@ -58,13 +58,15 @@ pub(crate) struct Notice {
     pub(crate) actions: Vec<Action>,
 }
 
-/// What the button of a notice does.
+/// What the button of a notice does, to the runs of source in the profile
+/// with the ID profile, which posted the notice. The user may have switched
+/// profiles since.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// Stops the notices of the runs of the source.
-    Mute(Source),
-    /// Lets the notices of the runs of the source show again.
-    Unmute(Source),
+    /// Stops the notices of the runs.
+    Mute { profile: String, source: Source },
+    /// Lets the notices of the runs show again.
+    Unmute { profile: String, source: Source },
 }
 
 /// What a click on a notice or a run of the tray opens.
@@ -118,23 +120,26 @@ pub(crate) struct Notifications {
 
 impl Action {
     /// Returns the buttons of the notice of a run of the workflow, in the
-    /// workspace when it has one.
-    pub(crate) fn mutes(workflow: &str, workspace: Option<&str>) -> Vec<Action> {
-        let mut actions = vec![Action::Mute(Source::Workflow(workflow.to_owned()))];
-        actions.extend(
-            workspace.map(|workspace| Action::Mute(Source::Workspace(workspace.to_owned()))),
-        );
+    /// workspace when it has one, of the profile with the ID profile.
+    pub(crate) fn mutes(profile: &str, workflow: &str, workspace: Option<&str>) -> Vec<Action> {
+        let mute = |source| Action::Mute {
+            profile: profile.to_owned(),
+            source,
+        };
+        let mut actions = vec![mute(Source::Workflow(workflow.to_owned()))];
+        actions.extend(workspace.map(|workspace| mute(Source::Workspace(workspace.to_owned()))));
         actions
     }
 
-    /// Returns every list of buttons that a notice has, with sources of no
-    /// name, for an OS that learns them before it shows a notice.
+    /// Returns every list of buttons that a notice has, with no profile and
+    /// sources of no name, for an OS that learns them before it shows a
+    /// notice.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn lists() -> [Vec<Action>; 3] {
         [
-            Action::mutes("", None),
-            Action::mutes("", Some("")),
-            muted_notice(&Source::Workflow(String::new())).actions,
+            Action::mutes("", "", None),
+            Action::mutes("", "", Some("")),
+            muted_notice("", &Source::Workflow(String::new())).actions,
         ]
     }
 
@@ -142,47 +147,64 @@ impl Action {
     /// every source of one kind. A notice has one button of each key.
     pub(crate) fn button(&self) -> &'static str {
         match self {
-            Action::Mute(Source::Workflow(_)) => "muteWorkflow",
-            Action::Mute(Source::Workspace(_)) => "muteWorkspace",
-            Action::Unmute(_) => "unmute",
+            Action::Mute {
+                source: Source::Workflow(_),
+                ..
+            } => "muteWorkflow",
+            Action::Mute {
+                source: Source::Workspace(_),
+                ..
+            } => "muteWorkspace",
+            Action::Unmute { .. } => "unmute",
         }
     }
 
     /// Returns the label of the button of the action.
     pub(crate) fn label(&self) -> &'static str {
         match self {
-            Action::Mute(Source::Workflow(_)) => t("notify.muteWorkflow"),
-            Action::Mute(Source::Workspace(_)) => t("notify.muteWorkspace"),
-            Action::Unmute(_) => t("notify.unmute"),
+            Action::Mute {
+                source: Source::Workflow(_),
+                ..
+            } => t("notify.muteWorkflow"),
+            Action::Mute {
+                source: Source::Workspace(_),
+                ..
+            } => t("notify.muteWorkspace"),
+            Action::Unmute { .. } => t("notify.unmute"),
         }
     }
 
     /// Returns the text that names the action, which read reads.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn text(&self) -> String {
-        let (verb, source) = match self {
-            Action::Mute(source) => (MUTE, source),
-            Action::Unmute(source) => (UNMUTE, source),
+        let (verb, profile, source) = match self {
+            Action::Mute { profile, source } => (MUTE, profile, source),
+            Action::Unmute { profile, source } => (UNMUTE, profile, source),
         };
         match source {
-            Source::Workflow(name) => format!("{verb}\n{WORKFLOW}\n{name}"),
-            Source::Workspace(name) => format!("{verb}\n{WORKSPACE}\n{name}"),
+            Source::Workflow(name) => format!("{verb}\n{profile}\n{WORKFLOW}\n{name}"),
+            Source::Workspace(name) => format!("{verb}\n{profile}\n{WORKSPACE}\n{name}"),
         }
     }
 
     /// Returns the action that text names, or None when it names none.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn read(text: &str) -> Option<Action> {
-        let mut parts = text.splitn(3, '\n');
-        let (verb, kind, name) = (parts.next()?, parts.next()?, parts.next()?.to_owned());
+        let mut parts = text.splitn(4, '\n');
+        let (verb, profile, kind, name) = (
+            parts.next()?,
+            parts.next()?.to_owned(),
+            parts.next()?,
+            parts.next()?.to_owned(),
+        );
         let source = match kind {
             WORKFLOW => Source::Workflow(name),
             WORKSPACE => Source::Workspace(name),
             _ => return None,
         };
         match verb {
-            MUTE => Some(Action::Mute(source)),
-            UNMUTE => Some(Action::Unmute(source)),
+            MUTE => Some(Action::Mute { profile, source }),
+            UNMUTE => Some(Action::Unmute { profile, source }),
             _ => None,
         }
     }
@@ -264,12 +286,14 @@ pub(crate) async fn set_notified(key: String, on: bool) -> Result<(), String> {
 /// Mutes or unmutes the notices of the runs of source.
 #[tauri::command]
 pub(crate) async fn set_muted(source: Source, muted: bool) -> Result<(), String> {
-    save_muted(&source, muted)
+    save_muted(None, &source, muted)
 }
 
-fn save_muted(source: &Source, muted: bool) -> Result<(), String> {
+/// Mutes or unmutes the notices of the runs of source in the profile with
+/// the ID profile, or in the running profile without one.
+fn save_muted(profile: Option<&str>, source: &Source, muted: bool) -> Result<(), String> {
     service::settings::update(&settings_file()?, |settings| {
-        service::settings::set_muted(settings, source, muted);
+        service::settings::set_muted(settings, profile, source, muted);
         true
     })
     .map_err(|err| err.to_string())
@@ -331,25 +355,26 @@ fn open(app: &AppHandle, target: Target) {
 fn act(app: &AppHandle, action: Action) {
     let app = app.clone();
     thread::spawn(move || {
-        let (source, muted) = match &action {
-            Action::Mute(source) => (source, true),
-            Action::Unmute(source) => (source, false),
+        let (profile, source, muted) = match &action {
+            Action::Mute { profile, source } => (profile, source, true),
+            Action::Unmute { profile, source } => (profile, source, false),
         };
-        if let Err(err) = save_muted(source, muted) {
+        if let Err(err) = save_muted(Some(profile), source, muted) {
             let message = tf("notify.cannotSaveMute", &[("err", &err)]);
             window::ask(&app, message, MessageButtons::Ok, |_| {});
             return;
         }
         refresh_panels(&app);
         if muted {
-            post(&muted_notice(source));
+            post(&muted_notice(profile, source));
         }
     });
 }
 
-/// Returns the notice that tells that the notices of the runs of source
-/// are muted, which opens them in Settings and offers to unmute them.
-fn muted_notice(source: &Source) -> Notice {
+/// Returns the notice that tells that the notices of the runs of source in
+/// the profile with the ID profile are muted. A click opens Settings, and
+/// its button unmutes them at once.
+fn muted_notice(profile: &str, source: &Source) -> Notice {
     let title = match source {
         Source::Workflow(name) => tf("notice.mutedWorkflow", &[("name", name)]),
         Source::Workspace(name) => tf("notice.mutedWorkspace", &[("name", name)]),
@@ -359,7 +384,10 @@ fn muted_notice(source: &Source) -> Notice {
         title,
         body: t("notice.mutedBody").to_owned(),
         target: Target::Settings,
-        actions: vec![Action::Unmute(source.clone())],
+        actions: vec![Action::Unmute {
+            profile: profile.to_owned(),
+            source: source.clone(),
+        }],
     }
 }
 
@@ -395,13 +423,11 @@ mod tests {
 
     #[test]
     fn the_text_of_an_action_reads_back() {
-        for action in [
-            Action::Mute(Source::Workflow("etl".to_owned())),
-            Action::Mute(Source::Workspace("ops".to_owned())),
-            Action::Unmute(Source::Workflow("etl".to_owned())),
-        ] {
+        let mut actions = Action::mutes("0b1c", "etl", Some("ops"));
+        actions.extend(muted_notice("0b1c", &Source::Workflow("etl".to_owned())).actions);
+        for action in actions {
             assert_eq!(Action::read(&action.text()), Some(action));
         }
-        assert_eq!(Action::read("mute\nproject\nops"), None);
+        assert_eq!(Action::read("mute\n0b1c\nproject\nops"), None);
     }
 }

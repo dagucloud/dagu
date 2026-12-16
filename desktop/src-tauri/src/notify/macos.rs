@@ -330,7 +330,6 @@ fn add_request(center: &UNUserNotificationCenter, request: &UNNotificationReques
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notify::Source;
 
     #[test]
     fn the_id_of_a_notice_names_its_target() {
@@ -360,10 +359,7 @@ mod tests {
             title: String::new(),
             body: String::new(),
             target: Target::Dagu,
-            actions: vec![
-                Action::Mute(Source::Workflow("etl".to_owned())),
-                Action::Mute(Source::Workspace("ops".to_owned())),
-            ],
+            actions: Action::mutes("0b1c", "etl", Some("ops")),
         };
         let info = user_info(&notice);
         for action in &notice.actions {

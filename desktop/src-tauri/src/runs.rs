@@ -181,7 +181,7 @@ pub(crate) fn watch(app: &AppHandle) {
                         let _ = refresh.send(());
                     }
                     if !new.is_empty() {
-                        for notice in notices_of(&new, &muted()) {
+                        for notice in notices_of(&new, &muted(), profile) {
                             notify::post(&notice);
                         }
                     }
@@ -285,11 +285,11 @@ fn muted() -> Notifications {
         .unwrap_or_default()
 }
 
-/// Returns the notices of changes, but those of muted statuses, workflows,
-/// and workspaces: for each status, one for each run, which offers to mute
-/// its workflow and workspace, or one for all when there are more than
-/// MAX_NOTICES.
-fn notices_of(changes: &[&Change], muted: &Notifications) -> Vec<Notice> {
+/// Returns the notices of changes of the runs of the profile with the ID
+/// profile, but those of muted statuses, workflows, and workspaces: for
+/// each status, one for each run, which offers to mute its workflow and
+/// workspace, or one for all when there are more than MAX_NOTICES.
+fn notices_of(changes: &[&Change], muted: &Notifications, profile: &str) -> Vec<Notice> {
     let mut notices = Vec::new();
     for (status, kind) in TOLD_STATUSES {
         if muted.muted.iter().any(|muted| muted == kind) {
@@ -325,7 +325,7 @@ fn notices_of(changes: &[&Change], muted: &Notifications) -> Vec<Notice> {
                     dag_run_id: run.dag_run_id.clone(),
                     approval: status == WAITING,
                 },
-                actions: Action::mutes(&run.name, change.workspace.as_deref()),
+                actions: Action::mutes(profile, &run.name, change.workspace.as_deref()),
             }
         }));
     }
@@ -393,6 +393,9 @@ mod tests {
     use super::*;
     use crate::notify::Source;
 
+    /// The ID of the profile whose runs the tests tell of.
+    const PROFILE: &str = "0b1c";
+
     fn change(at: i64, name: &str, id: &str, status: u8) -> serde_json::Value {
         serde_json::json!({
             "changedAt": at,
@@ -422,7 +425,7 @@ mod tests {
         failed["run"]["error"] = "exit status 1".into();
         let later = notices(&[failed, change(2, "deploy", "3", WAITING), before[0].clone()]);
         let new = tracker.update(&later);
-        let told = notices_of(&new, &Notifications::default());
+        let told = notices_of(&new, &Notifications::default(), PROFILE);
         assert_eq!(
             titles(&told),
             ["etl failed", "deploy is waiting for approval"]
@@ -451,14 +454,14 @@ mod tests {
         let later = notices(&[succeeded, change(1, "etl", "2", ABORTED)]);
         let new = tracker.update(&later);
 
-        let told = notices_of(&new, &Notifications::default());
+        let told = notices_of(&new, &Notifications::default(), PROFILE);
         assert_eq!(titles(&told), ["etl was aborted", "report succeeded"]);
         assert_eq!(told[1].body, "Finished in 1m 5s.");
         let muted = Notifications {
             muted: vec!["succeeded".to_owned()],
             ..Notifications::default()
         };
-        let told = notices_of(&new, &muted);
+        let told = notices_of(&new, &muted, PROFILE);
         assert_eq!(titles(&told), ["etl was aborted"]);
     }
 
@@ -482,7 +485,7 @@ mod tests {
         ]);
         let new = tracker.update(&later);
 
-        let told = notices_of(&new, &Notifications::default());
+        let told = notices_of(&new, &Notifications::default(), PROFILE);
         assert_eq!(titles(&told), ["5 runs failed"]);
         assert!(told[0].actions.is_empty());
 
@@ -491,24 +494,27 @@ mod tests {
             muted_workspaces: vec!["ops".to_owned()],
             ..Notifications::default()
         };
-        let told = notices_of(&new, &muted);
+        let told = notices_of(&new, &muted, PROFILE);
         assert_eq!(titles(&told), ["report failed"]);
-        assert_eq!(
-            told[0].actions,
-            [Action::Mute(Source::Workflow("report".to_owned()))]
-        );
+        assert_eq!(told[0].actions, Action::mutes(PROFILE, "report", None));
 
         let muted = Notifications {
             muted_workflows: vec!["etl".to_owned(), "report".to_owned()],
             ..Notifications::default()
         };
-        let told = notices_of(&new, &muted);
+        let told = notices_of(&new, &muted, PROFILE);
         assert_eq!(titles(&told), ["backup failed", "sync failed"]);
         assert_eq!(
             told[1].actions,
             [
-                Action::Mute(Source::Workflow("sync".to_owned())),
-                Action::Mute(Source::Workspace("ops".to_owned())),
+                Action::Mute {
+                    profile: PROFILE.to_owned(),
+                    source: Source::Workflow("sync".to_owned()),
+                },
+                Action::Mute {
+                    profile: PROFILE.to_owned(),
+                    source: Source::Workspace("ops".to_owned()),
+                },
             ]
         );
     }
@@ -523,7 +529,7 @@ mod tests {
 
         let failed = notices(&failed);
         let new = tracker.update(&failed);
-        let told = notices_of(&new, &Notifications::default());
+        let told = notices_of(&new, &Notifications::default(), PROFILE);
 
         assert_eq!(titles(&told), ["4 runs failed"]);
         assert_eq!(told[0].target, Target::Dagu);

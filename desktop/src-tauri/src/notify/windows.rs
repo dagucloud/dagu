@@ -217,7 +217,7 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notify::{Action, Source, Target};
+    use crate::notify::{Action, Target};
 
     // The toast of a notice has a button for each of its actions, also when
     // its text holds markup.
@@ -228,10 +228,7 @@ mod tests {
             title: "<etl> & \"co\" failed".to_owned(),
             body: String::new(),
             target: Target::Dagu,
-            actions: vec![
-                Action::Mute(Source::Workflow("etl".to_owned())),
-                Action::Mute(Source::Workspace("ops".to_owned())),
-            ],
+            actions: Action::mutes("0b1c", "etl", Some("ops")),
         };
         let content = XmlDocument::new().unwrap();
         content.LoadXml(&HSTRING::from(xml(&notice))).unwrap();
