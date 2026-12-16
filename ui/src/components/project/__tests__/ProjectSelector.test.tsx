@@ -115,7 +115,6 @@ function ProjectsHost({
 }): React.ReactElement {
   const [projects, setProjects] = React.useState([OPS]);
   const value: ProjectContextValue = {
-    enabled: true,
     projects,
     loaded: true,
     error: null,
