@@ -10366,7 +10366,7 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update Git sync configuration"
-      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits."
+      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are kept and applied the same way, unless git_sync in the server's config.yaml sets them: then a change is refused with 409. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits."
       operationId: "updateSyncConfig"
       tags:
         - "sync"
@@ -10387,7 +10387,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SyncConfigResponse"
         "409":
-          description: "The project would take over a path where the default project has unpublished edits to files git_sync syncs; the error names them"
+          description: "git_sync in the server's config.yaml sets the default project's settings, or the project would take over a path where the default project has unpublished edits to files git_sync syncs; the error says which"
           content:
             application/json:
               schema:
@@ -27221,8 +27221,15 @@ components:
           items:
             type: string
           description: "What a save that succeeded left undone, such as files of the default project that git_sync synced in a path the project took over and that could not be removed. Absent when there is none."
+        source:
+          type: string
+          enum:
+            - config
+            - settings
+          description: "Where the settings come from: config when git_sync in the server's config.yaml sets them, which the API then does not change; settings when the UI or API set them."
       required:
         - enabled
+        - source
 
     SyncConfigUpdateRequest:
       type: object

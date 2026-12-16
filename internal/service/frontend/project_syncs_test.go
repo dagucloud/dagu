@@ -105,7 +105,8 @@ func TestProjectSyncs(t *testing.T) {
 	})
 
 	globalCfg := &gitsync.Config{Enabled: true, Repository: remote, Branch: "main", AutoSync: onStartup}
-	syncs := newProjectSyncs(ctx, cfg, cache)
+	running := *globalCfg
+	syncs := newProjectSyncs(ctx, cfg, cache, &running, defaults.GitSyncStore)
 	global := gitsync.NewService(globalCfg, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir,
 		gitsync.WithExcludedPaths(syncs.excluded))
 	syncs.follow(global)
@@ -149,7 +150,7 @@ func TestProjectSyncs(t *testing.T) {
 func TestProjectSyncsUnknownSettings(t *testing.T) {
 	cfg := &config.Config{ProjectsEnabled: true}
 	cache := persisfile.NewProjectStoreCache(projectregistry.New(t.TempDir()), &persisfile.ProjectStores{}, nil, nil)
-	syncs := newProjectSyncs(context.Background(), cfg, cache)
+	syncs := newProjectSyncs(context.Background(), cfg, cache, &gitsync.Config{}, nil)
 	t.Cleanup(syncs.stop)
 	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
 
@@ -590,7 +591,9 @@ func TestProjectSyncsSaveFailure(t *testing.T) {
 }
 
 // A change of git_sync's settings that a project's git sync would conflict
-// with is refused and leaves git_sync as it was.
+// with is refused and leaves git_sync as it was. One that is not is kept
+// with the default project's settings, so the next start runs it too, and
+// a change of repository removes the clone of the previous one.
 func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	cfg := &config.Config{}
 	syncs, _ := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
@@ -607,12 +610,32 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, current.Enabled)
 
+	clone := filepath.Join(cfg.Paths.DataDir, "gitsync", "repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(clone, ".git"), 0o750))
 	require.NoError(t, replaceConfig(t.Context(), checked, gitsync.Config{
 		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "dags",
 	}))
 	current, err = global.GetConfig(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "dags", current.Path)
+	assert.Equal(t, "dags", storedGitSync(t.Context(), syncs.defaultStore).Path)
+	assert.NoDirExists(t, clone)
+}
+
+// While config.yaml sets git_sync, a change of its settings through the
+// API is refused, so none is lost at the next start.
+func TestProjectSyncsGitSyncFromConfig(t *testing.T) {
+	cfg := &config.Config{GitSync: config.GitSyncConfig{Enabled: true, Repository: testSyncRepo, Branch: "main"}}
+	syncs, _ := startProjectSyncs(t, cfg, nil)
+	global := gitsync.NewService(gitsync.NewConfigFromGlobal(cfg.GitSync), cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
+	checked := checkedGitSync{Service: global, projects: syncs}
+
+	err := replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "release"})
+	requireAPIError(t, err, http.StatusConflict,
+		"git_sync in the server's config.yaml sets the default project's git sync; change it there, or remove git_sync from config.yaml to set it in the UI")
+	current, err := global.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "main", current.Branch)
 }
 
 // testSyncRepo is a repository the tests never reach: their settings start
@@ -672,7 +695,11 @@ func startProjectSyncs(t *testing.T, cfg *config.Config, settings map[string]*gi
 		defer close(cacheDone)
 		cache.Run(ctx)
 	}()
-	syncs := newProjectSyncs(ctx, cfg, cache)
+	gitSync := gitsync.NewConfigFromGlobal(cfg.GitSync)
+	if !cfg.GitSync.IsSet() {
+		gitSync = storedGitSync(ctx, defaults.GitSyncStore)
+	}
+	syncs := newProjectSyncs(ctx, cfg, cache, gitSync, defaults.GitSyncStore)
 	syncs.follow(nil)
 	t.Cleanup(func() {
 		syncs.stop()

@@ -1202,23 +1202,31 @@ Rules:
 
 ### Git Sync
 
-- `git_sync` in `config.yaml` syncs `<dags_dir>`, the default project's DAG
-  directory.
-- Every other project may have a git sync of its own, with the same pull,
-  push, auto sync, and conflict handling as `git_sync`.
-- Only an admin sets a project's repository, branch, path in the
-  repository, and credentials, a token or an SSH key, in the UI or API.
-- They are kept with the project's settings. The credentials are encrypted
-  with the server's key, and no response returns them.
-- A project's SSH key is given in its settings. A project's git sync reads
-  no key file on the server. Its repository URL carries no credentials.
+- The default project's git sync, `git_sync` below, syncs `<dags_dir>`,
+  the default project's DAG directory. Every other project may have a git
+  sync of its own, with the same pull, push, auto sync, and conflict
+  handling.
+- `git_sync` in `config.yaml`, or its environment variables, sets the
+  default project's git sync when it turns it on or names a repository.
+  The settings then say so, and a change of them through the API is
+  refused with `409`: the error says to change `config.yaml`, or to remove
+  `git_sync` from it to set the settings in the UI.
+- Otherwise, as for every other project, only an admin sets the project's
+  repository, branch, path in the repository, and credentials, a token or
+  an SSH key, in the UI or API.
+- Settings set in the UI or API are kept with the project's settings. The
+  credentials are encrypted with the server's key, and no response returns
+  them.
+- Settings set in the UI or API take the SSH key itself, never a key file
+  on the server, and a repository URL without credentials.
 - No response, audit entry, or log shows the credentials that the
   repository URL of `git_sync` may carry. An update that sends the URL
   back as shown keeps them.
 - Users who may edit the project's DAGs pull and push its files.
 - API paths for git sync take `project`. Every user with a role in the
   project reads its sync status and settings. The settings say whether
-  each credential is set and never return its value.
+  each credential is set and never return its value, and whether
+  `config.yaml` sets them.
 - The server that saves a project's settings applies them at once, with
   no restart. Another server applies them at its next start.
   An update changes only the fields it gives, on the settings as stored,
@@ -1347,8 +1355,10 @@ Rules:
 - The Library page lists the library DAGs. Every user can read them; only
   admins change them. A library DAG that sets a schedule carries the
   warning `dagu validate` gives: the schedule never starts a run.
-- The git sync page of the default project names `git_sync` in
-  `config.yaml`, which sets that project's git sync.
+- The git sync page of every project, the default one included, sets up
+  and changes its git sync. When `git_sync` in `config.yaml` sets the
+  default project's, the page shows its settings without letting them
+  change, and names `config.yaml`.
 
 ### Migration
 

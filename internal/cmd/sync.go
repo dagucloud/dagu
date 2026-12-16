@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -705,10 +706,41 @@ func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, erro
 	return gitsync.ExcludedPaths(ctx.Config, global, syncs), nil
 }
 
+// gitSyncSettings returns git_sync's settings: those of config.yaml, or
+// those the default project keeps while projects are on and config.yaml
+// does not set them.
+func gitSyncSettings(ctx *Context) (*gitsync.Config, error) {
+	if !ctx.Config.ProjectsEnabled || ctx.Config.GitSync.IsSet() {
+		return gitsync.NewConfigFromGlobal(ctx.Config.GitSync), nil
+	}
+	settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, project.DefaultName)
+	if err != nil {
+		return nil, err
+	}
+	store, err := settings.GitSyncStore()
+	if err != nil {
+		return nil, fmt.Errorf("read the git sync settings of the default project: %w", err)
+	}
+	stored, err := store.Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the git sync settings of the default project: %w", err)
+	}
+	if stored == nil {
+		return &gitsync.Config{}, nil
+	}
+	return stored, nil
+}
+
 // newSyncService creates a new GitSync service from the context configuration.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
-	syncCfg := gitsync.NewConfigFromGlobal(ctx.Config.GitSync)
+	syncCfg, err := gitSyncSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if !syncCfg.Enabled {
+		if !syncCfg.FromConfigFile {
+			return nil, errors.New("git sync is off for the default project: set it up on its Git sync page, or in git_sync of config.yaml")
+		}
 		return nil, fmt.Errorf("git sync is not enabled, set gitSync.enabled=true in your config")
 	}
 	opts := []gitsync.ServiceOption{

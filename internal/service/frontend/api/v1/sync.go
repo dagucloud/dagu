@@ -104,6 +104,13 @@ func internalError(err error) *Error {
 	if apiErr, ok := errors.AsType[*Error](err); ok {
 		return apiErr
 	}
+	if errors.Is(err, gitsync.ErrNotEnabled) {
+		return &Error{
+			Code:       api.ErrorCodeInternalError,
+			Message:    "git sync is off: an admin sets its repository and turns it on in the git sync settings",
+			HTTPStatus: http.StatusServiceUnavailable,
+		}
+	}
 	return &Error{
 		Code:       api.ErrorCodeInternalError,
 		Message:    err.Error(),
@@ -955,7 +962,12 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 		sshKeyPath = ptrOf("[configured]")
 	}
 
+	source := api.SyncConfigResponseSourceSettings
+	if cfg.FromConfigFile {
+		source = api.SyncConfigResponseSourceConfig
+	}
 	return api.SyncConfigResponse{
+		Source:      source,
 		Enabled:     cfg.Enabled,
 		Repository:  ptrOf(gitsync.DisplayURL(cfg.Repository)),
 		Branch:      ptrOf(cfg.Branch),

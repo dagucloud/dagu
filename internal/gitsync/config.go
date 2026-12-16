@@ -47,6 +47,11 @@ type Config struct {
 	// that holds the node inventories. Empty means a pull leaves the
 	// inventories alone.
 	InventoryPath string
+
+	// FromConfigFile reports that git_sync in the server's config.yaml, or
+	// its environment variables, set the settings, which the API then does
+	// not change.
+	FromConfigFile bool
 }
 
 // AuthConfig holds authentication configuration for Git operations.
@@ -311,6 +316,7 @@ func NewConfigFromGlobal(cfg config.GitSyncConfig) *Config {
 			AuthorName:  cfg.Commit.AuthorName,
 			AuthorEmail: cfg.Commit.AuthorEmail,
 		},
-		InventoryPath: cfg.InventoryPath,
+		InventoryPath:  cfg.InventoryPath,
+		FromConfigFile: true,
 	}
 }

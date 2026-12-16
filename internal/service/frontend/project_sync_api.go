@@ -111,11 +111,16 @@ func (s projectSyncService) GetConfig(context.Context) (*gitsync.Config, error) 
 }
 
 // UpdateConfig applies update to the project's stored git sync settings,
-// saves the result, and applies it at once. A project's credentials are
-// kept in its settings, so its SSH key is the key itself, never a file on
-// the server.
+// saves the result, and applies it at once.
 func (s projectSyncService) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
-	return s.syncs.save(ctx, s.project, func(cfg *gitsync.Config) error {
+	return s.syncs.save(ctx, s.project, storedUpdate(update))
+}
+
+// storedUpdate returns update followed by the checks of settings that a
+// project keeps with its other settings. Their credentials are kept there,
+// so their SSH key is the key itself, never a file on the server.
+func storedUpdate(update func(*gitsync.Config) error) func(*gitsync.Config) error {
+	return func(cfg *gitsync.Config) error {
 		if err := update(cfg); err != nil {
 			return err
 		}
@@ -132,7 +137,7 @@ func (s projectSyncService) UpdateConfig(ctx context.Context, update func(*gitsy
 			}
 		}
 		return nil
-	})
+	}
 }
 
 // TestConnection tests the project's repository with its settings, also
@@ -205,18 +210,18 @@ func (s projectSyncService) GetSyncItemDiff(ctx context.Context, itemID string) 
 	})
 }
 
-// checkedGitSync is git_sync's service, whose settings changes are refused
-// while projects are on when the git sync of a project would conflict with
-// them.
+// checkedGitSync is git_sync's service while projects are on. A change of
+// its settings is kept with the default project's settings, as a project's
+// is, and is refused when git_sync in config.yaml sets them or the git sync
+// of a project would conflict with it.
 type checkedGitSync struct {
 	gitsync.Service
 	projects *projectSyncs
 }
 
 func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
-	return updateGitSyncConfig(ctx, g.Service, update, func(ctx context.Context, cfg *gitsync.Config) error {
-		return g.projects.updateGitSync(ctx, g.Service, cfg)
-	})
+	cfg, err := g.projects.saveGitSync(ctx, g.Service, storedUpdate(update))
+	return cfg, nil, err
 }
 
 // gitSyncAPI is git_sync's service as the API takes it while projects are

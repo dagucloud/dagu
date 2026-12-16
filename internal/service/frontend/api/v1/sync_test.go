@@ -192,7 +192,7 @@ func TestSyncPullInReadOnlyMode(t *testing.T) {
 
 	a := newSyncAPIForTest(&mockSyncService{})
 	a.authService = syncAuthService{}
-	a.dagWritesDisabled = true
+	a.SetGitSyncMode(true, false)
 	developer := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleDeveloper, WorkspaceAccess: auth.AllWorkspaceAccess()})
 	operator := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleOperator, WorkspaceAccess: auth.AllWorkspaceAccess()})
 
