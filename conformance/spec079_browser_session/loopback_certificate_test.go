@@ -15,9 +15,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/stretchr/testify/assert"
@@ -95,7 +97,7 @@ func TestLoopbackTrustStaysOnItsHost(t *testing.T) {
 	loopbackCert := serverCertificate(t, loopbackCA, "portal.localhost", "127.0.0.1")
 	otherCert := serverCertificate(t, otherCA, "outside.test")
 	v4 := serveCertificate(t, "127.0.0.1:0", loopbackCert, nil, "Loopback portal")
-	other := serveCertificate(t, "127.0.0.1:0", otherCert, nil, "Outside")
+	other, handshakeFailures := serveHandshakes(t, otherCert)
 	plain := strings.TrimPrefix(httptestNew(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, "<!doctype html><title>Outside plain</title><h1>Outside plain</h1>")
@@ -112,9 +114,13 @@ func TestLoopbackTrustStaysOnItsHost(t *testing.T) {
 	assert.NotContains(t, proxy.requests(), "127.0.0.1:"+portOf(t, v4))
 	assert.NotContains(t, proxy.requests(), "portal.localhost:"+portOf(t, v4))
 
-	visited := s.session(`{"goto":"https://outside.test/"}`, "do", id)
-	visited.ExpectExitCode(0)
-	assert.Contains(t, fmt.Sprint(printed(t, visited)["outline"]), "ERR_CERT_AUTHORITY_INVALID")
+	// The browser rejects a certificate by aborting the handshake with a
+	// certificate alert. Its error page differs by Chrome version and language.
+	s.session(`{"goto":"https://outside.test/"}`, "do", id).ExpectExitCode(0)
+	certificateAlert := regexp.MustCompile(`remote error: tls: .*certificate`)
+	assert.Eventually(t, func() bool {
+		return certificateAlert.MatchString(handshakeFailures())
+	}, harness.WaitTimeout(t), 50*time.Millisecond)
 	assert.Contains(t, proxy.requests(), "outside.test:443")
 
 	s.session(`{"goto":"http://outside.test/"}`, "do", id).ExpectExitCode(0)
@@ -169,6 +175,39 @@ func writeBrowserConfig(t *testing.T, env []string, body string) {
 	}
 	require.NotEmpty(t, home)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte(body), 0o600))
+}
+
+// serveHandshakes completes TLS handshakes with certificate at a loopback
+// address. It returns the address and a function that reports the handshake
+// errors so far, one per line.
+func serveHandshakes(t *testing.T, certificate tls.Certificate) (string, func() string) {
+	t.Helper()
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	var mu sync.Mutex
+	var failures []string
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				if err := conn.(*tls.Conn).Handshake(); err != nil {
+					mu.Lock()
+					failures = append(failures, err.Error())
+					mu.Unlock()
+				}
+			}()
+		}
+	}()
+	return listener.Addr().String(), func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(failures, "\n")
+	}
 }
 
 // openSession opens rawURL and closes the session when the test ends.
