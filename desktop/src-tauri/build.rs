@@ -40,6 +40,7 @@ const COMMANDS: &[&str] = &[
     "read_notifications",
     "set_up_notifications",
     "set_notified",
+    "set_muted",
     "read_welcome",
     "keep_credentials",
     "install_cli",

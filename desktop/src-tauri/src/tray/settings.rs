@@ -29,6 +29,8 @@ use crate::window::{self, Locator};
 
 const LABEL: &str = "settings";
 const PAGE: &str = "settings.html";
+/// The fragment of the page that shows its notifications.
+const NOTIFICATIONS: &str = "notifications";
 // Windows has no developer tools or maintenance sections.
 const SIZE: (f64, f64) = (560.0, if cfg!(windows) { 660.0 } else { 760.0 });
 /// The variable of the peer token, which the keychain keeps when the
@@ -91,6 +93,24 @@ pub(crate) struct View {
 /// Shows the Settings window, and opens it when it is not open.
 pub(super) fn open(app: &AppHandle) {
     open_panel(app, LABEL, PAGE, t("settings.title"), SIZE);
+}
+
+/// Shows the notifications in the Settings window, and opens it when it is
+/// not open.
+pub(crate) fn open_notifications(app: &AppHandle) {
+    match app.get_webview_window(LABEL) {
+        Some(window) => {
+            open(app);
+            let _ = window.eval("window.dispatchEvent(new Event('dagu:notifications'))");
+        }
+        None => open_panel(
+            app,
+            LABEL,
+            &format!("{PAGE}#{NOTIFICATIONS}"),
+            t("settings.title"),
+            SIZE,
+        ),
+    }
 }
 
 /// Opens the key bindings even when the local service is unavailable.

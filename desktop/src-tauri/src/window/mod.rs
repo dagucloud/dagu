@@ -203,6 +203,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             crate::notify::read_notifications,
             crate::notify::set_up_notifications,
             crate::notify::set_notified,
+            crate::notify::set_muted,
             startup::switch::switch_profile,
             startup::switch::show_profile_path,
             startup::welcome::read_welcome,

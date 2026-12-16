@@ -21,6 +21,7 @@
     "allow-read-notifications",
     "allow-set-up-notifications",
     "allow-set-notified",
+    "allow-set-muted",
     "allow-read-messages",
     "allow-set-locale"
   ]

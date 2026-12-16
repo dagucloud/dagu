@@ -33,6 +33,11 @@ const OTHER_PROFILES: &str = "otherProfiles";
 const NOTIFICATIONS: &str = "notifications";
 const LOCALE: &str = "locale";
 const MUTED: &str = "muted";
+const MUTED_WORKFLOWS: &str = "mutedWorkflows";
+const MUTED_WORKSPACES: &str = "mutedWorkspaces";
+/// The members of the notifications that belong to the profile, as the
+/// names that they hold are the profile's.
+const PROFILE_MUTES: [&str; 2] = [MUTED_WORKFLOWS, MUTED_WORKSPACES];
 
 /// Orders the updates of this process, which share a temporary file name.
 static UPDATES: Mutex<()> = Mutex::new(());
@@ -75,13 +80,38 @@ impl Settings {
     }
 }
 
-/// The notifications that the user turned off, by the key of the status of
-/// the run that they tell of. A status that the app tells of later starts
-/// on.
+/// The notifications that the user turned off.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub(crate) struct Notifications {
+    /// The keys of the statuses of the runs whose notices are off. A status
+    /// that the app tells of later starts on.
     pub(crate) muted: Vec<String>,
+    /// The workflows of the profile whose runs have no notices, by name.
+    pub(crate) muted_workflows: Vec<String>,
+    /// The workspaces of the profile whose runs have no notices, by name.
+    pub(crate) muted_workspaces: Vec<String>,
+}
+
+/// The runs of a profile whose notices the user can mute together.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", content = "name", rename_all = "camelCase")]
+pub(crate) enum Source {
+    /// The runs of the workflow with the name.
+    Workflow(String),
+    /// The runs of the workflows in the workspace with the name.
+    Workspace(String),
+}
+
+impl Notifications {
+    /// Reports whether the user muted the notices of the runs of the
+    /// workflow name, in the workspace when it has one.
+    pub(crate) fn mutes(&self, name: &str, workspace: Option<&str>) -> bool {
+        self.muted_workflows.iter().any(|muted| muted == name)
+            || workspace.is_some_and(|workspace| {
+                self.muted_workspaces.iter().any(|muted| muted == workspace)
+            })
+    }
 }
 
 /// Login preferences affect the window and tray only.
@@ -230,28 +260,38 @@ pub(crate) fn set_locale(settings: &mut Map<String, Value>, locale: &str) {
 
 /// Turns the notifications of the status with key on or off.
 pub(crate) fn set_notified(settings: &mut Map<String, Value>, key: &str, on: bool) {
-    let notifications = settings
-        .entry(NOTIFICATIONS)
-        .or_insert_with(|| Value::Object(Map::new()));
-    if !notifications.is_object() {
-        *notifications = Value::Object(Map::new());
+    set_listed(settings, MUTED, key, !on);
+}
+
+/// Mutes or unmutes the notifications of the runs of source.
+pub(crate) fn set_muted(settings: &mut Map<String, Value>, source: &Source, muted: bool) {
+    match source {
+        Source::Workflow(name) => set_listed(settings, MUTED_WORKFLOWS, name, muted),
+        Source::Workspace(name) => set_listed(settings, MUTED_WORKSPACES, name, muted),
     }
-    let Some(notifications) = notifications.as_object_mut() else {
-        return;
+}
+
+/// Adds name to the end of the list member of the notifications, or
+/// removes it when listed is false.
+fn set_listed(settings: &mut Map<String, Value>, member: &str, name: &str, listed: bool) {
+    let mut notifications = match settings.remove(NOTIFICATIONS) {
+        Some(Value::Object(notifications)) => notifications,
+        _ => Map::new(),
     };
-    let mut muted: Vec<String> = notifications
-        .get(MUTED)
+    let mut names: Vec<String> = notifications
+        .get(member)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|muted| *muted != key)
+        .filter(|listed| *listed != name)
         .map(str::to_owned)
         .collect();
-    if !on {
-        muted.push(key.to_owned());
+    if listed {
+        names.push(name.to_owned());
     }
-    notifications.insert(MUTED.to_owned(), muted.into());
+    notifications.insert(member.to_owned(), names.into());
+    settings.insert(NOTIFICATIONS.to_owned(), Value::Object(notifications));
 }
 
 /// Records whether the service runs the coordinator.
@@ -293,11 +333,11 @@ pub(crate) fn start_after_quit(settings: &mut Map<String, Value>) -> bool {
 }
 
 /// Records profile as the desktop profile. The binding of the desktop user
-/// names the users folder of a profile, and the kept credentials come from
-/// its environment, so both stay with their profile: when the profile ID
-/// changes, the profile before keeps them in `otherProfiles` under its ID,
-/// and profile takes back those that it kept there. It returns the profile
-/// before, as it was recorded.
+/// names the users folder of a profile, the kept credentials come from its
+/// environment, and the muted workflows and workspaces are its own, so they
+/// stay with their profile: when the profile ID changes, the profile before
+/// keeps them in `otherProfiles` under its ID, and profile takes back those
+/// that it kept there. It returns the profile before, as it was recorded.
 pub(crate) fn set_profile(settings: &mut Map<String, Value>, mut profile: Value) -> Option<Value> {
     let id = |profile: &Value| {
         profile
@@ -331,6 +371,16 @@ pub(crate) fn set_profile(settings: &mut Map<String, Value>, mut profile: Value)
     {
         kept.insert(PROFILE_CREDENTIALS.to_owned(), credentials.clone());
     }
+    if let Some(Value::Object(notifications)) = settings.get_mut(NOTIFICATIONS) {
+        for member in PROFILE_MUTES {
+            if let Some(names) = notifications
+                .remove(member)
+                .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
+            {
+                kept.insert(member.to_owned(), names);
+            }
+        }
+    }
     if let Some(previous_id) = previous_id
         && !kept.is_empty()
     {
@@ -344,6 +394,16 @@ pub(crate) fn set_profile(settings: &mut Map<String, Value>, mut profile: Value)
             (kept.remove(PROFILE_CREDENTIALS), profile.as_object_mut())
         {
             profile.insert(PROFILE_CREDENTIALS.to_owned(), credentials);
+        }
+        for member in PROFILE_MUTES {
+            if let Some(names) = kept.remove(member) {
+                let notifications = settings
+                    .entry(NOTIFICATIONS)
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Value::Object(notifications) = notifications {
+                    notifications.insert(member.to_owned(), names);
+                }
+            }
         }
     }
     if !others.is_empty() {
@@ -484,6 +544,35 @@ mod tests {
         assert_eq!(read(&path).unwrap().notifications.muted, ["aborted"]);
     }
 
+    // A run is muted by its workflow or its workspace, until the user
+    // unmutes that one.
+    #[test]
+    fn mutes_silence_a_workflow_or_a_workspace() {
+        let workflow = Source::Workflow("etl".to_owned());
+        let workspace = Source::Workspace("ops".to_owned());
+        let mut settings = Map::new();
+        set_muted(&mut settings, &workflow, true);
+        set_muted(&mut settings, &workspace, true);
+        set_muted(&mut settings, &workflow, true);
+        let read = |settings: &Map<String, Value>| {
+            serde_json::from_value::<Settings>(Value::Object(settings.clone()))
+                .unwrap()
+                .notifications
+        };
+
+        let muted = read(&settings);
+        assert_eq!(muted.muted_workflows, ["etl"]);
+        assert!(muted.mutes("etl", None));
+        assert!(muted.mutes("report", Some("ops")));
+        assert!(!muted.mutes("report", Some("data")));
+
+        set_muted(&mut settings, &workflow, false);
+
+        let muted = read(&settings);
+        assert!(!muted.mutes("etl", None));
+        assert!(muted.mutes("etl", Some("ops")));
+    }
+
     #[test]
     fn update_keeps_other_members() {
         let dir = TestDir::new();
@@ -532,8 +621,8 @@ mod tests {
         }
     }
 
-    // A profile keeps its desktop user and kept credentials while another
-    // one runs, and takes them back when it runs again.
+    // A profile keeps its desktop user, kept credentials, and mutes while
+    // another one runs, and takes them back when it runs again.
     #[test]
     fn set_profile_keeps_what_each_profile_had() {
         use serde_json::json;
@@ -544,11 +633,15 @@ mod tests {
         set_profile(&mut settings, shell.clone());
         set_desktop_user(&mut settings, "store-1", "user-1", false);
         assert!(add_credentials(&mut settings, ["DAGU_A"]));
+        set_notified(&mut settings, "succeeded", false);
+        set_muted(&mut settings, &Source::Workflow("etl".to_owned()), true);
 
         set_profile(&mut settings, separate.clone());
 
         assert_eq!(settings.get(DESKTOP_USER), None);
         assert_eq!(settings[PROFILE], separate);
+        // The statuses are the user's own, and the same for every profile.
+        assert_eq!(settings[NOTIFICATIONS], json!({"muted": ["succeeded"]}));
         set_desktop_user(&mut settings, "store-2", "user-2", true);
 
         set_profile(&mut settings, shell);
@@ -556,6 +649,10 @@ mod tests {
         let shell_user = json!({"storeId": "store-1", "userId": "user-1", "created": false});
         assert_eq!(settings[DESKTOP_USER], shell_user);
         assert_eq!(settings[PROFILE]["credentials"], json!(["DAGU_A"]));
+        assert_eq!(
+            settings[NOTIFICATIONS],
+            json!({"muted": ["succeeded"], "mutedWorkflows": ["etl"]})
+        );
         assert_eq!(
             settings[OTHER_PROFILES],
             json!({"separate": {"desktopUser": {"storeId": "store-2", "userId": "user-2", "created": true}}})
@@ -569,7 +666,7 @@ mod tests {
         assert_eq!(settings[DESKTOP_USER]["userId"], "user-2");
         assert_eq!(
             settings[OTHER_PROFILES],
-            json!({"shell": {"desktopUser": shell_user, "credentials": ["DAGU_A"]}})
+            json!({"shell": {"desktopUser": shell_user, "credentials": ["DAGU_A"], "mutedWorkflows": ["etl"]}})
         );
     }
 
