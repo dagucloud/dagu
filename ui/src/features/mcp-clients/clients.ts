@@ -10,7 +10,7 @@
  *
  * @module features/mcp-clients/clients
  */
-import { buildMCPSetupPrompt } from '@/pages/api-keys/mcpSetupPrompt';
+import { buildMCPSetupPrompt } from './mcpSetupPrompt';
 
 /** The name of Dagu among the MCP servers of a client. */
 const SERVER = 'dagu';

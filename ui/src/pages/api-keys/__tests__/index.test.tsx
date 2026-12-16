@@ -27,7 +27,7 @@ import {
 import APIKeysPage from '..';
 import { APIKeyFormModal } from '../APIKeyFormModal';
 import { accessDraftOf, accessError } from '../keyForm';
-import { buildMCPServerURL } from '../mcpSetupPrompt';
+import { buildMCPServerURL } from '@/features/mcp-clients/mcpSetupPrompt';
 import userEvent from '@/test/userEvent';
 
 const auth = vi.hoisted(() => ({ admin: true }));

@@ -35,7 +35,7 @@ import { usePageVisible } from '@/hooks/usePageVisible';
 import { useI18n } from '@/i18n/I18nProvider';
 import { desktopBridge, type DesktopMCPClient } from '@/lib/desktopSession';
 import { cn } from '@/lib/utils';
-import { buildMCPServerURL } from '@/pages/api-keys/mcpSetupPrompt';
+import { buildMCPServerURL } from './mcpSetupPrompt';
 import {
   MCP_CLIENTS,
   OTHER_CLIENT,
