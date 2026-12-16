@@ -555,7 +555,7 @@ func (c *testCase) close() error {
 
 // inCaseDir returns a copy of c whose stores keep their records in dir. The
 // DAGs, the base config, and the other inputs of a run stay where they are
-// configured.
+// configured. Its child DAGs run in this process, never on a worker.
 func (c *Context) inCaseDir(dir string) (*Context, error) {
 	cfg := *c.Config
 	cfg.Paths = casePaths(c.Config.Paths, dir)
@@ -573,6 +573,7 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 	clone := *c
 	clone.Context = config.WithConfig(c.Context, &cfg)
 	clone.Config = &cfg
+	clone.localChildren = true
 	// The case's log file is its only log output.
 	clone.Quiet = true
 	clone.Persistence = persistence

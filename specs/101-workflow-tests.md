@@ -34,7 +34,8 @@ This spec does not define:
 
 - scheduler, queue, coordinator, or worker behavior. A test runs the DAG
   locally, in the `dagu test` process, also when the DAG sets `queue` or
-  `worker_selector`.
+  `worker_selector`. So do the child DAGs of its real steps, also under the
+  distributed default execution mode.
 - the restart loop of a service DAG (Spec 080). A case is one run of the
   DAG, with the retries its DAG-level `retry_policy` makes.
 - tests of `type: agent` DAGs (Spec 032)
@@ -918,9 +919,8 @@ Rules:
   children in the same case. Without a `children` entry
   ([Steps of a Real Child](#steps-of-a-real-child)), a child gets no mocks and
   no `real`, so a source of the fail-closed rule in the child DAG makes the
-  case invalid. So does a
-  child DAG that cannot be resolved before the case starts, such as one
-  named by a step output.
+  case invalid. So does a child DAG that cannot be resolved before the case
+  starts, such as one named by a step output.
 - A real `dag.enqueue` step, or a real `parallel` step with `dag.enqueue`,
   queues its children in the case directory, where nothing runs them.
 - A mock on a `foreach` step that is not side-effect free, and a mock that
@@ -976,7 +976,6 @@ The case is invalid, before any step runs, when:
 - the child DAG name is dynamic, containing `$`
 - an entry names a step that the child does not have, or sets a field other
   than `mocks` and `real`
-- the child would run on a worker, with a `worker_selector` and no `local`
 - the child has a `dag.run` step of its own
 - the child has a source of the fail-closed rule that no field of the entry
   handles, such as a secret or a DAG-level precondition that runs a command.

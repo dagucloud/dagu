@@ -48,7 +48,7 @@ func CheckRealChildren(dag *ir.DAG, c Case, resolve func(name string) (*ir.DAG, 
 			key := "children." + cc.key
 			_, errs := BuildChildScripts(child, cc.ChildCase)
 			findings = append(findings, childFindings(key, errs)...)
-			findings = append(findings, checkChildDispatch(key, t.label, t.step.WorkerSelector, child)...)
+			findings = append(findings, checkGrandchildren(key, t.label, child)...)
 			handling = childHandling(child, cc.ChildCase)
 			check.mocks, check.real = handling.Mocks, toSet(handling.Real)
 		}

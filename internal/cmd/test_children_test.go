@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -187,7 +186,14 @@ steps:
 	requirePassed(t, results["plain"])
 }
 
-const dispatchDAG = `
+// A child that a real run would hand to a worker runs in the test process,
+// with its mocks.
+func TestChildRunsLocally(t *testing.T) {
+	t.Parallel()
+
+	ctx, _ := newCaseTestContext(t)
+	ctx.Config.DefaultExecMode = config.ExecutionModeDistributed
+	results := runChildTestFileIn(t, ctx, `
 steps:
   - name: call
     action: dag.run
@@ -195,40 +201,19 @@ steps:
       dag: child
 ---
 name: child
-%s
+worker_selector: {pool: gpu}
 steps:
-  - name: ok
-    run: echo hi
-    %s
-`
-
-const dispatchCase = `
+  - name: build
+    run: exit 1
+`, `
   - name: c
     real: [call]
     children:
       call:
-        mocks: {ok: {}}
+        mocks: {build: {}}
     expect: {status: succeeded}
-`
-
-// A child that a coordinator would run is rejected before anything runs:
-// under the distributed default mode, or when a source-less child has file
-// dependencies. worker_selector: local lifts the first.
-func TestChildDispatchRejected(t *testing.T) {
-	t.Parallel()
-
-	ctx, _ := newCaseTestContext(t)
-	ctx.Config.DefaultExecMode = config.ExecutionModeDistributed
-	got := runChildTestFileIn(t, ctx, fmt.Sprintf(dispatchDAG, "", ""), dispatchCase)["c"]
-	require.NotEmpty(t, got.errors)
-	assert.Contains(t, got.errors[0].Message, "distributed default execution mode")
-
-	got = runChildTestFileIn(t, ctx, fmt.Sprintf(dispatchDAG, "worker_selector: local", ""), dispatchCase)["c"]
-	requirePassed(t, got)
-
-	got = runChildTestFile(t, fmt.Sprintf(dispatchDAG, "", "dependencies: ./x.sh"), dispatchCase)["c"]
-	require.NotEmpty(t, got.errors)
-	assert.Contains(t, got.errors[0].Message, "file dependencies")
+`)
+	requirePassed(t, results["c"])
 }
 
 // A regular caller step named like a lifecycle handler type still takes its

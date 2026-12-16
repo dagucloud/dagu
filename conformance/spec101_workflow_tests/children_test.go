@@ -316,8 +316,6 @@ steps:
 			"children.call names step \"call\", whose child DAG ${CHILD} is known only during the run"},
 		{"grandchild", childWith("", "  - id: deeper\n    action: dag.run\n    with:\n      dag: child\n"), emptyEntry,
 			`has step "deeper", which runs a child DAG; a grandchild is not supported`},
-		{"dispatched child", childWith("worker_selector:\n  gpu: \"true\"\n", build), buildMocked,
-			"would run on a worker, not in this process"},
 		{"command precondition", childWith("", "  - id: build\n    action: noop\n    preconditions:\n      - condition: touch SENTINEL\n"), emptyEntry,
 			`step "build" has a precondition that runs a command`},
 		{"secret", childWith("secrets:\n  - name: API_TOKEN\n    provider: env\n    key: DAGU_SPEC101_UNSET_CHILD_TOKEN\n", build), buildMocked,

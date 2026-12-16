@@ -64,6 +64,8 @@ type Local struct {
 	dagRunLogDir             string
 	dagRunArtifactDir        string
 	installer                dagutools.Installer
+	// all makes the runner take children that select workers.
+	all bool
 
 	mu     sync.Mutex
 	active map[string]*rtagent.Agent
@@ -239,6 +241,14 @@ func WithLocalDAGRunDirs(logDir, artifactDir string) LocalOption {
 	}
 }
 
+// WithLocalAll makes the runner take every child workflow, also one that
+// selects workers, for a run whose children never leave this process.
+func WithLocalAll(all bool) LocalOption {
+	return func(r *Local) {
+		r.all = all
+	}
+}
+
 // NewLocal creates an in-process child workflow runner.
 func NewLocal(dagRunMgr runtime.Manager, dagRepository *persis.DAGRepository, opts ...LocalOption) *Local {
 	r := &Local{
@@ -264,7 +274,7 @@ func (r *Local) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) bo
 	if req.RunID == "" || req.RootDAGRun.Zero() || req.TargetWorkerID != "" {
 		return false
 	}
-	if req.DAG.ForceLocal {
+	if r.all || req.DAG.ForceLocal {
 		return true
 	}
 	return len(req.WorkerSelector) == 0

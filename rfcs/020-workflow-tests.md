@@ -502,8 +502,9 @@ result, and its `outputs` are the step's outputs. No child run starts.
 A `dag.run` step in `real` starts its child in the same case. The child gets
 no mocks unless the case sets `children` (see Mocks for child steps), so the
 fail-closed rule applies to the child's steps: each must be side-effect free.
-A child that cannot be resolved before the case starts makes the case invalid. A `dag.enqueue` step in `real` queues its child in
-the case directory, where nothing runs it.
+A child that cannot be resolved before the case starts makes the case
+invalid. A `dag.enqueue` step in `real` queues its child in the case
+directory, where nothing runs it.
 
 A mock on a `foreach` step replaces the whole construct: item expansion, the
 body, `collect`, and the aggregate status. The mock's result is the step's
@@ -555,6 +556,10 @@ whole case. A retry of the parent step, or a resume within the case, continues
 the child's result sequences instead of restarting them. State is in memory
 and discarded when the case ends. Runs outside `dagu test` are unaffected.
 
+A child runs in the `dagu test` process, as the tested DAG does, even when it
+sets `worker_selector` or the default execution mode is distributed, so its
+mocks always apply.
+
 The case is invalid, before anything runs, when:
 
 - a `children` key names no step, or a step that is mocked or is not a
@@ -566,7 +571,6 @@ The case is invalid, before anything runs, when:
   own (grandchildren)
 - the child config contains assertions, notification expectations, or a
   child-level precondition, secret, or wait the test does not support
-- the child would be dispatched to a worker instead of running locally
 - a child step is not side-effect free and is neither mocked nor in `real`
 
 Deferred: mocks for `foreach` bodies, per-item results, dynamic child

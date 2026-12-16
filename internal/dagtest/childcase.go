@@ -118,19 +118,11 @@ func checkChildKeys(dag *ir.DAG, c Case) (map[*ir.Step]keyedChild, []Finding) {
 	return entries, findings
 }
 
-// checkChildDispatch reports why the child DAG that step runs would not run in
-// this process, or that it starts a child DAG of its own: a step of a child
-// takes no child config.
-func checkChildDispatch(label, step string, selector map[string]string, child *ir.DAG) []Finding {
+// checkGrandchildren reports each step of the child DAG that step runs that
+// starts a child DAG of its own: a step of a child takes no child config.
+func checkGrandchildren(label, step string, child *ir.DAG) []Finding {
 	prefix := fmt.Sprintf("Field %s names step %q, whose child DAG %q ", label, step, child.Name)
-	if len(selector) == 0 {
-		selector = child.WorkerSelector
-	}
 	var findings []Finding
-	if len(selector) > 0 && !child.ForceLocal {
-		findings = append(findings, Finding{Source: label, Message: prefix +
-			"would run on a worker, not in this process; set worker_selector: local in it."})
-	}
 	index := indexSteps(child)
 	for _, t := range index.all {
 		for _, s := range append([]ir.Step{*t.step}, nestedBody(*t.step)...) {

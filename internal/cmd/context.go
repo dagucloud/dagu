@@ -96,6 +96,9 @@ type Context struct {
 	// report is the pipe on which the desktop service reports how its
 	// listeners came up, or nil.
 	report *reportPipe
+	// localChildren runs every child DAG of a run in this process, as a
+	// workflow test case does.
+	localChildren bool
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -841,6 +844,7 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		StateStoreFor:      c.subDAGStateStore(),
 		EnqueueStoresFor:   c.enqueueStores(),
 		Project:            c.dispatchProject(),
+		LocalOnly:          c.localChildren,
 	})
 }
 

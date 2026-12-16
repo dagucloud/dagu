@@ -17,13 +17,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/dagtest"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/spf13/cobra"
@@ -691,9 +689,6 @@ func childScripts(ctx *Context, parent *ir.DAG, c dagtest.Case) (stepmock.Childr
 		if err != nil {
 			return nil, err
 		}
-		if msg := checkChildLocal(ctx, key, child); msg != "" {
-			return nil, errors.New(msg)
-		}
 		scripts, errs := dagtest.BuildChildScripts(child, cc)
 		if len(errs) > 0 {
 			return nil, errors.New(errs[0].Message)
@@ -717,23 +712,6 @@ func childScripts(ctx *Context, parent *ir.DAG, c dagtest.Case) (stepmock.Childr
 		children[step.Name] = entry
 	}
 	return children, nil
-}
-
-// checkChildLocal rejects a child DAG that the run would hand to a
-// coordinator: one that is not forced local and runs under a distributed
-// default execution mode, or has no source file and declares file
-// dependencies, which the coordinator packages.
-func checkChildLocal(ctx *Context, key string, child *ir.DAG) string {
-	if child.ForceLocal {
-		return ""
-	}
-	if ctx.Config != nil && ctx.Config.DefaultExecMode == config.ExecutionModeDistributed {
-		return fmt.Sprintf("Field children.%s names a step whose child DAG %q would run on a worker under the distributed default execution mode; set worker_selector: local in it.", key, child.Name)
-	}
-	if strings.TrimSpace(child.SourceFile) == "" && executor.HasDAGFileDependencies(child) {
-		return fmt.Sprintf("Field children.%s names a step whose child DAG %q declares file dependencies and has no source file, so it would be packaged for a worker; set worker_selector: local in it.", key, child.Name)
-	}
-	return ""
 }
 
 // applyCaseEnv sets each KEY=VALUE entry of a case as a DAG-level env entry,

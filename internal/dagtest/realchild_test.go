@@ -250,11 +250,6 @@ steps:
 			},
 		},
 		{
-			name: "worker dispatch", children: "call: {}", real: "call",
-			kids: map[string]string{"child": "worker_selector: {pool: gpu}\n" + ok},
-			want: []string{`children.call: Field children.call names step "call", whose child DAG "child" would run on a worker, not in this process; set worker_selector: local in it.`},
-		},
-		{
 			name: "grandchild", children: "call: {mocks: {sub: {}}}", real: "call",
 			kids: map[string]string{"child": "steps:\n  - id: sub\n    action: dag.run\n    with: {dag: grand}\n"},
 			want: []string{`children.call: Field children.call names step "call", whose child DAG "child" has step "sub", which runs a child DAG; a grandchild is not supported.`},
