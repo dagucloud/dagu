@@ -301,7 +301,8 @@ func (a *API) GetSyncConfig(ctx context.Context, _ api.GetSyncConfigRequestObjec
 		return nil, err
 	}
 	if a.syncService == nil {
-		return api.GetSyncConfig200JSONResponse{Enabled: false}, nil
+		// Only git_sync in config.yaml leaves the server without one.
+		return api.GetSyncConfig200JSONResponse{Enabled: false, Source: api.SyncConfigResponseSourceConfig}, nil
 	}
 
 	cfg, err := a.syncService.GetConfig(ctx)

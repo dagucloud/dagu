@@ -1081,6 +1081,17 @@ func (s *configSyncService) UpdateConfig(_ context.Context, update func(*gitsync
 	return &cfg, s.warnings, nil
 }
 
+// A server without a sync service has git_sync in config.yaml turn it off,
+// so its settings say they come from there.
+func TestSyncConfigWithoutService(t *testing.T) {
+	t.Parallel()
+	resp, err := newSyncAPIForTest(nil).GetSyncConfig(t.Context(), apigen.GetSyncConfigRequestObject{})
+	require.NoError(t, err)
+	cfg := resp.(apigen.GetSyncConfig200JSONResponse)
+	assert.False(t, cfg.Enabled)
+	assert.Equal(t, apigen.SyncConfigResponseSourceConfig, cfg.Source)
+}
+
 // A save that succeeded answers 200 with the settings, and with warnings
 // only when it left something undone.
 func TestSyncConfigUpdateWarnings(t *testing.T) {
