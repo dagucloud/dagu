@@ -289,23 +289,32 @@ func expectNotInDirs(t *testing.T, text string, dirs ...string) {
 }
 
 // eachFile calls visit with each file under dir and its text. It passes over
-// a file that a running service removes during the walk, and lock files,
-// which Windows does not let others read while a service holds the lock.
+// a file or folder that a running service removes during the walk, and lock
+// files, which Windows does not let others read while a service holds the
+// lock.
 func eachFile(t *testing.T, dir string, visit func(path, text string)) {
 	t.Helper()
-	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+	// Windows denies opening a file or folder that another process is
+	// removing; fileutil waits until it is gone and then reports it missing.
+	entries, err := fileutil.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	require.NoError(t, err)
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if entry.IsDir() {
+			eachFile(t, path, visit)
+			continue
 		}
-		if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") {
-			return err
+		if strings.HasSuffix(path, ".flock") {
+			continue
 		}
 		data, err := fileutil.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			continue
 		}
 		require.NoError(t, err)
 		visit(path, string(data))
-		return nil
-	}))
+	}
 }

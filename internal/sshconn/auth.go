@@ -44,11 +44,8 @@ func newHopAuth(ctx context.Context, auth ir.SSHAuth, prefix string) (hopAuth, e
 	switch {
 	case auth.HasKey():
 		signer, err := keySigner(ctx, auth, prefix)
-		if errors.Is(err, errEncryptedKey) {
-			return nil, fmt.Errorf("%w; %s", err, encryptedKeyHint())
-		}
 		if err != nil {
-			return nil, err
+			return nil, withKeyHint(err)
 		}
 		return func(ctx context.Context) ssh.AuthMethod {
 			return ssh.PublicKeys(bindSigner(ctx, signer))
@@ -67,6 +64,15 @@ func newHopAuth(ctx context.Context, auth ir.SSHAuth, prefix string) (hopAuth, e
 // staticAuth returns a hopAuth that makes no request to ssh-agent.
 func staticAuth(method ssh.AuthMethod) hopAuth {
 	return func(context.Context) ssh.AuthMethod { return method }
+}
+
+// withKeyHint adds to err, when it reports an encrypted key that has no
+// passphrase, how to use the key.
+func withKeyHint(err error) error {
+	if errors.Is(err, errEncryptedKey) {
+		return fmt.Errorf("%w; %s", err, encryptedKeyHint())
+	}
+	return err
 }
 
 // encryptedKeyHint says how to use an encrypted key that has no passphrase.
@@ -216,6 +222,19 @@ func keySigner(ctx context.Context, auth ir.SSHAuth, prefix string) (ssh.Signer,
 		return nil, fmt.Errorf("failed to load SSH key from %s: %w", resolvedPath, err)
 	}
 	return signer, nil
+}
+
+// KeyFileSigner returns the signer of the SSH key in the file at path,
+// unlocked with passphrase when it is encrypted. A public key file, and an
+// encrypted key file without a passphrase, sign through the ssh-agent that
+// the environment names, which must hold the private key. A request to the
+// agent ends when ctx does.
+func KeyFileSigner(ctx context.Context, path, passphrase string) (ssh.Signer, error) {
+	signer, err := fileSigner(ctx, path, passphrase)
+	if err != nil {
+		return nil, withKeyHint(err)
+	}
+	return bindSigner(ctx, signer), nil
 }
 
 // fileSigner loads the key in the file at path.
