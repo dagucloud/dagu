@@ -20,23 +20,28 @@ import (
 )
 
 type Client struct {
+	hop
+	Shell      string   // Shell for remote command execution
+	ShellArgs  []string // Shell arguments for remote command execution
+	bastionCfg *hop
+}
+
+// hop is a server a connection signs in to: the target, or its bastion.
+type hop struct {
 	hostPort string
-	// cfg holds no auth methods: each handshake binds auth to its context.
+	// cfg has no auth methods: handshake adds them for each handshake.
 	cfg  *ssh.ClientConfig
 	auth hopAuth
 	// hostKey chooses the host key algorithms each handshake offers.
-	hostKey    hostKeyPolicy
-	Shell      string   // Shell for remote command execution
-	ShellArgs  []string // Shell arguments for remote command execution
-	bastionCfg *bastionClientConfig
+	hostKey hostKeyPolicy
 }
 
-// bastionClientConfig holds bastion connection configuration
-type bastionClientConfig struct {
-	hostPort string
-	cfg      *ssh.ClientConfig
-	auth     hopAuth
-	hostKey  hostKeyPolicy
+// handshake signs in to the hop over the connection that dial opens. The
+// hop's auth is bound to ctx, so a request to ssh-agent ends when ctx does.
+func (h *hop) handshake(ctx context.Context, dial func(*ssh.ClientConfig) (*ssh.Client, error)) (*ssh.Client, error) {
+	cfg := *h.cfg
+	cfg.Auth = []ssh.AuthMethod{h.auth(ctx)}
+	return h.hostKey.handshake(ctx, &cfg, dial)
 }
 
 // NewClient creates a client for cfg. Credentials given as secret refs are
@@ -55,7 +60,7 @@ func NewClient(ctx context.Context, cfg *Config) (*Client, error) {
 	timeout := defaultIfZero(cfg.Timeout, DefaultTimeout)
 	port := defaultIfEmpty(cfg.Port, "22")
 
-	var bastionCfg *bastionClientConfig
+	var bastionCfg *hop
 	if cfg.Bastion != nil {
 		bastionHostKey, err := bastionHostKeyPolicy(ctx, cfg, hostKey)
 		if err != nil {
@@ -68,14 +73,16 @@ func NewClient(ctx context.Context, cfg *Config) (*Client, error) {
 	}
 
 	return &Client{
-		hostPort: net.JoinHostPort(cfg.Host, port),
-		cfg: &ssh.ClientConfig{
-			User:            cfg.User,
-			HostKeyCallback: hostKey.callback,
-			Timeout:         timeout,
+		hop: hop{
+			hostPort: net.JoinHostPort(cfg.Host, port),
+			cfg: &ssh.ClientConfig{
+				User:            cfg.User,
+				HostKeyCallback: hostKey.callback,
+				Timeout:         timeout,
+			},
+			auth:    auth,
+			hostKey: hostKey,
 		},
-		auth:       auth,
-		hostKey:    hostKey,
 		Shell:      cfg.Shell,
 		ShellArgs:  slices.Clone(cfg.ShellArgs),
 		bastionCfg: bastionCfg,
@@ -126,30 +133,22 @@ func (c *Client) Dial(ctx context.Context) (*ssh.Client, error) {
 	if c.bastionCfg != nil {
 		return c.dialViaBastion(ctx)
 	}
-	return c.hostKey.handshake(ctx, withAuth(ctx, c.cfg, c.auth), func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	return c.handshake(ctx, func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
 		return dialContext(ctx, c.hostPort, cfg)
 	})
-}
-
-// withAuth returns cfg with auth bound to ctx, so a request to ssh-agent
-// ends when the handshake that makes it does.
-func withAuth(ctx context.Context, cfg *ssh.ClientConfig, auth hopAuth) *ssh.ClientConfig {
-	bound := *cfg
-	bound.Auth = []ssh.AuthMethod{auth(ctx)}
-	return &bound
 }
 
 // dialViaBastion establishes an SSH connection through a bastion/jump host.
 func (c *Client) dialViaBastion(ctx context.Context) (*ssh.Client, error) {
 	// Connect to bastion host first
-	bastionConn, err := c.bastionCfg.hostKey.handshake(ctx, withAuth(ctx, c.bastionCfg.cfg, c.bastionCfg.auth), func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	bastionConn, err := c.bastionCfg.handshake(ctx, func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
 		return dialContext(ctx, c.bastionCfg.hostPort, cfg)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to bastion host: %w", err)
 	}
 
-	client, err := c.hostKey.handshake(ctx, withAuth(ctx, c.cfg, c.auth), func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	client, err := c.handshake(ctx, func(cfg *ssh.ClientConfig) (*ssh.Client, error) {
 		return c.dialThroughBastion(bastionConn, cfg)
 	})
 	if err != nil {
@@ -287,14 +286,14 @@ func bastionHostKeyPolicy(ctx context.Context, cfg *Config, target hostKeyPolicy
 	}
 }
 
-// newBastionClientConfig creates the bastion client configuration.
-func newBastionClientConfig(ctx context.Context, bastion *BastionConfig, timeout time.Duration, hostKey hostKeyPolicy) (*bastionClientConfig, error) {
+// newBastionClientConfig creates the bastion hop.
+func newBastionClientConfig(ctx context.Context, bastion *BastionConfig, timeout time.Duration, hostKey hostKeyPolicy) (*hop, error) {
 	auth, err := newHopAuth(ctx, bastion.SSHAuth, "bastion.")
 	if err != nil {
 		return nil, err
 	}
 
-	return &bastionClientConfig{
+	return &hop{
 		hostPort: net.JoinHostPort(bastion.Host, defaultIfEmpty(bastion.Port, "22")),
 		cfg: &ssh.ClientConfig{
 			User:            bastion.User,
