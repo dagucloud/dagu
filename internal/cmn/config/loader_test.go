@@ -2079,6 +2079,18 @@ func TestLoad_LoadLegacyFields(t *testing.T) {
 	})
 }
 
+// git_sync sets the default project's git sync when it turns it on or names
+// a repository, so a repository with git sync off keeps the UI's settings
+// from applying.
+func TestLoad_GitSyncIsSet(t *testing.T) {
+	off := loadFromYAML(t, "git_sync:\n  enabled: false\n  repository: https://github.com/example/dags.git\n")
+	assert.True(t, off.GitSync.IsSet())
+	assert.False(t, off.GitSync.Enabled)
+
+	unset := loadFromYAML(t, "git_sync:\n  enabled: false\n")
+	assert.False(t, unset.GitSync.IsSet())
+}
+
 func loadWithEnv(t *testing.T, yamlContent string, env map[string]string) *Config {
 	t.Helper()
 
