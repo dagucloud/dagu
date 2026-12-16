@@ -2866,10 +2866,19 @@ func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
 }
 
 // UpdateConfig updates the configuration. A change of path starts a pull
-// of the new path, which publish, delete, and move wait for.
+// of the new path, which publish, delete, and move wait for. A change of
+// repository or branch removes the clone, which the next pull makes again.
 func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 	s.mu.Lock()
 	previous := s.cfg
+	if previous != nil && (previous.Repository != cfg.Repository || previous.Branch != cfg.Branch) {
+		// A clone fetches only the branch it was made for, and refuses to
+		// reach another repository than the one it was made from.
+		if err := fileutil.RemoveAll(s.gitClient.repoPath); err != nil {
+			s.mu.Unlock()
+			return fmt.Errorf("remove the clone of the previous repository or branch: %w", err)
+		}
+	}
 	s.cfg = cfg
 	s.gitClient = NewGitClient(cfg, filepath.Join(s.dataDir, "gitsync", "repo"))
 	pull := false
