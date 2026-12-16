@@ -123,24 +123,30 @@ function Test-Running([int] $ProcessId) {
   return $null -ne (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)
 }
 
-# Sends command to the host over its IPC pipe, as the tray does.
+# Sends command to the host over its IPC pipe, as the tray does, and fails
+# unless the host replies within the tray's ten seconds.
 function Send-Command([string] $Command) {
-  $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', "dagu-desktop-$Sid", [IO.Pipes.PipeDirection]::InOut)
+  $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', "dagu-desktop-$Sid", [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
   try {
     $pipe.Connect(5000)
     $writer = [IO.StreamWriter]::new($pipe)
     $writer.WriteLine("{`"command`": `"$Command`"}")
     $writer.Flush()
-    $reply = [IO.StreamReader]::new($pipe).ReadLine() | ConvertFrom-Json
+    $read = [IO.StreamReader]::new($pipe).ReadLineAsync()
+    if (-not $read.Wait(10000)) {
+      Show-State
+      throw "Timed out: the host's reply to $Command"
+    }
+    $reply = $read.Result | ConvertFrom-Json
   } finally {
     $pipe.Dispose()
   }
   Assert "the host takes $Command" ($null -eq $reply.error)
 }
 
-# Writes a DAG whose one step writes marker.started, waits for seconds, and
-# then writes marker.
-function Write-Dag([string] $Path, [string] $Marker, [int] $Seconds, [string] $Schedule = '') {
+# Writes a DAG whose one step writes marker.started, with Hold waits until
+# marker.release exists, and then writes marker.
+function Write-Dag([string] $Path, [string] $Marker, [string] $Schedule = '', [switch] $Hold) {
   $lines = @()
   if ($Schedule) { $lines += "schedule: `"$Schedule`"" }
   $lines += @(
@@ -148,7 +154,9 @@ function Write-Dag([string] $Path, [string] $Marker, [int] $Seconds, [string] $S
     '  - id: mark'
     '    run: |'
     "      Set-Content -LiteralPath '$Marker.started' -Value started -Encoding ascii"
-    "      Start-Sleep -Seconds $Seconds"
+  )
+  if ($Hold) { $lines += "      while (-not (Test-Path -LiteralPath '$Marker.release')) { Start-Sleep -Seconds 1 }" }
+  $lines += @(
     "      Set-Content -LiteralPath '$Marker' -Value done -Encoding ascii"
     '    with:'
     '      shell: powershell'
@@ -225,17 +233,19 @@ if ($Release) {
   New-Item -ItemType Directory -Force $markers, $dags | Out-Null
 
   $scheduled = Join-Path $dags 'release-check-scheduled.yaml'
-  Write-Dag $scheduled (Join-Path $markers 'scheduled') 0 '* * * * *'
+  Write-Dag $scheduled (Join-Path $markers 'scheduled') '* * * * *'
   Wait-Until 'a scheduled DAG runs while the app is closed' { Test-Path (Join-Path $markers 'scheduled') } 150
   Remove-Item $scheduled
 
   $survivor = Join-Path $markers 'survivor.yaml'
-  Write-Dag $survivor (Join-Path $markers 'survived') 30
+  Write-Dag $survivor (Join-Path $markers 'survived') -Hold
   & $dagu enqueue $survivor
   Assert 'dagu enqueues a run' ($LASTEXITCODE -eq 0)
   Wait-Until 'the run starts' { Test-Path (Join-Path $markers 'survived.started') } 60
   Send-Command 'stop'
+  # The run waits for its release, so a Stop that waits for runs never ends.
   Wait-Until 'Dagu stops' { -not (Test-Running $service) } 60
+  Set-Content -LiteralPath (Join-Path $markers 'survived.release') -Value release -Encoding ascii
   Wait-Until 'the run finishes after Stop' { Test-Path (Join-Path $markers 'survived') } 60
   Send-Command 'start'
   Wait-Until 'Dagu admits runs after Start' { Test-Admitting }
