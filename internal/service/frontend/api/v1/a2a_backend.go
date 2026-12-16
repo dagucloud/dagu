@@ -177,6 +177,12 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	if err := a.checkDates(dag, profileName, slot); err != nil {
 		return invalidParams(ctx, err)
 	}
+	var projectID string
+	if b.access != nil {
+		projectID = b.access.Project.ID
+	}
+	contextID := cmp.Or(adm.ContextID, adm.RunID)
+	contextKey := a2ainbound.ContextKey(adm.Subject, projectID, entry.ID, contextID)
 	err = a.enqueuePreparedDAGRunIn(ctx, a.defaultRunQueue(), dag, adm.Params, adm.RunID,
 		ir.TriggerTypeA2A, profileName, false, nil, nil, slot,
 		func(req *intake.QueueRequest) {
@@ -184,7 +190,8 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 			req.RetryDisabled = true
 			// Stored even when the message has none, so every attempt of the
 			// run reads the contextId GetTask reports, a resume included.
-			req.A2AContextID = cmp.Or(adm.ContextID, adm.RunID)
+			req.A2AContextID = contextID
+			req.A2AContextKey = contextKey
 		})
 	return invalidParams(ctx, err)
 }

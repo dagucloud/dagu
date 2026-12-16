@@ -834,6 +834,7 @@ func TestRunOwnershipJSON(t *testing.T) {
 		TriggerSubject: &ir.TriggerSubject{Type: "a2a-task", ID: "t1"},
 		RetryDisabled:  true,
 		A2AContextID:   "ctx-1",
+		A2AContextKey:  "context-key",
 	}
 	data, err := json.Marshal(status)
 	require.NoError(t, err)
@@ -846,12 +847,14 @@ func TestRunOwnershipJSON(t *testing.T) {
 	assert.Equal(t, status.TriggerSubject, decoded.TriggerSubject)
 	assert.True(t, decoded.RetryDisabled)
 	assert.Equal(t, "ctx-1", decoded.A2AContextID)
+	assert.Equal(t, "context-key", decoded.A2AContextKey)
 
 	plain, err := json.Marshal(ir.DAGRunStatus{})
 	require.NoError(t, err)
 	assert.NotContains(t, string(plain), "triggerSubject")
 	assert.NotContains(t, string(plain), "retryDisabled")
 	assert.NotContains(t, string(plain), "a2aContextId")
+	assert.NotContains(t, string(plain), "a2aContextKey")
 
 	var old ir.DAGRunStatus
 	require.NoError(t, json.Unmarshal([]byte(`{"name":"d","status":4}`), &old))

@@ -466,6 +466,9 @@ func (e *executorImpl) resolveScope() (dagrun.StateScope, string, error) {
 		scope = dagrun.StateScopeDAG
 	}
 	namespace := strings.TrimSpace(e.cfg.Namespace)
+	if cmnvalue.HasAnyReference(namespace) {
+		return "", "", fmt.Errorf("%w: namespace contains an unresolved reference", errConfig)
+	}
 	switch scope {
 	case dagrun.StateScopeDAG:
 		if namespace == "" {

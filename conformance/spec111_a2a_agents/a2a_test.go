@@ -324,6 +324,69 @@ func TestAgentLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusRequestEntityTooLarge, code)
 }
 
+// TestContextState proves that independent A2A runs share state only within
+// the same authenticated context, including the implicit first contextId.
+func TestContextState(t *testing.T) {
+	t.Parallel()
+	home := newHome(t)
+	writeFile(t, home, "dags/hello.yaml", `params:
+  - name: PROMPT
+    type: string
+outputs:
+  previous: ${lookup.outputs.previous}
+steps:
+  - id: lookup
+    action: state.get
+    with:
+      scope: custom
+      namespace: "${context.a2a.context_key}"
+      key: session_id
+      default: none
+    stdout:
+      outputs:
+        fields:
+          previous:
+            decode: json
+            select: .value
+  - id: save
+    depends: lookup
+    action: state.set
+    with:
+      scope: custom
+      namespace: "${context.a2a.context_key}"
+      key: session_id
+      value: "${params.PROMPT}"
+`)
+	in := startIn(t, home, true)
+	in.login(t)
+	alice := in.key(t, "alice", "a2a")
+	bob := in.key(t, "bob", "a2a")
+
+	send := func(key, id, contextID, value, previous string) task {
+		params := message(id, map[string]any{"PROMPT": value})
+		msg := params["message"].(map[string]any)
+		if contextID == "" {
+			delete(msg, "contextId")
+		} else {
+			msg["contextId"] = contextID
+		}
+		created, code := in.rpc(t, key, "SendMessage", params)
+		require.Zero(t, code)
+		done := in.waitState(t, "hello", key, created.ID, "TASK_STATE_COMPLETED")
+		require.Len(t, done.Artifacts, 1)
+		require.JSONEq(t, fmt.Sprintf(`{"previous":%q}`, previous), string(done.Artifacts[0].Parts[0].Data))
+		return done
+	}
+
+	first := send(alice, "m1", "", "session-1", "none")
+	require.Equal(t, first.ID, first.ContextID)
+	second := send(alice, "m2", first.ContextID, "session-2", "session-1")
+	require.NotEqual(t, first.ID, second.ID)
+	send(bob, "m3", first.ContextID, "session-bob", "none")
+	send(alice, "m4", "different", "session-new", "none")
+	send(alice, "m5", first.ContextID, "session-3", "session-2")
+}
+
 // TestKeysOfOneAccountShareTasks proves Spec 111 "Access" with Spec 112
 // "Subject": a task belongs to the service account, not the key. A second
 // key of the account reads and cancels it, also after the first key is
