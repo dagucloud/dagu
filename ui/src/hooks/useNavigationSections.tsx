@@ -161,6 +161,11 @@ export function useNavigationSections(): {
           text: t('navigation.skills'),
           icon: <FileText size={16} />,
         },
+        canAccessGitSync && {
+          to: '/git-sync',
+          text: t('navigation.gitSync'),
+          icon: <GitBranch size={16} />,
+        },
       ],
     },
     {
@@ -248,11 +253,6 @@ export function useNavigationSections(): {
           to: '/nodes',
           text: t('navigation.nodes'),
           icon: <Server size={16} />,
-        },
-        canAccessGitSync && {
-          to: '/git-sync',
-          text: t('navigation.gitSync'),
-          icon: <GitBranch size={16} />,
         },
         // Admins find API keys under Administration.
         !isAdmin &&
