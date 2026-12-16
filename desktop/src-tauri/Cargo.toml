@@ -37,6 +37,7 @@ tauri-plugin-updater = "2.14.1"
 tungstenite = "0.30.0"
 
 [target.'cfg(unix)'.dependencies]
+jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
 libc = "0.2.191"
 toml_edit = "0.25.21"
 

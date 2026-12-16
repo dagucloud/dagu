@@ -12,8 +12,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use jsonc_parser::ParseOptions;
+use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tauri::State;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table};
 
@@ -225,9 +227,9 @@ pub(crate) struct ClientState {
     set_up: bool,
 }
 
-/// A configuration that setup changes.
+/// A configuration that setup changes, kept as written, comments included.
 enum Config {
-    Json(Map<String, Value>),
+    Json(CstRootNode),
     Toml(DocumentMut),
 }
 
@@ -266,7 +268,9 @@ impl Client {
     fn command(&self, data: &[u8]) -> Option<String> {
         match self.format {
             Format::Json(servers, _) => {
-                let config: Value = serde_json::from_slice(data).ok()?;
+                let text = std::str::from_utf8(data).ok()?;
+                let config: Value =
+                    jsonc_parser::parse_to_serde_value(text, &ParseOptions::default()).ok()?;
                 let command = config.get(servers)?.get(SERVER)?.get("command")?;
                 // opencode's command holds the arguments after the program.
                 let program = match command {
@@ -315,8 +319,19 @@ impl Config {
     fn add(&mut self, format: Format, command: &str, key: &str) {
         match (self, format) {
             (Config::Json(config), Format::Json(servers, entry)) => {
-                if let Some(servers) = config.get_mut(servers).and_then(Value::as_object_mut) {
-                    servers.insert(SERVER.to_owned(), entry.server(command, key));
+                let server = input(entry.server(command, key));
+                // parse_json lets through an object with an object of servers only.
+                let Some(servers) = config
+                    .object_value()
+                    .and_then(|config| config.object_value_or_create(servers))
+                else {
+                    return;
+                };
+                match servers.get(SERVER) {
+                    Some(dagu) => dagu.set_value(server),
+                    None => {
+                        servers.append(SERVER, server);
+                    }
                 }
             }
             (Config::Toml(config), Format::CodexToml) => {
@@ -345,9 +360,7 @@ impl Config {
 
     fn into_bytes(self) -> Result<Vec<u8>, String> {
         let mut data = match self {
-            Config::Json(config) => {
-                serde_json::to_vec_pretty(&config).map_err(|err| err.to_string())?
-            }
+            Config::Json(config) => config.to_string().into_bytes(),
             Config::Toml(config) => config.to_string().into_bytes(),
         };
         if data.last() != Some(&b'\n') {
@@ -497,25 +510,43 @@ fn set_up(
     ))
 }
 
-/// Returns the JSON configuration data, or an empty one without data, with
-/// an object as its member servers, or why it cannot take Dagu.
-fn parse_json(data: Option<&[u8]>, servers: &str) -> Result<Map<String, Value>, String> {
-    let mut config = match data {
-        Some(data) => match serde_json::from_slice(data) {
-            Ok(Value::Object(config)) => config,
-            Ok(_) => return Err("it is not a JSON object".to_owned()),
-            Err(err) => return Err(err.to_string()),
-        },
-        None => Map::new(),
+/// Returns the JSON configuration data, which may hold comments and
+/// trailing commas, or an empty one without data, with an object or nothing
+/// as its member servers, or why it cannot take Dagu.
+fn parse_json(data: Option<&[u8]>, servers: &str) -> Result<CstRootNode, String> {
+    let text = match data {
+        Some(data) => std::str::from_utf8(data).map_err(|err| err.to_string())?,
+        None => "{}",
     };
-    if !config
-        .entry(servers)
-        .or_insert_with(|| Value::Object(Map::new()))
-        .is_object()
+    let config =
+        CstRootNode::parse(text, &ParseOptions::default()).map_err(|err| err.to_string())?;
+    let Some(object) = config.object_value() else {
+        return Err("it is not a JSON object".to_owned());
+    };
+    if object
+        .get(servers)
+        .is_some_and(|_| object.object_value(servers).is_none())
     {
         return Err(format!("{servers} is not a JSON object"));
     }
     Ok(config)
+}
+
+/// Returns value as a value of a JSON configuration.
+fn input(value: Value) -> CstInputValue {
+    match value {
+        Value::Null => CstInputValue::Null,
+        Value::Bool(value) => CstInputValue::Bool(value),
+        Value::Number(value) => CstInputValue::Number(value.to_string()),
+        Value::String(value) => CstInputValue::String(value),
+        Value::Array(values) => CstInputValue::Array(values.into_iter().map(input).collect()),
+        Value::Object(members) => CstInputValue::Object(
+            members
+                .into_iter()
+                .map(|(name, value)| (name, input(value)))
+                .collect(),
+        ),
+    }
 }
 
 /// Returns Codex's TOML configuration data, or an empty one without data,
@@ -526,9 +557,17 @@ fn parse_toml(data: Option<&[u8]>) -> Result<DocumentMut, String> {
         return Ok(DocumentMut::new());
     };
     let text = std::str::from_utf8(data).map_err(|err| err.to_string())?;
-    let config: DocumentMut = text
-        .parse()
-        .map_err(|err: toml_edit::TomlError| err.to_string())?;
+    // The error's own text quotes the line, which may hold a key.
+    let config: DocumentMut = text.parse().map_err(|err: toml_edit::TomlError| {
+        let line = err.span().map_or(0, |span| {
+            text.as_bytes()[..span.start.min(text.len())]
+                .iter()
+                .filter(|byte| **byte == b'\n')
+                .count()
+                + 1
+        });
+        format!("{} at line {line}", err.message().trim_end())
+    })?;
     if config
         .get(CODEX_SERVERS)
         .is_some_and(|servers| !servers.is_table_like())
@@ -680,15 +719,15 @@ mod tests {
         assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["Cursor"]);
     }
 
-    // A configuration that cannot take Dagu, such as one with comments,
-    // stays as it is, and no key is created.
+    // A configuration that cannot take Dagu, such as one whose servers are
+    // not an object, stays as it is, and no key is created.
     #[test]
     fn set_up_leaves_an_unreadable_configuration() {
         let desktop = Desktop::new(PROFILE, api_keys);
         let home = TestDir::new();
         fs::create_dir(home.0.join(".claude")).unwrap();
         let config = home.0.join(".claude.json");
-        let before = "// my settings\n{}";
+        let before = "// my settings\n{\"mcpServers\": []}";
         fs::write(&config, before).unwrap();
 
         let err = set_up(
@@ -704,6 +743,34 @@ mod tests {
         assert!(err.starts_with("Cannot add Dagu to"), "{err}");
         assert_eq!(fs::read_to_string(&config).unwrap(), before);
         assert!(desktop.received.try_recv().is_err());
+    }
+
+    // An error about a configuration names the line, never its text, which
+    // may hold a key.
+    #[test]
+    fn set_up_hides_the_text_of_a_broken_configuration() {
+        let desktop = Desktop::new(PROFILE, api_keys);
+        let home = TestDir::new();
+        let config = home.0.join(".codex/config.toml");
+        fs::create_dir(config.parent().unwrap()).unwrap();
+        fs::write(
+            &config,
+            "[mcp_servers.dagu]\nenv = { DAGU_MCP_API_KEY = \"old-secret\" }}\n",
+        )
+        .unwrap();
+
+        let err = set_up(
+            &home.0,
+            &desktop.dir.0,
+            &home.0.join("app-dagu"),
+            &desktop.locator(),
+            "codex",
+            "viewer",
+        )
+        .unwrap_err();
+
+        assert!(err.contains("line 2"), "{err}");
+        assert!(!err.contains("old-secret"), "{err}");
     }
 
     // Codex's TOML keeps its comments and other servers, and gains Dagu.
@@ -724,29 +791,35 @@ mod tests {
     }
 
     // opencode runs the bridge from a command line of program and
-    // arguments, in the file that it reads first.
+    // arguments, in the file that it reads first, whose comments and
+    // trailing commas stay.
     #[test]
     fn set_up_adds_dagu_to_opencode() {
-        let (home, desktop, written) = set_up_file(
-            "opencode",
-            ".config/opencode/opencode.jsonc",
-            r#"{"theme": "dark"}"#,
-        );
+        let before = "{\n  // my theme\n  \"theme\": \"dark\",\n}\n";
+        let (home, desktop, written) =
+            set_up_file("opencode", ".config/opencode/opencode.jsonc", before);
 
         let copy = desktop.dir.0.join("bin/dagu");
         assert_eq!(
-            serde_json::from_str::<Value>(&written).unwrap(),
-            json!({
-                "theme": "dark",
-                "mcp": {
-                    "dagu": {
-                        "type": "local",
-                        "command": [copy.to_str().unwrap(), "mcp"],
-                        "environment": {"DAGU_MCP_API_KEY": KEY},
-                        "enabled": true
-                    }
-                }
-            })
+            written,
+            format!(
+                r#"{{
+  // my theme
+  "theme": "dark",
+  "mcp": {{
+    "dagu": {{
+      "command": ["{}", "mcp"],
+      "enabled": true,
+      "environment": {{
+        "DAGU_MCP_API_KEY": "{KEY}"
+      }},
+      "type": "local"
+    }}
+  }},
+}}
+"#,
+                copy.display()
+            )
         );
         assert!(!home.0.join(".config/opencode/opencode.json").exists());
         assert_eq!(set_up_names(&home.0, &desktop.dir.0), ["opencode"]);
