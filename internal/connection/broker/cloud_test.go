@@ -1,0 +1,169 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package broker_test
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+)
+
+// A cloud-held connection gets its token from Dagu Cloud, for one
+// repository and the connection's scopes. The token is stored, so another
+// process takes it without asking again, while another repository asks.
+func TestCloudToken(t *testing.T) {
+	t.Parallel()
+	f, conn := newCloudFixture(t)
+	cloud := &fakeCloud{answer: func(n int, req cloudconn.TokenRequest) (cloudconn.Token, error) {
+		return cloudconn.Token{AccessToken: "ghs-" + req.Resource, ExpiresIn: 3600, Account: "acme", AccountID: "42",
+			Scopes: []string{"contents:write"}}, nil
+	}}
+
+	token, expiresIn, err := f.process(t, cloud.use).Token(f.ctx(t), conn, "Acme/Dags", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs-acme/dags", token)
+	assert.InDelta(t, time.Hour, expiresIn, float64(time.Minute))
+	req := cloud.request(t, 0)
+	assert.Equal(t, connection.ProviderGitHub, req.Provider)
+	assert.Equal(t, "42", req.AccountID)
+	assert.Equal(t, "acme/dags", req.Resource)
+	assert.Contains(t, req.Scopes, "contents:write")
+	assert.Equal(t, minTTL, req.MinTTL)
+
+	token, _, err = f.process(t, cloud.use).Token(f.ctx(t), conn, "acme/dags", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs-acme/dags", token)
+	assert.Equal(t, 1, cloud.calls())
+	state, err := f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.Equal(t, "acme", state.Account)
+
+	_, _, err = f.process(t, cloud.use).Token(f.ctx(t), conn, "acme/tools", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, 2, cloud.calls())
+}
+
+// Dagu Cloud's refusal of the account marks the connection as needing a
+// reconnect. The connection still asks, and the token Dagu Cloud hands out
+// once someone reconnects the account in Dagu Console restores it.
+func TestCloudTokenReconnect(t *testing.T) {
+	t.Parallel()
+	f, conn := newCloudFixture(t)
+	cloud := &fakeCloud{answer: func(n int, req cloudconn.TokenRequest) (cloudconn.Token, error) {
+		if n == 1 {
+			return cloudconn.Token{}, &cloudconn.RefusalError{Status: http.StatusNotFound, Code: cloudconn.CodeNotConnected,
+				Message: "no such GitHub account"}
+		}
+		return cloudconn.Token{AccessToken: "ghs-2", ExpiresIn: 3600}, nil
+	}}
+	changes := newStatusChanges(f)
+
+	_, _, err := f.process(t, cloud.use, changes.record).Token(f.ctx(t), conn, "acme/dags", minTTL)
+	require.ErrorIs(t, err, broker.ErrReconnectRequired)
+	state, err := f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.Equal(t, connection.TokenStatusNeedsReconnect, state.Status)
+	assert.Contains(t, state.StatusReason, "no such GitHub account")
+
+	token, _, err := f.process(t, cloud.use, changes.record).Token(f.ctx(t), conn, "acme/dags", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs-2", token)
+	state, err = f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.Equal(t, connection.TokenStatusConnected, state.Status)
+
+	got := changes.all()
+	require.Len(t, got, 2)
+	assert.Equal(t, connection.TokenStatusNeedsReconnect, got[0].ConnectionTo)
+	assert.Equal(t, connection.TokenStatusNeedsReconnect, got[1].ConnectionFrom)
+	assert.Equal(t, connection.TokenStatusConnected, got[1].ConnectionTo)
+}
+
+// A refusal of one repository fails the request but leaves the connection
+// connected, and a resource that names no repository never reaches Dagu
+// Cloud.
+func TestCloudTokenRefusals(t *testing.T) {
+	t.Parallel()
+	f, conn := newCloudFixture(t)
+	cloud := &fakeCloud{answer: func(int, cloudconn.TokenRequest) (cloudconn.Token, error) {
+		return cloudconn.Token{}, &cloudconn.RefusalError{Status: http.StatusForbidden, Code: cloudconn.CodeResourceNotGranted,
+			Message: "the app does not reach acme/private"}
+	}}
+
+	_, _, err := f.process(t, cloud.use).Token(f.ctx(t), conn, "acme/private", minTTL)
+	require.ErrorIs(t, err, broker.ErrRefreshFailed)
+	assert.Contains(t, err.Error(), "acme/private")
+	state, err := f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.Equal(t, connection.TokenStatusConnected, state.Status)
+
+	_, _, err = f.process(t, cloud.use).Token(f.ctx(t), conn, "https://github.com/acme/dags", minTTL)
+	require.ErrorIs(t, err, connection.ErrInvalid)
+	assert.Equal(t, 1, cloud.calls())
+}
+
+// newCloudFixture adds a GitHub connection that Dagu Cloud holds, with
+// write access to the account's repositories, to a fixture whose OAuth
+// endpoint no test reaches.
+func newCloudFixture(t *testing.T) (*fixture, *connection.Connection) {
+	t.Helper()
+	f := newFixture(t, func(http.ResponseWriter, tokenRequest) {
+		t.Error("a cloud-held connection asked an OAuth token endpoint")
+	})
+	conn, err := f.store.Create(context.Background(), &connection.Connection{
+		Workspace:    "ops",
+		Name:         "github-acme",
+		Provider:     connection.ProviderGitHub,
+		Holder:       connection.HolderCloud,
+		CloudAccount: "42",
+		Services:     []connection.Service{{Name: "repos", Access: connection.AccessWrite}},
+	})
+	require.NoError(t, err)
+	return f, conn
+}
+
+// fakeCloud answers token requests as Dagu Cloud would, with answer, which
+// gets each request and its number, counting from 1.
+type fakeCloud struct {
+	answer func(n int, req cloudconn.TokenRequest) (cloudconn.Token, error)
+
+	mu       sync.Mutex
+	requests []cloudconn.TokenRequest
+}
+
+func (c *fakeCloud) Token(_ context.Context, req cloudconn.TokenRequest) (cloudconn.Token, error) {
+	c.mu.Lock()
+	c.requests = append(c.requests, req)
+	n := len(c.requests)
+	c.mu.Unlock()
+	return c.answer(n, req)
+}
+
+// use makes a broker ask c.
+func (c *fakeCloud) use(cfg *broker.Config) {
+	cfg.Cloud = c
+}
+
+func (c *fakeCloud) calls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.requests)
+}
+
+func (c *fakeCloud) request(t *testing.T, i int) cloudconn.TokenRequest {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	require.Greater(t, len(c.requests), i)
+	return c.requests[i]
+}

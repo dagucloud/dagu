@@ -74,6 +74,7 @@ type connectionRecord struct {
 	AllowTokenExport bool                `json:"allow_token_export,omitempty"`
 	Model            *modelRecord        `json:"model,omitempty"`
 	Holder           connection.Holder   `json:"holder"`
+	CloudAccount     string              `json:"cloud_account,omitempty"`
 	CreatedAt        time.Time           `json:"created_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
 }
@@ -315,6 +316,7 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 		Resource:         conn.Resource,
 		AllowTokenExport: conn.AllowTokenExport,
 		Holder:           conn.Holder,
+		CloudAccount:     conn.CloudAccount,
 		CreatedAt:        conn.CreatedAt,
 		UpdatedAt:        conn.UpdatedAt,
 	}
@@ -377,6 +379,7 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 		Resource:         rec.Resource,
 		AllowTokenExport: rec.AllowTokenExport,
 		Holder:           rec.Holder,
+		CloudAccount:     rec.CloudAccount,
 		CreatedAt:        rec.CreatedAt,
 		UpdatedAt:        rec.UpdatedAt,
 	}

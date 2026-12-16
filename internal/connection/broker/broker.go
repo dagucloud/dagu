@@ -32,6 +32,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/oauthrefresh"
 )
@@ -177,6 +178,14 @@ type Config struct {
 	// StaticRejected reports while it holds the lock, as the connect
 	// engine does for the same connections.
 	OnStatusChange func(context.Context, StatusChange)
+	// Cloud hands out the tokens of connections that Dagu Cloud holds. Such
+	// a connection gets no token while it is nil.
+	Cloud CloudTokens
+}
+
+// CloudTokens hands out the tokens of connections that Dagu Cloud holds.
+type CloudTokens interface {
+	Token(ctx context.Context, req cloudconn.TokenRequest) (cloudconn.Token, error)
 }
 
 var _ Source = (*Broker)(nil)
@@ -187,6 +196,7 @@ type Broker struct {
 	locks          connection.Locks
 	cache          bool
 	onStatusChange func(context.Context, StatusChange)
+	cloud          CloudTokens
 
 	mu    sync.Mutex
 	gates map[gateKey]*gateEntry
@@ -227,6 +237,7 @@ func New(cfg Config) (*Broker, error) {
 		locks:          cfg.Locks,
 		cache:          cfg.CacheTokens,
 		onStatusChange: cfg.OnStatusChange,
+		cloud:          cfg.Cloud,
 		gates:          make(map[gateKey]*gateEntry),
 	}, nil
 }
@@ -533,9 +544,13 @@ func (b *Broker) acquire(key gateKey) (*oauthrefresh.Gate, func()) {
 }
 
 func (b *Broker) read(ctx context.Context, conn *connection.Connection) (*connection.App, *connection.TokenState, error) {
-	app, err := b.store.GetApp(ctx, conn.App)
-	if err != nil {
-		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	// Dagu Cloud holds the client of a cloud-held connection.
+	app := &connection.App{}
+	if !conn.Provider.CloudHeld() {
+		var err error
+		if app, err = b.store.GetApp(ctx, conn.App); err != nil {
+			return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		}
 	}
 	state, err := b.store.TokenState(ctx, conn)
 	if err != nil {
@@ -558,7 +573,7 @@ func (b *Broker) fetch(ctx context.Context, conn *connection.Connection, req req
 		if at, done, err := req.settle(conn, app, state); done || err != nil {
 			return at, change, err
 		}
-		if !fetchesTokens(conn.Grant) {
+		if !conn.Provider.CloudHeld() && !fetchesTokens(conn.Grant) {
 			return connection.AccessToken{}, change, fmt.Errorf("connection %q: the %s grant cannot fetch tokens", conn.Name, conn.Grant)
 		}
 
@@ -629,6 +644,9 @@ func (b *Broker) refreshHeld(
 		if at, done, err := req.settle(conn, app, state); done || err != nil {
 			return at, nil, err
 		}
+		if conn.Provider.CloudHeld() {
+			return b.cloudToken(ctx, conn, lock, state, req)
+		}
 		if state.RefreshToken == "" && conn.Grant != connection.GrantClientCredentials {
 			return connection.AccessToken{}, nil, reconnectRequired(conn, "the connection has no refresh token")
 		}
@@ -678,6 +696,77 @@ func (b *Broker) refreshHeld(
 			return connection.AccessToken{}, nil, b.recordFailure(ctx, conn, lock, state, req.resource, reason)
 		}
 	}
+}
+
+// cloudToken asks Dagu Cloud for the token of req.resource of conn, a
+// cloud-held connection, while lock is held, and saves it. A token restores a
+// connection that needed a reconnect, which someone did in Dagu Console, and
+// a refusal of the account marks the connection as needing one.
+func (b *Broker) cloudToken(
+	ctx context.Context,
+	conn *connection.Connection,
+	lock connection.Lock,
+	base *connection.TokenState,
+	req request,
+) (connection.AccessToken, *StatusChange, error) {
+	if b.cloud == nil {
+		return connection.AccessToken{}, nil, refreshFailed(conn, cloudconn.ErrNotConnected.Error())
+	}
+	ctx, cancel := context.WithTimeout(ctx, b.locks.StaleThreshold()/2)
+	defer cancel()
+	token, err := b.cloud.Token(ctx, cloudconn.TokenRequest{
+		Provider:  conn.Provider,
+		AccountID: conn.CloudAccount,
+		Resource:  req.resource,
+		Scopes:    conn.RequestedScopes(),
+		MinTTL:    req.minTTL,
+		Rejected:  req.rejected,
+	})
+	if refusal, ok := errors.AsType[*cloudconn.RefusalError](err); ok && refusal.AccountGone() {
+		change, err := b.markNeedsReconnect(ctx, conn, lock, base, refusal.Error())
+		return connection.AccessToken{}, change, err
+	}
+	if err != nil {
+		return connection.AccessToken{}, nil, b.recordFailure(ctx, conn, lock, base, req.resource, err.Error())
+	}
+	now := time.Now()
+	at := connection.AccessToken{Token: token.AccessToken, IssuedAt: now}
+	if token.ExpiresIn > 0 {
+		at.ExpiresAt = now.Add(time.Duration(token.ExpiresIn) * time.Second)
+	}
+	var restored bool
+	_, err = b.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if err := lock.Held(); err != nil {
+			return err
+		}
+		if st.Generation != base.Generation {
+			return errStartOver
+		}
+		if st.AccessTokens == nil {
+			st.AccessTokens = make(map[string]connection.AccessToken, 1)
+		}
+		st.AccessTokens[req.resource] = at
+		st.Account, st.AccountID, st.GrantedScopes = token.Account, token.AccountID, token.Scopes
+		if e, ok := st.RefreshErrors[req.resource]; ok {
+			e.Reason = ""
+			st.RefreshErrors[req.resource] = e
+		}
+		st.RefreshedAt = now
+		restored = st.Status == connection.TokenStatusNeedsReconnect
+		if restored {
+			st.Status, st.StatusReason = connection.TokenStatusConnected, ""
+		}
+		return nil
+	})
+	if err != nil {
+		return connection.AccessToken{}, nil, fmt.Errorf("connection %q: save the token from Dagu Cloud: %w", conn.Name, err)
+	}
+	var change *StatusChange
+	if restored {
+		change = newStatusChange(conn, "")
+		change.ConnectionFrom, change.ConnectionTo = connection.TokenStatusNeedsReconnect, connection.TokenStatusConnected
+	}
+	return at, change, nil
 }
 
 // refresh asks the provider for a new token of conn: with the refresh
@@ -983,6 +1072,11 @@ func (r request) settle(conn *connection.Connection, app *connection.App, state 
 	case connection.TokenStatusPending:
 		return connection.AccessToken{}, false, reconnectRequired(conn, "the connection was never connected")
 	case connection.TokenStatusNeedsReconnect:
+		// The account of a cloud-held connection is reconnected in Dagu
+		// Console, which only Dagu Cloud's answer tells.
+		if conn.Provider.CloudHeld() {
+			return connection.AccessToken{}, false, nil
+		}
 		return connection.AccessToken{}, false, needsReconnect(conn, state.StatusReason)
 	}
 	if at, ok := state.AccessTokens[r.resource]; ok && r.usable(at) {
@@ -1020,6 +1114,9 @@ func (r request) usableCached(token *oauth2.Token) bool {
 // resourceKey returns the key under which conn keeps the token of
 // resource.
 func resourceKey(conn *connection.Connection, resource string) (string, error) {
+	if conn.Provider == connection.ProviderGitHub {
+		return connection.GitHubRepository(resource)
+	}
 	if resource == "" || conn.Provider.ResourceBound() && resource == conn.Resource {
 		return "", nil
 	}
