@@ -1,7 +1,12 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { SyncItemKind, SyncStatus, SyncSummary } from '@/api/v1/schema';
+import {
+  SyncConfigResponseSource,
+  SyncItemKind,
+  SyncStatus,
+  SyncSummary,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   ProjectContext,
@@ -47,6 +52,7 @@ vi.mock('@/components/ui/simple-toast', () => ({
 }));
 
 import GitSyncPage from '..';
+import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 const itemID = 'scripts/a,b.sh';
 
@@ -85,13 +91,16 @@ function renderPage(search = '?type=file', projects = PROJECTS_OFF) {
 }
 
 // The settings of a project that never saved any, as the server returns
-// them: the auth type is empty.
-function withoutSync() {
+// them: the auth type is empty. With source config, git_sync in
+// config.yaml sets them and turns the sync off.
+function withoutSync(
+  source: SyncConfigResponseSource = SyncConfigResponseSource.settings
+) {
   mocks.useQuery.mockImplementation((path: string) =>
     path === '/sync/status'
       ? { data: { enabled: false }, mutate: mocks.mutateStatus }
       : {
-          data: { enabled: false, branch: '', auth: { type: '' } },
+          data: { enabled: false, branch: '', auth: { type: '' }, source },
           mutate: mocks.mutateConfig,
         }
   );
@@ -245,23 +254,61 @@ describe('GitSyncPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  // The default project's git sync is git_sync of the server
-  // configuration, which the page does not change.
-  it('keeps the default project on the server configuration', () => {
+  it('lets admins set up the git sync of the default project', () => {
     mocks.isAdmin = true;
     withoutSync();
     renderPage('', { ...WEATHER, project: 'default' });
 
     expect(
-      screen.getByRole('heading', { name: 'Git sync is not configured' })
+      screen.getByRole('heading', { name: 'Git sync is off for Default' })
     ).toBeVisible();
     expect(
-      screen.getByText(/to sync the DAGs and Wiki pages/)
-    ).toHaveTextContent(
-      'Set git_sync in the server’s config.yaml to sync the DAGs and Wiki pages of the default project with a Git repository.'
+      screen.getByRole('button', { name: 'Set up Git sync' })
+    ).toBeVisible();
+  });
+
+  it('names config.yaml when it turns the default project’s sync off', () => {
+    mocks.isAdmin = true;
+    withoutSync(SyncConfigResponseSource.config);
+    renderPage('', { ...WEATHER, project: 'default' });
+
+    expect(screen.getByText(/turns Git sync off/)).toHaveTextContent(
+      'git_sync in the server’s config.yaml turns Git sync off for this project. Turn it on there, or remove git_sync from it to set it up here.'
     );
     expect(
       screen.queryByRole('button', { name: 'Set up Git sync' })
     ).not.toBeInTheDocument();
+  });
+
+  it('shows settings that config.yaml sets without letting them change', () => {
+    render(
+      <SyncSettingsDialog
+        open
+        config={{
+          enabled: true,
+          repository: 'https://github.com/acme/dags.git',
+          branch: 'main',
+          source: SyncConfigResponseSource.config,
+        }}
+        configError={null}
+        onRetry={vi.fn()}
+        remoteNode="local"
+        projectName="Default"
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'git_sync in the server’s config.yaml sets these settings.'
+    );
+    expect(screen.getByLabelText('Repository')).toHaveValue(
+      'https://github.com/acme/dags.git'
+    );
+    expect(screen.getByLabelText('Repository')).toBeDisabled();
+    expect(
+      screen.queryByRole('button', { name: 'Save' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
   });
 });

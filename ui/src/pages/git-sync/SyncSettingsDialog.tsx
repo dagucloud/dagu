@@ -3,7 +3,11 @@
 
 import { Loader2, Save, Undo2, X } from 'lucide-react';
 import React from 'react';
-import { SyncAuthConfigType, type components } from '@/api/v1/schema';
+import {
+  SyncAuthConfigType,
+  SyncConfigResponseSource,
+  type components,
+} from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
@@ -27,6 +31,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
 
 type SyncConfig = components['schemas']['SyncConfigResponse'];
@@ -314,9 +319,27 @@ function SettingsForm({
     }
   };
 
+  // git_sync in config.yaml sets the default project's settings, which
+  // the form then shows without letting them change.
+  const fromConfig = config.source === SyncConfigResponseSource.config;
+
   return (
     <form onSubmit={save} noValidate>
-      <fieldset className="space-y-5" disabled={saving}>
+      {fromConfig && (
+        <p
+          role="note"
+          className="mb-5 rounded-md bg-muted p-3 text-sm text-muted-foreground"
+        >
+          <I18nTemplate
+            text="{setting} in the server’s {file} sets these settings. Change them there, or remove {setting} from it to set them here."
+            values={{
+              setting: <code className="text-xs">git_sync</code>,
+              file: <code className="text-xs">config.yaml</code>,
+            }}
+          />
+        </p>
+      )}
+      <fieldset className="space-y-5" disabled={saving || fromConfig}>
         <ToggleRow
           id="sync-enabled"
           label={ts('Sync with a Git repository')}
@@ -494,20 +517,22 @@ function SettingsForm({
             {error}
           </div>
         )}
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onCancel}>
-            <X className="h-4 w-4" />
-            {ts('Cancel')}
-          </Button>
-          <Button type="submit" variant="primary">
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            {saving ? ts('Saving...') : ts('Save')}
-          </Button>
-        </DialogFooter>
+        {!fromConfig && (
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onCancel}>
+              <X className="h-4 w-4" />
+              {ts('Cancel')}
+            </Button>
+            <Button type="submit" variant="primary">
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              {saving ? ts('Saving...') : ts('Save')}
+            </Button>
+          </DialogFooter>
+        )}
       </fieldset>
     </form>
   );

@@ -1,7 +1,12 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { components, SyncStatus, SyncSummary } from '@/api/v1/schema';
+import {
+  components,
+  SyncConfigResponseSource,
+  SyncStatus,
+  SyncSummary,
+} from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -33,7 +38,6 @@ import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import dayjs from '@/lib/dayjs';
-import { DEFAULT_PROJECT_NAME } from '@/lib/project';
 import { cn } from '@/lib/utils';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
@@ -246,16 +250,18 @@ export default function GitSyncPage() {
     },
   });
 
-  // A project other than the default one keeps its own git sync settings,
-  // which admins change here. The default project's are git_sync's.
+  // While projects are on, every project keeps its own git sync settings,
+  // which admins change here, unless git_sync in config.yaml sets the
+  // default project's.
   const { enabled: projectsOn, project, projects } = useProjects();
-  const ownsSyncSettings = projectsOn && project !== DEFAULT_PROJECT_NAME;
+  const ownsSyncSettings = projectsOn;
   const canEditSettings = isAdmin && ownsSyncSettings;
   const projectLabel =
     projects.find((p) => p.name === project)?.displayName || project;
 
   const status = statusData as SyncStatusResponse | undefined;
   const config = configData as SyncConfigResponse | undefined;
+  const settingsFromConfig = config?.source === SyncConfigResponseSource.config;
 
   const reconcile = useSyncReconcile({
     remoteNode,
@@ -716,16 +722,27 @@ export default function GitSyncPage() {
             project: projectLabel,
           })}
           description={
-            canEditSettings
-              ? ts(
-                  'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.'
-                )
-              : ts(
-                  'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.'
-                )
+            settingsFromConfig ? (
+              <I18nTemplate
+                text="{setting} in the server’s {file} turns Git sync off for this project. Turn it on there, or remove {setting} from it to set it up here."
+                values={{
+                  setting: <code className="text-xs">git_sync</code>,
+                  file: <code className="text-xs">config.yaml</code>,
+                }}
+              />
+            ) : canEditSettings ? (
+              ts(
+                'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.'
+              )
+            ) : (
+              ts(
+                'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.'
+              )
+            )
           }
           action={
-            canEditSettings && (
+            canEditSettings &&
+            !settingsFromConfig && (
               <Button onClick={() => setEditingSettings(true)}>
                 <Settings className="h-4 w-4" />
                 {ts('Set up Git sync')}
@@ -744,22 +761,11 @@ export default function GitSyncPage() {
         icon={<GitBranch />}
         title={<I18nText text={'Git sync is not configured'} />}
         description={
-          // While projects are on, this is the default project's git sync.
-          projectsOn ? (
-            <I18nTemplate
-              text="Set {setting} in the server’s {file} to sync the DAGs and Wiki pages of the default project with a Git repository."
-              values={{
-                setting: <code className="text-xs">git_sync</code>,
-                file: <code className="text-xs">config.yaml</code>,
-              }}
-            />
-          ) : (
-            <I18nText
-              text={
-                'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.'
-              }
-            />
-          )
+          <I18nText
+            text={
+              'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.'
+            }
+          />
         }
       />
     );
