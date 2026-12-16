@@ -54,9 +54,11 @@ vi.mock('@/components/project/MissingProjectBanner', () => ({
   MissingProjectBanner: () => null,
 }));
 
+const isAdmin = vi.hoisted(() => vi.fn());
+
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
-  useIsAdmin: () => true,
+  useIsAdmin: () => isAdmin(),
 }));
 
 vi.mock('../../menu', () => ({
@@ -130,6 +132,7 @@ function renderLayout(
 
 describe('Layout', () => {
   beforeEach(() => {
+    isAdmin.mockReturnValue(true);
     localStorage.clear();
     document.documentElement.lang = 'en';
     Object.defineProperty(window, 'innerWidth', {
@@ -228,8 +231,10 @@ describe('Layout', () => {
     await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
   });
 
-  // As in the sidebar, a user who sees one project has none to tell apart.
-  it('names no project in the top bar to a user who sees one', () => {
+  // As in the sidebar, a non-admin who sees one project has none to tell
+  // apart.
+  it('names no project in the top bar to a non-admin who sees one', () => {
+    isAdmin.mockReturnValue(false);
     renderLayout('/dags', undefined, undefined, { projects: [OPS] });
 
     expect(

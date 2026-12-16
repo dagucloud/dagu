@@ -5,7 +5,7 @@
  * The name rules of a project, as the server checks them, and the name the
  * create dialog suggests from a display name.
  *
- * @module pages/projects/projectName
+ * @module components/project/projectName
  */
 
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;

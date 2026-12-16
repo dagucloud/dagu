@@ -282,9 +282,14 @@ describe('sidebar menu', () => {
     );
   });
 
-  it.each([['default', 'ops'], ['default']].map((names) => ({ names })))(
+  // An admin always has the picker, so the single project is a non-admin's.
+  it.each([
+    { names: ['default', 'ops'], admin: true },
+    { names: ['default'], admin: false },
+  ])(
     'renders the project picker independently of remote nodes for $names',
-    async ({ names }) => {
+    async ({ names, admin }) => {
+      useIsAdminMock.mockReturnValue(admin);
       const selectProject = vi.fn();
       renderMenu('/cockpit', {}, { remoteNodes: [] }, true, false, {
         enabled: true,

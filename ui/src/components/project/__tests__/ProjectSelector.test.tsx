@@ -7,6 +7,7 @@ import React from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectState, UserRole } from '@/api/v1/schema';
+import { useIsAdmin } from '@/contexts/AuthContext';
 import {
   useLeaveGuardHost,
   type LeaveGuard,
@@ -19,10 +20,17 @@ import type { Project } from '@/lib/project';
 import { ProjectSelector } from '../ProjectSelector';
 
 const clientGET = vi.hoisted(() => vi.fn());
+const clientPOST = vi.hoisted(() => vi.fn());
 
 vi.mock('@/hooks/api', () => ({
-  useClient: () => ({ GET: clientGET }),
+  useClient: () => ({ GET: clientGET, POST: clientPOST }),
 }));
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useIsAdmin: vi.fn(),
+}));
+
+const useIsAdminMock = vi.mocked(useIsAdmin);
 
 function project(name: string, displayName: string): Project {
   return {
@@ -36,6 +44,7 @@ function project(name: string, displayName: string): Project {
 
 const OPS = project('ops', 'Operations');
 const INFRA = project('infra', 'Infrastructure Team');
+const PAYMENTS = project('payments-team', 'Payments Team');
 
 function Location(): React.ReactElement {
   const location = useLocation();
@@ -96,17 +105,86 @@ function location(): string {
   return screen.getByTestId('location').textContent ?? '';
 }
 
+// Holds the list as the app does: reading it again after a create finds
+// the new project.
+function ProjectsHost({
+  selectProject,
+  children,
+}: {
+  selectProject: (name: string) => void;
+  children: React.ReactNode;
+}): React.ReactElement {
+  const [projects, setProjects] = React.useState([OPS]);
+  const value: ProjectContextValue = {
+    enabled: true,
+    projects,
+    loaded: true,
+    error: null,
+    project: 'ops',
+    selectProject,
+    refresh: () => setProjects([OPS, PAYMENTS]),
+  };
+  return <ProjectProvider value={value}>{children}</ProjectProvider>;
+}
+
 describe('ProjectSelector', () => {
   beforeEach(() => {
     clientGET.mockReset();
     clientGET.mockResolvedValue({ response: { status: 200 } });
+    clientPOST.mockReset();
+    useIsAdminMock.mockReturnValue(false);
   });
 
-  it('shows nothing to a user who sees one project', () => {
+  it('shows nothing to a non-admin who sees one project', () => {
     renderSelector('/dags', { projects: [OPS] });
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
+  // An admin creates and manages projects from the selector, so it shows
+  // while the install has only one.
+  it('offers an admin who sees one project to create and manage projects', async () => {
+    useIsAdminMock.mockReturnValue(true);
+    renderSelector('/dags', { projects: [OPS] });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Project' }));
+    expect(
+      screen.getAllByRole('option').map((option) => option.textContent)
+    ).toEqual(['Operations', 'New project…', 'Manage projects']);
+
+    await user.click(screen.getByRole('option', { name: 'Manage projects' }));
+    expect(location()).toBe('/projects');
+  });
+
+  it('switches to a project created from the selector', async () => {
+    useIsAdminMock.mockReturnValue(true);
+    clientPOST.mockResolvedValue({ data: PAYMENTS });
+    const selectProject = vi.fn();
+    render(
+      <MemoryRouter initialEntries={['/dags']}>
+        <ProjectsHost selectProject={selectProject}>
+          <ProjectSelector />
+          <Location />
+        </ProjectsHost>
+      </MemoryRouter>
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Project' }));
+    await user.click(screen.getByRole('option', { name: 'New project…' }));
+    await user.type(screen.getByLabelText('Display name'), 'Payments Team');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
+
+    expect(clientPOST).toHaveBeenCalledWith('/projects', {
+      params: { query: { remoteNode: 'local' } },
+      body: { name: 'payments-team', displayName: 'Payments Team' },
+    });
+    await waitFor(() =>
+      expect(selectProject).toHaveBeenCalledWith('payments-team')
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(location()).toBe('/dags');
+  });
+
+  // A non-admin's list holds the projects alone.
   it('lists the projects by display name', async () => {
     renderSelector('/dags');
     expect(screen.getByRole('combobox', { name: 'Project' })).toHaveTextContent(

@@ -1350,7 +1350,9 @@ Rules:
 ### User Interface
 
 - The project selector lists the projects the user can see by display name.
-  It appears only when the user can see more than one project.
+  It appears when the user can see more than one project. An admin always
+  sees it, and it also offers them New project, which selects the project
+  it creates, and Manage projects, which opens the projects page.
 - The browser keeps the selected project for the next visit. A link with
   `?project=<name>` selects that project. A link to a project the user
   cannot see keeps the selection and says the project was not found.

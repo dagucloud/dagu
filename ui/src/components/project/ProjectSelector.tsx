@@ -2,24 +2,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
-import { Folders } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Folders, Plus, Settings } from 'lucide-react';
 import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { useIsAdmin } from '@/contexts/AuthContext';
 import { useProjects } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
+import { findProject } from '@/lib/project';
 import { cn } from '@/lib/utils';
+import { CreateProjectDialog } from './ProjectDialogs';
 import { useSwitchProject } from './useSwitchProject';
 
 type Props = {
   collapsed?: boolean;
   /** The sidebar, or the top bar of a window too narrow for the sidebar. */
   variant?: 'sidebar' | 'header';
+  /** Called when an item opens another page, as to close the menu it is in. */
+  onNavigate?: () => void;
 };
+
+const PROJECTS_PATH = '/projects';
+// The values of the admin's items. A project name starts with a letter or
+// digit, so neither names a project.
+const NEW_PROJECT = ':new';
+const MANAGE_PROJECTS = ':manage';
 
 // A word starts with a letter or digit, and keeps the marks of its letters.
 const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
@@ -42,17 +55,44 @@ function initials(name: string): string {
 
 /**
  * The selector of the project the pages show. It lists the projects the user
- * can see by display name, and shows only when there is more than one. The
- * expanded sidebar says why when the list fails or holds none.
+ * can see by display name, and shows only when there is more than one. An
+ * admin always has it, with items to create a project and to open the
+ * projects page. The expanded sidebar says why when the list fails or holds
+ * none.
  */
 export function ProjectSelector({
   collapsed = false,
   variant = 'sidebar',
+  onNavigate,
 }: Props): React.ReactElement | null {
   const { t } = useI18n();
+  const isAdmin = useIsAdmin();
+  const navigate = useNavigate();
   const { projects, project, loaded, error, refresh } = useProjects();
   const switchProject = useSwitchProject();
+  const [creating, setCreating] = React.useState(false);
+  // The project created here. The switch waits until the list read again
+  // holds it, since the selection gives way to another project until then.
+  const created = React.useRef<string | null>(null);
   const compact = collapsed || variant === 'header';
+
+  React.useEffect(() => {
+    const name = created.current;
+    if (!name || !findProject(projects, name)) return;
+    created.current = null;
+    switchProject(name);
+  }, [projects, switchProject]);
+
+  const choose = (value: string) => {
+    if (value === NEW_PROJECT) {
+      setCreating(true);
+    } else if (value === MANAGE_PROJECTS) {
+      navigate(PROJECTS_PATH);
+      onNavigate?.();
+    } else {
+      switchProject(value);
+    }
+  };
 
   if (error) {
     if (compact) return null;
@@ -73,7 +113,9 @@ export function ProjectSelector({
       </p>
     );
   }
-  if (projects.length <= 1) return null;
+  if (projects.length === 0 || (!isAdmin && projects.length === 1)) {
+    return null;
+  }
 
   const selected = projects.find((item) => item.name === project);
   const label = selected?.displayName ?? project;
@@ -84,28 +126,56 @@ export function ProjectSelector({
           {item.displayName}
         </SelectItem>
       ))}
+      {isAdmin && (
+        <>
+          <SelectSeparator />
+          <SelectItem value={NEW_PROJECT}>
+            <Plus />
+            {t('common.newProject')}
+          </SelectItem>
+          <SelectItem value={MANAGE_PROJECTS}>
+            <Settings />
+            {t('common.manageProjects')}
+          </SelectItem>
+        </>
+      )}
     </SelectContent>
+  );
+  const dialog = isAdmin && (
+    <CreateProjectDialog
+      open={creating}
+      projects={projects}
+      onClose={() => setCreating(false)}
+      onCreated={(next) => {
+        setCreating(false);
+        created.current = next.name;
+        refresh();
+      }}
+    />
   );
   if (variant === 'header') {
     return (
-      <Select value={project} onValueChange={switchProject}>
-        <SelectTrigger
-          aria-label={t('common.project')}
-          title={label}
-          className="h-7 max-w-full gap-1 border-transparent bg-transparent px-1.5 text-xs text-inherit shadow-none hover:border-transparent hover:bg-muted"
-        >
-          <Folders size={14} className="text-current" />
-          <span className="min-w-0 truncate">
-            <SelectValue>{label}</SelectValue>
-          </span>
-        </SelectTrigger>
-        {options}
-      </Select>
+      <>
+        <Select value={project} onValueChange={choose}>
+          <SelectTrigger
+            aria-label={t('common.project')}
+            title={label}
+            className="h-7 max-w-full gap-1 border-transparent bg-transparent px-1.5 text-xs text-inherit shadow-none hover:border-transparent hover:bg-muted"
+          >
+            <Folders size={14} className="text-current" />
+            <span className="min-w-0 truncate">
+              <SelectValue>{label}</SelectValue>
+            </span>
+          </SelectTrigger>
+          {options}
+        </Select>
+        {dialog}
+      </>
     );
   }
   return (
     <div className="px-1">
-      <Select value={project} onValueChange={switchProject}>
+      <Select value={project} onValueChange={choose}>
         <SelectTrigger
           aria-label={t('common.project')}
           className={cn(
@@ -131,6 +201,7 @@ export function ProjectSelector({
         </SelectTrigger>
         {options}
       </Select>
+      {dialog}
     </div>
   );
 }
