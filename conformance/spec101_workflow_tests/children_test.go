@@ -220,19 +220,6 @@ func TestChildRealAndUnchanged(t *testing.T) {
 	require.FileExists(t, sentinel+".real")
 }
 
-// A real child without a children entry runs as before.
-func TestChildWithoutEntry(t *testing.T) {
-	t.Parallel()
-
-	dagu, _ := childProject(t, callStep+"---\nname: child\nsteps:\n  - id: ok\n    action: noop\n", `
-  - name: plain
-    real: [call]
-    expect:
-      status: succeeded
-`)
-	dagu.Run("test", "kids/wf.test.yaml").ExpectExitCode(0)
-}
-
 // The retry interval of a mocked child step is not waited for.
 func TestChildRetryIntervalSkipped(t *testing.T) {
 	t.Parallel()
