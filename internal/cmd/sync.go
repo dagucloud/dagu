@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
@@ -742,8 +743,12 @@ func gitSyncSettings(ctx *Context) (*gitsync.Config, error) {
 }
 
 // syncConnectionTokens returns the tokens of the default project's GitHub
-// connections, which Dagu Cloud hands out with the server's license.
+// connections, which Dagu Cloud hands out with the server's license. It
+// fails while experimental_connections is off, as the server's sync does.
 func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
+	if !ctx.Config.ConnectionsEnabled {
+		return nil, connection.ErrDisabled
+	}
 	conns, err := ctx.serverStores.ConnectionStore()
 	if err != nil {
 		return nil, fmt.Errorf("read the connections of the default project: %w", err)
