@@ -13,13 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/license"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 )
-
-// communityAPIKeyLimit caps the API keys of a server without a license that
-// unlocks paid features, which includes the free plan.
-const communityAPIKeyLimit = 2
 
 // ListAPIKeys returns the API keys the caller manages (see apiKeyManager).
 func (a *API) ListAPIKeys(ctx context.Context, _ api.ListAPIKeysRequestObject) (api.ListAPIKeysResponseObject, error) {
@@ -105,10 +100,6 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
 	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
-		return nil, err
-	}
-
-	if err := a.requireCommunityAPIKeyLimit(ctx); err != nil {
 		return nil, err
 	}
 
@@ -375,42 +366,6 @@ func (a *API) requireAPIKeyManagement() error {
 		}
 	}
 	return nil
-}
-
-func (a *API) requireCommunityAPIKeyLimit(ctx context.Context) error {
-	if !a.isCommunityLicense() {
-		return nil
-	}
-
-	count, err := a.authService.CountAPIKeys(ctx)
-	if err != nil {
-		return err
-	}
-	if count < communityAPIKeyLimit {
-		return nil
-	}
-
-	message := "Community edition supports up to 2 API keys. " +
-		"Delete an existing key or configure a license to create more."
-	if a.isFreeLicense() {
-		message = "The Free plan supports up to 2 API keys. Team and Pro remove the limit."
-	}
-	return &Error{
-		Code:       api.ErrorCodeForbidden,
-		Message:    message,
-		HTTPStatus: http.StatusForbidden,
-	}
-}
-
-func (a *API) isCommunityLicense() bool {
-	if a.licenseManager == nil {
-		return true
-	}
-	return !license.HasActiveLicense(a.licenseManager.Checker())
-}
-
-func (a *API) isFreeLicense() bool {
-	return a.licenseManager != nil && a.licenseManager.Checker().Claims().IsFree()
 }
 
 // apiKeyError maps an API key error of the auth service to its API error.

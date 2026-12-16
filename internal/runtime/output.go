@@ -6,6 +6,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
@@ -76,17 +78,6 @@ func (oc *OutputCoordinator) StdoutFile() string {
 	defer oc.mu.Unlock()
 
 	return oc.stdoutFileName
-}
-
-// stderrLog returns the writer of the stderr log of the step, or io.Discard
-// before the setup of the writers.
-func (oc *OutputCoordinator) stderrLog() io.Writer {
-	oc.mu.Lock()
-	defer oc.mu.Unlock()
-	if oc.stderrWriter == nil {
-		return io.Discard
-	}
-	return oc.stderrWriter
 }
 
 func (oc *OutputCoordinator) lock() {
@@ -210,6 +201,123 @@ func (oc *OutputCoordinator) maskTokens(text string) string {
 		return text
 	}
 	return oc.tokenMasker.MaskString(text)
+}
+
+// maskChatMessages returns a copy of msgs with the step's secrets and
+// connection tokens masked in each message text and tool-call argument.
+func (oc *OutputCoordinator) maskChatMessages(msgs []ir.LLMMessage) []ir.LLMMessage {
+	oc.mu.Lock()
+	maskers := slices.DeleteFunc([]*masking.Masker{oc.masker, oc.tokenMasker},
+		func(m *masking.Masker) bool { return m == nil })
+	oc.mu.Unlock()
+	if len(msgs) == 0 || len(maskers) == 0 {
+		return msgs
+	}
+	masked := make([]ir.LLMMessage, len(msgs))
+	for i, msg := range msgs {
+		msg.Content = maskText(msg.Content, maskers)
+		msg.ToolCalls = slices.Clone(msg.ToolCalls)
+		for j := range msg.ToolCalls {
+			args := &msg.ToolCalls[j].Function.Arguments
+			*args = maskArguments(*args, maskers)
+		}
+		masked[i] = msg
+	}
+	return masked
+}
+
+// maskArguments masks tool-call arguments. JSON arguments stay JSON, as a
+// later request sends them back to a model: each key, string, and number is
+// masked as decoded, so an escaped spelling cannot hide a secret, and a
+// document in which a secret still spans values becomes {}. Other arguments
+// are masked as text.
+func maskArguments(args string, maskers []*masking.Masker) string {
+	dec := json.NewDecoder(strings.NewReader(args))
+	dec.UseNumber()
+	var doc any
+	if !json.Valid([]byte(args)) || dec.Decode(&doc) != nil {
+		return maskText(args, maskers)
+	}
+	doc, changed := maskJSONValue(doc, maskers)
+	if !changed && !matchesAny(args, maskers) {
+		return args
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return "{}"
+	}
+	masked := strings.TrimSuffix(buf.String(), "\n")
+	if matchesAny(masked, maskers) {
+		return "{}"
+	}
+	return masked
+}
+
+// maskJSONValue masks the keys, strings, and numbers of a decoded JSON value
+// and reports whether any of them changed. A masked number becomes a string.
+func maskJSONValue(v any, maskers []*masking.Masker) (any, bool) {
+	switch v := v.(type) {
+	case string:
+		masked := maskText(v, maskers)
+		return masked, masked != v
+	case json.Number:
+		if masked := maskText(string(v), maskers); masked != string(v) {
+			return masked, true
+		}
+		return v, false
+	case []any:
+		changed := false
+		for i, elem := range v {
+			var c bool
+			v[i], c = maskJSONValue(elem, maskers)
+			changed = changed || c
+		}
+		return v, changed
+	case map[string]any:
+		masked := make(map[string]any, len(v))
+		changed := false
+		var renamed []string
+		for key, elem := range v {
+			var c bool
+			v[key], c = maskJSONValue(elem, maskers)
+			changed = changed || c
+			if maskText(key, maskers) == key {
+				masked[key] = v[key]
+			} else {
+				renamed = append(renamed, key)
+			}
+		}
+		// A masked key that collides with another key gets a numbered name,
+		// so no value is lost and the result does not depend on map order.
+		slices.Sort(renamed)
+		for _, key := range renamed {
+			base := maskText(key, maskers)
+			name := base
+			for n := 2; ; n++ {
+				if _, taken := masked[name]; !taken {
+					break
+				}
+				name = fmt.Sprintf("%s#%d", base, n)
+			}
+			masked[name] = v[key]
+		}
+		return masked, changed || len(renamed) > 0
+	default:
+		return v, false
+	}
+}
+
+func maskText(text string, maskers []*masking.Masker) string {
+	for _, m := range maskers {
+		text = m.MaskString(text)
+	}
+	return text
+}
+
+func matchesAny(text string, maskers []*masking.Masker) bool {
+	return slices.ContainsFunc(maskers, func(m *masking.Masker) bool { return m.Matches(text) })
 }
 
 func (oc *OutputCoordinator) setup(ctx context.Context, data NodeData) (err error) {
@@ -677,23 +785,11 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath s
 		absFilePath = moved
 	}
 
-	var open func(string) (*os.File, error)
+	open := fileutil.OpenOrCreateFile
 	if artifact {
 		// Keep existing content until an attempt starts, and avoid append mode:
 		// Windows does not allow truncating an append-mode file.
 		open = fileutil.OpenOrCreateFileForRandomWrite
-	} else {
-		// The check and the open hold off the start of an agent CLI, so an
-		// agent that starts at the same time cannot put a link in between
-		// (Spec 103).
-		open = func(path string) (*os.File, error) {
-			agentRan, release := holdAgentStart(ctx)
-			defer release()
-			if stepFilesGuarded(ctx, agentRan) {
-				return openStepFile(ctx, agentRan, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
-			}
-			return fileutil.OpenOrCreateFile(path)
-		}
 	}
 	file, err := open(absFilePath)
 	// Artifact parents are created and validated when the path is resolved.

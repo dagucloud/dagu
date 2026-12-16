@@ -12,9 +12,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// handleTagBits are the low bits of a handle value, which the kernel
+// ignores: a value with one set names the handle below it.
+const handleTagBits = 3
+
 // openReportPipe returns the inherited pipe of handle, which the processes
 // that the service starts do not inherit.
 func openReportPipe(handle uintptr) (*os.File, error) {
+	if handle&handleTagBits != 0 {
+		return nil, errors.New("names no open pipe")
+	}
 	h := windows.Handle(handle)
 	kind, err := windows.GetFileType(h)
 	if err != nil {

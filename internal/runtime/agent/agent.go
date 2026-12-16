@@ -58,7 +58,6 @@ import (
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
@@ -310,9 +309,6 @@ type Agent struct {
 
 	// workDir is the per-run work directory (for DAG_RUN_WORK_DIR).
 	workDir string
-	// privateDir is the private folder of the run, which holds workDir, or
-	// empty when the run has none (Spec 103).
-	privateDir string
 	// workspaceSeed carries the immutable workspace into inline child workflows.
 	workspaceSeed *runtimeexec.WorkspaceSeed
 	// extraEnvs are additional execution-scoped env vars injected into the DAG run context.
@@ -344,9 +340,6 @@ type Agent struct {
 	secretValues map[string]string
 	// parentSecrets are the values of the secrets of the parent run.
 	parentSecrets []string
-	// agentStart records the start of an agent CLI of the run, in this
-	// attempt or an earlier one. The status persists it (Spec 103).
-	agentStart *runctx.AgentStart
 	// redirectRoot is where the run writes step redirect files.
 	redirectRoot runtime.RedirectRoot
 	// runSecrets holds the registry secrets that a step fetches when it
@@ -444,11 +437,6 @@ type Options struct {
 	InheritedEnvs []cmnvalue.EnvEntry
 	// WorkDir sets the existing per-run work directory.
 	WorkDir string
-	// PrivateDir is the private folder of the run with WorkDir: the folder
-	// directly above WorkDir, of the user of the process, which holds files
-	// of the run only. A sandboxed agent step fails without it (Spec
-	// 103).
-	PrivateDir string
 	// WorkspaceSeed carries the workspace into inline child workflows.
 	WorkspaceSeed *runtimeexec.WorkspaceSeed
 	// StepRetry is the name of the step to retry, if specified.
@@ -561,14 +549,14 @@ type Options struct {
 	DefaultSlot bool
 	// ArtifactDir is the per-run artifact directory when artifact storage is enabled.
 	ArtifactDir string
-	// SkillsDir is the skills directory of the run's project, from which an
-	// agent.run step mounts its skills. When empty, such a step fails.
+	// SkillsDir is the skills directory of the run's project, from which a
+	// step reads its skills. When empty, a step with skills fails.
 	SkillsDir string
-	// SkillFiles gives the files of the skills of an agent.run step in place
-	// of SkillsDir, such as from the coordinator on a worker.
+	// SkillFiles gives the files of the skills of a step in place of
+	// SkillsDir, such as from the coordinator on a worker.
 	SkillFiles runtime.SkillFiles
 	// AgentRunOnWorker reports that the coordinator of a run on a worker runs
-	// agent.run there (Spec 092).
+	// agent.run there (Spec 091).
 	AgentRunOnWorker bool
 	// DAGRunLogDir is the base log directory used for child DAG runs created by executors.
 	DAGRunLogDir string
@@ -653,7 +641,6 @@ func New(
 		connectionChecker:        opts.ConnectionChecker,
 		secretValues:             opts.SecretValues,
 		parentSecrets:            slices.Clone(opts.ParentSecrets),
-		agentStart:               runctx.NewAgentStart(opts.RetryTarget != nil && opts.RetryTarget.AgentStepRan),
 		redirectRoot:             opts.RedirectRoot,
 		profileStore:             opts.ProfileStore,
 		profileResolver:          opts.ProfileResolver,
@@ -662,7 +649,6 @@ func New(
 		inheritedEnvs:            append([]cmnvalue.EnvEntry{}, opts.InheritedEnvs...),
 		expandSubRuns:            opts.ExpandSubRuns,
 		workDir:                  opts.WorkDir,
-		privateDir:               opts.PrivateDir,
 		workspaceSeed:            opts.WorkspaceSeed,
 		profileName:              opts.ProfileName,
 		definitionID:             opts.DAGDefinitionID,
@@ -1013,6 +999,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
+		runtime.WithA2AContextID(a.a2aContextID()),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
 		runtime.WithParams(payload.params),
 		runtime.WithRuntimeProfileValues(
@@ -1061,9 +1048,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if a.workDir != "" {
 		contextOpts = append(contextOpts, runtime.WithWorkDir(a.workDir))
 	}
-	if a.privateDir != "" {
-		contextOpts = append(contextOpts, runtime.WithPrivateDir(a.privateDir))
-	}
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
 	}
@@ -1103,7 +1087,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if a.secretValues != nil {
 		contextOpts = append(contextOpts, runtime.WithSecretValues(a.secretValues))
 	}
-	contextOpts = append(contextOpts, runtime.WithAgentStart(a.agentStart))
 	if a.dagRunLogDir != "" {
 		contextOpts = append(contextOpts, runtime.WithDAGRunLogDir(a.dagRunLogDir))
 	}
@@ -2032,7 +2015,6 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 		}
 		status := ir.NewStatusBuilder(a.dag).
 			Create(a.dagRunID, runStatus, os.Getpid(), time.Time{}, statusOpts...)
-		status.AgentStepRan = a.agentStart.Ran()
 		a.maskStatusSecrets(&status)
 		return status
 	}
@@ -2108,7 +2090,6 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			a.plan.StartAt(),
 			opts...,
 		)
-	status.AgentStepRan = a.agentStart.Ran()
 	a.maskStatusSecrets(&status)
 	return status
 }
@@ -2132,6 +2113,14 @@ func (a *Agent) currentAutoRetryCount() int {
 
 func (a *Agent) statusSourceTarget() *ir.DAGRunStatus {
 	return a.retryTarget
+}
+
+// a2aContextID is the contextId stored with the run's A2A task, or empty.
+func (a *Agent) a2aContextID() string {
+	if source := a.statusSourceTarget(); source != nil {
+		return source.A2AContextID
+	}
+	return ""
 }
 
 func (a *Agent) contextScheduleTime() string {
@@ -2289,11 +2278,7 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 	}
 
 	var err error
-	if private, ok := attempt.(runstate.PrivateWorkDirAttempt); ok {
-		a.workDir, a.privateDir, err = private.MaterializePrivateWorkDir(ctx)
-	} else {
-		a.workDir, err = attempt.MaterializeWorkDir(ctx)
-	}
+	a.workDir, err = attempt.MaterializeWorkDir(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("materialize DAG-run work directory: %w", err)
 	}
@@ -2301,23 +2286,17 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 		return nil, a.prepareWorkspace(ctx)
 	}
 
-	// The private folder gets a random name, so that no other user can make
+	// The work directory gets a random name, so that no other user can make
 	// it first in the shared temp folder.
 	pattern := fmt.Sprintf("dagu_%s_%s-", fileutil.SafeKey(a.dag.Name), a.dagRunID)
-	private, removePrivate, err := sandbox.MakeRunTempDir(config.GetConfig(ctx).Sandbox, pattern, fileutil.RemoveAll)
+	a.workDir, err = os.MkdirTemp("", pattern)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create work directory: %w", err)
 	}
-	a.privateDir = private
-	a.workDir = filepath.Join(private, "work")
 	cleanup := func() {
-		if err := removePrivate(); err != nil {
+		if err := fileutil.RemoveAll(a.workDir); err != nil {
 			logger.Warn(ctx, "Failed to remove temp work dir", tag.Error(err))
 		}
-	}
-	if err := os.Mkdir(a.workDir, 0o750); err != nil {
-		cleanup()
-		return nil, fmt.Errorf("failed to create work directory: %w", err)
 	}
 	if err := a.prepareWorkspace(ctx); err != nil {
 		cleanup()
@@ -2530,7 +2509,10 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 				return
 			}
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(statusJSON)
+			// Another process of the Dagu user, such as an agent CLI, can
+			// read the socket, so no field of the response holds a secret of
+			// the run (Spec 103).
+			_, _ = w.Write([]byte(a.maskSecrets(string(statusJSON))))
 		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
 			// Handle Stop request for the dag-run. The stop is recorded
 			// before the reply, so a run still starting up when the caller
@@ -3171,6 +3153,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
+		runtime.WithA2AContextID(a.a2aContextID()),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
 		runtime.WithParams(a.dag.Params),
 	}

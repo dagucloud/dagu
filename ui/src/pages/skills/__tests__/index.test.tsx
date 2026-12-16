@@ -1,7 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -16,6 +22,7 @@ type SkillSummary = components['schemas']['SkillSummary'];
 const h = vi.hoisted(() => ({
   list: undefined as unknown,
   canWrite: false,
+  get: vi.fn(),
   post: vi.fn(),
   downloadBlob: vi.fn(),
   /** The project that the list read and the client address. */
@@ -33,7 +40,7 @@ vi.mock('@/hooks/api', async () => {
     },
     useClient: () => {
       h.projects.push(useRequestProject());
-      return { POST: h.post };
+      return { GET: h.get, POST: h.post };
     },
   };
 });
@@ -78,6 +85,7 @@ function renderPage(path = '/skills') {
 describe('SkillsPage', () => {
   beforeEach(() => {
     h.canWrite = false;
+    h.get.mockReset();
     h.post.mockReset();
     h.downloadBlob.mockReset();
     h.projects = [];
@@ -156,8 +164,177 @@ describe('SkillsPage', () => {
   it('offers a new skill only to a user who may write', () => {
     renderPage();
     expect(
-      screen.queryByRole('button', { name: /New skill/ })
+      screen.queryByRole('button', { name: /Add skill/ })
     ).not.toBeInTheDocument();
+  });
+
+  function definition(name: string) {
+    return new File(
+      ['---\nname: ' + name + '\ndescription: Read receipts\n---\nRead it.'],
+      'SKILL.md'
+    );
+  }
+
+  const ok = {
+    data: {
+      hash: 'new',
+      warnings: [],
+      errors: [],
+      files: [{ path: 'SKILL.md', sha256: 'new' }],
+    },
+    response: new Response(null, { status: 200 }),
+  };
+
+  it('reviews the file before importing it into the linked project', async () => {
+    h.canWrite = true;
+    h.post.mockResolvedValue(ok);
+    renderPage('/skills?project=team');
+    const file = definition('receipt');
+    fireEvent.change(screen.getByLabelText('Choose SKILL.md or ZIP…'), {
+      target: { files: [file] },
+    });
+    expect(
+      await screen.findByRole('checkbox', { name: 'receipt' })
+    ).toBeChecked();
+    expect(h.post).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Review changes' })
+    );
+    const save = await screen.findByRole('button', { name: 'Import (1)' });
+    expect(h.post).toHaveBeenCalledTimes(1);
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+    expect(h.post).toHaveBeenCalledTimes(2);
+    for (const [i, dryRun] of [true, false].entries()) {
+      expect(h.post).toHaveBeenNthCalledWith(
+        i + 1,
+        '/skills/{name}/import',
+        expect.objectContaining({
+          params: {
+            path: { name: 'receipt' },
+            query: { remoteNode: 'local', dryRun },
+            header: { 'If-None-Match': '*' },
+          },
+          body: {
+            files: [{ path: 'SKILL.md', content: btoa(await file.text()) }],
+          },
+        })
+      );
+    }
+    expect(new Set(h.projects)).toEqual(new Set(['team']));
+  });
+
+  it('requires a replacement choice and shows removed files before saving', async () => {
+    h.canWrite = true;
+    h.get.mockResolvedValue({
+      data: { hash: 'h', files: [{ path: 'assets/old.png', sha256: 'old' }] },
+      response: new Response(),
+    });
+    h.post.mockResolvedValue(ok);
+    renderPage();
+    fireEvent.change(screen.getByLabelText('Choose SKILL.md or ZIP…'), {
+      target: { files: [definition('pdf')] },
+    });
+    const replace = await screen.findByRole('checkbox', {
+      name: 'Replace pdf',
+    });
+    expect(replace).not.toBeChecked();
+    const review = screen.getByRole('button', { name: 'Review changes' });
+    expect(review).toBeDisabled();
+    await userEvent.click(replace);
+    await userEvent.click(review);
+    expect(await screen.findByText(/assets\/old.png/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Import (1)' }));
+    await waitFor(() => expect(h.post).toHaveBeenCalledTimes(2));
+    expect(h.post.mock.calls[1]![1].params.header).toEqual({ 'If-Match': 'h' });
+  });
+
+  async function checkFolder(names: string[]) {
+    const files = names.map((name) =>
+      Object.defineProperty(definition(name), 'webkitRelativePath', {
+        value: name + '/SKILL.md',
+      })
+    );
+    fireEvent.change(screen.getByLabelText('Choose folder…'), {
+      target: { files },
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Review changes' })
+    );
+  }
+
+  it('reports saved skills and stops on the first write conflict', async () => {
+    h.canWrite = true;
+    h.post
+      .mockResolvedValueOnce(ok)
+      .mockResolvedValueOnce(ok)
+      .mockResolvedValueOnce(ok)
+      .mockResolvedValueOnce(ok)
+      .mockResolvedValueOnce({
+        error: { message: 'Name taken' },
+        response: new Response(null, { status: 409 }),
+      });
+    renderPage();
+    await checkFolder(['a', 'b', 'c']);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Import (3)' })
+    );
+    const dialog = within(screen.getByRole('dialog'));
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'b — Name taken'
+    );
+    expect(dialog.getByText('Already imported · a')).toBeInTheDocument();
+    expect(
+      h.post.mock.calls
+        .filter(([, request]) => !request.params.query.dryRun)
+        .map(([, request]) => request.params.path.name)
+    ).toEqual(['a', 'b']);
+  });
+
+  it('cancels a folder preview without writing', async () => {
+    h.canWrite = true;
+    h.post.mockResolvedValue(ok);
+    renderPage();
+    await checkFolder(['one']);
+    await screen.findByRole('button', { name: 'Import (1)' });
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(
+      h.post.mock.calls.map(([, request]) => request.params.query.dryRun)
+    ).toEqual([true]);
+  });
+
+  it('explains a missing import route on an older server', async () => {
+    h.canWrite = true;
+    h.post.mockResolvedValue({
+      error: '404 page not found\n',
+      response: new Response(null, { status: 404 }),
+    });
+    renderPage();
+    await checkFolder(['dagu']);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'dagu — This server does not support skill imports. Update the server and try again.'
+    );
+    expect(h.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishes nothing when a later skill fails review', async () => {
+    h.canWrite = true;
+    h.post.mockResolvedValueOnce(ok).mockResolvedValueOnce({
+      error: { message: 'Invalid instructions' },
+      response: new Response(null, { status: 400 }),
+    });
+    renderPage();
+    await checkFolder(['one', 'two']);
+    const dialog = within(screen.getByRole('dialog'));
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'two — Invalid instructions'
+    );
+    expect(
+      h.post.mock.calls.map((call) => call[1].params.query.dryRun)
+    ).toEqual([true, true]);
   });
 
   it('downloads the picked skills as one ZIP', async () => {

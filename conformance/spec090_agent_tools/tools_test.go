@@ -66,12 +66,14 @@ func (r chatRequest) lastMessage(t *testing.T) (role, content string) {
 }
 
 // llm is a local OpenAI-compatible server. Request i gets the tool call
-// calls[i] while there is one, and a final answer after that. It records
-// every request.
+// calls[i] while there is one, and a final answer after that or when
+// calls[i] is empty. It records every request, and calls onRequest, when
+// set, with the number of each request before it answers.
 type llm struct {
-	srv      *httptest.Server
-	mu       sync.Mutex
-	requests []chatRequest
+	srv       *httptest.Server
+	mu        sync.Mutex
+	requests  []chatRequest
+	onRequest func(count int)
 }
 
 func newLLM(t *testing.T, calls ...string) *llm {
@@ -88,10 +90,14 @@ func newLLM(t *testing.T, calls ...string) *llm {
 		l.mu.Lock()
 		l.requests = append(l.requests, req)
 		count := len(l.requests)
+		onRequest := l.onRequest
 		l.mu.Unlock()
+		if onRequest != nil {
+			onRequest(count)
+		}
 
 		w.Header().Set("Content-Type", "application/json")
-		if count <= len(calls) {
+		if count <= len(calls) && calls[count-1] != "" {
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[` + calls[count-1] + `]},"finish_reason":"tool_calls"}]}`))
 			return
 		}

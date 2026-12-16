@@ -20,6 +20,9 @@ const (
 	RouteChatCompletions = routeChatCompletions
 	RouteResponses       = routeResponses
 	RouteModels          = routeModels
+
+	RouteGenerateContent       = routeGenerateContent
+	RouteStreamGenerateContent = routeStreamGenerateContent
 )
 
 type (

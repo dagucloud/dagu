@@ -88,6 +88,9 @@ const (
 	// ProviderModel is a model API. A connection holds its own key, or uses
 	// an app of the provider, a shared key.
 	ProviderModel Provider = "model"
+	// ProviderGitHub is a GitHub account that Dagu Cloud's GitHub App
+	// reaches. Dagu Cloud holds its connections.
+	ProviderGitHub Provider = "github"
 )
 
 // TokenAuth is how a client sends its secret to a token endpoint, named as

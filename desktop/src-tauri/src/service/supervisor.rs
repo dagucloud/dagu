@@ -649,7 +649,7 @@ exit 1
         if let Some(predecessor) = &mut supervisor.predecessor {
             predecessor.wait_again(predecessor_wait);
         }
-        ipc::serve(listener, move |command, _| requests.send(command));
+        ipc::serve(listener, move |command, _, _| requests.send(command));
         thread::spawn(move || supervisor.run());
         run
     }

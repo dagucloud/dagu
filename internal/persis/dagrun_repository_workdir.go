@@ -19,21 +19,6 @@ func (r *DAGRunRepository) MaterializeWorkDir(ctx context.Context, ref dagrun.Wo
 	return r.workDirs.Materialize(ctx, normalized)
 }
 
-// MaterializePrivateWorkDir is MaterializeWorkDir that also returns the
-// private folder of the run that holds the work directory, or "" when the
-// store keeps none.
-func (r *DAGRunRepository) MaterializePrivateWorkDir(ctx context.Context, ref dagrun.WorkDirRef) (string, string, error) {
-	normalized, err := normalizeWorkDirRef(ref)
-	if err != nil {
-		return "", "", err
-	}
-	if store, ok := r.workDirs.(dagrun.PrivateWorkDirStore); ok {
-		return store.MaterializeInPrivate(ctx, normalized)
-	}
-	dir, err := r.workDirs.Materialize(ctx, normalized)
-	return dir, "", err
-}
-
 // SnapshotWorkDir persists the current state of a DAG-run work directory.
 func (r *DAGRunRepository) SnapshotWorkDir(ctx context.Context, ref dagrun.WorkDirRef, localDir string) error {
 	normalized, err := normalizeWorkDirRef(ref)

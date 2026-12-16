@@ -85,21 +85,22 @@ Implemented so far:
   when it starts on a connection in `needs_reconnect`, or on an `invalid`
   app, counts as failed on that connection for the failure cause of its
   run, as Spec 107 [Run Records](107-connections.md#run-records) states.
-- `mcp_servers` on `agent.run` of `claude` in a local run: the step
-  makes the checks of `chat.completion` when each attempt starts, and the
-  CLI reaches the gateway of the attempt through the
+- `mcp_servers` on `agent.run` of every provider with an MCP gateway
+  ([Spec 091](091-agent-node.md#status)) in a local run: the step makes
+  the checks of `chat.completion` when each attempt starts, and the CLI
+  reaches the gateway of the attempt through the
   [Loopback Listener](#loopback-listener), under the same policy, with
   the limits of a request of [Limits](#limits) and `tool_not_offered`.
-  The check at start of Spec 091
-  [Stream of claude](091-agent-node.md#stream-of-claude) applies, and the
-  node status has the same record.
+  The check at start of the section of the provider in Spec 091 applies,
+  and the node status has the same record.
 - The [Step Forms](#step-forms) of `chat.completion`, `agent.run`, and
   `harness.run`. The MCP servers of a `chat.completion` step, and of an
-  `agent.run` step of `claude`, list the project's `mcp` connections, and
-  each entry shows the tools of its catalog with check boxes and a toggle
-  "Run without a person". Another `agent.run` step, and a `harness.run`
-  step, say that they cannot use MCP servers in this version, and offer
-  no pick.
+  `agent.run` step whose provider has an MCP gateway, list the project's
+  `mcp` connections, and each entry shows the tools of its catalog with
+  check boxes and a toggle "Run without a person". Another `agent.run`
+  step says that its CLI cannot use MCP servers, a `harness.run` step
+  says that it cannot use them in this version, and neither offers a
+  pick.
 - `mcp_servers` on `harness.run` of `claude` in a local run, as Spec 067
   [MCP servers](067-harness.md#mcp-servers) states: each attempt, a
   `fallback` attempt included, makes the checks of `chat.completion` when
@@ -125,31 +126,39 @@ Implemented so far:
   `connection_forbidden`. A worker reports the consumer `mcp_servers`,
   and a coordinator that serves the gateway states it with each task.
   Under another coordinator, admission asks nothing for a connection
-  that the DAG names only in `mcp_servers`, and a step with
-  `mcp_servers` fails when it starts with `gateway_unavailable`. As in a
-  local run, the gateway opens a session with the server for each call,
-  and closes it when the call ends. The coordinator keeps the state of an
+  that the DAG names only in `mcp_servers`, and a step whose
+  `mcp_servers` names a connection fails when it starts with
+  `gateway_unavailable`. As in a local run, the gateway opens a session
+  with the server for each call, and closes it when the call ends. The coordinator keeps the state of an
   attempt, which removes the tokens it sent from later answers, until the
   attempt reports its end or its lease is gone. It writes the
   process-log line of each call that it receives, and the worker writes
   one for each call as in a local run.
 - The [Connections Page](#connections-page), but for the DAGs that name
   a connection on its row.
-- `mcp_servers` on `agent.run` and `harness.run` of `claude` on a worker,
-  as [On a Worker](#on-a-worker) states: the worker serves the
+- `mcp_servers` on `agent.run` of every provider with an MCP gateway,
+  and on `harness.run` of `claude`, on a worker, as
+  [On a Worker](#on-a-worker) states: the worker serves the
   [Loopback Listener](#loopback-listener) of each attempt and applies the
   policy of the step, and the coordinator lists the tools and sends each
   call as for `chat.completion`. The checks at start and at the end of an
   attempt, the masking of the secret, and the records are those of a
-  local run. A worker reports the consumer `mcp_servers.claude`, and a DAG
-  with such a step goes only to a worker that reports it. Under a
+  local run. A worker reports the consumer `mcp_servers.<cli>` of each
+  CLI whose steps reach the gateway, and a DAG with such a step goes only
+  to a worker that reports the consumer of its CLI. Under a
   coordinator that does not serve the gateway, the step fails before its
   CLI starts with `gateway_unavailable`, and a `harness.run` step starts
   no `fallback` attempt.
+- The inline entry of [Spec 090](090-agent-tools.md#mcp-servers) on every
+  step above, as [Inline Entries](#inline-entries) states, in a local run
+  and on a worker.
 
-`mcp_servers` on `codex` and on ACP agents, and the DAGs on a row of the
-Connections Page come later. Until then
-`dagu validate` refuses `mcp_servers` on `codex` `agent.run` steps, and on
+An `agent.run` step reaches the gateway as the section of its provider
+in [Spec 091](091-agent-node.md) states. `mcp_servers` on `harness.run`
+of the built-in CLIs other than `claude` and on ACP agents, and the DAGs
+on a row of the Connections Page, come later. Until then `dagu validate`
+refuses `mcp_servers` on an `agent.run` step whose provider has no MCP
+gateway ([Spec 091](091-agent-node.md#capabilities)), and on
 `harness.run` steps with an attempt of a provider other than `claude`.
 
 The gateway comes in this order, each step working on its own:
@@ -160,7 +169,7 @@ The gateway comes in this order, each step working on its own:
    [Credentials](#credentials), and then Try it, as Credentials states.
    Both are implemented.
 2. `mcp_servers` on `chat.completion`. `dagu validate` accepts it, and
-   rejects a Google preset and an inline entry, naming the entry. A run
+   rejects a Google preset, naming the entry. A run
    makes the checks of [Tools](#tools) and [Tool Names](#tool-names)
    when the step starts. Implemented.
 3. The calls of `chat.completion` in a local run. Implemented.
@@ -169,18 +178,16 @@ The gateway comes in this order, each step working on its own:
 5. `harness.run` of `claude` in a local run, and the user interface. The
    step forms, and `harness.run` of `claude` in a local run, are
    implemented.
-6. `agent.run` and `harness.run` of `claude` on a worker, and `codex`.
-   `claude` on a worker is implemented.
+6. `agent.run` and `harness.run` of `claude` on a worker, and the other
+   CLIs. `claude` on a worker and `agent.run` of every provider with an
+   MCP gateway are implemented.
 
-A Google preset, the inline entry of Spec 090, and ACP agents come after
-these.
+A Google preset and ACP agents come after these.
 
 **Open items.** These points are not decided:
 
-- An adapter for the `opencode` CLI outside ACP, and one for pi.
-- For `codex`: the longest gateway tool name after the CLI rewrites it,
-  when two rewritten names collide, and how Dagu learns that the CLI
-  reached the gateway. The `codex` step of the rollout settles them.
+- An adapter for `harness.run` of each built-in CLI whose row of
+  [CLIs](#clis) has none, such as `opencode` outside ACP.
 - Whether `mcp.call` takes a static connection, which needs Spec 098 to
   state the static rules beside its OAuth ones.
 
@@ -207,26 +214,29 @@ This spec does not define:
   tools of a Google preset. See RFC 026.
 - tool catalogs. See Spec 107.
 - the connect flow of an `mcp` connection with OAuth. See Spec 107.
-- the inline entry of `mcp_servers`, which names a server in the DAG
-  file. See Spec 090.
+- the keys of the inline entry of `mcp_servers`, which names a server in
+  the DAG file. See Spec 090.
 - the model of a step. See Spec 093.
 
 ## Goal
 
 - A workflow author names an MCP server the same way in every AI step and
   for every CLI that supports MCP.
-- A manager adds a server that takes a static token once. No DAG or file
-  holds the token, and an isolated agent never sees it.
-- The agent sees only the tools that the step allows.
+- A manager adds a server that takes a static token once. No DAG holds
+  the token. Dagu stores it encrypted, and the gateway of the step adds it
+  to each request that it sends. A step on the host that stores it can
+  read it, as [Static Credentials](#static-credentials) states.
+- The gateway offers and calls only the tools that the step allows.
 
 ## Overview
 
 This section is informative. The sections after it state the rules.
 
 A manager adds an MCP server with its token or headers once, as a
-connection. A step names the connection in `mcp_servers`. The agent
-reaches the server only through the MCP gateway of its step, which adds
-the credential and offers only the tools that the step allows.
+connection. A step names the connection in `mcp_servers`. Dagu gives the
+agent the MCP gateway of its step, not the server. The gateway adds the
+credential to each request that it sends, and offers only the tools that
+the step allows.
 
 ```mermaid
 sequenceDiagram
@@ -283,9 +293,10 @@ fixed headers.
 - The bound host is the host of `resource`. The gateway sends the values
   only there. The gateway, Test, Try it, and catalog reads send them only to
   `resource` itself, and follow no redirect.
-- A step that runs as the Dagu user can read the values, as Spec 093
-  [Policy](093-model-connections.md#policy) states for keys. Creating a
-  connection on such a server says so.
+- A step that runs as the Dagu user on the host that stores the values
+  can read them, as Spec 093 [Policy](093-model-connections.md#policy)
+  states for keys. Creating a connection on a server that runs DAGs
+  locally says so.
 - `resource` is a credential past its host, since its path or query can
   hold a secret. Dagu stores it encrypted, as the values. Responses,
   errors, audit entries, and the check-only reply of a worker's admission
@@ -382,7 +393,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
   starts, as [MCP Gateway](#mcp-gateway) states.
 - The [MCP gateway](#mcp-gateway) offers the agent only the tools in
   `tools`, or every listed tool when `tools` is left out. It refuses a call of another
-  tool. The agent never sees a tool that `tools` leaves out.
+  tool. Its tool list never names a tool that `tools` leaves out.
 - A server of a static connection is not a preset, so RFC 026 counts each
   of its tools as a write tool. Only an agent DAG waits for a person before
   a write tool. `chat.completion` and `harness.run` refuse a write tool
@@ -392,43 +403,52 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 - An entry with `url` in place of `connection` is the inline entry of
   [Spec 090](090-agent-tools.md#mcp-servers). The DAG file names the
   server, so the step needs no connection. The gateway sends its header
-  values only to its `url`, and the agent never sees them.
+  values only to its `url`, and Dagu does not give them to the agent.
 
 ### CLIs
 
 | CLI | MCP servers |
 | --- | --- |
 | `claude` | A temporary `--mcp-config` file, as RFC 026 states |
-| `codex` | `-c mcp_servers` overrides, with `bearer_token_env_var`, as RFC 026 states |
+| `cline` | For `agent.run`, the server `dagu_gateway` of the MCP settings of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-cline)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `codex` | For `agent.run`, the server `dagu_gateway` of the config profile of the attempt, with `bearer_token_env_var` ([Spec 091](091-agent-node.md#tool-bridge-of-codex)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `copilot` | For `agent.run`, the server `dagu_gateway` of the MCP config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-copilot)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `deepseek` | For `agent.run`, the server `dagu_gateway` of the patch layer of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-deepseek)). `harness.run` refuses `mcp_servers`, as [Spec 091](091-agent-node.md#the-provider-deepseek) states |
+| `droid` | For `agent.run`, the server `dagu_gateway` of the `mcp.json` of the home of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-droid)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `gemini` | For `agent.run`, the server `dagu-gateway` of the setting `mcpServers` of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-gemini)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `goose` | In `agent.run`, the extension `dagu_gateway` of the recipe of the attempt, with the secret in its header ([Spec 091](091-agent-node.md#tool-bridge-of-goose)). `harness.run` refuses `mcp_servers`: the flag of goose that adds an HTTP server takes no header |
+| `kilo` | For `agent.run`, the server `dagu-gateway` of the config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-kilo)). For `harness.run`, no adapter yet. See [Status](#status) |
 | A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
 | A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |
-| `opencode`, outside ACP | No adapter yet. See [Status](#status). An `opencode` step with a model connection runs the CLI (Spec 093), so it cannot use `mcp_servers` yet |
-| `pi` | No adapter yet. See [Status](#status) |
+| `opencode`, outside ACP | For `agent.run`, the server `dagu-gateway` of the config of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-opencode)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `pi` | For `agent.run`, the server `dagu_gateway` of the `mcp.json` of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-pi)). For `harness.run`, no adapter yet. See [Status](#status) |
+| `qwen` | For `agent.run`, the server `dagu_gateway` of the `--mcp-config` file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-qwen)). For `harness.run`, no adapter yet. See [Status](#status) |
 | Another provider | None until it gains an adapter, as RFC 026 states |
 
 `dagu validate` rejects `mcp_servers` on a step whose CLI has no MCP
 adapter:
 
 ```text
-field 'steps.triage.with.provider': harness provider "pi" cannot use mcp_servers: Dagu has no MCP adapter for pi; remove mcp_servers, or use claude
+field 'steps.triage.with.provider': harness provider "amp" cannot use mcp_servers: Dagu has no MCP adapter for amp; remove mcp_servers, or use claude
 ```
 
 ## MCP Gateway
 
 Each attempt of a step with `mcp_servers` has its own MCP gateway. The
 gateway holds the credential of each server, offers the agent only the
-tools that the step allows, and calls the server for the agent. The agent
-never holds a credential of a server.
+tools that the step allows, and calls the server for the agent. Dagu gives
+the agent the address and the secret of the gateway, not a credential of
+a server.
 
 An attempt is one run of the step's model loop or CLI: an attempt of
 [Spec 091](091-agent-node.md#terms) for `agent.run`, each provider that
 `harness.run` tries, and each execution of a `chat.completion` step,
 with its model fallbacks.
 
-This section covers the entries that name an `mcp` connection. A Google
-preset and the inline entry of Spec 090 come later, as
-[Status](#status) states. [Errors](#errors) gives each error of the
-gateway once, with its phase and the form of its result.
+This section covers the entries that name an `mcp` connection, and
+[Inline Entries](#inline-entries) the inline entry of Spec 090. A Google
+preset comes later, as [Status](#status) states. [Errors](#errors) gives
+each error of the gateway once, with its phase and the form of its result.
 
 ### Where It Runs
 
@@ -436,6 +456,7 @@ gateway once, with its phase and the form of its result.
 | --- | --- | --- |
 | A local run | The process of the run | The process of the run |
 | A step on a worker | The worker process | The coordinator. See [On a Worker](#on-a-worker) |
+| An inline entry, in a local run or on a worker | The process of the step | The process of the step. See [Inline Entries](#inline-entries) |
 
 The policy is the allow-list, `unattended`, the pinned tools, the budget,
 and the limits of this section. A `chat.completion` step calls the
@@ -500,6 +521,9 @@ gateway in its process. A CLI reaches it through the
   any other request, such as one for resources, prompts, completion, or
   logging.
 - An agent that closes its request cancels the call.
+- The listener drops from each call an input that the CLI adds to each
+  tool for its own use, as the section of the provider in Spec 091
+  states, so the server gets only the inputs of its tool.
 - A `chat.completion` step that calls a name outside its catalog gets the
   result `tool "<name>" not found` of
   [Spec 090](090-agent-tools.md#the-effective-catalog), and the gateway
@@ -605,8 +629,8 @@ The removal has limits:
 
 - A server can encode a value, such as in base64, so that the removal
   misses it.
-- A step that runs as the Dagu user can read the state of the host, the
-  stored credentials included, as Spec 093
+- A step that runs as the Dagu user on the host that stores the
+  credentials can read them, as Spec 093
   [Policy](093-model-connections.md#policy) states.
 - A server that trusts its network is safe only while the deployment lets
   the agent reach it neither directly nor through a proxy, as
@@ -733,11 +757,11 @@ A CLI step reaches the gateway of its attempt through one listener.
   whether the server got the call, so the call counts as a call and not
   as refused. A failure that the coordinator answers states whether the
   server may have received the call, and counts as in a local run.
-- A step uses the gateway on a worker only in the DAG of its own
+- A step reaches a connection on a worker only in the DAG of its own
   dispatched attempt. A step of a child DAG that runs in the process of
-  its parent fails when it starts with `connection_forbidden`, and the
-  error says to dispatch the child DAG to a worker of its own, such as
-  with `worker_selector`.
+  its parent and names a connection in `mcp_servers` fails when it starts
+  with `connection_forbidden`, and the error says to dispatch the child
+  DAG to a worker of its own, such as with `worker_selector`.
 - A worker reports the connection consumer `mcp_servers` with its polls
   and heartbeats when it serves the gateway, and `mcp_servers.<cli>` for
   each CLI adapter it runs. The coordinator dispatches a DAG with
@@ -746,12 +770,49 @@ A CLI step reaches the gateway of its attempt through one listener.
 - A worker uses the gateway only under a coordinator that states that it
   serves it. Under another coordinator, admission makes no check-only
   request for a connection that the DAG names only in `mcp_servers`, and
-  each step with `mcp_servers` fails when it starts with
-  `gateway_unavailable`, saying that the coordinator must be upgraded.
-  The run's other steps run.
+  each step whose `mcp_servers` names a connection fails when it starts
+  with `gateway_unavailable`, saying that the coordinator must be
+  upgraded. The run's other steps run.
+- These rules hold for an entry that names a connection. A step whose
+  entries are all inline needs neither the coordinator nor admission, as
+  [Inline Entries](#inline-entries) states.
 - The deployment makes a server that trusts its network reachable from
   the coordinator, and not from the worker, directly or through any proxy
   route that the agent can use.
+
+### Inline Entries
+
+The gateway serves an inline entry of
+[Spec 090](090-agent-tools.md#mcp-servers) under the rules of this section,
+with these differences:
+
+- The process of the step resolves `url` and the header values, and
+  lists and calls the server itself, in a local run and on a worker. The
+  coordinator takes no part, and admission makes no connection check. A
+  step whose entries are all inline runs on a worker under a coordinator
+  that does not serve the gateway, and in a child DAG that runs in the
+  process of its parent.
+- An older binary does not read an inline entry. A DAG with one runs on a
+  worker only when the coordinator and the worker both read it.
+- `experimental_connections` of the host that runs the step turns inline
+  entries off with every other entry: while it is off there, a step with
+  `mcp_servers` fails when it starts with `gateway_unavailable`, before it
+  dials any server.
+- `url` may be `http`. Each request goes only to `url` itself, with no
+  redirect and no proxy of the environment, and an `https` one with a
+  verified certificate.
+- The gateway removes the header values, each secret value of the step
+  that `url` or a header value holds, on its own anywhere whatever its
+  length, and `url` past its host from what the server returns, as for a
+  static connection, so `catalog_unsafe` applies the same way.
+- The gateway lists the tools itself when the attempt starts, and again
+  as [Tools](#tools) states. No catalog is stored.
+- An inline entry has no status, no account, and no credential
+  generation, so `reconnect_required` and `connection_changed` never hold
+  for it. A 401 fails a listing, and gives a call `auth_rejected`, with no
+  retry.
+- The deployment of the host that runs the step arranges which servers its
+  agent can reach, as in a local run.
 
 ### Records
 
@@ -849,7 +910,7 @@ the step goes on.
 | `tool_changed` | Call | A newer catalog lacked the pinned tool, or listed it with another hash. It holds for the rest of the attempt, in the order of [Credentials](#credentials) |
 | `budget_exhausted` | Call | The attempt has made 100 calls |
 | `rate_limited` | Call | The server answered 429, its `Retry-After` has not passed, or a long `Retry-After` stopped the server for the step. The error carries the `Retry-After` as [Limits](#limits) states |
-| `auth_rejected` | Call | The server rejected the retried credential, and the connection stays `connected` |
+| `auth_rejected` | Listing, call | The server rejected the retried credential, and the connection stays `connected`. For an inline entry, the server answered 401 |
 | `insufficient_scope` | Call | The server answered 403 with `insufficient_scope`. The error names the scope |
 | `upstream_unavailable` | Listing, call | A network failure, a timeout, a 5xx, or a refresh that failed for a reason that may pass. On a worker, also a call whose answer the worker never got from the coordinator |
 | `request_too_large` | Call | On `chat.completion`, the arguments are over 1 MiB. On a worker, the request to the coordinator would be over 1 MiB, and the worker does not send it. A CLI's request over a limit of the listener gets the status 413 instead, with no MCP result |
@@ -924,6 +985,17 @@ steps:
   step of `claude` run on a worker: each CLI calls a tool through the
   listener of its attempt, the coordinator sends the call, and no file of
   the worker, of the coordinator, or of the run holds the stored value.
+- `conformance/spec094_ai_gateway/mcp_servers_test.go`,
+  `TestChatInlineMCPServers`: a `chat.completion` step of a local run calls
+  a tool of an inline entry over plain HTTP, with a bearer header and a
+  query from secrets, a write tool outside `unattended` gets
+  `approval_required` and is never sent, and the node status records the
+  entry by its name with no account. No model request holds the key, the
+  path, or the query that the server echoes in a tool description and a
+  result, and neither the output of the process nor a file of the run
+  holds the key or the query. The key is four bytes long. A server that
+  answers the call with 401 gives `auth_rejected` after one call that
+  reaches it.
 - `conformance/spec091_agent_node/gateway_test.go`: an `agent.run` step
   of `claude` in a local run gets the server `dagu_gateway` with a new
   secret for each attempt and the allow rule of each offered tool, an

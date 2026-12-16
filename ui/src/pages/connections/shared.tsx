@@ -54,6 +54,7 @@ export const PROVIDER_LABELS: Record<ConnectionProviderName, string> = {
   [ConnectionProviderName.oauth2]: 'OAuth2',
   [ConnectionProviderName.mcp]: 'MCP server',
   [ConnectionProviderName.model]: 'Model API',
+  [ConnectionProviderName.github]: 'GitHub',
 };
 
 const STATUS_BADGES: Record<

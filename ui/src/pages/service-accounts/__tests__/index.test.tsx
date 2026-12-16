@@ -245,14 +245,6 @@ describe('Service accounts', () => {
       answer(409, { code: 'conflict', message: 'limit' }),
       'A service account holds at most 10 keys. Delete one of its keys to create another.',
     ],
-    [
-      'the license limit',
-      answer(403, {
-        code: 'forbidden',
-        message: 'Community edition supports up to 2 API keys.',
-      }),
-      'Community edition supports up to 2 API keys.',
-    ],
   ])('names %s when a key is refused', async (_case, refusal, message) => {
     await openAccount();
     client.POST.mockResolvedValue(refusal);

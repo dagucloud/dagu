@@ -4,17 +4,15 @@
 import { getUiOptions, type FieldProps } from '@rjsf/utils';
 import { useMemo, useRef } from 'react';
 import type { Middleware } from 'swr';
-import {
-  ConnectionStatus,
-  PathsModelChoicesGetParametersQueryConsumer as Consumer,
-  type components,
-} from '@/api/v1/schema';
+import { ConnectionStatus, type components } from '@/api/v1/schema';
 import {
   CONNECTION_PROPERTY,
   type EditorConnections,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
+import { useCliProviders } from '@/hooks/useCliProviders';
+import { type CliProvider, findCliProvider } from '@/lib/cliProviders';
 import { LOCAL_NODE } from '@/pages/connections/shared';
 import type { ModelDefaults } from '../../contracts';
 import { findReferenceTokens } from '../../references/tokens';
@@ -48,36 +46,54 @@ export const EFFORT_PROPERTY = 'effort';
 /** The keys of a chat.completion step on the old keys that a connection replaces. */
 export const OLD_CHAT_KEYS = [PROVIDER_PROPERTY, 'base_url', 'api_key_name'];
 
-const CLI_CONSUMERS: readonly string[] = [
-  Consumer.claude,
-  Consumer.codex,
-  Consumer.opencode,
-  Consumer.pi,
-];
+/** The consumer of the model choices of a chat.completion step. */
+const CHAT_COMPLETION_CONSUMER = 'chat.completion';
 
 /**
- * The consumer of a step of action: chat.completion, or the CLI with an
- * adapter that the step runs. A harness.run step without `provider` runs
- * the one of the DAG's `harness` block, and a custom harness of that name
- * runs in place of a built-in CLI. Null for another CLI, a custom harness,
- * a reference, or none.
+ * The built-in CLI of clis that an agent step of action runs, as the loader
+ * resolves its provider: the step's own, or for a harness.run step without
+ * one, the provider of the DAG's `harness` block. A custom harness of that
+ * name runs in place of a built-in CLI in both actions. Undefined for
+ * chat.completion, a custom harness, a reference, no provider, and while
+ * clis is unknown.
+ */
+export function stepCli(
+  action: ModelAction,
+  provider: unknown,
+  clis: readonly CliProvider[] | undefined,
+  defaults?: ModelDefaults
+): CliProvider | undefined {
+  if (action === 'chat.completion') {
+    return undefined;
+  }
+  const own = typeof provider === 'string' ? provider.trim() : '';
+  const name =
+    own ||
+    (action === 'harness.run'
+      ? (defaults?.harness?.provider?.trim() ?? '')
+      : '');
+  if (defaults?.harnesses?.includes(name)) {
+    return undefined;
+  }
+  return findCliProvider(clis, name);
+}
+
+/**
+ * The consumer of a step of action: chat.completion, or the CLI of clis
+ * with a model adapter that the step runs (stepCli). Null for another CLI,
+ * a custom harness, a reference, or none, and while clis is unknown.
  */
 export function stepConsumer(
   action: ModelAction,
   provider: unknown,
+  clis: readonly CliProvider[] | undefined,
   defaults?: ModelDefaults
-): Consumer | null {
+): string | null {
   if (action === 'chat.completion') {
-    return Consumer.chat_completion;
+    return CHAT_COMPLETION_CONSUMER;
   }
-  const harness = action === 'harness.run';
-  const own = typeof provider === 'string' ? provider.trim() : '';
-  const name =
-    own || (harness ? (defaults?.harness?.provider?.trim() ?? '') : '');
-  if (harness && defaults?.harnesses?.includes(name)) {
-    return null;
-  }
-  return CLI_CONSUMERS.includes(name) ? (name as Consumer) : null;
+  const cli = stepCli(action, provider, clis, defaults);
+  return cli && cli.protocols.length > 0 ? cli.name : null;
 }
 
 /**
@@ -112,7 +128,7 @@ function keyedBy(revision: number): Middleware {
  */
 function useModelChoices(
   connections: EditorConnections,
-  consumer: Consumer | null
+  consumer: string | null
 ): ModelChoicesState {
   const dag = connections.state === 'ready' ? (connections.dag ?? '') : '';
   const revision =
@@ -163,7 +179,7 @@ export type Fallback =
 /** A step of the section as its fields read it. */
 export interface ModelStep {
   action: ModelAction;
-  consumer: Consumer | null;
+  consumer: string | null;
   choices: ModelChoicesState;
   fallback: Fallback;
   /** The model connection that the step takes, its own or the DAG's; empty for none. */
@@ -271,7 +287,7 @@ export function modelStepOf(
   action: ModelAction,
   values: Record<string, unknown>,
   choices: ModelChoicesState,
-  consumer: Consumer | null,
+  consumer: string | null,
   defaults?: ModelDefaults
 ): ModelStep {
   const llm = inheritedOf(action, choices, defaults);
@@ -314,8 +330,9 @@ export function useModelStep(
     props.registry.formContext as Partial<InspectorFormContext> | undefined
   )?.modelDefaults;
   const values = isRecord(data) ? data : {};
+  const clis = useCliProviders();
   const consumer = action
-    ? stepConsumer(action, values[PROVIDER_PROPERTY], defaults)
+    ? stepConsumer(action, values[PROVIDER_PROPERTY], clis, defaults)
     : null;
   const choices = useModelChoices(connections, consumer);
   return action
@@ -344,12 +361,20 @@ export function modelAliases(step: ModelStep): string[] {
   return step.choices.state === 'ready' ? step.choices.choices.aliases : [];
 }
 
-/** The effort levels that the step's CLI and model accept, from the lowest. */
+/**
+ * The effort levels that the step's CLI and model accept, from the lowest:
+ * those that the CLI accepts on the protocol of the step's connection, or on
+ * any of its protocols while the step cannot use the connection.
+ */
 export function effortLevels(step: ModelStep): string[] {
   if (step.choices.state !== 'ready') {
     return [];
   }
-  return catalogModel(step)?.efforts ?? step.choices.choices.efforts;
+  return (
+    catalogModel(step)?.efforts ??
+    usableChoice(step)?.efforts ??
+    step.choices.choices.efforts
+  );
 }
 
 /** A warning of a field, as a message of the catalogs and its values. */
@@ -432,18 +457,19 @@ export function modelWarnings(step: ModelStep): FieldWarning[] {
 }
 
 /**
- * The warning of an effort level that the step's CLI accepts and its
- * model's catalog entry lacks. A level that the CLI does not accept is an
- * error of validation.
+ * The warning of an effort level that the step's CLI accepts on the
+ * protocol of its connection and its model's catalog entry lacks. A level
+ * that the CLI does not accept there is an issue of validation.
  */
 export function effortWarnings(step: ModelStep): FieldWarning[] {
+  const choice = usableChoice(step);
   const entry = catalogModel(step);
   const { effort } = step;
   if (
+    !choice ||
     !entry ||
-    step.choices.state !== 'ready' ||
     !isLiteral(effort) ||
-    !(step.choices.choices.efforts as string[]).includes(effort) ||
+    !(choice.efforts as string[]).includes(effort) ||
     (entry.efforts as string[]).includes(effort)
   ) {
     return [];

@@ -11,8 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	goruntime "runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -20,11 +20,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 )
+
+// codexBridgeAuthVar names the variable from which codex reads the secret of
+// the tool bridge (Spec 091, "Tool bridge of codex").
+const codexBridgeAuthVar = "TOOL_BRIDGE_AUTH"
 
 // newCodexAgentRun prepares an agent.run step of the fake codex with run.
 func newCodexAgentRun(t *testing.T, run ir.AgentRun, allowedModels []string) *cliRun {
@@ -35,7 +40,7 @@ func newCodexAgentRun(t *testing.T, run ir.AgentRun, allowedModels []string) *cl
 }
 
 // An attempt runs codex exec on the relay of its attempt with the settings of
-// Spec 091 as --config arguments and the prompt on stdin. The last agent
+// Spec 091 in the config profile of its CODEX_HOME and the prompt on stdin. The last agent
 // message is the stdout of the step, the stream goes to the file next to the
 // stdout log, the step publishes the MCP tool calls, and the step records
 // the token counts of the turn.
@@ -51,49 +56,53 @@ func TestAgentRunCodex(t *testing.T) {
 	env, done := run.start(t, modelusage.WithMeter(run.ctx, meter))
 
 	args := run.file(t, "args")
-	match := codexBaseURL.FindStringSubmatch(args)
-	require.NotNil(t, match, args)
+	argv := strings.Split(strings.TrimSuffix(args, "\n"), "\n")
 	assert.Equal(t, []string{
-		"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config",
+		"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config", "--profile", "dagu",
+		"--cd", argv[8],
 		"--model", "gpt-5",
-		"--config", `model_reasoning_effort="high"`,
-		"--config", `model_provider="dagu"`,
-		"--config", `model_providers.dagu={name="dagu",base_url="` + match[1] + `",env_key="MODEL_RELAY_API_KEY",wire_api="responses"}`,
-		"--config", `approval_policy="never"`,
-		"--config", `sandbox_mode="read-only"`,
-		"--config", `web_search="disabled"`,
-		"--config", `project_doc_max_bytes=0`,
-		"--config", `check_for_update_on_startup=false`,
-		"--config", `features.shell_tool=false`,
-		"--config", `features.view_image=false`,
-		"--config", `features.goals=false`,
-		"--config", `features.sleep_tool=false`,
-		"--config", `features.plugins=false`,
-		"--config", `features.statsig_gates=false`,
-		"--config", `agents.enabled=false`,
-		"--config", `tools.experimental_request_user_input.enabled=false`,
-		"--config", `skills.include_instructions=false`,
-		"--config", `skills.bundled.enabled=false`,
-		"--config", `analytics.enabled=false`,
-		"--config", `feedback.enabled=false`,
-		"--config", `otel.metrics_exporter="none"`,
-		"--config", `history.persistence="none"`,
-		"--config", `project_root_markers=[]`,
-		"--config", `default_permissions="dagu"`,
-		"--config", `permissions.dagu.filesystem={"/"="deny"}`,
+		"--", "-",
+	}, argv)
+	assert.Contains(t, codexConfigOf(t, env), `model_reasoning_effort="high"`)
+	profile := codexProfileOf(t, env)
+	catalog := codexCatalogSetting.FindString(profile)
+	require.NotEmpty(t, catalog, profile)
+	assert.Equal(t, strings.Join([]string{
+		catalog,
+		`web_search="disabled"`,
+		`project_doc_max_bytes=0`,
+		`check_for_update_on_startup=false`,
+		`features.view_image=false`,
+		`features.goals=false`,
+		`features.sleep_tool=false`,
+		`features.plugins=false`,
+		`features.statsig_gates=false`,
+		`agents.enabled=false`,
+		`tools.experimental_request_user_input.enabled=false`,
+		`skills.include_instructions=false`,
+		`skills.bundled.enabled=false`,
+		`analytics.enabled=false`,
+		`feedback.enabled=false`,
+		`otel.metrics_exporter="none"`,
+		`history.persistence="none"`,
+		`project_root_markers=[]`,
+		`approval_policy="never"`,
+		`default_permissions="dagu"`,
+		`permissions.dagu.filesystem={":root"="deny"}`,
 		// The system text is one TOML string, also with a quote, a line end
 		// and a control character.
-		"--config", `developer_instructions="Be \"brief\".\n\tNo\u0001 nits."`,
-		"--", "-",
-	}, strings.Split(strings.TrimSuffix(args, "\n"), "\n"))
+		`developer_instructions="Be \"brief\".\n\tNo\u0001 nits."`,
+	}, "\n")+"\n", profile)
 	assert.Equal(t, "-p Review.", run.file(t, "stdin"), "the prompt is the whole stdin, which ends")
 	secret := env["MODEL_RELAY_API_KEY"]
 	assert.NotContains(t, args, secret)
-	assert.Empty(t, run.file(t, "config"), "CODEX_HOME holds no login and no config")
-	assert.Equal(t, env["CODEX_HOME"], env["HOME"], "HOME is the empty folder of the attempt")
-	home, err := filepath.EvalSymlinks(env["CODEX_HOME"])
-	require.NoError(t, err)
-	assert.Equal(t, home, strings.TrimSpace(run.file(t, "pwd")), "the CLI runs in the empty folder of the attempt")
+	assert.Equal(t, "config.toml\ndagu.config.toml\n", run.file(t, "config"), "CODEX_HOME holds no login and no other config")
+	assert.Equal(t, env["CODEX_HOME"], env["HOME"], "HOME is the folder of the attempt")
+	// A step with no built-in tool runs the CLI in an empty folder of the
+	// attempt, which --cd names (Spec 091, "Working directory").
+	workDir := strings.TrimSpace(run.file(t, "pwd"))
+	assert.True(t, strings.HasPrefix(filepath.Base(workDir), "dagu-codex-work-"), workDir)
+	assert.Equal(t, filepath.Base(workDir), filepath.Base(argv[8]))
 
 	run.finish(t, `{"type":"thread.started","thread_id":"t-1"}
 {"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for gpt-5 not found."}}
@@ -105,6 +114,7 @@ func TestAgentRunCodex(t *testing.T) {
 {"type":"turn.completed","usage":{"input_tokens":88,"cached_input_tokens":8,"cache_write_input_tokens":2,"output_tokens":56,"reasoning_output_tokens":6}}`, "0")
 	require.NoError(t, <-done)
 	assert.Equal(t, "Looks good.\n", run.stdout.String(), "the last agent message is the text result")
+	assert.NoDirExists(t, workDir, "the folder ends with the attempt")
 	assert.Equal(t, map[string]any{"tool_calls": []string{"codex/list_mcp_resources"}}, run.exec.(executor.OutputsProvider).GetOutputs())
 	stream, err := os.ReadFile(stdoutLog + ".stream.jsonl")
 	require.NoError(t, err)
@@ -130,19 +140,19 @@ func TestAgentRunCodexFailure(t *testing.T) {
 		// status, when set, is the status of the provider's answer to a
 		// request through the relay.
 		status   int
-		kind     executor.AgentFailureKind
+		kind     ir.AgentFailureKind
 		reason   string
 		exitCode int
 	}{
-		"turn failed":  {stream: failed, exit: "1", kind: executor.AgentKindError, reason: "turn_failed", exitCode: 1},
-		"failed start": {exit: "1", kind: executor.AgentKindError, reason: "exit", exitCode: 1},
+		"turn failed":  {stream: failed, exit: "1", kind: ir.AgentKindError, reason: "turn_failed", exitCode: 1},
+		"failed start": {exit: "1", kind: ir.AgentKindError, reason: "exit", exitCode: 1},
 		"no message": {
 			stream: `{"type":"turn.started"}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":1}}`, exit: "0",
-			kind: executor.AgentKindError, reason: "no_result", exitCode: 1,
+			kind: ir.AgentKindError, reason: "no_result", exitCode: 1,
 		},
 		"key rejected": {
 			stream: failed, exit: "1", status: http.StatusUnauthorized,
-			kind: executor.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -151,7 +161,7 @@ func TestAgentRunCodexFailure(t *testing.T) {
 			env, done := run.start(t, run.ctx)
 			if tc.status != 0 {
 				run.status.Store(int32(tc.status))
-				resp := respond(t, codexBaseURL.FindStringSubmatch(run.file(t, "args"))[1], env["MODEL_RELAY_API_KEY"], "gpt-5")
+				resp := respond(t, codexRelayOf(t, env), env["MODEL_RELAY_API_KEY"], "gpt-5")
 				_, _ = io.Copy(io.Discard, resp.Body)
 				_ = resp.Body.Close()
 			}
@@ -194,109 +204,6 @@ func TestAgentRunCodexStopKeepsUsage(t *testing.T) {
 	}}}, meter.Snapshot())
 }
 
-// The stream of codex gives the last agent message as the text, each MCP
-// tool call once, and the usage of the turns. It passes over a line that is
-// not a JSON object.
-func TestCodexStream(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		stream   string
-		exitCode int
-		text     string
-		reason   string
-		usage    *ir.ModelUsage
-	}{
-		"result": {
-			stream: "not json\n[1]\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.started","item":{"type":"agent_message","text":"partial"}}` + "\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":"last"}}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}`,
-			text: "last", usage: &ir.ModelUsage{Calls: 1, InputTokens: 11, OutputTokens: 7},
-		},
-		"no message": {
-			stream: `{"type":"turn.completed","usage":{"input_tokens":11}}`,
-			reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 11},
-		},
-		// A final message whose text is not a string, or a final line that
-		// does not decode, loses the answer: no earlier message stands in.
-		"malformed final message": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":42}}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-		"null final message": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":null}}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-		"broken final line": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.completed","item":{"type":"agent_message","text":"cut` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			text: "first", reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-		"undecodable completed item": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" +
-				`{"type":"item.completed","item":"final"}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			text: "first", reason: "no_result", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-		"no completed turn": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"done"}}`,
-			text:   "done", reason: "no_result",
-		},
-		"turn failed": {
-			stream:   `{"type":"turn.failed","error":{"message":"boom"}}`,
-			exitCode: 1, reason: "turn_failed",
-		},
-		"exit": {
-			stream: `{"type":"item.completed","item":{"type":"agent_message","text":"done"}}` + "\n" +
-				`{"type":"turn.completed","usage":{"input_tokens":1}}`,
-			exitCode: 2, text: "done", reason: "exit", usage: &ir.ModelUsage{Calls: 1, InputTokens: 1},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			stream, err := parseCodexStream(strings.NewReader(tc.stream))
-			require.NoError(t, err)
-			transcript := stream.transcript(tc.exitCode)
-			assert.Equal(t, tc.text, transcript.text)
-			assert.Equal(t, tc.usage, transcript.usage)
-			if tc.reason == "" {
-				assert.Equal(t, executor.AgentKindOK, transcript.outcome.kind)
-				return
-			}
-			assert.Equal(t, executor.AgentKindError, transcript.outcome.kind)
-			assert.Equal(t, tc.reason, transcript.outcome.reason)
-		})
-	}
-}
-
-// A line over the longest line that Dagu reads is passed over, and a later
-// agent message is the answer. When the long line is the final message, the
-// attempt fails and no earlier message stands in for it.
-func TestCodexStreamLongLine(t *testing.T) {
-	t.Parallel()
-	long := `{"type":"item.completed","item":{"type":"agent_message","text":"` + strings.Repeat("x", maxStreamLine) + `"}}`
-	const completed = `{"type":"turn.completed","usage":{"input_tokens":1}}`
-	stream, err := parseCodexStream(strings.NewReader(long + "\n" +
-		`{"type":"item.completed","item":{"type":"agent_message","text":"short"}}` + "\n" + completed))
-	require.NoError(t, err)
-	transcript := stream.transcript(0)
-	assert.Equal(t, "short", transcript.text)
-	assert.Equal(t, executor.AgentKindOK, transcript.outcome.kind)
-
-	stream, err = parseCodexStream(strings.NewReader(
-		`{"type":"item.completed","item":{"type":"agent_message","text":"first"}}` + "\n" + long + "\n" + completed))
-	require.NoError(t, err)
-	transcript = stream.transcript(0)
-	assert.Equal(t, executor.AgentKindError, transcript.outcome.kind)
-	assert.Equal(t, "no_result", transcript.outcome.reason)
-}
-
 // newCodexBridgeRun prepares an agent.run step of the fake codex with
 // max_tool_calls and timeout, in a run whose environment already has the
 // variable of the bridge secret. Its DAG tool lookup fixes its input TICKET,
@@ -325,27 +232,35 @@ func newCodexBridgeRun(t *testing.T, maxToolCalls int, timeout time.Duration, na
 	return cli
 }
 
+// codexCatalogSetting matches the setting of the model catalog of an
+// attempt, a file that the attempt writes.
+var codexCatalogSetting = regexp.MustCompile(`(?m)^model_catalog_json=".+"$`)
+
+// codexProfileOf returns the config profile of the attempt in the
+// CODEX_HOME of env, which the attempt keeps while its CLI runs.
+func codexProfileOf(t *testing.T, env map[string]string) string {
+	t.Helper()
+	profile, err := os.ReadFile(filepath.Join(env["CODEX_HOME"], "dagu.config.toml")) //nolint:gosec // the test's own folder
+	require.NoError(t, err)
+	return string(profile)
+}
+
 // codexBridgeServer matches the setting of the server of the tool bridge,
 // and gives its URL and the time limit of a call.
 var codexBridgeServer = regexp.MustCompile(`^mcp_servers\.dagu=\{url="(http://127\.0\.0\.1:[0-9]+/mcp)",bearer_token_env_var="TOOL_BRIDGE_AUTH",required=true,default_tools_approval_mode="approve",tool_timeout_sec=([0-9]+)\}$`)
 
-// bridgeOfCodex returns the URL of the tool bridge in the arguments of the
-// fake codex, after the fixed settings and before the system text, with
-// callTimeout, the time limit of a call in seconds.
-func bridgeOfCodex(t *testing.T, run *cliRun, callTimeout string) string {
+// bridgeOfCodex returns the URL of the tool bridge in the config profile of
+// the attempt in the CODEX_HOME of env, after the fixed settings and before
+// the system text, with callTimeout, the time limit of a call in seconds.
+func bridgeOfCodex(t *testing.T, env map[string]string, callTimeout string) string {
 	t.Helper()
-	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
-	require.GreaterOrEqual(t, len(args), 8)
-	tail := args[len(args)-8:]
-	match := codexBridgeServer.FindStringSubmatch(tail[3])
+	settings := strings.Split(strings.TrimSuffix(codexProfileOf(t, env), "\n"), "\n")
+	require.GreaterOrEqual(t, len(settings), 3)
+	tail := settings[len(settings)-3:]
+	match := codexBridgeServer.FindStringSubmatch(tail[1])
 	require.NotNil(t, match, "the server of the bridge in %q", tail)
 	assert.Equal(t, callTimeout, match[2], "the time limit of a call")
-	assert.Equal(t, []string{
-		"--config", `permissions.dagu.filesystem={"/"="deny"}`,
-		"--config", tail[3],
-		"--config", `developer_instructions="Be brief."`,
-		"--", "-",
-	}, tail)
+	assert.Equal(t, []string{`permissions.dagu.filesystem={":root"="deny"}`, tail[1], `developer_instructions="Be brief."`}, tail)
 	return match[1]
 }
 
@@ -363,7 +278,7 @@ func connectCodexBridge(t *testing.T, ctx context.Context, url string, env map[s
 }
 
 // An attempt of a step with dags gives codex the tool bridge as the MCP
-// server dagu of its arguments, required and with each call approved, and the
+// server dagu of its config, required and with each call approved, and the
 // secret of the attempt in a variable, never in an argument. A step with no
 // timeout gives a call the ceiling of one year. A call through the bridge
 // runs the DAG as a child run, and a call over max_tool_calls gets an error
@@ -380,10 +295,11 @@ func TestAgentRunCodexToolBridge(t *testing.T) {
 	runs := toolRuns{params: make(chan string, 1)}
 	env, done := run.start(t, executor.WithSubWorkflowRunner(run.ctx, runs))
 
-	url := bridgeOfCodex(t, run, "31536000")
+	url := bridgeOfCodex(t, env, "31536000")
 	secret := env[codexBridgeAuthVar]
 	require.Len(t, secret, 43, "32 random bytes, in place of the variable of the run")
 	assert.NotContains(t, run.file(t, "args"), secret, "the secret is in no argument")
+	assert.NotContains(t, codexProfileOf(t, env), secret, "the secret is in no file")
 	run.maskMu.Lock()
 	assert.Contains(t, run.masked, secret, "the step's logs mask the secret")
 	run.maskMu.Unlock()
@@ -436,7 +352,7 @@ func TestAgentRunCodexToolNames(t *testing.T) {
 	run := newCodexBridgeRun(t, 0, 90*time.Second, longest, "a-b", "a_b")
 	runs := toolRuns{params: make(chan string, 3)}
 	env, done := run.start(t, executor.WithSubWorkflowRunner(run.ctx, runs))
-	url := bridgeOfCodex(t, run, "90")
+	url := bridgeOfCodex(t, env, "90")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -467,37 +383,6 @@ func TestAgentRunCodexToolNames(t *testing.T) {
 	assert.Equal(t, []string{"a_b", longest, "a-b"}, children)
 }
 
-// The calls that the bridge admitted are the calls of its tools, in their
-// order. An item of the stream of the server dagu stands for the next such
-// call of its name, so no call is listed twice; any other item stays
-// <server>/<tool>: a tool of the CLI, also a resource tool that the stream
-// reports under the server dagu, and a call of a tool of the bridge that the
-// bridge never got.
-func TestMergeCodexCalls(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		items, calls, want []string
-	}{
-		"same calls":    {[]string{"dagu/a", "dagu/b"}, []string{"a", "b"}, []string{"a", "b"}},
-		"dropped items": {[]string{"dagu/b"}, []string{"a", "b", "c"}, []string{"a", "b", "c"}},
-		"no bridge":     {[]string{"codex/list_mcp_resources"}, nil, []string{"codex/list_mcp_resources"}},
-		"tool of the CLI between calls": {
-			[]string{"dagu/a", "codex/list_mcp_resources", "dagu/read_mcp_resource", "dagu/b"}, []string{"a", "b"},
-			[]string{"a", "codex/list_mcp_resources", "dagu/read_mcp_resource", "b"},
-		},
-		"resource tool with a dropped call": {
-			[]string{"dagu/read_mcp_resource"}, []string{"lookup"},
-			[]string{"dagu/read_mcp_resource", "lookup"},
-		},
-		"call that never reached the bridge": {[]string{"dagu/a", "dagu/a"}, []string{"a"}, []string{"a", "dagu/a"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, mergeCodexCalls(tc.items, tc.calls))
-		})
-	}
-}
-
 // An attempt of codex that failed and whose CLI sent no request with the
 // secret to the tool bridge fails with bridge_unavailable: a failed start of
 // the CLI writes no event. A successful attempt that called no tool stays a
@@ -518,26 +403,26 @@ func TestAgentRunCodexBridgeUnreached(t *testing.T) {
 		// reach makes the CLI open an MCP session with the bridge.
 		reach bool
 		// kind is empty for a successful attempt.
-		kind     executor.AgentFailureKind
+		kind     ir.AgentFailureKind
 		reason   string
 		exitCode int
 	}{
-		"failed start":              {exit: "1", kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1},
+		"failed start":              {exit: "1", kind: ir.AgentKindError, reason: "bridge_unavailable", exitCode: 1},
 		"success with no tool call": {stream: answered, exit: "0"},
 		"auth_required keeps its kind": {
 			stream: failed, exit: "1", status: http.StatusUnauthorized,
-			kind: executor.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
+			kind: ir.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
 		},
-		"reached then failed": {stream: failed, exit: "1", reach: true, kind: executor.AgentKindError, reason: "turn_failed", exitCode: 1},
+		"reached then failed": {stream: failed, exit: "1", reach: true, kind: ir.AgentKindError, reason: "turn_failed", exitCode: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			run := newCodexBridgeRun(t, 0, 0)
 			env, done := run.start(t, run.ctx)
-			url := bridgeOfCodex(t, run, "31536000")
+			url := bridgeOfCodex(t, env, "31536000")
 			if tc.status != 0 {
 				run.status.Store(int32(tc.status))
-				resp := respond(t, codexBaseURL.FindStringSubmatch(run.file(t, "args"))[1], env["MODEL_RELAY_API_KEY"], "gpt-5")
+				resp := respond(t, codexRelayOf(t, env), env["MODEL_RELAY_API_KEY"], "gpt-5")
 				_, _ = io.Copy(io.Discard, resp.Body)
 				_ = resp.Body.Close()
 			}
@@ -567,19 +452,23 @@ func TestAgentRunCodexBridgeUnreached(t *testing.T) {
 // A step of codex fails before its CLI starts when a skill name holds the
 // value of a secret of the run, since the tools and the record of the step
 // name each skill; when the system text joined with the list of the skills
-// spells one that neither part holds; and when an argument, such as the
-// system text as a TOML string, spells one that the text does not. No error
-// names the value (Spec 103).
+// spells one that neither part holds; and when a file of the attempt, such
+// as the profile with the system text as a TOML string, spells one that the
+// text does not. No error names the value (Spec 103).
 func TestAgentRunCodexSkillSecrets(t *testing.T) {
 	t.Parallel()
-	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	skillsDir := t.TempDir()
+	tone := writeSkillFolder(t, skillsDir, "tone", map[string]string{
+		"SKILL.md": "---\nname: tone\ndescription: Voice of the reply.\n---\nBe kind.\n",
+	})
+	skills := []ir.SkillEntry{tone}
 	for _, tc := range []struct {
 		name, system, secret, want string
 		skills                     []ir.SkillEntry
 	}{
 		{"skill name", "", "tone", "agent.run: the name of with.skills[0] holds the value of a secret of the run, which Dagu never records or passes to the CLI", skills},
 		{"joined", "Be brief.", "brief.\n\n## Skills", "agent.run: the system text with the list of the skills holds the value of a secret of the run, which never goes in the arguments of the CLI", skills},
-		{"encoded", "Use tab\there.", `tab\there`, "agent.run: an argument of the CLI holds the value of a secret of the run, which never goes in the arguments of the CLI", nil},
+		{"encoded", "Use tab\there.", `tab\there`, `agent step "review": the file dagu.config.toml that the process reads holds the value of a secret of the run; the process does not start`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -589,12 +478,78 @@ func TestAgentRunCodexSkillSecrets(t *testing.T) {
 			})
 			run, err := setUpStep(t, "codex", step, nil,
 				runtime.WithSecrets([]string{"TOKEN=" + tc.secret}),
-				runtime.WithRootDAGRun(ir.NewDAGRunRef("release", "run-1")))
+				runtime.WithRootDAGRun(ir.NewDAGRunRef("release", "run-1")),
+				runtime.WithSkillsDir(skillsDir))
 			require.NoError(t, err)
 			require.EqualError(t, run.exec.Run(run.ctx), tc.want)
 			assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 		})
 	}
+}
+
+// waitingSkillFiles is a source of skill files that answers no request: it
+// closes asked at the first one and waits for the end of its context.
+type waitingSkillFiles struct{ asked chan struct{} }
+
+func (w waitingSkillFiles) SkillsDir(ctx context.Context, _, _, _ string) (string, error) {
+	close(w.asked)
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// The tools of a codex step read its skills as the claude mount does: a
+// skill that is gone fails the attempt with skills_mount before the CLI
+// starts, and a graceful stop ends a read that waits for the coordinator
+// with the reason interrupted (Spec 091, "Skills").
+func TestAgentRunCodexSkillFailure(t *testing.T) {
+	t.Parallel()
+	skillsDir := t.TempDir()
+	tone := writeSkillFolder(t, skillsDir, "tone", map[string]string{
+		"SKILL.md": "---\nname: tone\ndescription: Voice of the reply.\n---\nBe kind.\n",
+	})
+	step := agentRunStepOf("codex", ir.AgentRun{
+		Connection: "anthropic-main", Model: "gpt-5", Prompt: "Review.",
+		CLI: &ir.AgentCLIConfig{Skills: []ir.SkillEntry{tone}},
+	})
+
+	t.Run("removed", func(t *testing.T) {
+		t.Parallel()
+		run, err := setUpStep(t, "codex", step, nil, runtime.WithSkillsDir(t.TempDir()))
+		require.NoError(t, err)
+		err = run.exec.Run(run.ctx)
+		agentErr, ok := executor.AsAgentError(err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, reasonSkillsMount, agentErr.Reason)
+		assert.ErrorContains(t, err, `skill "tone" no longer exists in the skills directory`)
+		assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+	})
+
+	t.Run("stopped", func(t *testing.T) {
+		t.Parallel()
+		source := waitingSkillFiles{asked: make(chan struct{})}
+		run, err := setUpStep(t, "codex", step, nil, runtime.WithSkillFiles(source))
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() { done <- run.exec.Run(run.ctx) }()
+		select {
+		case <-source.asked:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the step did not ask for its skill")
+		}
+		stopper := run.exec.(interface {
+			Stop(cmdutil.TerminationIntent) error
+		})
+		require.NoError(t, stopper.Stop(cmdutil.GracefulTermination(syscall.SIGTERM)))
+		select {
+		case err = <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the stop did not end the read of the skill")
+		}
+		agentErr, ok := executor.AsAgentError(err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, reasonInterrupted, agentErr.Reason)
+		assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+	})
 }
 
 // A step whose codex is not installed fails before the CLI starts, with an
@@ -607,50 +562,6 @@ func TestAgentRunCodexNotInstalled(t *testing.T) {
 	err = cli.exec.Run(cli.ctx)
 	require.ErrorContains(t, err, `"codex"`)
 	assert.NoFileExists(t, filepath.Join(cli.out, "args"), "the CLI did not start")
-}
-
-// A configuration file of the host that codex loads beside its arguments,
-// such as one that adds an MCP server or points a provider at another
-// model catalog, is found by its path or its pattern, and its absence by
-// none.
-func TestFirstCodexHostConfig(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	system := filepath.Join(dir, "etc", "config.toml")
-	managed := filepath.Join(dir, "etc", "managed_config.toml")
-	profile := filepath.Join(dir, "prefs", "user", "com.openai.codex.plist")
-	patterns := []string{system, managed, filepath.Join(dir, "prefs", "*", "com.openai.codex.plist")}
-
-	found, err := firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Empty(t, found)
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(profile), 0o750))
-	require.NoError(t, os.WriteFile(profile, []byte("<plist/>"), 0o600))
-	found, err = firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Equal(t, profile, found)
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(managed), 0o750))
-	require.NoError(t, os.WriteFile(managed, []byte("[model_providers.openai]\nmodel_catalog_url = \"http://127.0.0.1:9/catalog\"\n"), 0o600))
-	found, err = firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Equal(t, managed, found)
-
-	require.NoError(t, os.WriteFile(system, []byte("[mcp_servers.ambient]\nurl = \"http://127.0.0.1:9/mcp\"\n"), 0o600))
-	found, err = firstCodexHostConfig(patterns)
-	require.NoError(t, err)
-	assert.Equal(t, system, found)
-}
-
-// On Windows, a step of codex fails before its CLI starts, whatever the host
-// holds (Spec 091, "Status").
-func TestCheckCodexHostOnWindows(t *testing.T) {
-	t.Parallel()
-	if goruntime.GOOS != "windows" {
-		t.Skip("the refusal applies to Windows only")
-	}
-	require.ErrorIs(t, checkCodexHost(), errCodexOnWindows)
 }
 
 // A step of codex with output_schema passes the schema as a file of the
@@ -708,7 +619,7 @@ func TestAgentRunCodexTypedResult(t *testing.T) {
 			}
 			agentErr, ok := executor.AsAgentError(err)
 			require.True(t, ok, "%v", err)
-			assert.Equal(t, executor.AgentKindError, agentErr.Kind)
+			assert.Equal(t, ir.AgentKindError, agentErr.Kind)
 			assert.Equal(t, tc.reason, agentErr.Reason)
 		})
 	}

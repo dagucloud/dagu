@@ -362,3 +362,56 @@ func TestEditorHarnessConnectionIssues(t *testing.T) {
 		})
 	}
 }
+
+// addGeminiConnection adds to server, in the default project, the model
+// connection gemini-main, which serves gemini-generate-content.
+func addGeminiConnection(t *testing.T, server test.Server) {
+	t.Helper()
+	store, err := persisfile.NewServerStores(server.Config).ConnectionStore()
+	require.NoError(t, err)
+	_, err = store.Create(server.Context, &connection.Connection{
+		Project: project.DefaultName, Name: "gemini-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "google-gemini", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolGeminiGenerateContent: {Origin: "https://generativelanguage.googleapis.com", Auth: connection.AuthXGoogAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+}
+
+// The editor checks the effort level of each attempt against the protocol
+// that its CLI uses on the connection, as admission does: kilo takes no
+// level above high on gemini-generate-content, and every level on
+// anthropic-messages (Spec 093 "CLIs").
+func TestEditorProtocolEffortIssues(t *testing.T) {
+	t.Parallel()
+	server := modelConnectionServer(t)
+	addGeminiConnection(t, server)
+
+	const harnessStep = "steps:\n  - name: review\n    action: harness.run\n"
+	for _, tt := range []struct {
+		name    string
+		spec    string
+		message string
+	}{
+		{name: "OtherProtocol", spec: harnessStep + "    with: {provider: kilo, connection: anthropic-main, model: sonnet, effort: xhigh, prompt: Review.}\n"},
+		{
+			name:    "Gemini",
+			spec:    harnessStep + "    with: {provider: kilo, connection: gemini-main, model: gemini-3-pro, effort: xhigh, prompt: Review.}\n",
+			message: `step "review": field 'with.effort': effort_unsupported: the provider "kilo" accepts the effort levels low, medium, high on gemini-generate-content`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body := validateIssues(t, server, tt.spec)
+			require.True(t, body.Valid, body.Errors)
+			issues := connectionIssues(body)
+			if tt.message == "" {
+				assert.Empty(t, issues)
+				return
+			}
+			require.Len(t, issues, 1)
+			assert.Equal(t, api.ValidationIssueSeverityWarning, issues[0].Severity)
+			assert.Equal(t, tt.message, issues[0].Message)
+		})
+	}
+}

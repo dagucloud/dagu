@@ -24,6 +24,8 @@ const WIDTH: f64 = 560.0;
 
 /// What the first start found for the welcome panel.
 pub(crate) struct Welcome {
+    /// The ID of the profile whose shell the credentials come from.
+    pub(super) profile: String,
     /// The desktop user, as whom browsers sign in, when the app bound one.
     pub(super) username: Option<String>,
     /// Whether browsers sign in with the browser password that the keychain
@@ -85,6 +87,19 @@ pub(super) fn open(app: &AppHandle, welcome: Welcome) {
     }
 }
 
+/// Closes the welcome panel, whose credentials are of a profile that no
+/// longer runs, and forgets them.
+pub(super) fn close(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Mutex<Welcome>>() {
+        state.lock().unwrap().credentials.clear();
+    }
+    if let Some(window) = app.get_webview_window(LABEL)
+        && let Err(err) = window.close()
+    {
+        eprintln!("Dagu Desktop: cannot close the welcome panel: {err}");
+    }
+}
+
 /// Reports whether url is a file of the app's own pages.
 fn is_page(url: &Url) -> bool {
     if cfg!(windows) {
@@ -115,17 +130,25 @@ pub(crate) async fn keep_credentials(
     welcome: State<'_, Mutex<Welcome>>,
     names: Vec<String>,
 ) -> Result<(), String> {
-    let credentials: BTreeMap<String, String> = {
+    let (profile, credentials) = {
         let welcome = welcome.lock().unwrap();
-        names
+        let credentials: BTreeMap<String, String> = names
             .iter()
             .filter_map(|name| Some((name.clone(), welcome.credentials.get(name)?.clone())))
-            .collect()
+            .collect();
+        (welcome.profile.clone(), credentials)
     };
     if credentials.is_empty() {
         return Err(t("welcome.chooseCredential").to_owned());
     }
-    service::keep(credentials)?;
+    // The host keeps them only while their profile is the desktop profile.
+    service::keep(&profile, credentials).map_err(|err| {
+        if err == service::OTHER_PROFILE {
+            t("switch.otherProfile").to_owned()
+        } else {
+            err
+        }
+    })?;
     welcome
         .lock()
         .unwrap()
@@ -161,6 +184,7 @@ mod tests {
     #[test]
     fn view_holds_no_credential() {
         let welcome = Welcome {
+            profile: "profile-1".to_owned(),
             username: Some("alice".to_owned()),
             browser_password: true,
             credentials: BTreeMap::from([("DAGU_AUTH_TOKEN_SECRET".to_owned(), SECRET.to_owned())]),

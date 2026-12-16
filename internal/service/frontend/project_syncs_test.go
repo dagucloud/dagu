@@ -21,8 +21,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
@@ -37,23 +39,7 @@ func TestProjectSyncs(t *testing.T) {
 	root := t.TempDir()
 
 	remote := filepath.Join(root, "remote")
-	repo, err := git.PlainInit(remote, false)
-	require.NoError(t, err)
-	require.NoError(t, repo.Storer.SetReference(plumbing.NewSymbolicReference(
-		plumbing.HEAD, plumbing.NewBranchReferenceName("main"))))
-	for _, file := range []string{"main.yaml", "ops/etl.yaml", "projects/ops/stray.yaml"} {
-		full := filepath.Join(remote, filepath.FromSlash(file))
-		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
-		require.NoError(t, os.WriteFile(full, []byte("steps: []\n"), 0o600))
-		wt, err := repo.Worktree()
-		require.NoError(t, err)
-		_, err = wt.Add(file)
-		require.NoError(t, err)
-		_, err = wt.Commit("add "+file, &git.CommitOptions{
-			Author: &object.Signature{Name: "Test", Email: "test@example.com", When: time.Now()},
-		})
-		require.NoError(t, err)
-	}
+	initSyncRemote(t, remote, "main.yaml", "ops/etl.yaml", "projects/ops/stray.yaml")
 
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
@@ -61,7 +47,7 @@ func TestProjectSyncs(t *testing.T) {
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
 	server := persisfile.NewServerStores(cfg)
 	registry := projectregistry.New(cfg.Paths.DataDir)
-	_, err = registry.EnsureDefault(ctx)
+	_, err := registry.EnsureDefault(ctx)
 	require.NoError(t, err)
 	ops, err := registry.Create(ctx, project.CreateInput{Name: "ops"})
 	require.NoError(t, err)
@@ -105,7 +91,8 @@ func TestProjectSyncs(t *testing.T) {
 	})
 
 	globalCfg := &gitsync.Config{Enabled: true, Repository: remote, Branch: "main", AutoSync: onStartup}
-	syncs := newProjectSyncs(ctx, cfg, cache)
+	running := *globalCfg
+	syncs := newProjectSyncs(ctx, cfg, cache, &running, defaults.GitSyncStore)
 	global := gitsync.NewService(globalCfg, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir,
 		gitsync.WithExcludedPaths(syncs.excluded))
 	syncs.follow(global)
@@ -149,7 +136,7 @@ func TestProjectSyncs(t *testing.T) {
 func TestProjectSyncsUnknownSettings(t *testing.T) {
 	cfg := &config.Config{}
 	cache := persisfile.NewProjectStoreCache(projectregistry.New(t.TempDir()), &persisfile.ProjectStores{}, nil, nil)
-	syncs := newProjectSyncs(context.Background(), cfg, cache)
+	syncs := newProjectSyncs(context.Background(), cfg, cache, &gitsync.Config{}, nil)
 	t.Cleanup(syncs.stop)
 	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
 
@@ -296,6 +283,17 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	err = <-saved
 	require.ErrorAs(t, err, &validation)
 	assert.Contains(t, err.Error(), "project delta")
+
+	// Another server saved the default project's settings, which this one
+	// runs only from its next start. A save here checks against them.
+	defaults, err := syncs.defaultStore()
+	require.NoError(t, err)
+	require.NoError(t, defaults.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"}))
+	err = replaceConfig(t.Context(), projectSyncService{syncs: syncs, project: projects["alpha"]}, gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki",
+	})
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "the default project's wiki")
 }
 
 // An update starts from the settings stored, not from those this server
@@ -590,10 +588,12 @@ func TestProjectSyncsSaveFailure(t *testing.T) {
 }
 
 // A change of git_sync's settings that a project's git sync would conflict
-// with is refused and leaves git_sync as it was.
+// with is refused and leaves git_sync as it was. One that is not is kept
+// with the default project's settings, so the next start runs it too, and
+// a change of repository removes the clone of the previous one.
 func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	cfg := &config.Config{}
-	syncs, _ := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
+	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
 		"ops": {Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki"},
 	})
 	global := gitsync.NewService(&gitsync.Config{}, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
@@ -607,12 +607,144 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, current.Enabled)
 
+	clone := filepath.Join(cfg.Paths.DataDir, "gitsync", "repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(clone, ".git"), 0o750))
 	require.NoError(t, replaceConfig(t.Context(), checked, gitsync.Config{
 		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "dags",
 	}))
 	current, err = global.GetConfig(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "dags", current.Path)
+	assert.Equal(t, "dags", readStoredGitSync(t, syncs.defaultStore).Path)
+	assert.NoDirExists(t, clone)
+
+	// Another server moved ops to docs, which this server has not heard of
+	// and still runs ops in wiki. A save here checks against both.
+	ops, err := syncs.lookup(projects["ops"])
+	require.NoError(t, err)
+	store, err := ops.stores.GitSyncStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "docs"}))
+	err = replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki"})
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project ops")
+}
+
+// While config.yaml sets git_sync, a change of its settings through the
+// API is refused, so none is lost at the next start.
+func TestProjectSyncsGitSyncFromConfig(t *testing.T) {
+	cfg := &config.Config{GitSync: config.GitSyncConfig{Enabled: true, Repository: testSyncRepo, Branch: "main"}}
+	syncs, _ := startProjectSyncs(t, cfg, nil)
+	global := gitsync.NewService(gitsync.NewConfigFromGlobal(cfg.GitSync), cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
+	checked := checkedGitSync{Service: global, projects: syncs}
+
+	err := replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "release"})
+	requireAPIError(t, err, http.StatusConflict,
+		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI")
+	current, err := global.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "main", current.Branch)
+}
+
+// A git_sync in config.yaml that is off but names a repository still sets
+// the git sync, so the server shows its settings and refuses a change.
+func TestGitSyncConfigOff(t *testing.T) {
+	cfg := &config.Config{GitSync: config.GitSyncConfig{Repository: testSyncRepo, Branch: "release"}}
+	syncs, _ := startProjectSyncs(t, cfg, nil)
+	svc := initSyncService(t.Context(), cfg, gitsync.NewConfigFromGlobal(cfg.GitSync), nil, syncs, nil, &persis.DAGRepository{})
+
+	current, err := svc.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "release", current.Branch)
+	err = replaceConfig(t.Context(), checkedGitSync{Service: svc, projects: syncs}, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
+	requireAPIError(t, err, http.StatusConflict,
+		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI")
+}
+
+// A save that the store refuses leaves the clone of the previous repository
+// and the settings that ran, and settings that cannot be read keep the
+// server from starting without their read-only mode.
+func TestGitSyncRefusedSave(t *testing.T) {
+	cfg := &config.Config{}
+	syncs, _ := startProjectSyncs(t, cfg, nil)
+	running := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"}
+	svc := gitsync.NewService(running, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
+	clone := filepath.Join(cfg.Paths.DataDir, "gitsync", "repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(clone, ".git"), 0o750))
+
+	err := replaceConfig(t.Context(), checkedGitSync{Service: svc, projects: syncs}, gitsync.Config{Enabled: true, Repository: "https://ops:secret@example.com/acme/other.git", Branch: "main"})
+	require.ErrorContains(t, err, "the repository URL carries credentials")
+	assert.DirExists(t, clone)
+	current, err := svc.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, testSyncRepo, current.Repository)
+
+	paths, err := cfg.ProjectPaths(project.DefaultName)
+	require.NoError(t, err)
+	file := filepath.Join(paths.SettingsDir, "git-sync", "config.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
+	require.NoError(t, os.WriteFile(file, []byte("{"), 0o600))
+	_, err = storedGitSync(t.Context(), syncs.defaultStore)
+	require.ErrorContains(t, err, "read the git sync settings of the default project")
+}
+
+// Settings that the UI saves pull when the server starts without a
+// schedule, as a project's do, and a save starts the sync with them.
+func TestGitSyncPullsOnStart(t *testing.T) {
+	cfg := &config.Config{}
+	syncs, _ := startProjectSyncs(t, cfg, nil)
+	remote := filepath.Join(t.TempDir(), "remote")
+	initSyncRemote(t, remote, "main.yaml")
+	_, err := git.PlainClone(filepath.Join(cfg.Paths.DataDir, "gitsync", "repo"), false, &git.CloneOptions{URL: remote})
+	require.NoError(t, err)
+	off := gitsync.Config{Repository: remote, Branch: "main"}
+	svc := gitsync.NewService(&off, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
+	// The server hands git_sync's service to the syncs once it listens.
+	syncs.mu.Lock()
+	syncs.global = svc
+	syncs.mu.Unlock()
+	syncs.startGlobal()
+
+	on := off
+	on.Enabled, on.AutoSync.OnStartup = true, true
+	require.NoError(t, replaceConfig(t.Context(), checkedGitSync{Service: svc, projects: syncs}, on))
+	require.Eventually(t, func() bool {
+		status, err := svc.GetStatus(t.Context())
+		return err == nil && status.LastSyncCommit != ""
+	}, 10*time.Second, 20*time.Millisecond)
+	assert.FileExists(t, filepath.Join(cfg.Paths.DAGsDir, "main.yaml"))
+}
+
+// initSyncRemote makes a repository at dir, on branch main, with a commit
+// of a DAG at each of files.
+func initSyncRemote(t *testing.T, dir string, files ...string) {
+	t.Helper()
+	repo, err := git.PlainInit(dir, false)
+	require.NoError(t, err)
+	require.NoError(t, repo.Storer.SetReference(plumbing.NewSymbolicReference(
+		plumbing.HEAD, plumbing.NewBranchReferenceName("main"))))
+	for _, file := range files {
+		full := filepath.Join(dir, filepath.FromSlash(file))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+		require.NoError(t, os.WriteFile(full, []byte("steps: []\n"), 0o600))
+		wt, err := repo.Worktree()
+		require.NoError(t, err)
+		_, err = wt.Add(file)
+		require.NoError(t, err)
+		_, err = wt.Commit("add "+file, &git.CommitOptions{
+			Author: &object.Signature{Name: "Test", Email: "test@example.com", When: time.Now()},
+		})
+		require.NoError(t, err)
+	}
+}
+
+// readStoredGitSync returns the git sync settings that the default project
+// keeps in the store that open opens.
+func readStoredGitSync(t *testing.T, open func() (*store.GitSyncStore, error)) *gitsync.Config {
+	t.Helper()
+	settings, err := storedGitSync(t.Context(), open)
+	require.NoError(t, err)
+	return settings
 }
 
 // testSyncRepo is a repository the tests never reach: their settings start
@@ -671,7 +803,11 @@ func startProjectSyncs(t *testing.T, cfg *config.Config, settings map[string]*gi
 		defer close(cacheDone)
 		cache.Run(ctx)
 	}()
-	syncs := newProjectSyncs(ctx, cfg, cache)
+	gitSync := gitsync.NewConfigFromGlobal(cfg.GitSync)
+	if !cfg.GitSync.IsSet() {
+		gitSync = readStoredGitSync(t, defaults.GitSyncStore)
+	}
+	syncs := newProjectSyncs(ctx, cfg, cache, gitSync, defaults.GitSyncStore)
 	syncs.follow(nil)
 	t.Cleanup(func() {
 		syncs.stop()

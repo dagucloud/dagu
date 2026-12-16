@@ -221,33 +221,6 @@
     "browser": {
       "$ref": "#/definitions/BrowserDef"
     },
-    "sandbox": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "mode": {
-          "type": "string",
-          "enum": ["user"],
-          "description": "The sandbox of the host. With user, an agent step with sandbox: true runs as a restricted user from the range that starts at uid. Without the block, the host has no sandbox, and such a step fails before it starts."
-        },
-        "uid": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 4294967294,
-          "default": 61000,
-          "description": "First user ID of the range of restricted users. The range holds no ID of the process. The group ID of each restricted user is its user ID."
-        },
-        "size": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1024,
-          "default": 128,
-          "description": "Number of restricted users of the range, from uid. Each sandboxed agent step runs as a free one."
-        }
-      },
-      "required": ["mode"],
-      "description": "The sandbox of agent steps with sandbox: true (Spec 103). Read from the configuration file only."
-    },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"
     },
@@ -1948,11 +1921,11 @@
         },
         "ssh_key_path": {
           "type": "string",
-          "description": "Path to SSH private key file."
+          "description": "Path to SSH private key file, or to the public key (.pub) of a key that the server's ssh-agent holds."
         },
         "ssh_passphrase": {
           "type": "string",
-          "description": "Passphrase for the SSH key."
+          "description": "Passphrase for the SSH key. Without it, the server's ssh-agent signs an encrypted key in OpenSSH format that it holds; for an encrypted PEM key, set ssh_key_path to its .pub file."
         },
         "ssh_passphrase_file": {
           "type": "string",

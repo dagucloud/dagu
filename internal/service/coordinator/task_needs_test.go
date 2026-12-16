@@ -4,71 +4,16 @@
 package coordinator
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const agentRunStep = "  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, sandbox: true}\n"
-
-// A task needs a sandbox when its definition, or a local DAG of it, has an
-// agent.run step with sandbox: true. An agent.run step without it, and a step
-// that runs a process beside it, need none.
-func TestTaskNeedsSandbox(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name       string
-		definition string
-		want       bool
-	}{
-		{"agent.run", "steps:\n" + agentRunStep, true},
-		{"agent.run without sandbox", "steps:\n  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n", false},
-		{"agent.run with sandbox: false", "steps:\n  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, sandbox: false}\n", false},
-		{"beside agent.run", "steps:\n" + agentRunStep + "  - id: verify\n    depends: [code]\n    run: make test\n", true},
-		{"process", "steps:\n  - id: verify\n    run: make test\n", false},
-		{"local DAG", "steps:\n  - id: child\n    call: child\n---\nname: child\nsteps:\n" + agentRunStep, true},
-		{"local DAG without agent.run", "steps:\n  - id: child\n    call: child\n---\nname: child\nsteps:\n  - id: verify\n    run: make test\n", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			task := &coordinatorv1.Task{Target: "needs", Definition: tc.definition}
-			_, err := loadNeedsDAG(t.Context(), task)
-			require.NoError(t, err)
-			loadTaskNeeds(t.Context(), task).apply(task)
-			assert.Equal(t, tc.want, task.NeedsSandbox)
-		})
-	}
-}
-
-// A definition that does not load states no need, so its task is matched as
-// before.
-func TestTaskNeedsSandboxUnloadable(t *testing.T) {
-	t.Parallel()
-
-	assert.False(t, loadTaskNeeds(t.Context(), &coordinatorv1.Task{Target: "needs", Definition: "steps: ["}).sandbox)
-}
-
-// A run of one command step with nodes needs a sandbox only for that step,
-// which is never an agent.run step, whatever the other steps of the
-// definition are.
-func TestTaskNeedsSandboxOfNodeStep(t *testing.T) {
-	t.Parallel()
-
-	task := &coordinatorv1.Task{
-		Target:   "needs",
-		NodeStep: "deploy",
-		Definition: "steps:\n" + agentRunStep +
-			"  - id: deploy\n    nodes: [web-1]\n    run: ./deploy.sh\n",
-	}
-	assert.False(t, loadTaskNeeds(t.Context(), task).sandbox)
-
-	task.NodeStep = ""
-	assert.True(t, loadTaskNeeds(t.Context(), task).sandbox, "the whole definition has an agent.run step")
-}
+const agentRunStep = "  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n"
 
 // The needs load accepts what admission accepts, with no I/O: a queue
 // override in place of a queue field that names an undeclared param, a
@@ -94,7 +39,8 @@ func TestTaskNeedsLoadsWhatAdmissionAccepts(t *testing.T) {
 			task := &coordinatorv1.Task{Target: "needs", QueueName: tc.queue, Definition: tc.prefix + steps}
 			_, err := loadNeedsDAG(t.Context(), task)
 			require.NoError(t, err, name)
-			assert.Equal(t, want, loadTaskNeeds(t.Context(), task).sandbox, name)
+			consumers := loadTaskNeeds(t.Context(), task).connectionConsumers
+			assert.Equal(t, want, slices.Contains(consumers, spec.ConnectionConsumerAgentRun), name)
 		}
 	}
 }

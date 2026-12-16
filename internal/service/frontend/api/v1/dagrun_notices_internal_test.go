@@ -54,6 +54,26 @@ func TestRunNoticesKeepChangesNewestFirst(t *testing.T) {
 	assert.Greater(t, read.Changes[1].ChangedAt, read.Changes[2].ChangedAt)
 }
 
+// A change names the workspace of its DAG, from its workspace label, so a
+// client can tell the runs of a workspace apart; a DAG without one names
+// none.
+func TestRunNoticesNameTheWorkspace(t *testing.T) {
+	t.Parallel()
+	notices := &runNotices{}
+	inOps := runEvent("etl", "etl-1", ir.Failed, noticesStart)
+	inOps.Labels = []string{"workspace=ops", "team=data"}
+
+	notices.record([]*eventstore.DAGRunStatusSnapshot{
+		inOps,
+		runEvent("report", "report-1", ir.Failed, noticesStart),
+	})
+
+	read := notices.read(everyone)
+	require.Len(t, read.Changes, 2)
+	assert.Nil(t, read.Changes[0].Workspace)
+	assert.Equal(t, "ops", valueOf(read.Changes[1].Workspace))
+}
+
 // The notices keep the latest changes only, and a caller sees only the runs
 // it may see.
 func TestRunNoticesKeepTheLatestVisibleChanges(t *testing.T) {

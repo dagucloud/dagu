@@ -240,3 +240,89 @@ export async function downloadSkills(
           ?.match(/filename="([^"]+)"/)?.[1] ?? 'skills.zip');
   await downloadBlob(data as unknown as Blob, filename);
 }
+
+export interface ImportPayload {
+  target: SkillTarget;
+  precondition: Precondition;
+  files: { path: string; content: Blob }[];
+}
+
+function encodeFile(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = reader.result as string;
+      resolve(url.slice(url.indexOf(',') + 1));
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Encode only the skill in flight. The preview and write use the same blobs. */
+export async function importSkill(
+  client: Client,
+  { target, precondition, files }: ImportPayload,
+  dryRun: boolean,
+  signal: AbortSignal
+): Promise<SkillWriteResult> {
+  const body = { files: [] as { path: string; content: string }[] };
+  for (const { path, content } of files) {
+    signal.throwIfAborted();
+    body.files.push({ path, content: await encodeFile(content) });
+  }
+  const { data, error, response } = await client.POST('/skills/{name}/import', {
+    params: {
+      path: { name: target.name },
+      query: { remoteNode: target.remoteNode, dryRun },
+      header: preconditionHeader(precondition),
+    },
+    body,
+    signal,
+  });
+  if (data) return data;
+  const outcome = failure(response.status, error, importFailure(response));
+  if (outcome.kind === 'invalid') {
+    throw new Error(
+      outcome.issues
+        .map((issue) => [issue.file, issue.message].filter(Boolean).join(' — '))
+        .join('\n')
+    );
+  }
+  throw new Error(outcome.message);
+}
+
+// Older servers can return a plain router error instead of a SkillError.
+function importFailure({ status, statusText }: Response): string {
+  switch (status) {
+    case 404:
+    case 405:
+      return 'This server does not support skill imports. Update the server and try again.';
+    case 401:
+      return 'Sign in again to import skills.';
+    case 403:
+      return 'You do not have permission to import skills in this project.';
+    default:
+      return `HTTP ${status} ${statusText}`.trim();
+  }
+}
+
+/** A replacement must describe exactly the version shown in the list. */
+export async function replacementFiles(
+  client: Client,
+  target: SkillTarget,
+  hash: string,
+  signal: AbortSignal
+) {
+  const { data, error, response } = await client.GET('/skills/{name}', {
+    params: {
+      path: { name: target.name },
+      query: { remoteNode: target.remoteNode },
+    },
+    signal,
+  });
+  if (!data) throw new Error(error?.message || response.statusText);
+  if (data.hash !== hash)
+    throw new Error('The skill changed. Reload the list and try again.');
+  return data.files;
+}

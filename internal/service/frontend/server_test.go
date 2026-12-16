@@ -32,6 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
@@ -956,7 +957,7 @@ func projectsAPI(t *testing.T) *apiv1.API {
 // a server built without NewServer stops when it shuts down.
 func idleProjectSyncs(t *testing.T) *projectSyncs {
 	t.Helper()
-	return newProjectSyncs(t.Context(), &config.Config{}, &persisfile.ProjectStoreCache{})
+	return newProjectSyncs(t.Context(), &config.Config{}, &persisfile.ProjectStoreCache{}, &gitsync.Config{}, nil)
 }
 
 // newServeConfig returns the smallest configuration Serve runs with on the

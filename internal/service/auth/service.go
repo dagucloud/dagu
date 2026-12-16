@@ -718,18 +718,6 @@ func (s *Service) ListAPIKeys(ctx context.Context) ([]*auth.APIKey, error) {
 	return keys, nil
 }
 
-// CountAPIKeys returns the number of stored API keys.
-func (s *Service) CountAPIKeys(ctx context.Context) (int, error) {
-	if s.apiKeyStore == nil {
-		return 0, ErrAPIKeyNotConfigured
-	}
-	keys, err := s.apiKeyStore.List(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return len(keys), nil
-}
-
 // UpdateAPIKeyInput contains the input for updating an API key.
 type UpdateAPIKeyInput struct {
 	Name               *string

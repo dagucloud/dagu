@@ -561,10 +561,27 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if setup.ProjectStores == nil {
 		return nil, errors.New("project stores are not configured")
 	}
-	// git_sync leaves out what the projects sync, and starts once the
-	// projects are known.
-	projectGitSyncs := newProjectSyncs(ctx, cfg, setup.ProjectStores)
-	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs, dr)
+	// git_sync's settings are those the default project keeps, unless
+	// config.yaml sets them. git_sync leaves out what the projects sync,
+	// and starts once the projects are known.
+	gitSync := gitsync.NewConfigFromGlobal(cfg.GitSync)
+	if !cfg.GitSync.IsSet() && stores.DefaultGitSync != nil {
+		stored, err := storedGitSync(ctx, stores.DefaultGitSync)
+		if err != nil {
+			return nil, err
+		}
+		gitSync = stored
+	}
+	var gitSyncOn atomic.Bool
+	gitSyncOn.Store(gitSync.Enabled)
+	running := *gitSync
+	projectGitSyncs := newProjectSyncs(ctx, cfg, setup.ProjectStores, &running, stores.DefaultGitSync)
+	var gitSyncTokens gitsync.TokenSource
+	if stores.Connections != nil && stores.ConnectionTokens != nil {
+		projectGitSyncs.connections, projectGitSyncs.tokens = stores.Connections, stores.ConnectionTokens
+		gitSyncTokens = gitsync.ConnectionTokens(stores.Connections, stores.ConnectionTokens, project.DefaultName)
+	}
+	syncSvc := initSyncService(ctx, cfg, gitSync, stores.Inventory, projectGitSyncs, gitSyncTokens, dr)
 	if syncSvc != nil {
 		// A change of git_sync's settings must not conflict with a
 		// project's git sync.
@@ -756,6 +773,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if stores.Connections != nil && stores.Connect != nil {
 		apiOpts = append(apiOpts,
 			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog, stores.StaticMCP),
+			apiv1.WithCloud(stores.Cloud),
 			apiv1.WithModelCatalog(stores.ModelCatalog),
 			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
 		)
@@ -898,7 +916,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			ProxyEnabled:          cfg.Server.Auth.Proxy.Enabled,
 			ProxyButtonLabel:      cfg.Server.Auth.Proxy.ButtonLabel,
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
-			GitSyncEnabled:        cfg.GitSync.Enabled,
+			GitSyncEnabled:        gitSyncOn.Load,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
@@ -1033,6 +1051,14 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 
 	srv.apiV1 = apiv1.New(dr, dagRunRepository, qs, processes, drm, cfg, cc, sr, mr, rs, allAPIOptions...)
+	// git_sync's settings may be those the default project keeps, which
+	// change with each save.
+	srv.apiV1.SetGitSyncMode(gitSync.Enabled, gitSync.PushEnabled)
+	onGitSyncSave := func(settings *gitsync.Config) {
+		srv.apiV1.SetGitSyncMode(settings.Enabled, settings.PushEnabled)
+		gitSyncOn.Store(settings.Enabled)
+	}
+	projectGitSyncs.onGitSyncSave = onGitSyncSave
 	if stores.ConnectEvents != nil {
 		stores.ConnectEvents.HandleRevoked(srv.apiV1.AuditRevocation)
 	}
@@ -1125,16 +1151,13 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 	return true
 }
 
-// initSyncService creates and returns a Git sync service if enabled.
-// inventories are the default project's node inventories, or nil. The
-// service leaves out what projects sync, and projects start it. It writes
-// DAG files under the write locks of dags.
-func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore, projects *projectSyncs, dags *persis.DAGRepository) gitsync.Service {
-	if !cfg.GitSync.Enabled {
-		return nil
-	}
-
-	syncCfg := gitsync.NewConfigFromGlobal(cfg.GitSync)
+// initSyncService returns git_sync's service, with settings syncCfg.
+// inventories are the default project's node inventories, or nil, and
+// tokens hand out the tokens of its GitHub connections, or are nil. The
+// service leaves out what projects sync, and projects start it, also once
+// a save turns it on. The service writes DAG files under the write locks
+// of dags.
+func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.Config, inventories gitsync.InventoryStore, projects *projectSyncs, tokens gitsync.TokenSource, dags *persis.DAGRepository) gitsync.Service {
 	opts := []gitsync.ServiceOption{
 		gitsync.WithA2ADir(cfg.Paths.A2ADir),
 		gitsync.WithDAGFileLocks(dags.WithFileLocks),
@@ -1142,12 +1165,17 @@ func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsyn
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}
+	if tokens != nil {
+		opts = append(opts, gitsync.WithTokenSource(tokens))
+	}
 	opts = append(opts, gitsync.WithExcludedPaths(projects.excluded))
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 
-	logger.Info(ctx, "Git sync service initialized",
-		slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
-		slog.String("branch", syncCfg.Branch))
+	if syncCfg.Enabled {
+		logger.Info(ctx, "Git sync service initialized",
+			slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
+			slog.String("branch", syncCfg.Branch))
+	}
 
 	return svc
 }
@@ -1372,11 +1400,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 
 	// The syncs start once the server listens, so a server that fails to
 	// start leaves no pull running after it unregisters.
-	var global gitsync.Service
-	if srv.syncService != nil && srv.config.GitSync.AutoSync.Enabled {
-		global = srv.syncService
-	}
-	srv.projectSyncs.follow(global)
+	srv.projectSyncs.follow(srv.syncService)
 
 	srv.startLocalSocket(ctx)
 	var webURL string

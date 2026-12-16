@@ -567,11 +567,12 @@ func (s *ProjectSettings) WebhookStore(enc *crypto.Encryptor) (*store.WebhookSto
 }
 
 // GitSyncStore opens the project's git sync settings, whose credentials the
-// server's key encrypts.
+// server's key encrypts. Without the key, settings without credentials
+// still read and save, and credentials are refused.
 func (s *ProjectSettings) GitSyncStore() (*store.GitSyncStore, error) {
 	enc, err := s.server.Encryptor()
 	if err != nil {
-		return nil, err
+		enc = nil
 	}
 	return store.NewGitSyncStore(s.backend.Collection(persis.CollectionGitSync), enc), nil
 }

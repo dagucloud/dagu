@@ -22,7 +22,7 @@ import (
 // startTestListener serves the tools of f's session until the test ends.
 func startTestListener(t *testing.T, f *mcpFixture) *MCPListener {
 	t.Helper()
-	listener, err := StartMCPListener(context.Background(), f.session, 0)
+	listener, err := StartMCPListener(context.Background(), f.session, 0, nil, []string{addedInput})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	return listener
@@ -41,6 +41,18 @@ func connectListener(t *testing.T, listener *MCPListener) (context.Context, *mcp
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 	return ctx, session
+}
+
+// The CLI can pass an input that it adds to each tool. The listener drops
+// it, so the server gets only the inputs of its tool.
+func TestMCPListenerDropsCLIInputs(t *testing.T) {
+	t.Parallel()
+	f := newMCPFixture(t, unattended("search"))
+	ctx, session := connectListener(t, startTestListener(t, f))
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "docs__search", Arguments: map[string]any{"q": "notes", addedInput: true}})
+	require.NoError(t, err)
+	assert.False(t, result.IsError)
+	assert.Equal(t, []string{`search {"q":"notes"}`}, f.gateway.sent())
 }
 
 // The listener gives the CLI only the tools of the gateway: it lists the

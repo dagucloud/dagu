@@ -10,16 +10,15 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
+	"slices"
 	"sync"
 	"syscall"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -28,9 +27,6 @@ import (
 // HTTP transport that exists for one attempt.
 
 const (
-	// BridgeServerName is the name of the server of the bridge in the MCP config
-	// of the CLI. A tool of the bridge is mcp__dagu__<name>.
-	BridgeServerName = "dagu"
 	// BridgePath is the path of the MCP endpoint.
 	BridgePath = loopbackPath
 
@@ -54,13 +50,18 @@ type BridgeOptions struct {
 	// MaxToolCalls is the number of calls that the attempt can make. Zero
 	// means the default of 100.
 	MaxToolCalls int
-	// Secrets are the values that a result must not hold, such as the secrets
-	// of the run and the relay secret of the attempt. The bridge adds its own
-	// secret.
+	// Secrets are the values that a result and the arguments of a call must
+	// not hold, such as the secrets of the run and the secrets of the relay
+	// and of the MCP gateway of the attempt. The bridge adds its own secret.
 	Secrets []string
 	// DAGRunID and Step name what the secret is bound to, for the log.
 	DAGRunID string
 	Step     string
+	// Calls records each call that the bridge admits, or is nil.
+	Calls *CallLog
+	// CLIInputs are the inputs that the CLI adds to each tool, which the
+	// bridge drops from each call.
+	CLIInputs []string
 }
 
 // Bridge serves the catalog of one attempt as an MCP server on the loopback
@@ -74,6 +75,8 @@ type Bridge struct {
 	known    map[string]struct{}
 	masker   *masking.Masker
 	maxCalls int
+	// cliInputs are the inputs that a call drops.
+	cliInputs []string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -93,8 +96,8 @@ type Bridge struct {
 	attempted, serving int
 	// subRuns records the child run of each call, in the order of the calls.
 	subRuns []ir.SubDAGRun
-	// called records the tool name of each admitted call, in its order.
-	called []string
+	// log records each admitted call, in its order.
+	log *CallLog
 
 	closeOnce sync.Once
 	closeErr  error
@@ -130,10 +133,12 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 		known:          make(map[string]struct{}),
 		masker:         masking.NewValueMasker(append(append([]string(nil), opts.Secrets...), srv.secret)),
 		maxCalls:       maxCalls,
+		cliInputs:      opts.CLIInputs,
 		serving:        1,
+		log:            opts.Calls,
 	}
 	b.turn = sync.NewCond(&b.mu)
-	b.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: BridgeServerName, Version: "v1"}, nil)
+	b.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: agentcli.BridgeServer, Version: "v1"}, nil)
 	b.server.AddReceivingMiddleware(b.routeCalls)
 	for _, tool := range opts.Registry.ToLLMTools() {
 		b.server.AddTool(&mcpsdk.Tool{
@@ -164,15 +169,6 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 
 // ToolNames lists the tools of the bridge in the order of the catalog.
 func (b *Bridge) ToolNames() []string { return append([]string(nil), b.names...) }
-
-// Calls lists the tool name of each call that the bridge admitted, in the
-// order of arrival: a refused call, a failed one and one of an unknown tool
-// included.
-func (b *Bridge) Calls() []string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]string(nil), b.called...)
-}
 
 // SubRuns lists the child run of each call whose run exists, in the order of
 // the calls. Each names the run and its DAG, and holds no input value.
@@ -222,7 +218,7 @@ func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 }
 
 // handleCall runs one tool call, after each call admitted before it. A call
-// over the limit, an unknown tool, a call of a DAG tool with arguments, a
+// over the limit, an unknown tool, a call whose arguments hold a secret, a
 // failed child run and a failed read of a skill give a result with isError
 // true; the attempt goes on.
 func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -234,7 +230,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	b.calls.Add(1)
 	b.attempted++
 	place := b.attempted
-	b.called = append(b.called, req.Params.Name)
+	b.log.add(agentcli.BridgeServer, req.Params.Name)
 	for b.serving != place && !b.closed.Load() {
 		b.turn.Wait()
 	}
@@ -259,18 +255,16 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	if _, ok := b.known[name]; !ok {
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
-	// A tool of skills reads the skill and the file from its arguments.
-	var arguments string
-	skillTool := b.executor.registry.isSkillTool(name)
-	if skillTool {
-		arguments = string(req.Params.Arguments)
-	} else if hasArguments(req.Params.Arguments) {
-		return b.errorResult("tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"), nil
+	arguments := withoutInputs(req.Params.Arguments, b.cliInputs)
+	// A refused call never reaches the log of the call or a child run.
+	if b.holdsSecret(name, arguments) {
+		return b.errorResult("tool call refused: the arguments hold a secret of the run or of the attempt"), nil
 	}
+	skillTool := b.executor.registry.isSkillTool(name)
 
-	// The call runs under the context of the step, as a child run outside the
-	// sandbox. A request that the client cancels ends the call too.
-	callCtx, cancel := context.WithCancel(sandbox.ForChildRun(b.ctx, runtime.GetDAGContext(b.ctx).RunWorkDir))
+	// The call runs under the context of the step, as a child run. A request
+	// that the client cancels ends the call too.
+	callCtx, cancel := context.WithCancel(b.ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
@@ -278,7 +272,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	results := b.executor.ExecuteToolCalls(callCtx, []llmpkg.ToolCall{{
 		ID:       "bridge",
 		Type:     "function",
-		Function: llmpkg.ToolCallFunction{Name: name, Arguments: arguments},
+		Function: llmpkg.ToolCallFunction{Name: name, Arguments: string(arguments)},
 	}})
 	call := results[0]
 	if call.Started {
@@ -299,14 +293,43 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}, nil
 }
 
-// hasArguments reports whether a call sends arguments: anything but nothing,
-// null or an empty object.
-func hasArguments(arguments json.RawMessage) bool {
+// holdsSecret reports whether the arguments of a call of the tool name hold
+// a secret of the bridge: in a decoded name or value at any depth, or in the
+// params that the child run would get. Arguments that do not decode hold
+// none, since the call fails before it starts a child run.
+func (b *Bridge) holdsSecret(name string, arguments json.RawMessage) bool {
 	var args map[string]any
-	if err := json.Unmarshal(arguments, &args); err != nil {
-		return len(strings.TrimSpace(string(arguments))) > 0
+	if len(arguments) > 0 {
+		if err := json.Unmarshal(arguments, &args); err != nil {
+			return false
+		}
 	}
-	return len(args) > 0
+	if holdsMatch(args, b.masker.Matches) {
+		return true
+	}
+	var fixed map[string]string
+	if info, ok := b.executor.registry.tools[name]; ok {
+		fixed = info.Fixed
+	}
+	return b.masker.Matches(buildParamString(applyFixedArgs(args, fixed)))
+}
+
+// holdsMatch reports whether matches finds a key or a value of value, a
+// decoded JSON value, at any depth.
+func holdsMatch(value any, matches func(string) bool) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, item := range v {
+			if matches(key) || holdsMatch(item, matches) {
+				return true
+			}
+		}
+		return false
+	case []any:
+		return slices.ContainsFunc(v, func(item any) bool { return holdsMatch(item, matches) })
+	default:
+		return matches(formatArgValue(v))
+	}
 }
 
 // resultText masks the secrets in text and cuts it at the result limit.

@@ -70,7 +70,7 @@ func TestSkillEntriesLoadTheFiles(t *testing.T) {
 	require.Len(t, cfg.Skills, 2)
 	assert.Equal(t, "refund-policy", cfg.Skills[0].Name)
 	assert.Equal(t, "Refund rules", cfg.Skills[0].Description)
-	assert.Equal(t, "Refund in 30 days.\n", cfg.Skills[0].Body)
+	assert.Len(t, cfg.Skills[0].Hash, 64)
 	assert.Equal(t, "tone", cfg.Skills[1].Name)
 }
 
@@ -105,18 +105,15 @@ func writeSkillFiles(t *testing.T, dir, name string, files map[string]string) {
 	}
 }
 
-// The run keeps the name, the description, the hash and the body of a skill,
-// and the files that read_skill_file serves: the text of references/ and
-// scripts/, and only the size of a file above the limit of the tool.
-func TestSkillSnapshotHoldsTheFilesThatTheModelReads(t *testing.T) {
+// The DAG of the run names each skill by its name, its description and its
+// hash, and holds no body and no file of the skill (Spec 090, "Skill list").
+func TestSkillEntryHoldsNoContent(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	writeSkill(t, dir, "tone", skillFile("tone", "Rules of the voice", "Be kind.\n"))
 	writeSkillFiles(t, dir, "tone", map[string]string{
 		"references/words.md":  "Use the word thanks.\n",
-		"references/big.md":    strings.Repeat("x", skill.MaxReadFileBytes+1),
-		"references/.gitkeep":  "",
 		"scripts/check.sh":     "echo ok\n",
 		"assets/template.docx": "binary bytes",
 	})
@@ -124,23 +121,15 @@ func TestSkillSnapshotHoldsTheFilesThatTheModelReads(t *testing.T) {
 	dag, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
 	require.NoError(t, err)
 	entry := dag.Steps[0].LLM.Skills[0]
+	assert.Equal(t, "tone", entry.Name)
+	assert.Equal(t, "Rules of the voice", entry.Description)
 	assert.Len(t, entry.Hash, 64)
-	assert.Equal(t, "Be kind.\n", entry.Body)
-	require.Len(t, entry.Files, 3)
-	assert.Equal(t, "references/big.md", entry.Files[0].Path)
-	assert.Equal(t, int64(skill.MaxReadFileBytes+1), entry.Files[0].Size)
-	assert.Nil(t, entry.Files[0].Text)
-	assert.Equal(t, "references/words.md", entry.Files[1].Path)
-	require.NotNil(t, entry.Files[1].Text)
-	assert.Equal(t, "Use the word thanks.\n", *entry.Files[1].Text)
-	assert.Len(t, entry.Files[1].SHA256, 64)
-	assert.Equal(t, "scripts/check.sh", entry.Files[2].Path)
 
 	data, err := json.Marshal(dag)
 	require.NoError(t, err)
-	assert.NotContains(t, string(data), "template.docx")
-	assert.NotContains(t, string(data), `"path":"SKILL.md"`)
-	assert.NotContains(t, string(data), strings.Repeat("x", 100))
+	for _, content := range []string{"Be kind.", "Use the word thanks.", "echo ok", "template.docx", "references/words.md"} {
+		assert.NotContains(t, string(data), content)
+	}
 }
 
 // A skill folder that is a link is refused, so a skill never reads a folder
@@ -332,11 +321,7 @@ func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
 	rebuilt, err := spec.RebuildFromYAML(t.Context(), &stored)
 	require.NoError(t, err)
 	require.Len(t, rebuilt.Steps[0].LLM.Skills, 1)
-	kept := rebuilt.Steps[0].LLM.Skills[0]
-	assert.Equal(t, "Be kind.\n", kept.Body)
-	require.Len(t, kept.Files, 1)
-	require.NotNil(t, kept.Files[0].Text)
-	assert.Equal(t, "Use the word thanks.\n", *kept.Files[0].Text)
+	assert.Equal(t, loaded.Steps[0].LLM.Skills, rebuilt.Steps[0].LLM.Skills)
 }
 
 // Only chat.completion offers skills to its model. Another action that takes
@@ -403,7 +388,7 @@ func TestSkillsListInWithAndInTheLLMBlock(t *testing.T) {
 func TestLoadTakesTheSkillsOfTheRun(t *testing.T) {
 	t.Parallel()
 
-	received := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	received := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
 	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithSkills(received))
 	require.NoError(t, err)
 	assert.Equal(t, received, cfg.Skills)
@@ -463,4 +448,140 @@ func TestSkipSkillReadWinsOverTheSkillsOfTheRun(t *testing.T) {
 	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithSkills(nil), spec.SkipSkillRead())
 	require.NoError(t, err)
 	assert.Equal(t, []ir.SkillEntry{{Name: "tone"}}, cfg.Skills)
+}
+
+// harnessSkillDAG is a harness.run step of a custom harness, followed by the
+// skills key of the step.
+const harnessSkillDAG = `
+harnesses:
+  mycli:
+    binary: mycli
+  remote:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+steps:
+  - id: reply
+    action: harness.run
+    with:
+      provider: mycli
+      prompt: Draft the reply.
+`
+
+// A harness.run step names skills of the skills directory, beside skills from
+// GitHub, for any provider that runs on this host (Spec 067 "Skills"). The run
+// receives them as it receives the skills of other steps.
+func TestHarnessStepSkills(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeSkill(t, dir, "refund-policy", skillFile("refund-policy", "Refund rules", "Refund in 30 days.\n"))
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(harnessSkillDAG+"      skills: [refund-policy]\n"), spec.WithDAGsDir(dir))
+	require.NoError(t, err)
+	skills := dag.Steps[0].HarnessSkills
+	require.Len(t, skills, 1)
+	assert.Equal(t, "Refund rules", skills[0].Description)
+	assert.Len(t, skills[0].Hash, 64)
+	assert.Equal(t, skills, ir.SkillEntries(dag))
+	assert.True(t, spec.StepNamesSkill(dag, "reply", "refund-policy"))
+
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"missing skill": {
+			harnessSkillDAG + "      skills: [tone]\n",
+			`skill "tone" does not exist`,
+		},
+		"name also from GitHub": {
+			harnessSkillDAG + "      skills: [refund-policy, {source: owner/repo, name: refund-policy}]\n",
+			`duplicates skill name "refund-policy"`,
+		},
+		"remote ACP agent": {
+			strings.Replace(harnessSkillDAG, "provider: mycli", "provider: remote", 1) + "      skills: [refund-policy]\n",
+			`remote ACP agent "remote"`,
+		},
+		"GitHub skill for a custom harness": {
+			harnessSkillDAG + "      skills: [{source: owner/repo, name: implement}]\n",
+			`harness skills from GitHub are not supported for provider "mycli"`,
+		},
+		"one source per name in the DAG": {
+			harnessSkillDAG + `      skills: [refund-policy]
+  - id: implement
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Implement.
+      skills: [{source: owner/repo, name: refund-policy}]
+`,
+			`declared from both the skills directory and "owner/repo"`,
+		},
+		// A text agent of agent.run gets its skills in the working directory
+		// too (Spec 091 "Skills").
+		"one source per name with a text agent": {
+			`
+steps:
+  - id: summarize
+    action: agent.run
+    with:
+      provider: kiro
+      prompt: Summarize.
+      skills: [refund-policy]
+  - id: implement
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Implement.
+      skills: [{source: owner/repo, name: refund-policy}]
+`,
+			`declared from both the skills directory and "owner/repo"`,
+		},
+	} {
+		_, err := spec.LoadYAML(t.Context(), []byte(tc.yaml), spec.WithDAGsDir(dir))
+		require.ErrorContains(t, err, tc.want, name)
+	}
+}
+
+// A handler that the DAG writes with its own skills list replaces the skills
+// of the handler of the base config, skill names included.
+func TestHarnessHandlerSkillsReplaceInherited(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeSkill(t, dir, "refund-policy", skillFile("refund-policy", "Refund rules", "Refund in 30 days.\n"))
+	base := []byte(`
+handler_on:
+  success:
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Reply
+      skills: [refund-policy]
+`)
+	child := "steps:\n  - run: echo done\n"
+	dag, err := spec.LoadYAML(t.Context(), []byte(child), spec.WithBaseConfigContent(base), spec.WithDAGsDir(dir))
+	require.NoError(t, err)
+	require.Len(t, dag.HandlerOn.Success.HarnessSkills, 1)
+
+	override := "handler_on:\n  success:\n    action: harness.run\n    with:\n      provider: codex\n      prompt: Implement\n      skills: [{source: owner/repo, name: implement}]\n" + child
+	dag, err = spec.LoadYAML(t.Context(), []byte(override), spec.WithBaseConfigContent(base), spec.WithDAGsDir(dir))
+	require.NoError(t, err)
+	require.Empty(t, dag.HandlerOn.Success.HarnessSkills)
+	require.Empty(t, ir.SkillEntries(dag))
+
+	// A handler of another action names its own skills only.
+	writeSkill(t, dir, "tone", skillFile("tone", "How to talk", "Be kind.\n"))
+	chat := "handler_on:\n  success:\n    action: chat.completion\n    with:\n      provider: openrouter\n      model: deepseek/deepseek-v4-flash\n      prompt: Reply\n      skills: [tone]\n" + child
+	dag, err = spec.LoadYAML(t.Context(), []byte(chat), spec.WithBaseConfigContent(base), spec.WithDAGsDir(dir))
+	require.NoError(t, err)
+	require.Empty(t, dag.HandlerOn.Success.HarnessSkills)
+	entries := ir.SkillEntries(dag)
+	require.Len(t, entries, 1)
+	require.Equal(t, "tone", entries[0].Name)
+	require.True(t, spec.StepNamesSkill(dag, dag.HandlerOn.Success.Name, "tone"))
+
+	// So does an agent.run handler, which compiles to harness.run.
+	agent := agentRunLLM + "handler_on:\n  success:\n    action: agent.run\n    with:\n      provider: claude\n      prompt: Reply\n      skills: [tone]\n" + child
+	dag, err = spec.LoadYAML(t.Context(), []byte(agent), spec.WithBaseConfigContent(base), spec.WithDAGsDir(dir), spec.WithAllowBuildErrors())
+	require.NoError(t, err)
+	require.NotNil(t, dag.HandlerOn.Success.AgentRun)
+	require.Empty(t, dag.HandlerOn.Success.HarnessSkills)
+	require.True(t, spec.StepNamesSkill(dag, dag.HandlerOn.Success.Name, "tone"))
 }

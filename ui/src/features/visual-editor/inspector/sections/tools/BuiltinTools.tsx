@@ -3,19 +3,15 @@
 
 import { Plus, X } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
+import { BuiltinToolName } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import type { CliProvider } from '@/lib/cliProviders';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import type { ValidationIssue } from '../../../contracts';
-import {
-  isShellEntry,
-  isShellForm,
-  providerBuiltinTools,
-  trimPattern,
-  type BuiltinToolName,
-} from '../../../tools/builtin';
+import { isShellEntry, isShellForm, trimPattern } from '../../../tools/builtin';
 import { KindBadge } from '../../../tools/KindBadge';
 import { FieldIssues } from '../../FieldIssues';
 import { isPlainObject } from '../../paramsForm';
@@ -29,7 +25,7 @@ const SHELL_PATH = `${BUILTIN_PATH}.shell`;
 
 const SHELL_KEYS = [TOOLS_PROPERTY, 'builtin', 'shell'];
 
-type FlagTool = Exclude<BuiltinToolName, 'shell'>;
+type FlagTool = Exclude<BuiltinToolName, BuiltinToolName.shell>;
 type PatternList = 'allow' | 'deny';
 
 /** What each built-in tool lets the agent do, as a key of the translations. */
@@ -64,6 +60,8 @@ const LISTS: {
 export interface BuiltinToolsProps {
   /** The step's `with`. */
   value: unknown;
+  /** The built-in CLI that the step runs, or undefined for none. */
+  cli: CliProvider | undefined;
   /**
    * Whether `tools`, or a node over or under it, is a YAML anchor or
    * alias, or a merge key gives it: only the YAML editor edits it.
@@ -411,20 +409,21 @@ function ShellTool({
  * The category `builtin` of the tool map of an agent step (Spec 090): a
  * check box for each of `read`, `write`, `edit` and `search`, and the
  * allowed and denied command patterns of `shell`, for the tools that the
- * provider of the step has (Spec 091 Built-in tools). A provider without
+ * built-in CLI of the step has (Spec 091 Built-in tools). A tool that the
+ * CLI turns on only with others turns on and off with them. A CLI without
  * built-in tools says so. A value that the form cannot show, and a tool
  * map that shares YAML nodes, are edited in YAML.
  */
 export function BuiltinTools({
   value,
+  cli,
   shared,
   readOnly,
   fieldIssues,
   edit,
 }: BuiltinToolsProps): ReactElement {
   const withValue = isPlainObject(value) ? value : {};
-  const provider = withValue.provider;
-  const offered = providerBuiltinTools(provider);
+  const offered = cli?.builtinTools ?? null;
   const tools = withValue[TOOLS_PROPERTY];
   const builtin = isPlainObject(tools) ? tools.builtin : undefined;
   const toolsPath = `with.${TOOLS_PROPERTY}`;
@@ -442,7 +441,7 @@ export function BuiltinTools({
       <p className="text-xs text-muted-foreground">
         <I18nText
           text="The agent CLI {provider} has no built-in tools."
-          values={{ provider: String(provider).trim() }}
+          values={{ provider: cli?.name ?? '' }}
         />
       </p>
     );
@@ -461,12 +460,12 @@ export function BuiltinTools({
     const selected: Record<string, unknown> = isPlainObject(builtin)
       ? builtin
       : {};
-    const inner = offered.map((name) => `${BUILTIN_PATH}.${name}`);
+    const inner = offered.map(({ name }) => `${BUILTIN_PATH}.${name}`);
     blockIssues = issuesAt(fieldIssues, toolsPath, inner);
     body = (
       <ul className="space-y-1">
-        {offered.map((name) =>
-          name === 'shell' ? (
+        {offered.map(({ name, together }) =>
+          name === BuiltinToolName.shell ? (
             <ShellTool
               key={name}
               value={selected.shell}
@@ -481,14 +480,14 @@ export function BuiltinTools({
               value={selected[name]}
               readOnly={readOnly}
               issues={issuesAt(fieldIssues, `${BUILTIN_PATH}.${name}`)}
-              // Off removes the key, and the maps that the removal empties.
+              // Off removes the keys, and the maps that the removal empties.
               onSet={(on) =>
-                edit([
-                  {
-                    path: [TOOLS_PROPERTY, 'builtin', name],
+                edit(
+                  [name, ...together].map((tool) => ({
+                    path: [TOOLS_PROPERTY, 'builtin', tool],
                     value: on ? true : undefined,
-                  },
-                ])
+                  }))
+                )
               }
             />
           )

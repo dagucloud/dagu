@@ -28,8 +28,9 @@ use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
 use crate::i18n::{t, tf};
-use crate::notify::{self, Notice, Target};
+use crate::notify::{self, Action, Notice, Target};
 use crate::service;
+use crate::service::settings::Notifications;
 use crate::tray;
 use crate::window::Locator;
 
@@ -97,6 +98,8 @@ struct Change {
     /// When the server read the change, later for each change.
     changed_at: i64,
     run: ActivityRun,
+    /// The workspace of the run's DAG, when it has one.
+    workspace: Option<String>,
 }
 
 /// The members of the activity (DAGRunActivity of the REST API) that the
@@ -153,27 +156,38 @@ pub(crate) fn watch(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let mut tracker = Tracker::default();
+        let mut tracked = locator.profile_id();
         loop {
-            // The stream ends when Dagu stops or restarts, and fails while
-            // it does not run or refuses the topic.
-            let _ = locator.follow(TOPIC, |notices: Notices| {
-                let first = !lists.following.swap(true, Ordering::SeqCst);
-                let new = tracker.update(&notices);
-                let changed = !new.is_empty()
-                    && (lists.reading.load(Ordering::SeqCst)
-                        || new
-                            .iter()
-                            .any(|change| changes_lists(&change.run, &lists.runs.lock().unwrap())));
-                if first || changed {
-                    let _ = refresh.send(());
-                }
-                if !new.is_empty() {
-                    for notice in notices_of(&new, &muted_statuses()) {
-                        notify::post(&notice);
+            let profile = locator.profile_id();
+            // The changes of another profile's runs are no news: its first
+            // notices show where the user starts again.
+            if profile != tracked {
+                tracker = Tracker::default();
+                tracked.clone_from(&profile);
+            }
+            // The stream ends when Dagu stops or restarts, or the app runs
+            // another profile, and fails while Dagu does not run or refuses
+            // the topic.
+            if let Some(profile) = &profile {
+                let _ = locator.follow(TOPIC, profile, |notices: Notices| {
+                    let first = !lists.following.swap(true, Ordering::SeqCst);
+                    let new = tracker.update(&notices);
+                    let changed = !new.is_empty()
+                        && (lists.reading.load(Ordering::SeqCst)
+                            || new.iter().any(|change| {
+                                changes_lists(&change.run, &lists.runs.lock().unwrap())
+                            }));
+                    if first || changed {
+                        let _ = refresh.send(());
                     }
-                }
-                true
-            });
+                    if !new.is_empty() {
+                        for notice in notices_of(&new, &muted(), profile) {
+                            notify::post(&notice);
+                        }
+                    }
+                    true
+                });
+            }
             // Until the stream gives the runs again, the tray lists none
             // rather than ones that may have changed.
             lists.following.store(false, Ordering::SeqCst);
@@ -192,9 +206,12 @@ fn refresh_lists(app: &AppHandle, locator: &Locator, lists: &Lists, wanted: &Rec
         loop {
             while wanted.try_recv().is_ok() {}
             lists.reading.store(true, Ordering::SeqCst);
+            let profile = locator.profile_id();
             let read = locator.run_activity::<Activity>();
+            // The runs of a profile that no longer runs are not listed.
             if let Ok(activity) = &read
                 && lists.following.load(Ordering::SeqCst)
+                && locator.profile_id() == profile
             {
                 let runs = Attention::of(activity);
                 *lists.runs.lock().unwrap() = runs.clone();
@@ -260,38 +277,44 @@ impl Tracker {
     }
 }
 
-/// Returns the statuses whose notices the user turned off.
-fn muted_statuses() -> Vec<String> {
+/// Returns the notifications that the user turned off.
+fn muted() -> Notifications {
     service::desktop_folder()
         .and_then(|desktop| service::settings::read(&service::settings_file(&desktop)))
-        .map(|settings| settings.notifications.muted)
+        .map(|settings| settings.notifications)
         .unwrap_or_default()
 }
 
-/// Returns the notices of changes, but those of muted statuses: for each
-/// status, one for each run, or one for all when there are more than
-/// MAX_NOTICES.
-fn notices_of(changes: &[&Change], muted: &[String]) -> Vec<Notice> {
+/// Returns the notices of changes of the runs of the profile with the ID
+/// profile, but those of muted statuses, workflows, and workspaces: for
+/// each status, one for each run, which offers to mute its workflow and
+/// workspace, or one for all when there are more than MAX_NOTICES.
+fn notices_of(changes: &[&Change], muted: &Notifications, profile: &str) -> Vec<Notice> {
     let mut notices = Vec::new();
     for (status, kind) in TOLD_STATUSES {
-        if muted.iter().any(|muted| muted == kind) {
+        if muted.muted.iter().any(|muted| muted == kind) {
             continue;
         }
-        let runs: Vec<&ActivityRun> = changes
+        let changes: Vec<&Change> = changes
             .iter()
-            .map(|change| &change.run)
-            .filter(|run| run.status == status)
+            .copied()
+            .filter(|change| {
+                change.run.status == status
+                    && !muted.mutes(&change.run.name, change.workspace.as_deref())
+            })
             .collect();
-        if runs.len() > MAX_NOTICES {
+        if changes.len() > MAX_NOTICES {
             notices.push(Notice {
                 kind,
-                title: many(status, runs.len()),
+                title: many(status, changes.len()),
                 body: t("notice.openDagu").to_owned(),
                 target: Target::Dagu,
+                actions: Vec::new(),
             });
             continue;
         }
-        notices.extend(runs.into_iter().map(|run| {
+        notices.extend(changes.into_iter().map(|change| {
+            let run = &change.run;
             let (title, body) = one(status, run);
             Notice {
                 kind,
@@ -302,6 +325,7 @@ fn notices_of(changes: &[&Change], muted: &[String]) -> Vec<Notice> {
                     dag_run_id: run.dag_run_id.clone(),
                     approval: status == WAITING,
                 },
+                actions: Action::mutes(profile, &run.name, change.workspace.as_deref()),
             }
         }));
     }
@@ -367,6 +391,10 @@ fn failure(run: &ActivityRun) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notify::Source;
+
+    /// The ID of the profile whose runs the tests tell of.
+    const PROFILE: &str = "0b1c";
 
     fn change(at: i64, name: &str, id: &str, status: u8) -> serde_json::Value {
         serde_json::json!({
@@ -397,7 +425,7 @@ mod tests {
         failed["run"]["error"] = "exit status 1".into();
         let later = notices(&[failed, change(2, "deploy", "3", WAITING), before[0].clone()]);
         let new = tracker.update(&later);
-        let told = notices_of(&new, &[]);
+        let told = notices_of(&new, &Notifications::default(), PROFILE);
         assert_eq!(
             titles(&told),
             ["etl failed", "deploy is waiting for approval"]
@@ -426,11 +454,69 @@ mod tests {
         let later = notices(&[succeeded, change(1, "etl", "2", ABORTED)]);
         let new = tracker.update(&later);
 
-        let told = notices_of(&new, &[]);
+        let told = notices_of(&new, &Notifications::default(), PROFILE);
         assert_eq!(titles(&told), ["etl was aborted", "report succeeded"]);
         assert_eq!(told[1].body, "Finished in 1m 5s.");
-        let told = notices_of(&new, &["succeeded".to_owned()]);
+        let muted = Notifications {
+            muted: vec!["succeeded".to_owned()],
+            ..Notifications::default()
+        };
+        let told = notices_of(&new, &muted, PROFILE);
         assert_eq!(titles(&told), ["etl was aborted"]);
+    }
+
+    // The runs of a muted workflow or workspace tell nothing, nor count
+    // towards the notice of many runs. The notice of one run offers to
+    // mute its workflow, and its workspace when it has one.
+    #[test]
+    fn muted_workflows_and_workspaces_tell_nothing() {
+        let mut tracker = Tracker::default();
+        tracker.update(&notices(&[]));
+        let mut in_ops = change(5, "sync", "5", FAILED);
+        in_ops["workspace"] = "ops".into();
+        let mut also_in_ops = change(4, "backup", "4", FAILED);
+        also_in_ops["workspace"] = "ops".into();
+        let later = notices(&[
+            in_ops,
+            also_in_ops,
+            change(3, "etl", "3", FAILED),
+            change(2, "etl", "2", FAILED),
+            change(1, "report", "1", FAILED),
+        ]);
+        let new = tracker.update(&later);
+
+        let told = notices_of(&new, &Notifications::default(), PROFILE);
+        assert_eq!(titles(&told), ["5 runs failed"]);
+        assert!(told[0].actions.is_empty());
+
+        let muted = Notifications {
+            muted_workflows: vec!["etl".to_owned()],
+            muted_workspaces: vec!["ops".to_owned()],
+            ..Notifications::default()
+        };
+        let told = notices_of(&new, &muted, PROFILE);
+        assert_eq!(titles(&told), ["report failed"]);
+        assert_eq!(told[0].actions, Action::mutes(PROFILE, "report", None));
+
+        let muted = Notifications {
+            muted_workflows: vec!["etl".to_owned(), "report".to_owned()],
+            ..Notifications::default()
+        };
+        let told = notices_of(&new, &muted, PROFILE);
+        assert_eq!(titles(&told), ["backup failed", "sync failed"]);
+        assert_eq!(
+            told[1].actions,
+            [
+                Action::Mute {
+                    profile: PROFILE.to_owned(),
+                    source: Source::Workflow("sync".to_owned()),
+                },
+                Action::Mute {
+                    profile: PROFILE.to_owned(),
+                    source: Source::Workspace("ops".to_owned()),
+                },
+            ]
+        );
     }
 
     #[test]
@@ -443,7 +529,7 @@ mod tests {
 
         let failed = notices(&failed);
         let new = tracker.update(&failed);
-        let told = notices_of(&new, &[]);
+        let told = notices_of(&new, &Notifications::default(), PROFILE);
 
         assert_eq!(titles(&told), ["4 runs failed"]);
         assert_eq!(told[0].target, Target::Dagu);

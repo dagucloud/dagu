@@ -7,15 +7,18 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -24,6 +27,7 @@ import (
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -206,6 +210,51 @@ func TestSkillsStrictBodyLimit(t *testing.T) {
 	body := map[string]any{"content": 1, "pad": strings.Repeat("a", 8<<20)}
 	putSkill(server, "/api/v1/skills/refund-policy", body, map[string]string{"If-None-Match": "*"}).
 		ExpectStatus(http.StatusRequestEntityTooLarge).Send(t)
+}
+
+func TestSkillImport(t *testing.T) {
+	t.Parallel()
+	helper := test.Setup(t)
+	helper.Config.Server.APIBasePath = "/api/v1"
+	helper.Config.Server.Auth.Mode = config.AuthModeNone
+	a := newSkillsAPI(helper, localapi.WithProjectsForTest(t))
+	router := chi.NewRouter()
+	router.Route("/api/v1", func(r chi.Router) {
+		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))
+	})
+
+	body, err := json.Marshal(map[string]any{"files": []map[string]any{
+		{"path": "SKILL.md", "content": []byte(validSkill)},
+		{"path": "assets/test.bin", "content": []byte{0, 255}},
+	}})
+	require.NoError(t, err)
+	post := func(query string, create bool, status int) api.ImportSkill200JSONResponse {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/skills/refund-policy/import"+query, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if create {
+			req.Header.Set("If-None-Match", "*")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		var result api.ImportSkill200JSONResponse
+		if status == http.StatusOK {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		}
+		return result
+	}
+	post("", false, http.StatusPreconditionRequired)
+	preview := post("?dryRun=true", true, http.StatusOK)
+	require.Len(t, preview.Files, 2)
+	dir := filepath.Join(helper.Config.Paths.DAGsDir, "skills", "refund-policy")
+	require.NoDirExists(t, dir)
+	imported := post("", true, http.StatusOK)
+	require.Equal(t, preview.Hash, imported.Hash)
+	data, err := os.ReadFile(filepath.Join(dir, "assets", "test.bin"))
+	require.NoError(t, err)
+	require.Equal(t, []byte{0, 255}, data)
+	post("", true, http.StatusConflict)
 }
 
 func TestSkillsPutChainAndConflict(t *testing.T) {
@@ -722,6 +771,8 @@ func TestSkillsWriteNeedsDeveloper(t *testing.T) {
 	_, err = apiImpl.DownloadSkills(viewer, api.DownloadSkillsRequestObject{Body: &api.DownloadSkillsJSONRequestBody{Names: []string{"refund-policy"}}})
 	require.NoError(t, err)
 
+	_, err = apiImpl.ImportSkill(viewer, api.ImportSkillRequestObject{Name: "refund-policy"})
+	requireAPIErrorStatus(t, err, http.StatusForbidden)
 	_, err = apiImpl.UpdateSkill(viewer, api.UpdateSkillRequestObject{
 		Name: "refund-policy", Params: api.UpdateSkillParams{IfMatch: &h},
 		Body: &api.UpdateSkillJSONRequestBody{Content: validSkill + "More.\n"},

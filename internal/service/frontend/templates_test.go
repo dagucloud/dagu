@@ -52,6 +52,19 @@ func TestCurrentAssetVersionUsesReleaseVersionAndBundleHashWhenSet(t *testing.T)
 	assert.Equal(t, formatAssetVersion("1.2.3", hashBundle(data)), currentAssetVersion())
 }
 
+// A page reports whether git sync is on as it is when the page renders,
+// so a save of its settings shows without a restart.
+func TestDefaultFunctionsExposeCurrentGitSync(t *testing.T) {
+	t.Parallel()
+	on := false
+	funcs := defaultFunctions(&funcsConfig{GitSyncEnabled: func() bool { return on }})
+	enabled, ok := funcs["gitSyncEnabled"].(func() string)
+	require.True(t, ok)
+	assert.Equal(t, "false", enabled())
+	on = true
+	assert.Equal(t, "true", enabled())
+}
+
 func TestDefaultFunctionsExposeLicensedTrustedProxyLogin(t *testing.T) {
 	t.Parallel()
 

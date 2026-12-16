@@ -29,7 +29,16 @@ const (
 	routeChatCompletions = "chat_completions"
 	routeResponses       = "responses"
 	routeModels          = "models"
+	// The operations of the Gemini API.
+	routeGenerateContent       = "generate_content"
+	routeStreamGenerateContent = "stream_generate_content"
 )
+
+// answerRoutes are the routes that ask the model for an answer, so that a
+// request of one can be a model turn of an agent.
+var answerRoutes = []string{
+	routeMessages, routeChatCompletions, routeResponses, routeGenerateContent, routeStreamGenerateContent,
+}
 
 // allowedRoute is an allowed request.
 type allowedRoute struct {
@@ -39,8 +48,9 @@ type allowedRoute struct {
 	Path string
 	// Query is the query after the check, with the allowed keys only.
 	Query string
-	// OneModel marks a GET of one model, whose path names it.
-	OneModel bool
+	// Model is the model that the path names, or "" for a path that names
+	// none.
+	Model string
 }
 
 type routeRule struct {
@@ -50,11 +60,15 @@ type routeRule struct {
 	queryKeys []string
 }
 
-// routeTable is the list of one protocol: its exact paths, and the path of
-// its models list, under which the path of one model has its own check.
+// routeTable is the list of one protocol: its exact paths; the path of its
+// models list, under which the path of one model, models/{id}, takes the
+// rule of the list; and the operations whose path names their model,
+// modelPath/{model}:<operation>, keyed by operation.
 type routeTable struct {
-	models string
-	rules  map[string]routeRule
+	rules     map[string]routeRule
+	models    string
+	modelPath string
+	modelOps  map[string]routeRule
 }
 
 // protocolRoutes are the allowed requests of each protocol that the gateway
@@ -74,6 +88,11 @@ var protocolRoutes = map[connection.Protocol]routeTable{
 		"/responses": {http.MethodPost, routeResponses, nil},
 		"/models":    {http.MethodGet, routeModels, nil},
 	}},
+	connection.ProtocolGeminiGenerateContent: {modelPath: "/v1beta/models", modelOps: map[string]routeRule{
+		"generateContent":       {http.MethodPost, routeGenerateContent, nil},
+		"streamGenerateContent": {http.MethodPost, routeStreamGenerateContent, []string{"alt"}},
+		"countTokens":           {http.MethodPost, routeCountTokens, nil},
+	}},
 }
 
 // allow checks a request of a client against the list of the protocol. It
@@ -87,12 +106,22 @@ func allow(protocol connection.Protocol, method, path, rawQuery string) (allowed
 		return allowedRoute{}, Fail(ReasonProtocolMismatch, "the gateway serves no operation of %s yet", protocol)
 	}
 	rule, ok := table.rules[path]
-	oneModel := false
-	if id, isModel := strings.CutPrefix(path, table.models+"/"); !ok && isModel {
-		if !validModelID(id) {
+	model := ""
+	switch {
+	case ok:
+	case table.models != "" && strings.HasPrefix(path, table.models+"/"):
+		model = strings.TrimPrefix(path, table.models+"/")
+		if !validModelID(model) {
 			return allowedRoute{}, Fail(ReasonPathNotAllowed, "the path of the model is not valid")
 		}
-		rule, ok, oneModel = table.rules[table.models], true, true
+		rule, ok = table.rules[table.models], true
+	case table.modelPath != "" && strings.HasPrefix(path, table.modelPath+"/"):
+		var operation string
+		model, operation, _ = strings.Cut(strings.TrimPrefix(path, table.modelPath+"/"), ":")
+		// The model is one segment of the path.
+		if rule, ok = table.modelOps[operation]; ok && (!validModelID(model) || strings.Contains(model, "/")) {
+			return allowedRoute{}, Fail(ReasonPathNotAllowed, "the path of the model is not valid")
+		}
 	}
 	if !ok {
 		return allowedRoute{}, Fail(ReasonPathNotAllowed, "%s %s is not an operation of %s", method, path, protocol)
@@ -104,7 +133,15 @@ func allow(protocol connection.Protocol, method, path, rawQuery string) (allowed
 	if failure != nil {
 		return allowedRoute{}, failure
 	}
-	return allowedRoute{Name: rule.name, Path: path, Query: query, OneModel: oneModel}, nil
+	return allowedRoute{Name: rule.name, Path: path, Query: query, Model: model}, nil
+}
+
+// asksForAnswer reports whether method and path name an allowed operation
+// of protocol that asks the model for an answer. The query does not change
+// the operation.
+func asksForAnswer(protocol connection.Protocol, method, path string) bool {
+	route, failure := allow(protocol, method, path, "")
+	return failure == nil && slices.Contains(answerRoutes, route.Name)
 }
 
 // validModelID checks the {id} of the path of a model: at most 200 characters
@@ -160,10 +197,10 @@ var allowedRequestHeaders = []string{
 }
 
 // filterRequestHeaders returns the headers of the allowed list. A request with
-// content-encoding gives a failure. It returns the size of the kept headers,
-// names and values, for the limit.
+// a content-encoding field, even an empty one, gives a failure. It returns the
+// size of the kept headers, names and values, for the limit.
 func filterRequestHeaders(in http.Header) (http.Header, int, *Failure) {
-	if in.Get("Content-Encoding") != "" {
+	if len(in.Values("Content-Encoding")) > 0 {
 		return nil, 0, Fail(ReasonRequestNotAllowed, "a request with content-encoding is not allowed")
 	}
 	out := http.Header{}

@@ -203,6 +203,8 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 			attrs["node_name"] = input.Name
 		case readTargetConnection:
 			attrs["connection_name"] = input.Name
+		case readTargetSkill, readTargetSkillFile:
+			attrs["skill_name"] = input.Name
 		default:
 			attrs["dag_name"] = input.Name
 		}
@@ -214,12 +216,15 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 		attrs["step_name"] = input.StepName
 	}
 	if input.Path != "" {
-		if target == readTargetWorkbook {
+		switch target {
+		case readTargetWorkbook:
 			attrs["workbook_path"] = strings.TrimSpace(input.Path)
 			if resourceID == "" {
 				resourceID = strings.TrimSpace(input.Path)
 			}
-		} else {
+		case readTargetSkillFile:
+			attrs["skill_path"] = input.Path
+		default:
 			attrs["doc_path"] = input.Path
 		}
 	}
@@ -275,6 +280,15 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 		attributes["dag_name"] = input.Name
 		if input.Profile != "" {
 			attributes["profile"] = input.Profile
+		}
+	case changeTypeUpsertSkill, changeTypeDeleteSkill, changeTypeUpsertSkillFile, changeTypeDeleteSkillFile:
+		resourceType = "skill"
+		attributes["skill_name"] = input.Name
+		if input.Path != "" {
+			attributes["skill_path"] = input.Path
+		}
+		if canonicalType == changeTypeUpsertSkill || canonicalType == changeTypeUpsertSkillFile {
+			attributes["content_bytes"] = len(input.Content)
 		}
 	default:
 		resourceType = "doc"

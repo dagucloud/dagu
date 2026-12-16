@@ -36,8 +36,6 @@ type Poller struct {
 	// removal is canceled once a coordinator refused the worker's
 	// certificate as revoked; nil is never canceled.
 	removal context.Context
-	// sandboxMode is the worker's sandbox.mode, or empty.
-	sandboxMode string
 }
 
 // NewPoller creates a new poller instance
@@ -222,8 +220,7 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 		// The worker claims the tasks of every project, from coordinators
 		// that serve every project.
-		Projects:    true,
-		SandboxMode: p.sandboxMode,
+		Projects: true,
 	}
 
 	// Use coordinator client's Poll method which handles retries and failover

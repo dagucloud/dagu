@@ -12,8 +12,9 @@ Implemented so far:
   run is the gateway, and a chat step sends its requests to it in the
   process, with no relay. The gateway serves the
   [Allowed Requests](#allowed-requests) of `anthropic-messages`,
-  `openai-chat`, and `openai-responses`, with the `background` rule of
-  `POST /responses`, applies [Answers](#answers), the
+  `openai-chat`, `openai-responses`, and `gemini-generate-content`, with
+  the `background` rule of `POST /responses`, applies
+  [Answers](#answers), the
   [Failure Reasons](#failure-reasons) with their kinds, the defaults of
   [Configuration](#configuration) as fixed limits: the stream limits
   count every run of the process together, and each run, a child DAG run
@@ -23,10 +24,10 @@ Implemented so far:
   and writes the [Audit](#audit) line. A refusal, and an answer that
   gives a reason, write one line to the step's stderr, and the step's
   error names the connection and the reason.
-- [The RPC](#the-rpc) for `chat.completion` and for an attempt of
-  `claude`, `codex`, `opencode`, or `pi` in a `harness.run` step on a
-  worker. A step on a worker sends each model request over its own
-  `RelayModelRequest` stream to the gateway in the coordinator, which runs the
+- [The RPC](#the-rpc) for `chat.completion` and for an attempt of a CLI
+  with an adapter of Spec 093 [CLIs](093-model-connections.md#clis) in a
+  `harness.run` step on a worker. A step on a worker sends each model
+  request over its own `RelayModelRequest` stream to the gateway in the coordinator, which runs the
   [Identity Checks](#identity-checks), the checks 1 to 3 again every 10
   seconds while the stream is open, and the same allowed requests,
   answers, limits, masking, and audit line as the local mode. The stream
@@ -40,22 +41,22 @@ Implemented so far:
   the name, each one must choose that protocol. A run of a project
   other than the default project is refused, as [Open Items](#open-items)
   states.
-- [The Relay](#the-relay) for an attempt of `claude`, `codex`,
-  `opencode`, or `pi` in a `harness.run` step: the relay of the attempt, its
-  secret, its checks and refusals, and its end with the attempt, in front
-  of the gateway of the local mode in a local run, and of the RPC on a
-  worker. An `agent.run` step of `claude` or `codex` uses the same relay
-  in a local run and on a worker, and the relay of a `codex` step
-  enforces its `max_tool_iterations`.
+- [The Relay](#the-relay) for an attempt of a CLI with an adapter in a
+  `harness.run` step: the relay of the attempt, its secret, its checks
+  and refusals, and its end with the attempt, in front of the gateway of
+  the local mode in a local run, and of the RPC on a worker. An
+  `agent.run` step of a CLI with an adapter uses the same relay in a
+  local run and on a worker, and the relay of a step whose provider counts
+  its turns there enforces its `max_tool_iterations`.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
   release. A worker under a coordinator without the RPC fails such a run
   at admission with `relay_unavailable`, before any request. A child DAG that a worker
   runs in its own process sends its requests with the attempt of the task
   it runs in, and passes the check 4 when that DAG names it as written. A
-  worker reports `model.claude`, `model.codex`, `model.opencode`, and
-  `model.pi` too, so a DAG with an attempt of one of those CLIs on a model
-  connection goes only to a worker that runs that adapter.
+  worker reports the consumer `model.<cli>` of each CLI with an adapter
+  too, so a DAG with an attempt of such a CLI on a model connection goes
+  only to a worker that runs that adapter.
 
 Not implemented yet: the `ai.relay` keys of
 [Configuration](#configuration). The points that are not
@@ -68,8 +69,7 @@ step keys, the adapters, and the short rules of
 [Spec 107: Connections](107-connections.md) for the broker, binding, and
 token delivery to workers, and [Spec 108](108-peer-transport.md) for the
 link between a worker and the coordinator.
-[Spec 091](091-agent-node.md), [Spec 092](092-agent-workers.md), and
-[Spec 103](103-agent-sandbox.md) define the steps and workers that use
+[Spec 091](091-agent-node.md) defines the steps and the workers that use
 the gateway.
 
 ## Scope
@@ -97,8 +97,8 @@ This spec does not define:
   [Spec 095](095-mcp-servers.md) and
   [RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md).
 - the kinds and reasons of an `agent.run` attempt. See Spec 091.
-- the workers that run agent steps, and the network of a deployment. See
-  Spec 092.
+- what `agent.run` needs on a worker. See
+  [Spec 091](091-agent-node.md#agentrun-on-a-worker).
 - the egress proxy and its key injection. See
   [Spec 105](105-egress-proxy.md).
 
@@ -147,7 +147,7 @@ get the same checks, limits, masking, and audit line.
 For a step on a worker, the gateway runs in the coordinator, not in the
 worker or in the egress proxy:
 
-- The worker never holds the key (Spec 092), and a model connection never
+- The worker never holds the key (Spec 091), and a model connection never
   exports it (Spec 093). The MCP gateway of
   [Spec 095](095-mcp-servers.md#on-a-worker) keeps its credentials in the
   coordinator too.
@@ -176,7 +176,7 @@ single point of failure for their model requests.
 | An admin, and a manager of the project | Trusted. They add and rotate keys, as Spec 093 [Credentials](093-model-connections.md#credentials) states |
 | The coordinator and the server | Trusted. They hold the keys and use them |
 | The Dagu worker process | Trusted for the attempts dispatched to it. It never holds a key |
-| The CLI agent and its processes | Not trusted. See Spec 092 and Spec 103 |
+| The CLI agent and its processes | Not trusted. A prompt, a repository file, or a tool result can control it |
 | A worker with a stolen claim token or certificate | Trusted for the attempts that the token or certificate proves, while their leases last |
 | The provider | Trusted with the key and with the data of each request |
 
@@ -185,7 +185,7 @@ single point of failure for their model requests.
 | Threat | Control | What remains |
 | --- | --- | --- |
 | The agent reads the key. | The key stays in the gateway. The agent holds only the relay secret. | None. |
-| The agent sends the key or data to another host. | The gateway sends a request only to a bound host of the step's connection, with an operation of its protocol. | Data goes to the provider. Tools that the provider runs, such as its MCP connector or web fetch, let a request make the provider call other hosts, outside the network limits of Spec 092. See [Open Items](#open-items). |
+| The agent sends the key or data to another host. | The gateway sends a request only to a bound host of the step's connection, with an operation of its protocol. | Data goes to the provider. Tools that the provider runs, such as its MCP connector or web fetch, let a request make the provider call other hosts, outside the network limits of a deployment ([Spec 105](105-egress-proxy.md#deployment)). See [Open Items](#open-items). |
 | The agent uses the relay of another step or run. | Each relay has its own secret. The gateway checks the run, the step, and the connection. | None. |
 | The agent spends the quota of the key. | A run has a limit of open streams. A request has limits of bytes and time. | The agent can call each allowed operation while the attempt lasts, at the cost of the owner. |
 | The agent uses a model outside `allowed_models`. | The gateway reads the model of each request, and refuses a body that can select a model it cannot check: a body that is not a JSON object, repeats a key, or has a key that differs from `model`, `models`, or `fallbacks` only in letter case. | None. |
@@ -230,22 +230,35 @@ process.
   [Choosing the Protocol](093-model-connections.md#choosing-the-protocol).
 - The relay secret is 32 random bytes from the system random generator.
   The adapter gives it to the CLI, as Spec 093 Adapters states.
-- The relay takes the secret in the header `x-api-key`, or in the header
-  `authorization` with the scheme `Bearer`. It compares the secret in
-  constant time. A wrong or missing secret, and a secret in both headers,
-  get `relay_unauthorized`.
+- The relay takes the secret in the header `x-api-key` or
+  `x-goog-api-key`, in the header `authorization` with the scheme
+  `Bearer`, or in the query parameter `key`. It compares the secret in
+  constant time. A wrong or missing secret, and a secret in more than one
+  place, get `relay_unauthorized`. It passes none of these on.
 - It serves the origin form only. It refuses a request in absolute form, a
   `CONNECT` request, and a `Host` header other than `127.0.0.1:<port>` or
   `localhost:<port>`, with `host_not_allowed`.
 - It answers a refusal without reading the rest of the request body, and
   closes the connection after it.
+- It gives each answer with a status of 400 or more, an answer of the
+  provider included, the header `x-should-retry: false` in place of the
+  answer's own, so the CLI does not repeat the request and the step's
+  `retry_policy` decides ([Spec 091](091-agent-node.md#failure-kinds)). A
+  refusal that [Failure Reasons](#failure-reasons) lets a later request
+  pass gets none. A CLI can still send the request again, as Spec 091
+  states for that CLI, and under a limit of model turns each repeat counts
+  as a turn.
 - It copies the body, and caches nothing.
 - The relay of an `agent.run` attempt with a limit of model turns
-  ([Spec 091](091-agent-node.md#the-provider-codex), for a CLI with no
-  limit of its own) counts each `POST` with the secret that asks the model
-  for a turn, once the gateway has accepted its whole body under the
-  limits and timeouts of [Limits and Timeouts](#limits-and-timeouts) and
-  before the call to the provider. A request that the gateway refuses
+  ([Spec 091](091-agent-node.md#the-action), for a CLI whose section
+  says that the relay counts its turns) counts each request with the
+  secret that asks the model for a turn, by an operation that asks for
+  an answer: `messages`, `chat_completions`, `responses`,
+  `generate_content`, or
+  `stream_generate_content` of [Audit](#audit). It counts it once the
+  gateway has accepted its whole body under the limits and timeouts of
+  [Limits and Timeouts](#limits-and-timeouts) and before the call to the
+  provider. A request that the gateway refuses
   before then counts no turn. The relay refuses each turn after the limit
   with `max_tool_iterations`, so no provider gets it. That refusal stays
   the reason of the attempt.
@@ -268,9 +281,13 @@ adapter gives the CLI the relay address as its base URL.
 | `openai-chat` | `GET /models`, `GET /models/{id}` | None |
 | `openai-responses` | `POST /responses` | None |
 | `openai-responses` | `GET /models`, `GET /models/{id}` | None |
+| `gemini-generate-content` | `POST /v1beta/models/{model}:generateContent` | None |
+| `gemini-generate-content` | `POST /v1beta/models/{model}:streamGenerateContent` | `alt` only |
+| `gemini-generate-content` | `POST /v1beta/models/{model}:countTokens` | None |
 
 - An `{id}` has at most 200 characters from `A-Za-z0-9._:/-`, and no
-  `..`. The query has at most 2048 bytes.
+  `..`. A `{model}` follows the same rule, with no `/`. The query has at
+  most 2048 bytes.
 - The gateway appends the path to the protocol's `base_url`. The path
   `/chat/completions` and the base URL `https://api.groq.com/openai/v1`
   give `https://api.groq.com/openai/v1/chat/completions`.
@@ -290,8 +307,10 @@ adapter gives the CLI the relay address as its base URL.
   may read a value that is not a boolean as `true`.
 - With a non-empty `allowed_models`, a `POST` body whose top-level `model`
   is not a string in the list, or that has a top-level `models` or
-  `fallbacks` field, gets `model_not_allowed`. A `GET` of the models list
-  passes.
+  `fallbacks` field, gets `model_not_allowed`. For a path that names a
+  `{model}`, that model is checked in place of the body's, and a body
+  with a top-level `model` gets `model_not_allowed` too. A `GET` of the
+  models list passes.
 
 ### Answers
 
@@ -304,10 +323,13 @@ adapter gives the CLI the relay address as its base URL.
 - In every answer, of any status, each copy of the key and of each part of
   the connection's URLs that Spec 093
   [Binding](093-model-connections.md#binding) treats as secret becomes as
-  many `*` as it has bytes, in the headers and in the body. This covers
-  each value as sent and in every JSON-escaped form of it, such as one with
-  `\/` or `\uXXXX` escapes. The part of a base URL past its origin is
-  masked, bare and inside a URL, except a path that a preset of Spec 093
+  many `*` as it has bytes, in the names and values of the headers and in
+  the body. This covers each value as sent, in any letter case, with any
+  of its characters percent-encoded once, and in every JSON-escaped form
+  of it, such as one with `\/` or `\uXXXX` escapes. The path of a base URL
+  or of the models URL past its origin is masked as stored and decoded,
+  bare and inside a URL, and also without its leading slash when it has
+  more than one segment, except a path that a preset of Spec 093
   [Presets](093-model-connections.md#presets) publishes as the path of
   its default base URL, such as `/v1`: such a path is public for every
   connection, whichever preset it uses. Paths compare without a trailing
@@ -318,12 +340,15 @@ adapter gives the CLI the relay address as its base URL.
   request with `upstream_error`.
 - The gateway passes the status of every other answer unchanged. It
   records a reason for the attempt that sent the request:
-  - 401: `key_rejected`. The gateway reports the rejected key to the
+  - 401, and a `gemini-generate-content` error whose `ErrorInfo` reason
+    is `API_KEY_INVALID`, which Gemini sends with 400: `key_rejected`.
+    The gateway reports the rejected key to the
     broker, and the connection changes status as Spec 093
     [Connection Status](093-model-connections.md#connection-status)
     states. There is no refresh and no retry.
   - 404 to a request that names a model: `model_unknown`.
   - 429: the kind `rate_limited` of Spec 091.
+  - Any other status of 400 or more: `provider_error`.
 - A connection that is `needs_reconnect`, or whose shared key is
   `invalid`, fails each request at once with `reconnect_required`, as
   Spec 107 states, and the provider gets no request.
@@ -510,6 +535,7 @@ method, the path, and the reason.
 | --- | --- |
 | `anthropic-messages` | `{"type":"error","error":{"type":"dagu_relay_error","message":"<reason>: <text>"}}` |
 | `openai-chat`, `openai-responses` | `{"error":{"message":"<reason>: <text>","type":"dagu_relay_error","code":"<reason>"}}` |
+| `gemini-generate-content` | `{"error":{"code":<status>,"message":"<reason>: <text>","status":"<google.rpc.Code of the status>"}}` |
 
 A refusal has the header `cache-control: no-store`. A refusal with the
 status 401 also has `www-authenticate: Bearer realm="dagu"`.
@@ -522,7 +548,7 @@ output.
 
 | Reason | Status | Kind | Case |
 | --- | --- | --- | --- |
-| `relay_unauthorized` | 401 | `error` | The relay secret is missing or wrong, or is in two headers |
+| `relay_unauthorized` | 401 | `error` | The relay secret is missing or wrong, or is in more than one place |
 | `host_not_allowed` | 403 | `error` | The `Host` header is not allowed, or the request is in absolute form or is a `CONNECT` |
 | `request_not_allowed` | 400 | `error` | The request has a `content-encoding`, asks for a response that outlives its stream, or is a `POST /responses` body that the key rule refuses |
 | `path_not_allowed` | 404 | `error` | The path or the query is not in the list of the protocol |
@@ -547,9 +573,10 @@ the attempt these reasons, as [Answers](#answers) states:
 
 | Answer | Reason | Kind |
 | --- | --- | --- |
-| 401 | `key_rejected` | `auth_required` |
+| 401, or a Gemini error of `API_KEY_INVALID` | `key_rejected` | `auth_required` |
 | 404 to a request that names a model | `model_unknown` | `error` |
 | 429 | `rate_limited` | `rate_limited` |
+| Any other status of 400 or more | `provider_error` | `error` |
 
 A refusal with a status of 400 or more has the header
 `x-should-retry: false`, except `too_many_streams`, `relay_unavailable`,
@@ -590,8 +617,7 @@ Code repeats a 401 that lacks this header. See
   run read at its start, so a change applies from the next run.
 - A process that cannot read the connection or decrypt its key fails the
   request with `connection_unavailable`.
-- The key is in the memory of the process of the run. An agent is safe
-  from it only with the sandbox of Spec 103. Spec 093
+- The key is in the memory of the process of the run. Spec 093
   [Policy](093-model-connections.md#policy) states what a step that runs as
   the Dagu user can read.
 
@@ -604,7 +630,8 @@ The line has:
 - the run ID, the DAG name, the step name, and the worker ID
 - the connection name and its project
 - the method and the name of the route (`messages`, `count_tokens`,
-  `chat_completions`, `responses`, or `models`), not the raw path
+  `chat_completions`, `responses`, `generate_content`,
+  `stream_generate_content`, or `models`), not the raw path
 - the HTTP status, or the reason of a refusal
 - the bytes of the request and of the answer
 - the time to the first byte of the answer (`first_byte_ms`) and the total
@@ -673,7 +700,7 @@ Failure Reasons give.
 ```text
 connection "anthropic-main": connection_unavailable: the process cannot decrypt the key
 connection "openai-team": model_not_allowed: model "gpt-5" is not in allowed_models
-connection "anthropic-main": key_rejected: the provider rejected the key (401); a manager can rotate it on the Connections page
+connection "anthropic-main": key_rejected: the provider rejected the key; a manager can rotate it on the Connections page
 ```
 
 ## Examples
@@ -791,7 +818,7 @@ Each item has a default. The default applies until the owner decides.
 | A test of the real Claude Code with an API key, before its adapter lands. The measure below used a subscription token, which Spec 093 now forbids | The measure below |
 | A proxy between a worker and the coordinator that buffers or cuts a stream | The idle timeout and the cancel. A deployment with such a proxy tests it |
 | Which JSON-escaped forms of a secret [Answers](#answers) masks | The forms of a value in a JSON string, and in a JSON string inside another one |
-| Which part of a base URL past its origin masking treats as secret | The whole path, unless some preset publishes it as the path of its default base URL, compared without a trailing slash |
+| Which part of a base URL or of the models URL past its origin masking treats as secret | The whole path, unless some preset publishes it as the path of its default base URL, compared without a trailing slash |
 
 ### Measured with Claude Code
 

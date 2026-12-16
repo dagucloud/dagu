@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	projectpkg "github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -150,6 +152,8 @@ func openCoordinatorStores(ctx context.Context, cfg *config.Config, name string,
 		ProfileStore:             project.ProfileStore(ctx),
 		AgentSessionCleanupQueue: runs.AgentSessionCleanupQueue,
 		EventService:             newEventService(ctx, cfg, project.Paths.EventStoreDir),
+		// A library DAG reads the skills of the project that runs it.
+		SkillsDir: filepath.Join(project.Paths.DAGsDir, spec.SkillsDirName),
 	}
 	complete := stores.SecretStore != nil && stores.ProfileStore != nil &&
 		(stores.EventService != nil || !cfg.EventStore.Enabled)

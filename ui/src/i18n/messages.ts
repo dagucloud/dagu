@@ -44,6 +44,8 @@ export const messages = {
     'common.copy': 'Copy',
     'common.reset': 'Reset',
     'common.project': 'Project',
+    'common.newProject': 'New project…',
+    'common.manageProjects': 'Manage projects',
     'common.projectsFailed': 'Projects failed to load: {message}',
     'common.noProjects':
       'You have no role in any project. Ask an administrator for one.',
@@ -81,6 +83,10 @@ export const messages = {
     'navigation.dagRuns': 'All runs',
     'navigation.queues': 'Queues',
     'navigation.artifacts': 'Artifacts',
+    'navigation.resources': 'Resources',
+    'navigation.pinPage': 'Pin {page}',
+    'navigation.unpinPage': 'Unpin {page}',
+    'navigation.manageSkills': 'Manage skills',
     'navigation.monitor': 'Monitor',
     'navigation.systemStatus': 'System Status',
     'navigation.events': 'Events',
@@ -169,6 +175,9 @@ export const messages = {
       'Trigger workflows from external systems.',
     'integrations.apiReferenceDescription':
       'Explore authenticated REST API endpoints.',
+    'integrations.aiAgents': 'AI agents',
+    'integrations.aiAgentsDescription':
+      'Connect Claude Code, Codex, Cursor, and other agents over MCP.',
     'theme.select': 'Theme',
     'theme.light': 'Light',
     'theme.dark': 'Dark',
@@ -244,6 +253,8 @@ export const messages = {
     'common.copy': '复制',
     'common.reset': '重置',
     'common.project': '项目',
+    'common.newProject': '新建项目…',
+    'common.manageProjects': '管理项目',
     'common.projectsFailed': '项目加载失败：{message}',
     'common.noProjects': '您在任何项目中都没有角色。请向管理员申请。',
     'common.projectNotFound': '项目“{project}”不存在，或您在其中没有角色。',
@@ -278,6 +289,10 @@ export const messages = {
     'navigation.dagRuns': '所有运行',
     'navigation.queues': '队列',
     'navigation.artifacts': '产物',
+    'navigation.resources': '资源',
+    'navigation.pinPage': '固定{page}',
+    'navigation.unpinPage': '取消固定{page}',
+    'navigation.manageSkills': '管理技能',
     'navigation.monitor': '监控',
     'navigation.systemStatus': '系统状态',
     'navigation.events': '事件',
@@ -357,6 +372,9 @@ export const messages = {
     'integrations.webhooksDescription': '从外部系统触发工作流。',
     'integrations.apiReferenceDescription':
       '浏览需要身份认证的 REST API 端点。',
+    'integrations.aiAgents': 'AI 智能体',
+    'integrations.aiAgentsDescription':
+      '通过 MCP 连接 Claude Code、Codex、Cursor 等智能体。',
     'theme.select': '主题',
     'theme.light': '浅色',
     'theme.dark': '深色',
@@ -432,6 +450,8 @@ export const messages = {
     'common.copy': 'コピー',
     'common.reset': 'リセット',
     'common.project': 'プロジェクト',
+    'common.newProject': '新しいプロジェクト…',
+    'common.manageProjects': 'プロジェクトを管理',
     'common.projectsFailed': 'プロジェクトを読み込めませんでした: {message}',
     'common.noProjects':
       'どのプロジェクトにもロールがありません。管理者に依頼してください。',
@@ -470,6 +490,10 @@ export const messages = {
     'navigation.dagRuns': 'すべての実行',
     'navigation.queues': 'キュー',
     'navigation.artifacts': '成果物',
+    'navigation.resources': 'リソース',
+    'navigation.pinPage': '{page}をピン留め',
+    'navigation.unpinPage': '{page}のピン留めを解除',
+    'navigation.manageSkills': 'スキルを管理',
     'navigation.monitor': '監視',
     'navigation.systemStatus': 'システムステータス',
     'navigation.events': 'イベント',
@@ -556,6 +580,9 @@ export const messages = {
       '外部システムからワークフローを起動します。',
     'integrations.apiReferenceDescription':
       '認証済み REST API エンドポイントを確認します。',
+    'integrations.aiAgents': 'AI エージェント',
+    'integrations.aiAgentsDescription':
+      'Claude Code、Codex、Cursor などのエージェントを MCP で接続します。',
     'theme.select': 'テーマ',
     'theme.light': 'ライト',
     'theme.dark': 'ダーク',
@@ -631,6 +658,8 @@ export const messages = {
     'common.copy': 'Kopieren',
     'common.reset': 'Zurücksetzen',
     'common.project': 'Projekt',
+    'common.newProject': 'Neues Projekt…',
+    'common.manageProjects': 'Projekte verwalten',
     'common.projectsFailed': 'Projekte konnten nicht geladen werden: {message}',
     'common.noProjects':
       'Sie haben in keinem Projekt eine Rolle. Bitten Sie einen Administrator darum.',
@@ -669,6 +698,10 @@ export const messages = {
     'navigation.dagRuns': 'Alle Läufe',
     'navigation.queues': 'Warteschlangen',
     'navigation.artifacts': 'Artefakte',
+    'navigation.resources': 'Ressourcen',
+    'navigation.pinPage': '{page} anheften',
+    'navigation.unpinPage': '{page} lösen',
+    'navigation.manageSkills': 'Skills verwalten',
     'navigation.monitor': 'Überwachung',
     'navigation.systemStatus': 'Systemstatus',
     'navigation.events': 'Ereignisse',
@@ -759,6 +792,9 @@ export const messages = {
       'Abläufe von externen Systemen auslösen.',
     'integrations.apiReferenceDescription':
       'Angemeldete REST-API-Endpunkte erkunden.',
+    'integrations.aiAgents': 'KI-Agenten',
+    'integrations.aiAgentsDescription':
+      'Claude Code, Codex, Cursor und andere Agenten über MCP verbinden.',
     'theme.select': 'Darstellung',
     'theme.light': 'Hell',
     'theme.dark': 'Dunkel',
@@ -834,6 +870,8 @@ export const messages = {
     'common.copy': 'Copier',
     'common.reset': 'Réinitialiser',
     'common.project': 'Projet',
+    'common.newProject': 'Nouveau projet…',
+    'common.manageProjects': 'Gérer les projets',
     'common.projectsFailed':
       'Impossible de charger les projets\u00a0: {message}',
     'common.noProjects':
@@ -874,6 +912,10 @@ export const messages = {
     'navigation.dagRuns': 'Toutes les exécutions',
     'navigation.queues': 'Files d’attente',
     'navigation.artifacts': 'Artefacts',
+    'navigation.resources': 'Ressources',
+    'navigation.pinPage': 'Épingler {page}',
+    'navigation.unpinPage': 'Détacher {page}',
+    'navigation.manageSkills': 'Gérer les compétences',
     'navigation.monitor': 'Supervision',
     'navigation.systemStatus': 'État du système',
     'navigation.events': 'Événements',
@@ -970,6 +1012,9 @@ export const messages = {
       'Déclencher des workflows depuis des systèmes externes.',
     'integrations.apiReferenceDescription':
       'Explorer les points de terminaison authentifiés de l’API REST.',
+    'integrations.aiAgents': 'Agents IA',
+    'integrations.aiAgentsDescription':
+      'Connecter Claude Code, Codex, Cursor et d’autres agents via MCP.',
     'theme.select': 'Thème',
     'theme.light': 'Clair',
     'theme.dark': 'Sombre',

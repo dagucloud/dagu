@@ -83,6 +83,7 @@ const RESTART_TO_UPDATE: &str = "restart-to-update";
 const SWITCH: &str = "switch";
 const ALLOW: &str = "allow-login-items";
 const SETTINGS: &str = "settings";
+const USE_SHELL_PROFILE: &str = "use-shell-profile";
 const SHORTCUTS: &str = "shortcuts";
 const QUIT: &str = "quit";
 #[cfg(target_os = "macos")]
@@ -117,6 +118,8 @@ struct OtherServer {
     pid: u32,
     /// Its private discovery record, which it keeps while it serves.
     record: PathBuf,
+    /// The ID of the profile that it serves.
+    profile: Option<String>,
 }
 
 /// Adds the tray icon to app, or the same controls to the menu bar of its
@@ -158,7 +161,13 @@ pub(crate) fn shown(app: &AppHandle) -> bool {
 /// discovery record, at record, remains, until the process ends (RFC 033
 /// §Existing Dagu install).
 pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: PathBuf) {
-    *app.state::<Tray>().other.lock().unwrap() = Some(OtherServer { url, pid, record });
+    let profile = app.state::<Arc<Locator>>().profile_id();
+    *app.state::<Tray>().other.lock().unwrap() = Some(OtherServer {
+        url,
+        pid,
+        record,
+        profile,
+    });
     poll_now(app);
 }
 
@@ -323,6 +332,9 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     action(OPEN, t("tray.open"), true, Icon::AppWindow)?;
     separator()?;
     item(SETTINGS, t("tray.settings"), true)?;
+    if view.separate {
+        item(USE_SHELL_PROFILE, t("tray.useShellProfile"), true)?;
+    }
     add(&Submenu::with_items(
         app,
         t("tray.troubleshoot"),
@@ -539,10 +551,11 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
     loop {
         let other = {
             let mut other = tray.other.lock().unwrap();
-            if other
-                .as_ref()
-                .is_some_and(|other| !service::process_runs(other.pid))
-            {
+            // It no longer concerns the app once the app runs another
+            // profile.
+            if other.as_ref().is_some_and(|other| {
+                !service::process_runs(other.pid) || other.profile != locator.profile_id()
+            }) {
                 *other = None;
             }
             // A server that has migrated its state removes its record while
@@ -621,6 +634,9 @@ fn observe(
         other,
         registration,
     });
+    view.separate = settings
+        .as_ref()
+        .is_some_and(startup::switch::runs_separate);
     // Health does not report the scheduler pause, which Pause and Resume
     // need only while Dagu runs, and which only the desktop user reads.
     if view.web == Web::Ready && server.is_some_and(|server| server.refused.is_none()) {
@@ -747,6 +763,11 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         ALLOW => service::agent::open_login_items(),
         SETTINGS => settings::open(app),
+        USE_SHELL_PROFILE => {
+            if let Some(message) = startup::switch::use_shell_profile(app)? {
+                tell(app, message);
+            }
+        }
         SHORTCUTS => settings::open_shortcuts(app),
         QUIT => quit(app),
         #[cfg(target_os = "macos")]
@@ -849,21 +870,9 @@ pub(crate) fn start_after_quit() -> Result<(), String> {
 /// start. A stopped service stays stopped, and without a host the settings
 /// apply at its next start. Runs in progress keep running.
 fn restart() -> Result<(), String> {
-    let before = match service::send(Command::Status) {
-        Err(err) if err == service::NOT_RUNNING => return Ok(()),
-        before => before?,
+    let Some(status) = restart_by(|| service::send(Command::Restart))? else {
+        return Ok(());
     };
-    let mut status = service::send(Command::Restart)?;
-    let deadline = Instant::now() + RESTART_WAIT;
-    while matches!(status.state, State::Stopping | State::Starting)
-        || (status.state == State::Running && status.instance_id == before.instance_id)
-    {
-        if Instant::now() >= deadline {
-            return Err(t("error.notRestartedYet").to_owned());
-        }
-        thread::sleep(RESTART_POLL);
-        status = service::send(Command::Status)?;
-    }
     match status {
         Status {
             state: State::Failed,
@@ -881,6 +890,30 @@ fn restart() -> Result<(), String> {
         } => Err(tf("error.browsersCannotReach", &[("err", &err)])),
         _ => Ok(()),
     }
+}
+
+/// Restarts the service with send, which sends the host a restart, and
+/// returns the status once the new service started or stopped, or None when
+/// no host runs. It fails once RESTART_WAIT passed.
+pub(crate) fn restart_by(
+    send: impl FnOnce() -> Result<Status, String>,
+) -> Result<Option<Status>, String> {
+    let before = match service::send(Command::Status) {
+        Err(err) if err == service::NOT_RUNNING => return Ok(None),
+        before => before?,
+    };
+    let mut status = send()?;
+    let deadline = Instant::now() + RESTART_WAIT;
+    while matches!(status.state, State::Stopping | State::Starting)
+        || (status.state == State::Running && status.instance_id == before.instance_id)
+    {
+        if Instant::now() >= deadline {
+            return Err(t("error.notRestartedYet").to_owned());
+        }
+        thread::sleep(RESTART_POLL);
+        status = service::send(Command::Status)?;
+    }
+    Ok(Some(status))
 }
 
 /// Applies change to the settings file of the user.

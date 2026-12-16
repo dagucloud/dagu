@@ -174,8 +174,8 @@ const (
 	// license and changes its settings.
 	ActionLicenseWrite Action = "license.write"
 
-	// ActionServerRead reads the server: its OpenAPI document and the
-	// status of its services and of upgrades.
+	// ActionServerRead reads the server: its OpenAPI document, its built-in
+	// CLIs, and the status of its services and of upgrades.
 	ActionServerRead Action = "server.read"
 	// ActionServerUpgrade upgrades the server binary.
 	ActionServerUpgrade Action = "server.upgrade"

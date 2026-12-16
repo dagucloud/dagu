@@ -28,6 +28,11 @@ import { sectionOfPath, StepInspector } from '../StepInspector';
 import { findFieldEditor } from './monacoMock';
 import { realSchema } from './realSchema';
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock(
   '@monaco-editor/react',
   async () => (await import('./monacoMock')).monacoModule
@@ -56,7 +61,7 @@ function dagText(action: string, ...withLines: string[]): string {
 }
 
 const agent = (...lines: string[]) =>
-  dagText('agent.run', 'provider: claude', 'prompt: hi', ...lines);
+  dagText('agent.run', 'provider: tooled', 'prompt: hi', ...lines);
 const chat = (...lines: string[]) =>
   dagText('chat.completion', 'prompt: hi', ...lines);
 
@@ -194,7 +199,6 @@ describe.skipIf(!realSchema)('AI step sections', () => {
     expect(keysOf('Limits')).toEqual([
       'with.max_tool_calls',
       'with.max_tool_iterations',
-      'with.sandbox',
     ]);
     expect(keysOf('Output')).toEqual(['output_schema']);
     // The MCP servers carry the label of their kind.
@@ -269,71 +273,6 @@ describe.skipIf(!realSchema)('AI step sections', () => {
     );
   });
 
-  it('turns the sandbox on and off', () => {
-    const { step } = setup(agent());
-    const sandbox = within(sectionOf('Limits')).getByRole('switch', {
-      name: 'sandbox',
-    });
-    expect(sandbox).toHaveAttribute('aria-checked', 'false');
-
-    fireEvent.click(sandbox);
-    fireEvent.blur(sandbox);
-    expect(step().with).toMatchObject({ sandbox: true });
-    expect(sandbox).toHaveAttribute('aria-checked', 'true');
-
-    fireEvent.click(sandbox);
-    fireEvent.blur(sandbox);
-    expect(step().with).toMatchObject({ sandbox: false });
-  });
-
-  // Off overrides the sandbox that a merge key also gives.
-  it('leaves a sandbox that a merge key gives to the YAML editor', () => {
-    setup(
-      [
-        'x-sandboxed: &sandboxed',
-        '  sandbox: true',
-        'steps:',
-        '  - name: s',
-        '    action: agent.run',
-        '    with:',
-        '      <<: *sandboxed',
-        '      provider: claude',
-        '      prompt: hi',
-        '',
-      ].join('\n')
-    );
-    const limits = sectionOf('Limits');
-    expect(within(limits).queryByRole('switch')).toBeNull();
-    expect(within(limits).getByText('Edit this in YAML')).toBeVisible();
-  });
-
-  it('turns off a sandbox that a merge key gives', () => {
-    const { step, text } = setup(
-      [
-        'x-sandboxed: &sandboxed',
-        '  sandbox: true',
-        'steps:',
-        '  - name: s',
-        '    action: agent.run',
-        '    with:',
-        '      <<: *sandboxed',
-        '      provider: claude',
-        '      prompt: hi',
-        '      sandbox: true',
-        '',
-      ].join('\n')
-    );
-    const sandbox = within(sectionOf('Limits')).getByRole('switch', {
-      name: 'sandbox',
-    });
-    expect(sandbox).toHaveAttribute('aria-checked', 'true');
-
-    fireEvent.click(sandbox);
-    fireEvent.blur(sandbox);
-    expect(step().with).toMatchObject({ sandbox: false });
-    expect(text()).toContain('      <<: *sandboxed\n');
-  });
-
   it('edits output_schema of the step', async () => {
     const { step } = setup(agent());
     const output = sectionOf('Output');
@@ -382,7 +321,7 @@ describe.skipIf(!realSchema)('AI step sections', () => {
         'steps:',
         '  - name: s',
         '    action: agent.run',
-        '    with: { provider: claude, prompt: hi }',
+        '    with: { provider: tooled, prompt: hi }',
         '    output_schema:',
         '      type: object',
         '      properties:',
@@ -512,7 +451,7 @@ describe.skipIf(!realSchema)('AI step sections', () => {
       'steps:',
       '  - name: s',
       '    action: agent.run',
-      '    with: { provider: claude, prompt: hi }',
+      '    with: { provider: tooled, prompt: hi }',
       '',
     ].join('\n');
     const result = applyEdit(text, {
@@ -555,7 +494,7 @@ describe.skipIf(!realSchema)('AI step sections', () => {
         '  - &base',
         '    name: s',
         '    action: agent.run',
-        '    with: { provider: claude, prompt: hi }',
+        '    with: { provider: tooled, prompt: hi }',
         '  - <<: *base',
         '    name: t',
         '',
@@ -572,9 +511,9 @@ describe.skipIf(!realSchema)('AI step sections', () => {
   });
 
   it('counts the issues of each section', () => {
-    setup(agent('sandbox: maybe', 'colour: red'), {
+    setup(agent('max_tool_calls: many', 'colour: red'), {
       issues: [
-        issue('with.sandbox'),
+        issue('with.max_tool_calls'),
         issue('with'),
         issue('output_schema'),
         issue('with.colour'),
@@ -642,7 +581,7 @@ describe.skipIf(!realSchema)('AI step sections', () => {
   });
 
   it('routes the paths of an AI step to its sections', () => {
-    expect(sectionOfPath('with.sandbox', 'agent.run')).toBe('limits');
+    expect(sectionOfPath('with.max_tool_calls', 'agent.run')).toBe('limits');
     expect(sectionOfPath('with.dags[0].name', 'agent.run')).toBe('tools');
     expect(sectionOfPath('with.max_tools', 'chat.completion')).toBe('limits');
     expect(sectionOfPath('with.messages[1]', 'chat.completion')).toBe('prompt');
@@ -654,11 +593,8 @@ describe.skipIf(!realSchema)('AI step sections', () => {
   });
 
   it('shows the sections read-only', () => {
-    setup(agent('sandbox: true', 'system: Be brief.'), { readOnly: true });
+    setup(agent('system: Be brief.'), { readOnly: true });
 
-    expect(
-      within(sectionOf('Limits')).getByRole('switch', { name: 'sandbox' })
-    ).toBeDisabled();
     expect(
       within(sectionOf('System message')).getByRole('textbox')
     ).toBeDisabled();

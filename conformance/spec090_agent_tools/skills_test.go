@@ -6,6 +6,7 @@ package spec090_agent_tools_test
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -13,8 +14,10 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/stretchr/testify/require"
 )
 
@@ -257,6 +260,80 @@ func TestSkillRecordMasksASecretInTheDescription(t *testing.T) {
 	require.Len(t, skills, 1)
 	require.Equal(t, "secret-note", skills[0].Name)
 	require.Regexp(t, `^Notes for the token \*+$`, skills[0].Description)
+}
+
+// Spec 090, "Skill list": a step reads its skills as the skills directory
+// holds them when it starts. The skill changes while the first step runs,
+// and load_skill of the second step returns the edited body. The record of
+// the second step names the edited version.
+func TestLoadSkillReadsTheSkillWhenTheStepStarts(t *testing.T) {
+	t.Parallel()
+
+	const edited = "Refund an order in 60 days."
+	l := newLLM(t, "", toolCall("load_skill", `{"name":"refund-policy"}`))
+	dagu := harness.NewRunner(t)
+	skillFile := dagu.ProjectPath("skills/refund-policy/SKILL.md")
+	l.mu.Lock()
+	l.onRequest = func(count int) {
+		if count != 1 {
+			return
+		}
+		text := "---\nname: refund-policy\ndescription: Rules for a refund\n---\n" + edited + "\n"
+		if err := os.WriteFile(skillFile, []byte(text), 0o600); err != nil {
+			t.Errorf("edit the skill: %v", err)
+		}
+	}
+	l.mu.Unlock()
+	home := t.TempDir()
+	result := dagu.RunWithEnv(skillsEnv(dagu, env(l, "DAGU_HOME="+home, "DAGU_CHECK_UPDATES=false")...),
+		"start", "skills_edited.yaml")
+	result.ExpectExitCode(0)
+
+	requests := l.captured()
+	require.Len(t, requests, 3)
+	role, content := requests[2].lastMessage(t)
+	require.Equal(t, "tool", role)
+	require.Contains(t, content, edited)
+	require.NotContains(t, content, refundBody)
+
+	first, second := savedNode(t, home, "skills_edited", "first"), savedNode(t, home, "skills_edited", "second")
+	require.Len(t, first.SkillDefinitions, 1)
+	require.Len(t, second.SkillDefinitions, 1)
+	require.Equal(t, second.Step.LLM.Skills[0].Hash, first.SkillDefinitions[0].Hash, "the run named the loaded version")
+	now, err := skill.Read(dagu.ProjectPath("skills/refund-policy"))
+	require.NoError(t, err)
+	require.Equal(t, now.Hash, second.SkillDefinitions[0].Hash, "the record names the edited version")
+	require.NotEqual(t, first.SkillDefinitions[0].Hash, now.Hash)
+}
+
+// Spec 090, "Skill list": the saved DAG and the status of a run define each
+// skill by its name, its description and its hash, with no body and no file.
+// The model calls no skill tool, so no tool result holds the text either.
+func TestRunHoldsNoSkillText(t *testing.T) {
+	t.Parallel()
+
+	l := newLLM(t)
+	dagu := harness.NewRunner(t)
+	home := t.TempDir()
+	result := dagu.RunWithEnv(skillsEnv(dagu, env(l, "DAGU_HOME="+home, "DAGU_CHECK_UPDATES=false")...),
+		"start", "skills_files_step.yaml")
+	result.ExpectExitCode(0)
+
+	var read []string
+	require.NoError(t, filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || (d.Name() != filedagrun.DAGDefinition && d.Name() != filedagrun.JSONLStatusFile) {
+			return err
+		}
+		data, err := fileutil.ReadFile(path)
+		require.NoError(t, err)
+		require.Contains(t, string(data), "escalation", path)
+		require.NotContains(t, string(data), "Hand over a legal threat", path)
+		require.NotContains(t, string(data), "legal@example.com", path)
+		read = append(read, d.Name())
+		return nil
+	}))
+	require.Contains(t, read, filedagrun.DAGDefinition)
+	require.Contains(t, read, filedagrun.JSONLStatusFile)
 }
 
 // savedNode returns the saved node of step in the run of the DAG dag, from

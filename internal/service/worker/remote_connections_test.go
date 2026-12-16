@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -285,7 +286,7 @@ func TestRemoteConnectionsModelBinding(t *testing.T) {
 
 	conn, err := conns.Connection(ctx, "anthropic-main")
 	require.NoError(t, err)
-	protocol, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	protocol, err := conn.ProtocolFor(connection.ChatCompletion)
 	require.NoError(t, err)
 	assert.Equal(t, connection.ProtocolAnthropicMessages, protocol)
 	assert.Len(t, conn.Model.Protocols, 2)
@@ -302,7 +303,7 @@ func TestRemoteConnectionsInherited(t *testing.T) {
 
 	conn, err := conns.InheritedConnection(ctx, "anthropic-main")
 	require.NoError(t, err)
-	_, err = conn.ProtocolFor(connection.ConsumerClaude)
+	_, err = conn.ProtocolFor(spec.RefConsumer("claude"))
 	require.NoError(t, err)
 	_, err = conns.Connection(ctx, "anthropic-main")
 	require.NoError(t, err)
@@ -613,7 +614,7 @@ func TestRemoteMCPGatewayCheck(t *testing.T) {
 // admission asks nothing for a connection that the DAG names only in
 // mcp_servers, and each step with mcp_servers fails when it starts with
 // gateway_unavailable. A coordinator without the RPCs fails a listing the
-// same way.
+// same way. A worker whose connections are off gives the run no gateway.
 func TestRemoteMCPGatewayOldCoordinator(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -638,4 +639,8 @@ func TestRemoteMCPGatewayOldCoordinator(t *testing.T) {
 	_, err = conns.MCPGateway().Attempt("ask").Tools(ctx, docsConnection)
 	require.ErrorAs(t, err, &cerr)
 	assert.Equal(t, runctx.MCPGatewayUnavailable, cerr.Outcome)
+
+	// No step then dials a server, an inline one included.
+	conns.connectionsOff = true
+	assert.Nil(t, conns.MCPGateway())
 }

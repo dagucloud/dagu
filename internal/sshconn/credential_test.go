@@ -89,11 +89,6 @@ func TestKeySigner(t *testing.T) {
 			auth: ir.SSHAuth{Key: encryptedPath, Passphrase: testPassphrase},
 		},
 		{
-			name:    "EncryptedWithoutPassphrase",
-			auth:    ir.SSHAuth{KeySecret: "ssh/encrypted-key"},
-			wantErr: `key: secret "ssh/encrypted-key": the key is encrypted and no passphrase is set`,
-		},
-		{
 			name:    "WrongPassphrase",
 			auth:    ir.SSHAuth{KeySecret: "ssh/encrypted-key", PassphraseSecret: "ssh/bad-passphrase"},
 			wantErr: `key: secret "ssh/encrypted-key": the passphrase does not unlock the key`,

@@ -7,3 +7,4 @@ steps:
     with:
       provider: my-cli
       prompt: hi
+      max_tool_iterations: 3

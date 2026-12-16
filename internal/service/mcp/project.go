@@ -381,10 +381,10 @@ func withProjectFields(schema json.RawMessage, fields map[string]any) json.RawMe
 func projectsToolDescription(tool string) string {
 	switch tool {
 	case toolRead:
-		return " DAGs, runs, and Wiki pages belong to a project. Pass project to read one; it defaults to default. " +
+		return " DAGs, runs, Wiki pages, and skills belong to a project. Pass project to read one; it defaults to default. " +
 			"dag_search and wiki_search without project search every project you can see. Wiki URIs are dagu://wiki/{project}/{path}, and DAG and run URIs take ?project=<name>."
 	case toolChange:
-		return " Each change addresses the DAGs or Wiki of project, which defaults to default."
+		return " Each change addresses the DAGs, Wiki, or skills of project, which defaults to default."
 	default:
 		return " Each action addresses the DAGs and runs of project, which defaults to default."
 	}
@@ -406,7 +406,7 @@ const projectsReferenceText = `
 
 Projects:
 
-DAGs, runs, and Wiki pages belong to a project.
+DAGs, runs, Wiki pages, and skills belong to a project.
 
 - project: a project name, matched without regard to case. Defaults to default. A project you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, and workbook; dagu_change for every change type; dagu_execute for every action except add_worker.
 - library: true addresses the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
