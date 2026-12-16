@@ -10366,7 +10366,7 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update Git sync configuration"
-      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits."
+      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are kept and applied the same way, unless git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them: then a change is refused with 409. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits."
       operationId: "updateSyncConfig"
       tags:
         - "sync"
@@ -10387,11 +10387,91 @@ paths:
               schema:
                 $ref: "#/components/schemas/SyncConfigResponse"
         "409":
-          description: "The project would take over a path where the default project has unpublished edits to files git_sync syncs; the error names them"
+          description: "git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's settings, or the project would take over a path where the default project has unpublished edits to files git_sync syncs; the error says which"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sync/github-accounts:
+    get:
+      summary: "List GitHub accounts for git sync"
+      description: "Lists the GitHub accounts that Dagu Cloud's GitHub App reaches for this server's workspace, each with the name of the project's connection to it, if any. Only an admin may. cloudConnected is false, with no accounts, while the server is not connected to Dagu Cloud."
+      operationId: "listSyncGitHubAccounts"
+      tags:
+        - "sync"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+      responses:
+        "200":
+          description: "The accounts"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncGitHubAccounts"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sync/github-accounts/{accountId}/repositories:
+    get:
+      summary: "List the repositories of a GitHub account"
+      description: "Lists the repositories that Dagu Cloud's GitHub App reaches in the account, up to 1,000. Only an admin may."
+      operationId: "listSyncGitHubRepositories"
+      tags:
+        - "sync"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/GitHubAccountID"
+      responses:
+        "200":
+          description: "The repositories"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncGitHubRepositories"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sync/github-accounts/{accountId}/connection:
+    post:
+      summary: "Add a GitHub account to the project"
+      description: "Adds the account to the project as a GitHub connection that Dagu Cloud holds, named github-<login>, or returns the project's connection to it. write raises the connection's repository access to write, which pushing needs; nothing lowers it. Only an admin may. The change is audited."
+      operationId: "connectSyncGitHubAccount"
+      tags:
+        - "sync"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/GitHubAccountID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncGitHubConnectionRequest"
+      responses:
+        "200":
+          description: "The project's connection to the account"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncGitHubConnection"
         default:
           description: "Unexpected error"
           content:
@@ -17198,6 +17278,14 @@ components:
       in: query
       description: "Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does."
       required: false
+      schema:
+        type: string
+
+    GitHubAccountID:
+      name: accountId
+      in: path
+      description: "A GitHub account's numeric ID, as listSyncGitHubAccounts returns it"
+      required: true
       schema:
         type: string
 
@@ -27129,6 +27217,94 @@ components:
       required:
         - success
 
+    SyncGitHubAccounts:
+      type: object
+      required:
+        - cloudConnected
+        - accounts
+      properties:
+        cloudConnected:
+          type: boolean
+          description: "Whether the server is connected to Dagu Cloud"
+        consoleUrl:
+          type: string
+          description: "Dagu Console's page that links GitHub accounts to the workspace, present while the server is connected to Dagu Cloud"
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncGitHubAccount"
+
+    SyncGitHubAccount:
+      type: object
+      required:
+        - accountId
+        - login
+        - status
+      properties:
+        accountId:
+          type: string
+          description: "The GitHub account's numeric ID"
+        login:
+          type: string
+        status:
+          type: string
+          enum:
+            - connected
+            - needs_reconnect
+        statusReason:
+          type: string
+        connection:
+          type: string
+          description: "The name of the project's connection to the account, if it has one"
+
+    SyncGitHubRepositories:
+      type: object
+      required:
+        - repositories
+      properties:
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncGitHubRepository"
+
+    SyncGitHubRepository:
+      type: object
+      required:
+        - fullName
+        - url
+        - defaultBranch
+        - private
+      properties:
+        fullName:
+          type: string
+          description: "owner/name"
+        url:
+          type: string
+          description: "The HTTPS URL that git sync takes as its repository"
+        defaultBranch:
+          type: string
+        private:
+          type: boolean
+
+    SyncGitHubConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - write
+      properties:
+        write:
+          type: boolean
+          description: "Whether the connection must be able to push"
+
+    SyncGitHubConnection:
+      type: object
+      required:
+        - connection
+      properties:
+        connection:
+          type: string
+          description: "The name of the project's connection to the account"
+
     SyncAuthConfig:
       type: object
       description: "Git authentication configuration"
@@ -27138,13 +27314,17 @@ components:
           enum:
             - token
             - ssh
+            - connection
+        connection:
+          type: string
+          description: "For type connection: the name of the project's GitHub connection, whose tokens Dagu Cloud hands out for the repository, which is then https://github.com/owner/name."
         token:
           type: string
           description: "Personal access token (write-only). An empty string clears it."
           writeOnly: true
         sshKeyPath:
           type: string
-          description: "Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only the default project's git sync reads a key file; another project takes sshKey."
+          description: "Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only git_sync in config.yaml names a key file; an update takes sshKey, and refuses a key path."
         sshKey:
           type: string
           description: "SSH private key in PEM form (write-only). Unlike a key file, it never names a key in ssh-agent. An empty string clears it."
@@ -27221,6 +27401,13 @@ components:
           items:
             type: string
           description: "What a save that succeeded left undone, such as files of the default project that git_sync synced in a path the project took over and that could not be removed. Absent when there is none."
+        source:
+          type: string
+          x-go-type-skip-optional-pointer: true
+          enum:
+            - config
+            - settings
+          description: "Where the settings come from: config when git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them, which the API then does not change; settings when the UI or API set them. Absent from a remote node older than the field, whose default project's settings come from its config.yaml."
       required:
         - enabled
 
@@ -27702,11 +27889,13 @@ components:
 
     ConnectionProviderName:
       type: string
+      description: "github is a GitHub account that Dagu Cloud holds; git sync adds it to a project."
       enum:
         - google
         - oauth2
         - mcp
         - model
+        - github
 
     OAuthClientType:
       type: string
@@ -28011,7 +28200,6 @@ components:
         - workspace
         - provider
         - app
-        - grant
         - services
         - scopes
         - boundHosts
@@ -28037,7 +28225,8 @@ components:
           description: "model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect."
         grant:
           type: string
-          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers."
+          x-go-type-skip-optional-pointer: true
+          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. Absent for a github connection, whose grant Dagu Cloud holds."
           enum:
             - authorization_code
             - device_code

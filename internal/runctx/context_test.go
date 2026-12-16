@@ -449,6 +449,52 @@ func TestNewContext_DAGEnvCanReferenceBuiltInRunContext(t *testing.T) {
 	assert.Equal(t, profileResolvedAt, envs["PROFILE_AT_REF"])
 }
 
+// The contextId of an A2A run's task reaches the run as an env value and
+// as ${context.a2a.context_id}. Other runs have neither, so the reference
+// keeps its text.
+func TestNewContext_A2AContextID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		opts    []runctx.ContextOption
+		wantEnv string
+		wantRef string
+	}{
+		{
+			name:    "Sent",
+			opts:    []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A), runctx.WithA2AContextID("conv-abc")},
+			wantEnv: "conv-abc",
+			wantRef: "conv-abc",
+		},
+		{
+			name:    "NotSent",
+			opts:    []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A)},
+			wantEnv: "run-1",
+			wantRef: "run-1",
+		},
+		{
+			name:    "NotA2A",
+			opts:    []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeManual)},
+			wantRef: "${context.a2a.context_id}",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag := &ir.DAG{Name: "agent", Env: []string{"CONTEXT_REF=${context.a2a.context_id}"}}
+			ctx := runctx.NewContext(context.Background(), dag, "run-1", "dag.log", tt.opts...)
+			rCtx := runctx.GetContext(ctx)
+
+			got, found := rCtx.EnvScope.Get(runenv.EnvKeyA2AContextID)
+			assert.Equal(t, tt.wantEnv != "", found)
+			assert.Equal(t, tt.wantEnv, got)
+			assert.Equal(t, tt.wantRef, rCtx.UserEnvsMap()["CONTEXT_REF"])
+		})
+	}
+}
+
 func TestNewContext_DAGEnvDoesNotExposeRootFieldsForRootRun(t *testing.T) {
 	t.Parallel()
 
@@ -638,6 +684,7 @@ func TestNewContext_InheritedEnvs(t *testing.T) {
 			{Key: "CHILD_SECRET", Value: "parent-secret", Source: cmnvalue.EnvSourceSecret},
 			{Key: "INHERITED_SECRET", Value: "inherited-secret", Source: cmnvalue.EnvSourceSecret},
 			{Key: "ONLY_PARENT", Value: "inherited", Source: cmnvalue.EnvSourceDAGEnv},
+			{Key: runenv.EnvKeyDAGRunArtifactsDir, Value: "/parent/artifacts", Source: cmnvalue.EnvSourceDAGEnv},
 		}),
 	)
 
@@ -651,6 +698,10 @@ func TestNewContext_InheritedEnvs(t *testing.T) {
 	assert.Equal(t, "child-secret", envs["CHILD_SECRET"])
 	// A name the child does not define still inherits the parent value.
 	assert.Equal(t, "inherited", envs["ONLY_PARENT"])
+	// Run values describe the parent run, so a child without artifact storage
+	// has no artifact directory.
+	_, found := rCtx.EnvScope.Get(runenv.EnvKeyDAGRunArtifactsDir)
+	assert.False(t, found)
 
 	// Provenance survives the run boundary so secret-aware handling still
 	// applies: pass_env and output masking must keep seeing the secret.
@@ -671,6 +722,8 @@ func TestNewContext_AllEnvsUsesFilteredBaseEnv(t *testing.T) {
 		"KUBERNETES_SERVICE_PORT=443",
 		"DAGU_HOME=/srv/dagu",
 		"DAGU_AUTH_BASIC_PASSWORD=server-password",
+		// A step that starts dagu passes on the values of its own run.
+		"DAG_RUN_ARTIFACTS_DIR=/outer/artifacts",
 	})
 
 	ctx := config.WithConfig(context.Background(), cfg)
@@ -690,6 +743,7 @@ func TestNewContext_AllEnvsUsesFilteredBaseEnv(t *testing.T) {
 	assert.Contains(t, envs, "DAG_VAR=dag")
 	assert.Contains(t, envs, "DAGU_HOME=/srv/dagu")
 	assert.NotContains(t, envs, "EXEC_CONTEXT_HOST_ONLY=host-value")
+	assert.NotContains(t, envs, "DAG_RUN_ARTIFACTS_DIR=/outer/artifacts")
 	// Dagu's own credentials reach neither the step nor a DAG env entry that
 	// names one.
 	for _, env := range envs {

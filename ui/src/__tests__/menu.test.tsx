@@ -605,6 +605,13 @@ describe('sidebar menu', () => {
     expect(screen.getByRole('link', { name: 'Git Sync' })).toBeVisible();
   });
 
+  // Git sync is set up on its page, so the link shows before it is on.
+  it('shows Git Sync while git sync is off', () => {
+    renderMenu('/git-sync', { gitSyncEnabled: false });
+
+    expect(screen.getByRole('link', { name: 'Git Sync' })).toBeVisible();
+  });
+
   it('hides Git Sync from workspace-scoped users', () => {
     useCanAccessGitSyncMock.mockReturnValue(false);
 

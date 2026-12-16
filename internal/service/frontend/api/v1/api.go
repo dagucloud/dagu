@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -24,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -114,7 +116,7 @@ type API struct {
 	syncService          SyncService
 	tunnelService        *tunnel.Service
 	defaultExecMode      config.ExecutionMode
-	dagWritesDisabled    bool // True when git sync read-only mode is active
+	dagWritesDisabled    atomic.Bool // True when git sync read-only mode is active
 	baseConfigStore      dagsettings.BaseConfigStore
 	// samplesReader opens a samples store; nil means samples.OpenReader.
 	samplesReader        func(dir string) samples.Reader
@@ -125,6 +127,7 @@ type API struct {
 	workspaceWikiMu      sync.RWMutex
 	secretStore          secretpkg.Store
 	connectionStore      connection.Store
+	cloud                *cloudconn.Client
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
@@ -746,11 +749,15 @@ func New(
 	}
 	a.requireValidBaseConfigWiring()
 
-	// Set read-only mode flag based on git sync config
-	// When enabled with push disabled, DAG write operations are blocked
-	a.dagWritesDisabled = cfg.GitSync.Enabled && !cfg.GitSync.PushEnabled
+	a.SetGitSyncMode(cfg.GitSync.Enabled, cfg.GitSync.PushEnabled)
 
 	return a
+}
+
+// SetGitSyncMode sets the mode that git sync gives the DAGs the API
+// serves: their files are read-only while git sync is on with push off.
+func (a *API) SetGitSyncMode(enabled, pushEnabled bool) {
+	a.dagWritesDisabled.Store(enabled && !pushEnabled)
 }
 
 func (a *API) requireValidBaseConfigWiring() {
@@ -1454,7 +1461,7 @@ func (a *API) requireDAGWrite(ctx context.Context) error {
 			return errInsufficientPermissions
 		}
 	}
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return errDAGWritesDisabled
 	}
 	return nil

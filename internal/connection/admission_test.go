@@ -185,6 +185,21 @@ func TestAdmitMCPConnection(t *testing.T) {
 	assert.ErrorContains(t, err, `connection "tracker": an mcp connection calls its one MCP server and takes no server (gmail)`)
 }
 
+// A GitHub connection serves git sync, so no step is admitted to it.
+func TestAdmitGitHubConnection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := admissionStore(t)
+	_, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "github-acme", Provider: connection.ProviderGitHub, Holder: connection.HolderCloud,
+		CloudAccount: "42", Services: []connection.Service{{Name: "repos", Access: connection.AccessWrite}},
+	})
+	require.NoError(t, err)
+
+	err = connection.Admit(ctx, store, "ops", "github-acme", nil, nil, []string{"https://api.github.com/repos/acme/dags"})
+	assert.ErrorContains(t, err, `connection "github-acme": a github connection serves only git sync`)
+}
+
 // mcp_servers names only an mcp connection.
 func TestAdmitMCPServers(t *testing.T) {
 	t.Parallel()

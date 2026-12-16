@@ -54,13 +54,18 @@ func Admit(ctx context.Context, store Store, workspace, name string, consumers [
 // A connection of another provider fails with ErrNotModelConnection for a
 // model consumer. A static mcp connection takes only mcp_servers: it fails
 // with ErrStaticConnection for any other consumer, or none. mcp_servers
-// takes only an mcp connection.
+// takes only an mcp connection. A connection that Dagu Cloud holds serves
+// git sync and no run.
 //
 // Admit reads c's app from store only for the agent check, and reads no
 // token: a connection that is pending, needs reconnecting, or uses an
 // invalid app passes, and fails when a step asks for its token.
 func (c *Connection) Admit(ctx context.Context, store Store, consumers []Consumer, servers, origins []string) error {
 	name := c.Name
+	// Dagu Cloud hands out such a connection's tokens to git sync alone.
+	if c.Provider.CloudHeld() {
+		return fmt.Errorf("connection %q: a %s connection serves only git sync", name, c.Provider)
+	}
 	if c.Grant == GrantStatic {
 		return c.admitStatic(consumers)
 	}

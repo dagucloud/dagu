@@ -587,6 +587,39 @@ func TestPullPreservesModifiedItemDeletedRemotely(t *testing.T) {
 	}
 }
 
+// A local edit that a pull keeps, as the remote file still matches its
+// base, is based on the pulled commit, so its diff reads a commit the
+// clone holds, also once a change of repository has replaced the clone.
+func TestPullRebasesKeptEdit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+	commitPullExternalTestFile(t, initPullExternalTestRepo(t, first), first, "task.yaml", "remote\n", "add task")
+	commitPullExternalTestFile(t, initPullExternalTestRepo(t, second), second, "task.yaml", "remote\n", "add task to second")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, first)
+	dagsDir := filepath.Join(root, "dags")
+	cfg := &gitsync.Config{Enabled: true, Repository: first, Branch: "main"}
+	svc := gitsync.NewService(cfg, dagsDir, filepath.Join(dagsDir, "wiki"), "", dataDir)
+	_, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "task.yaml"), []byte("edited\n"), 0o600))
+
+	moved := *cfg
+	moved.Repository = second
+	require.NoError(t, svc.UpdateConfig(ctx, &moved))
+	clonePullExternalTestRepo(ctx, t, dataDir, second)
+	_, err = svc.Pull(ctx)
+	require.NoError(t, err)
+
+	diff, err := svc.GetSyncItemDiff(ctx, "task")
+	require.NoError(t, err)
+	assert.Equal(t, "remote\n", diff.RemoteContent)
+	assert.Equal(t, "edited\n", diff.LocalContent)
+}
+
 func TestPullKeepsWikiEditWhenRemoteMovesPage(t *testing.T) {
 	t.Parallel()
 

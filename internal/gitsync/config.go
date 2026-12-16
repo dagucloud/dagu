@@ -4,6 +4,7 @@
 package gitsync
 
 import (
+	"context"
 	"os"
 	"path"
 	"path/filepath"
@@ -47,11 +48,16 @@ type Config struct {
 	// that holds the node inventories. Empty means a pull leaves the
 	// inventories alone.
 	InventoryPath string
+
+	// FromConfigFile reports that git_sync in the server's config.yaml, or
+	// its environment variables, set the settings, which the API then does
+	// not change.
+	FromConfigFile bool
 }
 
 // AuthConfig holds authentication configuration for Git operations.
 type AuthConfig struct {
-	// Type is the authentication type: "token" or "ssh".
+	// Type is the authentication type: "token", "ssh", or "connection".
 	Type string
 
 	// Token is the personal access token for HTTPS authentication.
@@ -66,6 +72,10 @@ type AuthConfig struct {
 
 	// SSHPassphrase is the passphrase for the SSH key (optional).
 	SSHPassphrase string
+
+	// Connection names the project's GitHub connection whose tokens
+	// authenticate, for AuthTypeConnection.
+	Connection string
 }
 
 // AutoSyncConfig holds configuration for automatic synchronization.
@@ -96,7 +106,14 @@ type CommitConfig struct {
 const (
 	AuthTypeToken = "token"
 	AuthTypeSSH   = "ssh"
+	// AuthTypeConnection authenticates with the tokens of a GitHub
+	// connection, which a service's TokenSource hands out.
+	AuthTypeConnection = "connection"
 )
+
+// TokenSource returns the token of the connection named connection for
+// repository, the full name of a GitHub repository.
+type TokenSource func(ctx context.Context, connection, repository string) (string, error)
 
 // IsValid returns true if the configuration is valid for sync operations.
 func (c *Config) IsValid() bool {
@@ -311,6 +328,7 @@ func NewConfigFromGlobal(cfg config.GitSyncConfig) *Config {
 			AuthorName:  cfg.Commit.AuthorName,
 			AuthorEmail: cfg.Commit.AuthorEmail,
 		},
-		InventoryPath: cfg.InventoryPath,
+		InventoryPath:  cfg.InventoryPath,
+		FromConfigFile: true,
 	}
 }

@@ -74,6 +74,7 @@ type connectionRecord struct {
 	AllowTokenExport bool                `json:"allow_token_export,omitempty"`
 	Model            *modelRecord        `json:"model,omitempty"`
 	Holder           connection.Holder   `json:"holder"`
+	CloudAccount     string              `json:"cloud_account,omitempty"`
 	CreatedAt        time.Time           `json:"created_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
 }
@@ -172,6 +173,7 @@ type accessTokenRecord struct {
 	TokenEnc  string    `json:"token_enc"`
 	ExpiresAt time.Time `json:"expires_at"`
 	IssuedAt  time.Time `json:"issued_at,omitzero"`
+	Scopes    []string  `json:"scopes,omitempty"`
 }
 
 type sessionRecord struct {
@@ -315,6 +317,7 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 		Resource:         conn.Resource,
 		AllowTokenExport: conn.AllowTokenExport,
 		Holder:           conn.Holder,
+		CloudAccount:     conn.CloudAccount,
 		CreatedAt:        conn.CreatedAt,
 		UpdatedAt:        conn.UpdatedAt,
 	}
@@ -377,6 +380,7 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 		Resource:         rec.Resource,
 		AllowTokenExport: rec.AllowTokenExport,
 		Holder:           rec.Holder,
+		CloudAccount:     rec.CloudAccount,
 		CreatedAt:        rec.CreatedAt,
 		UpdatedAt:        rec.UpdatedAt,
 	}
@@ -513,7 +517,7 @@ func (c connectionCodec) tokensToRecord(tokens connection.Tokens) (tokensRecord,
 		if rec.AccessTokens == nil {
 			rec.AccessTokens = make(map[string]accessTokenRecord, len(tokens.AccessTokens))
 		}
-		rec.AccessTokens[resource] = accessTokenRecord{TokenEnc: enc, ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt}
+		rec.AccessTokens[resource] = accessTokenRecord{TokenEnc: enc, ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt, Scopes: token.Scopes}
 	}
 	return rec, nil
 }
@@ -538,7 +542,7 @@ func (c connectionCodec) tokensFromRecord(rec tokensRecord) (connection.Tokens, 
 		if tokens.AccessTokens == nil {
 			tokens.AccessTokens = make(map[string]connection.AccessToken, len(rec.AccessTokens))
 		}
-		tokens.AccessTokens[resource] = connection.AccessToken{Token: plain, ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt}
+		tokens.AccessTokens[resource] = connection.AccessToken{Token: plain, ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt, Scopes: token.Scopes}
 	}
 	return tokens, nil
 }

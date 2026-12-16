@@ -129,6 +129,13 @@ holds command substitution in backtick or `$()` form (Spec 011). Any other
 
 The case directory is the temporary directory a case runs in.
 
+A step or handler is reached by a case when it started in the case's run. A
+skipped step, and a step aborted before it started, such as one after a failed
+step, are not reached. It is asserted by the case when the case's
+`expect.steps` has a key for it. A case counts for coverage when it
+ran and its `expect` was checked, so an invalid case, a case that timed out,
+and a case whose run could not complete do not.
+
 An invalid test file runs none of its cases. An invalid case runs none of its
 steps.
 
@@ -1484,6 +1491,13 @@ Rules:
   `The tested DAG does not load: <error>`, one line per load error.
 - In an invalid case, field errors come first, sorted by their field, then
   the unhandled sources in their order.
+- Without `--run` and `--update`, a DAG file with a coverage gap has one
+  line, after the last case, file, or `-v` line and before the blank line:
+  `COVER  <dag>: <n> not reached, <m> reached but unasserted`, with a part
+  left out when its count is 0. `<dag>` is the DAG file's path as `<file>`
+  writes it. A DAG with no gap has no line. With `-v`, the line is followed
+  by `Not reached: <steps>.` and `Reached but unasserted: <steps>.`, each
+  left out when empty. See [Coverage](#coverage).
 - A blank line, then the summary, end the report:
   - `Cases: <passed> passed`, followed by `, <failed> failed` when a case
     failed and `, <errors> errors` when a case is invalid;
@@ -1504,12 +1518,42 @@ Rules:
   - A failure line is red. An error line keeps the default color.
   - `Add this to the case:`, `Add this to the test file:`, and the fix
     under each are cyan.
+  - `COVER`, its line, and its `-v` lines are dim.
   - The `-v` lines, the case directory line, and the `Expect` line are dim.
     A kept host value keeps the default color.
   - Each count of the summary is bold. Unless it is `0`, the passed count
     is green, and the failed, error, invalid test file, and DAGs that do
     not load counts are red. The rest of the summary, the count of DAGs
     without tests included, keeps the default color.
+
+#### Coverage
+
+Coverage gaps are informational. They change no exit status, add no flag,
+and appear in neither the JUnit report nor a threshold. They are collected
+from the cases that count for coverage (see [Terms](#terms)), for each tested
+DAG file, so the test files of one DAG give one entry. Real and replaced
+steps, and lifecycle handlers, are treated alike. DAGs are reported in the
+order their first case ends.
+
+- A step or handler is not reached when no counted case reached it.
+- A step or handler is reached but unasserted when a counted case reached it
+  and no counted case that reached it has an `expect.steps` key for it. An
+  assertion in a case that did not reach it, such as `deploy: aborted` after
+  a failed build, does not count.
+- A step or handler is in at most one list: one that no counted case reached
+  is only in `not reached`.
+- With `--run`, no coverage is reported, since a subset of cases shows false
+  gaps. With `--update`, none is reported either, since the rewritten `expect`
+  asserts every step.
+
+```text
+COVER  workflows/release.yaml: 1 not reached, 1 reached but unasserted
+       Not reached: handler_on.failure.
+       Reached but unasserted: publish.
+```
+
+The detail lines are written with `-v` only. Labels are in the order the DAG
+declares its steps, then its handlers.
 
 #### JSON Report
 
@@ -1527,6 +1571,7 @@ Top-level fields:
 | `cases` | always | One object per case that ran or was invalid, in run order |
 | `invalid_files` | when a test file or a DAG without tests is invalid | One object per invalid test file, in run order, then one per DAG without tests that fails to load |
 | `untested_dags` | when a DAG without tests loads | `<file>` of each DAG without tests that loads, in report order |
+| `coverage` | without `--run` and `--update`, when a DAG has a coverage gap | One coverage object per DAG with a gap, in report order |
 
 Case object:
 
@@ -1570,6 +1615,12 @@ Error object: `source`, the label, present when the error has one, and
 Notification object: `kind`, which is `mail_on.failure`, `mail_on.success`,
 `mail_on.wait`, or `mail_on_error`; `step`, present for `mail_on_error`; and
 `to`, the list of recipients.
+
+Coverage object: `dag`, the DAG file as the text report writes it;
+`not_reached`, present when any, the labels of the steps and handlers no
+counted case reached; and `unasserted`, present when any, the labels of those
+that a counted case reached without asserting them. Labels are in the order
+of the text report. See [Coverage](#coverage).
 
 Invalid file object: `file`, and `errors`, a list of error objects. For a
 DAG without tests, `file` names the DAG file.

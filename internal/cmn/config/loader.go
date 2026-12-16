@@ -2158,11 +2158,9 @@ func (l *ConfigLoader) loadGitSyncConfig(cfg *Config, def Definition) {
 		return
 	}
 
+	// A git_sync turned off still sets the git sync when it names a
+	// repository, so its other fields are kept too.
 	cfg.GitSync.Enabled = def.GitSync.Enabled != nil && *def.GitSync.Enabled
-	if !cfg.GitSync.Enabled {
-		return
-	}
-
 	l.setGitSyncDefaults(cfg)
 	l.applyGitSyncDefinition(cfg, def.GitSync)
 }

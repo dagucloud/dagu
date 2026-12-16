@@ -19,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -915,11 +916,14 @@ func TestWebhooks_EnableHMAC_NotSupportedReturnsNotImplemented(t *testing.T) {
 	t.Parallel()
 
 	tmpDir := t.TempDir()
-	brokenDataDir := filepath.Join(tmpDir, "broken-data-dir")
-	require.NoError(t, os.WriteFile(brokenDataDir, []byte("not-a-directory"), 0600))
+	// A file where the encryption key's directory goes leaves the server
+	// no key to read or make.
+	dataDir := filepath.Join(tmpDir, "data")
+	require.NoError(t, os.MkdirAll(dataDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Dir(crypto.KeyFile(dataDir)), []byte("not-a-directory"), 0600))
 
 	server := setupWebhookTestServer(t, func(cfg *config.Config) {
-		cfg.Paths.DataDir = brokenDataDir
+		cfg.Paths.DataDir = dataDir
 		cfg.Paths.WebhooksDir = filepath.Join(tmpDir, "webhooks")
 	})
 	token := getWebhookAdminToken(t, server)

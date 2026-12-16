@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-git/go-git/v5"
@@ -27,6 +28,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	cryptossh "golang.org/x/crypto/ssh"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/sshconn"
 )
 
@@ -34,8 +36,13 @@ import (
 type GitClient struct {
 	cfg      *Config
 	repoPath string
-	repo     *git.Repository
-	mu       sync.Mutex
+	// tokens hands out the tokens of AuthTypeConnection, or is nil.
+	tokens TokenSource
+	// sentToken is the token of AuthTypeConnection last sent, which errors
+	// leave out, as they leave out the configured token.
+	sentToken atomic.Pointer[string]
+	repo      *git.Repository
+	mu        sync.Mutex
 }
 
 // TrackedFile describes a regular file at HEAD.
@@ -61,6 +68,10 @@ func NewGitClient(cfg *Config, repoPath string) *GitClient {
 // anything.
 const tokenAuthUser = "git"
 
+// connectionAuthUser is the user name GitHub takes with an app's
+// installation token.
+const connectionAuthUser = "x-access-token"
+
 // defaultSSHUser is the user an SSH key authenticates as when the
 // repository names none.
 const defaultSSHUser = "git"
@@ -77,6 +88,21 @@ func (c *GitClient) getAuth(ctx context.Context) (transport.AuthMethod, error) {
 			Username: tokenAuthUser,
 			Password: c.cfg.Auth.Token,
 		}, nil
+
+	case AuthTypeConnection:
+		if c.tokens == nil {
+			return nil, errors.New("git sync cannot use connections in this process")
+		}
+		repository, err := connection.GitHubRepositoryOfURL(c.cfg.Repository)
+		if err != nil {
+			return nil, err
+		}
+		token, err := c.tokens(ctx, c.cfg.Auth.Connection, repository)
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: %w", c.cfg.Auth.Connection, err)
+		}
+		c.sentToken.Store(&token)
+		return &http.BasicAuth{Username: connectionAuthUser, Password: token}, nil
 
 	case AuthTypeSSH:
 		if c.cfg.Auth.SSHKey != "" {
@@ -1061,5 +1087,11 @@ func (c *GitClient) wrapAuthError(err error, operation string) error {
 	if err == transport.ErrAuthenticationRequired {
 		return ErrAuthFailed
 	}
-	return &NetworkError{Operation: operation, Cause: redactCredentials(err, c.cfg)}
+	cause := redactCredentials(err, c.cfg)
+	if token := c.sentToken.Load(); token != nil {
+		if msg := redactToken(cause.Error(), connectionAuthUser, *token); msg != cause.Error() {
+			cause = &redactedError{msg: msg, err: err}
+		}
+	}
+	return &NetworkError{Operation: operation, Cause: cause}
 }

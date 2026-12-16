@@ -812,8 +812,6 @@ export const baseChinese = {
   'Full view': '完整视图',
   'Generate HMAC': '生成 HMAC',
   'Git Sync': 'Git 同步',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git 同步允许您将工作流定义和 Wiki 页面与远程 Git 仓库进行同步。请在服务器设置中进行配置。',
   Global: '全局',
   '{project} project defaults inherited by its workflows':
     '{project} 项目的默认设置，由其工作流继承',
@@ -1156,7 +1154,6 @@ export const baseChinese = {
   'Terminal is turned off': '终端已关闭',
   'Set {setting} on the server to enable it.':
     '在服务器上设置 {setting} 即可启用。',
-  'Git sync is not configured': '未配置 Git 同步',
   'No active queues': '没有活跃的队列',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     '服务器配置中定义的队列，以及有运行中或等待中运行的队列，会显示在这里。',
@@ -3211,6 +3208,10 @@ export const baseChinese = {
     '用 YAML 定义步骤，每个步骤运行一条命令。',
   'Open Workflows': '打开工作流',
   'Scheduling guide': '计划指南',
+  'Sync workflows with Git': '用 Git 同步工作流',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    '将 DAG 和 Wiki 页面保存在 Git 仓库中（例如 GitHub 上的仓库）：从中拉取更改，并将在这里所做的编辑作为提交发布。',
+  'Set up Git sync': '设置 Git 同步',
   'Connect an account': '连接账户',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',

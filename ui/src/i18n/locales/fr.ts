@@ -859,8 +859,6 @@ export const baseFrench = {
   'Full view': 'Vue complète',
   'Generate HMAC': 'Générer le HMAC',
   'Git Sync': 'Synchronisation Git',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'La synchronisation Git permet de synchroniser les définitions de workflows et les pages du wiki avec un dépôt Git distant. Configurez-la dans les réglages du serveur.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Valeurs par défaut du projet {project} héritées par ses workflows',
@@ -1232,7 +1230,6 @@ export const baseFrench = {
   'Terminal is turned off': 'Le terminal est désactivé',
   'Set {setting} on the server to enable it.':
     'Définissez {setting} sur le serveur pour l’activer.',
-  'Git sync is not configured': 'La synchronisation Git n’est pas configurée',
   'No active queues': 'Aucune file d’attente active',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     'Les files d’attente définies dans la configuration du serveur apparaissent ici, ainsi que toute file d’attente comportant des exécutions en cours ou en attente.',
@@ -3402,6 +3399,10 @@ export const baseFrench = {
     'Définissez des étapes en YAML. Chaque étape exécute une commande.',
   'Open Workflows': 'Ouvrir les workflows',
   'Scheduling guide': 'Guide de planification',
+  'Sync workflows with Git': 'Synchroniser les workflows avec Git',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'Gardez les DAG et les pages Wiki dans un dépôt Git, par exemple sur GitHub\u00a0: récupérez-en les changements, et publiez les modifications faites ici sous forme de commits.',
+  'Set up Git sync': 'Configurer la synchronisation Git',
   'Connect an account': 'Connecter un compte',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Connectez-vous une fois à un compte OAuth pour que les workflows appellent ses API et ses outils MCP par son nom.',

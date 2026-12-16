@@ -376,7 +376,7 @@ func (a *API) requireDAGWriteForWorkspace(ctx context.Context, workspaceName str
 	if err := a.requireWorkspaceWrite(ctx, workspaceName); err != nil {
 		return err
 	}
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return errDAGWritesDisabled
 	}
 	return nil
