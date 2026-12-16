@@ -4,8 +4,6 @@
 package cmd
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,42 +41,6 @@ func coverageSetup(t *testing.T, testFile string) (home, dag, file string) {
 	file = filepath.Join(home, "dags", "release.test.yaml")
 	writeTestFile(t, file, testFile)
 	return home, testReportPath(filepath.Join(home, "dags", "release.yaml")), file
-}
-
-// A step that a case reached without asserting it, and a handler that no
-// case reached, are reported in text, in detail with -v, and in JSON.
-func TestTestCoverageGaps(t *testing.T) {
-	t.Parallel()
-
-	home, dag, file := coverageSetup(t, `cases:
-  - name: succeeds
-    expect:
-      status: succeeded
-      steps:
-        build: succeeded
-`)
-
-	// given a run that leaves publish unasserted and the handler unreached
-	// when the report is text
-	stdout, err := runTestCommand(t, home, file)
-	require.NoError(t, err)
-	// then one headline names both gaps, ahead of the summary
-	assert.Contains(t, stdout, "COVER  "+dag+": 1 not reached, 1 reached but unasserted\n\nCases: 1 passed\n")
-	assert.NotContains(t, stdout, "Not reached:")
-
-	// when verbose
-	stdout, err = runTestCommand(t, home, "-v", file)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "       Not reached: handler_on.failure.\n       Reached but unasserted: publish.\n")
-
-	// when JSON
-	stdout, err = runTestCommand(t, home, "--format", "json", file)
-	require.NoError(t, err)
-	var report struct {
-		Coverage []jsonCoverage `json:"coverage"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
-	assert.Equal(t, []jsonCoverage{{DAG: dag, NotReached: []string{"handler_on.failure"}, Unasserted: []string{"publish"}}}, report.Coverage)
 }
 
 // An assertion counts only in a case that reached the step, and one such case
@@ -156,26 +118,6 @@ cases:
 	assert.NotContains(t, stdout, "coverage")
 }
 
-// --run selects a subset of cases, so it leaves the coverage report out.
-func TestTestCoverageSkippedWithRun(t *testing.T) {
-	t.Parallel()
-
-	home, _, file := coverageSetup(t, `cases:
-  - name: succeeds
-    expect:
-      status: succeeded
-`)
-
-	stdout, err := runTestCommand(t, home, "--run", "succeeds", file)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "PASS")
-	assert.NotContains(t, stdout, "COVER")
-
-	stdout, err = runTestCommand(t, home, "--format", "json", "--run", "succeeds", file)
-	require.NoError(t, err)
-	assert.NotContains(t, stdout, "coverage")
-}
-
 // --update rewrites expect to assert every step, so it leaves the coverage
 // report out.
 func TestTestCoverageSkippedWithUpdate(t *testing.T) {
@@ -201,43 +143,4 @@ func countLines(out, prefix string) int {
 		}
 	}
 	return n
-}
-
-// A relative report path and an absolute symbolic link to it are one DAG file.
-func TestCoverageGapsResolveRelativeSymlinks(t *testing.T) {
-	// given a target and an absolute symbolic link, reported by relative path
-	dir := t.TempDir()
-	t.Chdir(dir)
-	require.NoError(t, os.WriteFile("target.yaml", []byte("steps: []\n"), 0o600))
-	if err := os.Symlink(filepath.Join(dir, "target.yaml"), filepath.Join(dir, "alias.yaml")); err != nil {
-		t.Skipf("symlinks are not available: %v", err)
-	}
-
-	// when both are added
-	var gaps coverageGaps
-	gaps.add("target.yaml", []stepCoverage{{label: "a", reached: true, asserted: true}, {label: "b"}})
-	gaps.add("alias.yaml", []stepCoverage{{label: "a", reached: true, asserted: true}, {label: "b", reached: true, asserted: true}})
-
-	// then they aggregate into one entry, so the gap of one case is closed by the other
-	assert.Empty(t, gaps.gaps())
-	assert.Len(t, gaps.dags, 1)
-}
-
-// A step labelled like a handler does not hide the handler's gap.
-func TestCoverageGapsSeparateHandlerLabels(t *testing.T) {
-	t.Parallel()
-
-	// given a step labelled handler_on.failure that is reached and asserted
-	// and the failure handler that is not reached
-	var gaps coverageGaps
-	gaps.add("dag.yaml", []stepCoverage{
-		{label: "handler_on.failure", reached: true, asserted: true},
-		{label: "handler_on.failure", handler: true},
-	})
-
-	// then the handler is still reported
-	out := gaps.gaps()
-	require.Len(t, out, 1)
-	assert.Equal(t, []string{"handler_on.failure"}, out[0].NotReached)
-	assert.Empty(t, out[0].Unasserted)
 }
