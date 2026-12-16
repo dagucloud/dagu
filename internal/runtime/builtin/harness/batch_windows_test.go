@@ -218,6 +218,7 @@ fs.writeFileSync('node_modules/skills/bin/cli.mjs',
 		step: step, workDir: workDir, stderr: &stderr,
 		skills: []ir.HarnessSkill{{Source: "owner/repo", Name: "implement"}},
 	}
-	require.NoError(t, e.provisionSkills(ctx, "opencode"), "%s", stderr.String())
+	_, err = e.provisionSkills(ctx, skillConfig(t, "opencode"))
+	require.NoError(t, err, "%s", stderr.String())
 	require.FileExists(t, filepath.Join(workDir, ".agents", "skills", "implement", "SKILL.md"))
 }

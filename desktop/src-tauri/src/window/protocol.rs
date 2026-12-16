@@ -90,6 +90,7 @@ fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
                 serde_json::json!({ "stage": t("splash.preparing") })
             }
             Ok(_) => serde_json::json!({ "ready": true }),
+            Err(_) if locator.starting() => serde_json::json!({ "stage": t("splash.connecting") }),
             Err(err) => serde_json::json!({ "error": err.0 }),
         };
         return Response::builder()
@@ -111,12 +112,12 @@ fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
                 );
             }
             Ok(_) => {}
-            Err(err) => return unavailable(request, &err),
+            Err(err) => return unavailable(locator, request, &err),
         }
     }
     let connection = match locator.connect() {
         Ok(connection) => connection,
-        Err(err) => return unavailable(request, &err),
+        Err(err) => return unavailable(locator, request, &err),
     };
     let path = request.uri().path();
     let base_path = connection.base_path.trim_end_matches('/');
@@ -128,6 +129,7 @@ fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     }
     forward(connection.socket, request).unwrap_or_else(|err| {
         unavailable(
+            locator,
             request,
             &Unavailable(tf("socket.noAnswer", &[("err", &err)])),
         )
@@ -180,19 +182,25 @@ fn wants_page(request: &Request<Vec<u8>>) -> bool {
 }
 
 /// Returns the splash for a page and an API error for other requests.
-fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec<u8>> {
+fn unavailable(
+    locator: &Locator,
+    request: &Request<Vec<u8>>,
+    reason: &Unavailable,
+) -> Response<Vec<u8>> {
     if !wants_page(request) {
         return json_error(StatusCode::BAD_GATEWAY, "bad_gateway", &reason.0);
     }
+    // Service setup may still be waiting for launchd or a user decision
+    // when the window first opens.
     let elapsed = super::STARTED.get().map_or(Duration::MAX, Instant::elapsed);
-    html(StatusCode::BAD_GATEWAY, retry_page(reason, elapsed))
+    let starting = elapsed < STARTUP_GRACE || locator.starting();
+    html(StatusCode::BAD_GATEWAY, retry_page(reason, starting))
 }
 
-fn retry_page(reason: &Unavailable, elapsed: Duration) -> String {
+/// Returns the splash that says Dagu starts, else why it is not available.
+fn retry_page(reason: &Unavailable, starting: bool) -> String {
     let page = splash().replace("<!-- stage -->", t("splash.connecting"));
-    // Only the first attempt hides errors. Service setup may still be
-    // waiting for launchd or a user decision when the page retries.
-    if elapsed < STARTUP_GRACE {
+    if starting {
         page
     } else {
         page.replace("<!-- reason -->", &escape(&reason.0))
@@ -270,6 +278,9 @@ fn escape(text: &str) -> String {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::io::{BufRead, Write};
+    use std::os::unix::net::UnixListener;
+
     use super::super::socket::testing::{Desktop, PROFILE, Received};
     use super::*;
 
@@ -427,7 +438,7 @@ mod tests {
     #[test]
     fn retry_during_startup() {
         let reason = Unavailable("Dagu is not running.".to_owned());
-        let page = retry_page(&reason, Duration::ZERO);
+        let page = retry_page(&reason, true);
         assert!(page.contains("Starting Dagu"));
         assert!(page.contains("Connecting to the local service"));
         assert!(!page.contains(&reason.0));
@@ -436,7 +447,7 @@ mod tests {
     #[test]
     fn startup_retry_explains_a_missing_service() {
         let reason = Unavailable("Dagu is not running.".to_owned());
-        let page = retry_page(&reason, STARTUP_GRACE);
+        let page = retry_page(&reason, false);
         assert!(page.contains(&reason.0));
         assert!(page.contains("Try again"));
     }
@@ -482,6 +493,37 @@ mod tests {
         // The check of the desktop user comes first.
         let received = desktop.received.try_iter().last().unwrap();
         assert!(received.head.starts_with("GET /dags/a "), "{received:?}");
+    }
+
+    // While Dagu Desktop's service starts Dagu, the splash says that Dagu
+    // starts, not why the window cannot reach it, until an attempt fails.
+    #[test]
+    fn startup_waits_while_the_service_starts_dagu() {
+        let desktop = Desktop::new(PROFILE, echo);
+        std::fs::remove_file(desktop.run().join(format!("{}.sock", &PROFILE[..16]))).unwrap();
+        let locator = desktop.locator();
+        let host = UnixListener::bind(desktop.run().join("host.sock")).unwrap();
+        let statuses = [
+            r#"{"state": "starting", "url": null}"#,
+            r#"{"state": "starting", "url": null, "message": "Dagu exited"}"#,
+        ];
+
+        // Not joined: a check that never asks the host leaves it waiting.
+        std::thread::spawn(move || {
+            for status in statuses {
+                let (connection, _) = host.accept().unwrap();
+                BufReader::new(&connection)
+                    .read_line(&mut String::new())
+                    .unwrap();
+                writeln!(&connection, r#"{{"status": {status}}}"#).unwrap();
+            }
+        });
+
+        assert_eq!(
+            startup_state(&locator),
+            serde_json::json!({ "stage": t("splash.connecting") })
+        );
+        assert_eq!(startup_state(&locator)["error"], "Dagu is not running.");
     }
 
     #[test]

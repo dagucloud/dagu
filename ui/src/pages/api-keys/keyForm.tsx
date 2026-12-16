@@ -41,7 +41,10 @@ import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { buildMCPServerURL, buildMCPSetupPrompt } from './mcpSetupPrompt';
+import {
+  buildMCPServerURL,
+  buildMCPSetupPrompt,
+} from '@/features/mcp-clients/mcpSetupPrompt';
 
 type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 type ProjectGrant = components['schemas']['ProjectGrant'];

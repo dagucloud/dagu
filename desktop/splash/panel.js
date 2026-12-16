@@ -13,8 +13,15 @@ function showValue(id, value, placeholder) {
 
 // Shows whether the OS shows the app's notifications, and what turns them
 // on: the OS's question while the user was never asked, else its settings.
-// A page with a switch for each status of a run shows which are on.
-function showNotifications({ permission, settings, muted }) {
+// A page with a switch for each status of a run shows which are on, and
+// Settings scrolls to them when a notice opened it there.
+function showNotifications({
+  permission,
+  settings,
+  muted,
+  mutedWorkflows,
+  mutedWorkspaces,
+}) {
   const hint = element('notifications-hint');
   const button = element('notifications');
   const switches = document.querySelectorAll('[data-status]');
@@ -33,6 +40,73 @@ function showNotifications({ permission, settings, muted }) {
   for (const status of switches) {
     status.checked = !muted.includes(status.dataset.status);
   }
+  showMuted(mutedWorkflows, mutedWorkspaces);
+  revealNotifications();
+}
+
+// Set while Settings scrolls to its notifications once they show, as when a
+// notice opened it there.
+let revealing = location.hash === '#notifications';
+function revealNotifications() {
+  const section = element('notifications-section');
+  if (!revealing || section.hidden) return;
+  revealing = false;
+  section.scrollIntoView({ block: 'start' });
+}
+window.addEventListener('dagu:notifications', () => {
+  revealing = true;
+  revealNotifications();
+});
+
+// Lists the workflows and workspaces whose notifications are muted, each
+// with a button that unmutes it, on a page with the list. A focused button
+// stays focused when its row is drawn again; when its row is gone, as after
+// an unmute, the focus moves to the row that takes its place, or to the
+// heading of an empty list.
+function showMuted(workflows, workspaces) {
+  const heading = element('muted');
+  if (!heading) return;
+  const t = desktopText.t;
+  const shown = [...heading.parentElement.querySelectorAll('[data-unmute]')];
+  const index = shown.indexOf(document.activeElement);
+  const focused = shown[index]?.dataset;
+  const rows = [
+    ...workflows.map((name) => ({ kind: 'workflow', name })),
+    ...workspaces.map((name) => ({ kind: 'workspace', name })),
+  ].map(({ kind, name }) => {
+    const title = document.createElement('span');
+    title.className = 'muted-name';
+    title.textContent = name;
+    const hint = document.createElement('span');
+    hint.className = 'hint';
+    hint.textContent = t(`notifications.${kind}`);
+    const label = document.createElement('span');
+    label.append(title, hint);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = t('notify.unmute');
+    button.setAttribute('aria-label', t('notifications.unmuteName', { name }));
+    button.dataset.unmute = kind;
+    button.dataset.name = name;
+    const row = document.createElement('div');
+    row.className = 'row muted-row';
+    row.append(label, button);
+    return row;
+  });
+  for (const row of heading.parentElement.querySelectorAll('.muted-row')) row.remove();
+  heading.after(...rows);
+  element('muted-hint').textContent = t(
+    rows.length ? 'notifications.mutedHint' : 'notifications.mutedNone',
+  );
+  if (index < 0) return;
+  const buttons = rows.map((row) => row.lastChild);
+  const again =
+    buttons.find(({ dataset }) =>
+      dataset.unmute === focused.unmute && dataset.name === focused.name
+    ) ??
+    buttons[Math.min(index, buttons.length - 1)] ??
+    heading.querySelector('h3');
+  again.focus({ preventScroll: true });
 }
 
 // Each panel reads its own view. Commands that restart Dagu can fail after

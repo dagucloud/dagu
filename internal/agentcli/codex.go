@@ -1,0 +1,535 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agentcli
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+// The provider codex runs the OpenAI Codex CLI.
+func init() {
+	define(CLI{
+		Name: "codex",
+		Harness: Invocation{
+			Binary: "codex", PrefixArgs: []string{"exec"}, WorkDirOption: "cd",
+			Prompt:   Prompt{Mode: ir.HarnessPromptModeArg},
+			Defaults: map[string]any{"skip-git-repo-check": true},
+		},
+		SkillAgent: &SkillAgent{ID: "codex"},
+		Model: &ModelAdapter{
+			Protocols: []connection.Protocol{connection.ProtocolOpenAIResponses},
+			Conflicts: []string{codexConfigFlag, "profile", "oss", "local-provider", "remote", "remote-auth-token-env", "cloud"},
+			HostCheck: checkCodexHost,
+			Use:       useCodexConnection,
+			Environ:   codexEnvironment,
+			Files:     codexConfig,
+		},
+		// The config of an attempt holds its MCP servers.
+		MCP: &MCP{
+			Prefix: mcpToolPrefix,
+			// codex does not cut a tool name of an MCP server of up to 128
+			// characters.
+			MaxToolName: 128,
+			// codex reports its MCP resource tools under the name of each MCP
+			// server, as it reports a tool of that server (Spec 091 "Tool
+			// bridge of codex").
+			Reserved: []string{"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"},
+		},
+		Agent: &Driver{
+			Preflight:     checkCodexSkills,
+			Build:         codexCommand,
+			Read:          parseCodexStream,
+			System:        true,
+			Tools:         &codexTools,
+			Skills:        SkillTools{},
+			Schema:        true,
+			Turns:         RelayTurns{IsTurn: codexTurnRequest},
+			BridgeMissed:  codexMissed("tool bridge"),
+			GatewayMissed: codexMissed("MCP gateway"),
+			ToolCalls:     codexToolCalls,
+		},
+	})
+}
+
+// The codex adapter of Spec 093 "Adapters": an attempt of codex on a model
+// connection uses the model provider dagu, which points at the relay of the
+// attempt and reads the relay secret from a variable, in a CODEX_HOME of
+// its own whose config holds that provider and which holds no login.
+
+const (
+	// codexHomeEnv names the home of Codex, which holds its config, its
+	// login, and its state.
+	codexHomeEnv = "CODEX_HOME"
+	// codexConfigFile is the user config of codex in CODEX_HOME, which
+	// ranks above the configuration of the system.
+	codexConfigFile = "config.toml"
+	// codexConfigFlag takes a config value of Codex as key=value, where the
+	// value is TOML. It ranks above every config file of the attempt, so it
+	// is an option_conflict for a step on a connection.
+	codexConfigFlag = "config"
+)
+
+// useCodexConnection sets the options of an attempt of codex on route: the
+// model ID passes as written. The config of CODEX_HOME holds the rest of
+// the route.
+func useCodexConnection(a *Attempt, route Route) {
+	if route.Model != "" {
+		a.Options["model"] = route.Model
+	}
+}
+
+// codexConfig returns the config of CODEX_HOME for route. The model
+// provider dagu sends the Responses requests of codex to the relay with the
+// secret of relayKeyEnv as its bearer key and retries none of them, so the
+// relay and the retry policy of the step decide each retry. The effort level
+// becomes model_reasoning_effort, as codex has no effort flag.
+func codexConfig(route Route) map[string][]byte {
+	var settings []string
+	if route.Effort != "" {
+		settings = append(settings, "model_reasoning_effort="+tomlString(route.Effort))
+	}
+	settings = append(settings,
+		`model_provider="dagu"`,
+		fmt.Sprintf(`model_providers.dagu={name="dagu",base_url=%s,env_key=%s,wire_api="responses",request_max_retries=0,stream_max_retries=0}`,
+			tomlString(route.BaseURL), tomlString(relayKeyEnv)),
+	)
+	return map[string][]byte{codexConfigFile: tomlDocument(settings)}
+}
+
+// codexEnvironment returns env with the relay secret as the only
+// credential of codex and home as its CODEX_HOME. It drops each variable
+// of the environment whose name starts with OPENAI_ or CODEX_, in any
+// letter case, as Windows reads them: OPENAI_API_KEY, OPENAI_BASE_URL, and
+// CODEX_API_KEY among them can give the CLI another route or credential.
+// The relay's address is in the config of home.
+func codexEnvironment(env []string, _ Route, secret, home string) []string {
+	out := make([]string, 0, len(env)+4)
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		key = strings.ToUpper(key)
+		if strings.HasPrefix(key, "OPENAI_") || strings.HasPrefix(key, "CODEX_") || key == relayKeyEnv {
+			continue
+		}
+		out = append(out, entry)
+	}
+	out = LoopbackNoProxy(out)
+	return append(out, codexHomeEnv+"="+home, relayKeyEnv+"="+secret)
+}
+
+// The codex driver of Spec 091, "The provider codex": `codex exec --json`
+// reads the prompt from stdin and writes one JSON event per line. The
+// settings of an attempt, the loopback MCP servers included, are a config
+// profile of CODEX_HOME, which ranks above the config of the adapter. The
+// tool bridge also serves the skills of the step, which the system text
+// lists.
+
+// codexProfile names the config profile of an attempt, and
+// codexProfileFile the file of CODEX_HOME that holds its settings.
+const (
+	codexProfile     = "dagu"
+	codexProfileFile = codexProfile + ".config.toml"
+)
+
+// codexAgentSettings are the settings of every attempt of codex beyond those
+// of its adapter and of the built-in tools of the step. They leave the model
+// no other tool of the CLI and keep the CLI from loading instructions, skills
+// or plugins of the host, and from sending analytics.
+var codexAgentSettings = []string{
+	`web_search="disabled"`,
+	`project_doc_max_bytes=0`,
+	`check_for_update_on_startup=false`,
+	`features.view_image=false`,
+	`features.goals=false`,
+	`features.sleep_tool=false`,
+	`features.plugins=false`,
+	`features.statsig_gates=false`,
+	`agents.enabled=false`,
+	`tools.experimental_request_user_input.enabled=false`,
+	`skills.include_instructions=false`,
+	`skills.bundled.enabled=false`,
+	`analytics.enabled=false`,
+	`feedback.enabled=false`,
+	`otel.metrics_exporter="none"`,
+	`history.persistence="none"`,
+	// No folder above the working directory counts as a project, so the CLI
+	// loads no skill or configuration of a repository around it.
+	`project_root_markers=[]`,
+}
+
+// Built-in tools of Spec 090 that codex gives.
+const (
+	codexShellTool = "shell"
+	codexWriteTool = "write"
+	codexEditTool  = "edit"
+)
+
+// codexTools is the ToolControl of codex. Its patch tool adds, changes,
+// deletes and moves files, so it is both write and edit. It has no tool that
+// only reads or searches files. The mode that holds the shell tool to its
+// patterns also refuses every patch, so the shell turns on with neither.
+var codexTools = ToolControl{
+	Builtin: map[string][]string{
+		codexWriteTool: {"apply_patch"},
+		codexEditTool:  {"apply_patch"},
+		codexShellTool: {"shell"},
+	},
+	Conflicts: [][2]string{{codexShellTool, codexWriteTool}, {codexShellTool, codexEditTool}},
+}
+
+// codexPermissionProfile names the permission profile of an attempt.
+const codexPermissionProfile = "dagu"
+
+// codexDenyAll are the settings of an attempt with no built-in tool: the CLI
+// asks no one, and its permission profile denies each read and write of a
+// tool on every drive, so a tool that reads a file answers alike for every
+// path, whether the file exists or not.
+var codexDenyAll = []string{
+	`approval_policy="never"`,
+	`default_permissions="` + codexPermissionProfile + `"`,
+	`permissions.` + codexPermissionProfile + `.filesystem={":root"="deny"}`,
+}
+
+// codexUserHomeEnv names the home directory of the user for codex on Unix,
+// below which it looks for skills.
+const codexUserHomeEnv = "HOME"
+
+// codexCatalogFile and codexRulesFile name the model catalog of an attempt
+// and the file of its command rules in CODEX_HOME, which codex reads from
+// the folder rules.
+const (
+	codexCatalogFile = "catalog.json"
+	codexRulesFile   = "rules/dagu.rules"
+)
+
+// codexServerAuthEnv names, for each loopback MCP server that codex takes,
+// the variable from which the CLI reads the secret of the server. A name
+// that starts with DAGU_ would not reach the process of an agent step.
+var codexServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH", GatewayServer: "MCP_GATEWAY_AUTH"}
+
+// codexCallCeilingSec is the time limit of the CLI for one call of a tool
+// of a loopback MCP server with no CallTimeout: one year.
+const codexCallCeilingSec = 365 * 24 * 60 * 60
+
+// checkCodexHost is the HostCheck of codex: a configuration of the host
+// that codex reads beside its arguments can add an MCP server, a hook or a
+// command rule, change the model route or rank above the settings of the
+// attempt, and no argument removes it.
+func checkCodexHost() error {
+	path, err := codexHostConfig()
+	if err != nil {
+		return fmt.Errorf("check the configuration of codex on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("codex reads %s of the host, which can change the model route, the tools or the commands of the CLI; a codex step on a model connection does not run while it exists", path)
+	}
+	return nil
+}
+
+// checkCodexSkills is the Preflight of codex: it fails a step of codex
+// before its CLI starts while the host has the folder of the skills of the
+// system, which codex loads beside its arguments.
+func checkCodexSkills() error {
+	path, err := firstHostConfig([]string{codexHostSkills()})
+	if err != nil {
+		return fmt.Errorf("agent.run: check the skills of codex on the host: %w", err)
+	}
+	if path != "" {
+		return fmt.Errorf("agent.run: codex gives the model the skills of %s of the host; a codex step does not run while it exists", path)
+	}
+	return nil
+}
+
+// codexCommand is the Command of codex: the command of an attempt for in,
+// with the prompt as its stdin. The CLI reads the prompt from stdin, so a
+// prompt that starts with "-" is never an option, and it waits for the end
+// of stdin, so the reader ends. The CLI runs in the working directory of the
+// attempt, which --cd names. The config directory of the attempt is also
+// its home directory, so it finds no skill of the user. The profile of the
+// attempt holds its settings: a model catalog of the attempt decides the
+// tools of the CLI, whatever the model, the settings of the built-in tools
+// of the step decide what those tools may do, and the settings of the
+// loopback MCP servers follow them.
+func codexCommand(in Input) (Command, error) {
+	var builtin *ir.BuiltinTools
+	if in.Tools != nil {
+		builtin = in.Tools.Builtin
+	}
+	catalog, err := json.Marshal(codexCatalog{Models: []codexModel{newCodexModel(in.Model, builtin)}})
+	if err != nil {
+		return Command{}, err
+	}
+	catalogPath, err := in.Files.ReadOnly(codexCatalogFile, catalog)
+	if err != nil {
+		return Command{}, fmt.Errorf("write the model catalog of codex: %w", err)
+	}
+	tools, err := codexToolSettings(in, builtin)
+	if err != nil {
+		return Command{}, err
+	}
+
+	servers, env, err := codexServers(in.Servers)
+	if err != nil {
+		return Command{}, err
+	}
+	settings := slices.Concat([]string{"model_catalog_json=" + tomlString(catalogPath)}, codexAgentSettings, tools, servers)
+	if in.System != "" {
+		settings = append(settings, "developer_instructions="+tomlString(in.System))
+	}
+	if _, err := in.Files.Private(codexProfileFile, tomlDocument(settings)); err != nil {
+		return Command{}, fmt.Errorf("write the config profile of codex: %w", err)
+	}
+
+	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config", "--profile", codexProfile, "--cd", in.WorkDir}
+	if in.Model != "" {
+		args = append(args, "--model", in.Model)
+	}
+	schema, err := schemaFile(in)
+	if err != nil {
+		return Command{}, err
+	}
+	if schema != "" {
+		args = append(args, "--output-schema", schema)
+	}
+	return Command{
+		Args:  append(args, "--", "-"),
+		Env:   append(env, codexUserHomeEnv+"="+in.ConfigDir),
+		Stdin: []byte(in.Prompt),
+	}, nil
+}
+
+// codexToolSettings returns the settings of the approval and the sandbox of
+// the CLI for the built-in tools b of the attempt in, and writes the command
+// rules of the shell tool:
+//
+//   - shell: the working directory is an untrusted project with no approval
+//     policy, so the CLI runs a command that a rule allows, and refuses
+//     every other command and every patch. The sandbox denies no read, so an
+//     allowed command runs outside it.
+//   - write and edit: the CLI asks no one and has no sandbox, so a patch
+//     changes any file that the user of the CLI can change.
+//   - none: codexDenyAll.
+func codexToolSettings(in Input, b *ir.BuiltinTools) ([]string, error) {
+	switch {
+	case b != nil && b.Shell != nil:
+		rules, err := codexRules(b.Shell)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := in.Files.Private(codexRulesFile, rules); err != nil {
+			return nil, fmt.Errorf("write the command rules of codex: %w", err)
+		}
+		// The CLI finds the trust of a project by the working directory that
+		// --cd names.
+		return []string{
+			"projects={" + tomlString(in.WorkDir) + `={trust_level="untrusted"}}`,
+			`sandbox_mode="read-only"`,
+		}, nil
+	case b != nil && b.Write:
+		return []string{`approval_policy="never"`, `sandbox_mode="danger-full-access"`}, nil
+	default:
+		return codexDenyAll, nil
+	}
+}
+
+// codexRules returns the command rules of codex for shell: a rule that
+// allows each pattern of Allow and one that forbids each pattern of Deny. A
+// forbidding rule wins over an allowing one. A rule of codex is a prefix of
+// the words of a command, so a final word "*" of a pattern, any arguments,
+// is no word of its rule. A pattern with another "*", a quote or a backslash
+// is an error: codex matches no wildcard, and it compares the words of a
+// command without their quotes.
+func codexRules(shell *ir.BuiltinShell) ([]byte, error) {
+	var rules bytes.Buffer
+	for _, list := range []struct {
+		patterns []string
+		decision string
+	}{{shell.Allow, "allow"}, {shell.Deny, "forbidden"}} {
+		for _, pattern := range list.patterns {
+			words := strings.Fields(pattern)
+			if words[len(words)-1] == "*" {
+				words = words[:len(words)-1]
+			}
+			if slices.ContainsFunc(words, func(word string) bool { return strings.ContainsAny(word, `*"'\`) }) {
+				return nil, fmt.Errorf(`the provider "codex" takes a shell pattern as words with no quote, backslash or "*" but a final " *": %q`, pattern)
+			}
+			quoted, err := json.Marshal(words)
+			if err != nil {
+				return nil, err
+			}
+			// A JSON array of strings is a list of strings of Starlark, in
+			// which codex writes its rules.
+			fmt.Fprintf(&rules, "prefix_rule(pattern=%s, decision=%q)\n", quoted, list.decision)
+		}
+	}
+	return rules.Bytes(), nil
+}
+
+// codexCatalog is the model catalog of an attempt of codex, which replaces
+// the catalog of the CLI: one entry, for the model of the step.
+type codexCatalog struct {
+	Models []codexModel `json:"models"`
+}
+
+// codexModel is the metadata of the model of an attempt, which decides the
+// tools that the CLI gives the model. The fields that decide no tool hold
+// what codex gives a model that it has no metadata for.
+type codexModel struct {
+	Slug        string `json:"slug"`
+	DisplayName string `json:"display_name"`
+	// BaseInstructions is empty: the CLI sends no instructions of its own,
+	// and developer_instructions holds the system text of the step.
+	BaseInstructions string `json:"base_instructions"`
+	// ToolMode "direct" gives the model each tool in its request, and no
+	// JavaScript tool that calls the others.
+	ToolMode string `json:"tool_mode"`
+	// ShellType is "unified_exec" for the shell tool, or "disabled".
+	ShellType string `json:"shell_type"`
+	// ApplyPatchToolType is "freeform" for the patch tool, or null.
+	ApplyPatchToolType *string `json:"apply_patch_tool_type"`
+	// SupportedReasoningLevels is empty, so the CLI sends the effort of the
+	// step as written, and none for a step with no effort.
+	SupportedReasoningLevels     []string             `json:"supported_reasoning_levels"`
+	ExperimentalSupportedTools   []string             `json:"experimental_supported_tools"`
+	Visibility                   string               `json:"visibility"`
+	SupportedInAPI               bool                 `json:"supported_in_api"`
+	Priority                     int                  `json:"priority"`
+	SupportVerbosity             bool                 `json:"support_verbosity"`
+	IncludeAppsUsageInstructions bool                 `json:"include_apps_usage_instructions"`
+	TruncationPolicy             codexTruncationLimit `json:"truncation_policy"`
+	ContextWindow                int64                `json:"context_window"`
+	MaxContextWindow             int64                `json:"max_context_window"`
+}
+
+// codexTruncationLimit is the limit of the output of a tool that the CLI
+// sends the model.
+type codexTruncationLimit struct {
+	Mode  string `json:"mode"`
+	Limit int64  `json:"limit"`
+}
+
+// codexContextWindow is the context window, in tokens, that codex gives a
+// model that it has no metadata for.
+const codexContextWindow = 272000
+
+// newCodexModel returns the metadata of model for an attempt with the
+// built-in tools b: the patch tool with write and edit, the shell tool with
+// shell, and no other tool of the CLI.
+func newCodexModel(model string, b *ir.BuiltinTools) codexModel {
+	entry := codexModel{
+		Slug: model, DisplayName: model,
+		ToolMode:                   "direct",
+		ShellType:                  "disabled",
+		SupportedReasoningLevels:   []string{},
+		ExperimentalSupportedTools: []string{},
+		Visibility:                 "none",
+		SupportedInAPI:             true,
+		Priority:                   99,
+		TruncationPolicy:           codexTruncationLimit{Mode: "bytes", Limit: 10000},
+		ContextWindow:              codexContextWindow,
+		MaxContextWindow:           codexContextWindow,
+	}
+	names := b.Names()
+	if slices.Contains(names, codexShellTool) {
+		entry.ShellType = "unified_exec"
+	}
+	if slices.Contains(names, codexWriteTool) {
+		freeform := "freeform"
+		entry.ApplyPatchToolType = &freeform
+	}
+	return entry
+}
+
+// codexServers returns a setting of the config of an attempt for each of
+// servers, and the variables that hold their secrets, each in the variable
+// that its setting names. The CLI fails to start when it cannot reach a
+// server, and runs each call of its tools without asking anyone. Its time
+// limit for a call is the CallTimeout of the server, or codexCallCeilingSec
+// for none.
+func codexServers(servers []Server) (settings, env []string, err error) {
+	for _, server := range servers {
+		authEnv, ok := codexServerAuthEnv[server.Name]
+		if !ok {
+			return nil, nil, fmt.Errorf("codex takes no MCP server %q", server.Name)
+		}
+		limit := int64(codexCallCeilingSec)
+		if server.CallTimeout > 0 {
+			limit = int64(math.Ceil(server.CallTimeout.Seconds()))
+		}
+		settings = append(settings, fmt.Sprintf(
+			`mcp_servers.%s={url=%s,bearer_token_env_var=%s,required=true,default_tools_approval_mode="approve",tool_timeout_sec=%d}`,
+			server.Name, tomlString(server.URL), tomlString(authEnv), limit))
+		env = append(env, authEnv+"="+server.Secret)
+	}
+	return settings, env, nil
+}
+
+// tomlDocument returns settings, each a key=value line of TOML with a
+// dotted key, as a TOML document.
+func tomlDocument(settings []string) []byte {
+	return []byte(strings.Join(settings, "\n") + "\n")
+}
+
+// tomlString returns text as a TOML basic string, the value form of a
+// setting. A byte that is not valid UTF-8 becomes U+FFFD.
+func tomlString(text string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range strings.ToValidUTF8(text, "�") {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// codexTurnMetadataKey is the key of client_metadata of a Responses request
+// of codex that holds the metadata of its turn as a JSON text.
+const codexTurnMetadataKey = "x-codex-turn-metadata"
+
+// codexNonTurnKinds are the request_kind values of that metadata for a
+// request that asks the model for no turn of the agent loop.
+var codexNonTurnKinds = []string{"compaction", "prewarm", "memory"}
+
+// codexTurnRequest is the IsTurn of codex. The CLI marks each model
+// request with a kind: turn for a request of the agent loop, and one of
+// codexNonTurnKinds for a request that asks for no turn. Every other
+// request counts as a turn, one with an unknown kind or with no kind that
+// Dagu can read included, so no request escapes the limit.
+func codexTurnRequest(_ http.Header, body []byte) bool {
+	var request struct {
+		ClientMetadata map[string]string `json:"client_metadata"`
+	}
+	if json.Unmarshal(body, &request) != nil {
+		return true
+	}
+	var metadata struct {
+		RequestKind string `json:"request_kind"`
+	}
+	if json.Unmarshal([]byte(request.ClientMetadata[codexTurnMetadataKey]), &metadata) != nil {
+		return true
+	}
+	return !slices.Contains(codexNonTurnKinds, metadata.RequestKind)
+}

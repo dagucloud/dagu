@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
@@ -165,6 +166,9 @@ type step struct {
 	parsedOutputCached bool
 	outputsSet         bool
 	inputsSet          bool
+	// outputSchemaSet reports that the step has the key output_schema, null
+	// included.
+	outputSchemaSet bool
 	// stepDefaults holds the defaults applied to the step, or nil.
 	stepDefaults *defaults
 }
@@ -672,7 +676,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	actionErrs, stop := runStepActionStages(ctx, s, result)
 	errs = append(errs, actionErrs...)
 	if stop {
-		return nil, refuseFailedAgentRun(errs, agentRun)
+		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
 
 	// Final validators run after the executor type is determined
@@ -697,7 +701,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	deriveCapturedStepOutputs(result)
 
 	if len(errs) > 0 {
-		return nil, refuseFailedAgentRun(errs, agentRun)
+		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
 
 	return result, nil
@@ -2255,6 +2259,13 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 			stepConfig = maps.Clone(stepConfig)
 			delete(stepConfig, ir.HarnessMCPServersKey)
 		}
+		if raw, ok := stepConfig["skills"]; ok && result.AgentRun == nil {
+			skills, err := parseHarnessSkillEntries(ctx.buildContext, raw, s.executorConfigFieldName()+".skills")
+			if err != nil {
+				return err
+			}
+			result.HarnessSkills = skills
+		}
 	}
 	maps.Copy(result.ExecutorConfig.Config, stepConfig)
 
@@ -2415,7 +2426,7 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 	if effectiveProvider == "" && dagHarness != nil {
 		effectiveProvider = harnessProviderName(dagHarness.Config)
 	}
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		stepConfig = ir.NormalizeBuiltinHarnessFlagKeys(stepConfig)
 	}
 
@@ -2430,7 +2441,7 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 
 	def := defs[effectiveProvider]
 	dagConfig := dagHarness.Config
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		dagConfig = ir.NormalizeBuiltinHarnessFlagKeys(dagConfig)
 	}
 	// Remote ACP agents accept no CLI options, so DAG-level options meant for

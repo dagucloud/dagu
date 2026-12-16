@@ -4,59 +4,133 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// codex is a fake Codex CLI for Spec 091. It never calls the model API. It
-// writes its files in the project, the parent of the folder of its
-// executable, since it runs in a folder of the attempt. Each run is one
-// attempt n, counted by the lines of calls.txt. It writes its arguments as a
-// JSON array to argv.<n>.json, the sorted names of its environment to
-// env.<n>.txt, the path of its CODEX_HOME to codex_home.<n>.txt and the
-// number of entries in it to home.<n>.txt, whether its working directory is
-// that folder to cwd.<n>.txt, its HOME to user_home.<n>.txt, and its stdin,
-// which it reads to the end, to stdin.<n>.txt. It then plays the scenario that the first word of
-// the prompt names, with attempt n. The scenario bridge calls the tool bridge
-// of its arguments, as the fake claude does, and the scenario skills calls
-// the tools of the skills there. The typed scenarios copy the file of
-// --output-schema to schema.<n>.json.
-func main() {
-	cwd, err := os.Stat(".")
+// cli is the fake of the Codex CLI. Beyond the records of every fake, it
+// writes the path of its CODEX_HOME to codex_home.<n>.txt and the names of
+// the entries in it, one per line, to home.<n>.txt, its HOME to
+// user_home.<n>.txt, and its stdin, which it reads to the end, to
+// stdin.<n>.txt. It copies the config.toml of CODEX_HOME to config.<n>.txt,
+// the file of the profile of --profile to profile.<n>.txt, the file of the
+// setting model_catalog_json to catalog.<n>.txt, and the command rules of
+// CODEX_HOME, when there are any, to rules.<n>.txt. Its prompt is its
+// stdin. The scenario bridge calls the tool bridge, as the fake claude does,
+// and the scenario skills calls the tools of the skills there. The typed
+// scenarios copy the file of --output-schema to schema.<n>.json.
+var cli dialect = codex{}
+
+// codex is the dialect of the Codex CLI: the tool bridge is a setting of the
+// profile of --profile with its secret in a variable, the relay is the
+// base_url of the provider dagu of config.toml with the key of its env_key,
+// and the stream is that of exec --json.
+type codex struct{}
+
+func (codex) start(n int) string {
+	home := os.Getenv("CODEX_HOME")
+	entries, err := os.ReadDir(home)
 	check(err)
-	home, err := os.Stat(os.Getenv("CODEX_HOME"))
-	check(err)
-	exe, err := os.Executable()
-	check(err)
-	check(os.Chdir(filepath.Dir(filepath.Dir(exe))))
-	n := countAttempt()
-	check(os.WriteFile(fmt.Sprintf("cwd.%d.txt", n), []byte(fmt.Sprint(os.SameFile(cwd, home))), 0o600))
-	check(os.WriteFile(fmt.Sprintf("user_home.%d.txt", n), []byte(os.Getenv("HOME")), 0o600))
-	data, err := json.Marshal(os.Args[1:])
-	check(err)
-	check(os.WriteFile(fmt.Sprintf("argv.%d.json", n), data, 0o600))
-	var names []string
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		names = append(names, name)
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
 	}
-	slices.Sort(names)
-	check(os.WriteFile(fmt.Sprintf("env.%d.txt", n), []byte(strings.Join(names, "\n")+"\n"), 0o600))
-	entries, err := os.ReadDir(os.Getenv("CODEX_HOME"))
-	check(err)
-	check(os.WriteFile(fmt.Sprintf("home.%d.txt", n), []byte(fmt.Sprint(len(entries))), 0o600))
-	check(os.WriteFile(fmt.Sprintf("codex_home.%d.txt", n), []byte(os.Getenv("CODEX_HOME")), 0o600))
+	record(n, "home", strings.Join(names, "\n"))
+	record(n, "codex_home", home)
+	record(n, "user_home", os.Getenv("HOME"))
+	record(n, "config", strings.Join(settings(configFile), "\n"))
+	record(n, "profile", strings.Join(settings(profileFile()), "\n"))
+	for _, setting := range settings(profileFile()) {
+		if path, ok := strings.CutPrefix(setting, "model_catalog_json="); ok {
+			path, err = strconv.Unquote(path)
+			check(err)
+			catalog, err := fileutil.ReadFile(path)
+			check(err)
+			record(n, "catalog", string(catalog))
+		}
+	}
+	if rules, err := fileutil.ReadFile(filepath.Join(home, "rules", "dagu.rules")); err == nil {
+		record(n, "rules", string(rules))
+	}
 	prompt, err := io.ReadAll(os.Stdin)
 	check(err)
-	check(os.WriteFile(fmt.Sprintf("stdin.%d.txt", n), prompt, 0o600))
-	scenario, _, _ := strings.Cut(strings.TrimPrefix(string(prompt), "-"), " ")
-	play(scenario, n)
+	record(n, "stdin", string(prompt))
+	return strings.TrimPrefix(string(prompt), "-")
+}
+
+func (codex) server(name string) (string, headers) {
+	url, secret := mcpServer(name)
+	if url == "" {
+		check(fmt.Errorf("no MCP server %q in %q", name, settings(profileFile())))
+	}
+	return url, headers{"Authorization": "Bearer " + secret}
+}
+
+func (codex) send() int {
+	var baseURL, keyEnv string
+	for _, setting := range settings(configFile) {
+		if m := providerConfig.FindStringSubmatch(setting); m != nil {
+			baseURL, keyEnv = m[1], m[2]
+		}
+	}
+	if baseURL == "" {
+		check(fmt.Errorf("no provider dagu in %q", settings(configFile)))
+	}
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+os.Getenv(keyEnv))
+	return post(baseURL+"/responses", header, map[string]any{
+		"model": argValue("--model"), "input": "contract",
+		"client_metadata": map[string]string{"x-codex-turn-metadata": `{"request_kind":"turn"}`},
+	})
+}
+
+func (codex) answer(text string, calls []toolCall) {
+	fmt.Println(started)
+	fmt.Println(turn)
+	for n, call := range calls {
+		for _, event := range []struct{ name, status string }{{"item.started", "in_progress"}, {"item.completed", "completed"}} {
+			fmt.Printf(`{"type":%q,"item":{"id":"call_%d","type":"mcp_tool_call","server":%q,"tool":%q,"status":%q}}`+"\n",
+				event.name, n, call.server, call.tool, event.status)
+		}
+	}
+	emit(0, message("item_1", text), completed)
+}
+
+func (codex) failed(status int) {
+	emit(1, started, turn, fmt.Sprintf(`{"type":"turn.failed","error":{"message":"unexpected status %d"}}`, status))
+}
+
+// turns sends model turns until the relay refuses one: codex keeps no limit
+// of its own.
+func (codex) turns() { relayTurns() }
+
+func (codex) play(scenario string, n int) { play(scenario, n) }
+
+// providerConfig reads base_url and env_key of the provider dagu.
+var providerConfig = regexp.MustCompile(`^model_providers\.dagu=\{.*base_url="([^"]*)".*env_key="([^"]*)"`)
+
+// configFile is the config of CODEX_HOME that the adapter writes.
+const configFile = "config.toml"
+
+// profileFile returns the file of CODEX_HOME of the profile of --profile.
+func profileFile() string {
+	return argValue("--profile") + ".config.toml"
+}
+
+// settings returns the lines of the file name of CODEX_HOME, each a setting
+// key=value.
+func settings(name string) []string {
+	data, err := fileutil.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), name))
+	check(err)
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
 // Lines of the stream.
@@ -154,11 +228,11 @@ var skillCalls = []bridgeCall{
 	{Name: "read_skill_file", Args: map[string]any{"name": "review-guide", "path": "references/checklist.md"}},
 }
 
-// bridgeSetting matches the setting of the MCP server dagu in the arguments,
-// with its URL and the variable that holds its secret.
-var bridgeSetting = regexp.MustCompile(`^mcp_servers\.dagu=\{url="([^"]+)",bearer_token_env_var="([^"]+)"`)
+// serverSetting matches the setting of an MCP server in the profile, with
+// its name, its URL and the variable that holds its secret.
+var serverSetting = regexp.MustCompile(`^mcp_servers\.([a-z_]+)=\{url="([^"]+)",bearer_token_env_var="([^"]+)"`)
 
-// bridge calls the tools of the MCP server dagu of the arguments, with the
+// bridge calls the tools of the MCP server dagu of the profile, with the
 // secret of the variable that its setting names, with bridgeCalls, and
 // prints each call as an item mcp_tool_call that starts and completes. It
 // writes the secret to bridge_secret.txt, and prints it to stderr and in the
@@ -185,12 +259,16 @@ func bridge() {
 	emit(0, message("item_1", "done"), completed)
 }
 
-// bridgeServer returns the URL of the MCP server dagu of the arguments, and
+// bridgeServer returns the URL of the MCP server dagu of the profile, and
 // the secret of the variable that its setting names.
-func bridgeServer() (url, secret string) {
-	for _, arg := range os.Args {
-		if match := bridgeSetting.FindStringSubmatch(arg); match != nil {
-			return match[1], os.Getenv(match[2])
+func bridgeServer() (url, secret string) { return mcpServer("dagu") }
+
+// mcpServer returns the URL of the MCP server name of the profile, and the
+// secret of the variable that its setting names.
+func mcpServer(name string) (url, secret string) {
+	for _, setting := range settings(profileFile()) {
+		if match := serverSetting.FindStringSubmatch(setting); match != nil && match[1] == name {
+			return match[2], os.Getenv(match[3])
 		}
 	}
 	return "", ""
@@ -205,31 +283,4 @@ func copySchema(n int) {
 	data, err := fileutil.ReadFile(os.Args[at+1])
 	check(err)
 	check(os.WriteFile(fmt.Sprintf("schema.%d.json", n), data, 0o600))
-}
-
-// emit prints lines and exits with code.
-func emit(code int, lines ...string) {
-	for _, line := range lines {
-		fmt.Println(line)
-	}
-	os.Exit(code)
-}
-
-// countAttempt adds a line to calls.txt and returns the number of lines.
-func countAttempt() int {
-	file, err := os.OpenFile("calls.txt", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	check(err)
-	_, err = fmt.Fprintln(file, "call")
-	check(err)
-	check(file.Close())
-	data, err := fileutil.ReadFile("calls.txt")
-	check(err)
-	return strings.Count(string(data), "\n")
-}
-
-func check(err error) {
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
 }

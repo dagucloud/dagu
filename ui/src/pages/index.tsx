@@ -15,6 +15,7 @@ import { AppBarContext } from '../contexts/AppBarContext';
 import { useConfig } from '../contexts/ConfigContext';
 import { ActivityLanes } from '../features/activity/components/ActivityLanes';
 import { GettingStartedChecklist } from '../features/activity/components/GettingStartedChecklist';
+import { ConnectAgentDialog } from '../features/mcp-clients/ConnectAgentDialog';
 import {
   ActivityCounts,
   InProgress,
@@ -225,6 +226,18 @@ function Dashboard(): React.ReactElement {
   // Shares the pause banner's request, so it costs nothing extra.
   const { schedulerRunning } = useSchedulerPause();
   const gettingStarted = useGettingStarted();
+  // The dialog lives apart from the checklist, which goes once its last
+  // step is done, as when the dialog makes a key: the key's one-time setup
+  // stays on screen until the user closes the dialog.
+  const [agentDialog, setAgentDialog] = React.useState<{
+    canUseCloud: boolean;
+  } | null>(null);
+  const connectAgentDialog = agentDialog && (
+    <ConnectAgentDialog
+      canUseCloud={agentDialog.canUseCloud}
+      onClose={() => setAgentDialog(null)}
+    />
+  );
 
   const { filteredActivity, filteredRuns } = React.useMemo(() => {
     const query = filter.trim().toLowerCase();
@@ -358,6 +371,7 @@ function Dashboard(): React.ReactElement {
     return (
       <div className="flex h-full min-h-0 flex-col p-1">
         <PageLoading />
+        {connectAgentDialog}
       </div>
     );
   } else if (isEmpty && gettingStarted.status === 'visible') {
@@ -534,8 +548,10 @@ function Dashboard(): React.ReactElement {
         <GettingStartedChecklist
           steps={gettingStarted.steps}
           onDismiss={gettingStarted.dismiss}
+          onConnectAgent={(canUseCloud) => setAgentDialog({ canUseCloud })}
         />
       )}
+      {connectAgentDialog}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative">
           <Search

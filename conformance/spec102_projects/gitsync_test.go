@@ -108,6 +108,65 @@ func TestProjectGitSync(t *testing.T) {
 	}))
 }
 
+// TestDefaultProjectGitSync proves Spec 102 "Git Sync" for the default
+// project. Without git_sync in config.yaml, an admin sets its git sync
+// through the API as any project's: a pull brings the repository's files
+// into the default project, and the settings hold after a restart. With
+// git_sync set, the settings say they come from config.yaml, and a change
+// through the API is refused.
+func TestDefaultProjectGitSync(t *testing.T) {
+	t.Parallel()
+
+	_, repoURL := serveGitRepository(t, map[string]string{
+		"dags/report.yaml": "steps:\n  - run: echo report\n",
+	})
+	in := newProjectsInstall(t)
+	env := append(slices.Clone(in.env),
+		"DAGU_AUTH_MODE=builtin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass",
+	)
+	start := func(env []string) (*harness.Process, string) {
+		port := harness.FreePort(t)
+		server := in.dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+		base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+		waitForHealth(t, server, base, func(body string) bool {
+			return strings.Contains(body, `"status":"healthy"`)
+		})
+		return server, base
+	}
+
+	server, base := start(env)
+	admin := login(t, base)
+	settings := fmt.Sprintf(`{"enabled":true,"repository":%q,"branch":"main","path":"dags","auth":{"type":"token","token":%q}}`,
+		repoURL, gitSyncToken)
+	code, body := authorized(t, http.MethodPut, base+"/sync/config", admin, settings)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"source":"settings"`)
+	code, body = post(t, base+"/sync/pull", admin, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.FileExists(t, filepath.Join(in.home, "dags", "report.yaml"))
+	server.Stop()
+
+	server, base = start(env)
+	admin = login(t, base)
+	code, body = authorized(t, http.MethodGet, base+"/sync/config", admin, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, repoURL, "the settings hold after a restart")
+	server.Stop()
+
+	server, base = start(append(slices.Clone(env),
+		"DAGU_GITSYNC_ENABLED=true", "DAGU_GITSYNC_REPOSITORY="+repoURL, "DAGU_GITSYNC_BRANCH=main"))
+	defer server.Stop()
+	admin = login(t, base)
+	code, body = authorized(t, http.MethodGet, base+"/sync/config", admin, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"source":"config"`)
+	code, body = authorized(t, http.MethodPut, base+"/sync/config", admin, `{"branch":"release"}`)
+	require.Equal(t, http.StatusConflict, code, body)
+	require.Contains(t, body, "config.yaml")
+}
+
 // createProjectAPIKey returns an API key whose only role is role in
 // project.
 func createProjectAPIKey(t *testing.T, base, admin, project, role string) string {

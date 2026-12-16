@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -21,8 +22,10 @@ import (
 // connection, and each attempt of a harness.run step that runs on no model
 // connection, a custom harness included. An attempt that names no
 // connection takes llm.connection, and gets the errors of its model,
-// effort, options, and container. Each error names the step and the key. An agent.run step needs a connection with or without the policy, and
-// the loader refuses one without it.
+// effort, options, and container. An agent.run step whose provider has no
+// model adapter runs on the CLI's own sign-in; one whose provider has an
+// adapter needs a connection with or without the policy. Each error names
+// the step and the key.
 func MissingModelConnections(dag *ir.DAG) []error {
 	var errs []error
 	var visit func(d *ir.DAG, prefix string)
@@ -48,10 +51,23 @@ func stepMissingConnections(dag *ir.DAG, step ir.Step) []error {
 	switch {
 	case step.ExecutorConfig.Type == ir.ExecutorTypeChat:
 		return chatMissingConnections(step)
-	case step.ExecutorConfig.Type == "harness" && step.AgentRun == nil:
+	case step.AgentRun != nil:
+		return agentRunMissingConnections(dag, *step.AgentRun)
+	case step.ExecutorConfig.Type == "harness":
 		return harnessMissingConnections(dag, step)
 	}
 	return nil
+}
+
+// agentRunMissingConnections returns an error for run, an agent.run step of
+// dag, whose provider has no model adapter, so its CLI runs on its own
+// sign-in. The load gives a step of a provider with an adapter its
+// connection.
+func agentRunMissingConnections(dag *ir.DAG, run ir.AgentRun) []error {
+	if agentcli.Resolve(run.Provider, dag.Harnesses).Model() != nil {
+		return nil
+	}
+	return []error{connectionRequired("with.connection", fmt.Sprintf("%s has no adapter that runs it on a model connection", run.Provider))}
 }
 
 // chatMissingConnections returns an error for a chat.completion step on the
@@ -82,10 +98,10 @@ func chatMissingConnections(step ir.Step) []error {
 // harness that takes the name of a CLI with an adapter is found by its
 // load, which declares nothing for it.
 func harnessMissingConnections(dag *ir.DAG, step ir.Step) []error {
-	uses := ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM, true)
+	uses := agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, true)
 	var errs []error
 	for i, attempt := range ir.HarnessAttempts(step.ExecutorConfig.Config) {
-		j := slices.IndexFunc(uses, func(use ir.HarnessModelConnection) bool {
+		j := slices.IndexFunc(uses, func(use agentcli.ModelConnection) bool {
 			return use.Attempt == i && declaresUse(dag, use)
 		})
 		if j >= 0 {
@@ -102,7 +118,7 @@ func harnessMissingConnections(dag *ir.DAG, step ir.Step) []error {
 		switch {
 		case strings.Contains(provider, "${"):
 			reason = "a provider that is a reference cannot use a model connection"
-		case own || !ir.HasHarnessAdapter(provider, dag.Harnesses):
+		case own || agentcli.Resolve(provider, dag.Harnesses).Model() == nil:
 			reason = fmt.Sprintf("%s has no adapter that runs it on a model connection", provider)
 		default:
 			reason = fmt.Sprintf("%s would use the CLI's own sign-in; set connection", provider)
@@ -116,21 +132,21 @@ func harnessMissingConnections(dag *ir.DAG, step ir.Step) []error {
 // that takes use, llm.connection of dag: a missing model, an effort that its
 // CLI does not accept, an option that conflicts with the connection, and a
 // container (Spec 093 "Keys", "Errors").
-func inheritedAttemptErrors(dag *ir.DAG, step ir.Step, use ir.HarnessModelConnection, attempt map[string]any) []error {
+func inheritedAttemptErrors(dag *ir.DAG, step ir.Step, use agentcli.ModelConnection, attempt map[string]any) []error {
 	prefix := harnessAttemptField(use.Attempt)
 	var errs []error
-	if err := HarnessAttemptError(use, attempt); err != nil {
+	if err := use.AttemptError(attempt); err != nil {
 		field := prefix + "effort"
 		if use.Model == "" {
 			field = prefix + "model"
 		}
 		errs = append(errs, ir.NewValidationError(field, nil, err))
 	}
-	for _, key := range ir.HarnessConflictingOptions(use.Provider, attempt) {
-		errs = append(errs, ir.NewValidationError(prefix+key, nil, ir.HarnessOptionConflict(use, key)))
+	for _, key := range use.ConflictingOptions(attempt) {
+		errs = append(errs, ir.NewValidationError(prefix+key, nil, use.OptionConflict(key)))
 	}
 	if step.Container != nil || dag.Container != nil {
-		errs = append(errs, ir.NewValidationError("container", nil, ir.HarnessContainerConflict(use)))
+		errs = append(errs, ir.NewValidationError("container", nil, use.ContainerConflict()))
 	}
 	return errs
 }
@@ -138,7 +154,7 @@ func inheritedAttemptErrors(dag *ir.DAG, step ir.Step, use ir.HarnessModelConnec
 // declaresUse reports whether dag declares the connection of use for its
 // CLI, among its connections or, for an attempt that takes llm.connection,
 // among its inherited connections.
-func declaresUse(dag *ir.DAG, use ir.HarnessModelConnection) bool {
+func declaresUse(dag *ir.DAG, use agentcli.ModelConnection) bool {
 	refs := dag.Connections
 	if use.Inherited {
 		refs = dag.InheritedConnections
@@ -161,7 +177,7 @@ func InheritedConnectionErrors(dag *ir.DAG, usable func(name, cli string) error)
 		if step.AgentRun != nil {
 			return
 		}
-		for _, use := range ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM, true) {
+		for _, use := range agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, true) {
 			if !use.Inherited || !declaresUse(dag, use) {
 				continue
 			}
@@ -173,9 +189,42 @@ func InheritedConnectionErrors(dag *ir.DAG, usable func(name, cli string) error)
 	return errs
 }
 
+// ProtocolEffortErrors returns an effort_unsupported error for each attempt
+// of dag, not of its local DAGs, on a model connection whose CLI does not
+// accept its effort level on the protocol of the connection (Spec 093
+// "CLIs"). inherit adds the attempts that take llm.connection, as under
+// ai.require_connections. protocol returns the protocol of the CLI of use
+// on its connection, or an error that another check reports. Each error
+// names the step and the key.
+func ProtocolEffortErrors(dag *ir.DAG, inherit bool, protocol func(use agentcli.ModelConnection) (connection.Protocol, error)) []error {
+	var errs []error
+	walkSteps(dag, func(step ir.Step, _ string) {
+		attempts := ir.HarnessAttempts(step.ExecutorConfig.Config)
+		for _, use := range agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, inherit) {
+			effort, _ := attempts[use.Attempt]["effort"].(string)
+			cli, ok := agentcli.Lookup(use.Provider)
+			if effort == "" || !ok || cli.Model.ProtocolEfforts == nil || !declaresUse(dag, use) {
+				continue
+			}
+			p, err := protocol(use)
+			if err != nil {
+				continue
+			}
+			// The load checked the effort on every protocol of the CLI.
+			if _, narrowed := cli.Model.ProtocolEfforts[p]; !narrowed {
+				continue
+			}
+			if err := cli.EffortError(effort, p); err != nil {
+				errs = append(errs, fmt.Errorf("step %q: %w", step.Name, ir.NewValidationError(harnessAttemptField(use.Attempt)+"effort", nil, err)))
+			}
+		}
+	})
+	return errs
+}
+
 // InheritedConnectionRequired returns the connection_required error of use,
 // an attempt that takes llm.connection, whose CLI cannot use it for cause.
-func InheritedConnectionRequired(use ir.HarnessModelConnection, cause error) error {
+func InheritedConnectionRequired(use agentcli.ModelConnection, cause error) error {
 	return connectionRequired(harnessAttemptField(use.Attempt)+ir.HarnessConnectionKey,
 		fmt.Sprintf("%s cannot take llm.connection %q (%v), so it would use the CLI's own sign-in; set connection", use.Provider, use.Name, cause))
 }

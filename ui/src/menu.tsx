@@ -1,11 +1,18 @@
 import { LicenseBadge } from '@/components/LicenseBadge';
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { RemoteNodesFeedback } from '@/components/RemoteNodesFeedback';
 import { UserMenu } from '@/components/UserMenu';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -23,10 +30,12 @@ import {
   viewScopeForSelection,
 } from '@/features/views/viewScope';
 import {
+  ChevronRight,
   Globe,
   GripVertical,
   LayoutGrid,
   PanelLeft,
+  Pin,
   Search,
   Star,
 } from 'lucide-react';
@@ -44,6 +53,7 @@ import { WorkspaceDeprecationNotice } from './components/WorkspaceDeprecationNot
 import { useI18n } from './i18n/I18nProvider';
 import {
   type NavigationLink,
+  type NavigationSection,
   useNavigationSections,
 } from './hooks/useNavigationSections';
 import { useScrollFade } from './hooks/useScrollFade';
@@ -70,14 +80,21 @@ type NavItemProps = {
   activePaths?: string | string[];
   reorderable?: boolean;
   suppressActive?: boolean;
+  pinned?: boolean;
+  onTogglePin?: () => void;
   /**
    * When set, a dot marks the item, in the warning colour for a warning.
    * The title tells why, and a screen reader hears the label after the
    * item's text.
    */
   badge?: { title: string; label: string; warning?: boolean };
-  /** Keys the item when a badge changes its link. */
-  navKey?: string;
+};
+
+type SidebarLink = NavigationLink & {
+  /** The page path stays the same when a badge changes the destination. */
+  navKey: string;
+  badge?: NavItemProps['badge'];
+  suppressActive?: boolean;
 };
 
 type MainListItemsProps = {
@@ -139,7 +156,38 @@ function RemoteNodeSelectContent({
   );
 }
 
-// Developer-tool Navigation Item - Clean Active States with Left Border
+function NavIcon({
+  icon,
+  badge,
+  className,
+}: Pick<NavItemProps, 'icon' | 'badge'> & {
+  className?: string;
+}): React.ReactElement {
+  return (
+    <span className={cn('relative shrink-0', className)}>
+      {icon}
+      {badge && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            'absolute -right-1 -top-1 size-2 rounded-full',
+            badge.warning ? 'bg-warning' : 'bg-error'
+          )}
+        />
+      )}
+    </span>
+  );
+}
+
+function isPageActive(
+  location: ReturnType<typeof useLocation>,
+  { activePaths, to }: Pick<NavItemProps, 'activePaths' | 'to'>
+): boolean {
+  return activePaths
+    ? isBasePathActive(location, activePaths)
+    : isNavTargetActive(location, to);
+}
+
 function NavItem({
   to,
   icon,
@@ -151,32 +199,30 @@ function NavItem({
   reorderable = false,
   suppressActive = false,
   badge,
+  pinned,
+  onTogglePin,
 }: NavItemProps): React.ReactElement {
   const location = useLocation();
   const { t } = useI18n();
   const isActive =
-    !suppressActive &&
-    (activePaths
-      ? isBasePathActive(location, activePaths)
-      : isNavTargetActive(location, to));
+    !suppressActive && isPageActive(location, { activePaths, to });
+  const pinLabel = onTogglePin
+    ? t(pinned ? 'navigation.unpinPage' : 'navigation.pinPage', { page: text })
+    : undefined;
 
   const linkClassName = cn(
     'flex items-center rounded-md px-2 group relative',
     'h-8 gap-2.5',
     'text-sidebar-foreground',
+    isOpen && onTogglePin && 'pr-8',
     reorderable && 'cursor-grab active:cursor-grabbing',
     isActive
       ? cn(getActiveLinkStyle(), sidebarItemActiveClassName)
       : sidebarItemClassName
   );
 
-  const iconClassName = cn(
-    'flex items-center justify-center flex-shrink-0',
-    isActive ? getActiveIconStyle(customColor) : 'text-sidebar-foreground'
-  );
-
   return (
-    <div className="px-1">
+    <div className="group/row relative px-1">
       <Link
         to={to}
         onClick={onClick}
@@ -191,26 +237,19 @@ function NavItem({
         }
         title={
           badge?.title ??
-          (isOpen ? (reorderable ? t('navigation.reorderBookmark') : '') : text)
+          (isOpen && reorderable ? t('navigation.reorderBookmark') : text)
         }
       >
         {icon && (
-          <div className={cn(iconClassName, 'relative')}>
-            {icon}
-            {badge && (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'absolute -right-1 -top-1 size-2 rounded-full',
-                  badge.warning ? 'bg-warning' : 'bg-error'
-                )}
-              />
-            )}
-          </div>
+          <NavIcon
+            icon={icon}
+            className={isActive ? getActiveIconStyle(customColor) : undefined}
+            badge={badge}
+          />
         )}
         <span
           className={cn(
-            'text-sm font-medium whitespace-nowrap overflow-hidden',
+            'truncate text-sm font-medium',
             isActive
               ? 'text-sidebar-accent-foreground'
               : 'text-sidebar-foreground group-hover:text-sidebar-accent-foreground'
@@ -234,6 +273,142 @@ function NavItem({
           />
         )}
       </Link>
+      {isOpen && onTogglePin && (
+        <button
+          type="button"
+          onClick={onTogglePin}
+          aria-label={pinLabel}
+          title={pinLabel}
+          className={cn(
+            'absolute right-1.5 top-1 flex size-6 items-center justify-center rounded text-sidebar-foreground hover:bg-sidebar-hover focus-visible:ring-1 focus-visible:ring-sidebar-ring',
+            'group-hover/row:opacity-100 group-focus-within/row:opacity-100',
+            'opacity-60',
+            !pinned && '[@media(hover:hover)]:opacity-0'
+          )}
+        >
+          <Pin size={14} fill={pinned ? 'currentColor' : 'none'} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SidebarGroup({
+  section,
+  isOpen,
+  onNavItemClick,
+  customColor,
+  onPin,
+}: MainListItemsProps & {
+  section: NavigationSection<SidebarLink>;
+  onPin: (path: string) => void;
+}): React.ReactElement {
+  const { icon, items, label, key } = section;
+  const location = useLocation();
+  const { preferences, updatePreference } = useUserPreferences();
+  const { expandedNavSections } = preferences;
+  const active = items.some((item) => isPageActive(location, item));
+  // Following a deep link must not change the user's saved groups.
+  const [closedAt, setClosedAt] = React.useState<string>();
+  const expanded =
+    expandedNavSections.includes(key) || (active && closedAt !== location.key);
+  const badge =
+    isOpen && expanded ? undefined : items.find((item) => item.badge)?.badge;
+
+  function toggle() {
+    setClosedAt(expanded ? location.key : undefined);
+    updatePreference(
+      'expandedNavSections',
+      expanded
+        ? expandedNavSections.filter((name) => name !== key)
+        : [...expandedNavSections, key]
+    );
+  }
+
+  const trigger = (
+    <button
+      type="button"
+      aria-label={label}
+      {...(isOpen && { 'aria-expanded': expanded, onClick: toggle })}
+      aria-description={badge?.title}
+      title={badge?.title ?? (isOpen ? undefined : label)}
+      className={cn(
+        'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm font-medium text-sidebar-foreground data-[state=open]:bg-sidebar-active',
+        active && (!isOpen || !expanded)
+          ? sidebarItemActiveClassName
+          : sidebarItemClassName
+      )}
+    >
+      <NavIcon icon={icon} badge={badge} />
+      {isOpen && (
+        <>
+          <span className="truncate">{label}</span>
+          <ChevronRight
+            size={14}
+            className={cn(
+              'ml-auto shrink-0 opacity-60 transition-transform',
+              expanded && 'rotate-90'
+            )}
+          />
+        </>
+      )}
+    </button>
+  );
+
+  if (!isOpen) {
+    return (
+      <div className="px-1">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+          <DropdownMenuContent
+            side="right"
+            align="start"
+            sideOffset={10}
+            className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
+          >
+            {items.map((item) => (
+              <DropdownMenuItem key={item.navKey} asChild>
+                <Link
+                  to={item.to}
+                  className="gap-2 aria-[current=page]:text-primary"
+                  title={item.badge?.title}
+                  aria-current={
+                    !item.suppressActive && isPageActive(location, item)
+                      ? 'page'
+                      : undefined
+                  }
+                >
+                  <NavIcon icon={item.icon} badge={item.badge} />
+                  {item.text}
+                  {item.badge && (
+                    <span className="sr-only">{item.badge.label}</span>
+                  )}
+                </Link>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+  }
+
+  return (
+    <div role="group" aria-label={label}>
+      <div className="px-1">{trigger}</div>
+      {expanded && (
+        <div className="ml-5 mt-0.5 space-y-0.5 border-l border-sidebar-border pl-1">
+          {items.map((item) => (
+            <NavItem
+              key={item.navKey}
+              {...item}
+              isOpen
+              onClick={onNavItemClick}
+              onTogglePin={() => onPin(item.navKey)}
+              customColor={customColor}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -497,6 +672,8 @@ export const mainListItems = React.forwardRef<
   const { enabled: projectsOn } = useProjects();
   const { t, ts } = useI18n();
   const navigation = useNavigationSections();
+  const { preferences, updatePreference } = useUserPreferences();
+  const { pinnedPages } = preferences;
   const pinnedViewActive: Record<string, boolean> = {
     '/dags': isPinnedWorkflowViewActive,
     '/dag-runs': isPinnedRunViewActive,
@@ -523,13 +700,10 @@ export const mainListItems = React.forwardRef<
       },
     ] as const
   ).filter((reason) => reason.count > 0);
-  const integrationsItem: Partial<
-    Pick<NavItemProps, 'to' | 'navKey' | 'badge'>
-  > =
+  const integrationsItem: Partial<Pick<NavItemProps, 'to' | 'badge'>> =
     attentionReasons.length > 0
       ? {
           to: `${CONNECTIONS_PATH}?${new URLSearchParams({ workspace: attention.workspaces[0] ?? '' })}`,
-          navKey: INTEGRATIONS_PATH,
           badge: {
             title: attentionReasons
               .map((reason) => t(reason.title, { count: reason.count }))
@@ -554,32 +728,44 @@ export const mainListItems = React.forwardRef<
             'The notification connection’s sign-in ends within two days or has ended.'
           )
         : null;
-  const notificationsItem: Partial<
-    Pick<NavItemProps, 'to' | 'navKey' | 'badge'>
-  > = notificationTitle
-    ? {
-        to: NOTIFICATION_CHANNELS_PATH,
-        navKey: NOTIFICATIONS_PATH,
-        badge: {
-          title: notificationTitle,
-          label: `. ${notificationTitle}`,
-          warning:
-            attention.notificationConnection !==
-            ConnectionAttentionNotificationConnection.needs_reconnect,
-        },
-      }
-    : {};
+  const notificationsItem: Partial<Pick<NavItemProps, 'to' | 'badge'>> =
+    notificationTitle
+      ? {
+          to: NOTIFICATION_CHANNELS_PATH,
+          badge: {
+            title: notificationTitle,
+            label: `. ${notificationTitle}`,
+            warning:
+              attention.notificationConnection !==
+              ConnectionAttentionNotificationConnection.needs_reconnect,
+          },
+        }
+      : {};
   const navSections = navigation.sections.map((section) => ({
     ...section,
     items: section.items.map(
-      (item): NavigationLink & Pick<NavItemProps, 'navKey' | 'badge'> =>
-        item.to === INTEGRATIONS_PATH
-          ? { ...item, ...integrationsItem }
-          : item.to === NOTIFICATIONS_PATH
-            ? { ...item, ...notificationsItem }
-            : item
+      (item): SidebarLink => ({
+        ...item,
+        navKey: item.to,
+        suppressActive: pinnedViewActive[item.to],
+        ...(item.to === INTEGRATIONS_PATH && integrationsItem),
+        ...(item.to === NOTIFICATIONS_PATH && notificationsItem),
+      })
     ),
   }));
+  // Pin only links visible in the current project, role and node.
+  const pinnedItems = navSections
+    .flatMap((section) => section.items)
+    .filter((item) => pinnedPages.includes(item.navKey))
+    .sort(
+      (a, b) => pinnedPages.indexOf(a.navKey) - pinnedPages.indexOf(b.navKey)
+    );
+  const groups = navSections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => !pinnedPages.includes(item.navKey)),
+    }))
+    .filter((section) => section.items.length > 0);
 
   const title = config.title || DEFAULT_TITLE;
   const titleInitial = getTitleInitial(title);
@@ -673,7 +859,10 @@ export const mainListItems = React.forwardRef<
             return (
               <div className="space-y-2 empty:hidden">
                 {projectsOn ? (
-                  <ProjectSelector collapsed={!isOpen} />
+                  <ProjectSelector
+                    collapsed={!isOpen}
+                    onNavigate={onNavItemClick}
+                  />
                 ) : (
                   <WorkspaceSelector
                     workspaces={workspaces ?? []}
@@ -736,6 +925,9 @@ export const mainListItems = React.forwardRef<
                       </SelectTrigger>
                       <RemoteNodeSelectContent nodes={selectableRemoteNodes} />
                     </Select>
+                    {isOpen && (
+                      <RemoteNodesFeedback className="mt-1.5 px-2 text-xs" />
+                    )}
                   </div>
                 )}
               </div>
@@ -789,47 +981,51 @@ export const mainListItems = React.forwardRef<
               customColor={customColor}
             />
           ))}
+          {pinnedItems.map((item) => (
+            <NavItem
+              key={item.navKey}
+              {...item}
+              isOpen={isOpen}
+              onClick={onNavItemClick}
+              customColor={customColor}
+              pinned
+              onTogglePin={() =>
+                updatePreference(
+                  'pinnedPages',
+                  pinnedPages.filter((path) => path !== item.navKey)
+                )
+              }
+            />
+          ))}
         </div>
 
-        {navSections.map((section) => {
-          const { items } = section;
-          return (
-            <div
-              key={section.key}
-              role="group"
-              aria-label={section.label}
-              className="space-y-0.5"
-            >
-              {isOpen ? (
-                <div
-                  aria-hidden="true"
-                  className={cn(
-                    'overflow-hidden whitespace-nowrap px-3 pb-1 text-xs font-medium text-muted-foreground',
-                    customColor && 'opacity-70'
-                  )}
-                >
-                  {section.label}
-                </div>
-              ) : (
-                <div
-                  aria-hidden="true"
-                  className="mx-2 mb-1.5 h-px bg-sidebar-border"
-                />
-              )}
-              {items.map((item) => (
-                <NavItem
-                  // The path, without the query a badge may add, keeps the
-                  // link, and its focus, when the badge comes and goes.
-                  key={item.navKey ?? item.to.split('?')[0]}
-                  {...item}
-                  isOpen={isOpen}
-                  onClick={onNavItemClick}
-                  customColor={customColor}
-                />
-              ))}
-            </div>
-          );
-        })}
+        {groups.length > 0 && (
+          <div className="space-y-0.5 border-t border-sidebar-border pt-3">
+            {groups.map((section) => (
+              <SidebarGroup
+                key={section.key}
+                section={section}
+                isOpen={isOpen}
+                onNavItemClick={onNavItemClick}
+                customColor={customColor}
+                onPin={(path) =>
+                  updatePreference('pinnedPages', [...pinnedPages, path])
+                }
+              />
+            ))}
+          </div>
+        )}
+
+        {navigation.administration && (
+          <div className="border-t border-sidebar-border pt-3">
+            <NavItem
+              {...navigation.administration}
+              isOpen={isOpen}
+              onClick={onNavItemClick}
+              customColor={customColor}
+            />
+          </div>
+        )}
       </nav>
 
       {/* Developer-tool Footer - Clean Controls */}

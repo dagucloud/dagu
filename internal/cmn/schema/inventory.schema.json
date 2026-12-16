@@ -86,7 +86,7 @@
       "description": "SSH user. Empty is the same as unset."
     },
     "key": {
-      "description": "Private key: a path, {\"file\": <path>}, or {\"secret\": <ref>}. An empty path is the same as unset.",
+      "description": "Private key, or the public key of a key that ssh-agent holds: a path, {\"file\": <path>}, or {\"secret\": <ref>}. An empty path is the same as unset. With neither key nor password, a node offers the default keys in ~/.ssh and the keys in ssh-agent.",
       "oneOf": [
         { "type": "string" },
         {

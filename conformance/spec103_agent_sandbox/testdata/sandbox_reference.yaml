@@ -1,9 +1,0 @@
-params:
-  - SANDBOX: "true"
-steps:
-  - id: fix
-    action: agent.run
-    with:
-      provider: claude
-      prompt: Fix the failing test.
-      sandbox: ${SANDBOX}

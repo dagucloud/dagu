@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { backfillMessages } from '@/features/backfills/messages';
 import { workspaceModules } from '@/features/workflow-workspace/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -33,6 +34,7 @@ const MODULES: Readonly<Record<string, MessageModule>> = {
   ...workspaceModules,
   backfills: backfillMessages,
   addWorker: addWorkerMessages,
+  mcpClients: mcpClientMessages,
   nodes: nodeTestMessages,
   workerNodes: workerNodeMessages,
   inventories: inventoryMessages,

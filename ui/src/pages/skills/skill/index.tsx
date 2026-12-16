@@ -24,6 +24,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CopyButton } from '@/components/ui/copy-button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import Title from '@/components/ui/title';
+import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
 import { useRequestProject } from '@/contexts/ProjectContext';
@@ -57,6 +58,7 @@ import { FileDialog } from './FileDialog';
 const MarkdownEditor = React.lazy(
   () => import('@/components/editors/MarkdownEditor')
 );
+const MarkdownPreview = React.lazy(() => import('./MarkdownPreview'));
 
 /** The text of a file and the hash of the skill version that holds it. */
 interface Loaded {
@@ -142,6 +144,8 @@ function Skill({
   const data = detail.data;
 
   const [open, setOpen] = React.useState(SKILL_FILE);
+  const [mode, setMode] = React.useState<'source' | 'preview'>('source');
+  const saveButton = React.useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = React.useState<Draft | null>(null);
   // Set when a write met another version: no write until a reload.
   const [conflict, setConflict] = React.useState(false);
@@ -181,6 +185,9 @@ function Skill({
   }
   // A draft shows only in the file that it was typed in.
   const shownDraft = draft?.path === open ? draft : null;
+  const markdown =
+    !!(shownDraft || loaded) && /\.(md|markdown|mdown|mkd)$/i.test(open);
+  const showPreview = markdown && mode === 'preview';
   const dirty = draft !== null;
   // The API refuses a file above the limit; the page says so before a save.
   const draftText = shownDraft?.text;
@@ -207,6 +214,30 @@ function Skill({
   const baseHref = useHref(skillPath(name)).replace(/\/+$/, '');
   const listPath = skillsPath(project);
   useLeaveGuardLinks({ dirty, baseHref, guard });
+
+  React.useEffect(() => {
+    // Capture before Monaco. The button owns all the save preconditions.
+    const onKeyDown = (event: KeyboardEvent) => {
+      const button = saveButton.current;
+      if (
+        !button ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey === event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== 's'
+      ) {
+        return;
+      }
+      if (button.closest('[aria-hidden="true"], [inert]')) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      button.click();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 
   const fail = (outcome: WriteFailure) => {
     if (outcome.kind === 'conflict') {
@@ -406,6 +437,7 @@ function Skill({
   if (!data) return <PageLoading />;
 
   const issues = [...data.errors, ...data.warnings];
+  const text = shownDraft?.text ?? loaded?.text ?? '';
 
   let body: React.ReactNode;
   if (open !== SKILL_FILE && openFile && !openFile.text) {
@@ -431,7 +463,7 @@ function Skill({
     body = (
       <React.Suspense fallback={<PageLoading />}>
         <MarkdownEditor
-          value={shownDraft?.text ?? loaded?.text ?? ''}
+          value={text}
           readOnly={!editable}
           onChange={(value) => {
             if (value === undefined || !loaded || !editable) return;
@@ -575,9 +607,29 @@ function Skill({
 
         <section className="card-obsidian flex min-w-0 flex-col">
           <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
-            <span className="min-w-0 flex-1 break-all font-mono text-xs">
+            <span className="min-w-0 basis-full break-all font-mono text-xs sm:flex-[1_1_9rem]">
               {open}
             </span>
+            {markdown && (
+              <ToggleGroup aria-label={open}>
+                <ToggleButton
+                  value="source"
+                  groupValue={mode}
+                  className="h-6 px-2"
+                  onClick={() => setMode('source')}
+                >
+                  {canWrite ? ts('Edit') : ts('Source')}
+                </ToggleButton>
+                <ToggleButton
+                  value="preview"
+                  groupValue={mode}
+                  className="h-6 px-2"
+                  onClick={() => setMode('preview')}
+                >
+                  {ts('Preview')}
+                </ToggleButton>
+              </ToggleGroup>
+            )}
             {draftTooLarge && (
               <span role="alert" className="text-xs text-destructive">
                 {ts('A file can hold at most {max}.', {
@@ -600,8 +652,11 @@ function Skill({
                 )}
                 {(open === SKILL_FILE || openFile?.text) && (
                   <Button
+                    ref={saveButton}
                     size="xs"
                     variant="primary"
+                    aria-keyshortcuts="Meta+S Control+S"
+                    title={ts('Save changes (Ctrl+S / Cmd+S)')}
                     disabled={!shownDraft || !editable || draftTooLarge}
                     onClick={() => void save()}
                   >
@@ -610,7 +665,7 @@ function Skill({
                   </Button>
                 )}
                 {open !== SKILL_FILE && openFile && (
-                  <>
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="xs"
                       disabled={!canChange}
@@ -632,12 +687,31 @@ function Skill({
                       <Trash2 />
                       {ts('Delete file')}
                     </Button>
-                  </>
+                  </div>
                 )}
               </>
             )}
           </div>
-          <div className="h-[60vh] min-h-[320px]">{body}</div>
+          <div className="h-[60vh] min-h-[320px]">
+            {/* Keep the editor mounted so preview preserves selection and undo. */}
+            <div hidden={showPreview} className="h-full">
+              {body}
+            </div>
+            {showPreview && (
+              <div key={open} className="h-full overflow-auto break-words p-5">
+                <React.Suspense fallback={<PageLoading />}>
+                  <MarkdownPreview
+                    key={data.hash}
+                    content={text}
+                    target={target}
+                    current={open}
+                    files={data.files}
+                    onOpen={openPath}
+                  />
+                </React.Suspense>
+              </div>
+            )}
+          </div>
         </section>
       </div>
 

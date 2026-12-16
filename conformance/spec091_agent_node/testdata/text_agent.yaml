@@ -1,0 +1,12 @@
+working_dir: .
+harnesses:
+  reader:
+    binary: cat
+    prompt_mode: stdin
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    with:
+      provider: reader
+      prompt: Review the notes.

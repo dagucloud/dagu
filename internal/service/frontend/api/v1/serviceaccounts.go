@@ -282,11 +282,11 @@ func (a *API) CreateServiceAccountKey(ctx context.Context, request api.CreateSer
 		ExpiresAt:       request.Body.ExpiresAt,
 		// Another process may have changed the account since the check
 		// above, so the account as stored when the key is written decides.
-		Check: func(ctx context.Context, account *auth.ServiceAccount) error {
+		Check: func(_ context.Context, account *auth.ServiceAccount) error {
 			if !manager.managesAccount(account) {
 				return serviceAccountNotFoundError()
 			}
-			return a.requireCommunityAPIKeyLimit(ctx)
+			return nil
 		},
 	}, currentUser.ID)
 	if errors.Is(err, auth.ErrServiceAccountKeyLimit) {

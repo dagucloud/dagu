@@ -48,23 +48,26 @@ func claudeBridge(t *testing.T, p *project) string {
 	return secret
 }
 
-// codexBridgeSetting matches the setting of the tool bridge in the arguments
-// of codex, and gives its URL and the time limit of a call in seconds.
+// codexBridgeSetting matches the setting of the tool bridge in the config
+// profile of codex, and gives its URL and the time limit of a call in
+// seconds.
 var codexBridgeSetting = regexp.MustCompile(`^mcp_servers\.dagu=\{url="([^"]+)",bearer_token_env_var="TOOL_BRIDGE_AUTH",required=true,default_tools_approval_mode="approve",tool_timeout_sec=([0-9]+)\}$`)
 
 // codexBridge checks how attempt 1 of codex got the tool bridge, and returns
 // its secret, which the fake keeps in bridge_secret.txt when it called the
-// bridge. The arguments have the server dagu after the settings of every
+// bridge. The profile has the server dagu after the settings of every
 // attempt, and its secret is in the variable that the setting names.
 func codexBridge(t *testing.T, p *project) string {
 	t.Helper()
-	argv := p.argv(1)
-	at := slices.IndexFunc(argv, codexBridgeSetting.MatchString)
-	require.Positive(t, at, "the server of the bridge in %q", argv)
-	match := codexBridgeSetting.FindStringSubmatch(argv[at])
+	profile := codexProfileOf(p)
+	at := slices.IndexFunc(profile, codexBridgeSetting.MatchString)
+	require.Positive(t, at, "the server of the bridge in %q", profile)
+	match := codexBridgeSetting.FindStringSubmatch(profile[at])
 	require.Regexp(t, bridgeURL, match[1])
 	require.Equal(t, "31536000", match[2], "a step with no timeout gives a call the ceiling of one year")
-	require.Equal(t, codexArgs(t, argv, "gpt-5", false, "--config", argv[at]), argv)
+	require.Equal(t, codexProfile(t, profile, profile[at]), profile)
+	argv := p.argv(1)
+	require.Equal(t, codexArgs(t, argv, "gpt-5"), argv)
 	require.Contains(t, strings.Split(p.file("env.1.txt"), "\n"), "TOOL_BRIDGE_AUTH")
 	data, err := fileutil.ReadFile(p.dagu.ProjectPath("bridge_secret.txt"))
 	if err != nil {
@@ -87,19 +90,15 @@ func TestBridge(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		fixture, dag string
-		codex        bool
 		// secret checks how the CLI got the bridge, and returns its secret.
 		secret func(t *testing.T, p *project) string
 	}{
-		{"bridge.yaml", "bridge", false, claudeBridge},
-		{"codex_bridge.yaml", "codex_bridge", true, codexBridge},
+		{"bridge.yaml", "bridge", claudeBridge},
+		{"codex_bridge.yaml", "codex_bridge", codexBridge},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
-			if tc.codex {
-				skipCodexLaunch(t)
-			}
-			p := newProject(t)
+			p := newProject(t, "claude", "codex")
 			result := p.start(tc.fixture)
 			result.ExpectExitCode(0)
 			secret := tc.secret(t, p)
@@ -169,27 +168,23 @@ func TestBridgeUnavailable(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		fixture string
-		codex   bool
 		// config checks how the CLI got the bridge.
 		config func(t *testing.T, p *project)
 	}{
-		{"bridge_unreached.yaml", false, func(t *testing.T, p *project) {
+		{"bridge_unreached.yaml", func(t *testing.T, p *project) {
 			// A step with DAG tools and no built-in tool allows only the tools
 			// of the bridge.
 			argv := p.argv(1)
 			require.Equal(t, []string{"--tools", "", "--allowedTools", "mcp__dagu__lookup"}, toolFlags(t, argv))
 			require.NoFileExists(t, flagValue(t, argv, "--mcp-config"), "the MCP config ends with the attempt")
 		}},
-		{"codex_bridge_unreached.yaml", true, func(t *testing.T, p *project) {
+		{"codex_bridge_unreached.yaml", func(t *testing.T, p *project) {
 			require.Empty(t, codexBridge(t, p), "the CLI did not call the bridge")
 		}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
-			if tc.codex {
-				skipCodexLaunch(t)
-			}
-			p := newProject(t)
+			p := newProject(t, "claude", "codex")
 			result := p.start(tc.fixture)
 			result.ExpectExitCode(1)
 			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error (bridge_unavailable)")
@@ -206,27 +201,26 @@ func TestBridgeUnavailable(t *testing.T) {
 // the call (Spec 091 §Tool bridge of codex).
 func TestCodexBridgeTimeout(t *testing.T) {
 	t.Parallel()
-	skipCodexLaunch(t)
-	p := newProject(t)
+	p := newProject(t, "codex")
 	start := time.Now()
 	result := p.start("codex_bridge_timeout.yaml")
 	result.ExpectNonZeroExitCode()
 	require.Contains(t, result.Stdout()+result.Stderr(), "step timed out")
 	require.Less(t, time.Since(start), time.Minute, "the child run did not sleep to its end")
-	argv := p.argv(1)
-	at := slices.IndexFunc(argv, codexBridgeSetting.MatchString)
-	require.Positive(t, at, "the server of the bridge in %q", argv)
-	require.Equal(t, "15", codexBridgeSetting.FindStringSubmatch(argv[at])[2])
+	profile := codexProfileOf(p)
+	at := slices.IndexFunc(profile, codexBridgeSetting.MatchString)
+	require.Positive(t, at, "the server of the bridge in %q", profile)
+	require.Equal(t, "15", codexBridgeSetting.FindStringSubmatch(profile[at])[2])
 	child := p.node("slow", "nap")
 	require.Equal(t, ir.NodeAborted, child.Status, "the stop of the step ended the child run")
 }
 
 // Each DAG of dags gets the checks of a tool DAG when the step starts, and
 // a DAG that fails one fails the step before its CLI starts, with the path
-// of its entry: an input that the entry leaves to the agent, a step that is
-// not a command step of this host or has approval, type: agent, a file that
-// holds another DAG, and a child run that would go to a worker. The step
-// before it runs, so the run was admitted (Spec 091 §Status).
+// of its entry: a step that is not a command step of this host or has
+// approval, type: agent, a file that holds another DAG, and a child run that
+// would go to a worker. The step before it runs, so the run was admitted
+// (Spec 091 §Status).
 func TestBridgeToolDAGChecks(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -234,11 +228,6 @@ func TestBridgeToolDAGChecks(t *testing.T) {
 		// tool is the file of the DAG tool that the step names.
 		tool, want string
 	}{
-		{"input left to the agent", `
-params: [TICKET]
-steps:
-  - run: echo ticket
-`, `the entry does not fix the input "TICKET", which the agent would set`},
 		{"not a command step", `
 steps:
   - id: fetch
@@ -283,7 +272,7 @@ steps:
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude")
 			p.dagu.WriteFile("tool.yaml", tc.tool)
 			p.start("tool_checks.yaml").ExpectNonZeroExitCode()
 			require.Equal(t, ir.NodeSucceeded, p.node("tool_checks", "prepare").Status)
@@ -295,30 +284,49 @@ steps:
 	}
 }
 
-// A call of a DAG tool with arguments gets an error result and runs no child
-// run, and the step goes on: a call without arguments runs the tool DAG
-// (Spec 091 §Status).
+// An input that the entry of dags leaves to the agent is in the schema of
+// tools/list, and the argument of the agent for it reaches the tool DAG as
+// a param of its child run (Spec 090 §params). A call whose argument holds
+// the secret of the bridge gets an error result and starts no child run, so
+// the secret reaches no file of the run.
 func TestBridgeCallWithArguments(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
-	p.start("bridge_arguments.yaml").ExpectExitCode(0)
+	p := newProject(t, "claude")
+	result := p.start("bridge_arguments.yaml")
+	result.ExpectExitCode(0)
 
 	var bridge struct {
+		Tools []struct {
+			InputSchema struct {
+				Properties map[string]any `json:"properties"`
+			} `json:"inputSchema"`
+		} `json:"tools"`
 		Calls []struct {
-			IsError bool   `json:"isError"`
-			Text    string `json:"text"`
+			Args    map[string]any `json:"args"`
+			IsError bool           `json:"isError"`
+			Text    string         `json:"text"`
 		} `json:"calls"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(p.file("bridge.json")), &bridge))
+	require.Len(t, bridge.Tools, 1)
+	require.Contains(t, bridge.Tools[0].InputSchema.Properties, "TICKET")
 	require.Len(t, bridge.Calls, 2)
-	require.True(t, bridge.Calls[0].IsError)
-	require.True(t, strings.HasPrefix(bridge.Calls[0].Text, "tool call refused: a tool of agent.run takes no arguments"), bridge.Calls[0].Text)
-	require.False(t, bridge.Calls[1].IsError, bridge.Calls[1].Text)
-	require.JSONEq(t, `{"ANSWER":"ticket t-42"}`, bridge.Calls[1].Text)
-	// Each run of lookup appends a line to lookup.runs.
-	p.dagu.ExpectTextFileContent("lookup.runs", "ran\n")
+	require.False(t, bridge.Calls[0].IsError, bridge.Calls[0].Text)
+	require.JSONEq(t, `{"ANSWER":"ticket t-1"}`, bridge.Calls[0].Text)
+	require.True(t, bridge.Calls[1].IsError)
+	require.Equal(t, "tool call refused: the arguments hold a secret of the run or of the attempt", bridge.Calls[1].Text)
 
 	children := p.node("bridge_arguments", "review").SubRuns
-	require.Len(t, children, 1, "only the call without arguments ran a child run")
+	require.Len(t, children, 1, "the refused call started no child run")
 	require.Equal(t, "lookup", children[0].DAGName)
+
+	// The copies that the fake keeps hold the secret; no file of Dagu does.
+	secret, ok := bridge.Calls[1].Args["TICKET"].(string)
+	require.True(t, ok)
+	require.Regexp(t, bridgeSecret, secret)
+	for _, name := range []string{"bridge.json", "mcp.1.json"} {
+		require.NoError(t, fileutil.Remove(p.dagu.ProjectPath(name)))
+	}
+	require.NotContains(t, result.Stdout()+result.Stderr(), secret)
+	p.expectNotInFiles(secret)
 }

@@ -582,8 +582,10 @@ new project, and its runs stay in the old one.
 ### UI
 
 - The workspace selector becomes a project selector. It lists the projects
-  the user can see by display name, and appears only when the user can see
-  more than one. A single-project install looks as it does today.
+  the user can see by display name. A user who is not an admin sees it only
+  when they can see more than one, so a single-project install looks to
+  them as it does today. An admin always sees it, with items to create a
+  project and to open the projects page.
 - After v3.0, the selector also offers All projects for the run list,
   failures, and the dashboard, so a person on call for several projects
   finds every failure in one place. It shows only the projects the user can
@@ -1055,7 +1057,8 @@ Criteria 23 and 24 apply from the release that ships the feature.
     which reads the default project's base config first.
 20. A display name takes any text up to 200 characters, and changing it
     moves nothing.
-21. A user who can see one project sees no project selector.
+21. A user who is not an admin and can see one project sees no project
+    selector. An admin always sees it and can create a project from it.
 22. Every user can read library DAGs on the Library page, and only admins
     change them.
 23. Moving a DAG to another project keeps its runs, logs, and state, and

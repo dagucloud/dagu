@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -44,9 +45,6 @@ export const baseGerman = {
   'Incident routing': 'Störungs-Weiterleitung',
   'Open and resolve incidents when workflows fail.':
     'Störungen öffnen und schließen, wenn Abläufe scheitern.',
-  'More API keys': 'Mehr API-Schlüssel',
-  'Create API keys beyond the Community limit of two.':
-    'Mehr als die zwei API-Schlüssel der Community-Version anlegen.',
   'License status updated.': 'Lizenzstatus aktualisiert.',
   Included: 'Enthalten',
   'Setup guide': 'Einrichtungsanleitung',
@@ -406,8 +404,6 @@ export const baseGerman = {
     'Wählen, wie sich Anfragen an diesem Webhook anmelden. Mit HMAC müssen Aufrufer senden:',
   'Choose visible columns and arrange their display order.':
     'Sichtbare Spalten wählen und anordnen.',
-  Cleanup: 'Aufräumen',
-  'Cleanup Missing Items': 'Fehlende Einträge aufräumen',
   Clear: 'Leeren',
   'Clear all': 'Alles löschen',
   'Clear all filters': 'Alle Filter löschen',
@@ -443,8 +439,6 @@ export const baseGerman = {
   'Commit Message': 'Commit-Nachricht',
   community: 'Community',
   'Community Edition': 'Community Edition',
-  'Community installs can manage up to 2 API keys.':
-    'Community-Installationen können bis zu 2 API-Schlüssel verwalten.',
   'Complete task': 'Aufgabe erledigen',
   completed: 'erledigt',
   'Page not found': 'Seite nicht gefunden',
@@ -620,15 +614,10 @@ export const baseGerman = {
   'Delete (': 'Löschen (',
   'Delete all missing': 'Alle fehlenden löschen',
   'Delete all missing items': 'Alle fehlenden Einträge löschen',
-  'Delete all missing items from remote repository':
-    'Alle fehlenden Einträge im entfernten Repository löschen',
   'Delete destination': 'Ziel löschen',
   'Delete entry': 'Eintrag löschen',
-  'Delete from remote': 'Entfernt löschen',
-  'Delete from Remote': 'Entfernt löschen',
   'Delete incident connection': 'Störungs-Verbindung löschen',
   'Delete incident connection?': 'Störungs-Verbindung löschen?',
-  'Delete missing': 'Fehlende löschen',
   'Delete profile': 'Profil löschen',
   'Delete remote node': 'Entfernten Knoten löschen',
   'Delete request accepted': 'Löschanfrage angenommen',
@@ -675,7 +664,6 @@ export const baseGerman = {
   'Discard & Reload': 'Verwerfen & neu laden',
   'Discard & Reload:': 'Verwerfen & neu laden:',
   'Discard changes': 'Änderungen verwerfen',
-  'Discard Changes': 'Änderungen verwerfen',
   'Discard local changes to': 'Lokale Änderungen verwerfen an',
   'Disk Usage': 'Plattenbelegung',
   'Dismiss license expiry notification': 'Hinweis zum Lizenzablauf ausblenden',
@@ -732,8 +720,6 @@ export const baseGerman = {
   Enqueue: 'Einreihen',
   'Enqueue workflow': 'Ablauf einreihen',
   'Enqueuing...': 'Wird eingereiht …',
-  'Enter a commit message for this change.':
-    'Commit-Nachricht für diese Änderung eingeben.',
   'Enter a new path for the Wiki page.':
     'Neuen Pfad für die Wiki-Seite eingeben.',
   'Enter a path for the new Wiki page. Use / for directories.':
@@ -778,8 +764,6 @@ export const baseGerman = {
   'Execution history was not found.': 'Ausführungsverlauf nicht gefunden.',
   'Execution:': 'Ausführung:',
   Executions: 'Ausführungen',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    'Vorhandene Schlüssel bleiben aktiv; neue lassen sich erst anlegen, wenn überzählige widerrufen sind oder eine Lizenz eingerichtet ist.',
   'Existing open incidents still resolve when the workflow recovers.':
     'Offene Störungen werden trotzdem geschlossen, wenn der Ablauf wieder läuft.',
   'exit codes:': 'Exit-Codes:',
@@ -823,7 +807,6 @@ export const baseGerman = {
   'Filter by Run ID...': 'Nach Lauf-ID filtern …',
   'Filter by tags': 'Nach Tags filtern',
   'Filter by workflow name...': 'Nach Ablaufname filtern …',
-  'Filter items by status': 'Einträge nach Status filtern',
   'Filter outputs by key or value...':
     'Ausgaben nach Schlüssel oder Wert filtern …',
   Filters: 'Filter',
@@ -837,10 +820,7 @@ export const baseGerman = {
   'Folders first': 'Ordner zuerst',
   'Force move (override conflicts)':
     'Verschieben erzwingen (Konflikte überschreiben)',
-  'Force publish (override conflict)':
-    'Veröffentlichen erzwingen (Konflikt überschreiben)',
   Forget: 'Vergessen',
-  'Forget Sync Item': 'Abgleich-Eintrag vergessen',
   Format: 'Format',
   from: 'von',
   From: 'Von',
@@ -857,8 +837,6 @@ export const baseGerman = {
   'Full view': 'Vollansicht',
   'Generate HMAC': 'HMAC erzeugen',
   'Git Sync': 'Git-Abgleich',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Der Git-Abgleich gleicht Ablauf-Definitionen und Wiki-Seiten mit einem entfernten Git-Repository ab. Einrichten in den Server-Einstellungen.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Vorgaben des Projekts {project}, die seine Abläufe erben',
@@ -965,7 +943,6 @@ export const baseGerman = {
   'Interval (days per row)': 'Abstand (Tage je Zeile)',
   'is available as': 'ist verfügbar als',
   item: 'Eintrag',
-  Item: 'Eintrag',
   'items? This cannot be undone.':
     'Einträge? Das lässt sich nicht rückgängig machen.',
   Iteration: 'Durchgang',
@@ -981,7 +958,6 @@ export const baseGerman = {
   'Last 7 days': 'Letzte 7 Tage',
   'Last Run': 'Letzter Lauf',
   'Last secret rotation:': 'Letzter Geheimnis-Wechsel:',
-  'Last Sync': 'Letzter Abgleich',
   'Last Triggered': 'Zuletzt ausgelöst',
   'Last triggered:': 'Zuletzt ausgelöst:',
   'Last updated:': 'Zuletzt aktualisiert:',
@@ -1225,7 +1201,6 @@ export const baseGerman = {
   'Terminal is turned off': 'Terminal ist abgeschaltet',
   'Set {setting} on the server to enable it.':
     'Zum Einschalten {setting} auf dem Server setzen.',
-  'Git sync is not configured': 'Git-Abgleich ist nicht eingerichtet',
   'No active queues': 'Keine aktiven Warteschlangen',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     'Hier erscheinen die in der Serverkonfiguration definierten Warteschlangen sowie jede mit laufenden oder wartenden Läufen.',
@@ -1427,8 +1402,6 @@ export const baseGerman = {
   'Provider Ref': 'Anbieter-Verweis',
   Public: 'Öffentlich',
   Publish: 'Veröffentlichen',
-  'Publishing...': 'Wird veröffentlicht …',
-  Push: 'Push',
   Queue: 'Warteschlange',
   'Queue name is missing.': 'Name der Warteschlange fehlt.',
   queued: 'wartend',
@@ -1634,8 +1607,8 @@ export const baseGerman = {
     'Die Listenform von tools ist veraltet. Eine Änderung hier schreibt sie als dags um.',
   'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
     'Diese DAG-Werkzeuge teilen YAML über einen Anker, einen Alias oder einen Merge-Schlüssel. Bearbeite sie in YAML.',
-  'Only the agent CLI claude can use MCP servers in this version of Dagu.':
-    'In dieser Version von Dagu kann nur die Agent-CLI claude MCP-Server verwenden.',
+  'This agent CLI cannot use MCP servers.':
+    'Diese Agent-CLI kann keine MCP-Server verwenden.',
   'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
     'Diese MCP-Server teilen YAML über einen Anker oder Alias. Bearbeite sie in YAML.',
   'System message': 'Systemnachricht',
@@ -1682,8 +1655,6 @@ export const baseGerman = {
     'Die Agent-CLI {provider} hat keine integrierten Tools.',
   'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
     'Diese integrierten Tools teilen YAML über einen Anker oder Alias. Bearbeite sie in YAML.',
-  'The agent CLI runs as a restricted user, on a host or worker with a sandbox.':
-    'Die Agent-CLI läuft als eingeschränkter Benutzer auf einem Host oder Worker mit Sandbox.',
   'Require a specific output format': 'Ein bestimmtes Ausgabeformat verlangen',
   'The answer takes the shape of a JSON schema, written as YAML.':
     'Die Antwort hat die Form eines JSON-Schemas, in YAML geschrieben.',
@@ -1852,7 +1823,6 @@ export const baseGerman = {
   'Tools of {step}': 'Werkzeuge von {step}',
   'Skills of {step}': 'Skills von {step}',
   'From the llm block of the DAG': 'Aus dem llm-Block des DAG',
-  'Runs in the sandbox': 'Läuft in der Sandbox',
   'Search for an action': 'Nach einer Aktion suchen',
   'Recently used': 'Zuletzt verwendet',
   Popular: 'Beliebt',
@@ -1893,8 +1863,6 @@ export const baseGerman = {
   Remove: 'Entfernen',
   'Remove this run from the queue': 'Diesen Lauf aus der Warteschlange nehmen',
   'Remove incident connection': 'Störungs-Verbindung entfernen',
-  'Remove missing items from sync tracking':
-    'Fehlende Einträge aus dem Abgleich entfernen',
   'Remove the license from this machine and return to community mode.':
     'Lizenz von diesem Rechner entfernen und zum Community-Modus zurückkehren.',
   'Remove this workflow override and inherit the project notification rules?':
@@ -2067,9 +2035,7 @@ export const baseGerman = {
   Search: 'Suche',
   'Search by ID or labels...': 'Nach ID oder Labels suchen …',
   'Search workflows...': 'Abläufe durchsuchen …',
-  'Search git sync items': 'Git-Abgleich-Einträge durchsuchen',
   'Search in loaded lines...': 'In geladenen Zeilen suchen …',
-  'Search items...': 'Einträge durchsuchen …',
   'Search queues...': 'Warteschlangen durchsuchen …',
   'Search scope': 'Suchbereich',
   'Search text...': 'Text suchen …',
@@ -2105,7 +2071,6 @@ export const baseGerman = {
   selected: 'gewählt',
   'selected DAG run': 'gewählter Lauf',
   'Selected workspaces': 'Gewählte Arbeitsbereiche',
-  'Selected:': 'Gewählt:',
   'Send Incidents To': 'Störungen senden an',
   'Send notifications when this workflow is':
     'Benachrichtigen, wenn dieser Ablauf',
@@ -2277,7 +2242,6 @@ export const baseGerman = {
     'Die Seite hat sich seit dem Öffnen dieses Tabs vielleicht geändert. Für die neueste Fassung neu laden.',
   'The refresh token must have been granted with offline access and the https://mail.google.com/ scope.':
     'Das Refresh-Token muss mit Offline-Zugriff und dem Bereich https://mail.google.com/ erteilt worden sein.',
-  'The remote file was deleted.': 'Die entfernte Datei wurde gelöscht.',
   'The selected workflow definition files will be removed.':
     'Die gewählten Ablauf-Definitionsdateien werden entfernt.',
   'The step failed without an error message.':
@@ -2421,7 +2385,6 @@ export const baseGerman = {
   'View artifacts': 'Artefakte ansehen',
   'View DAG': 'DAG ansehen',
   'View workflow definition': 'Ablauf-Definition ansehen',
-  'View diff': 'Unterschiede ansehen',
   'View license status and activate a Dagu license or trial key.':
     'Lizenzstatus ansehen und eine Dagu-Lizenz oder einen Testschlüssel aktivieren.',
   'View mode': 'Ansichtsmodus',
@@ -2622,7 +2585,6 @@ export const baseGerman = {
     '{name} wirklich löschen? Das lässt sich nicht rückgängig machen.',
   'Are you sure you want to delete the webhook for "{name}"? Any applications using this token will immediately lose access.':
     'Webhook für "{name}" wirklich löschen? Anwendungen mit diesem Token verlieren sofort den Zugriff.',
-  'Cleaning up...': 'Wird aufgeräumt …',
   delete: 'löschen',
   retry: 'wiederholen',
   reschedule: 'neu einplanen',
@@ -2684,7 +2646,6 @@ export const baseGerman = {
   'Dequeue {count} Runs': '{count} Läufe herausnehmen',
   'Environment variable is supplied by a run':
     'Umgebungsvariable kommt aus einem Lauf',
-  'Every {count} seconds': 'Alle {count} Sekunden',
   executable: 'ausführbar',
   'Full access including user management':
     'Vollzugriff einschließlich Benutzerverwaltung',
@@ -2704,12 +2665,7 @@ export const baseGerman = {
     'Mehrfache Ausführung: {count} Unterläufe',
   'Multiple executions: {visible} of {total} sub DAG runs':
     'Mehrfache Ausführung: {visible} von {total} Unterläufen',
-  'No {type}': 'Keine {type}',
   'No Wiki pages found': 'Keine Wiki-Seiten gefunden',
-  'No {type} matching "{query}"': 'Keine {type} passend zu "{query}"',
-  'No {type} with {status} status': 'Keine {type} mit Status {status}',
-  'No {type} with {status} status matching "{query}"':
-    'Keine {type} mit Status {status} passend zu "{query}"',
   Operator: 'Operator',
   operator: 'Operator',
   'Output name is not declared': 'Ausgabename ist nicht deklariert',
@@ -2733,7 +2689,6 @@ export const baseGerman = {
   'Script: {name}': 'Skript: {name}',
   'Secret configured': 'Geheimnis eingerichtet',
   'Secret configured ({preview})': 'Geheimnis eingerichtet ({preview})',
-  'Select all {type}': 'Alle {type} wählen',
   'Select {name} {runId}': '{name} {runId} wählen',
   'Step references its own output': 'Schritt verweist auf seine eigene Ausgabe',
   'Sibling Properties ({count})': 'Benachbarte Eigenschaften ({count})',
@@ -2774,7 +2729,6 @@ export const baseGerman = {
   '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
     '„{name}“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Läufe sind nicht betroffen.',
   attachment: 'Anhang',
-  attachments: 'Anhänge',
   calendar: 'Kalender',
   calendars: 'Kalender',
   'Audit ID': 'Prüf-ID',
@@ -2788,9 +2742,6 @@ export const baseGerman = {
   missing: 'fehlt',
   'Resource type': 'Ressourcentyp',
   Review: 'Prüfen',
-  'supporting file': 'Zusatzdatei',
-  'supporting files': 'Zusatzdateien',
-  Unpublished: 'Unveröffentlicht',
   wiki: 'Wiki',
   'Wiki page': 'Wiki-Seite',
   'Wiki page management is not available on this server.':
@@ -2834,8 +2785,6 @@ export const baseGerman = {
   'Auto-refresh is disabled after loading older events':
     'Automatisches Aktualisieren ist nach dem Laden älterer Ereignisse aus',
   'Write permission required': 'Schreibrecht nötig',
-  'Push disabled in read-only mode': 'Push im Nur-Lese-Modus abgeschaltet',
-  'Publish {count} selected': '{count} gewählte veröffentlichen',
   'Your Dagu {license} has expired. Features will be disabled on {date}. Please {action}.':
     'Deine Dagu-{license} ist abgelaufen. Funktionen werden am {date} abgeschaltet. Bitte {action}.',
   'Your Dagu {license} {expiry}! Please {action} to keep licensed features.':
@@ -2956,9 +2905,7 @@ export const baseGerman = {
   'Delete {count} sync item': '{count} Abgleich-Eintrag löschen',
   'Delete {count} sync items': '{count} Abgleich-Einträge löschen',
   'Update {item}': '{item} aktualisieren',
-  'Batch update': 'Sammeländerung',
   'Publish {item}': '{item} veröffentlichen',
-  'Delete {count} selected': '{count} gewählte löschen',
   'Leave blank to keep existing routing key':
     'Leer lassen, um den vorhandenen Routing-Schlüssel zu behalten',
   'Paste routing key': 'Routing-Schlüssel einfügen',
@@ -3202,10 +3149,6 @@ export const baseGerman = {
   'Connect and start trial': 'Verbinden und Testphase starten',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console überwacht diesen Server nicht mehr, sein kostenloser Platz wird für einen anderen Server frei.',
-  'The Free plan supports up to 2 API keys.':
-    'Der kostenlose Tarif erlaubt bis zu 2 API-Schlüssel.',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    'Vorhandene Schlüssel bleiben aktiv. Einen widerrufen, um einen neuen anzulegen, oder auf Team bzw. Pro wechseln.',
   'Public URL': 'Öffentliche URL',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     'Webhooks von Internetdiensten wie GitHub oder Stripe über die Dagu Cloud empfangen. Ist dieser Server offline, warten Zustellungen dort bis zu 7 Tage.',
@@ -3362,11 +3305,14 @@ export const baseGerman = {
     'Schritte in YAML definieren. Jeder Schritt führt einen Befehl aus.',
   'Open Workflows': 'Abläufe öffnen',
   'Scheduling guide': 'Anleitung Zeitpläne',
+  'Sync workflows with Git': 'Workflows mit Git synchronisieren',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'Bewahren Sie DAGs und Wiki-Seiten in einem Git-Repository auf, etwa auf GitHub: Pullen Sie Änderungen daraus, und veröffentlichen Sie hier vorgenommene Änderungen als Commits.',
+  'Set up Git sync': 'Git-Sync einrichten',
   'Connect an account': 'Konto verbinden',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Melden Sie sich einmal bei einem OAuth-Konto an, damit Abläufe seine APIs und MCP-Tools über seinen Namen aufrufen.',
   'Open Connections': 'Verbindungen öffnen',
-  'Connect an MCP client': 'MCP-Client verbinden',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     'Das mitgelieferte Beispiel simuliert einen instabilen API-Aufruf: Er schlägt einmal fehl und gelingt beim automatischen erneuten Versuch.',
   'Open the sample': 'Beispiel öffnen',
@@ -3379,11 +3325,8 @@ export const baseGerman = {
     'Überwacht diesen Server von außen: benachrichtigt, wenn er ausfällt oder ein Workflow fehlschlägt.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'Dieser Server sendet Fehler selbst an Slack, Teams, Telegram, E-Mail oder einen Webhook.',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    'Clients, die diesen Server erreichen, etwa Claude Code, verbinden sich mit einem API-Schlüssel.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     'Clients überall, etwa ChatGPT, verbinden sich über Dagu Cloud mit OAuth. Kein offener Port und keine öffentliche IP.',
-  'Create an API key': 'API-Schlüssel erstellen',
   'Set up remote MCP': 'Remote-MCP einrichten',
   'Create a workflow': 'Workflow erstellen',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3445,6 +3388,8 @@ export const baseGerman = {
     'Diese Einstellungen des Arbeitsbereichs gelten dann nicht mehr; auf Arbeitsbereiche beschränkte Benutzer und API-Schlüssel werden zu Betrachtern.',
   'Have feedback? Comment on the GitHub issue.':
     'Rückmeldung? Im GitHub-Issue kommentieren.',
+  'Remote nodes are under review.': 'Entfernte Knoten werden überprüft.',
+  'Tell us how you use them.': 'Erzählen Sie uns, wie Sie sie nutzen.',
   'Base config': 'Grundkonfiguration',
   'Profile entry': 'Profileintrag',
   'Notification route': 'Benachrichtigungsweg',
@@ -3640,6 +3585,9 @@ export const baseGerman = {
   'Key secret': 'Schlüssel-Geheimnis',
   'Password secret': 'Passwort-Geheimnis',
   'Passphrase secret': 'Passphrase-Geheimnis',
+  'Signs in with': 'Anmeldung mit',
+  'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects':
+    'Standardschlüssel in ~/.ssh, dann die Schlüssel in ssh-agent, des verbindenden Hosts',
   'Host key': 'Host-Schlüssel',
   'Strict checking': 'Strenge Prüfung',
   'Off: any key is accepted': 'Aus: jeder Schlüssel wird angenommen',
@@ -3708,6 +3656,7 @@ export const german = {
   ...workspaceMessages.de,
   ...backfillMessages.de,
   ...addWorkerMessages.de,
+  ...mcpClientMessages.de,
   ...nodeTestMessages.de,
   ...workerNodeMessages.de,
   ...workerAdminMessages.de,

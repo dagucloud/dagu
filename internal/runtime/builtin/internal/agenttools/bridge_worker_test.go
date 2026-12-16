@@ -5,7 +5,6 @@ package agenttools_test
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -23,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
@@ -57,9 +55,6 @@ func TestBridgeRecordsChildRunsOnWorker(t *testing.T) {
 		ctx = runctx.NewContext(ctx, &ir.DAG{Name: "parent", LocalDAGs: map[string]*ir.DAG{"lookup": tool}}, root.ID, dir,
 			runctx.WithRootDAGRun(root), runctx.WithWorkDir(dir))
 		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
-		step, err := sandbox.Begin(ctx, sandbox.Request{StepName: "ask", Log: io.Discard})
-		require.NoError(t, err)
-		ctx = sandbox.WithStep(ctx, step)
 
 		registry, err := agenttools.BuildAgentToolRegistry(ctx, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}, nil)
 		require.NoError(t, err)

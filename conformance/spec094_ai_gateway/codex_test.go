@@ -4,7 +4,6 @@
 package spec094_ai_gateway_test
 
 import (
-	"runtime"
 	"strings"
 	"testing"
 
@@ -15,16 +14,6 @@ import (
 )
 
 var fakeCodex = fakeCLI("codex")
-
-// skipCodexAgentRun skips an agent.run case of codex on Windows, where this
-// version refuses such a step before its CLI starts (Spec 091 §Status). The
-// harness.run cases of codex run there as before.
-func skipCodexAgentRun(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip(`this version does not run the provider "codex" of agent.run on Windows`)
-	}
-}
 
 // codexHome is gatewayHome for the model connection openai-team, which
 // serves openai-responses with a bearer key.
@@ -46,9 +35,10 @@ func codexEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
 }
 
 // expectCodexCLI checks what the fake codex saw: the relay as the base URL
-// of the provider dagu, the relay secret as its only key, an empty
-// CODEX_HOME of the attempt that is gone once it ends, and no route or key
-// of the environment. It returns the relay secret.
+// of the provider dagu, which retries no request, the relay secret as its
+// only key, a CODEX_HOME of the attempt that holds only its config and is
+// gone once it ends, and no route or key of the environment. It returns the
+// relay secret.
 func expectCodexCLI(t *testing.T, dagu *harness.Runner) string {
 	t.Helper()
 	cli := cliValues(t, dagu)
@@ -59,9 +49,12 @@ func expectCodexCLI(t *testing.T, dagu *harness.Runner) string {
 		require.Empty(t, cli[name], name)
 	}
 	require.NotEqual(t, dagu.ProjectPath("user-codex-home"), cli["CODEX_HOME"])
-	require.Equal(t, "0", cli["config_entries"], "CODEX_HOME holds no login and no config")
+	require.Contains(t, []string{"config.toml", "config.toml,dagu.config.toml"}, cli["config_entries"],
+		"CODEX_HOME holds no login and only the config of the attempt")
 	require.NoDirExists(t, cli["CODEX_HOME"], "CODEX_HOME ends with the attempt")
-	require.Contains(t, cli["args"], `--config model_reasoning_effort="high" --config model_provider="dagu" --config model_providers.dagu=`)
+	require.True(t, strings.HasPrefix(cli["config"], `model_reasoning_effort="high" model_provider="dagu" model_providers.dagu=`), cli["config"])
+	require.True(t, strings.HasSuffix(cli["config"], `,request_max_retries=0,stream_max_retries=0}`), cli["config"])
+	require.NotContains(t, cli["args"], "--config")
 	require.Contains(t, cli["args"], `--model gpt-5`)
 	require.NotContains(t, cli["args"], secret)
 	return secret

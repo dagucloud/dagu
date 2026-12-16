@@ -23,8 +23,8 @@ secrets:
     key: SRC_API_KEY
 `
 
-// Spec 103, "Errors", and Spec 104: each case that dagu validate rejects for
-// the key secrets and for the data of an agent.run step.
+// Spec 103, "Errors": each case that dagu validate rejects for the key
+// secrets.
 func TestStepTrustValidation(t *testing.T) {
 	t.Parallel()
 
@@ -464,22 +464,6 @@ steps:
 			wants: []string{"field 'steps[0].secrets'", `agent.run step "code" gets no secret, so it cannot have the key secrets`},
 		},
 		{
-			name: "output of an agent.run step with a CLI provider in a script",
-			yaml: `
-steps:
-  - id: code
-    action: agent.run
-    with:
-      prompt: hello
-      provider: claude
-  - id: gate
-    depends: [code]
-    script: |
-      echo ${code.outputs.tool_calls}
-`,
-			wants: []string{`step "gate"`, `data of the agent.run step "code"`},
-		},
-		{
 			name: "agent.run in a step of foreach.steps",
 			yaml: `
 steps:
@@ -510,339 +494,6 @@ container: { image: alpine }
 steps:` + trustAgentStep + `
 `,
 			wants: []string{"field 'steps[0].action'", `agent.run step "code" cannot run in the container of the DAG`},
-		},
-		{
-			name: "output of an agent.run step in the command of a later step",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: gate
-    depends: [verify]
-    run: echo ${steps.verify.outputs.verdict}
-`,
-			wants: []string{"field 'steps[1].run'", `step "gate" refers to ${steps.verify.outputs.verdict}, data of the agent.run step "verify"`, "whole value of an env entry"},
-		},
-		{
-			name: "output variable of an agent.run step in a script",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    output: RESULT
-  - id: gate
-    depends: [verify]
-    script: |
-      echo ${verify.output}
-`,
-			wants: []string{`step "gate" refers to ${verify.output}, data of the agent.run step "verify"`},
-		},
-		{
-			name: "output of an agent.run step in a handler command",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-handler_on:
-  exit:
-    run: echo ${steps.verify.outputs.verdict}
-`,
-			wants: []string{"field 'handler_on.exit.run'", `data of the agent.run step "verify"`},
-		},
-		{
-			// Without expected, the condition runs as a command.
-			name: "output of an agent.run step in a command precondition",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: gate
-    depends: [verify]
-    preconditions:
-      - condition: test ${steps.verify.outputs.verdict} = pass
-    run: git push
-`,
-			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "gate" refers to ${steps.verify.outputs.verdict}, data of the agent.run step "verify"`},
-		},
-		{
-			// Dagu reads the text of an eval for command substitution.
-			name: "output of an agent.run step in an eval",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: gate
-    depends: [verify]
-    preconditions:
-      - eval: ${verify.outputs.verdict}
-        expected: pass
-    run: git push
-`,
-			wants: []string{"field 'steps[1].preconditions[0].eval'", `step "gate" refers to ${verify.outputs.verdict}, data of the agent.run step "verify"`},
-		},
-		{
-			name: "output of an agent.run step in a command repeat condition",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: wait
-    depends: [verify]
-    run: sleep 1
-    repeat_policy:
-      repeat: until
-      condition: test ${steps.verify.outputs.verdict} = pass
-      limit: 3
-`,
-			wants: []string{"field 'steps[1].repeat_policy.condition'", `step "wait" refers to ${steps.verify.outputs.verdict}`},
-		},
-		{
-			name: "output of an agent.run step in a command precondition of a handler",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-handler_on:
-  exit:
-    preconditions:
-      - condition: test ${steps.verify.outputs.verdict} = pass
-    run: ./cleanup.sh
-`,
-			wants: []string{"field 'handler_on.exit.preconditions[0].condition'", `data of the agent.run step "verify"`},
-		},
-		{
-			name: "output of an agent.run step in a command precondition of a foreach body step",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: each
-    depends: [verify]
-    foreach:
-      items: [a]
-      steps:
-        - id: body
-          preconditions:
-            - condition: test ${steps.verify.outputs.verdict} = pass
-          run: echo ${foreach.item}
-`,
-			wants: []string{"field 'steps[1].foreach.steps[0].preconditions[0].condition'", `step "body" refers to ${steps.verify.outputs.verdict}`},
-		},
-		{
-			name: "output of an agent.run step in the shell of a step",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: gate
-    depends: [verify]
-    with:
-      shell: ${steps.verify.outputs.verdict}
-    run: git push
-`,
-			wants: []string{"field 'steps[1].shell'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
-		},
-		{
-			name: "output of an agent.run step in a shell argument",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: gate
-    depends: [verify]
-    with:
-      shell: bash
-      shell_args: ["${steps.verify.outputs.verdict}"]
-    run: git push
-`,
-			wants: []string{"field 'steps[1].shell_args[0]'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
-		},
-		{
-			name: "output of an agent.run step in an exec argument",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: gate
-    depends: [verify]
-    exec:
-      command: python3
-      args: ["-c", "${steps.verify.outputs.verdict}"]
-`,
-			wants: []string{"field 'steps[1].run'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
-		},
-		{
-			name: "output of an agent.run step in the command of a container",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: gate
-    depends: [verify]
-    container:
-      image: alpine
-      command: [sh, -c, "${steps.verify.outputs.verdict}"]
-`,
-			wants: []string{"field 'steps[1].container.command[2]'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
-		},
-		{
-			// A command condition gets the value written into its text.
-			name: "output variable of an agent.run step in a command precondition",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    output: VERDICT
-  - id: push
-    depends: [verify]
-    preconditions:
-      - condition: test "${VERDICT}" = pass
-    run: git push
-`,
-			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "push" refers to the variable "VERDICT", data of the agent.run step "verify": read it as "$VERDICT"`},
-		},
-		{
-			name: "output variable of an agent.run step in an eval",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    output: VERDICT
-  - id: push
-    depends: [verify]
-    preconditions:
-      - eval: $VERDICT
-        expected: pass
-    run: git push
-`,
-			wants: []string{"field 'steps[1].preconditions[0].eval'", `step "push" refers to the variable "VERDICT"`},
-		},
-		{
-			// Dagu leaves a name to the shell only for sh, bash and the like.
-			name: "output variable of an agent.run step in a python script",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    output: VERDICT
-  - id: push
-    depends: [verify]
-    shell: python3
-    script: print("$VERDICT")
-`,
-			wants: []string{"field 'steps[1].run'", `step "push" refers to the variable "VERDICT"`},
-		},
-		{
-			// A step with no shell runs in the shell of the DAG.
-			name: "output variable of an agent.run step in a script that the DAG shell runs",
-			yaml: `
-shell: python3
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    output: VERDICT
-  - id: push
-    depends: [verify]
-    script: print("$VERDICT")
-`,
-			wants: []string{"field 'steps[1].run'", `step "push" refers to the variable "VERDICT"`},
-		},
-		{
-			// Dagu resolves a path into a variable itself, even for bash.
-			name: "path into the output variable of an agent.run step in a bash run",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    output: VERDICT
-  - id: push
-    depends: [verify]
-    with:
-      shell: bash
-    run: test "${VERDICT.status}" = pass
-`,
-			wants: []string{"field 'steps[1].run'", `step "push" refers to the variable "VERDICT"`},
-		},
-		{
-			name: "env variable set from an agent.run output in a command precondition",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    outputs:
-      - name: verdict
-  - id: push
-    depends: [verify]
-    env:
-      - RAW: ${steps.verify.outputs.verdict}
-      - COPY: ${RAW}
-    preconditions:
-      - condition: test "$COPY" = pass
-    run: git push
-`,
-			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "push" refers to the variable "COPY", data of the agent.run step "verify"`},
-		},
-		{
-			name: "foreach env set from an agent.run output in a body precondition",
-			yaml: `
-steps:
-  - id: verify
-    action: agent.run
-    with: { provider: claude, prompt: hello }
-    output: VERDICT
-  - id: each
-    depends: [verify]
-    env:
-      - V: ${VERDICT}
-    foreach:
-      items: [a]
-      steps:
-        - id: body
-          preconditions:
-            - condition: test "$V" = pass
-          run: echo ${foreach.item}
-`,
-			wants: []string{"field 'steps[1].foreach.steps[0].preconditions[0].condition'", `step "body" refers to the variable "V"`},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -910,12 +561,10 @@ handler_on:
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("API_KEY"))
 }
 
-// Spec 104, "The two allowed forms": a step reads an output of an agent.run
-// step as the whole value of an env entry and uses the variable in its
-// command. An output of another step stays valid in a command, and a
-// condition with expected compares the output and runs nothing. The output:
-// variable of an agent.run step is valid as "$NAME" in a run that bash runs.
-func TestAgentOutputThroughEnv(t *testing.T) {
+// An output of an agent.run step is an ordinary step output: a later step
+// reads it in its command and its condition, in the with of an action, and
+// in the prompt and a fixed tool input of another agent.run step.
+func TestAgentOutputIsAnOrdinaryOutput(t *testing.T) {
 	t.Parallel()
 
 	_, err := loadAgentRun(t, t.TempDir(), `
@@ -929,27 +578,30 @@ steps:
     action: agent.run
     with: { provider: claude, prompt: hello }
     output: PROBE
-  - id: count
-    run: echo 3
-    outputs:
-      - name: total
   - id: gate
-    depends: [verify, probe, count]
-    env:
-      - VERDICT: ${steps.verify.outputs.verdict}
+    depends: [verify, probe]
     preconditions:
-      - condition: ${steps.verify.outputs.verdict}
-        expected: pass
+      - condition: test ${steps.verify.outputs.verdict} = pass
+    run: echo ${steps.verify.outputs.verdict} ${PROBE}
+  - id: post
+    depends: [verify]
+    action: http.request
     with:
-      shell: bash
-    run: printf '%s %s %s' "$VERDICT" "$PROBE" ${steps.count.outputs.total}
-    repeat_policy:
-      repeat: until
-      condition: ${steps.verify.outputs.verdict}
-      expected: pass
-      limit: 2
+      method: POST
+      url: https://example.com/hook
+      body: ${steps.verify.outputs.verdict}
+  - id: judge
+    depends: [verify]
+    action: agent.run
+    with:
+      provider: claude
+      prompt: "Judge ${steps.verify.outputs.verdict}."
+      dags:
+        - name: lookup
+          params:
+            ID: ${steps.verify.outputs.verdict}
 `)
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 }
 
 // Spec 032, "Secrets": in an agent DAG, an action gets the secrets of its
@@ -1220,7 +872,7 @@ func TestStepTrustAgentRunWithoutStepScope(t *testing.T) {
               - id: leaf
                 run: echo ${API_KEY} > /dev/null
 `)
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	assert.False(t, dag.SecretStepScope)
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"), "the agent.run step gets no secret")
 	assert.True(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"))
@@ -1230,8 +882,8 @@ func TestStepTrustAgentRunWithoutStepScope(t *testing.T) {
 	assert.Contains(t, err.Error(), `field 'env[0]': the field reaches every step, so in a DAG with an agent.run step it cannot refer to the secret "GIT_TOKEN"`)
 }
 
-// The loader reports the errors of Spec 103 and Spec 104 in the order of the
-// steps, each step with its own errors together.
+// The loader reports the errors of Spec 103 in the order of the steps, each
+// step with its own errors together.
 func TestStepTrustErrorOrder(t *testing.T) {
 	t.Parallel()
 
@@ -1255,7 +907,6 @@ steps:
 		`field 'steps[0].secrets': agent.run step "push" gets no secret, so it cannot have the key secrets (value: [GIT_TOKEN])`,
 		`field 'steps[1].secrets': step "gate": the list secrets names "NOPE", which the secrets block of the DAG does not declare (value: NOPE)`,
 		`field 'steps[1].secrets': step "gate": the secret "API_KEY" occurs two times in the list secrets (value: API_KEY)`,
-		`field 'steps[1].run': step "gate" refers to ${push.output}, data of the agent.run step "push": make it the whole value of an env entry, and read it as "$NAME" in a run that sh or bash runs on this host`,
 		`field 'steps[1].run': step "gate" refers to the secret "GIT_TOKEN", which it does not get; add GIT_TOKEN to the secrets of the step`,
 	}, got)
 }

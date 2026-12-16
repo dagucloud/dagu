@@ -24,7 +24,7 @@ use dbus::blocking::LocalConnection;
 use dbus::message::MatchRule;
 use tauri::AppHandle;
 
-use super::{Notice, Permission, Target};
+use super::{Notice, Permission};
 use crate::i18n::t;
 use crate::service;
 
@@ -42,7 +42,7 @@ const THEME_ICON: &str = "/usr/share/icons/hicolor/128x128/apps/dagu-desktop.png
 /// installed one, as for the AppImage, and its file there.
 const ICON: &[u8] = include_bytes!("../../icons/128x128.png");
 const ICON_FILE: &str = "icon.png";
-/// The action of a click on a notice.
+/// The action of a click on a notice. A button has the key of its action.
 const DEFAULT_ACTION: &str = "default";
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the thread takes new notices while it waits for a click.
@@ -60,8 +60,8 @@ static NOTICES: OnceLock<SyncSender<Notice>> = OnceLock::new();
 /// The icon of the notices: its name in the theme, or the path of its file.
 static NOTICE_ICON: OnceLock<String> = OnceLock::new();
 
-/// The shown notices, oldest first, with what a click on each opens.
-type Shown = Rc<RefCell<VecDeque<(u32, Target)>>>;
+/// The shown notices, oldest first, each with its ID on the server.
+type Shown = Rc<RefCell<VecDeque<(u32, Notice)>>>;
 
 pub(super) fn setup(app: &AppHandle) {
     let (sender, notices) = mpsc::sync_channel(MAX_QUEUED);
@@ -122,11 +122,17 @@ fn serve(
     let app = app.clone();
     bus.add_match(
         MatchRule::new_signal(BUS, "ActionInvoked"),
-        move |(id, action): (u32, String), _: &LocalConnection, _: &Message| {
-            if let Some(target) = take(&clicked, id)
-                && action == DEFAULT_ACTION
-            {
-                super::open(&app, target);
+        move |(id, key): (u32, String), _: &LocalConnection, _: &Message| {
+            if let Some(notice) = take(&clicked, id) {
+                if key == DEFAULT_ACTION {
+                    super::open(&app, notice.target);
+                } else if let Some(action) = notice
+                    .actions
+                    .into_iter()
+                    .find(|action| action.button() == key)
+                {
+                    super::act(&app, action);
+                }
             }
             true
         },
@@ -164,7 +170,7 @@ fn serve(
     }
 }
 
-/// Shows notice, and keeps in shown what a click on it opens. When the
+/// Shows notice, and keeps it in shown for its click and buttons. When the
 /// connection failed, it keeps notice in unsent and returns the error.
 fn keep(
     shown: &Shown,
@@ -180,7 +186,7 @@ fn keep(
             if shown.len() == MAX_SHOWN {
                 shown.pop_front();
             }
-            shown.push_back((id, notice.target));
+            shown.push_back((id, notice));
         }
         Err(err) if !bus.channel().is_connected() => {
             *unsent = Some(notice);
@@ -191,11 +197,11 @@ fn keep(
     Ok(())
 }
 
-/// Removes the notice id from shown, and returns what a click on it opens.
-fn take(shown: &Shown, id: u32) -> Option<Target> {
+/// Removes the notice id from shown, and returns it.
+fn take(shown: &Shown, id: u32) -> Option<Notice> {
     let mut shown = shown.borrow_mut();
     let index = shown.iter().position(|(shown, _)| *shown == id)?;
-    shown.remove(index).map(|(_, target)| target)
+    shown.remove(index).map(|(_, notice)| notice)
 }
 
 /// Shows notice, and returns its ID on the server.
@@ -203,6 +209,11 @@ fn show(bus: &LocalConnection, notice: &Notice) -> Result<u32, dbus::Error> {
     let mut hints = PropMap::new();
     let entry: Box<dyn RefArg> = Box::new(APP_ID.to_owned());
     hints.insert("desktop-entry".to_owned(), Variant(entry));
+    // The actions are pairs of a key and a label.
+    let mut actions = vec![DEFAULT_ACTION, t("notify.open")];
+    for action in &notice.actions {
+        actions.extend([action.button(), action.label()]);
+    }
     let (id,): (u32,) = bus.with_proxy(BUS, PATH, CALL_TIMEOUT).method_call(
         BUS,
         "Notify",
@@ -212,7 +223,7 @@ fn show(bus: &LocalConnection, notice: &Notice) -> Result<u32, dbus::Error> {
             icon(),
             notice.title.as_str(),
             escape(&notice.body),
-            vec![DEFAULT_ACTION, t("notify.open")],
+            actions,
             hints,
             // The server decides how long the notice shows.
             -1i32,

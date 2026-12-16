@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/secret/providers"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -63,6 +64,8 @@ type Local struct {
 	dagRunLogDir             string
 	dagRunArtifactDir        string
 	installer                dagutools.Installer
+	// all makes the runner take children that select workers.
+	all bool
 
 	mu     sync.Mutex
 	active map[string]*rtagent.Agent
@@ -238,6 +241,14 @@ func WithLocalDAGRunDirs(logDir, artifactDir string) LocalOption {
 	}
 }
 
+// WithLocalAll makes the runner take every child workflow, also one that
+// selects workers, for a run whose children never leave this process.
+func WithLocalAll(all bool) LocalOption {
+	return func(r *Local) {
+		r.all = all
+	}
+}
+
 // NewLocal creates an in-process child workflow runner.
 func NewLocal(dagRunMgr runtime.Manager, dagRepository *persis.DAGRepository, opts ...LocalOption) *Local {
 	r := &Local{
@@ -263,7 +274,7 @@ func (r *Local) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) bo
 	if req.RunID == "" || req.RootDAGRun.Zero() || req.TargetWorkerID != "" {
 		return false
 	}
-	if req.DAG.ForceLocal {
+	if r.all || req.DAG.ForceLocal {
 		return true
 	}
 	return len(req.WorkerSelector) == 0
@@ -303,7 +314,6 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 	opts := rtagent.Options{
 		TriggerType: ir.TriggerTypeSubDAG,
 		WorkDir:     workspace.dir,
-		PrivateDir:  workspace.tempDir,
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -484,7 +494,6 @@ func (r *Local) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest)
 		BypassPreconditions: req.BypassPreconditions,
 		TriggerType:         queue.ExecutionTriggerType(retryTarget),
 		WorkDir:             workspace.dir,
-		PrivateDir:          workspace.tempDir,
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -609,6 +618,13 @@ func (r *Local) newAgent(
 	// case's artifact directory.
 	if rCtx.RedirectRoot.Dir != "" {
 		opts.TestSideEffects = &rtagent.TestSideEffects{HasRealSteps: true}
+		if child, ok := stepmock.ChildFor(ctx, runtime.GetEnv(ctx).Step.Name); ok && runtime.LifecycleHandler(ctx) == "" {
+			opts.ExecutorOverride = child.Set
+			opts.ConditionOverride = child.Set
+			opts.SkipWaits = true
+			opts.KeepWaits = child.KeepWaits
+			opts.TestSideEffects.HasRealSteps = child.HasRealSteps
+		}
 		if dag.Artifacts != nil {
 			dag.Artifacts.Dir = ""
 		}
@@ -677,6 +693,7 @@ func (r *Local) newAgent(
 	opts.DefaultExecMode = rCtx.DefaultExecMode
 	opts.ArtifactDir = artifactDir
 	opts.SkillsDir = rCtx.SkillsDir
+	opts.SkillFiles = rCtx.SkillFiles
 	opts.AgentRunOnWorker = rCtx.AgentRunOnWorker
 	opts.DAGRunLogDir = logDir
 	opts.DAGRunArtifactDir = artifactBaseDir

@@ -164,10 +164,10 @@ port_in_focus() {
 }
 
 # Presses Tab until the port field has the focus. Tab saves nothing, and
-# whether it stops at the controls before the field, about a dozen,
+# whether it stops at the controls before the field, about twenty,
 # depends on the keyboard navigation setting.
 focus_port() {
-  for _ in $(seq 20); do
+  for _ in $(seq 40); do
     tell_app 'key code 48' && port_in_focus && return
   done
   return 1

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +19,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -383,4 +386,36 @@ func readRun(t *testing.T, runs *persis.DAGRunRepository) *ir.DAGRunStatus {
 	status, err := attempt.ReadStatus(ctx)
 	require.NoError(t, err)
 	return status
+}
+
+// Without the server's key, git sync settings without credentials still
+// read and save, and credentials are refused, so a server that cannot
+// resolve its key still starts and keeps a git sync that needs none.
+func TestProjectSettingsGitSyncWithoutKey(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the process cannot write")
+	}
+	t.Setenv("DAGU_ENCRYPTION_KEY", "")
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
+	// An empty key file in a directory the server cannot write leaves it
+	// no key to read and none to make.
+	keyDir := filepath.Dir(crypto.KeyFile(cfg.Paths.DataDir))
+	require.NoError(t, os.MkdirAll(keyDir, 0o700))
+	require.NoError(t, os.WriteFile(crypto.KeyFile(cfg.Paths.DataDir), nil, 0o600))
+	require.NoError(t, os.Chmod(keyDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(keyDir, 0o700) })
+
+	settings, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	require.NoError(t, err)
+	gitSync, err := settings.GitSyncStore()
+	require.NoError(t, err)
+	plain := &gitsync.Config{Enabled: true, Repository: "https://example.com/acme/dags.git", Branch: "main"}
+	require.NoError(t, gitSync.Save(t.Context(), plain))
+	got, err := gitSync.Get(t.Context())
+	require.NoError(t, err)
+	assert.True(t, got.Enabled)
+
+	withToken := *plain
+	withToken.Auth = gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: "secret"}
+	require.Error(t, gitSync.Save(t.Context(), &withToken))
 }

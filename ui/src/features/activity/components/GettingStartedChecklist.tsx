@@ -18,19 +18,22 @@ const STEP_TITLES: Record<GettingStartedStep['id'], string> = {
   run: 'Run a workflow',
   create: 'Create your own workflow',
   schedule: 'Put a workflow on a schedule',
+  git: 'Sync workflows with Git',
   alert: 'Get alerted when something fails',
   account: 'Connect an account',
-  ai: 'Connect an MCP client',
+  ai: 'Connect an AI agent',
 };
 
-/** One way to finish a step: what it is, what it costs, what it does. */
+/**
+ * One way to finish a step: what it is, what it costs, and what it does,
+ * which is to open a page or the dialog that connects an agent.
+ */
 type Option = {
   title: string;
   price: string;
   detail: string;
   action: string;
-  to: string;
-};
+} & ({ to: string } | { connectsAgent: true });
 
 /**
  * The ways to finish a step that offers a choice, as the user may take them.
@@ -71,16 +74,22 @@ function stepOptions(step: GettingStartedStep): Option[] {
               title: 'Local MCP',
               price: 'Free',
               detail:
-                'Clients that can reach this server, such as Claude Code, connect with an API key.',
-              action: 'Create an API key',
-              to: '/api-keys',
+                'Claude Code, Codex, Cursor, and other agents that can reach this server connect with a key of their own.',
+              action: 'Connect an agent',
+              connectsAgent: true,
             },
           ]
         : [];
   return options.filter((option): option is Option => Boolean(option));
 }
 
-function OptionCard({ option }: { option: Option }) {
+function OptionCard({
+  option,
+  onConnectAgent,
+}: {
+  option: Option;
+  onConnectAgent: () => void;
+}) {
   const { ts } = useI18n();
   const titleId = useId();
   return (
@@ -100,22 +109,50 @@ function OptionCard({ option }: { option: Option }) {
       <p className="flex-1 text-xs text-muted-foreground">
         {ts(option.detail)}
       </p>
-      <Button asChild size="sm" variant="outline" className="mt-1.5 self-start">
-        <Link to={option.to}>{ts(option.action)}</Link>
-      </Button>
+      {'to' in option ? (
+        <Button
+          asChild
+          size="sm"
+          variant="outline"
+          className="mt-1.5 self-start"
+        >
+          <Link to={option.to}>{ts(option.action)}</Link>
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          className="mt-1.5 self-start"
+          onClick={onConnectAgent}
+        >
+          {ts(option.action)}
+        </Button>
+      )}
     </div>
   );
 }
 
 /** What a step is for and its action, or the options it offers. */
-function StepDetail({ step }: { step: GettingStartedStep }) {
+function StepDetail({
+  step,
+  onConnectAgent,
+}: {
+  step: GettingStartedStep;
+  onConnectAgent: (canUseCloud: boolean) => void;
+}) {
   const { ts } = useI18n();
   const options = stepOptions(step);
   if (options.length)
     return (
       <div className="grid gap-2 sm:grid-cols-2">
         {options.map((option) => (
-          <OptionCard key={option.title} option={option} />
+          <OptionCard
+            key={option.title}
+            option={option}
+            onConnectAgent={() =>
+              onConnectAgent(step.id === 'ai' && step.canUseCloud)
+            }
+          />
         ))}
       </div>
     );
@@ -167,6 +204,19 @@ function StepDetail({ step }: { step: GettingStartedStep }) {
           </Button>
         </>
       );
+    case 'git':
+      return (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {ts(
+              'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.'
+            )}
+          </p>
+          <Button asChild size="sm" variant="primary" className="self-start">
+            <Link to="/git-sync">{ts('Set up Git sync')}</Link>
+          </Button>
+        </>
+      );
     case 'account':
       return (
         <>
@@ -195,9 +245,16 @@ function StepDetail({ step }: { step: GettingStartedStep }) {
 export function GettingStartedChecklist({
   steps,
   onDismiss,
+  onConnectAgent,
 }: {
   steps: GettingStartedStep[];
   onDismiss: () => void;
+  /**
+   * Opens the dialog that connects an agent, which the caller keeps open
+   * after the checklist goes. canUseCloud tells whether the dialog points
+   * web apps to Dagu Cloud.
+   */
+  onConnectAgent: (canUseCloud: boolean) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const headingId = useId();
@@ -301,7 +358,7 @@ export function GettingStartedChecklist({
                 />
               )}
             </h3>
-            <StepDetail step={current} />
+            <StepDetail step={current} onConnectAgent={onConnectAgent} />
           </div>
         )}
       </div>

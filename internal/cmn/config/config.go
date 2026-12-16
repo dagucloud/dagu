@@ -24,7 +24,6 @@ type Config struct {
 	Core            Core
 	OpenCode        OpenCodeConfig
 	Browser         BrowserConfig
-	Sandbox         SandboxConfig
 	AgentTools      AgentToolsConfig
 	AI              AIConfig
 	Server          Server
@@ -203,6 +202,12 @@ type GitSyncConfig struct {
 	// InventoryPath is the node inventory file, from the repository root
 	// (empty = none).
 	InventoryPath string
+}
+
+// IsSet reports whether git_sync sets the default project's git sync: it
+// turns it on or names a repository.
+func (c GitSyncConfig) IsSet() bool {
+	return c.Enabled || c.Repository != ""
 }
 
 // GitSyncAuthConfig holds authentication configuration for Git operations.

@@ -33,6 +33,11 @@ import { realSchema } from './realSchema';
 type ModelChoices = components['schemas']['ModelChoiceListResponse'];
 type ModelChoice = components['schemas']['ModelChoice'];
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useConnectionAccess: () => ({ canTest: true, canManage: true }),
@@ -100,6 +105,7 @@ function choice(name: string, extra: Partial<ModelChoice> = {}): ModelChoice {
     preset: 'anthropic',
     protocol: ModelProtocolName.anthropic_messages,
     allowedModels: [],
+    efforts: ALL_EFFORTS,
     models: [SONNET, OPUS],
     truncated: false,
     ...extra,
@@ -107,7 +113,7 @@ function choice(name: string, extra: Partial<ModelChoice> = {}): ModelChoice {
 }
 
 const MISMATCH =
-  'claude cannot use connection "openai-team": it serves openai-responses, and claude needs anthropic-messages';
+  'tooled cannot use connection "openai-team": it serves openai-responses, and tooled needs anthropic-messages';
 
 function claudeChoices(extra: Partial<ModelChoices> = {}): ModelChoices {
   return {
@@ -121,6 +127,7 @@ function claudeChoices(extra: Partial<ModelChoices> = {}): ModelChoices {
         preset: 'openai',
         protocol: undefined,
         disabledReason: MISMATCH,
+        efforts: [],
         models: [],
       }),
       choice('stale', { allowedModels: [SONNET.id] }),
@@ -255,8 +262,8 @@ const flush = () =>
 
 describe.skipIf(!realSchema)('Model section', () => {
   it('puts the Agent CLI, Connection, Model, and Effort together', async () => {
-    api.choices.claude = claudeChoices();
-    setup(dagText('harness.run', { provider: 'claude', prompt: 'hi' }));
+    api.choices.tooled = claudeChoices();
+    setup(dagText('harness.run', { provider: 'tooled', prompt: 'hi' }));
     await picker('Connection');
 
     // A field on its schema's own control nests a box of the same path.
@@ -278,9 +285,9 @@ describe.skipIf(!realSchema)('Model section', () => {
   });
 
   it('starts with the inherited connection and lists the unusable ones', async () => {
-    api.choices.claude = claudeChoices();
+    api.choices.tooled = claudeChoices();
     const { ops } = setup(
-      dagText('agent.run', { provider: 'claude', prompt: 'hi' })
+      dagText('agent.run', { provider: 'tooled', prompt: 'hi' })
     );
 
     expect(await picker('Connection')).toHaveTextContent(
@@ -298,8 +305,8 @@ describe.skipIf(!realSchema)('Model section', () => {
   });
 
   it('needs a selection when an agent.run step cannot use the inherited connection', async () => {
-    api.choices.codex = claudeChoices({ llmConnection: 'openai-team' });
-    setup(dagText('agent.run', { provider: 'codex', prompt: 'hi' }));
+    api.choices.paired = claudeChoices({ llmConnection: 'openai-team' });
+    setup(dagText('agent.run', { provider: 'paired', prompt: 'hi' }));
 
     expect(await picker('Connection')).toHaveTextContent('Choose a connection');
     const options = await open('Connection');
@@ -307,8 +314,8 @@ describe.skipIf(!realSchema)('Model section', () => {
   });
 
   it("names the CLI's own sign-in on a harness.run step", async () => {
-    api.choices.claude = claudeChoices();
-    setup(dagText('harness.run', { provider: 'claude', prompt: 'hi' }));
+    api.choices.tooled = claudeChoices();
+    setup(dagText('harness.run', { provider: 'tooled', prompt: 'hi' }));
 
     expect(await picker('Connection')).toHaveTextContent(
       "The CLI's own sign-in"
@@ -318,16 +325,16 @@ describe.skipIf(!realSchema)('Model section', () => {
   });
 
   it('keeps the fields of the schema for a CLI without an adapter', () => {
-    setup(dagText('harness.run', { provider: 'gemini', prompt: 'hi' }));
+    setup(dagText('harness.run', { provider: 'cursor', prompt: 'hi' }));
 
     expect(screen.queryByRole('button', { name: /^Connection/ })).toBeNull();
   });
 
   it("suggests the catalog's models by display name and writes the ID", async () => {
-    api.choices.claude = claudeChoices();
+    api.choices.tooled = claudeChoices();
     const { withValue } = setup(
       dagText('agent.run', {
-        provider: 'claude',
+        provider: 'tooled',
         connection: 'anthropic-main',
         prompt: 'hi',
       })
@@ -344,10 +351,10 @@ describe.skipIf(!realSchema)('Model section', () => {
   });
 
   it('offers the effort levels of the model', async () => {
-    api.choices.claude = claudeChoices();
+    api.choices.tooled = claudeChoices();
     setup(
       dagText('agent.run', {
-        provider: 'claude',
+        provider: 'tooled',
         connection: 'anthropic-main',
         model: SONNET.id,
         prompt: 'hi',
@@ -362,16 +369,43 @@ describe.skipIf(!realSchema)('Model section', () => {
     expect(levels).toEqual(['', 'low', 'medium', 'high']);
   });
 
+  // The CLI accepts fewer levels on the protocol of the connection than on
+  // its others, and the catalog lacks the model.
+  it('offers the effort levels of the protocol of the connection', async () => {
+    api.choices.tooled = claudeChoices({
+      connections: [
+        choice('anthropic-main', {
+          efforts: [EffortLevel.low, EffortLevel.medium],
+        }),
+      ],
+    });
+    setup(
+      dagText('agent.run', {
+        provider: 'tooled',
+        connection: 'anthropic-main',
+        model: 'claude-new',
+        prompt: 'hi',
+      })
+    );
+    await picker('Model');
+
+    const effort = screen.getByRole('combobox', { name: 'Effort' });
+    const levels = [...effort.querySelectorAll('option')].map(
+      (option) => option.value
+    );
+    expect(levels).toEqual(['', 'low', 'medium']);
+  });
+
   describe('warnings', () => {
     const shown = async (withBlock: Record<string, unknown>) => {
       setup(
-        dagText('agent.run', { provider: 'claude', prompt: 'hi', ...withBlock })
+        dagText('agent.run', { provider: 'tooled', prompt: 'hi', ...withBlock })
       );
       await picker('Connection');
     };
 
     it('names the closest catalog ID of a model that the catalog lacks', async () => {
-      api.choices.claude = claudeChoices();
+      api.choices.tooled = claudeChoices();
       await shown({ connection: 'anthropic-main', model: 'claude-sonet-4-6' });
 
       const warning = screen.getByText(
@@ -393,7 +427,7 @@ describe.skipIf(!realSchema)('Model section', () => {
         }),
       ],
     ])('gives no model warning for %s', async (_, withBlock, choices) => {
-      api.choices.claude = choices;
+      api.choices.tooled = choices;
       await shown({ connection: 'anthropic-main', ...withBlock });
 
       expect(screen.queryByText(/is not a model of/)).toBeNull();
@@ -407,7 +441,7 @@ describe.skipIf(!realSchema)('Model section', () => {
     ])(
       'gives no allowed_models warning for %s',
       async (_, model, truncated) => {
-        api.choices.claude = claudeChoices({
+        api.choices.tooled = claudeChoices({
           connections: [
             choice('stale', { allowedModels: [SONNET.id], truncated }),
           ],
@@ -419,7 +453,7 @@ describe.skipIf(!realSchema)('Model section', () => {
     );
 
     it('suggests the aliases of the CLI and gives them no warning', async () => {
-      api.choices.claude = claudeChoices({ aliases: ['opus', 'sonnet'] });
+      api.choices.tooled = claudeChoices({ aliases: ['opus', 'sonnet'] });
       await shown({ connection: 'stale', model: 'sonnet' });
 
       expect(screen.queryByText(/is not a model of/)).toBeNull();
@@ -429,7 +463,7 @@ describe.skipIf(!realSchema)('Model section', () => {
     });
 
     it('warns of an effort level that the model lacks', async () => {
-      api.choices.claude = claudeChoices();
+      api.choices.tooled = claudeChoices();
       await shown({
         connection: 'anthropic-main',
         model: SONNET.id,
@@ -444,7 +478,7 @@ describe.skipIf(!realSchema)('Model section', () => {
     });
 
     it('warns of a model that allowed_models lacks and of a rejected key', async () => {
-      api.choices.claude = claudeChoices();
+      api.choices.tooled = claudeChoices();
       await shown({ connection: 'stale', model: OPUS.id });
 
       expect(
@@ -549,11 +583,11 @@ describe.skipIf(!realSchema)('Model section', () => {
 
   describe('the harness of a harness.run step', () => {
     it('is the provider of the DAG-level harness block', async () => {
-      api.choices.claude = claudeChoices();
+      api.choices.tooled = claudeChoices();
       setup(
         [
           'harness:',
-          '  provider: claude',
+          '  provider: tooled',
           dagText('harness.run', { prompt: 'hi' }),
         ].join('\n')
       );
@@ -561,15 +595,15 @@ describe.skipIf(!realSchema)('Model section', () => {
       expect(await picker('Connection')).toHaveTextContent(
         "The CLI's own sign-in"
       );
-      expect(api.reads).toEqual(['claude']);
+      expect(api.reads).toEqual(['tooled']);
     });
 
     it("takes the harness block's connection and model", async () => {
-      api.choices.claude = claudeChoices();
+      api.choices.tooled = claudeChoices();
       setup(
         [
           'harness:',
-          '  provider: claude',
+          '  provider: tooled',
           '  connection: anthropic-main',
           `  model: ${OPUS.id}`,
           dagText('harness.run', { prompt: 'hi' }),
@@ -585,12 +619,12 @@ describe.skipIf(!realSchema)('Model section', () => {
     });
 
     it('is the built-in CLI that a null harness restores', async () => {
-      api.choices.claude = claudeChoices();
+      api.choices.tooled = claudeChoices();
       setup(
         [
           'harnesses:',
-          '  claude: null',
-          dagText('harness.run', { provider: 'claude', prompt: 'hi' }),
+          '  tooled: null',
+          dagText('harness.run', { provider: 'tooled', prompt: 'hi' }),
         ].join('\n')
       );
 
@@ -600,13 +634,13 @@ describe.skipIf(!realSchema)('Model section', () => {
     });
 
     it('is a custom harness that shadows a built-in CLI', () => {
-      api.choices.claude = claudeChoices();
+      api.choices.tooled = claudeChoices();
       setup(
         [
           'harnesses:',
-          '  claude:',
+          '  tooled:',
           '    binary: my-claude',
-          dagText('harness.run', { provider: 'claude', prompt: 'hi' }),
+          dagText('harness.run', { provider: 'tooled', prompt: 'hi' }),
         ].join('\n')
       );
 
@@ -617,7 +651,7 @@ describe.skipIf(!realSchema)('Model section', () => {
 
   it('takes the name as text while the choices fail to load', async () => {
     const { withValue } = setup(
-      dagText('agent.run', { provider: 'claude', prompt: 'hi' })
+      dagText('agent.run', { provider: 'tooled', prompt: 'hi' })
     );
     const retry = await screen.findByRole('button', { name: 'Try again' });
     expect(screen.getByText("Couldn't load the model choices.")).toBeVisible();
@@ -630,16 +664,16 @@ describe.skipIf(!realSchema)('Model section', () => {
     await flush();
     expect(withValue()).toMatchObject({ connection: 'anthropic-main' });
 
-    api.choices.claude = claudeChoices();
+    api.choices.tooled = claudeChoices();
     fireEvent.click(retry);
     expect(await picker('Connection')).toHaveTextContent('anthropic-main');
   });
 
   it('focuses the Connection control once a retry held the focus', async () => {
-    setup(dagText('agent.run', { provider: 'claude', prompt: 'hi' }));
+    setup(dagText('agent.run', { provider: 'tooled', prompt: 'hi' }));
     const retry = await screen.findByRole('button', { name: 'Try again' });
 
-    api.choices.claude = claudeChoices();
+    api.choices.tooled = claudeChoices();
     retry.focus();
     fireEvent.keyDown(retry, { key: 'Enter' });
     fireEvent.click(retry);
@@ -650,9 +684,9 @@ describe.skipIf(!realSchema)('Model section', () => {
   });
 
   it('picks no connection until the choices of a new list load', async () => {
-    api.choices.claude = claudeChoices();
+    api.choices.tooled = claudeChoices();
     const { setConnections } = setup(
-      dagText('agent.run', { provider: 'claude', prompt: 'hi' })
+      dagText('agent.run', { provider: 'tooled', prompt: 'hi' })
     );
     await picker('Connection');
 
@@ -672,13 +706,13 @@ describe.skipIf(!realSchema)('Model section', () => {
 
   it("takes the draft's llm.connection and llm.model", async () => {
     // The saved DAG names anthropic-main; the draft names stale.
-    api.choices.claude = claudeChoices();
+    api.choices.tooled = claudeChoices();
     setup(
       [
         'llm:',
         '  connection: stale',
         `  model: ${OPUS.id}`,
-        dagText('agent.run', { provider: 'claude', prompt: 'hi' }),
+        dagText('agent.run', { provider: 'tooled', prompt: 'hi' }),
       ].join('\n')
     );
 
@@ -692,9 +726,9 @@ describe.skipIf(!realSchema)('Model section', () => {
   });
 
   it('reads the choices once for each consumer', async () => {
-    api.choices.claude = claudeChoices();
-    api.choices.codex = claudeChoices();
-    setup(dagText('agent.run', { provider: 'claude', prompt: 'hi' }));
+    api.choices.tooled = claudeChoices();
+    api.choices.paired = claudeChoices();
+    setup(dagText('agent.run', { provider: 'tooled', prompt: 'hi' }));
     await picker('Connection');
 
     const prompt = screen.getByRole('textbox', { name: /^prompt/i });
@@ -703,21 +737,21 @@ describe.skipIf(!realSchema)('Model section', () => {
     }
     await flush();
     const cli = screen.getByRole('combobox', { name: 'Agent CLI' });
-    fireEvent.change(cli, { target: { value: 'codex' } });
+    fireEvent.change(cli, { target: { value: 'paired' } });
     await flush();
     await picker('Connection');
-    fireEvent.change(cli, { target: { value: 'claude' } });
+    fireEvent.change(cli, { target: { value: 'tooled' } });
     await flush();
     await picker('Connection');
 
-    expect(api.reads).toEqual(['claude', 'codex']);
+    expect(api.reads).toEqual(['tooled', 'paired']);
   });
 
   it('moves the focus to the text box at a picked reference', async () => {
-    api.choices.claude = claudeChoices();
+    api.choices.tooled = claudeChoices();
     setup(
       dagText('agent.run', {
-        provider: 'claude',
+        provider: 'tooled',
         connection: 'anthropic-main',
         prompt: 'hi',
       })

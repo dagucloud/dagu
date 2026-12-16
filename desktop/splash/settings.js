@@ -15,6 +15,20 @@
   const coordinator = element('coordinator');
   const client = element('mcp-client');
   let savedPort = '';
+  // The profile that Switch Profile switches to.
+  let switchTarget;
+  // The buttons that show the profile's files, named after the file
+  // manager of the OS.
+  const reveals = document.querySelectorAll('[data-reveal]');
+  const showIn = /mac/i.test(navigator.platform)
+    ? 'settings.showInFinder'
+    : /win/i.test(navigator.platform)
+      ? 'settings.showInExplorer'
+      : 'settings.showInFiles';
+  for (const button of reveals) {
+    button.dataset.i18nTitle = showIn;
+    button.title = t(showIn);
+  }
 
   const edited = () =>
     port.value !== savedPort &&
@@ -29,6 +43,26 @@
   }
 
   function render(view) {
+    const profile = view.profile;
+    element('profile-section').hidden = !profile;
+    if (profile) {
+      const separate = profile.separate;
+      element('profile-name').textContent = t(
+        separate ? 'settings.separateProfile' : 'settings.shellProfile',
+      );
+      element('profile-hint').textContent = t(
+        separate ? 'settings.separateProfileHint' : 'settings.shellProfileHint',
+      );
+      element('switch-profile').textContent = t(
+        separate ? 'settings.useShellProfile' : 'settings.useSeparateProfile',
+      );
+      switchTarget = separate ? 'shell' : 'separate';
+      showValue('config-file', profile.configFile, '');
+      showValue('dags-dir', profile.dagsDir, '');
+      showValue('data-dir', profile.dataDir, '');
+      for (const button of reveals) button.hidden = !profile[button.dataset.reveal];
+    }
+
     login.checked = view.startup.launchAtLogin;
     minimized.checked = view.startup.startMinimized;
     minimized.disabled = !login.checked || !view.trayAvailable;
@@ -106,6 +140,17 @@
       t('settings.savedStartup'),
     );
   });
+  element('notified').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-unmute]');
+    if (!button) return;
+    const source = { kind: button.dataset.unmute, name: button.dataset.name };
+    run(
+      'set_muted',
+      { source, muted: false },
+      t('settings.savingNotifications'),
+      t('settings.saved'),
+    );
+  });
   element('notified').addEventListener('change', (event) => {
     const status = event.target.dataset.status;
     if (!status) return;
@@ -149,6 +194,18 @@
       { enabled: coordinator.checked },
       t('settings.savingCoordinator'),
       t('settings.coordinatorSaved'),
+    ),
+  );
+  for (const button of reveals) {
+    button.addEventListener('click', () =>
+      run('show_profile_path', { path: button.dataset.reveal }, t('panel.opening')),
+    );
+  }
+  element('switch-profile').addEventListener('click', () =>
+    run(
+      'switch_profile',
+      { target: switchTarget },
+      t('settings.switchingProfile'),
     ),
   );
   element('mcp-form').addEventListener('submit', (event) => {

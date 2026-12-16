@@ -7,5 +7,5 @@ steps:
       model: claude-sonnet-4-6
       prompt: hi
       mcp_servers:
-        - name: docs
+        - name: dagu
           url: http://127.0.0.1:1/mcp

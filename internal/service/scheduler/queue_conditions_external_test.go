@@ -519,10 +519,10 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 	}
 	for provider, olderConsumers := range map[string][]string{
 		"claude":   older,
-		"codex":    append(slices.Clone(older), spec.ConnectionConsumerModelClaude),
-		"opencode": append(slices.Clone(older), spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex),
-		"pi": append(slices.Clone(older), spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex,
-			spec.ConnectionConsumerModelOpenCode),
+		"codex":    append(slices.Clone(older), "model.claude"),
+		"opencode": append(slices.Clone(older), "model.claude", "model.codex"),
+		"pi": append(slices.Clone(older), "model.claude", "model.codex",
+			"model.opencode"),
 	} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
@@ -560,7 +560,7 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 // A run of a DAG with an agent.run step on a model connection waits under
 // the agent.run conditions while the only ready worker runs every other
 // consumer of the run but not agent.run, as a worker of an earlier release
-// does, and goes to a worker that runs agent.run (Spec 092).
+// does, and goes to a worker that runs agent.run (Spec 091).
 func TestQueueProcessorAgentRunWaitsForAgentRunWorker(t *testing.T) {
 	t.Parallel()
 
@@ -575,7 +575,7 @@ func TestQueueProcessorAgentRunWaitsForAgentRunWorker(t *testing.T) {
 	f.dag.Connections = []ir.ConnectionRef{{Name: "model-main"}}
 	f.enqueueRun("waiting-run", nil)
 	older := slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
-		return consumer == spec.ConnectionConsumerAgentRun
+		return spec.IsAgentRunConsumer(consumer)
 	})
 	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
 		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),

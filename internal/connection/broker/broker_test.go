@@ -387,11 +387,11 @@ func TestModelKeyRejected(t *testing.T) {
 	state, err := f.store.TokenState(context.Background(), conn)
 	require.NoError(t, err)
 	assert.Equal(t, connection.TokenStatusNeedsReconnect, state.Status)
-	assert.Equal(t, "the provider rejected the key (401)", state.StatusReason)
+	assert.Equal(t, "the provider rejected the key", state.StatusReason)
 	assert.Equal(t, []broker.StatusChange{{
 		Connection: conn.Key(), ConnectionID: conn.ID,
 		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
-		Reason: "the provider rejected the key (401)", KeyRejected: true,
+		Reason: "the provider rejected the key", KeyRejected: true,
 	}}, changes.all())
 
 	_, err = f.process(t).ModelKey(f.ctx(t), conn)
@@ -465,7 +465,7 @@ func TestSharedModelKeyRejected(t *testing.T) {
 	assert.Equal(t, []broker.StatusChange{{
 		Connection: conn.Key(), ConnectionID: conn.ID, App: app.ID,
 		AppFrom: connection.AppStatusOK, AppTo: connection.AppStatusInvalid,
-		Reason: "the provider rejected the key (401)", KeyRejected: true,
+		Reason: "the provider rejected the key", KeyRejected: true,
 	}}, changes.all())
 	state, err := f.store.TokenState(context.Background(), conn)
 	require.NoError(t, err)

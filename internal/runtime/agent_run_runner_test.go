@@ -26,7 +26,7 @@ import (
 // execution returns an AgentError of one kind, with an exit status of the
 // CLI as its cause.
 type agentProbe struct {
-	kind  runtimeexec.AgentFailureKind
+	kind  ir.AgentFailureKind
 	calls *atomic.Int32
 }
 
@@ -46,17 +46,17 @@ func (p agentProbe) Run(context.Context) error {
 func TestAgentRunFailureKinds(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		kind      runtimeexec.AgentFailureKind
+		kind      ir.AgentFailureKind
 		exitCodes []int
 		exitCode  int
 		calls     int32
 	}{
-		"auth_required":                  {kind: runtimeexec.AgentKindAuthRequired, exitCode: 77, calls: 1},
-		"auth_required selected":         {kind: runtimeexec.AgentKindAuthRequired, exitCodes: []int{77}, exitCode: 77, calls: 1},
-		"rate_limited":                   {kind: runtimeexec.AgentKindRateLimited, exitCode: 75, calls: 3},
-		"rate_limited selected":          {kind: runtimeexec.AgentKindRateLimited, exitCodes: []int{75}, exitCode: 75, calls: 3},
-		"rate_limited another code":      {kind: runtimeexec.AgentKindRateLimited, exitCodes: []int{42}, exitCode: 75, calls: 1},
-		"error with the code of the CLI": {kind: runtimeexec.AgentKindError, exitCode: 1, calls: 3},
+		"auth_required":                  {kind: ir.AgentKindAuthRequired, exitCode: 77, calls: 1},
+		"auth_required selected":         {kind: ir.AgentKindAuthRequired, exitCodes: []int{77}, exitCode: 77, calls: 1},
+		"rate_limited":                   {kind: ir.AgentKindRateLimited, exitCode: 75, calls: 3},
+		"rate_limited selected":          {kind: ir.AgentKindRateLimited, exitCodes: []int{75}, exitCode: 75, calls: 3},
+		"rate_limited another code":      {kind: ir.AgentKindRateLimited, exitCodes: []int{42}, exitCode: 75, calls: 1},
+		"error with the code of the CLI": {kind: ir.AgentKindError, exitCode: 1, calls: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

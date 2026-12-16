@@ -26,7 +26,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
-	"github.com/dagucloud/dagu/v2/internal/runtime/sandbox"
 )
 
 var errNoCommandSpecified = fmt.Errorf("no command specified")
@@ -90,7 +89,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		stdin, err := runtime.OpenStepFile(ctx, stdinPath, os.O_RDONLY, 0)
+		stdin, err := os.Open(stdinPath) // #nosec G304 -- the path comes from the workflow.
 		if err != nil {
 			return fmt.Errorf("failed to open stdin file %q: %w", stdinPath, err)
 		}
@@ -110,7 +109,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		e.mu.Unlock()
 		return errStoppedBeforeStart
 	}
-	process, err := sandbox.StartManagedProcess(ctx, cmd)
+	process, err := cmdutil.StartManagedProcess(cmd)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
 		e.mu.Unlock()

@@ -92,6 +92,8 @@ Do not hand-edit generated files.
 - Edit `api/v1/api.yaml`, then run `make api`.
 - Edit `proto/**/*.proto`, then run `make proto`.
 - After OpenAPI changes, run `cd ui && pnpm gen:api`.
+- After changing a CLI in `internal/agentcli/`, run `make schema`. It writes
+  the provider parts of `internal/cmn/schema/dag.schema.json`.
 - Build and copy frontend assets with `make ui`.
 
 Review generated diffs with the source change that caused them.
@@ -105,6 +107,16 @@ Review generated diffs with the source change that caused them.
 - Add short comments only for non-obvious invariants or constraints.
 - Keep comments current and impersonal. Godoc describes caller-visible contracts.
 - Keep Go test names short; explain complex intent in a comment above the test.
+
+## Credit
+
+- A change built on another person's pull request, patch, or branch has a
+  `Co-authored-by:` line for them. The pull request it replaces gets a
+  comment that links the new one.
+- A pull request that fixes a reported issue, or follows someone's design or
+  review, names them in its body. The release notes credit them.
+- Work that a release's notes single out goes on the
+  [Credits](https://docs.dagu.sh/overview/credits) page.
 
 ## Performance
 

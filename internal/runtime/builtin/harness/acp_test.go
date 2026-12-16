@@ -222,7 +222,7 @@ func TestACPRun(t *testing.T) {
 // TestACPContainer verifies that unsupported container execution fails explicitly.
 func TestACPContainer(t *testing.T) {
 	e := &harnessExecutor{step: ir.Step{Container: &ir.Container{}}}
-	_, err := e.runACP(t.Context(), providerConfig{})
+	_, err := e.runACP(t.Context(), providerConfig{}, "")
 	require.ErrorContains(t, err, "not supported inside containers")
 }
 
@@ -358,7 +358,7 @@ func TestACPClientAfterTurn(t *testing.T) {
 // Unknown transports must fail instead of silently starting a stdio agent.
 func TestACPTransport(t *testing.T) {
 	e := &harnessExecutor{}
-	_, err := e.runACP(t.Context(), providerConfig{definition: &ir.HarnessDefinition{Protocol: ir.HarnessProtocolACP, Transport: "unknown"}})
+	_, err := e.runACP(t.Context(), providerConfig{definition: &ir.HarnessDefinition{Protocol: ir.HarnessProtocolACP, Transport: "unknown"}}, "")
 	require.ErrorContains(t, err, "unsupported ACP transport")
 }
 

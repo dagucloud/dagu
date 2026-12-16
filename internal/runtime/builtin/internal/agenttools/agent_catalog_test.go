@@ -15,10 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A tool DAG of agent.run is refused, with the path of its entry, when the
-// entry leaves an input to the agent, when a step of it is not a command step
-// that runs on this host, or when its child run would go to a worker. A
-// chat.completion step keeps the same tool DAGs.
+// A tool DAG of agent.run is refused, with the path of its entry, when a step
+// of it is not a command step that runs on this host, or when its child run
+// would go to a worker. A chat.completion step keeps the same tool DAGs.
 func TestBuildAgentToolRegistryRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -31,10 +30,6 @@ func TestBuildAgentToolRegistryRefuses(t *testing.T) {
 		mutate func(*ir.DAG)
 		want   string
 	}{
-		{"agent input", func(dag *ir.DAG) {
-			dag.ParamDefs = append(dag.ParamDefs, ir.ParamDef{Name: "Q", Type: ir.ParamDefTypeString})
-		},
-			`the entry does not fix the input "Q", which the agent would set`},
 		{"chat step", withStep(ir.Step{Name: "s", ExecutorConfig: ir.ExecutorConfig{Type: "chat"}}), notCommand},
 		{"human task", withStep(ir.Step{Name: "s", HumanTask: &ir.HumanTaskConfig{}}), notCommand},
 		{"sub DAG", withStep(ir.Step{Name: "s", SubDAG: &ir.SubDAG{Name: "other"}}), notCommand},

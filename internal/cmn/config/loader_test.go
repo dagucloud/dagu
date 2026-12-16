@@ -296,10 +296,8 @@ func TestLoad_Env(t *testing.T) {
 			},
 			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
-		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
-		// The block names the file it was read from (Spec 103).
-		Sandbox:    SandboxConfig{file: configFile},
+		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
 		AgentTools: defaultAgentTools(t),
 		AI:         defaultAI(),
 		Server: Server{
@@ -592,6 +590,24 @@ worker:
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "worker.shutdown_timeout must be >= 0")
 	})
+}
+
+// The blocks agent_tools and ai are file only. A variable that names a whole
+// block stops Dagu at start. The error names the variable and the key, and
+// never repeats the value.
+func TestFileOnlyBlockVariablesStopStart(t *testing.T) {
+	for _, tc := range []struct{ variable, block string }{
+		{"DAGU_AGENT_TOOLS", "agent_tools"},
+		{"DAGU_AI", "ai"},
+	} {
+		t.Run(tc.variable, func(t *testing.T) {
+			t.Setenv(tc.variable, "super-secret-value")
+			err := testLoadWithError(t)
+			require.Error(t, err)
+			assert.Equal(t, "config: the environment variable "+tc.variable+" is not read: set the block "+tc.block+" in the configuration file", err.Error())
+			assert.NotContains(t, err.Error(), "super-secret-value")
+		})
+	}
 }
 
 func TestLoad_WithAppHomeDir(t *testing.T) {
@@ -2063,6 +2079,19 @@ func TestLoad_LoadLegacyFields(t *testing.T) {
 	})
 }
 
+// git_sync sets the default project's git sync when it turns it on or names
+// a repository, so a repository with git sync off keeps the UI's settings
+// from applying.
+func TestLoad_GitSyncIsSet(t *testing.T) {
+	off := loadFromYAML(t, "git_sync:\n  enabled: false\n  repository: https://github.com/example/dags.git\n  branch: release\n")
+	assert.True(t, off.GitSync.IsSet())
+	assert.False(t, off.GitSync.Enabled)
+	assert.Equal(t, "release", off.GitSync.Branch)
+
+	unset := loadFromYAML(t, "git_sync:\n  enabled: false\n")
+	assert.False(t, unset.GitSync.IsSet())
+}
+
 func loadWithEnv(t *testing.T, yamlContent string, env map[string]string) *Config {
 	t.Helper()
 
@@ -2097,7 +2126,6 @@ func loadFromYAML(t *testing.T, yamlContent string) *Config {
 	cfg.Paths.ConfigFileUsed = ""
 	cfg.Paths.ConfigFilesUsed = nil
 	cfg.Paths.DefaultConfigFile = ""
-	cfg.Sandbox.file = ""
 	return cfg
 }
 

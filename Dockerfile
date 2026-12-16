@@ -17,7 +17,7 @@ COPY scripts/notices/ /notices/
 RUN apk add --no-cache jq && sh /notices/generate.sh ui . /notices/web-ui.txt
 
 # Stage 2: Go Builder
-FROM --platform=$TARGETPLATFORM golang:1.27.4 AS go-builder
+FROM --platform=$TARGETPLATFORM golang:1.27.5 AS go-builder
 ARG LDFLAGS
 ARG TARGETOS
 ARG TARGETARCH
@@ -122,7 +122,7 @@ RUN userdel -f ubuntu || true
 
 # Create the DAGU_HOME directory and set permissions
 RUN mkdir -p "${DAGU_HOME}" && \
-    chown -R "${USER_UID}:${USER_GID}" "${DAGU_HOME}" && \
+    chown "${USER_UID}:${USER_GID}" "${DAGU_HOME}" && \
     chmod 755 "${DAGU_HOME}"
 
 WORKDIR /home/${USER}

@@ -36,7 +36,7 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
 
 concurrency:
   # A run started by any label but full-ci skips every job, and its own
