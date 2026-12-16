@@ -301,8 +301,10 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 	defer release()
 
 	// A rejection is settled against the stored token, never the cache,
-	// and the rejected token leaves the cache.
-	cached := b.cache && req.rejected == ""
+	// and the rejected token leaves the cache. The token of a connection
+	// that Dagu Cloud holds is settled against its scopes, which only the
+	// stored token keeps.
+	cached := b.cache && req.rejected == "" && !conn.Provider.CloudHeld()
 	if req.rejected != "" {
 		gate.Forget(req.rejected)
 	}
@@ -642,6 +644,19 @@ func (b *Broker) refreshHeld(
 	if err != nil {
 		return connection.AccessToken{}, nil, err
 	}
+	if conn.Provider.CloudHeld() {
+		// The caller's record may predate a change of the services'
+		// access, so the token serves the stored record, read under the
+		// lock.
+		current, err := b.store.Get(ctx, conn.Key())
+		if err == nil && current.ID != conn.ID {
+			err = connection.ErrNotFound
+		}
+		if err != nil {
+			return connection.AccessToken{}, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		}
+		conn = current
+	}
 	retriedGrant, retriedClient := false, false
 	for {
 		if at, done, err := req.settle(conn, app, state); done || err != nil {
@@ -719,11 +734,12 @@ func (b *Broker) cloudToken(
 	// after the call timed out.
 	callCtx, cancel := context.WithTimeout(ctx, b.locks.StaleThreshold()/2)
 	defer cancel()
+	scopes := conn.RequestedScopes()
 	token, err := b.cloud.Token(callCtx, cloudconn.TokenRequest{
 		Provider:  conn.Provider,
 		AccountID: conn.CloudAccount,
 		Resource:  req.named,
-		Scopes:    conn.RequestedScopes(),
+		Scopes:    scopes,
 		MinTTL:    req.minTTL,
 		Rejected:  req.rejected,
 	})
@@ -735,7 +751,7 @@ func (b *Broker) cloudToken(
 		return connection.AccessToken{}, nil, b.recordFailure(ctx, conn, lock, base, req.resource, err.Error())
 	}
 	now := time.Now()
-	at := connection.AccessToken{Token: token.AccessToken, IssuedAt: now}
+	at := connection.AccessToken{Token: token.AccessToken, IssuedAt: now, Scopes: scopes}
 	if token.ExpiresIn > 0 {
 		at.ExpiresAt = now.Add(time.Duration(token.ExpiresIn) * time.Second)
 	}
@@ -1084,7 +1100,7 @@ func (r request) settle(conn *connection.Connection, app *connection.App, state 
 		}
 		return connection.AccessToken{}, false, needsReconnect(conn, state.StatusReason)
 	}
-	if at, ok := state.AccessTokens[r.resource]; ok && r.usable(at) {
+	if at, ok := state.AccessTokens[r.resource]; ok && r.usable(at) && servesScopes(conn, at) {
 		return at, true, nil
 	}
 	if e := state.RefreshErrors[r.resource]; e.Failures > r.failures && e.Reason != "" {
@@ -1110,6 +1126,14 @@ func (r request) usable(at connection.AccessToken) bool {
 		minTTL = min(minTTL, lifetime/2)
 	}
 	return time.Until(at.ExpiresAt) >= minTTL
+}
+
+// servesScopes reports whether at was asked for the scopes that conn asks
+// for. A connection that Dagu Cloud holds asks for its services' access,
+// which can change while its tokens last; another connection's tokens
+// carry what its grant gives.
+func servesScopes(conn *connection.Connection, at connection.AccessToken) bool {
+	return !conn.Provider.CloudHeld() || slices.Equal(at.Scopes, conn.RequestedScopes())
 }
 
 func (r request) usableCached(token *oauth2.Token) bool {

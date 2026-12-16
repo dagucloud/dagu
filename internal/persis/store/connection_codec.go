@@ -173,6 +173,7 @@ type accessTokenRecord struct {
 	TokenEnc  string    `json:"token_enc"`
 	ExpiresAt time.Time `json:"expires_at"`
 	IssuedAt  time.Time `json:"issued_at,omitzero"`
+	Scopes    []string  `json:"scopes,omitempty"`
 }
 
 type sessionRecord struct {
@@ -516,7 +517,7 @@ func (c connectionCodec) tokensToRecord(tokens connection.Tokens) (tokensRecord,
 		if rec.AccessTokens == nil {
 			rec.AccessTokens = make(map[string]accessTokenRecord, len(tokens.AccessTokens))
 		}
-		rec.AccessTokens[resource] = accessTokenRecord{TokenEnc: enc, ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt}
+		rec.AccessTokens[resource] = accessTokenRecord{TokenEnc: enc, ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt, Scopes: token.Scopes}
 	}
 	return rec, nil
 }
@@ -541,7 +542,7 @@ func (c connectionCodec) tokensFromRecord(rec tokensRecord) (connection.Tokens, 
 		if tokens.AccessTokens == nil {
 			tokens.AccessTokens = make(map[string]connection.AccessToken, len(rec.AccessTokens))
 		}
-		tokens.AccessTokens[resource] = connection.AccessToken{Token: plain, ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt}
+		tokens.AccessTokens[resource] = connection.AccessToken{Token: plain, ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt, Scopes: token.Scopes}
 	}
 	return tokens, nil
 }

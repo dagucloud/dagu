@@ -445,15 +445,12 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 			c.AllowTokenExport = *body.AllowTokenExport
 		}
 		// A connection that Dagu Cloud holds asks for the scopes of its
-		// services' access, which its tokens carry. Dagu Cloud grants them
-		// on the server's license, so only an admin changes them, as with
-		// a client credentials app.
-		if c.Provider.CloudHeld() {
-			rescoped = !slices.Equal(requested, c.RequestedScopes())
-			if rescoped {
-				if err := a.requireAdmin(ctx); err != nil {
-					return err
-				}
+		// services' access, and a token asked for other scopes no longer
+		// serves it. Dagu Cloud grants them on the server's license, so
+		// only an admin changes them, as with a client credentials app.
+		if c.Provider.CloudHeld() && !slices.Equal(requested, c.RequestedScopes()) {
+			if err := a.requireAdmin(ctx); err != nil {
+				return err
 			}
 		}
 		return validateConnectionFields(c)
@@ -465,10 +462,7 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 		return nil, connectionWriteError("update connection", err)
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
-	switch {
-	case rescoped && updated.Provider.CloudHeld():
-		a.discardCloudTokens(ctx, updated)
-	case rescoped:
+	if rescoped {
 		// The stored token was granted for the old scopes. A failed fetch
 		// leaves none, so the next token request fetches again. The new
 		// scopes are already stored, so the rescope outlives a client that

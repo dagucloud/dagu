@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -16,8 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
@@ -140,7 +137,6 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 				return nil, err
 			}
 			a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
-			a.discardCloudTokens(ctx, updated)
 		}
 		return api.ConnectSyncGitHubAccount200JSONResponse{Connection: conn.Name}, nil
 	}
@@ -242,19 +238,6 @@ func githubConnectionsByAccount(conns []*connection.Connection) map[string]*conn
 		}
 	}
 	return byAccount
-}
-
-// discardCloudTokens discards the tokens of conn, a connection that Dagu
-// Cloud holds, whose access changed: they carry the old access until they
-// expire, so the next token request asks Dagu Cloud again.
-func (a *API) discardCloudTokens(ctx context.Context, conn *connection.Connection) {
-	if a.connectEngine == nil {
-		return
-	}
-	if err := a.connectEngine.Rescope(context.WithoutCancel(ctx), conn); err != nil {
-		logger.Warn(ctx, "Failed to discard the tokens of a connection whose access changed",
-			slog.String("connection", conn.Name), tag.Error(err))
-	}
 }
 
 // reposAccess returns the access of conn's repos service.

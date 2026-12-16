@@ -5,6 +5,7 @@ package broker_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
@@ -53,6 +54,43 @@ func TestCloudToken(t *testing.T) {
 	_, _, err = f.process(t, cloud.use).Token(f.ctx(t), conn, "acme/tools", minTTL)
 	require.NoError(t, err)
 	assert.Equal(t, 2, cloud.calls())
+}
+
+// A token serves only the access it was asked for: once the connection's
+// access changes, the next request asks Dagu Cloud again, also when the
+// caller still holds the connection as it was before the change.
+func TestCloudTokenAccessChange(t *testing.T) {
+	t.Parallel()
+	f, conn := newCloudFixture(t)
+	ctx := context.Background()
+	read, err := f.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+		c.Services = []connection.Service{{Name: "repos", Access: connection.AccessRead}}
+		return nil
+	})
+	require.NoError(t, err)
+	cloud := &fakeCloud{answer: func(n int, _ cloudconn.TokenRequest) (cloudconn.Token, error) {
+		return cloudconn.Token{AccessToken: fmt.Sprintf("ghs-%d", n), ExpiresIn: 3600}, nil
+	}}
+	broker := f.process(t, cloud.use)
+
+	token, _, err := broker.Token(f.ctx(t), read, "acme/dags", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs-1", token)
+	assert.NotContains(t, cloud.request(t, 0).Scopes, "contents:write")
+
+	write, err := f.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+		c.Services = []connection.Service{{Name: "repos", Access: connection.AccessWrite}}
+		return nil
+	})
+	require.NoError(t, err)
+	token, _, err = broker.Token(f.ctx(t), write, "acme/dags", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs-2", token)
+	assert.Contains(t, cloud.request(t, 1).Scopes, "contents:write")
+
+	_, _, err = broker.Token(f.ctx(t), read, "acme/tools", minTTL)
+	require.NoError(t, err)
+	assert.Contains(t, cloud.request(t, 2).Scopes, "contents:write")
 }
 
 // A Dagu Cloud that does not answer in time fails the request, and the

@@ -30,9 +30,8 @@ import (
 
 // An admin lists the GitHub accounts that Dagu Cloud holds, adds one as a
 // connection of the default project, or of the global workspace while
-// projects are off, and raises it to write for pushing, which drops the
-// tokens of read access already cached. The listing then names the
-// connection.
+// projects are off, and raises it to write for pushing. The listing then
+// names the connection.
 func TestSyncGitHubAccounts(t *testing.T) {
 	t.Parallel()
 	forEachSyncOwner(t, checkSyncGitHubAccounts)
@@ -66,18 +65,10 @@ func checkSyncGitHubAccounts(t *testing.T, projects bool, owner string) {
 	assert.Equal(t, "42", conn.CloudAccount)
 	assert.Equal(t, connection.AccessRead, reposAccess(conn))
 
-	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-		st.AccessTokens = map[string]connection.AccessToken{"acme/dags": {Token: "read-token"}}
-		return nil
-	})
-	require.NoError(t, err)
 	assert.Equal(t, "github-acme", connect(true))
 	conn, err = store.Get(ctx, conn.Key())
 	require.NoError(t, err)
 	assert.Equal(t, connection.AccessWrite, reposAccess(conn))
-	tokens, err := store.TokenState(ctx, conn)
-	require.NoError(t, err)
-	assert.Empty(t, tokens.AccessTokens)
 	assert.Equal(t, "github-acme", connect(false), "nothing lowers the access")
 
 	// GitHub grants write without read, which the connection does not
@@ -87,7 +78,7 @@ func checkSyncGitHubAccounts(t *testing.T, projects bool, owner string) {
 		return nil
 	})
 	require.NoError(t, err)
-	tokens, err = store.TokenState(ctx, conn)
+	tokens, err := store.TokenState(ctx, conn)
 	require.NoError(t, err)
 	shown, err := json.Marshal(toConnectionResponse(conn, tokens))
 	require.NoError(t, err)
@@ -158,9 +149,8 @@ func checkSyncConfigConnection(t *testing.T, projects bool, owner string) {
 	require.NoError(t, err)
 }
 
-// A change of a GitHub connection's access in its own settings drops its
-// cached tokens too, as they carry the old access. Only an admin changes
-// it, as Dagu Cloud grants it on the server's license.
+// Only an admin changes a GitHub connection's access in its own settings,
+// as Dagu Cloud grants it on the server's license.
 func TestUpdateGitHubConnectionAccess(t *testing.T) {
 	t.Parallel()
 	a, store := newGitHubSyncAPI(t, false)
@@ -169,11 +159,6 @@ func TestUpdateGitHubConnectionAccess(t *testing.T) {
 		Workspace: secret.GlobalWorkspace, Name: "github-acme", Provider: connection.ProviderGitHub,
 		Holder: connection.HolderCloud, CloudAccount: "42",
 		Services: []connection.Service{{Name: githubReposService, Access: connection.AccessRead}},
-	})
-	require.NoError(t, err)
-	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-		st.AccessTokens = map[string]connection.AccessToken{"acme/dags": {Token: "read-token"}}
-		return nil
 	})
 	require.NoError(t, err)
 	write := func(ctx context.Context) error {
@@ -189,9 +174,9 @@ func TestUpdateGitHubConnectionAccess(t *testing.T) {
 	assert.Equal(t, connection.AccessRead, reposAccess(conn))
 
 	require.NoError(t, write(ctx))
-	tokens, err := store.TokenState(ctx, conn)
+	conn, err = store.Get(ctx, conn.Key())
 	require.NoError(t, err)
-	assert.Empty(t, tokens.AccessTokens)
+	assert.Equal(t, connection.AccessWrite, reposAccess(conn))
 }
 
 // A GitHub account added as a connection takes a name no connection of the
