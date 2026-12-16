@@ -257,7 +257,7 @@ func (g *gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Conf
 	if previous.FromConfigFile {
 		return nil, nil, errGitSyncFromConfig
 	}
-	saved, err := saveDefaultGitSync(ctx, g.Service, previous, g.dataDir, g.open, storedUpdate(update), nil)
+	saved, err := saveDefaultGitSync(ctx, g.Service, g.dataDir, g.open, storedUpdate(update), nil)
 	g.startAutoSync()
 	if err != nil {
 		return nil, nil, err
@@ -272,7 +272,7 @@ func (g *gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Conf
 // that the service runs turn it on.
 func (g *gitSyncAPI) startAutoSync() {
 	cfg, err := g.GetConfig(g.ctx)
-	if err != nil || !cfg.Enabled || !cfg.AutoSync.Enabled {
+	if err != nil || !autoStarts(cfg) {
 		return
 	}
 	go func() {

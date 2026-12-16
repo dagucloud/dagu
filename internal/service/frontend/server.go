@@ -571,7 +571,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	// what the projects sync, and starts once the projects are known.
 	gitSync := gitsync.NewConfigFromGlobal(cfg.GitSync)
 	if !cfg.GitSync.IsSet() && stores.DefaultGitSync != nil {
-		gitSync = storedGitSync(ctx, stores.DefaultGitSync)
+		stored, err := storedGitSync(ctx, stores.DefaultGitSync)
+		if err != nil {
+			return nil, err
+		}
+		gitSync = stored
 	}
 	var projectGitSyncs *projectSyncs
 	var defaultGitSyncAPI *gitSyncAPI
@@ -1224,7 +1228,7 @@ func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.C
 	}
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 
-	if syncCfg.AutoSync.Enabled && projects == nil {
+	if autoStarts(syncCfg) && projects == nil {
 		if err := svc.Start(ctx); err != nil {
 			logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
 		} else {

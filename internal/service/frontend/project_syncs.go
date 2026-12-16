@@ -441,7 +441,7 @@ func (p *projectSyncs) startGlobal() {
 // startAutoSyncLocked starts git_sync's auto sync in the background, when
 // its settings turn it on. The caller holds mu.
 func (p *projectSyncs) startAutoSyncLocked() {
-	if !p.gitSync.Enabled || !p.gitSync.AutoSync.Enabled {
+	if !autoStarts(p.gitSync) {
 		return
 	}
 	svc := p.global
@@ -642,12 +642,19 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 		return nil, nil, err
 	}
 	// Another server may have saved settings, of a project this server has
-	// not heard of yet too, while it held the lock.
+	// not heard of yet too, or of the default project, while it held the
+	// lock.
 	stored, err := p.stores.StoredGitSync(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the settings did not change: %w", err)
 	}
-	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, stored); err != nil {
+	var storedDefault *gitsync.Config
+	if !global.FromConfigFile {
+		if storedDefault, err = storedGitSync(ctx, p.defaultStore); err != nil {
+			return nil, nil, fmt.Errorf("the settings did not change: %w", err)
+		}
+	}
+	if err := gitsync.CheckProjectSync(storedDefault, proj.Name, settings, stored); err != nil {
 		return nil, nil, err
 	}
 
@@ -856,7 +863,7 @@ func (p *projectSyncs) saveGitSync(ctx context.Context, svc gitsync.Service, upd
 	if previous.FromConfigFile {
 		return nil, errGitSyncFromConfig
 	}
-	saved, err := saveDefaultGitSync(ctx, svc, &previous, p.cfg.Paths.DataDir, p.defaultStore, update, func(settings *gitsync.Config) error {
+	saved, err := saveDefaultGitSync(ctx, svc, p.cfg.Paths.DataDir, p.defaultStore, update, func(settings *gitsync.Config) error {
 		if settings.Enabled && !known {
 			return errSettingsNotKnown
 		}
@@ -895,13 +902,12 @@ func (p *projectSyncs) saveGitSync(ctx context.Context, svc gitsync.Service, upd
 // saveDefaultGitSync applies update to git_sync's settings that the
 // default project keeps in the store that open opens, read afresh so that
 // what another server saved is kept, and lets check, unless nil, refuse
-// the result. It stops the auto sync of svc, git_sync's service, applies
-// the result to svc, and saves it, returning it; when the save fails, svc
-// gets previous, the settings it ran, back. A change of repository or
-// branch removes git_sync's clone, which the next pull makes again.
+// the result. It stops the auto sync of svc, git_sync's service, saves the
+// result, and then applies it to svc, returning it. A change of repository
+// or branch removes git_sync's clone, which the next pull makes again.
 // Servers sharing dataDir take turns. A save that fails changes nothing,
 // and the caller starts the auto sync again either way.
-func saveDefaultGitSync(ctx context.Context, svc gitsync.Service, previous *gitsync.Config, dataDir string,
+func saveDefaultGitSync(ctx context.Context, svc gitsync.Service, dataDir string,
 	open func() (*store.GitSyncStore, error), update, check func(*gitsync.Config) error) (*gitsync.Config, error) {
 	store, err := open()
 	if err != nil {
@@ -919,6 +925,7 @@ func saveDefaultGitSync(ctx context.Context, svc gitsync.Service, previous *gits
 		}
 		settings = &gitsync.Config{}
 	}
+	stored := *settings
 	// A credential that does not decrypt is left empty, for update to set
 	// it again.
 	if err := update(settings); err != nil {
@@ -931,38 +938,53 @@ func saveDefaultGitSync(ctx context.Context, svc gitsync.Service, previous *gits
 	}
 
 	// An operation in flight ends first, as it holds the service's
-	// settings.
+	// settings. The settings are saved before svc runs them, so that a
+	// save that fails leaves the clone and the DAG files alone.
 	_ = svc.Stop()
-	if err := svc.UpdateConfig(ctx, settings); err != nil {
-		return nil, fmt.Errorf("the settings did not change: %w", err)
-	}
 	if err := store.Save(ctx, settings); err != nil {
-		if err := svc.UpdateConfig(ctx, previous); err != nil {
-			logger.Warn(ctx, "Failed to restore git sync settings that a save did not keep", tag.Error(err))
-		}
 		return nil, fmt.Errorf("the settings did not change: save the git sync settings of the default project: %w", err)
+	}
+	if err := svc.UpdateConfig(ctx, settings); err != nil {
+		// svc still runs the settings it ran, which stay. A credential
+		// that did not decrypt is lost, as this server could not use it.
+		if err := store.Save(ctx, &stored); err != nil {
+			logger.Warn(ctx, "Failed to restore the git sync settings of the default project", tag.Error(err))
+		}
+		return nil, fmt.Errorf("the settings did not change: %w", err)
 	}
 	saved := *settings
 	return &saved, nil
 }
 
 // storedGitSync returns git_sync's settings that the default project keeps
-// in the store that open opens: empty when there are none or they cannot
-// be read, and without the credentials that do not decrypt.
-func storedGitSync(ctx context.Context, open func() (*store.GitSyncStore, error)) *gitsync.Config {
+// in the store that open opens: empty when there are none, and without the
+// credentials that do not decrypt. Settings that cannot be read are an
+// error, as running without them would lift their read-only mode.
+func storedGitSync(ctx context.Context, open func() (*store.GitSyncStore, error)) (*gitsync.Config, error) {
 	gitSyncStore, err := open()
-	var settings *gitsync.Config
-	if err == nil {
-		settings, err = gitSyncStore.Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("open the git sync settings of the default project: %w", err)
+	}
+	settings, err := gitSyncStore.Get(ctx)
+	if settings == nil {
+		if err != nil {
+			return nil, fmt.Errorf("read the git sync settings of the default project: %w", err)
+		}
+		return &gitsync.Config{}, nil
 	}
 	if err != nil {
-		logger.Error(ctx, "Failed to read the git sync settings of the default project; an admin sets them again in its git sync settings",
+		logger.Error(ctx, "Failed to decrypt the git sync credentials of the default project; an admin sets them again in its git sync settings",
 			tag.Error(err))
 	}
-	if settings == nil {
-		return &gitsync.Config{}
-	}
-	return settings
+	return settings, nil
+}
+
+// autoStarts reports whether git_sync's service starts with settings cfg,
+// to pull and to schedule pulls as they say. Settings that the UI sets,
+// as a project's, start it whenever git sync is on; git_sync in
+// config.yaml, only with auto_sync.
+func autoStarts(cfg *gitsync.Config) bool {
+	return cfg.Enabled && (cfg.AutoSync.Enabled || !cfg.FromConfigFile)
 }
 
 // restartAutoSync starts git_sync's auto sync again with its settings,
