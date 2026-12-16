@@ -87,7 +87,7 @@ enum Candidate {
     },
     /// A profile that the app took on at this start.
     Imported {
-        report: Report,
+        report: Box<Report>,
         /// Whether it is the separate, empty profile of the Desktop folder.
         separate: bool,
     },
@@ -153,7 +153,7 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
             paths,
         },
         _ => Candidate::Imported {
-            report: import::login_profile()?,
+            report: Box::new(import::login_profile()?),
             separate: false,
         },
     };
@@ -178,7 +178,7 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
             Choice::Run => break,
             Choice::Separate => {
                 candidate = Candidate::Imported {
-                    report: import::separate_profile(&desktop)?,
+                    report: Box::new(import::separate_profile(&desktop)?),
                     separate: true,
                 };
             }

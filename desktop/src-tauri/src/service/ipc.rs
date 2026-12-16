@@ -189,6 +189,7 @@ pub(super) fn host_process() -> io::Result<Option<std::os::windows::io::OwnedHan
     let request = Request {
         command: Command::Status,
         keep: BTreeMap::new(),
+        profile: None,
     };
     let mut data = serde_json::to_vec(&request)?;
     data.push(b'\n');
