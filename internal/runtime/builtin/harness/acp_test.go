@@ -437,7 +437,9 @@ func TestACPSessionLoadConfig(t *testing.T) {
 	t.Parallel()
 	step, dag := acpSessionStep("config", "prev")
 	step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"model": "big"}, map[string]any{"thought_level": "high"}}
-	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+filepath.Join(t.TempDir(), "output"))
+	outputFile := filepath.Join(t.TempDir(), "output")
+	require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
+	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+outputFile)
 	exec, err := newHarness(ctx, step)
 	require.NoError(t, err)
 	var out, stderr bytes.Buffer
