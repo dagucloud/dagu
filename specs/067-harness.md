@@ -253,8 +253,8 @@ runs the local CLI. A skill of the skills directory works with any such
 provider, an entry of `harnesses` included. A skill from GitHub also needs one
 of the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
 `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
-`qwen`. When skills are declared, `with.cd` (codex) and `with.workspace`
-(cursor) must name the step's working directory.
+`qwen`. When skills are declared, `with.cd` (codex), `with.workspace`
+(cursor) and `with.cwd` (omp) must name the step's working directory.
 
 Before each provider attempt, Dagu puts every skill in the step's working
 directory, under the skills folder of a project folder: the folder where the

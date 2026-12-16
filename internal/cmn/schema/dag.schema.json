@@ -5866,7 +5866,7 @@
       "anyOf": [
         {
           "type": "string",
-          "enum": ["aider", "amp", "claude", "cline", "codex", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "opencode", "pi", "qwen"],
+          "enum": ["aider", "amp", "claude", "cline", "codex", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "omp", "opencode", "pi", "qwen"],
           "description": "Built-in CLI harness provider."
         },
         {
@@ -7405,7 +7405,7 @@
         },
         "provider": {
           "anyOf": [
-            { "type": "string", "enum": ["aider", "amp", "claude", "cline", "codex", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "opencode", "pi", "qwen"], "description": "Built-in CLI." },
+            { "type": "string", "enum": ["aider", "amp", "claude", "cline", "codex", "copilot", "cursor", "deepseek", "droid", "gemini", "goose", "kilo", "kiro", "omp", "opencode", "pi", "qwen"], "description": "Built-in CLI." },
             { "type": "string", "pattern": "\\S", "not": { "pattern": "\\$\\{" }, "description": "An entry of harnesses." }
           ],
           "description": "The agent provider: an entry of harnesses, which comes before a built-in CLI of the same name, or a built-in CLI (Spec 091 \"Provider\"). The value is a literal name, not a reference. A key that needs a capability that the provider lacks is a validation error. The step needs a provider."
@@ -7499,6 +7499,10 @@
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kiro[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*omp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
           "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
         },
         {

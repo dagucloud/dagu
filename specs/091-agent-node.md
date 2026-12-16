@@ -35,8 +35,8 @@ A step with `container` is refused. An agent node in the body of a `foreach` ste
 then the errors of its capabilities.
 
 The driven providers are `claude`, `cline`, `codex`, `copilot`, `deepseek`, `droid`, `gemini`,
-`goose`, `kilo`, `opencode`, `pi` and `qwen`. Every other built-in CLI, `aider`, `amp`, `cursor` and
-`kiro`, runs as a [text agent](#text-and-acp-agents): `aider` on a model connection, through its
+`goose`, `kilo`, `opencode`, `pi` and `qwen`. Every other built-in CLI, `aider`, `amp`, `cursor`,
+`kiro` and `omp`, runs as a [text agent](#text-and-acp-agents): `aider` on a model connection, through its
 adapter of [Spec 093](093-model-connections.md#clis), and the others on their own sign-in, since
 none of them has one. An entry of `harnesses` runs as a text agent, or as an ACP agent with
 `protocol: acp`.
