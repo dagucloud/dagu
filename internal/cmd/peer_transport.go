@@ -26,6 +26,8 @@ const (
 type peerSetting struct {
 	key   string
 	value string
+	// loadErr is why the TLS files that the setting belongs to do not load.
+	loadErr error
 }
 
 // logPeerTransport logs, at start, the transport that command uses to call
@@ -67,6 +69,12 @@ func logClientTransport(ctx context.Context, command string, cfg *config.Config,
 // ignoredSettingWarning is the warning for a TLS setting that the transport
 // ignores, with the change that would use it.
 func ignoredSettingWarning(setting peerSetting) string {
+	if setting.loadErr != nil {
+		return fmt.Sprintf(
+			"Peer TLS setting ignored: %s (%s) has no effect, as the peer TLS files do not load: %v",
+			setting.key, setting.value, setting.loadErr,
+		)
+	}
 	if setting.key == peerCACertFileKey {
 		return fmt.Sprintf(
 			"Peer TLS setting ignored: %s (%s) has no effect while %s is true; remove %s: true to use it",
@@ -94,27 +102,36 @@ func peerTransport(cfg *config.Config, start func() (string, error)) (string, []
 		return line, nil
 	}
 	ignored := peerTLSSettings(peer)
+	if peer.InsecureUnset {
+		used, err := coordinator.ConfigFromPeer(peer).UsesTLSFiles()
+		if used {
+			return line, nil
+		}
+		for i := range ignored {
+			ignored[i].loadErr = err
+		}
+	}
 	if !peer.InsecureUnset && peer.CACertFile != "" {
-		ignored = append(ignored, peerSetting{peerCACertFileKey, peer.CACertFile})
+		ignored = append(ignored, peerSetting{key: peerCACertFileKey, value: peer.CACertFile})
 	}
 	return line, ignored
 }
 
-// peerTLSSettings returns the settings of TLS with peer.insecure: false that
-// peer sets, in config order.
+// peerTLSSettings returns the TLS settings of the peer client that peer
+// sets, in config order.
 func peerTLSSettings(peer config.Peer) []peerSetting {
 	var settings []peerSetting
 	for _, setting := range []peerSetting{
-		{"peer.cert_file", peer.CertFile},
-		{"peer.key_file", peer.KeyFile},
-		{"peer.client_ca_file", peer.ClientCaFile},
+		{key: "peer.cert_file", value: peer.CertFile},
+		{key: "peer.key_file", value: peer.KeyFile},
+		{key: "peer.client_ca_file", value: peer.ClientCaFile},
 	} {
 		if setting.value != "" {
 			settings = append(settings, setting)
 		}
 	}
 	if peer.SkipTLSVerify {
-		settings = append(settings, peerSetting{"peer.skip_tls_verify", "true"})
+		settings = append(settings, peerSetting{key: "peer.skip_tls_verify", value: "true"})
 	}
 	return settings
 }
