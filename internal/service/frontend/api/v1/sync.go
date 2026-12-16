@@ -104,6 +104,13 @@ func internalError(err error) *Error {
 	if apiErr, ok := errors.AsType[*Error](err); ok {
 		return apiErr
 	}
+	if errors.Is(err, gitsync.ErrNotEnabled) {
+		return &Error{
+			Code:       api.ErrorCodeInternalError,
+			Message:    "git sync is off: an admin sets its repository and turns it on in the git sync settings",
+			HTTPStatus: http.StatusServiceUnavailable,
+		}
+	}
 	return &Error{
 		Code:       api.ErrorCodeInternalError,
 		Message:    err.Error(),
@@ -294,7 +301,8 @@ func (a *API) GetSyncConfig(ctx context.Context, _ api.GetSyncConfigRequestObjec
 		return nil, err
 	}
 	if a.syncService == nil {
-		return api.GetSyncConfig200JSONResponse{Enabled: false}, nil
+		// A server built without a sync service has only config.yaml's.
+		return api.GetSyncConfig200JSONResponse{Enabled: false, Source: api.SyncConfigResponseSourceConfig}, nil
 	}
 
 	cfg, err := a.syncService.GetConfig(ctx)
@@ -955,20 +963,30 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 		sshKeyPath = ptrOf("[configured]")
 	}
 
+	source := api.SyncConfigResponseSourceSettings
+	if cfg.FromConfigFile {
+		source = api.SyncConfigResponseSourceConfig
+	}
+	// Settings without an authentication type sync without credentials.
+	var auth *api.SyncAuthConfig
+	if cfg.Auth.Type != "" {
+		auth = &api.SyncAuthConfig{
+			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
+			SshKeyPath:       sshKeyPath,
+			TokenSet:         new(cfg.Auth.Token != ""),
+			SshKeySet:        new(cfg.Auth.SSHKey != ""),
+			SshPassphraseSet: new(cfg.Auth.SSHPassphrase != ""),
+		}
+	}
 	return api.SyncConfigResponse{
+		Source:      source,
 		Enabled:     cfg.Enabled,
 		Repository:  ptrOf(gitsync.DisplayURL(cfg.Repository)),
 		Branch:      ptrOf(cfg.Branch),
 		Path:        ptrOf(cfg.Path),
 		PushEnabled: ptrOf(cfg.PushEnabled),
 		// Credentials are never returned, only whether each is set.
-		Auth: &api.SyncAuthConfig{
-			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
-			SshKeyPath:       sshKeyPath,
-			TokenSet:         new(cfg.Auth.Token != ""),
-			SshKeySet:        new(cfg.Auth.SSHKey != ""),
-			SshPassphraseSet: new(cfg.Auth.SSHPassphrase != ""),
-		},
+		Auth: auth,
 		AutoSync: &api.SyncAutoSyncConfig{
 			Enabled:   cfg.AutoSync.Enabled,
 			OnStartup: cfg.AutoSync.OnStartup,

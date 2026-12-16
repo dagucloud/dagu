@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
@@ -66,6 +67,9 @@ type Stores struct {
 	PublicWebhooks       publicwebhook.Store
 	// Projects is the project registry. It is nil while projects are off.
 	Projects project.Registry
+	// DefaultGitSync opens the default project's git sync settings, which
+	// the UI and API set when git_sync in config.yaml does not.
+	DefaultGitSync func() (*store.GitSyncStore, error)
 	// Connections keeps OAuth apps and connections. It is nil without
 	// encrypted storage or while connections are off, as Connect,
 	// ToolCatalog, StaticMCP, ModelCatalog, and ConnectEvents are.

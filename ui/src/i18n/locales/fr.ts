@@ -865,8 +865,6 @@ export const baseFrench = {
   'Full view': 'Vue complète',
   'Generate HMAC': 'Générer le HMAC',
   'Git Sync': 'Synchronisation Git',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'La synchronisation Git permet de synchroniser les définitions de workflows et les pages du wiki avec un dépôt Git distant. Configurez-la dans les réglages du serveur.',
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Valeurs par défaut du projet {project} héritées par ses workflows',
@@ -1238,7 +1236,6 @@ export const baseFrench = {
   'Terminal is turned off': 'Le terminal est désactivé',
   'Set {setting} on the server to enable it.':
     'Définissez {setting} sur le serveur pour l’activer.',
-  'Git sync is not configured': 'La synchronisation Git n’est pas configurée',
   'No active queues': 'Aucune file d’attente active',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     'Les files d’attente définies dans la configuration du serveur apparaissent ici, ainsi que toute file d’attente comportant des exécutions en cours ou en attente.',

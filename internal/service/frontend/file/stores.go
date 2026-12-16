@@ -118,6 +118,7 @@ func initStores(
 		}
 	}
 
+	stores.DefaultGitSync = project.GitSyncStore
 	if cfg.ProjectsEnabled {
 		stores.Projects = projectregistry.New(cfg.Paths.DataDir)
 	}

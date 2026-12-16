@@ -15,7 +15,7 @@ func TestSyncDisabled(t *testing.T) {
 	dagu := harness.NewRunner(t)
 	result := dagu.RunWithEnv(sharedEnv(t), "sync", "status")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("git sync is not enabled")
+	result.ExpectStderrContains("git sync is off for the default project")
 }
 
 // Status reports configuration without contacting the remote repository.

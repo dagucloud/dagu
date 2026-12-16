@@ -3,7 +3,11 @@
 
 import { Loader2, Save, Undo2, X } from 'lucide-react';
 import React from 'react';
-import { SyncAuthConfigType, type components } from '@/api/v1/schema';
+import {
+  SyncAuthConfigType,
+  SyncConfigResponseSource,
+  type components,
+} from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
@@ -27,6 +31,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
 
 type SyncConfig = components['schemas']['SyncConfigResponse'];
@@ -161,14 +166,15 @@ type SyncSettingsDialogProps = {
   configError: unknown;
   onRetry: () => void;
   remoteNode: string;
-  /** The display name of the project the settings belong to. */
+  /** The display name of the project the settings belong to, or empty
+   * while projects are off. */
   projectName: string;
   onClose: () => void;
   onSaved: (config: SyncConfig) => void;
 };
 
 /**
- * Edits the Git sync settings of a project other than the default one.
+ * Edits the Git sync settings of a project.
  * Credentials are write-only: the dialog shows only whether each is set,
  * keeps it unless the admin types a new one, and removes it on request. A
  * refused save keeps the dialog open with the server's reason.
@@ -219,10 +225,14 @@ export function SyncSettingsDialog({
         <DialogHeader>
           <DialogTitle>{ts('Git sync settings')}</DialogTitle>
           <DialogDescription>
-            {ts(
-              'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
-              { project: projectName }
-            )}
+            {projectName
+              ? ts(
+                  'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
+                  { project: projectName }
+                )
+              : ts(
+                  'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
+                )}
           </DialogDescription>
         </DialogHeader>
         {body}
@@ -314,9 +324,29 @@ function SettingsForm({
     }
   };
 
+  // git_sync in config.yaml or its environment variables set the default
+  // project's settings, which the form then shows without letting them
+  // change.
+  const fromConfig = config.source === SyncConfigResponseSource.config;
+
   return (
     <form onSubmit={save} noValidate>
-      <fieldset className="space-y-5" disabled={saving}>
+      {fromConfig && (
+        <p
+          role="note"
+          className="mb-5 rounded-md bg-muted p-3 text-sm text-muted-foreground"
+        >
+          <I18nTemplate
+            text="{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here."
+            values={{
+              setting: <code className="text-xs">git_sync</code>,
+              file: <code className="text-xs">config.yaml</code>,
+              variables: <code className="text-xs">DAGU_GITSYNC_*</code>,
+            }}
+          />
+        </p>
+      )}
+      <fieldset className="space-y-5" disabled={saving || fromConfig}>
         <ToggleRow
           id="sync-enabled"
           label={ts('Sync with a Git repository')}
@@ -421,7 +451,7 @@ function SettingsForm({
             id="sync-push"
             label={ts('Publish edits made in Dagu to the repository')}
             hint={ts(
-              'Off makes the DAGs of the project read-only here: they change only in the repository.'
+              'Off makes the DAGs read-only here: they change only in the repository.'
             )}
             checked={form.pushEnabled}
             onChange={(value) => set('pushEnabled', value)}
@@ -494,20 +524,22 @@ function SettingsForm({
             {error}
           </div>
         )}
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onCancel}>
-            <X className="h-4 w-4" />
-            {ts('Cancel')}
-          </Button>
-          <Button type="submit" variant="primary">
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            {saving ? ts('Saving...') : ts('Save')}
-          </Button>
-        </DialogFooter>
+        {!fromConfig && (
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onCancel}>
+              <X className="h-4 w-4" />
+              {ts('Cancel')}
+            </Button>
+            <Button type="submit" variant="primary">
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              {saving ? ts('Saving...') : ts('Save')}
+            </Button>
+          </DialogFooter>
+        )}
       </fieldset>
     </form>
   );

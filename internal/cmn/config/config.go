@@ -204,6 +204,12 @@ type GitSyncConfig struct {
 	InventoryPath string
 }
 
+// IsSet reports whether git_sync sets the default project's git sync: it
+// turns it on or names a repository.
+func (c GitSyncConfig) IsSet() bool {
+	return c.Enabled || c.Repository != ""
+}
+
 // GitSyncAuthConfig holds authentication configuration for Git operations.
 type GitSyncAuthConfig struct {
 	Type          string // "token" or "ssh"
