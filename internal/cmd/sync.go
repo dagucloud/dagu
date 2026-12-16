@@ -707,10 +707,9 @@ func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, erro
 }
 
 // gitSyncSettings returns git_sync's settings: those of config.yaml, or
-// those the default project keeps while projects are on and config.yaml
-// does not set them.
+// those the default project keeps when config.yaml does not set them.
 func gitSyncSettings(ctx *Context) (*gitsync.Config, error) {
-	if !ctx.Config.ProjectsEnabled || ctx.Config.GitSync.IsSet() {
+	if ctx.Config.GitSync.IsSet() {
 		return gitsync.NewConfigFromGlobal(ctx.Config.GitSync), nil
 	}
 	settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, project.DefaultName)

@@ -638,6 +638,34 @@ func TestProjectSyncsGitSyncFromConfig(t *testing.T) {
 	assert.Equal(t, "main", current.Branch)
 }
 
+// While projects are off, a change of git_sync's settings through the API
+// is kept with the default project's settings too, so the next start runs
+// it, and is refused while config.yaml sets them.
+func TestGitSyncAPIKeepsSettings(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = filepath.Join(root, "data")
+	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
+	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	require.NoError(t, err)
+	newAPI := func(running *gitsync.Config) *gitSyncAPI {
+		svc := gitsync.NewService(running, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
+		return &gitSyncAPI{Service: svc, ctx: t.Context(), dataDir: cfg.Paths.DataDir, open: defaults.GitSyncStore}
+	}
+
+	stored := newAPI(storedGitSync(t.Context(), defaults.GitSyncStore))
+	require.NoError(t, replaceConfig(t.Context(), stored, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"}))
+	next := storedGitSync(t.Context(), defaults.GitSyncStore)
+	assert.True(t, next.Enabled)
+	assert.Equal(t, testSyncRepo, next.Repository)
+
+	fromConfig := newAPI(gitsync.NewConfigFromGlobal(config.GitSyncConfig{Enabled: true, Repository: testSyncRepo, Branch: "release"}))
+	err = replaceConfig(t.Context(), fromConfig, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
+	requireAPIError(t, err, http.StatusConflict,
+		"git_sync in the server's config.yaml sets the default project's git sync; change it there, or remove git_sync from config.yaml to set it in the UI")
+	assert.Equal(t, "main", storedGitSync(t.Context(), defaults.GitSyncStore).Branch)
+}
+
 // testSyncRepo is a repository the tests never reach: their settings start
 // no pull.
 const testSyncRepo = "https://example.com/acme/dags.git"

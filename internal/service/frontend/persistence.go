@@ -68,8 +68,7 @@ type Stores struct {
 	// Projects is the project registry. It is nil while projects are off.
 	Projects project.Registry
 	// DefaultGitSync opens the default project's git sync settings, which
-	// the UI and API set when git_sync in config.yaml does not. It is nil
-	// while projects are off.
+	// the UI and API set when git_sync in config.yaml does not.
 	DefaultGitSync func() (*store.GitSyncStore, error)
 	// Connections keeps OAuth apps and connections. It is nil without
 	// encrypted storage or while connections are off, as Connect,

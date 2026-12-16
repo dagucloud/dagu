@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -14,12 +15,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// With projects on, the sync commands run the default project's git sync
-// with the settings set in the UI, unless config.yaml sets them.
+// The sync commands run the default project's git sync with the settings
+// set in the UI, unless config.yaml sets them, with projects on or off.
 func TestGitSyncSettings(t *testing.T) {
 	t.Parallel()
+	for _, projects := range []bool{true, false} {
+		t.Run(fmt.Sprintf("projects=%t", projects), func(t *testing.T) {
+			t.Parallel()
+			checkGitSyncSettings(t, projects)
+		})
+	}
+}
 
+func checkGitSyncSettings(t *testing.T, projects bool) {
 	cfg := runtimeStoresConfig(t)
+	cfg.ProjectsEnabled = projects
 	server := file.NewServerStores(cfg)
 	settings, err := file.NewProjectSettings(cfg, server, project.DefaultName)
 	require.NoError(t, err)

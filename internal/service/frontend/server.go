@@ -566,15 +566,16 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	// While projects are on, git_sync leaves out what the projects sync,
-	// and starts once the projects are known. Its settings are those the
-	// default project keeps, unless config.yaml sets them.
+	// git_sync's settings are those the default project keeps, unless
+	// config.yaml sets them. While projects are on, git_sync leaves out
+	// what the projects sync, and starts once the projects are known.
 	gitSync := gitsync.NewConfigFromGlobal(cfg.GitSync)
+	if !cfg.GitSync.IsSet() && stores.DefaultGitSync != nil {
+		gitSync = storedGitSync(ctx, stores.DefaultGitSync)
+	}
 	var projectGitSyncs *projectSyncs
+	var defaultGitSyncAPI *gitSyncAPI
 	if setup.ProjectStores != nil {
-		if !cfg.GitSync.IsSet() {
-			gitSync = storedGitSync(ctx, stores.DefaultGitSync)
-		}
 		running := *gitSync
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores, &running, stores.DefaultGitSync)
 	}
@@ -586,7 +587,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithSyncService(checkedGitSync{Service: syncSvc, projects: projectGitSyncs}))
 		projectGitSyncs.gitSyncService = syncSvc
 	case syncSvc != nil:
-		apiOpts = append(apiOpts, apiv1.WithSyncService(gitSyncAPI{Service: syncSvc}))
+		defaultGitSyncAPI = &gitSyncAPI{Service: syncSvc, ctx: ctx, dataDir: cfg.Paths.DataDir, open: stores.DefaultGitSync}
+		apiOpts = append(apiOpts, apiv1.WithSyncService(defaultGitSyncAPI))
 	}
 
 	if stores.BaseConfig != nil {
@@ -1095,13 +1097,17 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 
 	srv.apiV1 = apiv1.New(dr, dagRunRepository, qs, processes, drm, cfg, cc, sr, mr, rs, allAPIOptions...)
+	// git_sync's settings may be those the default project keeps, which
+	// change with each save.
+	srv.apiV1.SetGitSyncMode(gitSync.Enabled, gitSync.PushEnabled)
+	onGitSyncSave := func(settings *gitsync.Config) {
+		srv.apiV1.SetGitSyncMode(settings.Enabled, settings.PushEnabled)
+	}
 	if projectGitSyncs != nil {
-		// git_sync's settings may be those the default project keeps, which
-		// change with each save.
-		srv.apiV1.SetGitSyncMode(gitSync.Enabled, gitSync.PushEnabled)
-		projectGitSyncs.onGitSyncSave = func(settings *gitsync.Config) {
-			srv.apiV1.SetGitSyncMode(settings.Enabled, settings.PushEnabled)
-		}
+		projectGitSyncs.onGitSyncSave = onGitSyncSave
+	}
+	if defaultGitSyncAPI != nil {
+		defaultGitSyncAPI.onSave = onGitSyncSave
 	}
 	if stores.ConnectEvents != nil {
 		stores.ConnectEvents.HandleRevoked(srv.apiV1.AuditRevocation)
@@ -1196,13 +1202,13 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 }
 
 // initSyncService returns git_sync's service, with settings syncCfg, or
-// nil while they turn it off and projects are off. inventories are the
+// nil while config.yaml sets them, turning it off, and projects are off. inventories are the
 // default project's node inventories, or nil. While projects are on,
 // projects is not nil: the service leaves out what they sync, and they
 // start it, also once a save turns it on. The service writes DAG files
 // under the write locks of dags.
 func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.Config, inventories gitsync.InventoryStore, projects *projectSyncs, dags *persis.DAGRepository) gitsync.Service {
-	if !syncCfg.Enabled && projects == nil {
+	if !syncCfg.Enabled && syncCfg.FromConfigFile && projects == nil {
 		return nil
 	}
 

@@ -118,9 +118,9 @@ func initStores(
 		}
 	}
 
+	stores.DefaultGitSync = project.GitSyncStore
 	if cfg.ProjectsEnabled {
 		stores.Projects = projectregistry.New(cfg.Paths.DataDir)
-		stores.DefaultGitSync = project.GitSyncStore
 	}
 
 	var apiKeyStore authmodel.APIKeyStore

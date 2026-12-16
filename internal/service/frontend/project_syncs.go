@@ -620,7 +620,7 @@ func (p *projectSyncs) save(ctx context.Context, proj project.Project, update fu
 	// Servers sharing the data directory take turns from the read of the
 	// stored settings to their save, so of two saves at once the later one
 	// starts from the earlier one's result.
-	lock, err := p.lockSettings(ctx)
+	lock, err := lockSettings(ctx, p.cfg.Paths.DataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the settings did not change: lock the git sync settings of projects: %w", err)
 	}
@@ -788,9 +788,10 @@ func handoffPaths(cfg *config.Config, global, held, settings *gitsync.Config) []
 // it lock while one reads, checks, and saves a project's git sync settings.
 const settingsLockFile = "project-git-sync.lock"
 
-// lockSettings waits, until ctx ends, for the lock of settingsLockFile.
-func (p *projectSyncs) lockSettings(ctx context.Context) (*fileutil.FileLock, error) {
-	path := filepath.Join(p.cfg.Paths.DataDir, settingsLockFile)
+// lockSettings waits, until ctx ends, for the lock of settingsLockFile in
+// dataDir.
+func lockSettings(ctx context.Context, dataDir string) (*fileutil.FileLock, error) {
+	path := filepath.Join(dataDir, settingsLockFile)
 	for {
 		lock, err := fileutil.TryLockFile(ctx, path, 0o600)
 		if !errors.Is(err, fileutil.ErrLocked) {
@@ -830,13 +831,11 @@ var errGitSyncFromConfig = &apiv1.Error{
 }
 
 // saveGitSync applies update to git_sync's settings that the default
-// project keeps, read afresh so that what another server saved is kept,
-// saves the result, and applies it to svc, git_sync's service, returning
-// it. A change of repository or branch removes git_sync's clone, which the
-// next pull makes again. Settings that the git sync of a project, other
-// than one already in conflict, would conflict with are refused, as is any
-// change while config.yaml sets git_sync's settings. A save that fails
-// changes nothing.
+// project keeps, saves the result, and applies it to svc, git_sync's
+// service, returning it, as saveDefaultGitSync does. Settings that the git
+// sync of a project, other than one already in conflict, would conflict
+// with are refused, as is any change while config.yaml sets git_sync's
+// settings.
 func (p *projectSyncs) saveGitSync(ctx context.Context, svc gitsync.Service, update func(*gitsync.Config) error) (*gitsync.Config, error) {
 	p.saves.Lock()
 	defer p.saves.Unlock()
@@ -857,15 +856,60 @@ func (p *projectSyncs) saveGitSync(ctx context.Context, svc gitsync.Service, upd
 	if previous.FromConfigFile {
 		return nil, errGitSyncFromConfig
 	}
-	store, err := p.defaultStore()
+	saved, err := saveDefaultGitSync(ctx, svc, &previous, p.cfg.Paths.DataDir, p.defaultStore, update, func(settings *gitsync.Config) error {
+		if settings.Enabled && !known {
+			return errSettingsNotKnown
+		}
+		// Another server may have saved the settings of a project, of one
+		// this server has not heard of yet too.
+		stored, err := p.stores.StoredGitSync(ctx)
+		if err != nil {
+			return fmt.Errorf("the settings did not change: %w", err)
+		}
+		maps.Copy(projects, stored)
+		for _, name := range slices.Sorted(maps.Keys(projects)) {
+			if blocked[name] {
+				continue
+			}
+			if err := gitsync.CheckProjectSync(settings, name, projects[name], nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		p.restartAutoSync()
+		return nil, err
+	}
+	p.mu.Lock()
+	p.gitSync = saved
+	p.mu.Unlock()
+	p.restartAutoSync()
+	if p.onGitSyncSave != nil {
+		p.onGitSyncSave(saved)
+	}
+	result := *saved
+	return &result, nil
+}
+
+// saveDefaultGitSync applies update to git_sync's settings that the
+// default project keeps in the store that open opens, read afresh so that
+// what another server saved is kept, and lets check, unless nil, refuse
+// the result. It stops the auto sync of svc, git_sync's service, applies
+// the result to svc, and saves it, returning it; when the save fails, svc
+// gets previous, the settings it ran, back. A change of repository or
+// branch removes git_sync's clone, which the next pull makes again.
+// Servers sharing dataDir take turns. A save that fails changes nothing,
+// and the caller starts the auto sync again either way.
+func saveDefaultGitSync(ctx context.Context, svc gitsync.Service, previous *gitsync.Config, dataDir string,
+	open func() (*store.GitSyncStore, error), update, check func(*gitsync.Config) error) (*gitsync.Config, error) {
+	store, err := open()
 	if err != nil {
 		return nil, fmt.Errorf("the settings did not change: open the git sync settings of the default project: %w", err)
 	}
-	// Servers sharing the data directory take turns, as for a project's
-	// settings.
-	lock, err := p.lockSettings(ctx)
+	lock, err := lockSettings(ctx, dataDir)
 	if err != nil {
-		return nil, fmt.Errorf("the settings did not change: lock the git sync settings of projects: %w", err)
+		return nil, fmt.Errorf("the settings did not change: lock the git sync settings: %w", err)
 	}
 	defer func() { _ = lock.Unlock() }()
 	settings, err := store.Get(ctx)
@@ -880,49 +924,26 @@ func (p *projectSyncs) saveGitSync(ctx context.Context, svc gitsync.Service, upd
 	if err := update(settings); err != nil {
 		return nil, err
 	}
-	if settings.Enabled && !known {
-		return nil, errSettingsNotKnown
-	}
-	// Another server may have saved the settings of a project, of one this
-	// server has not heard of yet too.
-	stored, err := p.stores.StoredGitSync(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("the settings did not change: %w", err)
-	}
-	maps.Copy(projects, stored)
-	for _, name := range slices.Sorted(maps.Keys(projects)) {
-		if blocked[name] {
-			continue
-		}
-		if err := gitsync.CheckProjectSync(settings, name, projects[name], nil); err != nil {
+	if check != nil {
+		if err := check(settings); err != nil {
 			return nil, err
 		}
 	}
 
-	// The auto sync stops while the settings change. An operation in
-	// flight ends first, as it holds the service's settings.
+	// An operation in flight ends first, as it holds the service's
+	// settings.
 	_ = svc.Stop()
 	if err := svc.UpdateConfig(ctx, settings); err != nil {
-		p.restartAutoSync()
 		return nil, fmt.Errorf("the settings did not change: %w", err)
 	}
 	if err := store.Save(ctx, settings); err != nil {
-		if err := svc.UpdateConfig(ctx, &previous); err != nil {
+		if err := svc.UpdateConfig(ctx, previous); err != nil {
 			logger.Warn(ctx, "Failed to restore git sync settings that a save did not keep", tag.Error(err))
 		}
-		p.restartAutoSync()
 		return nil, fmt.Errorf("the settings did not change: save the git sync settings of the default project: %w", err)
 	}
 	saved := *settings
-	p.mu.Lock()
-	p.gitSync = &saved
-	p.mu.Unlock()
-	p.restartAutoSync()
-	if p.onGitSyncSave != nil {
-		p.onGitSyncSave(&saved)
-	}
-	result := saved
-	return &result, nil
+	return &saved, nil
 }
 
 // storedGitSync returns git_sync's settings that the default project keeps
