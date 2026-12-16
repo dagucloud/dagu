@@ -61,6 +61,9 @@ type caseOptions struct {
 	// slot is the schedule slot of the run, and dates the dates it resolves.
 	slot  runSlot
 	dates []ir.DateValue
+	// children holds the scripted child DAG of each calling step by step
+	// name, built once so a retry or resume continues its results.
+	children stepmock.Children
 }
 
 // testCase is one run of a DAG that keeps its run history, logs, artifacts,
@@ -267,6 +270,9 @@ func (c *testCase) hasRealSteps() bool {
 // interrupts the attempt.
 func (c *testCase) runAgent(ag *agent.Agent, logFile *os.File) error {
 	agentCtx := c.ctx.WithContext(c.ctx.Context)
+	if c.opts.children != nil {
+		agentCtx = c.ctx.WithContext(stepmock.WithChildren(c.ctx.Context, c.opts.children))
+	}
 	agentCtx.LogToFile(logFile)
 	stop := context.AfterFunc(agentCtx, func() {
 		ag.Signal(context.WithoutCancel(agentCtx), os.Interrupt)

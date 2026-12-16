@@ -1,0 +1,14 @@
+cases:
+  - name: bad
+    children:
+      call:
+        default_mock: {}
+        mocks: {build: {retries: 1}}
+        real: lint
+      "": {}
+    expect:
+      status: succeeded
+  - name: not a map
+    children: [call]
+    expect:
+      status: succeeded
