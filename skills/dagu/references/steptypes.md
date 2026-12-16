@@ -1489,6 +1489,7 @@ The built-in agent CLIs. A CLI with protocols has a model adapter: it uses them 
 | `goose` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | None | `write`, `edit` | Folders | Yes | None |
 | `kilo` | driven | `anthropic-messages`, `openai-responses`, `gemini-generate-content`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high` on `gemini-generate-content` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
 | `kiro` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
+| `omp` | text | None | None | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
 | `opencode` | driven | `anthropic-messages`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
 | `pi` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search` | Tools | Yes | `output_schema` |
 | `qwen` | driven | `openai-chat`, `anthropic-messages` | None | `read`, `write+edit`, `shell` | Tools | Yes | None |

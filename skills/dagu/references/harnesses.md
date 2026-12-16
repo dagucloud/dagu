@@ -19,6 +19,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 | `goose` | `goose` | `goose run --text "<prompt>" [flags]` | Folded into the prompt |
 | `kilo` | `kilo` | `kilo run --auto [flags] -- "<prompt>"` | Piped to stdin |
 | `kiro` | `kiro-cli` | `kiro-cli chat --no-interactive "<prompt>" [flags]` | Folded into the prompt |
+| `omp` | `omp` | `omp -p [flags]`, with the prompt on stdin | Folded into the prompt |
 | `opencode` | `opencode` | Managed session or `opencode run "<prompt>" [flags]` | Piped to stdin on the CLI path |
 | `pi` | `pi` | `pi -p [flags] -- "<prompt>"` | Folded into the prompt |
 | `qwen` | `qwen` | `qwen [flags]`, with the prompt on stdin | Folded into the prompt |
@@ -545,6 +546,24 @@ steps:
       model: openrouter/deepseek/deepseek-v4-flash
     timeout_sec: 300
 ```
+
+### Oh My Pi (OMP)
+
+Install `omp` and sign in on the execution host. Use `provider: omp` for Oh My Pi and `provider: pi` for the Pi CLI. In print mode, OMP writes its final answer to stdout.
+
+```yaml
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: omp
+      prompt: "Review the latest commit for regressions."
+      model: openai/gpt-5.2
+      no_session: true
+    timeout_sec: 300
+```
+
+`agent.run` runs OMP as a text agent with its own configured model. To pass CLI flags such as `--model`, use `harness.run`.
 
 ### Pi
 
