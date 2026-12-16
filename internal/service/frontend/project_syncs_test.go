@@ -719,7 +719,7 @@ func TestGitSyncAPIRefusedSave(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, testSyncRepo, current.Repository)
 
-	file := filepath.Join(cfg.Paths.DataDir, "git-sync", "config.json")
+	file := filepath.Join(defaults.Paths.SettingsDir, "git-sync", "config.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
 	require.NoError(t, os.WriteFile(file, []byte("{"), 0o600))
 	_, err = storedGitSync(t.Context(), defaults.GitSyncStore)
