@@ -214,18 +214,15 @@ describe('GitSyncPage', () => {
     await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
 
     expect(
-      screen.getByRole('dialog', { name: 'Git sync settings' })
+      screen.getByRole('dialog', { name: 'Set up Git sync' })
     ).toBeVisible();
-    expect(screen.getByLabelText('Repository')).toHaveValue('');
-    expect(
-      screen.getByRole('switch', { name: 'Sync with a Git repository' })
-    ).toBeChecked();
+    expect(screen.getByLabelText('Repository URL')).toHaveValue('');
 
     await user.type(
-      screen.getByLabelText('Repository'),
+      screen.getByLabelText('Repository URL'),
       'https://github.com/acme/dags.git'
     );
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
     expect(screen.getByText('Enter a token to sync.')).toBeVisible();
 
     const saved = {
@@ -234,7 +231,7 @@ describe('GitSyncPage', () => {
     };
     mocks.put.mockResolvedValue({ data: saved });
     await user.type(screen.getByLabelText('Token'), 'ghp_new');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
 
     await waitFor(() =>
       expect(mocks.showToast).toHaveBeenCalledWith('Git sync settings saved')

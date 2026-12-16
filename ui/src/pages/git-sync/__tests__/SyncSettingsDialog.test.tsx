@@ -29,6 +29,7 @@ vi.mock('@/hooks/api', () => ({
 const ACCOUNTS_PATH = '/sync/github-accounts';
 const REPOSITORIES_PATH = '/sync/github-accounts/{accountId}/repositories';
 const CONSOLE_URL = 'https://console.dagu.sh/settings/github';
+const CONFIGURE_URL = 'https://github.com/settings/installations/7';
 
 const ACME = {
   accountId: '42',
@@ -94,7 +95,9 @@ describe('SyncSettingsDialog', () => {
     const user = userEvent.setup();
     const { onSaved } = renderDialog();
 
-    expect(screen.getByLabelText('Repository')).toHaveValue(STORED.repository);
+    expect(screen.getByLabelText('Repository URL')).toHaveValue(
+      STORED.repository
+    );
     expect(screen.getByLabelText('Token')).toHaveValue('');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -170,6 +173,40 @@ describe('SyncSettingsDialog', () => {
     });
   });
 
+  // A first setup folds the options most syncs leave alone, and a problem
+  // in one of them unfolds them again on connect.
+  it('unfolds the options to show a problem in one', async () => {
+    const user = userEvent.setup();
+    renderDialog(UNSET);
+
+    const more = screen.getByRole('button', { name: 'More options' });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    await user.click(more);
+    await user.click(
+      screen.getByRole('switch', {
+        name: 'Pull from the repository on a schedule',
+      })
+    );
+    await user.clear(screen.getByLabelText('Interval in seconds'));
+    await user.click(more);
+    await user.type(
+      screen.getByLabelText('Repository URL'),
+      'https://example.com/acme/dags.git'
+    );
+    await user.type(screen.getByLabelText('Token'), 'ghp_new');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+
+    expect(
+      await screen.findByText(
+        'Enter a whole number of seconds from 1 to 31536000, which is one year.'
+      )
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByLabelText('Interval in seconds')).toHaveFocus()
+    );
+    expect(client.PUT).not.toHaveBeenCalled();
+  });
+
   // A longer interval overflows the server's timer.
   it('refuses an interval longer than a year', async () => {
     const user = userEvent.setup();
@@ -201,12 +238,15 @@ describe('SyncSettingsDialog', () => {
     );
     expect(onSaved).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Repository')).toHaveValue(STORED.repository);
+    expect(screen.getByLabelText('Repository URL')).toHaveValue(
+      STORED.repository
+    );
   });
 
-  // A first setup on a server connected to Dagu Cloud starts from GitHub:
-  // the admin picks a repository of the account, the branch follows it, and
-  // the save adds the account to the project before saving the sync.
+  // A first setup on a server connected to Dagu Cloud starts from GitHub
+  // and publishes edits: the admin picks a repository of the account, the
+  // branch follows it, and connecting adds the account to the project, able
+  // to push, before saving the sync.
   it('sets up a sync with a GitHub account of Dagu Cloud', async () => {
     queries[ACCOUNTS_PATH] = {
       data: { cloudConnected: true, consoleUrl: CONSOLE_URL, accounts: [ACME] },
@@ -234,21 +274,21 @@ describe('SyncSettingsDialog', () => {
     const { onSaved } = renderDialog(UNSET);
 
     expect(
-      screen.getByRole('combobox', { name: 'Authentication' })
-    ).toHaveTextContent('GitHub account through Dagu Cloud');
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+      screen.getByRole('button', { name: 'GitHub', pressed: true })
+    ).toBeVisible();
+    expect(
+      screen.getByRole('switch', {
+        name: 'Publish edits made in Dagu to the repository',
+      })
+    ).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
     expect(screen.getByText('Choose a repository.')).toBeVisible();
 
     await user.type(screen.getByLabelText('Repository'), 'dag');
     expect(screen.queryByText('acme/tools')).not.toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /acme\/dags/ }));
     expect(screen.getByLabelText('Branch')).toHaveValue('trunk');
-    await user.click(
-      screen.getByRole('switch', {
-        name: 'Publish edits made in Dagu to the repository',
-      })
-    );
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(client.POST).toHaveBeenCalledWith(
@@ -279,11 +319,39 @@ describe('SyncSettingsDialog', () => {
       'href',
       CONSOLE_URL
     );
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
     expect(screen.getByText('Choose a GitHub account.')).toBeVisible();
     expect(client.POST).not.toHaveBeenCalled();
     expect(client.PUT).not.toHaveBeenCalled();
   });
+
+  // The repositories the GitHub App reaches change where the account's
+  // owner chooses them: GitHub's settings of the app, when Dagu Cloud names
+  // them, or else Dagu Console.
+  it.each([
+    ['GitHub', CONFIGURE_URL, 'Choose repositories on GitHub', CONFIGURE_URL],
+    [
+      'Dagu Console',
+      undefined,
+      'Choose repositories in Dagu Console',
+      CONSOLE_URL,
+    ],
+  ])(
+    'links to where the repositories are chosen: %s',
+    (_, configureUrl, name, href) => {
+      queries[ACCOUNTS_PATH] = {
+        data: {
+          cloudConnected: true,
+          consoleUrl: CONSOLE_URL,
+          accounts: [{ ...ACME, configureUrl }],
+        },
+      };
+      queries[REPOSITORIES_PATH] = { data: { repositories: [] } };
+      renderDialog(UNSET);
+
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+    }
+  );
 
   // A save that keeps the saved connection, with no more access than it
   // has, or that turns the sync off, needs no answer from Dagu Cloud. A
@@ -370,7 +438,7 @@ describe('SyncSettingsDialog', () => {
     const { refresh } = renderDialog(UNSET);
 
     await user.type(
-      screen.getByLabelText('Repository'),
+      screen.getByLabelText('Repository URL'),
       'https://example.com/acme/dags.git'
     );
     queries[ACCOUNTS_PATH] = {
@@ -378,7 +446,7 @@ describe('SyncSettingsDialog', () => {
     };
     refresh();
 
-    expect(screen.getByLabelText('Repository')).toHaveValue(
+    expect(screen.getByLabelText('Repository URL')).toHaveValue(
       'https://example.com/acme/dags.git'
     );
     expect(screen.getByLabelText('Token')).toBeVisible();
@@ -470,10 +538,7 @@ describe('SyncSettingsDialog', () => {
     });
 
     expect(screen.getByRole('radio', { name: /acme\/dags/ })).toBeChecked();
-    await user.click(screen.getByRole('combobox', { name: 'Authentication' }));
-    await user.click(
-      screen.getByRole('option', { name: 'Access token over HTTPS' })
-    );
+    await user.click(screen.getByRole('button', { name: 'Git URL' }));
     await user.type(screen.getByLabelText('Token'), 'ghp_new');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 

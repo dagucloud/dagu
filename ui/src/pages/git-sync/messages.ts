@@ -65,7 +65,6 @@ export const gitSyncMessages = defineMessages({
     'skill file': 'skill file',
     'skill files': 'skill files',
     skill: 'skill',
-    'GitHub account through Dagu Cloud': 'GitHub account through Dagu Cloud',
     'Loading GitHub accounts...': 'Loading GitHub accounts...',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.',
@@ -78,16 +77,24 @@ export const gitSyncMessages = defineMessages({
     'Dagu Cloud cannot reach {login}. Reconnect it in {console}.':
       'Dagu Cloud cannot reach {login}. Reconnect it in {console}.',
     'Loading repositories...': 'Loading repositories...',
-    'The GitHub App reaches no repository of {login}. Choose repositories in {console}.':
-      'The GitHub App reaches no repository of {login}. Choose repositories in {console}.',
     'No repository matches the filter.': 'No repository matches the filter.',
     Private: 'Private',
     'Filter repositories': 'Filter repositories',
     'Repositories of {login}': 'Repositories of {login}',
-    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again in {console}.':
-      'The GitHub App no longer reaches {repository}. Pick another one, or choose it again in {console}.',
     'Choose a GitHub account.': 'Choose a GitHub account.',
     'Choose a repository.': 'Choose a repository.',
+    'The GitHub App reaches no repository of {login}.':
+      'The GitHub App reaches no repository of {login}.',
+    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again.':
+      'The GitHub App no longer reaches {repository}. Pick another one, or choose it again.',
+    'Repository source': 'Repository source',
+    'Git URL': 'Git URL',
+    'Repository URL': 'Repository URL',
+    'More options': 'More options',
+    Connect: 'Connect',
+    'Choose repositories on GitHub': 'Choose repositories on GitHub',
+    'Choose repositories in Dagu Console':
+      'Choose repositories in Dagu Console',
   },
   'zh-CN': {
     'Loading the settings...': '正在加载设置...',
@@ -147,7 +154,6 @@ export const gitSyncMessages = defineMessages({
     'skill file': '技能文件',
     'skill files': '技能文件',
     skill: '技能',
-    'GitHub account through Dagu Cloud': '通过 Dagu Cloud 使用 GitHub 账号',
     'Loading GitHub accounts...': '正在加载 GitHub 账号...',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       '在 {settings} 中将此服务器连接到 Dagu Cloud，即可使用 GitHub 账号同步，无需在此保存令牌。',
@@ -160,16 +166,23 @@ export const gitSyncMessages = defineMessages({
     'Dagu Cloud cannot reach {login}. Reconnect it in {console}.':
       'Dagu Cloud 无法访问 {login}。请在 {console} 中重新连接。',
     'Loading repositories...': '正在加载仓库...',
-    'The GitHub App reaches no repository of {login}. Choose repositories in {console}.':
-      'GitHub App 无法访问 {login} 的任何仓库。请在 {console} 中选择仓库。',
     'No repository matches the filter.': '没有与筛选条件匹配的仓库。',
     Private: '私有',
     'Filter repositories': '筛选仓库',
     'Repositories of {login}': '{login} 的仓库',
-    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again in {console}.':
-      'GitHub App 已无法访问 {repository}。请选择其他仓库，或在 {console} 中重新选择它。',
     'Choose a GitHub account.': '请选择 GitHub 账号。',
     'Choose a repository.': '请选择仓库。',
+    'The GitHub App reaches no repository of {login}.':
+      'GitHub App 无法访问 {login} 的任何仓库。',
+    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again.':
+      'GitHub App 已无法访问 {repository}。请选择其他仓库，或重新选择它。',
+    'Repository source': '仓库来源',
+    'Git URL': 'Git URL',
+    'Repository URL': '仓库 URL',
+    'More options': '更多选项',
+    Connect: '连接',
+    'Choose repositories on GitHub': '在 GitHub 上选择仓库',
+    'Choose repositories in Dagu Console': '在 Dagu Console 中选择仓库',
   },
   ja: {
     'Loading the settings...': '設定を読み込んでいます...',
@@ -231,7 +244,6 @@ export const gitSyncMessages = defineMessages({
     'skill file': 'スキルファイル',
     'skill files': 'スキルファイル',
     skill: 'スキル',
-    'GitHub account through Dagu Cloud': 'Dagu Cloud 経由の GitHub アカウント',
     'Loading GitHub accounts...': 'GitHub アカウントを読み込んでいます...',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       '{settings} でこのサーバーを Dagu Cloud に接続すると、ここにトークンを保存せずに GitHub アカウントで同期できます。',
@@ -244,17 +256,24 @@ export const gitSyncMessages = defineMessages({
     'Dagu Cloud cannot reach {login}. Reconnect it in {console}.':
       'Dagu Cloud は {login} にアクセスできません。{console} で再接続してください。',
     'Loading repositories...': 'リポジトリを読み込んでいます...',
-    'The GitHub App reaches no repository of {login}. Choose repositories in {console}.':
-      'GitHub App は {login} のリポジトリに一つもアクセスできません。{console} でリポジトリを選択してください。',
     'No repository matches the filter.':
       'フィルターに一致するリポジトリはありません。',
     Private: 'プライベート',
     'Filter repositories': 'リポジトリを絞り込む',
     'Repositories of {login}': '{login} のリポジトリ',
-    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again in {console}.':
-      'GitHub App は {repository} にアクセスできなくなりました。別のリポジトリを選ぶか、{console} で再度選択してください。',
     'Choose a GitHub account.': 'GitHub アカウントを選択してください。',
     'Choose a repository.': 'リポジトリを選択してください。',
+    'The GitHub App reaches no repository of {login}.':
+      'GitHub App は {login} のリポジトリに一つもアクセスできません。',
+    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again.':
+      'GitHub App は {repository} にアクセスできなくなりました。別のリポジトリを選ぶか、再度選択してください。',
+    'Repository source': 'リポジトリの場所',
+    'Git URL': 'Git URL',
+    'Repository URL': 'リポジトリの URL',
+    'More options': 'その他のオプション',
+    Connect: '接続',
+    'Choose repositories on GitHub': 'GitHub でリポジトリを選ぶ',
+    'Choose repositories in Dagu Console': 'Dagu Console でリポジトリを選ぶ',
   },
   de: {
     'Loading the settings...': 'Einstellungen werden geladen …',
@@ -320,7 +339,6 @@ export const gitSyncMessages = defineMessages({
     'skill file': 'Skill-Datei',
     'skill files': 'Skill-Dateien',
     skill: 'Skill',
-    'GitHub account through Dagu Cloud': 'GitHub-Konto über Dagu Cloud',
     'Loading GitHub accounts...': 'GitHub-Konten werden geladen...',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       'Verbinden Sie diesen Server unter {settings} mit Dagu Cloud, um mit einem GitHub-Konto zu synchronisieren, ohne hier ein Token zu speichern.',
@@ -333,17 +351,25 @@ export const gitSyncMessages = defineMessages({
     'Dagu Cloud cannot reach {login}. Reconnect it in {console}.':
       'Dagu Cloud erreicht {login} nicht. Verbinden Sie es in {console} erneut.',
     'Loading repositories...': 'Repositorys werden geladen...',
-    'The GitHub App reaches no repository of {login}. Choose repositories in {console}.':
-      'Die GitHub App erreicht kein Repository von {login}. Wählen Sie Repositorys in {console} aus.',
     'No repository matches the filter.':
       'Kein Repository entspricht dem Filter.',
     Private: 'Privat',
     'Filter repositories': 'Repositorys filtern',
     'Repositories of {login}': 'Repositorys von {login}',
-    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again in {console}.':
-      'Die GitHub App erreicht {repository} nicht mehr. Wählen Sie ein anderes aus, oder wählen Sie es in {console} erneut aus.',
     'Choose a GitHub account.': 'Wählen Sie ein GitHub-Konto aus.',
     'Choose a repository.': 'Wählen Sie ein Repository aus.',
+    'The GitHub App reaches no repository of {login}.':
+      'Die GitHub App erreicht kein Repository von {login}.',
+    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again.':
+      'Die GitHub App erreicht {repository} nicht mehr. Wählen Sie ein anderes aus, oder wählen Sie es erneut aus.',
+    'Repository source': 'Quelle des Repositorys',
+    'Git URL': 'Git-URL',
+    'Repository URL': 'Repository-URL',
+    'More options': 'Weitere Optionen',
+    Connect: 'Verbinden',
+    'Choose repositories on GitHub': 'Repositorys auf GitHub auswählen',
+    'Choose repositories in Dagu Console':
+      'Repositorys in Dagu Console auswählen',
   },
   fr: {
     'Loading the settings...': 'Chargement des réglages…',
@@ -408,7 +434,6 @@ export const gitSyncMessages = defineMessages({
     'skill file': 'fichier de compétence',
     'skill files': 'fichiers de compétence',
     skill: 'compétence',
-    'GitHub account through Dagu Cloud': 'Compte GitHub via Dagu Cloud',
     'Loading GitHub accounts...': 'Chargement des comptes GitHub…',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       'Connectez ce serveur à Dagu Cloud dans {settings} pour synchroniser avec un compte GitHub sans conserver de jeton ici.',
@@ -421,15 +446,23 @@ export const gitSyncMessages = defineMessages({
     'Dagu Cloud cannot reach {login}. Reconnect it in {console}.':
       'Dagu Cloud ne peut pas accéder à {login}. Reconnectez-le dans {console}.',
     'Loading repositories...': 'Chargement des dépôts…',
-    'The GitHub App reaches no repository of {login}. Choose repositories in {console}.':
-      'La GitHub App n’accède à aucun dépôt de {login}. Choisissez des dépôts dans {console}.',
     'No repository matches the filter.': 'Aucun dépôt ne correspond au filtre.',
     Private: 'Privé',
     'Filter repositories': 'Filtrer les dépôts',
     'Repositories of {login}': 'Dépôts de {login}',
-    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again in {console}.':
-      'La GitHub App n’accède plus à {repository}. Choisissez-en un autre, ou sélectionnez-le à nouveau dans {console}.',
     'Choose a GitHub account.': 'Choisissez un compte GitHub.',
     'Choose a repository.': 'Choisissez un dépôt.',
+    'The GitHub App reaches no repository of {login}.':
+      'La GitHub App n’accède à aucun dépôt de {login}.',
+    'The GitHub App no longer reaches {repository}. Pick another one, or choose it again.':
+      'La GitHub App n’accède plus à {repository}. Choisissez-en un autre, ou sélectionnez-le à nouveau.',
+    'Repository source': 'Source du dépôt',
+    'Git URL': 'URL Git',
+    'Repository URL': 'URL du dépôt',
+    'More options': 'Plus d’options',
+    Connect: 'Connecter',
+    'Choose repositories on GitHub': 'Choisir les dépôts sur GitHub',
+    'Choose repositories in Dagu Console':
+      'Choisir les dépôts dans Dagu Console',
   },
 });

@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Lock } from 'lucide-react';
+import { ExternalLink, Lock } from 'lucide-react';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { SyncGitHubAccountStatus, type components } from '@/api/v1/schema';
@@ -53,6 +53,35 @@ function ConsoleLink({ url }: { url?: string }): React.ReactElement {
       className="underline underline-offset-2"
     >
       Dagu Console
+    </a>
+  );
+}
+
+/**
+ * Links to where the repositories that the GitHub App reaches in account are
+ * chosen: GitHub's settings of the app, or else Dagu Console.
+ */
+function RepositoryAccessLink({
+  account,
+  consoleUrl,
+}: {
+  account: GitHubAccount;
+  consoleUrl?: string;
+}): React.ReactElement | null {
+  const { ts } = useI18n();
+  const url = account.configureUrl ?? consoleUrl;
+  if (!url) return null;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+    >
+      {account.configureUrl
+        ? ts('Choose repositories on GitHub')
+        : ts('Choose repositories in Dagu Console')}
+      <ExternalLink className="h-3 w-3" aria-hidden />
     </a>
   );
 }
@@ -200,8 +229,9 @@ export function GitHubAccountField({
 
 /**
  * Picks one of the repositories that Dagu Cloud's GitHub App reaches in an
- * account, with a filter. The list is read again when the window regains
- * focus, after repositories were chosen on GitHub.
+ * account, with a filter, and links to where they are chosen. The list is
+ * read again when the window regains focus, after repositories were chosen
+ * on GitHub.
  */
 export function GitHubRepositoryField({
   remoteNode,
@@ -255,13 +285,9 @@ export function GitHubRepositoryField({
   } else if (repositories.length === 0) {
     list = (
       <p className="p-2 text-xs text-muted-foreground">
-        <I18nTemplate
-          text="The GitHub App reaches no repository of {login}. Choose repositories in {console}."
-          values={{
-            login: account.login,
-            console: <ConsoleLink url={consoleUrl} />,
-          }}
-        />
+        {ts('The GitHub App reaches no repository of {login}.', {
+          login: account.login,
+        })}
       </p>
     );
   } else if (shown.length === 0) {
@@ -329,14 +355,14 @@ export function GitHubRepositoryField({
       ) : unreached ? (
         <Note id={noteId} tone="warning">
           <I18nTemplate
-            text="The GitHub App no longer reaches {repository}. Pick another one, or choose it again in {console}."
+            text="The GitHub App no longer reaches {repository}. Pick another one, or choose it again."
             values={{
               repository: <code className="text-xs">{repository}</code>,
-              console: <ConsoleLink url={consoleUrl} />,
             }}
           />
         </Note>
       ) : null}
+      <RepositoryAccessLink account={account} consoleUrl={consoleUrl} />
     </div>
   );
 }
