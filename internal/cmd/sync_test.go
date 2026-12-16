@@ -4,10 +4,14 @@
 package cmd
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -52,4 +56,27 @@ func checkGitSyncSettings(t *testing.T, projects bool) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com/acme/other.git", fromConfig.Repository)
 	assert.True(t, fromConfig.FromConfigFile)
+}
+
+// Settings whose credentials do not decrypt with the server's key, as after
+// the key changed, still read without them, as on the server.
+func TestGitSyncSettingsUndecryptable(t *testing.T) {
+	t.Parallel()
+	cfg := runtimeStoresConfig(t)
+	settings, err := file.NewProjectSettings(cfg, file.NewServerStores(cfg), project.DefaultName)
+	require.NoError(t, err)
+	store, err := settings.GitSyncStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: "https://example.com/acme/dags.git", Branch: "main",
+		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: "secret"},
+	}))
+	otherKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	require.NoError(t, os.WriteFile(crypto.KeyFile(cfg.Paths.DataDir), []byte(otherKey), 0o600))
+
+	ctx := &Context{Context: t.Context(), Config: cfg, serverStores: file.NewServerStores(cfg)}
+	stored, err := gitSyncSettings(ctx)
+	require.NoError(t, err)
+	assert.True(t, stored.Enabled)
+	assert.Empty(t, stored.Auth.Token)
 }

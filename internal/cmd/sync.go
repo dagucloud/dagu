@@ -11,6 +11,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -721,11 +723,17 @@ func gitSyncSettings(ctx *Context) (*gitsync.Config, error) {
 		return nil, fmt.Errorf("read the git sync settings of the default project: %w", err)
 	}
 	stored, err := store.Get(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read the git sync settings of the default project: %w", err)
-	}
 	if stored == nil {
+		if err != nil {
+			return nil, fmt.Errorf("read the git sync settings of the default project: %w", err)
+		}
 		return &gitsync.Config{}, nil
+	}
+	if err != nil {
+		// The settings stand without the credentials, as on the server; a
+		// command that needs them fails at the repository.
+		logger.Warn(ctx, "Failed to decrypt the git sync credentials of the default project; an admin sets them again in its git sync settings",
+			tag.Error(err))
 	}
 	return stored, nil
 }
