@@ -44,9 +44,11 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 static BUNDLE_ID: OnceLock<Option<String>> = OnceLock::new();
 /// The categories of notices that the app told the center of, by
 /// identifier, with the key and label of each button. The center shows the
-/// buttons of a notice only once it knows its category.
-static CATEGORIES: Mutex<BTreeMap<String, Vec<(&'static str, &'static str)>>> =
-    Mutex::new(BTreeMap::new());
+/// buttons of a notice, also of one shown before the app started, only
+/// once it knows its category.
+static CATEGORIES: Mutex<Categories> = Mutex::new(BTreeMap::new());
+
+type Categories = BTreeMap<String, Vec<(&'static str, &'static str)>>;
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and Delegate
@@ -106,11 +108,12 @@ pub(super) fn setup(app: &AppHandle) {
     let delegate = Delegate::alloc().set_ivars(app.clone());
     // SAFETY: init of NSObject takes no arguments.
     let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
-    UNUserNotificationCenter::currentNotificationCenter()
-        .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     // The center does not retain its delegate, which must live until the
     // app exits, also to take the click that launched the app.
     std::mem::forget(delegate);
+    register(&center);
 }
 
 pub(super) fn post(notice: &Notice) {
@@ -191,10 +194,10 @@ fn target_of(id: &str) -> Target {
         .unwrap_or(Target::Dagu)
 }
 
-/// Returns the identifier of the category of notice, which names the keys
-/// of its buttons.
-fn category(notice: &Notice) -> String {
-    let buttons: Vec<&str> = notice.actions.iter().map(Action::button).collect();
+/// Returns the identifier of the category of a notice with the buttons of
+/// actions, which names their keys.
+fn category(actions: &[Action]) -> String {
+    let buttons: Vec<&str> = actions.iter().map(Action::button).collect();
     buttons.join("+")
 }
 
@@ -238,7 +241,7 @@ fn add(notice: &Notice) {
     // Notification Center groups the notices of one kind.
     content.setThreadIdentifier(&NSString::from_str(notice.kind));
     if !notice.actions.is_empty() {
-        content.setCategoryIdentifier(&NSString::from_str(&category(notice)));
+        content.setCategoryIdentifier(&NSString::from_str(&category(&notice.actions)));
         // SAFETY: the user info holds only strings, which property lists
         // allow.
         unsafe { content.setUserInfo(&user_info(notice)) };
@@ -249,7 +252,7 @@ fn add(notice: &Notice) {
         None,
     );
     let center = UNUserNotificationCenter::currentNotificationCenter();
-    if !register(&center, notice) {
+    if notice.actions.is_empty() || !register(&center) {
         add_request(&center, &request);
         return;
     }
@@ -267,26 +270,25 @@ fn add(notice: &Notice) {
     center.getNotificationCategoriesWithCompletionHandler(&then);
 }
 
-/// Tells center of the category of notice, unless it knows it with the
-/// labels of the buttons of notice, as before a change of the language.
-/// It reports whether it told.
-fn register(center: &UNUserNotificationCenter, notice: &Notice) -> bool {
-    if notice.actions.is_empty() {
-        return false;
-    }
-    let buttons: Vec<_> = notice
-        .actions
+/// Tells center of the category of each list of buttons, unless it knows
+/// them with their labels, which change with the language. It reports
+/// whether it told.
+fn register(center: &UNUserNotificationCenter) -> bool {
+    let categories: Categories = Action::lists()
         .iter()
-        .map(|action| (action.button(), action.label()))
+        .map(|actions| {
+            let buttons = actions
+                .iter()
+                .map(|action| (action.button(), action.label()))
+                .collect();
+            (category(actions), buttons)
+        })
         .collect();
-    let mut categories = CATEGORIES.lock().unwrap();
-    let id = category(notice);
-    if categories.get(&id) == Some(&buttons) {
+    let mut known = CATEGORIES.lock().unwrap();
+    if *known == categories {
         return false;
     }
-    categories.insert(id, buttons);
-    // The center forgets the categories that it is not told again.
-    let categories: Vec<Retained<UNNotificationCategory>> = categories
+    let told: Vec<Retained<UNNotificationCategory>> = categories
         .iter()
         .map(|(id, buttons)| {
             let actions: Vec<Retained<UNNotificationAction>> = buttons
@@ -309,7 +311,8 @@ fn register(center: &UNUserNotificationCenter, notice: &Notice) -> bool {
             )
         })
         .collect();
-    center.setNotificationCategories(&NSSet::from_retained_slice(&categories));
+    center.setNotificationCategories(&NSSet::from_retained_slice(&told));
+    *known = categories;
     true
 }
 

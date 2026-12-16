@@ -28,7 +28,7 @@ use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 
 use crate::i18n::{t, tf};
-use crate::notify::{self, Action, Notice, Source, Target};
+use crate::notify::{self, Action, Notice, Target};
 use crate::service;
 use crate::service::settings::Notifications;
 use crate::tray;
@@ -316,11 +316,6 @@ fn notices_of(changes: &[&Change], muted: &Notifications) -> Vec<Notice> {
         notices.extend(changes.into_iter().map(|change| {
             let run = &change.run;
             let (title, body) = one(status, run);
-            let workflow = Action::Mute(Source::Workflow(run.name.clone()));
-            let workspace = change
-                .workspace
-                .clone()
-                .map(|workspace| Action::Mute(Source::Workspace(workspace)));
             Notice {
                 kind,
                 title,
@@ -330,7 +325,7 @@ fn notices_of(changes: &[&Change], muted: &Notifications) -> Vec<Notice> {
                     dag_run_id: run.dag_run_id.clone(),
                     approval: status == WAITING,
                 },
-                actions: [Some(workflow), workspace].into_iter().flatten().collect(),
+                actions: Action::mutes(&run.name, change.workspace.as_deref()),
             }
         }));
     }
@@ -396,6 +391,7 @@ fn failure(run: &ActivityRun) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notify::Source;
 
     fn change(at: i64, name: &str, id: &str, status: u8) -> serde_json::Value {
         serde_json::json!({

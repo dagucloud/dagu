@@ -6,9 +6,9 @@
 //! that the OS asks the user for (RFC 033 §Everyday use).
 //!
 //! ```text
-//! post(notice) --> macOS: UNUserNotificationCenter --+--> click --> open(target)
-//!                  Windows: toast -------------------+
-//!                  Linux: org.freedesktop.Notifications --> button --> act(action)
+//!                 +--> macOS: UNUserNotificationCenter ---+--> click --> open(target)
+//! post(notice) ---+--> Windows: toast --------------------+
+//!                 +--> Linux: org.freedesktop.Notifications --> button --> act(action)
 //! ```
 //!
 //! The welcome panel and Settings offer to allow the notifications. Where
@@ -117,6 +117,27 @@ pub(crate) struct Notifications {
 }
 
 impl Action {
+    /// Returns the buttons of the notice of a run of the workflow, in the
+    /// workspace when it has one.
+    pub(crate) fn mutes(workflow: &str, workspace: Option<&str>) -> Vec<Action> {
+        let mut actions = vec![Action::Mute(Source::Workflow(workflow.to_owned()))];
+        actions.extend(
+            workspace.map(|workspace| Action::Mute(Source::Workspace(workspace.to_owned()))),
+        );
+        actions
+    }
+
+    /// Returns every list of buttons that a notice has, with sources of no
+    /// name, for an OS that learns them before it shows a notice.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn lists() -> [Vec<Action>; 3] {
+        [
+            Action::mutes("", None),
+            Action::mutes("", Some("")),
+            muted_notice(&Source::Workflow(String::new())).actions,
+        ]
+    }
+
     /// Returns the key of the button of the action, which is the same for
     /// every source of one kind. A notice has one button of each key.
     pub(crate) fn button(&self) -> &'static str {
