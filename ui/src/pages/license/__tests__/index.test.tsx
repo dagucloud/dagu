@@ -330,7 +330,7 @@ describe('LicensePage', () => {
     expect(
       within(sso).queryByRole('link', { name: 'Setup guide' })
     ).not.toBeInTheDocument();
-    expect(screen.getAllByText('Included')).toHaveLength(3);
+    expect(screen.getAllByText('Included')).toHaveLength(2);
   });
 
   it('preserves the current plan when activation fails', async () => {
@@ -375,7 +375,7 @@ describe('LicensePage', () => {
       await screen.findByText('License deactivated. Running in community mode.')
     ).toBeVisible();
     expect(screen.getByText('Community', { exact: true })).toBeVisible();
-    expect(screen.getAllByText('Not included')).toHaveLength(5);
+    expect(screen.getAllByText('Not included')).toHaveLength(4);
   });
   it('labels a pending deactivation without claiming activation', async () => {
     let resolve!: (value: object) => void;
@@ -2150,7 +2150,7 @@ describe('LicensePage', () => {
         within(overview()).queryByText('Expires', { selector: 'dt' })
       ).not.toBeInTheDocument();
       expect(callouts()).toHaveLength(0);
-      expect(screen.getAllByText('Included in Team and Pro')).toHaveLength(5);
+      expect(screen.getAllByText('Included in Team and Pro')).toHaveLength(4);
       expect(screen.queryByText('Included')).not.toBeInTheDocument();
     });
 
