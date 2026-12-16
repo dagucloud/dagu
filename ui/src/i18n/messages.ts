@@ -182,6 +182,9 @@ export const messages = {
       'Trigger workflows from external systems.',
     'integrations.apiReferenceDescription':
       'Explore authenticated REST API endpoints.',
+    'integrations.aiAgents': 'AI agents',
+    'integrations.aiAgentsDescription':
+      'Connect Claude Code, Codex, Cursor, and other agents over MCP.',
     'theme.select': 'Theme',
     'theme.light': 'Light',
     'theme.dark': 'Dark',
@@ -382,6 +385,9 @@ export const messages = {
     'integrations.webhooksDescription': '从外部系统触发工作流。',
     'integrations.apiReferenceDescription':
       '浏览需要身份认证的 REST API 端点。',
+    'integrations.aiAgents': 'AI 智能体',
+    'integrations.aiAgentsDescription':
+      '通过 MCP 连接 Claude Code、Codex、Cursor 等智能体。',
     'theme.select': '主题',
     'theme.light': '浅色',
     'theme.dark': '深色',
@@ -594,6 +600,9 @@ export const messages = {
       '外部システムからワークフローを起動します。',
     'integrations.apiReferenceDescription':
       '認証済み REST API エンドポイントを確認します。',
+    'integrations.aiAgents': 'AI エージェント',
+    'integrations.aiAgentsDescription':
+      'Claude Code、Codex、Cursor などのエージェントを MCP で接続します。',
     'theme.select': 'テーマ',
     'theme.light': 'ライト',
     'theme.dark': 'ダーク',
@@ -810,6 +819,9 @@ export const messages = {
       'Abläufe von externen Systemen auslösen.',
     'integrations.apiReferenceDescription':
       'Angemeldete REST-API-Endpunkte erkunden.',
+    'integrations.aiAgents': 'KI-Agenten',
+    'integrations.aiAgentsDescription':
+      'Claude Code, Codex, Cursor und andere Agenten über MCP verbinden.',
     'theme.select': 'Darstellung',
     'theme.light': 'Hell',
     'theme.dark': 'Dunkel',
@@ -1034,6 +1046,9 @@ export const messages = {
       'Déclencher des workflows depuis des systèmes externes.',
     'integrations.apiReferenceDescription':
       'Explorer les points de terminaison authentifiés de l’API REST.',
+    'integrations.aiAgents': 'Agents IA',
+    'integrations.aiAgentsDescription':
+      'Connecter Claude Code, Codex, Cursor et d’autres agents via MCP.',
     'theme.select': 'Thème',
     'theme.light': 'Clair',
     'theme.dark': 'Sombre',
