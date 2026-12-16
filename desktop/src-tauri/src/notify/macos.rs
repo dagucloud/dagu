@@ -359,7 +359,7 @@ mod tests {
             title: String::new(),
             body: String::new(),
             target: Target::Dagu,
-            actions: Action::mutes("0b1c", "etl", Some("ops")),
+            actions: Action::mutes("0b1c", "etl", Some(("ops", "Ops & Co"))),
         };
         let info = user_info(&notice);
         for action in &notice.actions {

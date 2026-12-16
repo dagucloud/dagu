@@ -98,8 +98,19 @@ struct Change {
     /// When the server read the change, later for each change.
     changed_at: i64,
     run: ActivityRun,
-    /// The workspace of the run's DAG, when it has one.
-    workspace: Option<String>,
+    /// The name of the run's project.
+    project: Option<String>,
+    /// The display name of the run's project, which text shows.
+    project_display_name: Option<String>,
+}
+
+impl Change {
+    /// Returns the name and the display name of the run's project, when
+    /// the change names it.
+    fn project(&self) -> Option<(&str, &str)> {
+        let name = self.project.as_deref()?;
+        Some((name, self.project_display_name.as_deref().unwrap_or(name)))
+    }
 }
 
 /// The members of the activity (DAGRunActivity of the REST API) that the
@@ -286,9 +297,9 @@ fn muted() -> Notifications {
 }
 
 /// Returns the notices of changes of the runs of the profile with the ID
-/// profile, but those of muted statuses, workflows, and workspaces: for
-/// each status, one for each run, which offers to mute its workflow and
-/// workspace, or one for all when there are more than MAX_NOTICES.
+/// profile, but those of muted statuses, workflows, and projects: for each
+/// status, one for each run, which offers to mute its workflow and project,
+/// or one for all when there are more than MAX_NOTICES.
 fn notices_of(changes: &[&Change], muted: &Notifications, profile: &str) -> Vec<Notice> {
     let mut notices = Vec::new();
     for (status, kind) in TOLD_STATUSES {
@@ -300,7 +311,7 @@ fn notices_of(changes: &[&Change], muted: &Notifications, profile: &str) -> Vec<
             .copied()
             .filter(|change| {
                 change.run.status == status
-                    && !muted.mutes(&change.run.name, change.workspace.as_deref())
+                    && !muted.mutes(&change.run.name, change.project.as_deref())
             })
             .collect();
         if changes.len() > MAX_NOTICES {
@@ -325,7 +336,7 @@ fn notices_of(changes: &[&Change], muted: &Notifications, profile: &str) -> Vec<
                     dag_run_id: run.dag_run_id.clone(),
                     approval: status == WAITING,
                 },
-                actions: Action::mutes(profile, &run.name, change.workspace.as_deref()),
+                actions: Action::mutes(profile, &run.name, change.project()),
             }
         }));
     }
@@ -465,17 +476,18 @@ mod tests {
         assert_eq!(titles(&told), ["etl was aborted"]);
     }
 
-    // The runs of a muted workflow or workspace tell nothing, nor count
+    // The runs of a muted workflow or project tell nothing, nor count
     // towards the notice of many runs. The notice of one run offers to
-    // mute its workflow, and its workspace when it has one.
+    // mute its workflow, and its project when the change names it.
     #[test]
-    fn muted_workflows_and_workspaces_tell_nothing() {
+    fn muted_workflows_and_projects_tell_nothing() {
         let mut tracker = Tracker::default();
         tracker.update(&notices(&[]));
         let mut in_ops = change(5, "sync", "5", FAILED);
-        in_ops["workspace"] = "ops".into();
+        in_ops["project"] = "ops".into();
+        in_ops["projectDisplayName"] = "Operations".into();
         let mut also_in_ops = change(4, "backup", "4", FAILED);
-        also_in_ops["workspace"] = "ops".into();
+        also_in_ops["project"] = "ops".into();
         let later = notices(&[
             in_ops,
             also_in_ops,
@@ -491,7 +503,7 @@ mod tests {
 
         let muted = Notifications {
             muted_workflows: vec!["etl".to_owned()],
-            muted_workspaces: vec!["ops".to_owned()],
+            muted_projects: vec!["ops".to_owned()],
             ..Notifications::default()
         };
         let told = notices_of(&new, &muted, PROFILE);
@@ -510,10 +522,12 @@ mod tests {
                 Action::Mute {
                     profile: PROFILE.to_owned(),
                     source: Source::Workflow("sync".to_owned()),
+                    label: "sync".to_owned(),
                 },
                 Action::Mute {
                     profile: PROFILE.to_owned(),
-                    source: Source::Workspace("ops".to_owned()),
+                    source: Source::Project("ops".to_owned()),
+                    label: "Operations".to_owned(),
                 },
             ]
         );
