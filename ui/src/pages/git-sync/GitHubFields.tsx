@@ -144,8 +144,8 @@ export function GitHubAccountField({
       </p>
     );
   }
-  // Without an account to pick, the form says how to get one, and why a
-  // save was refused.
+  // Without an account to pick, the note says how to get one. It also
+  // tells why a save was refused, so no choice is asked for.
   let missing: React.ReactNode = null;
   if (!github.cloudConnected) {
     missing = (
@@ -163,17 +163,16 @@ export function GitHubAccountField({
   } else if (github.accounts.length === 0) {
     missing = (
       <I18nTemplate
-        text="Link a GitHub account to the workspace in {console}. This list updates when you return to this window."
+        text="No GitHub account is linked to this workspace yet. Link one in {console}, then return to this window."
         values={{ console: <ConsoleLink url={github.consoleUrl} /> }}
       />
     );
   }
   if (missing) {
     return (
-      <div className="space-y-1.5">
-        <Note id={noteId}>{missing}</Note>
-        {problem && <p className="text-xs text-destructive">{problem}</p>}
-      </div>
+      <Note id={noteId} tone={problem ? 'warning' : 'muted'}>
+        {missing}
+      </Note>
     );
   }
 
