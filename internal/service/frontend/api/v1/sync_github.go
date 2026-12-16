@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -15,6 +16,8 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
@@ -54,10 +57,11 @@ func (a *API) ListSyncGitHubAccounts(ctx context.Context, _ api.ListSyncGitHubAc
 	if err != nil {
 		return nil, err
 	}
-	conns, err := a.githubConnections(ctx, owner)
+	all, err := a.connectionStore.List(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
+	conns := githubConnectionsByAccount(all)
 	for _, account := range accounts {
 		item := api.SyncGitHubAccount{
 			AccountId:    account.AccountID,
@@ -122,11 +126,11 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 	if req.Body.Write {
 		access = connection.AccessWrite
 	}
-	conns, err := a.githubConnections(ctx, owner)
+	conns, err := a.connectionStore.List(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	if conn, ok := conns[account.AccountID]; ok {
+	if conn, ok := githubConnectionsByAccount(conns)[account.AccountID]; ok {
 		if access == connection.AccessWrite && reposAccess(conn) != connection.AccessWrite {
 			updated, err := a.connectionStore.Update(ctx, conn.Key(), func(c *connection.Connection) error {
 				c.Services = []connection.Service{{Name: githubReposService, Access: connection.AccessWrite}}
@@ -136,6 +140,7 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 				return nil, err
 			}
 			a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
+			a.discardCloudTokens(ctx, updated)
 		}
 		return api.ConnectSyncGitHubAccount200JSONResponse{Connection: conn.Name}, nil
 	}
@@ -158,7 +163,9 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 // it names a GitHub connection of the project, the repository is on
 // GitHub, and the connection can push when the sync does.
 func (a *API) checkGitSyncConnection(ctx context.Context, cfg *gitsync.Config) error {
-	if cfg.Auth.Type != gitsync.AuthTypeConnection {
+	// Settings that are off use no connection, so an admin can turn off a
+	// sync whose connection is gone.
+	if !cfg.Enabled || cfg.Auth.Type != gitsync.AuthTypeConnection {
 		return nil
 	}
 	refuse := func(message string) error {
@@ -225,20 +232,29 @@ func (a *API) githubAccounts(ctx context.Context) ([]cloudconn.Account, error) {
 	}), nil
 }
 
-// githubConnections returns the project's GitHub connections by the
+// githubConnectionsByAccount returns the GitHub connections of conns by the
 // account each reaches.
-func (a *API) githubConnections(ctx context.Context, project string) (map[string]*connection.Connection, error) {
-	conns, err := a.connectionStore.List(ctx, project)
-	if err != nil {
-		return nil, err
-	}
+func githubConnectionsByAccount(conns []*connection.Connection) map[string]*connection.Connection {
 	byAccount := make(map[string]*connection.Connection)
 	for _, conn := range conns {
 		if conn.Provider == connection.ProviderGitHub {
 			byAccount[conn.CloudAccount] = conn
 		}
 	}
-	return byAccount, nil
+	return byAccount
+}
+
+// discardCloudTokens discards the tokens of conn, a connection that Dagu
+// Cloud holds, whose access changed: they carry the old access until they
+// expire, so the next token request asks Dagu Cloud again.
+func (a *API) discardCloudTokens(ctx context.Context, conn *connection.Connection) {
+	if a.connectEngine == nil {
+		return
+	}
+	if err := a.connectEngine.Rescope(context.WithoutCancel(ctx), conn); err != nil {
+		logger.Warn(ctx, "Failed to discard the tokens of a connection whose access changed",
+			slog.String("connection", conn.Name), tag.Error(err))
+	}
 }
 
 // reposAccess returns the access of conn's repos service.
@@ -251,9 +267,9 @@ func reposAccess(conn *connection.Connection) connection.Access {
 	return ""
 }
 
-// githubConnectionName returns github-<login>, with a number added when a
-// connection of the project already has the name.
-func githubConnectionName(login string, conns map[string]*connection.Connection) string {
+// githubConnectionName returns github-<login>, with a number added when
+// one of conns, the project's connections, already has the name.
+func githubConnectionName(login string, conns []*connection.Connection) string {
 	taken := make(map[string]bool, len(conns))
 	for _, conn := range conns {
 		taken[conn.Name] = true
