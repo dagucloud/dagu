@@ -11,6 +11,14 @@ import { GettingStartedChecklist } from '../GettingStartedChecklist';
 
 vi.mock('@/contexts/AuthContext', () => ({ useCanWrite: () => true }));
 vi.mock('@/hooks/api', () => ({ useClient: () => ({ POST: vi.fn() }) }));
+// The dialog has tests of its own.
+vi.mock('@/features/mcp-clients/ConnectAgentDialog', () => ({
+  ConnectAgentDialog: ({ canUseCloud }: { canUseCloud: boolean }) => (
+    <div role="dialog" aria-label="Connect an AI agent">
+      {canUseCloud && 'with Dagu Cloud'}
+    </div>
+  ),
+}));
 
 const freshSteps: GettingStartedStep[] = [
   { id: 'run', done: false, exampleFile: 'example-06-retry-on-failure' },
@@ -41,13 +49,14 @@ function renderChecklist(
   return { onDismiss };
 }
 
-// An option card as shown: name, price, what it does, action, and target.
+// An option card as shown: name, price, what it does, action, and the page
+// its link opens, or null for a button.
 type ShownOption = [
   name: string,
   price: string,
   detail: string,
   action: string,
-  href: string,
+  href: string | null,
 ];
 
 // Picks a step in the list, and returns the panel that shows it.
@@ -121,7 +130,7 @@ describe('GettingStartedChecklist', () => {
       ],
     ],
     [
-      'Connect an MCP client',
+      'Connect an AI agent',
       [
         [
           'Remote MCP',
@@ -133,9 +142,9 @@ describe('GettingStartedChecklist', () => {
         [
           'Local MCP',
           'Free',
-          'with an API key',
-          'Create an API key',
-          '/api-keys',
+          'with a key of their own',
+          'Connect an agent',
+          null,
         ],
       ],
     ],
@@ -152,10 +161,30 @@ describe('GettingStartedChecklist', () => {
       const option = within(panel).getByRole('group', { name });
       expect(option).toHaveTextContent(price);
       expect(option).toHaveTextContent(detail);
-      expect(
-        within(option).getByRole('link', { name: action })
-      ).toHaveAttribute('href', href);
+      if (href === null) {
+        expect(
+          within(option).getByRole('button', { name: action })
+        ).toBeVisible();
+      } else {
+        expect(
+          within(option).getByRole('link', { name: action })
+        ).toHaveAttribute('href', href);
+      }
     }
+  });
+
+  it('connects an agent in place', () => {
+    renderChecklist();
+
+    fireEvent.click(
+      within(pick('Connect an AI agent')).getByRole('button', {
+        name: 'Connect an agent',
+      })
+    );
+
+    expect(
+      screen.getByRole('dialog', { name: 'Connect an AI agent' })
+    ).toHaveTextContent('with Dagu Cloud');
   });
 
   it('offers only the options the user may take', () => {

@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -3353,7 +3354,6 @@ export const baseJapanese = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',
   'Open Connections': '接続を開く',
-  'Connect an MCP client': 'MCP クライアントを接続する',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     '同梱のサンプルは不安定な API 呼び出しを再現します。1 回目は失敗し、自動リトライで成功します。',
   'Open the sample': 'サンプルを開く',
@@ -3366,11 +3366,8 @@ export const baseJapanese = {
     'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    'Claude Code など、このサーバーに届くクライアントが API キーで接続します。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     'ChatGPT などどこにあるクライアントも、Dagu Cloud 経由で OAuth で接続します。ポートの開放もパブリック IP も不要です。',
-  'Create an API key': 'API キーを作成',
   'Set up remote MCP': 'リモート MCP を設定',
   'Create a workflow': 'ワークフローを作成',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3695,6 +3692,7 @@ export const japanese = {
   ...workspaceMessages.ja,
   ...backfillMessages.ja,
   ...addWorkerMessages.ja,
+  ...mcpClientMessages.ja,
   ...nodeTestMessages.ja,
   ...workerNodeMessages.ja,
   ...workerAdminMessages.ja,

@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -3320,7 +3321,6 @@ export const baseEnglish = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',
   'Open Connections': 'Open Connections',
-  'Connect an MCP client': 'Connect an MCP client',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.',
   'Open the sample': 'Open the sample',
@@ -3333,11 +3333,8 @@ export const baseEnglish = {
     'Watches this server from outside: alerts when it goes down or a workflow fails.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'This server posts failures to Slack, Teams, Telegram, email, or a webhook.',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    'Clients that can reach this server, such as Claude Code, connect with an API key.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.',
-  'Create an API key': 'Create an API key',
   'Set up remote MCP': 'Set up remote MCP',
   'Create a workflow': 'Create a workflow',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3662,6 +3659,7 @@ export const english = {
   ...workspaceMessages.en,
   ...backfillMessages.en,
   ...addWorkerMessages.en,
+  ...mcpClientMessages.en,
   ...nodeTestMessages.en,
   ...workerNodeMessages.en,
   ...workerAdminMessages.en,

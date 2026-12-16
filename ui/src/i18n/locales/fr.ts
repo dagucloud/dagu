@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -3416,7 +3417,6 @@ export const baseFrench = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Connectez-vous une fois à un compte OAuth pour que les workflows appellent ses API et ses outils MCP par son nom.',
   'Open Connections': 'Ouvrir les connexions',
-  'Connect an MCP client': 'Connecter un client MCP',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     'L’exemple fourni simule un appel d’API instable : il échoue une fois, puis réussit grâce à la nouvelle tentative automatique.',
   'Open the sample': 'Ouvrir l’exemple',
@@ -3429,11 +3429,8 @@ export const baseFrench = {
     'Surveille ce serveur de l’extérieur : alerte quand il tombe ou qu’un workflow échoue.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'Ce serveur envoie lui-même les échecs vers Slack, Teams, Telegram, un e-mail ou un webhook.',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    'Les clients qui atteignent ce serveur, comme Claude Code, se connectent avec une clé d’API.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     'Des clients n’importe où, comme ChatGPT, se connectent via Dagu Cloud avec OAuth. Aucun port ouvert ni IP publique.',
-  'Create an API key': 'Créer une clé d’API',
   'Set up remote MCP': 'Configurer le MCP distant',
   'Create a workflow': 'Créer un workflow',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3770,6 +3767,7 @@ export const french = {
   ...workspaceMessages.fr,
   ...backfillMessages.fr,
   ...addWorkerMessages.fr,
+  ...mcpClientMessages.fr,
   ...nodeTestMessages.fr,
   ...workerNodeMessages.fr,
   ...workerAdminMessages.fr,

@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -3225,7 +3226,6 @@ export const baseChinese = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',
   'Open Connections': '打开连接',
-  'Connect an MCP client': '连接 MCP 客户端',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     '内置示例模拟一个不稳定的 API 调用：第一次失败，自动重试后成功。',
   'Open the sample': '打开示例',
@@ -3238,11 +3238,8 @@ export const baseChinese = {
     '从外部监控此服务器，在其宕机或工作流失败时发出通知。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     '此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook。',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    '能访问此服务器的客户端（如 Claude Code）使用 API 密钥连接。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     '任何位置的客户端（如 ChatGPT）都可通过 Dagu Cloud 以 OAuth 连接。无需开放端口或公网 IP。',
-  'Create an API key': '创建 API 密钥',
   'Set up remote MCP': '设置远程 MCP',
   'Create a workflow': '创建工作流',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3553,6 +3550,7 @@ export const chinese = {
   ...workspaceMessages['zh-CN'],
   ...backfillMessages['zh-CN'],
   ...addWorkerMessages['zh-CN'],
+  ...mcpClientMessages['zh-CN'],
   ...nodeTestMessages['zh-CN'],
   ...workerNodeMessages['zh-CN'],
   ...workerAdminMessages['zh-CN'],

@@ -3,6 +3,7 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
@@ -3363,7 +3364,6 @@ export const baseGerman = {
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Melden Sie sich einmal bei einem OAuth-Konto an, damit Abläufe seine APIs und MCP-Tools über seinen Namen aufrufen.',
   'Open Connections': 'Verbindungen öffnen',
-  'Connect an MCP client': 'MCP-Client verbinden',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     'Das mitgelieferte Beispiel simuliert einen instabilen API-Aufruf: Er schlägt einmal fehl und gelingt beim automatischen erneuten Versuch.',
   'Open the sample': 'Beispiel öffnen',
@@ -3376,11 +3376,8 @@ export const baseGerman = {
     'Überwacht diesen Server von außen: benachrichtigt, wenn er ausfällt oder ein Workflow fehlschlägt.',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'Dieser Server sendet Fehler selbst an Slack, Teams, Telegram, E-Mail oder einen Webhook.',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    'Clients, die diesen Server erreichen, etwa Claude Code, verbinden sich mit einem API-Schlüssel.',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     'Clients überall, etwa ChatGPT, verbinden sich über Dagu Cloud mit OAuth. Kein offener Port und keine öffentliche IP.',
-  'Create an API key': 'API-Schlüssel erstellen',
   'Set up remote MCP': 'Remote-MCP einrichten',
   'Create a workflow': 'Workflow erstellen',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3710,6 +3707,7 @@ export const german = {
   ...workspaceMessages.de,
   ...backfillMessages.de,
   ...addWorkerMessages.de,
+  ...mcpClientMessages.de,
   ...nodeTestMessages.de,
   ...workerNodeMessages.de,
   ...workerAdminMessages.de,

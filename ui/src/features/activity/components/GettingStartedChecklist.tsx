@@ -6,6 +6,7 @@ import React, { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import CreateDAGButton from '@/features/dags/components/common/CreateDAGButton';
+import { ConnectAgentDialog } from '@/features/mcp-clients/ConnectAgentDialog';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { connectionsPath } from '@/pages/connections/shared';
@@ -20,17 +21,19 @@ const STEP_TITLES: Record<GettingStartedStep['id'], string> = {
   schedule: 'Put a workflow on a schedule',
   alert: 'Get alerted when something fails',
   account: 'Connect an account',
-  ai: 'Connect an MCP client',
+  ai: 'Connect an AI agent',
 };
 
-/** One way to finish a step: what it is, what it costs, what it does. */
+/**
+ * One way to finish a step: what it is, what it costs, and what it does,
+ * which is to open a page or the dialog that connects an agent.
+ */
 type Option = {
   title: string;
   price: string;
   detail: string;
   action: string;
-  to: string;
-};
+} & ({ to: string } | { connectsAgent: true });
 
 /**
  * The ways to finish a step that offers a choice, as the user may take them.
@@ -71,18 +74,26 @@ function stepOptions(step: GettingStartedStep): Option[] {
               title: 'Local MCP',
               price: 'Free',
               detail:
-                'Clients that can reach this server, such as Claude Code, connect with an API key.',
-              action: 'Create an API key',
-              to: '/api-keys',
+                'Claude Code, Codex, Cursor, and other agents that can reach this server connect with a key of their own.',
+              action: 'Connect an agent',
+              connectsAgent: true,
             },
           ]
         : [];
   return options.filter((option): option is Option => Boolean(option));
 }
 
-function OptionCard({ option }: { option: Option }) {
+function OptionCard({
+  option,
+  canUseCloud,
+}: {
+  option: Option;
+  /** Whether the agent dialog points web apps to Dagu Cloud. */
+  canUseCloud: boolean;
+}) {
   const { ts } = useI18n();
   const titleId = useId();
+  const [connecting, setConnecting] = useState(false);
   return (
     <div
       role="group"
@@ -100,9 +111,31 @@ function OptionCard({ option }: { option: Option }) {
       <p className="flex-1 text-xs text-muted-foreground">
         {ts(option.detail)}
       </p>
-      <Button asChild size="sm" variant="outline" className="mt-1.5 self-start">
-        <Link to={option.to}>{ts(option.action)}</Link>
-      </Button>
+      {'to' in option ? (
+        <Button
+          asChild
+          size="sm"
+          variant="outline"
+          className="mt-1.5 self-start"
+        >
+          <Link to={option.to}>{ts(option.action)}</Link>
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          className="mt-1.5 self-start"
+          onClick={() => setConnecting(true)}
+        >
+          {ts(option.action)}
+        </Button>
+      )}
+      {connecting && (
+        <ConnectAgentDialog
+          canUseCloud={canUseCloud}
+          onClose={() => setConnecting(false)}
+        />
+      )}
     </div>
   );
 }
@@ -115,7 +148,11 @@ function StepDetail({ step }: { step: GettingStartedStep }) {
     return (
       <div className="grid gap-2 sm:grid-cols-2">
         {options.map((option) => (
-          <OptionCard key={option.title} option={option} />
+          <OptionCard
+            key={option.title}
+            option={option}
+            canUseCloud={step.id === 'ai' && step.canUseCloud}
+          />
         ))}
       </div>
     );

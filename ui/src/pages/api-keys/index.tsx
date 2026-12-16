@@ -30,6 +30,7 @@ import dayjs from '@/lib/dayjs';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
   AlertTriangle,
+  Bot,
   KeyRound,
   MoreHorizontal,
   Pencil,
@@ -38,6 +39,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useCallback, useContext, useEffect, useState } from 'react';
+import { ConnectAgentDialog } from '@/features/mcp-clients/ConnectAgentDialog';
 import { APIKeyFormModal } from './APIKeyFormModal';
 import { surfaceLabel } from './keyForm';
 import { KeyExpiry, serviceAccountPath } from '../service-accounts/shared';
@@ -249,6 +251,7 @@ function APIKeysList() {
 
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [connectingAgent, setConnectingAgent] = useState(false);
   const [editingKey, setEditingKey] = useState<APIKey | null>(null);
   const [deletingKey, setDeletingKey] = useState<APIKey | null>(null);
   const [rotatingKey, setRotatingKey] = useState<APIKey | null>(null);
@@ -336,16 +339,30 @@ function APIKeysList() {
             <I18nText text={'Manage API keys for programmatic access'} />
           </p>
         </div>
-        <Button
-          onClick={() => setShowCreateModal(true)}
-          size="sm"
-          variant="primary"
-          className="h-8"
-          disabled={communityLimitReached}
-        >
-          <Plus className="h-4 w-4 mr-1.5" />
-          <I18nText text={'Create API Key'} />
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* The dialog connects agents to this server's own endpoint. */}
+          {(appBarContext.selectedRemoteNode || 'local') === 'local' && (
+            <Button
+              onClick={() => setConnectingAgent(true)}
+              size="sm"
+              variant="outline"
+              className="h-8"
+            >
+              <Bot className="h-4 w-4 mr-1.5" />
+              <I18nText text={'Connect an AI agent'} />
+            </Button>
+          )}
+          <Button
+            onClick={() => setShowCreateModal(true)}
+            size="sm"
+            variant="primary"
+            className="h-8"
+            disabled={communityLimitReached}
+          >
+            <Plus className="h-4 w-4 mr-1.5" />
+            <I18nText text={'Create API Key'} />
+          </Button>
+        </div>
       </div>
 
       {error && (
@@ -569,6 +586,15 @@ function APIKeysList() {
           </TableBody>
         </Table>
       </div>
+
+      {connectingAgent && (
+        <ConnectAgentDialog
+          onClose={() => {
+            setConnectingAgent(false);
+            fetchAPIKeys();
+          }}
+        />
+      )}
 
       {/* Create API Key Modal */}
       <APIKeyFormModal
