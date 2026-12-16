@@ -93,6 +93,21 @@ func TestCloudTokenAccessChange(t *testing.T) {
 	assert.Contains(t, cloud.request(t, 2).Scopes, "contents:write")
 }
 
+// A process without Dagu Cloud, as a run or the coordinator is, hands out
+// no token of a connection that Dagu Cloud holds, not even one stored.
+func TestCloudTokenWithoutCloud(t *testing.T) {
+	t.Parallel()
+	f, conn := newCloudFixture(t)
+	cloud := &fakeCloud{answer: func(int, cloudconn.TokenRequest) (cloudconn.Token, error) {
+		return cloudconn.Token{AccessToken: "ghs-1", ExpiresIn: 3600}, nil
+	}}
+	_, _, err := f.process(t, cloud.use).Token(f.ctx(t), conn, "acme/dags", minTTL)
+	require.NoError(t, err)
+
+	_, _, err = f.process(t).Token(f.ctx(t), conn, "acme/dags", minTTL)
+	require.ErrorIs(t, err, cloudconn.ErrNotConnected)
+}
+
 // A Dagu Cloud that does not answer in time fails the request, and the
 // failure is recorded for the repository like any other.
 func TestCloudTokenTimesOut(t *testing.T) {

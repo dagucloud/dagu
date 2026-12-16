@@ -292,6 +292,11 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 	if conn.Grant == connection.GrantStatic {
 		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrStaticConnection)
 	}
+	// Without Dagu Cloud, as in a run or on the coordinator, a stored
+	// token of a connection it holds is not handed out either.
+	if conn.Provider.CloudHeld() && b.cloud == nil {
+		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, cloudconn.ErrNotConnected)
+	}
 	key, err := resourceKey(conn, resource)
 	if err != nil {
 		return "", 0, err
@@ -727,9 +732,6 @@ func (b *Broker) cloudToken(
 	base *connection.TokenState,
 	req request,
 ) (connection.AccessToken, *StatusChange, error) {
-	if b.cloud == nil {
-		return connection.AccessToken{}, nil, refreshFailed(conn, cloudconn.ErrNotConnected.Error())
-	}
 	// The bound covers the call alone, so a failure is still recorded
 	// after the call timed out.
 	callCtx, cancel := context.WithTimeout(ctx, b.locks.StaleThreshold()/2)
