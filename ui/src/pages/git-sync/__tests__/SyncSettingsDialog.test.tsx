@@ -4,7 +4,11 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SyncAuthConfigType, type components } from '@/api/v1/schema';
+import {
+  SyncAuthConfigType,
+  SyncConfigResponseSource,
+  type components,
+} from '@/api/v1/schema';
 import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 type SyncConfig = components['schemas']['SyncConfigResponse'];
@@ -25,6 +29,7 @@ const STORED: SyncConfig = {
   autoSync: { enabled: true, onStartup: false, interval: 600 },
   commit: { authorName: 'Ops', authorEmail: 'ops@example.com' },
   inventoryPath: '',
+  source: SyncConfigResponseSource.settings,
 };
 
 function renderDialog(config: SyncConfig = STORED) {
