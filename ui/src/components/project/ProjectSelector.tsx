@@ -13,7 +13,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useIsAdmin } from '@/contexts/AuthContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { usePageLeaveGuard, useProjects } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { findProject } from '@/lib/project';
 import { cn } from '@/lib/utils';
@@ -70,7 +70,14 @@ export function ProjectSelector({
   const navigate = useNavigate();
   const { projects, project, loaded, error, refresh } = useProjects();
   const switchProject = useSwitchProject();
+  const guardLeave = usePageLeaveGuard();
   const [creating, setCreating] = React.useState(false);
+  // Whether the list is open.
+  const open = React.useRef(false);
+  // The admin's item chosen in the list. It runs once the list has closed
+  // and given focus back to the selector, so that a dialog it opens keeps
+  // the focus and gives it back there.
+  const chosen = React.useRef<string | null>(null);
   // The project created here. The switch waits until the list read again
   // holds it, since the selection gives way to another project until then.
   const created = React.useRef<string | null>(null);
@@ -84,13 +91,28 @@ export function ProjectSelector({
   }, [projects, switchProject]);
 
   const choose = (value: string) => {
-    if (value === NEW_PROJECT) {
-      setCreating(true);
-    } else if (value === MANAGE_PROJECTS) {
-      navigate(PROJECTS_PATH);
-      onNavigate?.();
-    } else {
+    if (value !== NEW_PROJECT && value !== MANAGE_PROJECTS) {
       switchProject(value);
+      return;
+    }
+    // Typing on the closed selector picks an item without opening it; an
+    // admin's item runs only from the open list.
+    if (open.current) chosen.current = value;
+  };
+  const openChange = (next: boolean) => {
+    open.current = next;
+  };
+  const runChosen = () => {
+    const item = chosen.current;
+    chosen.current = null;
+    if (item === NEW_PROJECT) {
+      setCreating(true);
+    } else if (item === MANAGE_PROJECTS) {
+      // The page leaves, so a page with a draft asks first.
+      guardLeave(() => {
+        navigate(PROJECTS_PATH);
+        onNavigate?.();
+      });
     }
   };
 
@@ -120,7 +142,7 @@ export function ProjectSelector({
   const selected = projects.find((item) => item.name === project);
   const label = selected?.displayName ?? project;
   const options = (
-    <SelectContent>
+    <SelectContent onCloseAutoFocus={runChosen}>
       {projects.map((item) => (
         <SelectItem key={item.name} value={item.name}>
           {item.displayName}
@@ -156,7 +178,11 @@ export function ProjectSelector({
   if (variant === 'header') {
     return (
       <>
-        <Select value={project} onValueChange={choose}>
+        <Select
+          value={project}
+          onValueChange={choose}
+          onOpenChange={openChange}
+        >
           <SelectTrigger
             aria-label={t('common.project')}
             title={label}
@@ -175,7 +201,7 @@ export function ProjectSelector({
   }
   return (
     <div className="px-1">
-      <Select value={project} onValueChange={choose}>
+      <Select value={project} onValueChange={choose} onOpenChange={openChange}>
         <SelectTrigger
           aria-label={t('common.project')}
           className={cn(

@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
@@ -152,7 +152,38 @@ describe('ProjectSelector', () => {
     ).toEqual(['Operations', 'New project…', 'Manage projects']);
 
     await user.click(screen.getByRole('option', { name: 'Manage projects' }));
+    await waitFor(() => expect(location()).toBe('/projects'));
+  });
+
+  it('asks a page with a draft before it opens the projects page', async () => {
+    useIsAdminMock.mockReturnValue(true);
+    const guard = vi.fn<LeaveGuard>();
+    renderSelector('/dags/etl', { projects: [OPS] }, guard);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Project' }));
+    await user.click(screen.getByRole('option', { name: 'Manage projects' }));
+
+    await waitFor(() => expect(guard).toHaveBeenCalledTimes(1));
+    expect(location()).toBe('/dags/etl');
+    // The user accepts that the draft is lost.
+    act(() => guard.mock.calls[0]![0]());
     expect(location()).toBe('/projects');
+  });
+
+  // A closed selector picks the next match of a typed letter at once; the
+  // list opened and closed after it runs nothing either.
+  it('runs no admin item from a letter typed on the closed selector', async () => {
+    useIsAdminMock.mockReturnValue(true);
+    renderSelector('/dags', { projects: [OPS] });
+    const selector = screen.getByRole('combobox', { name: 'Project' });
+    selector.focus();
+    const user = userEvent.setup();
+    await user.keyboard('m');
+    await user.click(selector);
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(selector).toHaveFocus());
+    expect(location()).toBe('/dags');
   });
 
   it('switches to a project created from the selector', async () => {
@@ -170,7 +201,10 @@ describe('ProjectSelector', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('combobox', { name: 'Project' }));
     await user.click(screen.getByRole('option', { name: 'New project…' }));
-    await user.type(screen.getByLabelText('Display name'), 'Payments Team');
+    // The dialog keeps the focus that the closing list gives back.
+    const displayName = await screen.findByLabelText('Display name');
+    await waitFor(() => expect(displayName).toHaveFocus());
+    await user.keyboard('Payments Team');
     await user.click(screen.getByRole('button', { name: 'Create project' }));
 
     expect(clientPOST).toHaveBeenCalledWith('/projects', {
