@@ -4007,7 +4007,7 @@
       "oneOf": [
         {
           "type": "string",
-          "description": "Path to the private key file."
+          "description": "Path to a private key file, or to a public key file whose private key ssh-agent holds."
         },
         {
           "type": "object",
@@ -4017,13 +4017,13 @@
             "file": {
               "type": "string",
               "minLength": 1,
-              "description": "Path to the private key file."
+              "description": "Path to a private key file, or to a public key file whose private key ssh-agent holds."
             }
           }
         },
         { "$ref": "#/definitions/sshSecretCredential" }
       ],
-      "description": "SSH private key: a file path, {file: <path>}, or {secret: <ref>}. If not specified, defaults are tried: ~/.ssh/id_rsa, ~/.ssh/id_ecdsa, ~/.ssh/id_ed25519, ~/.ssh/id_dsa."
+      "description": "SSH key: a file path, {file: <path>}, or {secret: <ref>}. It holds a private key, or the public key of a key that ssh-agent holds. An encrypted private key without a passphrase also signs through ssh-agent. With neither key nor password, the default keys ~/.ssh/id_rsa, id_ecdsa, id_ed25519, and id_dsa are offered, then the keys ssh-agent holds."
     },
     "sshPassword": {
       "oneOf": [

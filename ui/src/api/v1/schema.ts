@@ -12498,7 +12498,7 @@ export interface components {
         };
         /** @description The credentials a node uses. Secrets appear as references, never as values. */
         InventoryNodeAuth: {
-            /** @description Path of the private key, read on the host that opens the connection */
+            /** @description Path of the private key, or of the public key of a key that ssh-agent holds, read on the host that opens the connection */
             keyPath?: string;
             /** @description Secret reference of the private key */
             keySecret?: string;
