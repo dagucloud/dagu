@@ -67,6 +67,7 @@ execution hop.
 - Step identity: [Spec 009: Step Reference](009-step-reference.md)
 - Step outputs: [Spec 012: Step Outputs](012-step-outputs.md)
 - Step run: [Spec 013: Step Run](013-step-run.md)
+- A2A agents: [Spec 111: A2A Agents](111-a2a-agents.md)
 
 ## Behavior
 
@@ -112,6 +113,7 @@ ${context.step.name}
 ${context.step.repeat_index}
 ${context.trigger.type}
 ${context.trigger.actor}
+${context.a2a.context_id}
 ${context.paths.log_file}
 ${context.paths.work_dir}
 ${context.paths.artifacts_dir}
@@ -143,7 +145,7 @@ Rules:
   preserved silently as ordinary string content under Spec 003.
 - Escaped context-looking text follows Spec 003 escape behavior.
 - `context`, `context.dag`, `context.run`, `context.attempt`, `context.step`,
-  `context.trigger`, `context.paths`, `context.profile`, and
+  `context.trigger`, `context.a2a`, `context.paths`, `context.profile`, and
   `context.pushback` are reserved context namespaces.
 - The short top-level namespaces `dag`, `run`, `attempt`, `step`, `trigger`,
   `paths`, `profile`, and `pushback` are frozen compatibility aliases. New
@@ -291,11 +293,12 @@ Rules:
 Rules:
 
 - Valid `context.trigger.type` values are `unknown`, `manual`, `scheduler`,
-  `webhook`, `subdag`, `retry`, `catchup`, `restart`, and `backfill`.
+  `webhook`, `subdag`, `retry`, `catchup`, `restart`, `backfill`, and `a2a`.
   `restart` is the trigger type of the runs started because of a DAG's
   `restart_policy` ([Spec 080](080-restart-policy.md)). `backfill` is the
   trigger type of the runs a backfill starts
-  ([Spec 086](086-backfill.md)).
+  ([Spec 086](086-backfill.md)). `a2a` is the trigger type of the runs an
+  A2A client starts ([Spec 111](111-a2a-agents.md)).
 - A retry of a run is `retry`, except that a retry of a `backfill` run stays
   `backfill`. This holds for a retry by hand and by the DAG's retry policy,
   and on a local or a distributed worker.
@@ -303,6 +306,19 @@ Rules:
   other authenticators.
 - Webhook payload and headers are object-valued trigger context and are exposed
   through compatibility environment variables.
+
+`context.a2a` fields:
+
+| Field | Availability | Meaning |
+| --- | --- | --- |
+| `context.a2a.context_id` | Every attempt of a run an A2A client started | The `contextId` of the run's A2A task, as `GetTask` reports it: the one the client sent, else the run ID. |
+
+Rules:
+
+- An attempt that resumes the run after a person acts keeps
+  `context.a2a.context_id`, though its trigger type is `retry`.
+- Other runs do not have `context.a2a.context_id`. This includes a sub-DAG
+  run of an A2A run.
 
 `context.paths` fields:
 
@@ -444,6 +460,21 @@ Rules:
   as a runtime parameter, the trigger-provided value is an internal
   runtime-param value.
 
+A2A projection:
+
+| Environment variable | Source | Availability |
+| --- | --- | --- |
+| `DAGU_A2A_CONTEXT_ID` | `context.a2a.context_id` | Runs an A2A client started only. |
+
+Rules:
+
+- `DAGU_A2A_CONTEXT_ID` is a protected root run name under Spec 006. Like
+  every `DAGU_` name, it is secret-reserved.
+- The client chooses the text of a `contextId`, and Dagu does not
+  shell-escape `${context.a2a.context_id}`. A shell step reads the value
+  from `DAGU_A2A_CONTEXT_ID`, quoted, rather than from the reference
+  written into `run`.
+
 Reserved specialized run-control names:
 
 - `DAGU_EXTERNAL_STEP_RETRY`
@@ -502,6 +533,7 @@ Availability rules:
   storage unless artifact storage is explicitly disabled.
 - Profile context is available only when a runtime profile was selected.
 - Webhook context is available only for webhook-triggered runs.
+- A2A context is available only for runs an A2A client started.
 - Push-back context is available only for step executions caused by an
   approval or human-task push-back cycle.
 
@@ -530,7 +562,8 @@ Rules:
 
 - Context values must be treated as ordinary workflow input by the step that
   consumes them.
-- Trigger payloads and trigger headers are external input that Dagu does not control.
+- Trigger payloads, trigger headers, and the `contextId` an A2A client sends
+  are external input that Dagu does not control.
 - Compatibility JSON-string environment values must not include Dagu-managed
   secret values or authenticators.
 - Compatibility JSON-string environment values must not include unallowlisted

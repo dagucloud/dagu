@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -47,6 +48,9 @@ type Context struct {
 	Library      bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
+	// A2AContextID is the contextId of an A2A run's task, empty for other
+	// runs.
+	A2AContextID string
 	RunStartedAt string
 	ScheduleTime string
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
@@ -389,6 +393,14 @@ func WithTriggerType(triggerType ir.TriggerType) ContextOption {
 func WithTriggerActor(actor string) ContextOption {
 	return func(o *contextOptions) {
 		o.TriggerActor = actor
+	}
+}
+
+// WithA2AContextID sets the contextId of the run's A2A task. An A2A run
+// given none uses its run ID.
+func WithA2AContextID(contextID string) ContextOption {
+	return func(o *contextOptions) {
+		o.A2AContextID = contextID
 	}
 }
 
@@ -878,6 +890,7 @@ func NewContext(
 	for _, opt := range opts {
 		opt(options)
 	}
+	options.A2AContextID = effectiveA2AContextID(dagRunID, options)
 
 	defaultEnvs := stringutil.KeyValuesToMap(options.defaultEnvs)
 	defaultSecretEnvs := stringutil.KeyValuesToMap(options.defaultSecretEnvs)
@@ -945,14 +958,18 @@ func NewContext(
 	// execution env > DAG env > params > defaults > inherited parent env >
 	// BaseEnv.
 	scope := cmnvalue.NewEnvScope(nil, false)
-	if baseEnv := config.GetBaseEnv(ctx); baseEnv != nil {
-		scope = scope.WithEntries(stringutil.KeyValuesToMap(baseEnv.WithoutCredentials()), cmnvalue.EnvSourceOS)
+	if host := hostEnv(ctx); host != nil {
+		scope = scope.WithEntries(host, cmnvalue.EnvSourceOS)
 	}
 	// An in-process child run observes the parent run scope as its ambient
 	// environment. The layer sits just above the process environment so the
 	// values the step passed as the child's own params, and everything else
-	// the child declares or resolves, win on conflict.
-	scope = scope.WithEnvEntries(options.inheritedEnvs)
+	// the child declares or resolves, win on conflict. The parent's run
+	// values describe the parent run, so the child keeps none of them.
+	inheritedEnvs := slices.DeleteFunc(options.inheritedEnvs, func(entry cmnvalue.EnvEntry) bool {
+		return runenv.IsNonTransferableRunEnvKey(entry.Key)
+	})
+	scope = scope.WithEnvEntries(inheritedEnvs)
 	scope = scope.WithEntriesOrigin(profileDefaults, cmnvalue.EnvSourceDAGEnv, runtimeProfileOrigin)
 	scope = scope.WithEntriesOrigin(profileDefaultSecrets, cmnvalue.EnvSourceSecret, runtimeProfileOrigin)
 	scope = scope.WithEntries(defaultEnvs, cmnvalue.EnvSourceDAGEnv)
@@ -981,6 +998,35 @@ func NewContext(
 	options.RunWorkDir = options.workDir
 
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
+}
+
+// effectiveA2AContextID returns the contextId of the run's A2A task, as
+// GetTask reports it: the one the client sent, else the run ID of an A2A run.
+// Other runs have none.
+func effectiveA2AContextID(dagRunID string, options *contextOptions) string {
+	if options.A2AContextID != "" {
+		return options.A2AContextID
+	}
+	if options.TriggerType == ir.TriggerTypeA2A {
+		return dagRunID
+	}
+	return ""
+}
+
+// hostEnv returns the process environment a run admits: BaseEnv without
+// Dagu's credentials and without the values Dagu manages for a run. A step
+// that starts dagu passes the values of its own run on, which describe that
+// run and not the one being set up.
+func hostEnv(ctx context.Context) map[string]string {
+	baseEnv := config.GetBaseEnv(ctx)
+	if baseEnv == nil {
+		return nil
+	}
+	env := stringutil.KeyValuesToMap(baseEnv.WithoutCredentials())
+	maps.DeleteFunc(env, func(key, _ string) bool {
+		return runenv.IsNonTransferableRunEnvKey(key)
+	})
+	return env
 }
 
 func evaluateDAGEnvRuntime(
@@ -1024,8 +1070,8 @@ func evaluateDAGEnvRuntime(
 	}
 	result := make(map[string]string, len(envList))
 	scope := cmnvalue.NewEnvScope(nil, false)
-	if baseEnv := config.GetBaseEnv(ctx); baseEnv != nil {
-		scope = scope.WithEntries(stringutil.KeyValuesToMap(baseEnv.WithoutCredentials()), cmnvalue.EnvSourceOS)
+	if host := hostEnv(ctx); host != nil {
+		scope = scope.WithEntries(host, cmnvalue.EnvSourceOS)
 	}
 	scope = scope.WithEntries(base, cmnvalue.EnvSourceDAGEnv)
 	completionScope := cmnvalue.NewEnvScope(nil, false).WithEntries(runScoped, cmnvalue.EnvSourceDAGEnv)
@@ -1103,6 +1149,7 @@ func buildDAGRunBuiltinContext(
 	addDAGRunBuiltinValue(values, "context.attempt.id", options.AttemptID)
 	addDAGRunBuiltinValue(values, "context.trigger.type", options.TriggerType.String())
 	addDAGRunBuiltinValue(values, "context.trigger.actor", options.TriggerActor)
+	addDAGRunBuiltinValue(values, "context.a2a.context_id", options.A2AContextID)
 	addDAGRunBuiltinValue(values, "context.paths.log_file", managedEnvs[runenv.EnvKeyDAGRunLogFile])
 	addDAGRunBuiltinValue(values, "context.paths.work_dir", managedEnvs[runenv.EnvKeyDAGRunWorkDir])
 	addDAGRunBuiltinValue(values, "context.paths.artifacts_dir", managedEnvs[runenv.EnvKeyDAGRunArtifactsDir])
