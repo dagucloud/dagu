@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // githubReposService is the GitHub preset that git sync's connections use.
@@ -37,9 +38,9 @@ func WithCloud(client *cloudconn.Client) APIOption {
 }
 
 // ListSyncGitHubAccounts lists the GitHub accounts that Dagu Cloud holds,
-// each with the name of the project's connection to it.
+// each with the name of the connection to it that the git sync may use.
 func (a *API) ListSyncGitHubAccounts(ctx context.Context, _ api.ListSyncGitHubAccountsRequestObject) (api.ListSyncGitHubAccountsResponseObject, error) {
-	project, err := a.githubSyncProject(ctx)
+	owner, err := a.githubSyncOwner(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +54,7 @@ func (a *API) ListSyncGitHubAccounts(ctx context.Context, _ api.ListSyncGitHubAc
 	if err != nil {
 		return nil, err
 	}
-	conns, err := a.githubConnections(ctx, project)
+	conns, err := a.githubConnections(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +79,7 @@ func (a *API) ListSyncGitHubAccounts(ctx context.Context, _ api.ListSyncGitHubAc
 // ListSyncGitHubRepositories lists the repositories that Dagu Cloud's
 // GitHub App reaches in an account.
 func (a *API) ListSyncGitHubRepositories(ctx context.Context, req api.ListSyncGitHubRepositoriesRequestObject) (api.ListSyncGitHubRepositoriesResponseObject, error) {
-	if _, err := a.githubSyncProject(ctx); err != nil {
+	if _, err := a.githubSyncOwner(ctx); err != nil {
 		return nil, err
 	}
 	repositories, err := a.cloud.GitHubRepositories(ctx, req.AccountId)
@@ -101,7 +102,7 @@ func (a *API) ListSyncGitHubRepositories(ctx context.Context, req api.ListSyncGi
 // project as a GitHub connection, or returns the project's connection to
 // it, raising its access to write when asked.
 func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncGitHubAccountRequestObject) (api.ConnectSyncGitHubAccountResponseObject, error) {
-	project, err := a.githubSyncProject(ctx)
+	owner, err := a.githubSyncOwner(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +122,7 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 	if req.Body.Write {
 		access = connection.AccessWrite
 	}
-	conns, err := a.githubConnections(ctx, project)
+	conns, err := a.githubConnections(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +140,7 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 		return api.ConnectSyncGitHubAccount200JSONResponse{Connection: conn.Name}, nil
 	}
 	created, err := a.connectionStore.Create(ctx, &connection.Connection{
-		Workspace:    project,
+		Workspace:    owner,
 		Name:         githubConnectionName(account.Account, conns),
 		Provider:     connection.ProviderGitHub,
 		Holder:       connection.HolderCloud,
@@ -172,9 +173,9 @@ func (a *API) checkGitSyncConnection(ctx context.Context, cfg *gitsync.Config) e
 	if a.connectionStore == nil {
 		return refuse("connections are off on this server")
 	}
-	conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: a.connectionProject(), Name: cfg.Auth.Connection})
+	conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: a.gitSyncConnectionOwner(), Name: cfg.Auth.Connection})
 	if errors.Is(err, connection.ErrNotFound) {
-		return refuse(fmt.Sprintf("the project has no connection %q", cfg.Auth.Connection))
+		return refuse(fmt.Sprintf("there is no connection %q", cfg.Auth.Connection))
 	}
 	if err != nil {
 		return err
@@ -188,18 +189,28 @@ func (a *API) checkGitSyncConnection(ctx context.Context, cfg *gitsync.Config) e
 	return nil
 }
 
-// githubSyncProject returns the project whose GitHub accounts the request
-// reads or adds, after checking that an admin asks and that the server can
-// hold connections Dagu Cloud keeps.
-func (a *API) githubSyncProject(ctx context.Context) (string, error) {
+// githubSyncOwner returns the owner of the connections whose GitHub
+// accounts the request reads or adds, after checking that an admin asks and
+// that the server can hold connections Dagu Cloud keeps.
+func (a *API) githubSyncOwner(ctx context.Context) (string, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return "", err
 	}
-	project := a.connectionProject()
-	if a.connectionStore == nil || a.cloud == nil || project == "" {
+	if a.connectionStore == nil || a.cloud == nil {
 		return "", errConnectionsUnavailable
 	}
-	return project, nil
+	return a.gitSyncConnectionOwner(), nil
+}
+
+// gitSyncConnectionOwner returns the owner of the connections that the git
+// sync the API serves authenticates with: the project the API serves, or,
+// while projects are off, the global workspace, as for DAGs without a
+// workspace label.
+func (a *API) gitSyncConnectionOwner() string {
+	if project := a.connectionProject(); project != "" {
+		return project
+	}
+	return secretpkg.GlobalWorkspace
 }
 
 // githubAccounts returns the GitHub accounts that Dagu Cloud holds for the

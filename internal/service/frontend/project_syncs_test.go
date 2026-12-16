@@ -684,7 +684,7 @@ func TestGitSyncAPIConfigOff(t *testing.T) {
 	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
 	require.NoError(t, err)
 	off := gitsync.NewConfigFromGlobal(config.GitSyncConfig{Repository: testSyncRepo, Branch: "release"})
-	svc := initSyncService(t.Context(), cfg, off, nil, nil, &persis.DAGRepository{})
+	svc := initSyncService(t.Context(), cfg, off, nil, nil, nil, &persis.DAGRepository{})
 	require.NotNil(t, svc)
 
 	current, err := svc.GetConfig(t.Context())

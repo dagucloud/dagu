@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,14 +23,20 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
-// An admin lists the GitHub accounts that Dagu Cloud holds, adds one to the
-// default project as a connection, and raises it to write for pushing. The
-// listing then names the connection.
+// An admin lists the GitHub accounts that Dagu Cloud holds, adds one as a
+// connection of the default project, or of the global workspace while
+// projects are off, and raises it to write for pushing. The listing then
+// names the connection.
 func TestSyncGitHubAccounts(t *testing.T) {
 	t.Parallel()
-	a, store := newGitHubSyncAPI(t)
+	forEachSyncOwner(t, checkSyncGitHubAccounts)
+}
+
+func checkSyncGitHubAccounts(t *testing.T, projects bool, owner string) {
+	a, store := newGitHubSyncAPI(t, projects)
 	ctx := asSyncUser(auth.RoleAdmin)
 
 	listed, err := a.ListSyncGitHubAccounts(ctx, apigen.ListSyncGitHubAccountsRequestObject{})
@@ -50,7 +57,7 @@ func TestSyncGitHubAccounts(t *testing.T) {
 		return resp.(apigen.ConnectSyncGitHubAccount200JSONResponse).Connection
 	}
 	assert.Equal(t, "github-acme", connect(false))
-	conn, err := store.Get(ctx, connection.Key{Workspace: project.DefaultName, Name: "github-acme"})
+	conn, err := store.Get(ctx, connection.Key{Workspace: owner, Name: "github-acme"})
 	require.NoError(t, err)
 	assert.Equal(t, connection.HolderCloud, conn.Holder)
 	assert.Equal(t, "42", conn.CloudAccount)
@@ -74,14 +81,18 @@ func TestSyncGitHubAccounts(t *testing.T) {
 }
 
 // A git sync that authenticates with a connection names a GitHub
-// connection of the project, syncs a GitHub repository, and pushes only
-// with a connection that writes.
+// connection of its owner, syncs a GitHub repository, and pushes only with
+// a connection that writes.
 func TestSyncConfigConnection(t *testing.T) {
 	t.Parallel()
-	a, store := newGitHubSyncAPI(t)
+	forEachSyncOwner(t, checkSyncConfigConnection)
+}
+
+func checkSyncConfigConnection(t *testing.T, projects bool, owner string) {
+	a, store := newGitHubSyncAPI(t, projects)
 	ctx := asSyncUser(auth.RoleAdmin)
 	_, err := store.Create(ctx, &connection.Connection{
-		Workspace: project.DefaultName, Name: "github-acme", Provider: connection.ProviderGitHub,
+		Workspace: owner, Name: "github-acme", Provider: connection.ProviderGitHub,
 		Holder: connection.HolderCloud, CloudAccount: "42",
 		Services: []connection.Service{{Name: githubReposService, Access: connection.AccessRead}},
 	})
@@ -114,10 +125,25 @@ func TestSyncConfigConnection(t *testing.T) {
 	}
 }
 
-// newGitHubSyncAPI returns an API bound to the default project, with a
-// connection store and a Dagu Cloud that holds a GitHub account, Acme with
-// ID 42, and a Google account.
-func newGitHubSyncAPI(t *testing.T) (*API, connection.Store) {
+// forEachSyncOwner runs check with projects on and off, and the owner of
+// the connections of the default project's git sync.
+func forEachSyncOwner(t *testing.T, check func(t *testing.T, projects bool, owner string)) {
+	for _, projects := range []bool{true, false} {
+		owner := secret.GlobalWorkspace
+		if projects {
+			owner = project.DefaultName
+		}
+		t.Run(fmt.Sprintf("projects=%t", projects), func(t *testing.T) {
+			t.Parallel()
+			check(t, projects, owner)
+		})
+	}
+}
+
+// newGitHubSyncAPI returns an API that serves the default project, bound to
+// it while projects are on, with a connection store and a Dagu Cloud that
+// holds a GitHub account, Acme with ID 42, and a Google account.
+func newGitHubSyncAPI(t *testing.T, projects bool) (*API, connection.Store) {
 	t.Helper()
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/servers/connections/list", r.URL.Path)
@@ -127,7 +153,7 @@ func newGitHubSyncAPI(t *testing.T) (*API, connection.Store) {
 	t.Cleanup(cloud.Close)
 	cfg := &config.Config{
 		Paths:              config.PathsConfig{DataDir: t.TempDir()},
-		ProjectsEnabled:    true,
+		ProjectsEnabled:    projects,
 		ConnectionsEnabled: true,
 	}
 	store, err := persisfile.NewServerStores(cfg).ConnectionStore()
@@ -135,7 +161,11 @@ func newGitHubSyncAPI(t *testing.T) (*API, connection.Store) {
 	a := newSyncAPIForTest(&mockSyncService{})
 	a.authService = syncAuthService{}
 	a.connectionStore = store
-	a.dagRunMgr = runtime.NewManager(nil, nil, cfg, runtime.WithManagerProject(project.DefaultName))
+	var opts []runtime.ManagerOption
+	if projects {
+		opts = append(opts, runtime.WithManagerProject(project.DefaultName))
+	}
+	a.dagRunMgr = runtime.NewManager(nil, nil, cfg, opts...)
 	a.cloud = cloudconn.New(func() (license.CloudCredentials, bool) {
 		return license.CloudCredentials{CloudURL: cloud.URL, LicenseID: "lic-1", ServerID: "srv-1", HeartbeatSecret: "secret"}, true
 	})

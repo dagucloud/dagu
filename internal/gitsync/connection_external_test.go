@@ -15,6 +15,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // A git sync takes the token of the project's GitHub connection that it
@@ -49,4 +51,13 @@ type repositoryTokens struct {
 func (r *repositoryTokens) Token(_ context.Context, conn *connection.Connection, resource string, _ time.Duration) (string, time.Duration, error) {
 	r.asked = conn.Key()
 	return "ghs-" + resource, time.Hour, nil
+}
+
+// The default project's git sync uses the connections that the API keeps
+// for it: the default project's while projects are on, and otherwise those
+// of the global workspace.
+func TestDefaultConnectionOwner(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, project.DefaultName, gitsync.DefaultConnectionOwner(&config.Config{ProjectsEnabled: true}))
+	assert.Equal(t, secret.GlobalWorkspace, gitsync.DefaultConnectionOwner(&config.Config{}))
 }

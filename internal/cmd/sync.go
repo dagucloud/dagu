@@ -761,7 +761,7 @@ func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gitsync.ConnectionTokens(conns, tokens, project.DefaultName), nil
+	return gitsync.ConnectionTokens(conns, tokens, gitsync.DefaultConnectionOwner(ctx.Config)), nil
 }
 
 // newSyncService creates a new GitSync service from the context configuration.

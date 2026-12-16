@@ -588,7 +588,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			projectGitSyncs.connections, projectGitSyncs.tokens = stores.Connections, stores.ConnectionTokens
 		}
 	}
-	syncSvc := initSyncService(ctx, cfg, gitSync, stores.Inventory, projectGitSyncs, dr)
+	var gitSyncTokens gitsync.TokenSource
+	if stores.Connections != nil && stores.ConnectionTokens != nil {
+		gitSyncTokens = gitsync.ConnectionTokens(stores.Connections, stores.ConnectionTokens, gitsync.DefaultConnectionOwner(cfg))
+	}
+	syncSvc := initSyncService(ctx, cfg, gitSync, stores.Inventory, projectGitSyncs, gitSyncTokens, dr)
 	switch {
 	case syncSvc != nil && projectGitSyncs != nil:
 		// A change of git_sync's settings must not conflict with a
@@ -1213,11 +1217,12 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 }
 
 // initSyncService returns git_sync's service, with settings syncCfg.
-// inventories are the default project's node inventories, or nil. While projects are on,
-// projects is not nil: the service leaves out what they sync, and they
-// start it, also once a save turns it on. The service writes DAG files
-// under the write locks of dags.
-func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.Config, inventories gitsync.InventoryStore, projects *projectSyncs, dags *persis.DAGRepository) gitsync.Service {
+// inventories are the default project's node inventories, or nil, and
+// tokens hand out the tokens of its GitHub connections, or are nil. While
+// projects are on, projects is not nil: the service leaves out what they
+// sync, and they start it, also once a save turns it on. The service
+// writes DAG files under the write locks of dags.
+func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.Config, inventories gitsync.InventoryStore, projects *projectSyncs, tokens gitsync.TokenSource, dags *persis.DAGRepository) gitsync.Service {
 	opts := []gitsync.ServiceOption{
 		gitsync.WithA2ADir(cfg.Paths.A2ADir),
 		gitsync.WithDAGFileLocks(dags.WithFileLocks),
@@ -1225,9 +1230,11 @@ func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.C
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}
+	if tokens != nil {
+		opts = append(opts, gitsync.WithTokenSource(tokens))
+	}
 	if projects != nil {
-		opts = append(opts, gitsync.WithExcludedPaths(projects.excluded),
-			gitsync.WithTokenSource(projects.tokenSource(project.DefaultName)))
+		opts = append(opts, gitsync.WithExcludedPaths(projects.excluded))
 	}
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 
