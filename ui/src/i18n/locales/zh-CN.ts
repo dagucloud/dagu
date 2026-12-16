@@ -3218,6 +3218,10 @@ export const baseChinese = {
     '用 YAML 定义步骤，每个步骤运行一条命令。',
   'Open Workflows': '打开工作流',
   'Scheduling guide': '计划指南',
+  'Sync workflows with Git': '用 Git 同步工作流',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    '将 DAG 和 Wiki 页面保存在 Git 仓库中（例如 GitHub 上的仓库）：从中拉取更改，并将在这里所做的编辑作为提交发布。',
+  'Set up Git sync': '设置 Git 同步',
   'Connect an account': '连接账户',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',

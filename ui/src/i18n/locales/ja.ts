@@ -3346,6 +3346,10 @@ export const baseJapanese = {
     'YAML でステップを定義します。各ステップはコマンドを 1 つ実行します。',
   'Open Workflows': 'ワークフローを開く',
   'Scheduling guide': 'スケジュールのガイド',
+  'Sync workflows with Git': 'Git でワークフローを同期',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'DAG と Wiki ページを GitHub などの Git リポジトリに置きます。変更をプルし、ここでの編集をコミットとして公開できます。',
+  'Set up Git sync': 'Git 同期を設定',
   'Connect an account': 'アカウントを接続',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',

@@ -1,0 +1,342 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Lock } from 'lucide-react';
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { SyncGitHubAccountStatus, type components } from '@/api/v1/schema';
+import { InlineLoadError } from '@/components/PageStates';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { useQuery } from '@/hooks/api';
+import { useI18n } from '@/i18n/I18nProvider';
+import { I18nTemplate } from '@/i18n/I18nTemplate';
+
+export type GitHubAccounts = components['schemas']['SyncGitHubAccounts'];
+export type GitHubAccount = components['schemas']['SyncGitHubAccount'];
+export type GitHubRepository = components['schemas']['SyncGitHubRepository'];
+
+/**
+ * Reports whether two GitHub repository URLs name the same repository,
+ * with or without ".git" and in any case.
+ */
+export function sameRepository(a: string, b: string): boolean {
+  const key = (url: string) =>
+    url
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '')
+      .toLowerCase();
+  return key(a) === key(b);
+}
+
+/** Reports whether url names a repository on github.com over HTTPS. */
+export function isGitHubRepository(url: string): boolean {
+  return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+?(\.git)?\/?$/i.test(
+    url.trim()
+  );
+}
+
+function ConsoleLink({ url }: { url?: string }): React.ReactElement {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="underline underline-offset-2"
+    >
+      Dagu Console
+    </a>
+  );
+}
+
+function Note({
+  id,
+  tone = 'muted',
+  children,
+}: {
+  id?: string;
+  tone?: 'muted' | 'warning';
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <p
+      id={id}
+      role="note"
+      className={
+        tone === 'warning'
+          ? 'rounded-md bg-warning/10 p-2 text-xs text-warning'
+          : 'text-xs text-muted-foreground'
+      }
+    >
+      {children}
+    </p>
+  );
+}
+
+/**
+ * Picks one of the GitHub accounts that Dagu Cloud holds for the server's
+ * workspace, and says how to get one when there is none.
+ */
+export function GitHubAccountField({
+  github,
+  error,
+  onRetry,
+  account,
+  onChange,
+  problem,
+}: {
+  /** The accounts, or undefined while they load or when they failed. */
+  github: GitHubAccounts | undefined;
+  /** Why the accounts could not be read. */
+  error: unknown;
+  onRetry: () => void;
+  account: GitHubAccount | undefined;
+  onChange: (accountId: string) => void;
+  problem?: string;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const noteId = 'sync-github-account-note';
+
+  if (error && !github) {
+    return <InlineLoadError error={error} onRetry={onRetry} />;
+  }
+  if (!github) {
+    return (
+      <p role="status" className="text-xs text-muted-foreground">
+        {ts('Loading GitHub accounts...')}
+      </p>
+    );
+  }
+  // Without an account to pick, the form says how to get one, and why a
+  // save was refused.
+  let missing: React.ReactNode = null;
+  if (!github.cloudConnected) {
+    missing = (
+      <I18nTemplate
+        text="Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here."
+        values={{
+          settings: (
+            <Link to="/settings" className="underline underline-offset-2">
+              {ts('Settings')}
+            </Link>
+          ),
+        }}
+      />
+    );
+  } else if (github.accounts.length === 0) {
+    missing = (
+      <I18nTemplate
+        text="Link a GitHub account to the workspace in {console}. This list updates when you return to this window."
+        values={{ console: <ConsoleLink url={github.consoleUrl} /> }}
+      />
+    );
+  }
+  if (missing) {
+    return (
+      <div className="space-y-1.5">
+        <Note id={noteId}>{missing}</Note>
+        {problem && <p className="text-xs text-destructive">{problem}</p>}
+      </div>
+    );
+  }
+
+  // The account picked, when Dagu Cloud cannot reach it.
+  const unreachable =
+    account?.status === SyncGitHubAccountStatus.needs_reconnect
+      ? account
+      : undefined;
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor="sync-github-account" className="text-sm">
+        {ts('GitHub account')}
+      </Label>
+      <Select value={account?.accountId ?? ''} onValueChange={onChange}>
+        <SelectTrigger
+          id="sync-github-account"
+          size="sm"
+          className="h-7 w-full"
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem || unreachable ? noteId : undefined}
+        >
+          <SelectValue placeholder={ts('Choose an account')} />
+        </SelectTrigger>
+        <SelectContent>
+          {github.accounts.map((item) => (
+            <SelectItem key={item.accountId} value={item.accountId}>
+              {item.status === SyncGitHubAccountStatus.needs_reconnect
+                ? ts('{login} (needs reconnect)', { login: item.login })
+                : item.login}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {problem ? (
+        <p id={noteId} className="text-xs text-destructive">
+          {problem}
+        </p>
+      ) : unreachable ? (
+        <Note id={noteId} tone="warning">
+          <I18nTemplate
+            text="Dagu Cloud cannot reach {login}. Reconnect it in {console}."
+            values={{
+              login: unreachable.login,
+              console: <ConsoleLink url={github.consoleUrl} />,
+            }}
+          />
+          {unreachable.statusReason ? ` ${unreachable.statusReason}` : null}
+        </Note>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Picks one of the repositories that Dagu Cloud's GitHub App reaches in an
+ * account, with a filter. The list is read again when the window regains
+ * focus, after repositories were chosen on GitHub.
+ */
+export function GitHubRepositoryField({
+  remoteNode,
+  account,
+  consoleUrl,
+  repository,
+  onPick,
+  problem,
+}: {
+  remoteNode: string;
+  account: GitHubAccount;
+  consoleUrl?: string;
+  /** The URL of the repository picked, or "". */
+  repository: string;
+  onPick: (repository: GitHubRepository) => void;
+  problem?: string;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const [filter, setFilter] = React.useState('');
+  const { data, error, mutate } = useQuery(
+    '/sync/github-accounts/{accountId}/repositories',
+    {
+      params: {
+        path: { accountId: account.accountId },
+        query: { remoteNode },
+      },
+    },
+    { revalidateOnFocus: true }
+  );
+  const noteId = 'sync-repository-note';
+  const repositories = data?.repositories ?? [];
+  const needle = filter.trim().toLowerCase();
+  const shown = needle
+    ? repositories.filter((repo) =>
+        repo.fullName.toLowerCase().includes(needle)
+      )
+    : repositories;
+  const picked = repositories.find((repo) =>
+    sameRepository(repo.url, repository)
+  );
+
+  let list: React.ReactNode;
+  if (error && !data) {
+    list = <InlineLoadError error={error} onRetry={() => void mutate()} />;
+  } else if (!data) {
+    list = (
+      <p role="status" className="p-2 text-xs text-muted-foreground">
+        {ts('Loading repositories...')}
+      </p>
+    );
+  } else if (repositories.length === 0) {
+    list = (
+      <p className="p-2 text-xs text-muted-foreground">
+        <I18nTemplate
+          text="The GitHub App reaches no repository of {login}. Choose repositories in {console}."
+          values={{
+            login: account.login,
+            console: <ConsoleLink url={consoleUrl} />,
+          }}
+        />
+      </p>
+    );
+  } else if (shown.length === 0) {
+    list = (
+      <p className="p-2 text-xs text-muted-foreground">
+        {ts('No repository matches the filter.')}
+      </p>
+    );
+  } else {
+    list = shown.map((repo) => (
+      <label
+        key={repo.fullName}
+        className="flex cursor-pointer items-center gap-2 px-2 py-1 text-sm hover:bg-muted has-[:checked]:bg-accent has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring"
+      >
+        <input
+          type="radio"
+          name="sync-github-repository"
+          className="sr-only"
+          checked={repo === picked}
+          onChange={() => onPick(repo)}
+        />
+        <span className="truncate font-mono text-xs">{repo.fullName}</span>
+        {repo.private && (
+          <Lock
+            className="h-3 w-3 shrink-0 text-muted-foreground"
+            aria-label={ts('Private')}
+          />
+        )}
+        <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">
+          {repo.defaultBranch}
+        </span>
+      </label>
+    ));
+  }
+
+  // A repository saved earlier that the app no longer reaches.
+  const unreached = data && repository && !picked;
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor="sync-repository" className="text-sm">
+        {ts('Repository')}
+      </Label>
+      <Input
+        id="sync-repository"
+        value={filter}
+        onChange={(event) => setFilter(event.target.value)}
+        placeholder={ts('Filter repositories')}
+        autoComplete="off"
+        spellCheck={false}
+        className="h-8 font-mono"
+        aria-invalid={problem ? true : undefined}
+        aria-describedby={problem || unreached ? noteId : undefined}
+      />
+      <div
+        role="radiogroup"
+        aria-label={ts('Repositories of {login}', { login: account.login })}
+        className="max-h-48 overflow-y-auto rounded-md border"
+      >
+        {list}
+      </div>
+      {problem ? (
+        <p id={noteId} className="text-xs text-destructive">
+          {problem}
+        </p>
+      ) : unreached ? (
+        <Note id={noteId} tone="warning">
+          <I18nTemplate
+            text="The GitHub App no longer reaches {repository}. Pick another one, or choose it again in {console}."
+            values={{
+              repository: <code className="text-xs">{repository}</code>,
+              console: <ConsoleLink url={consoleUrl} />,
+            }}
+          />
+        </Note>
+      ) : null}
+    </div>
+  );
+}

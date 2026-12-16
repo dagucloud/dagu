@@ -153,7 +153,8 @@ func (s projectSyncService) TestConnection(ctx context.Context) (*gitsync.Connec
 	}
 	// The service only reaches the repository; it touches no file.
 	paths := running.stores.Paths
-	return gitsync.NewService(s.syncs.settingsOf(s.project), paths.DAGsDir, "", "", paths.StateDir).TestConnection(ctx)
+	return gitsync.NewService(s.syncs.settingsOf(s.project), paths.DAGsDir, "", "", paths.StateDir,
+		gitsync.WithTokenSource(s.syncs.tokenSource(s.project.Name))).TestConnection(ctx)
 }
 
 func (s projectSyncService) Pull(ctx context.Context) (*gitsync.SyncResult, error) {

@@ -11,8 +11,12 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -738,6 +742,33 @@ func gitSyncSettings(ctx *Context) (*gitsync.Config, error) {
 	return stored, nil
 }
 
+// syncConnectionTokens returns the tokens of the default project's GitHub
+// connections, which Dagu Cloud hands out with the server's license. It
+// fails while experimental_connections is off, as the server's sync does.
+func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
+	if !ctx.Config.ConnectionsEnabled {
+		return nil, connection.ErrDisabled
+	}
+	conns, err := ctx.serverStores.ConnectionStore()
+	if err != nil {
+		return nil, fmt.Errorf("read the connections of the default project: %w", err)
+	}
+	cloud, err := cloudconn.ForServer(ctx.serverStores.LicenseStore(ctx), ctx.Config.License.CloudURL)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := broker.New(broker.Config{
+		Store:          conns,
+		Locks:          ctx.serverStores.ConnectionLocks(),
+		OnStatusChange: ctx.connectionStatusRecorder(eventstore.SourceServiceCLI).Record,
+		Cloud:          cloud,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gitsync.ConnectionTokens(conns, tokens, gitsync.DefaultConnectionOwner(ctx.Config)), nil
+}
+
 // newSyncService creates a new GitSync service from the context configuration.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
 	syncCfg, err := gitSyncSettings(ctx)
@@ -767,6 +798,13 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 			return nil, err
 		}
 		opts = append(opts, gitsync.WithInventories(inventories))
+	}
+	if syncCfg.Auth.Type == gitsync.AuthTypeConnection {
+		tokens, err := syncConnectionTokens(ctx)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, gitsync.WithTokenSource(tokens))
 	}
 	if ctx.Config.ProjectsEnabled {
 		excluded, err := projectSyncExclusions(ctx, syncCfg)

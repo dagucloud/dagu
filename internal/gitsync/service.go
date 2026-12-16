@@ -240,6 +240,9 @@ type serviceImpl struct {
 	// inventory file, or nil.
 	inventories InventoryStore
 
+	// tokens hands out the tokens of AuthTypeConnection, or is nil.
+	tokens TokenSource
+
 	// excluded returns the paths the service leaves out, or is nil.
 	excluded func(cfg *Config) ([]string, error)
 	// excludedNow holds excluded's paths while an operation runs, so that
@@ -406,7 +409,16 @@ func NewService(cfg *Config, dagsDir, wikiPath, calendarsPath, dataDir string, o
 	for _, opt := range opts {
 		opt(s)
 	}
+	s.gitClient.tokens = s.tokens
 	return s
+}
+
+// WithTokenSource sets where AuthTypeConnection gets its tokens. Without
+// it, a sync with that authentication fails.
+func WithTokenSource(tokens TokenSource) ServiceOption {
+	return func(s *serviceImpl) {
+		s.tokens = tokens
+	}
 }
 
 // Pull fetches and merges changes from the remote repository.
@@ -2895,6 +2907,7 @@ func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
 	}
 	s.cfg = cfg
 	s.gitClient = NewGitClient(cfg, filepath.Join(s.dataDir, "gitsync", "repo"))
+	s.gitClient.tokens = s.tokens
 	// A start in flight, which read the previous settings, ends here. Its
 	// loop is not waited for, as a pull in it waits for mu.
 	s.loopMu.Lock()

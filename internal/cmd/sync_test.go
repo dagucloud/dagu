@@ -12,6 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -79,4 +80,23 @@ func TestGitSyncSettingsUndecryptable(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, stored.Enabled)
 	assert.Empty(t, stored.Auth.Token)
+}
+
+// A sync through a GitHub connection is refused while connections are off,
+// as the server refuses it.
+func TestSyncConnectionsOff(t *testing.T) {
+	t.Parallel()
+	cfg := runtimeStoresConfig(t)
+	settings, err := file.NewProjectSettings(cfg, file.NewServerStores(cfg), project.DefaultName)
+	require.NoError(t, err)
+	store, err := settings.GitSyncStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: "https://github.com/acme/dags.git", Branch: "main",
+		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeConnection, Connection: "github-acme"},
+	}))
+
+	ctx := &Context{Context: t.Context(), Config: cfg, serverStores: file.NewServerStores(cfg)}
+	_, err = newSyncService(ctx)
+	require.ErrorIs(t, err, connection.ErrDisabled)
 }

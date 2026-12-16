@@ -421,6 +421,7 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 			return connection.ErrNotFound
 		}
 		rescoped = c.Grant == connection.GrantClientCredentials && body.Scopes != nil && !slices.Equal(c.Scopes, *body.Scopes)
+		requested := c.RequestedScopes()
 		if body.AllowTokenExport != nil && *body.AllowTokenExport != c.AllowTokenExport {
 			if err := a.requireAdmin(ctx); err != nil {
 				return err
@@ -442,6 +443,15 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 		}
 		if body.AllowTokenExport != nil {
 			c.AllowTokenExport = *body.AllowTokenExport
+		}
+		// A connection that Dagu Cloud holds asks for the scopes of its
+		// services' access, and a token asked for other scopes no longer
+		// serves it. Dagu Cloud grants them on the server's license, so
+		// only an admin changes them, as with a client credentials app.
+		if c.Provider.CloudHeld() && !slices.Equal(requested, c.RequestedScopes()) {
+			if err := a.requireAdmin(ctx); err != nil {
+				return err
+			}
 		}
 		return validateConnectionFields(c)
 	})
@@ -744,7 +754,11 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 	resp.RefreshedAt = ptrOf(state.RefreshedAt)
 	resp.Generation = ptrOf(state.Generation)
 	// A connection that never connected has no grant to lack scopes in.
-	if state.Status != connection.TokenStatusPending {
+	// Dagu Cloud grants a connection it holds the access of its GitHub
+	// App, which reports write without read and which no reconnect in
+	// Dagu changes, so Dagu Cloud's refusal of a token says what is
+	// missing instead.
+	if state.Status != connection.TokenStatusPending && !conn.Provider.CloudHeld() {
 		for i, svc := range conn.Services {
 			resp.Services[i].MissingScopes = nonNil(conn.MissingScopes(svc, state.GrantedScopes))
 		}

@@ -3313,6 +3313,10 @@ export const baseEnglish = {
     'Define steps in YAML. Each step runs a command.',
   'Open Workflows': 'Open Workflows',
   'Scheduling guide': 'Scheduling guide',
+  'Sync workflows with Git': 'Sync workflows with Git',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.',
+  'Set up Git sync': 'Set up Git sync',
   'Connect an account': 'Connect an account',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',

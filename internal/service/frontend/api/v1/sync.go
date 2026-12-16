@@ -406,7 +406,7 @@ func (a *API) UpdateSyncConfig(ctx context.Context, req api.UpdateSyncConfigRequ
 				HTTPStatus: http.StatusBadRequest,
 			}
 		}
-		return nil
+		return a.checkGitSyncConnection(ctx, cfg)
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*gitsync.ValidationError](err); ok {
@@ -972,6 +972,7 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 	if cfg.Auth.Type != "" {
 		auth = &api.SyncAuthConfig{
 			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
+			Connection:       ptrOf(cfg.Auth.Connection),
 			SshKeyPath:       sshKeyPath,
 			TokenSet:         new(cfg.Auth.Token != ""),
 			SshKeySet:        new(cfg.Auth.SSHKey != ""),
@@ -1021,6 +1022,9 @@ func applyConfigUpdates(cfg *gitsync.Config, body *api.UpdateSyncConfigJSONReque
 	}
 	if body.Auth != nil {
 		cfg.Auth.Type = string(body.Auth.Type)
+		if body.Auth.Connection != nil {
+			cfg.Auth.Connection = *body.Auth.Connection
+		}
 		if body.Auth.Token != nil {
 			cfg.Auth.Token = *body.Auth.Token
 		}

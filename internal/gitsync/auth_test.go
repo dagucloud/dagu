@@ -4,13 +4,17 @@
 package gitsync
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,4 +113,34 @@ func TestSSHKeyInAgent(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+// Connection authentication sends the token that the connection's source
+// hands out for the repository, as GitHub takes an app's token, and a
+// network error leaves that token out, as it leaves out a configured one.
+func TestConnectionAuth(t *testing.T) {
+	t.Parallel()
+
+	var asked []string
+	client := NewGitClient(&Config{
+		Repository: "https://github.com/acme/dags.git",
+		Auth:       AuthConfig{Type: AuthTypeConnection, Connection: "github-acme"},
+	}, "")
+	client.tokens = func(_ context.Context, connection, repository string) (string, error) {
+		asked = append(asked, connection, repository)
+		return "ghs-s3cret", nil
+	}
+	auth, err := client.getAuth(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, &http.BasicAuth{Username: "x-access-token", Password: "ghs-s3cret"}, auth)
+	assert.Equal(t, []string{"github-acme", "acme/dags"}, asked)
+
+	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:ghs-s3cret"))
+	err = client.wrapAuthError(errors.New("token ghs-s3cret is refused; Authorization: Basic "+basic), "pull")
+	assert.NotContains(t, err.Error(), "s3cret")
+	assert.NotContains(t, err.Error(), basic)
+
+	client.tokens = nil
+	_, err = client.getAuth(t.Context())
+	require.Error(t, err)
 }

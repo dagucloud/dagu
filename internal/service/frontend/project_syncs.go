@@ -23,6 +23,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
@@ -85,6 +87,11 @@ type projectSyncs struct {
 	// onGitSyncSave is called with git_sync's settings that a save applied,
 	// or is nil.
 	onGitSyncSave func(*gitsync.Config)
+	// connections and tokens hand out the tokens of the GitHub connections
+	// that git syncs authenticate with. Both are nil while the server holds
+	// no connections.
+	connections connection.Store
+	tokens      broker.Source
 	// onRelease is called with the IDs of the items whose files git_sync
 	// removed from the default project when a save handed their path to
 	// proj, or is nil.
@@ -148,6 +155,16 @@ func newProjectSyncs(ctx context.Context, cfg *config.Config, stores *persisfile
 		quit:         make(chan struct{}),
 		synced:       make(chan struct{}),
 	}
+}
+
+// tokenSource returns the tokens that a git sync of project authenticates
+// with: those of the project's GitHub connection that it names. It is nil
+// while the server holds no connections.
+func (p *projectSyncs) tokenSource(project string) gitsync.TokenSource {
+	if p.connections == nil || p.tokens == nil {
+		return nil
+	}
+	return gitsync.ConnectionTokens(p.connections, p.tokens, project)
 }
 
 // follow starts following the store cache. global is git_sync's service,
@@ -409,6 +426,7 @@ func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, s
 	// The clone and sync state live in the project's state directory, and
 	// the files go to its DAG directory, whose wiki is its wiki/ folder.
 	paths := running.stores.Paths
+	opts = append(opts, gitsync.WithTokenSource(p.tokenSource(proj.Name)))
 	running.svc = gitsync.NewService(settings, paths.DAGsDir, "", "", paths.StateDir, opts...)
 	ctx, cancel := context.WithCancel(p.ctx)
 	running.cancel = cancel
