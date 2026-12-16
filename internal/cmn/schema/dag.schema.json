@@ -4007,7 +4007,7 @@
       "oneOf": [
         {
           "type": "string",
-          "description": "Path to the private key file."
+          "description": "Path to a private key file, or to a public key file whose private key ssh-agent holds."
         },
         {
           "type": "object",
@@ -4017,13 +4017,13 @@
             "file": {
               "type": "string",
               "minLength": 1,
-              "description": "Path to the private key file."
+              "description": "Path to a private key file, or to a public key file whose private key ssh-agent holds."
             }
           }
         },
         { "$ref": "#/definitions/sshSecretCredential" }
       ],
-      "description": "SSH private key: a file path, {file: <path>}, or {secret: <ref>}. If not specified, defaults are tried: ~/.ssh/id_rsa, ~/.ssh/id_ecdsa, ~/.ssh/id_ed25519, ~/.ssh/id_dsa."
+      "description": "SSH key: a file path, {file: <path>}, or {secret: <ref>}. It holds a private key, or the public key of a key that ssh-agent holds. An encrypted private key without a passphrase also signs through ssh-agent. With neither key nor password, the default keys ~/.ssh/id_rsa, id_ecdsa, id_ed25519, and id_dsa are offered, then the keys ssh-agent holds."
     },
     "sshPassword": {
       "oneOf": [
@@ -10393,11 +10393,11 @@
         },
         "ssh_key_path": {
           "type": "string",
-          "description": "Path to an SSH private key for repository authentication."
+          "description": "Path to an SSH private key for repository authentication, or to the public key (.pub) of a key that ssh-agent holds."
         },
         "ssh_passphrase": {
           "type": "string",
-          "description": "Passphrase for ssh_key_path."
+          "description": "Passphrase of an encrypted ssh_key_path. Without it, ssh-agent signs a key in OpenSSH format that it holds; for an encrypted PEM key, set ssh_key_path to its .pub file."
         }
       },
       "description": "Configuration for action: git.checkout."

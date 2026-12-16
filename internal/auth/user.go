@@ -150,3 +150,9 @@ func (u *User) IsOIDCUser() bool {
 func (u *User) CanUsePassword() bool {
 	return u.AuthProvider == "" || u.AuthProvider == AuthProviderBuiltin
 }
+
+// IsPasswordAdmin reports whether the user is an enabled administrator who
+// signs in with a password.
+func (u *User) IsPasswordAdmin() bool {
+	return u.Role.IsAdmin() && !u.IsDisabled && u.CanUsePassword() && u.PasswordHash != ""
+}

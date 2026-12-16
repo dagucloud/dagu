@@ -34,7 +34,8 @@ This spec does not define:
 
 - scheduler, queue, coordinator, or worker behavior. A test runs the DAG
   locally, in the `dagu test` process, also when the DAG sets `queue` or
-  `worker_selector`.
+  `worker_selector`. So do the child DAGs of its real steps, also under the
+  distributed default execution mode.
 - the restart loop of a service DAG (Spec 080). A case is one run of the
   DAG, with the retries its DAG-level `retry_policy` makes.
 - tests of `type: agent` DAGs (Spec 032)
@@ -341,6 +342,7 @@ Case fields:
 | `mocks` | map | no | Replaces the file's mock of each step it names |
 | `default_mock` | map | no | Replaces the file's `default_mock` |
 | `real` | list | no | Added to the file's `real` |
+| `children` | map | no | Mocks and `real` steps for the child DAGs of real steps. See [Steps of a Real Child](#steps-of-a-real-child) |
 | `expect` | map | yes | Assertions. See [Assertions](#assertions) |
 
 Rules:
@@ -914,10 +916,13 @@ Rules:
   publishes their children's outputs as a list, not by name, so a mock's
   `outputs` publish as given, as the step's named outputs.
 - A real `dag.run` step, or a real `parallel` step with `dag.run`, starts its
-  children in the same case. A child gets no mocks and no `real`, so a source
-  of the fail-closed rule in the child DAG makes the case invalid. So does a
-  child DAG that cannot be resolved before the case starts, such as one
-  named by a step output.
+  children in the same case. Without a `children` entry
+  ([Steps of a Real Child](#steps-of-a-real-child)), a child gets no mocks and
+  no `real`, so a source of the fail-closed rule in the child DAG makes the
+  case invalid. So does a child DAG that cannot be resolved before the case
+  starts, such as one named by a step output, and a child step that waits
+  for a person, with or without values, since a test cannot settle a wait of
+  a child. Mock the calling step instead.
 - A real `dag.enqueue` step, or a real `parallel` step with `dag.enqueue`,
   queues its children in the case directory, where nothing runs them.
 - A mock on a `foreach` step that is not side-effect free, and a mock that
@@ -930,6 +935,57 @@ Rules:
   outputs.
 - `real` takes no `foreach` step. A `foreach` step in `real` makes the case
   invalid.
+
+### Steps of a Real Child
+
+A case can mock steps of a real child. The case field `children` maps the key
+of a step that calls the child, by `name` or `id` and not the child DAG's
+name, to an entry with the fields `mocks` and `real`. They take the forms of
+the case's `mocks` and `real`, with the child's step keys. An entry takes no
+other field, so a child has no `default_mock` or `expect`. A lifecycle
+handler of the child takes a mock or `real` under the key
+`handler_on.<event>`. A `review` in a child's mock makes the case invalid,
+because a test cannot settle a wait of a child.
+
+Rules:
+
+- Each step of the child follows the first rule that applies: a step in the
+  entry's `mocks` is mocked, a step in its `real` runs for real, a
+  side-effect-free step follows [Side-Effect-Free
+  Actions](#side-effect-free-actions), and any other step makes the case
+  invalid before any step runs.
+- A child inherits nothing from the case: not `default_mock`, `params`,
+  `secrets`, or `precondition`. The child satisfies the fail-closed rule on
+  its own.
+- Each calling step with an entry has its own mock state for the whole case,
+  in memory. A retry of the calling step, or a resume in the case, continues
+  the result sequences of the child's mocks. Two steps that call one child DAG
+  have independent entries and state. A step with no entry is unchanged.
+- A child step gets no assertions: `expect` takes no `LastCall` or
+  notification expectation for it.
+- A real child step with a redirect, such as `stdout: file`, passes, but the
+  case does not keep the file at its configured path, as for other children.
+
+The case is invalid, before any step runs, when:
+
+- a `children` key names no step, a handler, a step that does not run for
+  real, or a step that is not a `dag.run` step
+- the calling step is a `parallel` step or has `nodes`
+- two keys name one step
+- the child DAG name is dynamic, containing `$`
+- an entry names a step that the child does not have, or sets a field other
+  than `mocks` and `real`
+- the child has a `dag.run` step of its own
+- the child has a source of the fail-closed rule that no field of the entry
+  handles, such as a secret or a DAG-level precondition that runs a command.
+  Mock the calling step instead.
+- a precondition or side-effect step of the child is not handled by the
+  entry
+- a step of the child waits for a person. Mock the calling step instead.
+
+Deferred: mocks for `foreach` bodies, dynamic child resolution, assertions on
+child steps, grandchildren, and new CLI flags. `children` affects only
+`dagu test`.
 
 ### Build DAGs
 

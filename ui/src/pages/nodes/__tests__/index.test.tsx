@@ -299,6 +299,21 @@ describe('NodesPage', () => {
     expect(drawer).toHaveTextContent('Off: any key is accepted');
   });
 
+  it('says how a node without a key or password signs in', () => {
+    respond({
+      nodes: {
+        data: { nodes: [node({ auth: {} })], pagination: pages(1, 1) },
+      },
+    });
+    renderPage();
+
+    fireEvent.click(screen.getByText('web01'));
+
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects'
+    );
+  });
+
   it('tells a user without inventories how to import one, or create one', () => {
     respond({ inventories: [] });
     renderPage();

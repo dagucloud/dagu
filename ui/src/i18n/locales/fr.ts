@@ -3698,6 +3698,9 @@ export const baseFrench = {
   'Key secret': 'Secret de clé',
   'Password secret': 'Secret de mot de passe',
   'Passphrase secret': 'Secret de phrase secrète',
+  'Signs in with': 'Connexion avec',
+  'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects':
+    'Clés par défaut de ~/.ssh, puis clés de ssh-agent, de l’hôte qui se connecte',
   'Host key': 'Clé d’hôte',
   'Strict checking': 'Vérification stricte',
   'Off: any key is accepted': 'Désactivé\u00a0: toute clé est acceptée',

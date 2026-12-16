@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Registry::{
 use super::policy;
 use super::socket::Locator;
 use crate::i18n::{t, tf};
-use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain};
+use crate::service::credentials::{self, Credentials, Keychain};
 
 /// The browser arguments of the window: wry's defaults, which these replace,
 /// then no proxy and a host resolver rule under which a request that
@@ -120,9 +120,9 @@ fn browser_only(app: &AppHandle, locator: &Arc<Locator>, reason: &'static str) {
         let url = locator.browser_url();
         // Browsers sign in with the password that the first setup kept; an
         // administrator who bound the app uses their own.
-        let sign_in = Keychain
-            .get(BROWSER_PASSWORD)
-            .ok()
+        let sign_in = locator
+            .profile_id()
+            .and_then(|profile| Keychain.get(&credentials::browser_password(&profile)).ok())
             .flatten()
             .map(|password| format!("\n\n{}", tf("webview2.signIn", &[("password", &password)])))
             .unwrap_or_default();

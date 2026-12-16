@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-11-22
 - **Accepted:** 2026-11-23
-- **Issue:** https://github.com/dagucloud/dagu/issues/2864
+- **Issue:** https://github.com/dagucloud/dagu/issues/2864, child step mocks:
+  https://github.com/dagucloud/dagu/issues/4182
 - **Affected areas:** `cmd`, a new `dagtest` package, `executor/registry`,
   `runtime` (mock injection at executor construction, skipped waits),
   `runtime/agent` (notifications, trace export, working directory, DAG
@@ -499,10 +500,11 @@ result, and its `outputs` are the step's outputs. No child run starts.
 `nodes` (RFC 013, Spec 089) replaces every child, as on a `parallel` step.
 
 A `dag.run` step in `real` starts its child in the same case. The child gets
-no mocks, so the fail-closed rule applies to the child's steps: each must be
-side-effect free. A child that cannot be resolved before the case starts
-makes the case invalid. A `dag.enqueue` step in `real` queues its child in
-the case directory, where nothing runs it.
+no mocks unless the case sets `children` (see Mocks for child steps), so the
+fail-closed rule applies to the child's steps: each must be side-effect free.
+A child that cannot be resolved before the case starts makes the case
+invalid. A `dag.enqueue` step in `real` queues its child in the case
+directory, where nothing runs it.
 
 A mock on a `foreach` step replaces the whole construct: item expansion, the
 body, `collect`, and the aggregate status. The mock's result is the step's
@@ -514,6 +516,66 @@ An unmocked `foreach` step runs for real when every body step is
 side-effect free, over items taken from mocked upstream outputs. A body step
 that is not side-effect free makes the case invalid unless the whole
 `foreach` step is mocked. Mocks for individual body steps are deferred.
+
+### Mocks for child steps
+
+A case can run a real child DAG and mock individual steps inside it. The
+optional case field `children` maps the name of the parent step that calls the
+child, not the child DAG's name, to a child configuration:
+
+```yaml
+cases:
+  - name: resolves issue
+    real: [resolve]
+    children:
+      resolve:
+        mocks:
+          fetch_issue: {stdout: '{"number":42}'}
+          implement: {exit_code: 0}
+        real: [evaluate_result]
+    expect: {status: succeeded, steps: {resolve: {status: succeeded}}}
+```
+
+`mocks` and `real` take the same forms as at case level, with the child's step
+names. Each child step follows the first rule that applies:
+
+| Child step                                  | Behavior                       |
+| ------------------------------------------- | ------------------------------ |
+| Named in the child's `mocks`                | Mocked                         |
+| Named in the child's `real`                 | Runs for real                  |
+| Side-effect free                            | Existing automatic rules       |
+| Otherwise                                   | Case invalid before execution  |
+| Parent step mocked, or no `children` entry  | Unchanged: whole child mocked, or real child with no mocks |
+
+The child gets no inheritance from the case: the parent's `default_mock` does
+not apply, and the child satisfies the fail-closed rule on its own. Two
+parent steps that call the same child DAG have independent configurations.
+
+Each parent step with a `children` entry gets its own mock state, held for the
+whole case. A retry of the parent step, or a resume within the case, continues
+the child's result sequences instead of restarting them. State is in memory
+and discarded when the case ends. Runs outside `dagu test` are unaffected.
+
+A child runs in the `dagu test` process, as the tested DAG does, even when it
+sets `worker_selector` or the default execution mode is distributed, so its
+mocks always apply.
+
+The case is invalid, before anything runs, when:
+
+- a `children` key names no step, or a step that is mocked or is not a
+  `dag.run` step
+- a child config names a step the child does not have
+- the parent is `foreach` or `parallel`, or has `nodes` or node targets
+- the child DAG name is dynamic (contains `$`)
+- the child config sets `children`, or the child has a `dag.run` step of its
+  own (grandchildren)
+- the child config contains assertions, notification expectations, or a
+  child-level precondition or secret the test does not support
+- a child step waits for a person, which a test cannot settle in a child
+- a child step is not side-effect free and is neither mocked nor in `real`
+
+Deferred: mocks for `foreach` bodies, per-item results, dynamic child
+resolution, assertions on child steps, nested children, and new CLI flags.
 
 ### Build workflows
 
@@ -884,6 +946,16 @@ Steps 1 to 4 ship together, with the default mock, automatic approval,
 placeholder secrets, run retries, the assertions, and the JSON Schema. A release with only part of the rule would let a
 test start a real command its author thought was mocked.
 
+## Child step mocks: performance and compatibility
+
+Performance: only `dagu test` is affected. Each parent step with `children`
+adds one in-memory mock set per case and one map lookup per child run. Runs
+outside `dagu test` pay nothing, and nothing is persisted.
+
+Compatibility: `children` is an optional, additive case field. Existing test
+files behave as before. A binary without it rejects the unknown field, so a
+test file that uses `children` needs a binary that supports it.
+
 ## Security
 
 - The fail-closed rule is the main safeguard. A real action runs only when
@@ -1052,7 +1124,8 @@ test start a real command its author thought was mocked.
 
 1. Mocks for individual `foreach` body steps, and per-item results for
    `foreach` and `parallel`, keyed by item.
-2. Mocks for the steps of a child run started by a `real` `dag.run` step.
+2. Child step mocks beyond one level, for `foreach` and `parallel` parents,
+   and assertions on child steps.
 3. Push-back for waiting steps, which reruns upstream steps and would take
    their next results.
 4. Should the MCP server expose `dagu test`, so an agent that writes a DAG

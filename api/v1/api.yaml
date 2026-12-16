@@ -256,6 +256,38 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /desktop/administrators:
+    get:
+      summary: "List the administrators that bind accepts"
+      description: |
+        Lists the usernames of the enabled administrators who sign in with a password, whom
+        bind accepts, so that Dagu Desktop can name them when it asks for one. The desktop
+        service serves it on the local socket only, under builtin authentication; elsewhere
+        it answers 404.
+      operationId: "desktopAdministrators"
+      tags:
+        - "auth"
+      security: []
+      responses:
+        "200":
+          description: "The administrators, sorted by username"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopAdministrators"
+        "404":
+          description: "Not served here"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /desktop/bind:
     post:
       summary: "Bind an administrator as the desktop user"
@@ -22530,6 +22562,9 @@ components:
           description: "When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back."
         run:
           $ref: "#/components/schemas/DAGRunActivityRun"
+        workspace:
+          type: string
+          description: "The workspace of the run's DAG, from its `workspace` label; absent when the DAG has none"
       required:
         - changedAt
         - run
@@ -25928,6 +25963,18 @@ components:
         - username
         - password
 
+    DesktopAdministrators:
+      type: object
+      description: "The administrators that a desktop bind accepts"
+      properties:
+        usernames:
+          type: array
+          items:
+            type: string
+          description: "Usernames of the enabled administrators who sign in with a password"
+      required:
+        - usernames
+
     DesktopUserBinding:
       type: object
       description: "The binding of the desktop user, which Dagu Desktop records in its settings"
@@ -27097,10 +27144,10 @@ components:
           writeOnly: true
         sshKeyPath:
           type: string
-          description: "Path to SSH private key on the server. Only the default project's git sync reads a key file; another project takes sshKey."
+          description: "Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only the default project's git sync reads a key file; another project takes sshKey."
         sshKey:
           type: string
-          description: "SSH private key in PEM form (write-only). An empty string clears it."
+          description: "SSH private key in PEM form (write-only). Unlike a key file, it never names a key in ssh-agent. An empty string clears it."
           writeOnly: true
         sshPassphrase:
           type: string
@@ -29426,7 +29473,7 @@ components:
       properties:
         keyPath:
           type: string
-          description: "Path of the private key, read on the host that opens the connection"
+          description: "Path of the private key, or of the public key of a key that ssh-agent holds, read on the host that opens the connection"
         keySecret:
           type: string
           description: "Secret reference of the private key"

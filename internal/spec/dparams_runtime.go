@@ -48,21 +48,21 @@ func QuoteRuntimeParams(params []string, paramDefs []ir.ParamDef) []string {
 	for i, p := range params {
 		if k, v, ok := strings.Cut(p, "="); ok {
 			if _, isPositional := positionalKeys[k]; isPositional {
-				quoted[i] = quoteParamValue(v)
+				quoted[i] = QuoteParamValue(v)
 				continue
 			}
-			quoted[i] = k + "=" + quoteParamValue(v)
+			quoted[i] = k + "=" + QuoteParamValue(v)
 		} else {
-			quoted[i] = quoteParamValue(p)
+			quoted[i] = QuoteParamValue(p)
 		}
 	}
 	return quoted
 }
 
-// quoteParamValue quotes a value for the param parser. The parser reads a
-// backslash before a quote as an escaped quote, so a trailing backslash is
-// spelled as a hex escape, which strconv.Unquote reads back.
-func quoteParamValue(value string) string {
+// QuoteParamValue quotes one value for the runtime param parser. The parser
+// reads a backslash before a quote as an escaped quote, so a trailing backslash
+// is spelled as a hex escape, which strconv.Unquote reads back.
+func QuoteParamValue(value string) string {
 	quoted := strconv.Quote(value)
 	if strings.HasSuffix(value, `\`) {
 		return strings.TrimSuffix(quoted, `\\"`) + `\x5c"`

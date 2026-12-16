@@ -1209,6 +1209,7 @@ func (a *API) buildAuthOptions(mountedAPIPath string) (frontendauth.Options, err
 		// the state of the desktop user.
 		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/setup"),
 		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/bind"),
+		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/administrators"),
 	}
 	if a.config.Server.Metrics == config.MetricsAccessPublic {
 		publicPaths = append(publicPaths, pathutil.BuildPublicEndpointPath(mountedAPIPath, "metrics"))

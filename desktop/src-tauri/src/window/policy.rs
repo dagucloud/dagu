@@ -7,6 +7,7 @@
 
 use std::ffi::OsStr;
 use std::io;
+use std::path::Path;
 use std::thread;
 
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
@@ -132,6 +133,36 @@ pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
     run_opener(std::process::Command::new("xdg-open").arg(target.as_ref()))
+}
+
+/// Shows path, an absolute path, in the file manager: selected in Finder on
+/// macOS, else the folder itself or the folder that holds the file. A path
+/// that does not exist yet shows the nearest folder above it that does,
+/// or the file that stands in its way.
+pub(crate) fn reveal(path: &Path) -> io::Result<()> {
+    match path.ancestors().find(|found| found.exists()) {
+        // Opening a file would launch it.
+        Some(found) if found == path || !found.is_dir() => select(found),
+        Some(folder) => open(folder),
+        None => Err(io::Error::from(io::ErrorKind::NotFound)),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn select(path: &Path) -> io::Result<()> {
+    run_opener(
+        std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(path),
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn select(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(folder) if !path.is_dir() => open(folder),
+        _ => open(path),
+    }
 }
 
 #[cfg(unix)]

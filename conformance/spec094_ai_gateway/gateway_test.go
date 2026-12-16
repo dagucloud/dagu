@@ -120,27 +120,35 @@ func expectNoKey(t *testing.T, dirs ...string) {
 }
 
 // eachFile calls visit with each regular file under dir and its text. It
-// passes over a file that a running service removes during the walk, and
-// lock files, such as the lock of a worker's certificate, which hold nothing
-// and which Windows does not let others read while a running service holds
-// the lock.
+// passes over a file or folder that a running service removes during the
+// walk, and lock files, such as the lock of a worker's certificate, which
+// hold nothing and which Windows does not let others read while a running
+// service holds the lock.
 func eachFile(t *testing.T, dir string, visit func(path, text string)) {
 	t.Helper()
-	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+	// Windows denies opening a file or folder that another process is
+	// removing; fileutil waits until it is gone and then reports it missing.
+	entries, err := fileutil.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	require.NoError(t, err)
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if entry.IsDir() {
+			eachFile(t, path, visit)
+			continue
 		}
-		if err != nil || !d.Type().IsRegular() || strings.HasSuffix(path, ".flock") || isCertificateLock(path) {
-			return err
+		if !entry.Type().IsRegular() || strings.HasSuffix(path, ".flock") || isCertificateLock(path) {
+			continue
 		}
 		data, err := fileutil.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			continue
 		}
 		require.NoError(t, err)
 		visit(path, string(data))
-		return nil
-	}))
+	}
 }
 
 // isCertificateLock reports whether path is the lock that a worker holds on
