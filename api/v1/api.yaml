@@ -27097,10 +27097,10 @@ components:
           writeOnly: true
         sshKeyPath:
           type: string
-          description: "Path to SSH private key on the server. Only the default project's git sync reads a key file; another project takes sshKey."
+          description: "Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only the default project's git sync reads a key file; another project takes sshKey."
         sshKey:
           type: string
-          description: "SSH private key in PEM form (write-only). An empty string clears it."
+          description: "SSH private key in PEM form (write-only). Unlike a key file, it never names a key in ssh-agent. An empty string clears it."
           writeOnly: true
         sshPassphrase:
           type: string

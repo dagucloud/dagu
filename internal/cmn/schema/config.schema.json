@@ -1921,11 +1921,11 @@
         },
         "ssh_key_path": {
           "type": "string",
-          "description": "Path to SSH private key file."
+          "description": "Path to SSH private key file, or to the public key (.pub) of a key that the server's ssh-agent holds."
         },
         "ssh_passphrase": {
           "type": "string",
-          "description": "Passphrase for the SSH key."
+          "description": "Passphrase for the SSH key. Without it, the server's ssh-agent signs an encrypted key it holds."
         },
         "ssh_passphrase_file": {
           "type": "string",

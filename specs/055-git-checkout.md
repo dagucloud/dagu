@@ -105,6 +105,17 @@ SSH key authentication uses `with.username` as the SSH user when it is set,
 then the user in `with.repository`, such as `deploy` in
 `ssh://deploy@git.example.com/repo.git`, then `git`.
 
+`with.ssh_key_path` holds a private key, or the public key of a key that
+ssh-agent holds, which then signs. An encrypted key in OpenSSH format
+without `with.ssh_passphrase` also signs through ssh-agent when the agent
+holds it. That agent is the one `SSH_AUTH_SOCK` names in the environment of
+the run's process; on Windows, an unset `SSH_AUTH_SOCK` names the OpenSSH
+Authentication Agent service. A request to the agent ends with the step.
+
+With an SSH repository and no credential, the step signs in with the keys
+ssh-agent holds, as go-git finds the agent: `SSH_AUTH_SOCK`, or on Windows,
+Pageant or the OpenSSH Authentication Agent service.
+
 ## Errors
 
 ### Validation
