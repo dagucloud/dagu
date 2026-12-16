@@ -315,6 +315,8 @@ describe('SyncSettingsDialog', () => {
     await user.type(screen.getByLabelText('Repository'), 'dag');
     expect(screen.queryByText('acme/tools')).not.toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /acme\/dags/ }));
+    expect(screen.getByLabelText('Repository')).toHaveValue('acme/dags');
+    expect(screen.getByText('acme/tools')).toBeVisible();
     expect(screen.getByLabelText('Branch')).toHaveValue('trunk');
     await user.click(screen.getByRole('button', { name: 'Connect' }));
 
@@ -580,6 +582,50 @@ describe('SyncSettingsDialog', () => {
       type: 'connection',
       connection: 'github-acme',
     });
+  });
+
+  // The repository box names the repository the sync uses, also when the
+  // admin filters the list and picks that same repository again.
+  it('names the picked repository in the repository box', async () => {
+    queries[ACCOUNTS_PATH] = {
+      data: {
+        cloudConnected: true,
+        consoleUrl: CONSOLE_URL,
+        accounts: [{ ...ACME, connection: 'github-acme' }],
+      },
+    };
+    queries[REPOSITORIES_PATH] = {
+      data: {
+        repositories: [
+          {
+            fullName: 'acme/dags',
+            url: 'https://github.com/acme/dags.git',
+            defaultBranch: 'main',
+            private: false,
+          },
+          {
+            fullName: 'acme/tools',
+            url: 'https://github.com/acme/tools.git',
+            defaultBranch: 'main',
+            private: false,
+          },
+        ],
+      },
+    };
+    const user = userEvent.setup();
+    renderDialog({
+      ...STORED,
+      auth: { type: SyncAuthConfigType.connection, connection: 'github-acme' },
+    });
+
+    const box = screen.getByLabelText('Repository');
+    expect(box).toHaveValue('acme/dags');
+    await user.clear(box);
+    await user.type(box, 'dag');
+    expect(screen.queryByText('acme/tools')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /acme\/dags/ }));
+    expect(box).toHaveValue('acme/dags');
+    expect(screen.getByText('acme/tools')).toBeVisible();
   });
 
   // A sync that leaves its GitHub account for a token stops naming the

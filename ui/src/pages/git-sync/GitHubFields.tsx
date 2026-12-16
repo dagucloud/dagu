@@ -258,9 +258,9 @@ export function GitHubAccountField({
 
 /**
  * Picks one of the repositories that Dagu Cloud's GitHub App reaches in an
- * account, with a filter, and links to where they are chosen. The list is
- * read again when the window regains focus, after repositories were chosen
- * on GitHub.
+ * account, and links to where they are chosen. The box names the repository
+ * picked, and text typed in it filters the list. The list is read again
+ * when the window regains focus, after repositories were chosen on GitHub.
  */
 export function GitHubRepositoryField({
   remoteNode,
@@ -279,7 +279,9 @@ export function GitHubRepositoryField({
   problem?: string;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const [filter, setFilter] = React.useState('');
+  // The text typed to filter the list, or null while the box names the
+  // repository picked.
+  const [filter, setFilter] = React.useState<string | null>(null);
   const { data, error, mutate } = useQuery(
     '/sync/github-accounts/{accountId}/repositories',
     {
@@ -292,7 +294,7 @@ export function GitHubRepositoryField({
   );
   const noteId = 'sync-repository-note';
   const repositories = data?.repositories ?? [];
-  const needle = filter.trim().toLowerCase();
+  const needle = (filter ?? '').trim().toLowerCase();
   const shown = needle
     ? repositories.filter((repo) =>
         repo.fullName.toLowerCase().includes(needle)
@@ -337,6 +339,9 @@ export function GitHubRepositoryField({
           className="sr-only"
           checked={repo === picked}
           onChange={() => onPick(repo)}
+          // A click on the repository already picked changes nothing, but
+          // still ends the filter.
+          onClick={() => setFilter(null)}
         />
         <span className="truncate font-mono text-xs">{repo.fullName}</span>
         {repo.private && (
@@ -361,7 +366,7 @@ export function GitHubRepositoryField({
       </Label>
       <Input
         id="sync-repository"
-        value={filter}
+        value={filter ?? picked?.fullName ?? ''}
         onChange={(event) => setFilter(event.target.value)}
         placeholder={ts('Filter repositories')}
         autoComplete="off"
