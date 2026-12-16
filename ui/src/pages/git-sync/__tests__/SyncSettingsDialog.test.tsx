@@ -267,7 +267,7 @@ describe('SyncSettingsDialog', () => {
   });
 
   // With no GitHub account in the workspace, the form names the page that
-  // links one, and saves nothing.
+  // links one and saves nothing. It asks for no choice, as there is none.
   it('links to Dagu Console when the workspace has no GitHub account', async () => {
     queries[ACCOUNTS_PATH] = {
       data: { cloudConnected: true, consoleUrl: CONSOLE_URL, accounts: [] },
@@ -280,7 +280,12 @@ describe('SyncSettingsDialog', () => {
       CONSOLE_URL
     );
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByText('Choose a GitHub account.')).toBeVisible();
+    expect(
+      screen.getByText(/No GitHub account is linked to this workspace yet/)
+    ).toBeVisible();
+    expect(
+      screen.queryByText('Choose a GitHub account.')
+    ).not.toBeInTheDocument();
     expect(client.POST).not.toHaveBeenCalled();
     expect(client.PUT).not.toHaveBeenCalled();
   });
