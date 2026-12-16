@@ -282,6 +282,52 @@ describe('SyncSettingsDialog', () => {
     expect(client.PUT).not.toHaveBeenCalled();
   });
 
+  // A save that keeps the saved connection, with no more access than it
+  // has, or that turns the sync off, needs no answer from Dagu Cloud.
+  it.each([
+    ['keeps its connection', true],
+    ['turns the sync off', false],
+  ])('asks Dagu Cloud nothing for a save that %s', async (_, enabled) => {
+    queries[ACCOUNTS_PATH] = {
+      data: {
+        cloudConnected: true,
+        consoleUrl: CONSOLE_URL,
+        accounts: [{ ...ACME, connection: 'github-acme' }],
+      },
+    };
+    queries[REPOSITORIES_PATH] = {
+      data: {
+        repositories: [
+          {
+            fullName: 'acme/dags',
+            url: 'https://github.com/acme/dags.git',
+            defaultBranch: 'main',
+            private: false,
+          },
+        ],
+      },
+    };
+    const user = userEvent.setup();
+    const { onSaved } = renderDialog({
+      ...STORED,
+      auth: { type: SyncAuthConfigType.connection, connection: 'github-acme' },
+    });
+
+    if (!enabled) {
+      await user.click(
+        screen.getByRole('switch', { name: 'Sync with a Git repository' })
+      );
+    }
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(client.POST).not.toHaveBeenCalled();
+    expect(sentBody()).toMatchObject({
+      enabled,
+      auth: { type: 'connection', connection: 'github-acme' },
+    });
+  });
+
   // A sync that leaves its GitHub account for a token stops naming the
   // project's connection.
   it('drops the connection of a sync that moves to a token', async () => {
