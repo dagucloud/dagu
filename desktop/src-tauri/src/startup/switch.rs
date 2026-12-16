@@ -240,11 +240,12 @@ fn switch(app: &AppHandle, target: Target) -> Result<Switched, String> {
     Ok(Switched::Now)
 }
 
-/// Runs keep, which keeps credentials of the profile that runs, while no
-/// switch changes the profile.
-pub(super) fn between_switches<T>(keep: impl FnOnce() -> T) -> T {
+/// Runs task, which needs the desktop profile to stay the one it finds,
+/// once no start or switch changes the profile, and keeps them waiting
+/// until it ends.
+pub(crate) fn between_switches<T>(task: impl FnOnce() -> T) -> T {
     let _switching = SWITCHING.lock().unwrap_or_else(PoisonError::into_inner);
-    keep()
+    task()
 }
 
 /// Returns the signs of another Dagu that may use the profile of report,

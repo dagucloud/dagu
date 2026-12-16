@@ -271,7 +271,9 @@ pub(crate) async fn change_browser_password(app: AppHandle) -> Result<(), String
         if !window::chose(&answer, t("settings.setNewPassword")) {
             return;
         }
-        let message = match set_browser_password(&app, &profile, &user_id) {
+        // The reset goes to the profile that the check finds.
+        let set = switch::between_switches(|| set_browser_password(&app, &profile, &user_id));
+        let message = match set {
             Ok(message) | Err(message) => message,
         };
         tell(&app, message);
