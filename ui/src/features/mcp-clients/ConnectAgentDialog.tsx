@@ -160,7 +160,8 @@ export function ConnectAgentDialog({
     let live = true;
     readDesktopClients().then(
       (clients) => live && setDesktopClients(clients),
-      () => live && setDesktopClients([])
+      // A failed read keeps the last list, whose key names status follows.
+      () => live && setDesktopClients((clients) => clients ?? [])
     );
     return () => {
       live = false;

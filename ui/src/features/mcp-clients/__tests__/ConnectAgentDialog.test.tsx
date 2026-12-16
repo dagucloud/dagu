@@ -1,7 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
@@ -297,5 +303,34 @@ describe('ConnectAgentDialog', () => {
     expect(
       await screen.findByRole('button', { name: 'Connect' })
     ).toBeVisible();
+  });
+
+  // The dialog follows the key that the app names in its list, so a later
+  // read that fails keeps the list of the last.
+  it('keeps the clients it found when a read fails', async () => {
+    const mcpClients = vi
+      .fn()
+      .mockResolvedValue([desktopClient('claude-code', 'Claude Code', true)]);
+    desktop.bridge = {
+      mcpClients,
+      setUpMCPClient: vi.fn().mockResolvedValue('Claude Code uses Dagu.'),
+    };
+    const view = renderDialog();
+    fireEvent.click(await screen.findByRole('button', { name: /Claude Code/ }));
+
+    mcpClients.mockRejectedValue(new Error('no home folder'));
+    await act(async () => {
+      fireEvent.focus(window);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText('Claude Code uses Dagu.')).toBeVisible();
+
+    server.keys = [key('Claude Code (Dagu Desktop)', new Date().toISOString())];
+    view.rerender(
+      <MemoryRouter>
+        <ConnectAgentDialog onClose={vi.fn()} />
+      </MemoryRouter>
+    );
+    expect(screen.getByText(/Claude Code called Dagu/)).toBeVisible();
   });
 });
