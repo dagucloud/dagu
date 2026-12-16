@@ -920,7 +920,9 @@ Rules:
   ([Steps of a Real Child](#steps-of-a-real-child)), a child gets no mocks and
   no `real`, so a source of the fail-closed rule in the child DAG makes the
   case invalid. So does a child DAG that cannot be resolved before the case
-  starts, such as one named by a step output.
+  starts, such as one named by a step output, and a child step that waits
+  for a person, with or without values, since a test cannot settle a wait of
+  a child. Mock the calling step instead.
 - A real `dag.enqueue` step, or a real `parallel` step with `dag.enqueue`,
   queues its children in the case directory, where nothing runs them.
 - A mock on a `foreach` step that is not side-effect free, and a mock that
@@ -963,9 +965,6 @@ Rules:
   notification expectation for it.
 - A real child step with a redirect, such as `stdout: file`, passes, but the
   case does not keep the file at its configured path, as for other children.
-- A bare `approval` wait of a real child step with no input does not make
-  the case invalid. The calling step fails when it runs, and the error says
-  that a test cannot settle the wait of the child.
 
 The case is invalid, before any step runs, when:
 
@@ -980,8 +979,9 @@ The case is invalid, before any step runs, when:
 - the child has a source of the fail-closed rule that no field of the entry
   handles, such as a secret or a DAG-level precondition that runs a command.
   Mock the calling step instead.
-- a precondition, wait, or side-effect step of the child is not handled by the
+- a precondition or side-effect step of the child is not handled by the
   entry
+- a step of the child waits for a person. Mock the calling step instead.
 
 Deferred: mocks for `foreach` bodies, dynamic child resolution, assertions on
 child steps, grandchildren, and new CLI flags. `children` affects only

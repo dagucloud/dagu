@@ -271,11 +271,16 @@ steps:
     approval:
       input: [who]
       required: [who]
+  - id: gate
+    action: log.write
+    with: {message: x}
+    approval: {}
 `},
 			want: []string{
 				`step call, child child, secret TOKEN: In child DAG "child", which step "call" runs for real, secret "TOKEN" needs a test value because a step runs for real; mock step "call" instead.`,
 				`step call, child child, step gated: In child DAG "child", which step "call" runs for real, step "gated" has a precondition that runs a command; mock it under children.call.mocks, run it for real under children.call.real, or mock step "call" instead.`,
-				`step call, child child, step ask: In child DAG "child", which step "call" runs for real, step "ask" waits for values the test does not give; mock it under children.call.mocks, run it for real under children.call.real, or mock step "call" instead.`,
+				`step call, child child, step ask: In child DAG "child", which step "call" runs for real, step "ask" waits for values the test does not give; mock step "call" instead.`,
+				`step call, child child, step gate: In child DAG "child", which step "call" runs for real, step "gate" waits for a person; mock step "call" instead.`,
 			},
 		},
 	}

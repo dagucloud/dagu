@@ -570,7 +570,8 @@ The case is invalid, before anything runs, when:
 - the child config sets `children`, or the child has a `dag.run` step of its
   own (grandchildren)
 - the child config contains assertions, notification expectations, or a
-  child-level precondition, secret, or wait the test does not support
+  child-level precondition or secret the test does not support
+- a child step waits for a person, which a test cannot settle in a child
 - a child step is not side-effect free and is neither mocked nor in `real`
 
 Deferred: mocks for `foreach` bodies, per-item results, dynamic child

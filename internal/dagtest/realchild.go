@@ -66,7 +66,7 @@ func CheckRealChildren(dag *ir.DAG, c Case, resolve func(name string) (*ir.DAG, 
 func childFix(message, step, key string, kind sourceKind) string {
 	message = strings.TrimSuffix(message, ".")
 	switch {
-	case key == "", kind == sourceParam, kind == sourceSecret, kind == sourceDAGPrecondition:
+	case key == "", kind == sourceParam, kind == sourceSecret, kind == sourceDAGPrecondition, kind == sourceWait:
 		return message + fmt.Sprintf("; mock step %q instead.", step)
 	default:
 		return message + fmt.Sprintf("; mock it under children.%s.mocks, run it for real under children.%s.real, or mock step %q instead.", key, key, step)
