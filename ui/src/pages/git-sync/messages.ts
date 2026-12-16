@@ -61,8 +61,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.',
     'Set up Git sync': 'Set up Git sync',
-    'skill file': 'skill file',
-    'skill files': 'skill files',
     skill: 'skill',
     'Loading GitHub accounts...': 'Loading GitHub accounts...',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
@@ -99,6 +97,94 @@ export const gitSyncMessages = defineMessages({
     'Choose repositories on GitHub': 'Choose repositories on GitHub',
     'Choose repositories in Dagu Console':
       'Choose repositories in Dagu Console',
+    'All types': 'All types',
+    Calendar: 'Calendar',
+    Attachment: 'Attachment',
+    'Skill file': 'Skill file',
+    'Supporting file': 'Supporting file',
+    Conflicts: 'Conflicts',
+    'Changed here and in the repository': 'Changed here and in the repository',
+    'Changed here since the last sync': 'Changed here since the last sync',
+    'Not in the repository yet': 'Not in the repository yet',
+    'Deleted here, still in the repository':
+      'Deleted here, still in the repository',
+    'Same as the repository': 'Same as the repository',
+    'Filter files': 'Filter files',
+    'File type': 'File type',
+    'Select {item}': 'Select {item}',
+    'Select all {section}': 'Select all {section}',
+    'No files to sync yet': 'No files to sync yet',
+    'DAGs and Wiki pages made here, and files pulled from the repository, show here.':
+      'DAGs and Wiki pages made here, and files pulled from the repository, show here.',
+    'No files match “{query}”': 'No files match “{query}”',
+    'No files of this type': 'No files of this type',
+    'Everything is in sync with {branch}':
+      'Everything is in sync with {branch}',
+    'Select a file to see how it differs from the repository.':
+      'Select a file to see how it differs from the repository.',
+    'How the file differs from the repository':
+      'How the file differs from the repository',
+    Pull: 'Pull',
+    'Pull from {branch}': 'Pull from {branch}',
+    'Pulls every {interval}': 'Pulls every {interval}',
+    'The last sync failed': 'The last sync failed',
+    'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
+      'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.',
+    'Publishing is off: this server pulls from the repository and changes nothing in it.':
+      'Publishing is off: this server pulls from the repository and changes nothing in it.',
+    'Turn on publishing': 'Turn on publishing',
+    'Stop tracking': 'Stop tracking',
+    'Stop tracking all missing files': 'Stop tracking all missing files',
+    'Stop tracking missing files': 'Stop tracking missing files',
+    'Stopping...': 'Stopping...',
+    'Delete all missing files from the repository':
+      'Delete all missing files from the repository',
+    'Delete from the repository': 'Delete from the repository',
+    'Move or rename': 'Move or rename',
+    'Publish mine': 'Publish mine',
+    'Use the repository version': 'Use the repository version',
+    'Discarded changes to {item}': 'Discarded changes to {item}',
+    'Diff layout': 'Diff layout',
+    'Side by side': 'Side by side',
+    Inline: 'Inline',
+    'Loading the file...': 'Loading the file...',
+    'Changed here {time}': 'Changed here {time}',
+    'Changed here {time}, from {commit} in the repository':
+      'Changed here {time}, from {commit} in the repository',
+    'Not in the repository yet. Publish it to add it.':
+      'Not in the repository yet. Publish it to add it.',
+    'Changed here and in the repository by {author} at {commit}':
+      'Changed here and in the repository by {author} at {commit}',
+    someone: 'someone',
+    earlier: 'earlier',
+    'Deleted here {time}. The repository still has it.':
+      'Deleted here {time}. The repository still has it.',
+    'Same as the repository at {commit}, synced {time}':
+      'Same as the repository at {commit}, synced {time}',
+    'Repository at {commit}': 'Repository at {commit}',
+    'This server': 'This server',
+    'Deleted in the repository.': 'Deleted in the repository.',
+    'Show {count} unchanged line': 'Show {count} unchanged line',
+    'Show {count} unchanged lines': 'Show {count} unchanged lines',
+    'Commit message': 'Commit message',
+    'Select files to publish': 'Select files to publish',
+    'Publish {count} file to {branch}': 'Publish {count} file to {branch}',
+    'Publish {count} files to {branch}': 'Publish {count} files to {branch}',
+    'Selection actions': 'Selection actions',
+    'Delete {count} file from the repository…':
+      'Delete {count} file from the repository…',
+    'Delete {count} files from the repository…':
+      'Delete {count} files from the repository…',
+    'Update {items}': 'Update {items}',
+    'Update {items} and {count} more': 'Update {items} and {count} more',
+    'Commits the file to {branch} and pushes it.':
+      'Commits the file to {branch} and pushes it.',
+    'The repository changed this file too. Publishing replaces its version with the one here.':
+      'The repository changed this file too. Publishing replaces its version with the one here.',
+    'Replace and publish': 'Replace and publish',
+    '{count} file selected': '{count} file selected',
+    '{count} files selected': '{count} files selected',
+    'Some files were not published': 'Some files were not published',
   },
   'zh-CN': {
     'Loading the settings...': '正在加载设置...',
@@ -154,8 +240,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       '管理员可以在 Git 同步设置中，将 DAG 和 Wiki 页面与 Git 仓库同步。',
     'Set up Git sync': '设置 Git 同步',
-    'skill file': '技能文件',
-    'skill files': '技能文件',
     skill: '技能',
     'Loading GitHub accounts...': '正在加载 GitHub 账号...',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
@@ -190,6 +274,88 @@ export const gitSyncMessages = defineMessages({
     Connect: '连接',
     'Choose repositories on GitHub': '在 GitHub 上选择仓库',
     'Choose repositories in Dagu Console': '在 Dagu Console 中选择仓库',
+    'All types': '所有类型',
+    Calendar: '业务日历',
+    Attachment: '附件',
+    'Skill file': '技能文件',
+    'Supporting file': '支持文件',
+    Conflicts: '冲突',
+    'Changed here and in the repository': '此处和仓库中都有更改',
+    'Changed here since the last sync': '自上次同步后在此处更改',
+    'Not in the repository yet': '尚未在仓库中',
+    'Deleted here, still in the repository': '已在此处删除，仓库中仍存在',
+    'Same as the repository': '与仓库一致',
+    'Filter files': '筛选文件',
+    'File type': '文件类型',
+    'Select {item}': '选择 {item}',
+    'Select all {section}': '全选{section}',
+    'No files to sync yet': '暂无可同步的文件',
+    'DAGs and Wiki pages made here, and files pulled from the repository, show here.':
+      '在此创建的 DAG 和 Wiki 页面，以及从仓库拉取的文件，会显示在这里。',
+    'No files match “{query}”': '没有与“{query}”匹配的文件',
+    'No files of this type': '没有此类型的文件',
+    'Everything is in sync with {branch}': '已与 {branch} 完全同步',
+    'Select a file to see how it differs from the repository.':
+      '选择一个文件，查看它与仓库的差异。',
+    'How the file differs from the repository': '文件与仓库的差异',
+    Pull: '拉取',
+    'Pull from {branch}': '从 {branch} 拉取',
+    'Pulls every {interval}': '每 {interval} 拉取一次',
+    'The last sync failed': '上次同步失败',
+    'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
+      '正在切换到文件夹 {path}。发布、删除和移动会等到该文件夹拉取完成后进行。',
+    'Publishing is off: this server pulls from the repository and changes nothing in it.':
+      '发布已关闭：此服务器只从仓库拉取，不会更改仓库中的任何内容。',
+    'Turn on publishing': '开启发布',
+    'Stop tracking': '停止跟踪',
+    'Stop tracking all missing files': '停止跟踪所有缺失文件',
+    'Stop tracking missing files': '停止跟踪缺失文件',
+    'Stopping...': '正在停止...',
+    'Delete all missing files from the repository': '从仓库中删除所有缺失文件',
+    'Delete from the repository': '从仓库中删除',
+    'Move or rename': '移动或重命名',
+    'Publish mine': '发布我的版本',
+    'Use the repository version': '使用仓库版本',
+    'Discarded changes to {item}': '已放弃对 {item} 的更改',
+    'Diff layout': '差异布局',
+    'Side by side': '并排',
+    Inline: '内联',
+    'Loading the file...': '正在加载文件...',
+    'Changed here {time}': '{time}在此处更改',
+    'Changed here {time}, from {commit} in the repository':
+      '{time}在此处更改，基于仓库中的 {commit}',
+    'Not in the repository yet. Publish it to add it.':
+      '尚未在仓库中。发布即可添加。',
+    'Changed here and in the repository by {author} at {commit}':
+      '此处已更改，仓库中也由 {author} 在 {commit} 更改',
+    someone: '某人',
+    earlier: '之前',
+    'Deleted here {time}. The repository still has it.':
+      '{time}已在此处删除。仓库中仍有该文件。',
+    'Same as the repository at {commit}, synced {time}':
+      '与仓库 {commit} 一致，{time}同步',
+    'Repository at {commit}': '仓库 {commit}',
+    'This server': '此服务器',
+    'Deleted in the repository.': '已在仓库中删除。',
+    'Show {count} unchanged line': '显示 {count} 行未更改的内容',
+    'Show {count} unchanged lines': '显示 {count} 行未更改的内容',
+    'Commit message': '提交信息',
+    'Select files to publish': '选择要发布的文件',
+    'Publish {count} file to {branch}': '发布 {count} 个文件到 {branch}',
+    'Publish {count} files to {branch}': '发布 {count} 个文件到 {branch}',
+    'Selection actions': '所选项操作',
+    'Delete {count} file from the repository…': '从仓库中删除 {count} 个文件…',
+    'Delete {count} files from the repository…': '从仓库中删除 {count} 个文件…',
+    'Update {items}': '更新 {items}',
+    'Update {items} and {count} more': '更新 {items} 及另外 {count} 项',
+    'Commits the file to {branch} and pushes it.':
+      '将文件提交到 {branch} 并推送。',
+    'The repository changed this file too. Publishing replaces its version with the one here.':
+      '仓库中也更改了此文件。发布会用此处的版本替换仓库中的版本。',
+    'Replace and publish': '替换并发布',
+    '{count} file selected': '已选择 {count} 个文件',
+    '{count} files selected': '已选择 {count} 个文件',
+    'Some files were not published': '部分文件未发布',
   },
   ja: {
     'Loading the settings...': '設定を読み込んでいます...',
@@ -247,8 +413,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       '管理者は、Git 同期の設定で、DAG と Wiki ページを Git リポジトリと同期できます。',
     'Set up Git sync': 'Git 同期を設定',
-    'skill file': 'スキルファイル',
-    'skill files': 'スキルファイル',
     skill: 'スキル',
     'Loading GitHub accounts...': 'GitHub アカウントを読み込んでいます...',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
@@ -285,6 +449,96 @@ export const gitSyncMessages = defineMessages({
     Connect: '接続',
     'Choose repositories on GitHub': 'GitHub でリポジトリを選ぶ',
     'Choose repositories in Dagu Console': 'Dagu Console でリポジトリを選ぶ',
+    'All types': 'すべての種類',
+    Calendar: '営業日カレンダー',
+    Attachment: '添付ファイル',
+    'Skill file': 'スキルファイル',
+    'Supporting file': '補助ファイル',
+    Conflicts: '競合',
+    'Changed here and in the repository':
+      'ここでもリポジトリでも変更されています',
+    'Changed here since the last sync': '前回の同期以降にここで変更されました',
+    'Not in the repository yet': 'まだリポジトリにありません',
+    'Deleted here, still in the repository':
+      'ここでは削除済み、リポジトリには残っています',
+    'Same as the repository': 'リポジトリと同じ',
+    'Filter files': 'ファイルを絞り込む',
+    'File type': 'ファイルの種類',
+    'Select {item}': '{item} を選択',
+    'Select all {section}': '{section}をすべて選択',
+    'No files to sync yet': '同期するファイルはまだありません',
+    'DAGs and Wiki pages made here, and files pulled from the repository, show here.':
+      'ここで作成した DAG と Wiki ページ、リポジトリからプルしたファイルがここに表示されます。',
+    'No files match “{query}”': '「{query}」に一致するファイルはありません',
+    'No files of this type': 'この種類のファイルはありません',
+    'Everything is in sync with {branch}': 'すべて {branch} と同期しています',
+    'Select a file to see how it differs from the repository.':
+      'ファイルを選択すると、リポジトリとの差分が表示されます。',
+    'How the file differs from the repository': 'ファイルとリポジトリの差分',
+    Pull: 'プル',
+    'Pull from {branch}': '{branch} からプル',
+    'Pulls every {interval}': '{interval}ごとにプル',
+    'The last sync failed': '前回の同期に失敗しました',
+    'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
+      'フォルダー {path} に切り替えています。公開、削除、移動は、そのプルが終わるまで待機します。',
+    'Publishing is off: this server pulls from the repository and changes nothing in it.':
+      '公開はオフです。このサーバーはリポジトリからプルするだけで、リポジトリを変更しません。',
+    'Turn on publishing': '公開をオンにする',
+    'Stop tracking': '追跡を停止',
+    'Stop tracking all missing files':
+      '欠落しているすべてのファイルの追跡を停止',
+    'Stop tracking missing files': '欠落ファイルの追跡を停止',
+    'Stopping...': '停止中...',
+    'Delete all missing files from the repository':
+      '欠落しているすべてのファイルをリポジトリから削除',
+    'Delete from the repository': 'リポジトリから削除',
+    'Move or rename': '移動または名前を変更',
+    'Publish mine': '自分の版を公開',
+    'Use the repository version': 'リポジトリの版を使う',
+    'Discarded changes to {item}': '{item} の変更を破棄しました',
+    'Diff layout': '差分の表示形式',
+    'Side by side': '横並び',
+    Inline: 'インライン',
+    'Loading the file...': 'ファイルを読み込み中...',
+    'Changed here {time}': '{time}にここで変更',
+    'Changed here {time}, from {commit} in the repository':
+      '{time}にここで変更（リポジトリの {commit} から）',
+    'Not in the repository yet. Publish it to add it.':
+      'まだリポジトリにありません。公開すると追加されます。',
+    'Changed here and in the repository by {author} at {commit}':
+      'ここで変更され、リポジトリでも {author} が {commit} で変更しました',
+    someone: '誰か',
+    earlier: '以前',
+    'Deleted here {time}. The repository still has it.':
+      '{time}にここで削除されました。リポジトリにはまだあります。',
+    'Same as the repository at {commit}, synced {time}':
+      'リポジトリの {commit} と同じ、{time}に同期',
+    'Repository at {commit}': 'リポジトリ ({commit})',
+    'This server': 'このサーバー',
+    'Deleted in the repository.': 'リポジトリで削除されました。',
+    'Show {count} unchanged line': '変更のない {count} 行を表示',
+    'Show {count} unchanged lines': '変更のない {count} 行を表示',
+    'Commit message': 'コミットメッセージ',
+    'Select files to publish': '公開するファイルを選択',
+    'Publish {count} file to {branch}':
+      '{count} 件のファイルを {branch} に公開',
+    'Publish {count} files to {branch}':
+      '{count} 件のファイルを {branch} に公開',
+    'Selection actions': '選択項目の操作',
+    'Delete {count} file from the repository…':
+      '{count} 件のファイルをリポジトリから削除…',
+    'Delete {count} files from the repository…':
+      '{count} 件のファイルをリポジトリから削除…',
+    'Update {items}': '{items} を更新',
+    'Update {items} and {count} more': '{items} ほか {count} 件を更新',
+    'Commits the file to {branch} and pushes it.':
+      'ファイルを {branch} にコミットしてプッシュします。',
+    'The repository changed this file too. Publishing replaces its version with the one here.':
+      'リポジトリでもこのファイルが変更されています。公開すると、リポジトリの版がここの版に置き換わります。',
+    'Replace and publish': '置き換えて公開',
+    '{count} file selected': '{count} 件のファイルを選択中',
+    '{count} files selected': '{count} 件のファイルを選択中',
+    'Some files were not published': '一部のファイルを公開できませんでした',
   },
   de: {
     'Loading the settings...': 'Einstellungen werden geladen …',
@@ -346,8 +600,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       'Ein Administrator kann DAGs und Wiki-Seiten in den Git-Sync-Einstellungen mit einem Git-Repository synchronisieren.',
     'Set up Git sync': 'Git-Sync einrichten',
-    'skill file': 'Skill-Datei',
-    'skill files': 'Skill-Dateien',
     skill: 'Skill',
     'Loading GitHub accounts...': 'GitHub-Konten werden geladen...',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
@@ -385,6 +637,99 @@ export const gitSyncMessages = defineMessages({
     'Choose repositories on GitHub': 'Repositorys auf GitHub auswählen',
     'Choose repositories in Dagu Console':
       'Repositorys in Dagu Console auswählen',
+    'All types': 'Alle Typen',
+    Calendar: 'Kalender',
+    Attachment: 'Anhang',
+    'Skill file': 'Skill-Datei',
+    'Supporting file': 'Zusatzdatei',
+    Conflicts: 'Konflikte',
+    'Changed here and in the repository': 'Hier und im Repository geändert',
+    'Changed here since the last sync':
+      'Seit dem letzten Abgleich hier geändert',
+    'Not in the repository yet': 'Noch nicht im Repository',
+    'Deleted here, still in the repository':
+      'Hier gelöscht, im Repository noch vorhanden',
+    'Same as the repository': 'Wie im Repository',
+    'Filter files': 'Dateien filtern',
+    'File type': 'Dateityp',
+    'Select {item}': '{item} auswählen',
+    'Select all {section}': '{section}: alle auswählen',
+    'No files to sync yet': 'Noch keine Dateien zum Abgleichen',
+    'DAGs and Wiki pages made here, and files pulled from the repository, show here.':
+      'Hier erstellte DAGs und Wiki-Seiten sowie aus dem Repository gepullte Dateien erscheinen hier.',
+    'No files match “{query}”': 'Keine Datei passt zu „{query}“',
+    'No files of this type': 'Keine Dateien dieses Typs',
+    'Everything is in sync with {branch}': 'Alles ist mit {branch} abgeglichen',
+    'Select a file to see how it differs from the repository.':
+      'Wählen Sie eine Datei, um ihre Unterschiede zum Repository zu sehen.',
+    'How the file differs from the repository':
+      'Unterschiede der Datei zum Repository',
+    Pull: 'Pullen',
+    'Pull from {branch}': 'Aus {branch} pullen',
+    'Pulls every {interval}': 'Pullt alle {interval}',
+    'The last sync failed': 'Der letzte Abgleich ist fehlgeschlagen',
+    'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
+      'Wechsel zum Ordner {path}. Veröffentlichen, Löschen und Verschieben warten, bis ein Pull davon abgeschlossen ist.',
+    'Publishing is off: this server pulls from the repository and changes nothing in it.':
+      'Veröffentlichen ist aus: Dieser Server pullt aus dem Repository und ändert darin nichts.',
+    'Turn on publishing': 'Veröffentlichen einschalten',
+    'Stop tracking': 'Nicht mehr verfolgen',
+    'Stop tracking all missing files':
+      'Alle fehlenden Dateien nicht mehr verfolgen',
+    'Stop tracking missing files': 'Fehlende Dateien nicht mehr verfolgen',
+    'Stopping...': 'Wird beendet …',
+    'Delete all missing files from the repository':
+      'Alle fehlenden Dateien aus dem Repository löschen',
+    'Delete from the repository': 'Aus dem Repository löschen',
+    'Move or rename': 'Verschieben oder umbenennen',
+    'Publish mine': 'Meine Version veröffentlichen',
+    'Use the repository version': 'Version aus dem Repository verwenden',
+    'Discarded changes to {item}': 'Änderungen an {item} verworfen',
+    'Diff layout': 'Diff-Ansicht',
+    'Side by side': 'Nebeneinander',
+    Inline: 'Untereinander',
+    'Loading the file...': 'Datei wird geladen …',
+    'Changed here {time}': 'Hier {time} geändert',
+    'Changed here {time}, from {commit} in the repository':
+      'Hier {time} geändert, ausgehend von {commit} im Repository',
+    'Not in the repository yet. Publish it to add it.':
+      'Noch nicht im Repository. Veröffentlichen fügt die Datei hinzu.',
+    'Changed here and in the repository by {author} at {commit}':
+      'Hier geändert und im Repository von {author} in {commit}',
+    someone: 'jemandem',
+    earlier: 'früher',
+    'Deleted here {time}. The repository still has it.':
+      'Hier {time} gelöscht. Das Repository hat die Datei noch.',
+    'Same as the repository at {commit}, synced {time}':
+      'Wie im Repository bei {commit}, {time} abgeglichen',
+    'Repository at {commit}': 'Repository bei {commit}',
+    'This server': 'Dieser Server',
+    'Deleted in the repository.': 'Im Repository gelöscht.',
+    'Show {count} unchanged line': '{count} unveränderte Zeile anzeigen',
+    'Show {count} unchanged lines': '{count} unveränderte Zeilen anzeigen',
+    'Commit message': 'Commit-Nachricht',
+    'Select files to publish': 'Dateien zum Veröffentlichen auswählen',
+    'Publish {count} file to {branch}':
+      '{count} Datei in {branch} veröffentlichen',
+    'Publish {count} files to {branch}':
+      '{count} Dateien in {branch} veröffentlichen',
+    'Selection actions': 'Aktionen für die Auswahl',
+    'Delete {count} file from the repository…':
+      '{count} Datei aus dem Repository löschen …',
+    'Delete {count} files from the repository…':
+      '{count} Dateien aus dem Repository löschen …',
+    'Update {items}': '{items} aktualisieren',
+    'Update {items} and {count} more':
+      '{items} und {count} weitere aktualisieren',
+    'Commits the file to {branch} and pushes it.':
+      'Committet die Datei in {branch} und pusht sie.',
+    'The repository changed this file too. Publishing replaces its version with the one here.':
+      'Das Repository hat diese Datei ebenfalls geändert. Veröffentlichen ersetzt dessen Version durch die von hier.',
+    'Replace and publish': 'Ersetzen und veröffentlichen',
+    '{count} file selected': '{count} Datei ausgewählt',
+    '{count} files selected': '{count} Dateien ausgewählt',
+    'Some files were not published':
+      'Einige Dateien wurden nicht veröffentlicht',
   },
   fr: {
     'Loading the settings...': 'Chargement des réglages…',
@@ -445,8 +790,6 @@ export const gitSyncMessages = defineMessages({
     'An admin can sync DAGs and Wiki pages with a Git repository in the Git sync settings.':
       'Un administrateur peut synchroniser les DAG et les pages Wiki avec un dépôt Git dans les réglages de synchronisation Git.',
     'Set up Git sync': 'Configurer la synchronisation Git',
-    'skill file': 'fichier de compétence',
-    'skill files': 'fichiers de compétence',
     skill: 'compétence',
     'Loading GitHub accounts...': 'Chargement des comptes GitHub…',
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
@@ -483,5 +826,97 @@ export const gitSyncMessages = defineMessages({
     'Choose repositories on GitHub': 'Choisir les dépôts sur GitHub',
     'Choose repositories in Dagu Console':
       'Choisir les dépôts dans Dagu Console',
+    'All types': 'Tous les types',
+    Calendar: 'Calendrier',
+    Attachment: 'Pièce jointe',
+    'Skill file': 'Fichier de compétence',
+    'Supporting file': 'Fichier annexe',
+    Conflicts: 'Conflits',
+    'Changed here and in the repository': 'Modifié ici et dans le dépôt',
+    'Changed here since the last sync':
+      'Modifié ici depuis la dernière synchronisation',
+    'Not in the repository yet': 'Pas encore dans le dépôt',
+    'Deleted here, still in the repository':
+      'Supprimé ici, toujours dans le dépôt',
+    'Same as the repository': 'Identique au dépôt',
+    'Filter files': 'Filtrer les fichiers',
+    'File type': 'Type de fichier',
+    'Select {item}': 'Sélectionner {item}',
+    'Select all {section}': 'Tout sélectionner\u00a0: {section}',
+    'No files to sync yet': 'Aucun fichier à synchroniser pour l’instant',
+    'DAGs and Wiki pages made here, and files pulled from the repository, show here.':
+      'Les DAG et les pages Wiki créés ici, ainsi que les fichiers récupérés du dépôt, s’affichent ici.',
+    'No files match “{query}”':
+      'Aucun fichier ne correspond à «\u00a0{query}\u00a0»',
+    'No files of this type': 'Aucun fichier de ce type',
+    'Everything is in sync with {branch}': 'Tout est synchronisé avec {branch}',
+    'Select a file to see how it differs from the repository.':
+      'Sélectionnez un fichier pour voir ses différences avec le dépôt.',
+    'How the file differs from the repository':
+      'Différences du fichier avec le dépôt',
+    Pull: 'Récupérer',
+    'Pull from {branch}': 'Récupérer depuis {branch}',
+    'Pulls every {interval}': 'Intervalle de récupération\u00a0: {interval}',
+    'The last sync failed': 'La dernière synchronisation a échoué',
+    'Switching to the folder {path}. Publishing, deleting and moving wait until a pull of it finishes.':
+      'Passage au dossier {path}. Les publications, suppressions et déplacements attendent la fin de sa récupération.',
+    'Publishing is off: this server pulls from the repository and changes nothing in it.':
+      'Publication désactivée\u00a0: ce serveur récupère depuis le dépôt et n’y modifie rien.',
+    'Turn on publishing': 'Activer la publication',
+    'Stop tracking': 'Ne plus suivre',
+    'Stop tracking all missing files':
+      'Ne plus suivre tous les fichiers manquants',
+    'Stop tracking missing files': 'Ne plus suivre les fichiers manquants',
+    'Stopping...': 'Arrêt…',
+    'Delete all missing files from the repository':
+      'Supprimer du dépôt tous les fichiers manquants',
+    'Delete from the repository': 'Supprimer du dépôt',
+    'Move or rename': 'Déplacer ou renommer',
+    'Publish mine': 'Publier ma version',
+    'Use the repository version': 'Utiliser la version du dépôt',
+    'Discarded changes to {item}': 'Modifications de {item} abandonnées',
+    'Diff layout': 'Disposition du diff',
+    'Side by side': 'Côte à côte',
+    Inline: 'Unifié',
+    'Loading the file...': 'Chargement du fichier…',
+    'Changed here {time}': 'Modifié ici {time}',
+    'Changed here {time}, from {commit} in the repository':
+      'Modifié ici {time}, à partir de {commit} du dépôt',
+    'Not in the repository yet. Publish it to add it.':
+      'Pas encore dans le dépôt. Publiez-le pour l’ajouter.',
+    'Changed here and in the repository by {author} at {commit}':
+      'Modifié ici, et dans le dépôt par {author} dans {commit}',
+    someone: 'quelqu’un',
+    earlier: 'plus tôt',
+    'Deleted here {time}. The repository still has it.':
+      'Supprimé ici {time}. Le dépôt l’a toujours.',
+    'Same as the repository at {commit}, synced {time}':
+      'Identique au dépôt à {commit}, synchronisé {time}',
+    'Repository at {commit}': 'Dépôt à {commit}',
+    'This server': 'Ce serveur',
+    'Deleted in the repository.': 'Supprimé dans le dépôt.',
+    'Show {count} unchanged line': 'Afficher {count} ligne inchangée',
+    'Show {count} unchanged lines': 'Afficher {count} lignes inchangées',
+    'Commit message': 'Message de commit',
+    'Select files to publish': 'Sélectionnez les fichiers à publier',
+    'Publish {count} file to {branch}': 'Publier {count} fichier sur {branch}',
+    'Publish {count} files to {branch}':
+      'Publier {count} fichiers sur {branch}',
+    'Selection actions': 'Actions sur la sélection',
+    'Delete {count} file from the repository…':
+      'Supprimer {count} fichier du dépôt…',
+    'Delete {count} files from the repository…':
+      'Supprimer {count} fichiers du dépôt…',
+    'Update {items}': 'Mise à jour de {items}',
+    'Update {items} and {count} more':
+      'Mise à jour de {items} et de {count} autres',
+    'Commits the file to {branch} and pushes it.':
+      'Crée un commit du fichier sur {branch} et le pousse.',
+    'The repository changed this file too. Publishing replaces its version with the one here.':
+      'Le dépôt a aussi modifié ce fichier. Publier remplace sa version par celle d’ici.',
+    'Replace and publish': 'Remplacer et publier',
+    '{count} file selected': '{count} fichier sélectionné',
+    '{count} files selected': '{count} fichiers sélectionnés',
+    'Some files were not published': 'Certains fichiers n’ont pas été publiés',
   },
 });

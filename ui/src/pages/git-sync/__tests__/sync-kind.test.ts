@@ -31,8 +31,8 @@ describe('sync-kind', () => {
   it('parses only known kinds from the URL', () => {
     expect(parseSyncKind('doc-asset')).toBe('doc-asset');
     expect(parseSyncKind('doc')).toBe('doc');
-    expect(parseSyncKind('bogus')).toBe('dag');
-    expect(parseSyncKind(null)).toBe('dag');
+    expect(parseSyncKind('bogus')).toBeNull();
+    expect(parseSyncKind(null)).toBeNull();
   });
 
   it('normalizes API kinds including attachments', () => {

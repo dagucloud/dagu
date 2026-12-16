@@ -99,9 +99,9 @@ type Problems = Partial<
 const PROBLEM_FIELDS: Record<keyof Problems, string> = {
   account: 'sync-github-account',
   repository: 'sync-repository',
+  branch: 'sync-branch',
   token: 'sync-token',
   sshKey: 'sync-ssh-key',
-  branch: 'sync-branch',
   interval: 'sync-interval',
 };
 
@@ -547,6 +547,17 @@ function SettingsForm({
     }
   };
 
+  const branchField = (
+    <TextField
+      id="sync-branch"
+      label={ts('Branch')}
+      value={form.branch}
+      onChange={(value) => set('branch', value)}
+      problem={shown.branch}
+      mono
+    />
+  );
+
   return (
     <form onSubmit={save} noValidate>
       {fromConfig && (
@@ -618,18 +629,22 @@ function SettingsForm({
                   problem={shown.repository}
                 />
               )}
+              <div className="grid gap-3 sm:grid-cols-2">{branchField}</div>
             </>
           ) : (
             <>
-              <TextField
-                id="sync-repository"
-                label={ts('Repository URL')}
-                value={form.repository}
-                onChange={(value) => set('repository', value)}
-                placeholder="https://github.com/acme/dags.git"
-                problem={shown.repository}
-                mono
-              />
+              <div className="grid items-start gap-3 sm:grid-cols-[1fr_11rem]">
+                <TextField
+                  id="sync-repository"
+                  label={ts('Repository URL')}
+                  value={form.repository}
+                  onChange={(value) => set('repository', value)}
+                  placeholder="https://github.com/acme/dags.git"
+                  problem={shown.repository}
+                  mono
+                />
+                {branchField}
+              </div>
               <div className="space-y-1.5">
                 <Label htmlFor="sync-auth" className="text-sm">
                   {ts('Authentication')}
@@ -689,16 +704,6 @@ function SettingsForm({
               )}
             </>
           )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <TextField
-              id="sync-branch"
-              label={ts('Branch')}
-              value={form.branch}
-              onChange={(value) => set('branch', value)}
-              problem={shown.branch}
-              mono
-            />
-          </div>
         </div>
 
         <ToggleRow
