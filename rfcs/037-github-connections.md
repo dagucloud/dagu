@@ -181,10 +181,13 @@ Authentication type `connection` joins `token` and `ssh`:
 - The connection is one of the project's, with `provider: github`. Saving
   refuses any other connection, and a repository that is not
   `https://github.com/<owner>/<name>`.
-- Git sync asks the broker for a token for `<owner>/<name>`:
-  `contents:write` while push is on, and `contents:read` otherwise. It sends
-  the token as HTTPS basic authentication with the user `x-access-token`,
-  from memory. The clone's configuration holds no credential.
+- Git sync asks the broker for a token for `<owner>/<name>`, with the
+  scopes of the connection's `repos` service: `contents:read`, and
+  `contents:write` too when it writes. Saving requires `write` while push
+  is on. The broker keeps one token per connection and repository, so
+  pulls and pushes share it. It sends the token as HTTPS basic
+  authentication with the user `x-access-token`, from memory. The clone's
+  configuration holds no credential.
 - Removing the connection stops the sync, whose status names the missing
   connection.
 - `git_sync` in `config.yaml` keeps `token` and `ssh` only.
@@ -210,14 +213,18 @@ Authentication type `connection` joins `token` and `ssh`:
 
 The server lists repositories with a `metadata:read` token:
 `GET https://api.github.com/installation/repositories`, 100 per page. The
-dialog shows up to 1,000, with a filter. Two admin endpoints serve the
+dialog shows up to 1,000, with a filter. Three admin endpoints serve the
 dialog:
 
 - `GET /sync/github-accounts?project=`: the accounts, each with its
   connection name when the project has one, its login, account ID, and
-  status.
+  status, and the URL of Dagu Console's GitHub page.
 - `GET /sync/github-accounts/{accountID}/repositories?project=`: each
   repository's full name, default branch, and whether it is private.
+- `POST /sync/github-accounts/{accountID}/connection?project=` with
+  `{"write": true}` or `false`: adds the account to the project as a
+  connection, or raises the project's connection to `write`, and returns
+  its name. The dialog then saves the git sync naming it.
 
 ### `git.checkout`
 
@@ -230,7 +237,7 @@ steps:
 ```
 
 - The connection must be the run's project's, through RFC 025's admission.
-- The step asks for `contents:read` for the repository. `token`,
+- The step's token has the connection's access, as git sync's does. `token`,
   `username`, `password`, and `ssh_key_path` are refused beside
   `connection`, as is a repository that is not on github.com.
 - The token is masked in the step's logs, as for every connection.
