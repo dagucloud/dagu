@@ -6,6 +6,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { SyncGitHubAccountStatus, type components } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -72,15 +73,30 @@ function RepositoryAccessLink({
   const url = account.configureUrl ?? consoleUrl;
   if (!url) return null;
   return (
+    <OutLink href={url}>
+      {account.configureUrl
+        ? ts('Choose repositories on GitHub')
+        : ts('Choose repositories in Dagu Console')}
+    </OutLink>
+  );
+}
+
+/** Links to a page outside Dagu, in a new tab. */
+function OutLink({
+  href,
+  children,
+}: {
+  href: string;
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
     <a
-      href={url}
+      href={href}
       target="_blank"
       rel="noreferrer"
       className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
     >
-      {account.configureUrl
-        ? ts('Choose repositories on GitHub')
-        : ts('Choose repositories in Dagu Console')}
+      {children}
       <ExternalLink className="h-3 w-3" aria-hidden />
     </a>
   );
@@ -112,7 +128,8 @@ function Note({
 
 /**
  * Picks one of the GitHub accounts that Dagu Cloud holds for the server's
- * workspace, and says how to get one when there is none.
+ * workspace, and links one on GitHub through Dagu Console. The accounts are
+ * read again when the window regains focus.
  */
 export function GitHubAccountField({
   github,
@@ -146,33 +163,41 @@ export function GitHubAccountField({
   }
   // Without an account to pick, the note says how to get one. It also
   // tells why a save was refused, so no choice is asked for.
-  let missing: React.ReactNode = null;
+  const tone = problem ? 'warning' : 'muted';
   if (!github.cloudConnected) {
-    missing = (
-      <I18nTemplate
-        text="Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here."
-        values={{
-          settings: (
-            <Link to="/settings" className="underline underline-offset-2">
-              {ts('Settings')}
-            </Link>
-          ),
-        }}
-      />
-    );
-  } else if (github.accounts.length === 0) {
-    missing = (
-      <I18nTemplate
-        text="No GitHub account is linked to this workspace yet. Link one in {console}, then return to this window."
-        values={{ console: <ConsoleLink url={github.consoleUrl} /> }}
-      />
+    return (
+      <Note id={noteId} tone={tone}>
+        <I18nTemplate
+          text="Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here."
+          values={{
+            settings: (
+              <Link to="/settings" className="underline underline-offset-2">
+                {ts('Settings')}
+              </Link>
+            ),
+          }}
+        />
+      </Note>
     );
   }
-  if (missing) {
+  const install = github.installUrl ?? github.consoleUrl;
+  if (github.accounts.length === 0) {
     return (
-      <Note id={noteId} tone={problem ? 'warning' : 'muted'}>
-        {missing}
-      </Note>
+      <div className="space-y-2">
+        <Note id={noteId} tone={tone}>
+          {ts(
+            'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.'
+          )}
+        </Note>
+        {install && (
+          <Button asChild variant="outline" size="sm">
+            <a href={install} target="_blank" rel="noreferrer">
+              {ts('Link a GitHub account')}
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+            </a>
+          </Button>
+        )}
+      </div>
     );
   }
 
@@ -222,6 +247,11 @@ export function GitHubAccountField({
           {unreachable.statusReason ? ` ${unreachable.statusReason}` : null}
         </Note>
       ) : null}
+      {install && (
+        <div>
+          <OutLink href={install}>{ts('Link another GitHub account')}</OutLink>
+        </div>
+      )}
     </div>
   );
 }

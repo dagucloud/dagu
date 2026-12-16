@@ -397,11 +397,13 @@ function SettingsForm({
     ? accounts.find((item) => item.accountId === form.accountId)
     : defaultAccount(accounts, config);
   const usesGitHub = authType === SyncAuthConfigType.connection;
-  const chooseGitHub = (github: boolean) =>
-    set(
-      'authType',
-      github ? SyncAuthConfigType.connection : urlAuthType(config)
-    );
+  // The Git URL's authentication, kept while GitHub is chosen.
+  const [urlAuth, setUrlAuth] = React.useState(() => urlAuthType(config));
+  const chooseGitHub = (github: boolean) => {
+    if (github === usesGitHub) return;
+    if (github) setUrlAuth(authType);
+    set('authType', github ? SyncAuthConfigType.connection : urlAuth);
+  };
   const pushRaised =
     form.pushEnabled && !(config.enabled && config.pushEnabled);
   // Without the accounts, as when Dagu Cloud does not answer, settings that

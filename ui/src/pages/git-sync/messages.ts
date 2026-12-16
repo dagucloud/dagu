@@ -68,8 +68,10 @@ export const gitSyncMessages = defineMessages({
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.',
     Settings: 'Settings',
-    'No GitHub account is linked to this workspace yet. Link one in {console}, then return to this window.':
-      'No GitHub account is linked to this workspace yet. Link one in {console}, then return to this window.',
+    'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
+      'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.',
+    'Link a GitHub account': 'Link a GitHub account',
+    'Link another GitHub account': 'Link another GitHub account',
     'GitHub account': 'GitHub account',
     'Choose an account': 'Choose an account',
     '{login} (needs reconnect)': '{login} (needs reconnect)',
@@ -159,8 +161,10 @@ export const gitSyncMessages = defineMessages({
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       '在 {settings} 中将此服务器连接到 Dagu Cloud，即可使用 GitHub 账号同步，无需在此保存令牌。',
     Settings: '设置',
-    'No GitHub account is linked to this workspace yet. Link one in {console}, then return to this window.':
-      '此工作区尚未关联 GitHub 账号。请在 {console} 中关联一个，然后返回此窗口。',
+    'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
+      '此工作区尚未关联 GitHub 账号。请在 GitHub 上关联一个，然后返回此窗口。',
+    'Link a GitHub account': '关联 GitHub 账号',
+    'Link another GitHub account': '关联其他 GitHub 账号',
     'GitHub account': 'GitHub 账号',
     'Choose an account': '选择账号',
     '{login} (needs reconnect)': '{login}（需要重新连接）',
@@ -250,8 +254,10 @@ export const gitSyncMessages = defineMessages({
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       '{settings} でこのサーバーを Dagu Cloud に接続すると、ここにトークンを保存せずに GitHub アカウントで同期できます。',
     Settings: '設定',
-    'No GitHub account is linked to this workspace yet. Link one in {console}, then return to this window.':
-      'このワークスペースにリンクされた GitHub アカウントはまだありません。{console} でリンクしてから、このウィンドウに戻ってください。',
+    'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
+      'このワークスペースにリンクされた GitHub アカウントはまだありません。GitHub でリンクしてから、このウィンドウに戻ってください。',
+    'Link a GitHub account': 'GitHub アカウントをリンク',
+    'Link another GitHub account': '別の GitHub アカウントをリンク',
     'GitHub account': 'GitHub アカウント',
     'Choose an account': 'アカウントを選択',
     '{login} (needs reconnect)': '{login}（再接続が必要）',
@@ -347,8 +353,10 @@ export const gitSyncMessages = defineMessages({
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       'Verbinden Sie diesen Server unter {settings} mit Dagu Cloud, um mit einem GitHub-Konto zu synchronisieren, ohne hier ein Token zu speichern.',
     Settings: 'Einstellungen',
-    'No GitHub account is linked to this workspace yet. Link one in {console}, then return to this window.':
-      'Mit diesem Workspace ist noch kein GitHub-Konto verknüpft. Verknüpfen Sie eines in {console} und kehren Sie dann zu diesem Fenster zurück.',
+    'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
+      'Mit diesem Workspace ist noch kein GitHub-Konto verknüpft. Verknüpfen Sie eines auf GitHub und kehren Sie dann zu diesem Fenster zurück.',
+    'Link a GitHub account': 'GitHub-Konto verknüpfen',
+    'Link another GitHub account': 'Weiteres GitHub-Konto verknüpfen',
     'GitHub account': 'GitHub-Konto',
     'Choose an account': 'Konto auswählen',
     '{login} (needs reconnect)': '{login} (erneute Verbindung nötig)',
@@ -444,8 +452,10 @@ export const gitSyncMessages = defineMessages({
     'Connect this server to Dagu Cloud in {settings} to sync with a GitHub account without keeping a token here.':
       'Connectez ce serveur à Dagu Cloud dans {settings} pour synchroniser avec un compte GitHub sans conserver de jeton ici.',
     Settings: 'Réglages',
-    'No GitHub account is linked to this workspace yet. Link one in {console}, then return to this window.':
-      'Aucun compte GitHub n’est encore lié à cet espace de travail. Liez-en un dans {console}, puis revenez à cette fenêtre.',
+    'No GitHub account is linked to this workspace yet. Link one on GitHub, then return to this window.':
+      'Aucun compte GitHub n’est encore lié à cet espace de travail. Liez-en un sur GitHub, puis revenez à cette fenêtre.',
+    'Link a GitHub account': 'Lier un compte GitHub',
+    'Link another GitHub account': 'Lier un autre compte GitHub',
     'GitHub account': 'Compte GitHub',
     'Choose an account': 'Choisir un compte',
     '{login} (needs reconnect)': '{login} (reconnexion requise)',

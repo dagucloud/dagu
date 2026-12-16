@@ -30,6 +30,7 @@ const ACCOUNTS_PATH = '/sync/github-accounts';
 const REPOSITORIES_PATH = '/sync/github-accounts/{accountId}/repositories';
 const CONSOLE_URL = 'https://console.dagu.sh/settings/github';
 const CONFIGURE_URL = 'https://github.com/settings/installations/7';
+const INSTALL_URL = 'https://console.dagu.sh/settings/github/install?ws=w-1';
 
 const ACME = {
   accountId: '42',
@@ -333,19 +334,23 @@ describe('SyncSettingsDialog', () => {
     });
   });
 
-  // With no GitHub account in the workspace, the form names the page that
-  // links one and saves nothing. It asks for no choice, as there is none.
-  it('links to Dagu Console when the workspace has no GitHub account', async () => {
+  // With no GitHub account in the workspace, the form links one and saves
+  // nothing. It asks for no choice, as there is none.
+  it('links a GitHub account when the workspace has none', async () => {
     queries[ACCOUNTS_PATH] = {
-      data: { cloudConnected: true, consoleUrl: CONSOLE_URL, accounts: [] },
+      data: {
+        cloudConnected: true,
+        consoleUrl: CONSOLE_URL,
+        installUrl: INSTALL_URL,
+        accounts: [],
+      },
     };
     const user = userEvent.setup();
     renderDialog(UNSET);
 
-    expect(screen.getByRole('link', { name: 'Dagu Console' })).toHaveAttribute(
-      'href',
-      CONSOLE_URL
-    );
+    expect(
+      screen.getByRole('link', { name: 'Link a GitHub account' })
+    ).toHaveAttribute('href', INSTALL_URL);
     await user.click(screen.getByRole('button', { name: 'Connect' }));
     expect(
       screen.getByText(/No GitHub account is linked to this workspace yet/)
@@ -355,6 +360,42 @@ describe('SyncSettingsDialog', () => {
     ).not.toBeInTheDocument();
     expect(client.POST).not.toHaveBeenCalled();
     expect(client.PUT).not.toHaveBeenCalled();
+  });
+
+  it('links another GitHub account beside those of the workspace', () => {
+    queries[ACCOUNTS_PATH] = {
+      data: {
+        cloudConnected: true,
+        consoleUrl: CONSOLE_URL,
+        installUrl: INSTALL_URL,
+        accounts: [ACME],
+      },
+    };
+    renderDialog(UNSET);
+
+    expect(
+      screen.getByRole('link', { name: 'Link another GitHub account' })
+    ).toHaveAttribute('href', INSTALL_URL);
+  });
+
+  // Choosing the source shown again, or GitHub and then the Git URL, keeps
+  // the Git URL's authentication.
+  it('keeps the Git URL authentication across source changes', async () => {
+    queries[ACCOUNTS_PATH] = {
+      data: { cloudConnected: true, consoleUrl: CONSOLE_URL, accounts: [ACME] },
+    };
+    const user = userEvent.setup();
+    renderDialog(UNSET);
+
+    await user.click(screen.getByRole('button', { name: 'Git URL' }));
+    await user.click(screen.getByRole('combobox', { name: 'Authentication' }));
+    await user.click(screen.getByRole('option', { name: 'SSH key' }));
+    await user.click(screen.getByRole('button', { name: 'Git URL' }));
+    expect(screen.getByLabelText('SSH private key')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'GitHub' }));
+    await user.click(screen.getByRole('button', { name: 'Git URL' }));
+    expect(screen.getByLabelText('SSH private key')).toBeVisible();
   });
 
   // The repositories the GitHub App reaches change where the account's
