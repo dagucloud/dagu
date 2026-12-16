@@ -38,11 +38,6 @@ export type OS = 'mac' | 'windows' | 'linux';
 
 /** How the setup of a client goes. */
 export interface SetupOptions {
-  /**
-   * Whether the client may have Dagu already, as when its key was replaced.
-   * A CLI that refuses a name in use then removes Dagu first.
-   */
-  replacing: boolean;
   /** The operating system of the browser, where the client usually runs. */
   os: OS;
 }
@@ -80,6 +75,16 @@ function headerOption(
 /** Commands, one per line, with the removal of Dagu first when it is needed. */
 function commands(remove: string | false, add: string): SetupPart {
   return { kind: 'command', text: remove ? `${remove}\n${add}` : add };
+}
+
+/**
+ * The command that removes Dagu from a CLI that refuses a name in use. The
+ * page cannot see whether the client has Dagu already, as after a key was
+ * deleted, so it always removes it and silences the error when there is
+ * none. PowerShell is the shell on Windows.
+ */
+function removeFirst(command: string, os: OS): string {
+  return `${command} 2>${os === 'windows' ? '$null' : '/dev/null'}`;
 }
 
 /** The text of a JSON configuration whose member member holds Dagu as entry. */
@@ -127,9 +132,9 @@ export const MCP_CLIENTS: MCPClient[] = [
     group: 'agent',
     restart: true,
     // A name in use makes `mcp add` fail.
-    setup: (endpoint, { replacing }) => [
+    setup: (endpoint, { os }) => [
       commands(
-        replacing && `claude mcp remove --scope user ${SERVER}`,
+        removeFirst(`claude mcp remove --scope user ${SERVER}`, os),
         `claude mcp add --scope user --transport http ${SERVER} "${endpoint.url}" ${headerOption(endpoint)}`
       ),
     ],
@@ -170,9 +175,9 @@ export const MCP_CLIENTS: MCPClient[] = [
     name: 'GitHub Copilot CLI',
     group: 'agent',
     restart: true,
-    setup: (endpoint, { replacing }) => [
+    setup: (endpoint, { os }) => [
       commands(
-        replacing && `copilot mcp remove ${SERVER}`,
+        removeFirst(`copilot mcp remove ${SERVER}`, os),
         `copilot mcp add --transport http ${headerOption(endpoint)} ${SERVER} "${endpoint.url}"`
       ),
     ],
@@ -207,9 +212,9 @@ export const MCP_CLIENTS: MCPClient[] = [
     name: 'Factory Droid',
     group: 'agent',
     // A name in use makes `mcp add` fail.
-    setup: (endpoint, { replacing }) => [
+    setup: (endpoint, { os }) => [
       commands(
-        replacing && `droid mcp remove ${SERVER}`,
+        removeFirst(`droid mcp remove ${SERVER}`, os),
         `droid mcp add ${SERVER} "${endpoint.url}" --type http ${headerOption(endpoint)} --no-oauth`
       ),
     ],
@@ -220,9 +225,9 @@ export const MCP_CLIENTS: MCPClient[] = [
     group: 'agent',
     restart: true,
     // A name in use makes `mcp add` fail.
-    setup: (endpoint, { replacing }) => [
+    setup: (endpoint, { os }) => [
       commands(
-        replacing && `amp mcp remove ${SERVER}`,
+        removeFirst(`amp mcp remove ${SERVER}`, os),
         `amp mcp add ${SERVER} ${headerOption(endpoint, '=')} "${endpoint.url}"`
       ),
     ],
@@ -465,8 +470,5 @@ export function setupOf(
   endpoint: Endpoint,
   options: Partial<SetupOptions> = {}
 ): SetupPart[] {
-  return client.setup(endpoint, {
-    replacing: options.replacing ?? false,
-    os: options.os ?? browserOS(),
-  });
+  return client.setup(endpoint, { os: options.os ?? browserOS() });
 }

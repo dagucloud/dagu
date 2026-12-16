@@ -25,30 +25,31 @@ describe('MCP client setups', () => {
     }
   );
 
+  // A CLI that refuses a name in use removes Dagu first, whether or not it
+  // has Dagu: the page cannot see its configuration.
   it.each([
     [
       'claude-code',
-      false,
-      'claude mcp add --scope user --transport http dagu "https://dagu.example.com/mcp" --header "Authorization: Bearer dagu_k3y"',
+      'mac',
+      'claude mcp remove --scope user dagu 2>/dev/null\nclaude mcp add --scope user --transport http dagu "https://dagu.example.com/mcp" --header "Authorization: Bearer dagu_k3y"',
     ],
-    // Claude Code refuses a name in use, so a replaced key removes Dagu first.
     [
       'claude-code',
-      true,
-      'claude mcp remove --scope user dagu\nclaude mcp add --scope user --transport http dagu "https://dagu.example.com/mcp" --header "Authorization: Bearer dagu_k3y"',
+      'windows',
+      'claude mcp remove --scope user dagu 2>$null\nclaude mcp add --scope user --transport http dagu "https://dagu.example.com/mcp" --header "Authorization: Bearer dagu_k3y"',
     ],
     [
       'gemini',
-      true,
+      'mac',
       'gemini mcp add --scope user --transport http --header "Authorization: Bearer dagu_k3y" dagu "https://dagu.example.com/mcp"',
     ],
     [
       'droid',
-      true,
-      'droid mcp remove dagu\ndroid mcp add dagu "https://dagu.example.com/mcp" --type http --header "Authorization: Bearer dagu_k3y" --no-oauth',
+      'linux',
+      'droid mcp remove dagu 2>/dev/null\ndroid mcp add dagu "https://dagu.example.com/mcp" --type http --header "Authorization: Bearer dagu_k3y" --no-oauth',
     ],
-  ])('gives %s, replacing %s, its command', (id, replacing, command) => {
-    expect(setupOf(client(id), ENDPOINT, { replacing, os: 'mac' })).toEqual([
+  ] as const)('gives %s on %s its command', (id, os, command) => {
+    expect(setupOf(client(id), ENDPOINT, { os })).toEqual([
       { kind: 'command', text: command },
     ]);
   });

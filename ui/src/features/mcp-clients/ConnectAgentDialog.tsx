@@ -100,17 +100,8 @@ function labelOf(client: MCPClient, ts: (source: string) => string): string {
  * it, and its last call says nothing of the new key.
  */
 type Result =
-  /**
-   * A new key, whose secret the setup shows once. replaced tells whether it
-   * took the place of the client's last key.
-   */
-  | {
-      kind: 'key';
-      name: string;
-      secret: string;
-      replaced: boolean;
-      staleKeyId?: string;
-    }
+  /** A new key, whose secret the setup shows once. */
+  | { kind: 'key'; name: string; secret: string; staleKeyId?: string }
   /** Dagu Desktop wrote the client's configuration and said so in message. */
   | { kind: 'desktop'; name: string; message: string; staleKeyId?: string };
 
@@ -252,7 +243,6 @@ export function ConnectAgentDialog({
           kind: 'key',
           name,
           secret: data.key,
-          replaced: !!staleKeyId,
           staleKeyId,
         });
       }
@@ -507,13 +497,7 @@ function ClientSetup({
   const other = client.id === OTHER_CLIENT.id;
   const subject = other ? ts('your MCP client') : client.name;
   const parts: SetupPart[] =
-    result?.kind === 'key'
-      ? setupOf(
-          client,
-          { url, key: result.secret },
-          { replacing: result.replaced }
-        )
-      : [];
+    result?.kind === 'key' ? setupOf(client, { url, key: result.secret }) : [];
   const described = ROLES.find((entry) => entry.role === role);
   const connected = after?.state === 'connected' ? after : null;
 
