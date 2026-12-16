@@ -45,7 +45,7 @@ use tauri::{
 
 use crate::{startup, tray};
 use policy::Destination;
-pub(crate) use policy::{ask, chose, open};
+pub(crate) use policy::{ask, chose, open, reveal};
 #[cfg(all(test, unix))]
 pub(crate) use socket::testing;
 pub(crate) use socket::{Binding, DesktopRoute, Listed, Locator, Refusal, Report};
@@ -204,6 +204,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             crate::notify::set_up_notifications,
             crate::notify::set_notified,
             startup::switch::switch_profile,
+            startup::switch::show_profile_path,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
             #[cfg(unix)]

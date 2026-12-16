@@ -72,6 +72,9 @@ pub(super) struct View {
     /// desktop user; None disables Pause and Resume.
     pub(super) paused: Option<bool>,
     pub(super) data_dir: Option<String>,
+    /// Whether Dagu runs the separate profile, so that the menu offers the
+    /// shell's.
+    pub(super) separate: bool,
     /// How the OS service manager runs the host, so that the menu offers
     /// to switch to this installation or says that quitting stops Dagu.
     pub(super) registration: Registration,
@@ -114,6 +117,7 @@ impl Default for View {
             control: None,
             paused: None,
             data_dir: None,
+            separate: false,
             registration: Registration::default(),
             update: Offer::default(),
             migrating: false,
@@ -298,6 +302,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         control,
         paused: None,
         data_dir: seen.data_dir.map(str::to_owned),
+        separate: false,
         registration: seen.registration,
         update: Offer::default(),
         migrating,
@@ -404,6 +409,7 @@ mod tests {
             control: Some(Control::Stop),
             paused: None,
             data_dir: Some("/data".to_owned()),
+            separate: false,
             registration: Registration::Registered,
             update: Offer::default(),
             migrating: false,

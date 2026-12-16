@@ -59,6 +59,20 @@ pub(crate) struct Settings {
     /// The language that the user chose in the web UI of the window, for
     /// the app's own text.
     pub(crate) locale: Option<String>,
+    /// What each profile that ran before keeps, which only the app reads.
+    #[serde(default)]
+    pub(super) other_profiles: Value,
+}
+
+impl Settings {
+    /// Reports whether the profile id, which ran before, keeps the binding
+    /// of its desktop user for its next run.
+    pub(crate) fn keeps_desktop_user(&self, id: &str) -> bool {
+        self.other_profiles
+            .get(id)
+            .and_then(|kept| kept.get(DESKTOP_USER))
+            .is_some()
+    }
 }
 
 /// The notifications that the user turned off, by the key of the status of
@@ -541,6 +555,9 @@ mod tests {
             settings[OTHER_PROFILES],
             json!({"separate": {"desktopUser": {"storeId": "store-2", "userId": "user-2", "created": true}}})
         );
+        let read: Settings = serde_json::from_value(Value::Object(settings.clone())).unwrap();
+        assert!(read.keeps_desktop_user("separate"));
+        assert!(!read.keeps_desktop_user("shell"));
 
         set_profile(&mut settings, separate);
 

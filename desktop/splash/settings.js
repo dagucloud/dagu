@@ -17,6 +17,18 @@
   let savedPort = '';
   // The profile that Switch Profile switches to.
   let switchTarget;
+  // The buttons that show the profile's files, named after the file
+  // manager of the OS.
+  const reveals = document.querySelectorAll('[data-reveal]');
+  const showIn = /mac/i.test(navigator.platform)
+    ? 'settings.showInFinder'
+    : /win/i.test(navigator.platform)
+      ? 'settings.showInExplorer'
+      : 'settings.showInFiles';
+  for (const button of reveals) {
+    button.dataset.i18nTitle = showIn;
+    button.title = t(showIn);
+  }
 
   const edited = () =>
     port.value !== savedPort &&
@@ -48,6 +60,7 @@
       showValue('config-file', profile.configFile, '');
       showValue('dags-dir', profile.dagsDir, '');
       showValue('data-dir', profile.dataDir, '');
+      for (const button of reveals) button.hidden = !profile[button.dataset.reveal];
     }
 
     login.checked = view.startup.launchAtLogin;
@@ -172,6 +185,11 @@
       t('settings.coordinatorSaved'),
     ),
   );
+  for (const button of reveals) {
+    button.addEventListener('click', () =>
+      run('show_profile_path', { path: button.dataset.reveal }, t('panel.opening')),
+    );
+  }
   element('switch-profile').addEventListener('click', () =>
     run(
       'switch_profile',

@@ -1,11 +1,12 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Switching the profile that Dagu Desktop runs, from Settings (RFC 033
-//! §Everyday use): to the profile of the user's login shell, or to the
-//! separate profile of the Desktop folder. The switch checks the profile
-//! as the first start does, and goes back to the profile before when Dagu
-//! does not start with the new one.
+//! Switching the profile that Dagu Desktop runs, from Settings or, while
+//! the separate profile runs, from the menu (RFC 033 §Everyday use): to the
+//! profile of the user's login shell, or to the separate profile of the
+//! Desktop folder. The switch checks the profile as the first start does,
+//! and goes back to the profile before when Dagu does not start with the
+//! new one. Settings also shows the profile and its files from here.
 //!
 //! ```text
 //! report the profile ------- the one that runs ---> says so
@@ -45,6 +46,9 @@ use crate::tray;
 use crate::window::{self, Locator};
 
 const SWITCH: &str = "switch.button";
+/// The eligibility reason of a profile with an administrator who signs in
+/// with a password, as whom the app binds the desktop user (Spec 110).
+const PASSWORD_ADMIN: &str = "password-admin";
 
 /// Orders the switches of this process, and the credentials that the
 /// welcome panel keeps, which are of one profile.
@@ -58,6 +62,27 @@ pub(crate) enum Target {
     Shell,
     /// The separate profile of the Desktop folder.
     Separate,
+}
+
+/// How a switch ended, unless it failed.
+enum Switched {
+    /// The user cancelled it.
+    Cancelled,
+    /// Dagu Desktop already runs the profile.
+    Already,
+    /// Dagu runs the profile.
+    Now,
+    /// Dagu runs the profile once its background service starts.
+    OnceStarted,
+}
+
+/// A file or folder of the profile that Settings shows.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ProfilePath {
+    ConfigFile,
+    DagsDir,
+    DataDir,
 }
 
 /// What Settings shows of the profile that Dagu Desktop runs.
@@ -84,24 +109,75 @@ pub(crate) fn view(settings: &settings::Settings) -> Option<ProfileView> {
     })
 }
 
+/// Reports whether settings record the separate profile as the one that
+/// Dagu Desktop runs.
+pub(crate) fn runs_separate(settings: &settings::Settings) -> bool {
+    view(settings).is_some_and(|view| view.separate)
+}
+
 /// Switches Dagu Desktop to the profile target once the user confirms, and
 /// returns what to tell the user: nothing when the user cancels.
 #[tauri::command]
 pub(crate) async fn switch_profile(app: AppHandle, target: Target) -> Result<String, String> {
     // The switch waits for dialogs and for Dagu to start.
-    tauri::async_runtime::spawn_blocking(move || switch(&app, target))
+    let switched = tauri::async_runtime::spawn_blocking(move || switch(&app, target))
         .await
-        .map_err(|err| err.to_string())?
+        .map_err(|err| err.to_string())??;
+    Ok(match switched {
+        Switched::Cancelled => String::new(),
+        Switched::Already => t("switch.already").to_owned(),
+        Switched::Now => t(match target {
+            Target::Shell => "switch.nowShell",
+            Target::Separate => "switch.nowSeparate",
+        })
+        .to_owned(),
+        Switched::OnceStarted => t("switch.onceStarted").to_owned(),
+    })
 }
 
-fn switch(app: &AppHandle, target: Target) -> Result<String, String> {
+/// Switches Dagu Desktop to the profile of the user's login shell once the
+/// user confirms, as the menu offers while the separate profile runs, and
+/// shows Dagu after the switch. It returns what else to tell the user.
+pub(crate) fn use_shell_profile(app: &AppHandle) -> Result<Option<String>, String> {
+    Ok(match switch(app, Target::Shell)? {
+        Switched::Cancelled => None,
+        Switched::Already => Some(t("switch.already").to_owned()),
+        Switched::Now => {
+            super::open(app);
+            None
+        }
+        Switched::OnceStarted => Some(t("switch.onceStarted").to_owned()),
+    })
+}
+
+/// Shows path, of the profile that Dagu Desktop runs, in the file manager.
+#[tauri::command]
+pub(crate) async fn show_profile_path(path: ProfilePath) -> Result<(), String> {
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
+    let settings =
+        settings::read(&service::settings_file(&desktop)).map_err(|err| err.to_string())?;
+    let view = view(&settings).ok_or(t("socket.noProfile"))?;
+    let shown = match path {
+        ProfilePath::ConfigFile => view.config_file,
+        ProfilePath::DagsDir => view.dags_dir,
+        ProfilePath::DataDir => view.data_dir,
+    }
+    .ok_or(t("socket.noProfile"))?;
+    window::reveal(Path::new(&shown))
+        .map_err(|err| tf("settings.cannotShow", &[("path", &shown), ("err", &err)]))
+}
+
+fn switch(app: &AppHandle, target: Target) -> Result<Switched, String> {
     let _switching = SWITCHING.lock().unwrap_or_else(PoisonError::into_inner);
     let desktop =
         service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
-    let running = settings::read(&service::settings_file(&desktop))
-        .map_err(|err| err.to_string())?
+    let recorded =
+        settings::read(&service::settings_file(&desktop)).map_err(|err| err.to_string())?;
+    let running = recorded
         .profile
-        .and_then(|profile| profile.id)
+        .as_ref()
+        .and_then(|profile| profile.id.clone())
         .filter(|id| import::is_profile_id(id))
         .ok_or(t("socket.noProfile"))?;
     let report = match target {
@@ -109,7 +185,7 @@ fn switch(app: &AppHandle, target: Target) -> Result<String, String> {
         Target::Separate => import::separate_profile(&desktop)?,
     };
     if report.profile_id == running {
-        return Ok(t("switch.already").to_owned());
+        return Ok(Switched::Already);
     }
     if report.eligibility.verdict == Verdict::None {
         return Err(tf(
@@ -118,10 +194,13 @@ fn switch(app: &AppHandle, target: Target) -> Result<String, String> {
         ));
     }
     let signs = other_dagu(&desktop, &report, target)?;
-    let message = confirmation(target, &report, &signs, &mcp_clients());
+    // A binding that the profile kept spares the administrator's sign-in.
+    let admin_signs_in = report.eligibility.reason == PASSWORD_ADMIN
+        && !recorded.keeps_desktop_user(&report.profile_id);
+    let message = confirmation(target, &report, admin_signs_in, &signs, &mcp_clients());
     let buttons = MessageButtons::OkCancelCustom(t(SWITCH).to_owned(), t(CANCEL).to_owned());
     if !window::chose(&super::ask(app, message, buttons), t(SWITCH)) {
-        return Ok(String::new());
+        return Ok(Switched::Cancelled);
     }
 
     let locator = Arc::clone(&app.state::<Arc<Locator>>());
@@ -138,7 +217,7 @@ fn switch(app: &AppHandle, target: Target) -> Result<String, String> {
         Ok(false) => {
             // The host that keeps them does not run yet.
             open_welcome(app, &desktop, report, None);
-            return Ok(t("switch.onceStarted").to_owned());
+            return Ok(Switched::OnceStarted);
         }
         Err(why) => {
             let back = previous
@@ -154,11 +233,7 @@ fn switch(app: &AppHandle, target: Target) -> Result<String, String> {
     super::show_dagu(app, &locator, false);
     tray::poll_now(app);
     open_welcome(app, &desktop, report, username);
-    Ok(t(match target {
-        Target::Shell => "switch.nowShell",
-        Target::Separate => "switch.nowSeparate",
-    })
-    .to_owned())
+    Ok(Switched::Now)
 }
 
 /// Runs keep, which keeps credentials of the profile that runs, while no
@@ -194,10 +269,17 @@ fn other_dagu(desktop: &Path, report: &Report, target: Target) -> Result<Vec<Str
 }
 
 /// Returns the question that confirms the switch to the profile of report,
-/// with the shell credentials that the keychain then keeps, the signs of
-/// another Dagu that may use the profile, and the MCP clients that may use
-/// a key of the profile that runs.
-fn confirmation(target: Target, report: &Report, signs: &[String], clients: &[&str]) -> String {
+/// with how Dagu Desktop signs in to it, the shell credentials that the
+/// keychain then keeps, the signs of another Dagu that may use the profile,
+/// and the MCP clients that may use a key of the profile that runs.
+/// admin_signs_in tells that the user signs in once as an administrator.
+fn confirmation(
+    target: Target,
+    report: &Report,
+    admin_signs_in: bool,
+    signs: &[String],
+    clients: &[&str],
+) -> String {
     let folder = |setting: &str| report.paths.get(setting).map_or("", String::as_str);
     let question = match target {
         Target::Shell => "switch.confirmShell",
@@ -210,6 +292,13 @@ fn confirmation(target: Target, report: &Report, signs: &[String], clients: &[&s
             ("data", &folder(import::DATA_DIR)),
         ],
     )];
+    if admin_signs_in {
+        parts.push(t("switch.adminSignIn").to_owned());
+    }
+    // Only the browser shows a profile that the window cannot sign in to.
+    if report.eligibility.verdict == Verdict::Browser {
+        parts.push(format!("{}.", report.eligibility.message));
+    }
     if !report.credential_values.is_empty() {
         let names: Vec<&str> = report
             .credential_values
@@ -347,7 +436,8 @@ mod tests {
 
     // The question names the folders of the profile and the shell
     // credentials that the keychain keeps, never their values, and tells
-    // of the signs of another Dagu and of the MCP clients to set up again.
+    // of the administrator's sign-in, the signs of another Dagu, and the
+    // MCP clients to set up again.
     #[test]
     fn confirmation_tells_what_the_switch_changes() {
         let report: Report = serde_json::from_value(serde_json::json!({
@@ -361,7 +451,7 @@ mod tests {
         }))
         .unwrap();
 
-        let question = confirmation(Target::Shell, &report, &[], &[]);
+        let question = confirmation(Target::Shell, &report, false, &[], &[]);
         let mut report = report;
         report.credential_values = BTreeMap::from([
             ("DAGU_AUTH_TOKEN_SECRET".to_owned(), SECRET.to_owned()),
@@ -370,6 +460,7 @@ mod tests {
         let warned = confirmation(
             Target::Shell,
             &report,
+            true,
             &["A Dagu server of this profile runs as process 7".to_owned()],
             &["Cursor", "VS Code"],
         );
@@ -377,6 +468,8 @@ mod tests {
         assert!(question.contains("/home/alice/.dagu/dags"));
         assert!(question.contains("/home/alice/.dagu_data"));
         assert!(warned.starts_with(&question));
+        assert!(warned.contains(t("switch.adminSignIn")));
+        assert!(!question.contains(t("switch.adminSignIn")));
         assert!(warned.contains("DAGU_AUTH_TOKEN_SECRET, DAGU_ENCRYPTION_KEY"));
         assert!(!warned.contains(SECRET));
         assert!(warned.contains("\n- A Dagu server of this profile runs as process 7"));

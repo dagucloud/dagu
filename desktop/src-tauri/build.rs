@@ -27,6 +27,7 @@ const COMMANDS: &[&str] = &[
     "save_port",
     "save_coordinator",
     "switch_profile",
+    "show_profile_path",
     "show_peer_token",
     "show_browser_password",
     "change_browser_password",

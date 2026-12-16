@@ -76,6 +76,9 @@ pub(super) struct Report {
 #[derive(Debug, Deserialize)]
 pub(super) struct Eligibility {
     pub(super) verdict: Verdict,
+    /// The condition that decided the verdict.
+    #[serde(default)]
+    pub(super) reason: String,
     /// Why the profile does not open in the window, empty when it does.
     #[serde(default)]
     pub(super) message: String,

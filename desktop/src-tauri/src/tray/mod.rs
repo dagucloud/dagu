@@ -83,6 +83,7 @@ const RESTART_TO_UPDATE: &str = "restart-to-update";
 const SWITCH: &str = "switch";
 const ALLOW: &str = "allow-login-items";
 const SETTINGS: &str = "settings";
+const USE_SHELL_PROFILE: &str = "use-shell-profile";
 const SHORTCUTS: &str = "shortcuts";
 const QUIT: &str = "quit";
 #[cfg(target_os = "macos")]
@@ -331,6 +332,9 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     action(OPEN, t("tray.open"), true, Icon::AppWindow)?;
     separator()?;
     item(SETTINGS, t("tray.settings"), true)?;
+    if view.separate {
+        item(USE_SHELL_PROFILE, t("tray.useShellProfile"), true)?;
+    }
     add(&Submenu::with_items(
         app,
         t("tray.troubleshoot"),
@@ -630,6 +634,9 @@ fn observe(
         other,
         registration,
     });
+    view.separate = settings
+        .as_ref()
+        .is_some_and(startup::switch::runs_separate);
     // Health does not report the scheduler pause, which Pause and Resume
     // need only while Dagu runs, and which only the desktop user reads.
     if view.web == Web::Ready && server.is_some_and(|server| server.refused.is_none()) {
@@ -756,6 +763,11 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         ALLOW => service::agent::open_login_items(),
         SETTINGS => settings::open(app),
+        USE_SHELL_PROFILE => {
+            if let Some(message) = startup::switch::use_shell_profile(app)? {
+                tell(app, message);
+            }
+        }
         SHORTCUTS => settings::open_shortcuts(app),
         QUIT => quit(app),
         #[cfg(target_os = "macos")]
