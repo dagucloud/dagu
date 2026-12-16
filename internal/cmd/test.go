@@ -614,7 +614,7 @@ func runTestCase(ctx *Context, file *dagtest.File, c dagtest.Case, opts testOpti
 		result.expect = expect(c.Expect, tc, status)
 		result.failures = tc.check(result.expect, status)
 		if unfinishedRun(status) == nil {
-			result.coverage = tc.coverage(result.expect, status)
+			result.coverage = tc.coverage(result.expect)
 		}
 	}
 	return result

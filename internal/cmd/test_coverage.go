@@ -31,11 +31,11 @@ type stepCoverage struct {
 
 // coverage returns the coverage of the steps in DAG order, then the
 // handlers, from the case's run and the expect it was checked against.
-func (c *testCase) coverage(expect dagtest.Expect, status *ir.DAGRunStatus) []stepCoverage {
+func (c *testCase) coverage(expect dagtest.Expect) []stepCoverage {
 	one := func(label string, s dagtest.StepExpect) stepCoverage {
 		cov := stepCoverage{label: label, handler: s.Handler != ""}
 		// Any attempt of the run, a retry included, may have started it.
-		cov.reached = slices.ContainsFunc(append(slices.Clone(c.ended), status), func(st *ir.DAGRunStatus) bool {
+		cov.reached = slices.ContainsFunc(c.ended, func(st *ir.DAGRunStatus) bool {
 			return nodeStarted(expectedNode(st, c.waited, s))
 		})
 		cov.asserted = cov.reached && slices.ContainsFunc(expect.Steps, func(e dagtest.StepExpect) bool {
