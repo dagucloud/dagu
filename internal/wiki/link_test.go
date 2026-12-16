@@ -56,6 +56,26 @@ func TestExtractWikiLinks(t *testing.T) {
 			links:   []WikiLink{{Target: "kept"}},
 		},
 		{
+			name:    "tilde fence containing backtick fence",
+			content: "~~~markdown\n```go\n[[ignored]]\n```\n~~~\n[[kept]]",
+			links:   []WikiLink{{Target: "kept"}},
+		},
+		{
+			name:    "four-backtick fence containing three-backtick fence",
+			content: "````markdown\n```\n[[ignored]]\n```\n````\n[[kept]]",
+			links:   []WikiLink{{Target: "kept"}},
+		},
+		{
+			name:    "closing fence with info string does not close block",
+			content: "```\n```go\n[[ignored]]\n```\n[[kept]]",
+			links:   []WikiLink{{Target: "kept"}},
+		},
+		{
+			name:    "line-leading triple-backtick inline code span is not a fence",
+			content: "```[[ignored]]``` and [[kept]]\n[[also-kept]]",
+			links:   []WikiLink{{Target: "kept"}, {Target: "also-kept"}},
+		},
+		{
 			name:    "inline code excluded",
 			content: "use `[[ignored]]` but [[kept]]",
 			links:   []WikiLink{{Target: "kept"}},
