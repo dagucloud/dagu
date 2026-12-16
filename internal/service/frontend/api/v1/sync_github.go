@@ -129,10 +129,18 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 	}
 	if conn, ok := githubConnectionsByAccount(conns)[account.AccountID]; ok {
 		if access == connection.AccessWrite && reposAccess(conn) != connection.AccessWrite {
+			// A connection created again under the name since the listing
+			// is not the one raised.
 			updated, err := a.connectionStore.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+				if c.ID != conn.ID {
+					return connection.ErrNotFound
+				}
 				c.Services = []connection.Service{{Name: githubReposService, Access: connection.AccessWrite}}
 				return nil
 			})
+			if errors.Is(err, connection.ErrNotFound) {
+				return nil, errConnectionNotFound
+			}
 			if err != nil {
 				return nil, err
 			}
