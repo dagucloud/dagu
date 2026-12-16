@@ -11928,10 +11928,10 @@ export interface components {
             /** @description model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect. */
             sharedKey?: string;
             /**
-             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers.
+             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. Absent for a github connection, whose grant Dagu Cloud holds.
              * @enum {string}
              */
-            grant: ConnectionGrant;
+            grant?: ConnectionGrant;
             /** @description static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it. */
             host?: string;
             /** @description static mcp only: whether the connection holds a token. No response holds the token or a value derived from it. */

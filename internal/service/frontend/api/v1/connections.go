@@ -753,7 +753,11 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 	resp.RefreshedAt = ptrOf(state.RefreshedAt)
 	resp.Generation = ptrOf(state.Generation)
 	// A connection that never connected has no grant to lack scopes in.
-	if state.Status != connection.TokenStatusPending {
+	// Dagu Cloud grants a connection it holds the access of its GitHub
+	// App, which reports write without read and which no reconnect in
+	// Dagu changes, so Dagu Cloud's refusal of a token says what is
+	// missing instead.
+	if state.Status != connection.TokenStatusPending && !conn.Provider.CloudHeld() {
 		for i, svc := range conn.Services {
 			resp.Services[i].MissingScopes = nonNil(conn.MissingScopes(svc, state.GrantedScopes))
 		}

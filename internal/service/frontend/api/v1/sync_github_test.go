@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -78,6 +79,20 @@ func checkSyncGitHubAccounts(t *testing.T, projects bool, owner string) {
 	require.NoError(t, err)
 	assert.Empty(t, tokens.AccessTokens)
 	assert.Equal(t, "github-acme", connect(false), "nothing lowers the access")
+
+	// GitHub grants write without read, which the connection does not
+	// show as a missing scope, and the connection has no grant of its own.
+	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status, st.GrantedScopes = connection.TokenStatusConnected, []string{"contents:write", "metadata:read"}
+		return nil
+	})
+	require.NoError(t, err)
+	tokens, err = store.TokenState(ctx, conn)
+	require.NoError(t, err)
+	shown, err := json.Marshal(toConnectionResponse(conn, tokens))
+	require.NoError(t, err)
+	assert.Contains(t, string(shown), `"missingScopes":[]`)
+	assert.NotContains(t, string(shown), `"grant"`)
 
 	listed, err = a.ListSyncGitHubAccounts(ctx, apigen.ListSyncGitHubAccountsRequestObject{})
 	require.NoError(t, err)

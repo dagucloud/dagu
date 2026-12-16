@@ -28199,7 +28199,6 @@ components:
         - workspace
         - provider
         - app
-        - grant
         - services
         - scopes
         - boundHosts
@@ -28225,7 +28224,8 @@ components:
           description: "model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect."
         grant:
           type: string
-          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers."
+          x-go-type-skip-optional-pointer: true
+          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. Absent for a github connection, whose grant Dagu Cloud holds."
           enum:
             - authorization_code
             - device_code
