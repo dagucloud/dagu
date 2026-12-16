@@ -39,6 +39,9 @@ const MUTE: &str = "mute";
 const UNMUTE: &str = "unmute";
 const WORKFLOW: &str = "workflow";
 const PROJECT: &str = "project";
+/// The kind that an earlier version named a workspace by, which migration
+/// made into the project of its name.
+const WORKSPACE: &str = "workspace";
 /// The kind of the notice that tells that a mute took effect.
 const MUTED: &str = "muted";
 
@@ -226,7 +229,7 @@ impl Action {
         let label = parts.next().unwrap_or(&name).to_owned();
         let source = match kind {
             WORKFLOW => Source::Workflow(name),
-            PROJECT => Source::Project(name),
+            PROJECT | WORKSPACE => Source::Project(name),
             _ => return None,
         };
         match verb {
@@ -464,6 +467,15 @@ mod tests {
         for action in actions {
             assert_eq!(Action::read(&action.text()), Some(action));
         }
-        assert_eq!(Action::read("mute\n0b1c\nworkspace\nops\nops"), None);
+        // The Unmute of a notice that an earlier version posted unmutes the
+        // project that migration made of the workspace.
+        assert_eq!(
+            Action::read("unmute\n0b1c\nworkspace\nops"),
+            Some(Action::Unmute {
+                profile: "0b1c".to_owned(),
+                source: Source::Project("ops".to_owned()),
+            })
+        );
+        assert_eq!(Action::read("mute\n0b1c\nview\nops\nops"), None);
     }
 }
