@@ -3639,6 +3639,9 @@ export const baseGerman = {
   'Key secret': 'Schlüssel-Geheimnis',
   'Password secret': 'Passwort-Geheimnis',
   'Passphrase secret': 'Passphrase-Geheimnis',
+  'Signs in with': 'Anmeldung mit',
+  'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects':
+    'Standardschlüssel in ~/.ssh, dann die Schlüssel in ssh-agent, des verbindenden Hosts',
   'Host key': 'Host-Schlüssel',
   'Strict checking': 'Strenge Prüfung',
   'Off: any key is accepted': 'Aus: jeder Schlüssel wird angenommen',

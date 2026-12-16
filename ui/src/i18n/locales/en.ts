@@ -3592,6 +3592,9 @@ export const baseEnglish = {
   'Key secret': 'Key secret',
   'Password secret': 'Password secret',
   'Passphrase secret': 'Passphrase secret',
+  'Signs in with': 'Signs in with',
+  'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects':
+    'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects',
   'Host key': 'Host key',
   'Strict checking': 'Strict checking',
   'Off: any key is accepted': 'Off: any key is accepted',
