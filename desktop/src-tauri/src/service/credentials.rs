@@ -78,43 +78,41 @@ impl Credentials for Keychain {
 /// Hands the browser password over from the profile `from` to the profile
 /// `to`, by profile ID, as the desktop profile changes: each profile has its
 /// own desktop user. `from` keeps its password under its own name, and the
-/// one that `to` kept, if any, becomes the browser password. It fails, and
-/// changes nothing, only when `from` cannot keep its password.
+/// one that `to` kept, if any, becomes the browser password. It fails when
+/// the keychain cannot be read or changed, and the browser password then
+/// stays the one of `from`.
 pub(crate) fn hand_over_browser_password(
     keys: &dyn Store,
     from: &str,
     to: &str,
 ) -> Result<(), String> {
     let kept_by = |profile: &str| format!("{BROWSER_PASSWORD}.{profile}");
-    // An unreadable keychain keeps nothing to hand over, as setup finds.
-    match keys.get(BROWSER_PASSWORD).ok().flatten() {
-        Some(password) => keys
-            .set(&kept_by(from), &password)
-            .map_err(|err| format!("Cannot keep the browser password in the keychain: {err}"))?,
+    let failed =
+        |err: String| format!("Cannot hand over the browser password in the keychain: {err}");
+    // A password that cannot be read may still be the only copy.
+    let current = keys.get(BROWSER_PASSWORD).map_err(failed)?;
+    let returning = keys.get(&kept_by(to)).map_err(failed)?;
+    match current {
+        Some(password) => keys.set(&kept_by(from), &password),
         // A password that from kept before is no longer its user's.
-        None => forget(keys, &kept_by(from)),
+        None => keys.delete(&kept_by(from)),
     }
-    match keys.get(&kept_by(to)).ok().flatten() {
-        Some(password) => match keys.set(BROWSER_PASSWORD, &password) {
-            Ok(()) => forget(keys, &kept_by(to)),
-            // to keeps its password for a later handover.
-            Err(err) => {
-                eprintln!("Dagu Desktop: cannot restore the browser password: {err}");
-                forget(keys, BROWSER_PASSWORD);
+    .map_err(failed)?;
+    match returning {
+        Some(password) => {
+            keys.set(BROWSER_PASSWORD, &password).map_err(failed)?;
+            // A copy that stays is replaced when to is handed over again.
+            if let Err(err) = keys.delete(&kept_by(to)) {
+                eprintln!(
+                    "Dagu Desktop: cannot remove {} from the keychain: {err}",
+                    kept_by(to)
+                );
             }
-        },
+        }
         // Setup or bind gives to a password of its own.
-        None => forget(keys, BROWSER_PASSWORD),
+        None => keys.delete(BROWSER_PASSWORD).map_err(failed)?,
     }
     Ok(())
-}
-
-/// Removes the value kept for name, if any; a value that stays is only
-/// reported.
-fn forget(keys: &dyn Store, name: &str) {
-    if let Err(err) = keys.delete(name) {
-        eprintln!("Dagu Desktop: cannot remove {name} from the keychain: {err}");
-    }
 }
 
 /// Keeps each of credentials, by the name of its variable, with set, and
@@ -214,5 +212,33 @@ mod tests {
         );
         hand_over_browser_password(&keys, "shell", "separate").unwrap();
         assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
+    }
+
+    /// A keychain that cannot be read, and fails a test that changes it.
+    struct Locked;
+
+    impl Credentials for Locked {
+        fn get(&self, _: &str) -> Result<Option<String>, String> {
+            Err("locked".to_owned())
+        }
+    }
+
+    impl Store for Locked {
+        fn set(&self, name: &str, _: &str) -> Result<(), String> {
+            panic!("set {name} in a keychain that cannot be read")
+        }
+
+        fn delete(&self, name: &str) -> Result<(), String> {
+            panic!("delete {name} from a keychain that cannot be read")
+        }
+    }
+
+    // A password that cannot be read may be the only copy, so the handover
+    // fails before it changes the keychain.
+    #[test]
+    fn unreadable_browser_password_stays() {
+        let err = hand_over_browser_password(&Locked, "shell", "separate").unwrap_err();
+
+        assert!(err.contains("locked"), "{err}");
     }
 }
