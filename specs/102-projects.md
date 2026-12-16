@@ -1233,8 +1233,9 @@ Rules:
   the name is taken. The connection reads repositories, or writes when
   the request asks. A later request to write raises the project's
   connection to the account, and nothing lowers it. Each change is
-  audited. These paths answer `503` on a server without projects or
-  connections.
+  audited. On a server without projects, the default project's
+  connections are those of the global workspace. These paths answer `503`
+  on a server without connections.
 - The settings dialog offers a GitHub account first on a server connected
   to Dagu Cloud. The admin picks an account, then one of its
   repositories, whose default branch becomes the branch. Without a Dagu
