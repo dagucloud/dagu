@@ -15,6 +15,8 @@
   const coordinator = element('coordinator');
   const client = element('mcp-client');
   let savedPort = '';
+  // The profile that Switch Profile switches to.
+  let switchTarget;
 
   const edited = () =>
     port.value !== savedPort &&
@@ -29,6 +31,25 @@
   }
 
   function render(view) {
+    const profile = view.profile;
+    element('profile-section').hidden = !profile;
+    if (profile) {
+      const separate = profile.separate;
+      element('profile-name').textContent = t(
+        separate ? 'settings.separateProfile' : 'settings.shellProfile',
+      );
+      element('profile-hint').textContent = t(
+        separate ? 'settings.separateProfileHint' : 'settings.shellProfileHint',
+      );
+      element('switch-profile').textContent = t(
+        separate ? 'settings.useShellProfile' : 'settings.useSeparateProfile',
+      );
+      switchTarget = separate ? 'shell' : 'separate';
+      showValue('config-file', profile.configFile, '');
+      showValue('dags-dir', profile.dagsDir, '');
+      showValue('data-dir', profile.dataDir, '');
+    }
+
     login.checked = view.startup.launchAtLogin;
     minimized.checked = view.startup.startMinimized;
     minimized.disabled = !login.checked || !view.trayAvailable;
@@ -149,6 +170,13 @@
       { enabled: coordinator.checked },
       t('settings.savingCoordinator'),
       t('settings.coordinatorSaved'),
+    ),
+  );
+  element('switch-profile').addEventListener('click', () =>
+    run(
+      'switch_profile',
+      { target: switchTarget },
+      t('settings.switchingProfile'),
     ),
   );
   element('mcp-form').addEventListener('submit', (event) => {

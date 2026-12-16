@@ -8,6 +8,7 @@
     "allow-set-schedules-paused",
     "allow-save-port",
     "allow-save-coordinator",
+    "allow-switch-profile",
     "allow-show-peer-token",
     "allow-show-browser-password",
     "allow-change-browser-password",

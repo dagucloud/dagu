@@ -314,6 +314,12 @@ impl Locator {
         *self.server.lock().unwrap() = None;
     }
 
+    /// Returns the ID of the profile whose server the locator finds, or
+    /// None without one.
+    pub(crate) fn profile_id(&self) -> Option<String> {
+        self.profile.lock().unwrap().clone().ok()
+    }
+
     /// Connects to the server and checks it. It fails while the server
     /// waits to migrate its state.
     pub(super) fn connect(&self) -> Result<Connection, Unavailable> {

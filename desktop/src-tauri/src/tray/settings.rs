@@ -3,10 +3,11 @@
 
 //! The Settings window, a page of the app, and the commands that only it
 //! may call (`capabilities/settings.json`). The page reads and saves the
-//! settings of the service, installs the command line tool, sets up MCP
-//! clients, and opens the third-party notices. The peer token and the
-//! browser password never reach it, and show only in native dialogs when
-//! the user asks; API keys go only to the MCP client's settings.
+//! settings of the service, switches its profile, installs the command line
+//! tool, sets up MCP clients, and opens the third-party notices. The peer
+//! token and the browser password never reach it, and show only in native
+//! dialogs when the user asks; API keys go only to the MCP client's
+//! settings.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ use crate::service::settings::{self, Settings, Startup};
 #[cfg(target_os = "linux")]
 use crate::service::systemd::removable;
 use crate::service::{Registration, desktop_folder, settings_file};
+use crate::startup::switch::{self, ProfileView};
 use crate::window::{self, Locator};
 
 const LABEL: &str = "settings";
@@ -54,6 +56,8 @@ const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct View {
+    /// The profile that Dagu Desktop runs.
+    profile: Option<ProfileView>,
     startup: Startup,
     tray_available: bool,
     schedules_paused: Option<bool>,
@@ -151,6 +155,7 @@ pub(crate) async fn read_settings(
         .as_ref()
         .and_then(|_| locator.desktop_username().ok());
     Ok(View {
+        profile: switch::view(&settings),
         username,
         #[cfg(unix)]
         mcp_clients: crate::tools::mcp::clients(),
@@ -399,6 +404,7 @@ fn view(
         .map(|data| in_folder(Path::new(data), &PEER_CA_FILE))
         .filter(|ca| ca.is_file());
     View {
+        profile: None,
         startup: settings.startup,
         tray_available,
         schedules_paused,

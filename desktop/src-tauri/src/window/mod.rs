@@ -203,6 +203,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             crate::notify::read_notifications,
             crate::notify::set_up_notifications,
             crate::notify::set_notified,
+            startup::switch::switch_profile,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
             #[cfg(unix)]
@@ -395,6 +396,16 @@ pub(crate) fn reload(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         if label.starts_with(LABEL_PREFIX) {
             let _ = window.reload();
+        }
+    }
+}
+
+/// Opens the start page in each window of Dagu, as when Dagu serves another
+/// profile, whose pages differ.
+pub(crate) fn open_start_page(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.navigate(start_url());
         }
     }
 }

@@ -153,7 +153,15 @@ pub(crate) fn watch(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let mut tracker = Tracker::default();
+        let mut profile = locator.profile_id();
         loop {
+            // The changes of another profile's runs are no news: its first
+            // notices show where the user starts again.
+            let current = locator.profile_id();
+            if current != profile {
+                tracker = Tracker::default();
+                profile = current;
+            }
             // The stream ends when Dagu stops or restarts, and fails while
             // it does not run or refuses the topic.
             let _ = locator.follow(TOPIC, |notices: Notices| {

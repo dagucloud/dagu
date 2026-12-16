@@ -136,6 +136,36 @@ pub(crate) fn clients() -> Vec<&'static Client> {
         .collect()
 }
 
+/// Returns the names of the clients whose configuration runs the bridge of
+/// the app's copy of `dagu`, with an API key of the profile that Dagu
+/// serves.
+pub(crate) fn set_up_clients() -> Vec<&'static str> {
+    match (service::account_home(), service::desktop_folder()) {
+        (Ok(home), Ok(desktop)) => set_up_in(&home, &desktop),
+        _ => Vec::new(),
+    }
+}
+
+/// Returns the names of the clients of the home folder home whose
+/// configuration runs the copy in the Desktop folder desktop.
+fn set_up_in(home: &Path, desktop: &Path) -> Vec<&'static str> {
+    let copy = desktop.join(super::FOLDER).join(super::DAGU);
+    CLIENTS
+        .iter()
+        .filter(|client| {
+            fs::read(client.file(home))
+                .ok()
+                .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+                .and_then(|config| {
+                    let command = config.get(client.servers)?.get(SERVER)?.get("command")?;
+                    Some(command.as_str()? == copy.to_str()?)
+                })
+                .unwrap_or(false)
+        })
+        .map(|client| client.name)
+        .collect()
+}
+
 /// Creates an API key with role for the client id, and adds Dagu to the
 /// client's configuration with it. It returns what to tell the user.
 #[tauri::command]
@@ -307,6 +337,7 @@ mod tests {
             r#"{"theme": "dark", "mcpServers": {"other": {"command": "other"}}}"#,
         )
         .unwrap();
+        assert!(set_up_in(&home.0, &desktop.dir.0).is_empty());
 
         let told = set_up(
             &home.0,
@@ -356,6 +387,9 @@ mod tests {
         assert!(!told.contains(KEY), "{told}");
         let settings = fs::read_to_string(desktop.dir.0.join("settings.json")).unwrap();
         assert!(!settings.contains(KEY));
+        // A switch of profile names the client, whose key stays with the
+        // profile before.
+        assert_eq!(set_up_in(&home.0, &desktop.dir.0), ["Cursor"]);
     }
 
     // A configuration that cannot take Dagu, such as one with comments,

@@ -117,6 +117,8 @@ struct OtherServer {
     pid: u32,
     /// Its private discovery record, which it keeps while it serves.
     record: PathBuf,
+    /// The ID of the profile that it serves.
+    profile: Option<String>,
 }
 
 /// Adds the tray icon to app, or the same controls to the menu bar of its
@@ -158,7 +160,13 @@ pub(crate) fn shown(app: &AppHandle) -> bool {
 /// discovery record, at record, remains, until the process ends (RFC 033
 /// §Existing Dagu install).
 pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: PathBuf) {
-    *app.state::<Tray>().other.lock().unwrap() = Some(OtherServer { url, pid, record });
+    let profile = app.state::<Arc<Locator>>().profile_id();
+    *app.state::<Tray>().other.lock().unwrap() = Some(OtherServer {
+        url,
+        pid,
+        record,
+        profile,
+    });
     poll_now(app);
 }
 
@@ -539,10 +547,11 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
     loop {
         let other = {
             let mut other = tray.other.lock().unwrap();
-            if other
-                .as_ref()
-                .is_some_and(|other| !service::process_runs(other.pid))
-            {
+            // It no longer concerns the app once the app runs another
+            // profile.
+            if other.as_ref().is_some_and(|other| {
+                !service::process_runs(other.pid) || other.profile != locator.profile_id()
+            }) {
                 *other = None;
             }
             // A server that has migrated its state removes its record while

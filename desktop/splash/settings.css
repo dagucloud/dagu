@@ -189,7 +189,7 @@ dl {
   background: var(--success);
 }
 
-#worker-details, #credentials {
+#worker-details, #credentials, #profile-folders {
   margin-top: 10px;
 }
 

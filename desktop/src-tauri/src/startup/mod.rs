@@ -37,12 +37,14 @@
 //! ```
 //!
 //! Until Dagu Desktop runs a profile, settings.json records none, so each
-//! start imports the profile again.
+//! start imports the profile again. Later, Settings switches the profile
+//! (switch).
 
 mod decision;
 mod import;
 mod prompt;
 mod setup;
+pub(crate) mod switch;
 pub(crate) mod welcome;
 
 use std::collections::BTreeMap;

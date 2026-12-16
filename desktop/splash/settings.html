@@ -35,6 +35,39 @@ SPDX-License-Identifier: GPL-3.0-or-later
             </div>
           </div>
         </section>
+        <section id="profile-section" hidden>
+          <h2 data-i18n="settings.profile">Profile</h2>
+          <div class="group">
+            <div>
+              <div class="row">
+                <div>
+                  <h3 id="profile-name"></h3>
+                  <p class="hint" id="profile-hint"></p>
+                </div>
+                <button type="button" id="switch-profile"></button>
+              </div>
+              <dl id="profile-folders">
+                <dt data-i18n="settings.configFile">Config file</dt>
+                <dd class="value">
+                  <code id="config-file"></code>
+                  <button type="button" class="copy" title="Copy path" data-i18n-title="settings.copyPath" hidden></button>
+                </dd>
+                <dt data-i18n="settings.workflowFolder">Workflow folder</dt>
+                <dd class="value">
+                  <code id="dags-dir"></code>
+                  <button type="button" class="copy" title="Copy path" data-i18n-title="settings.copyPath" hidden></button>
+                </dd>
+                <dt data-i18n="welcome.dataFolder">Data folder</dt>
+                <dd class="value">
+                  <code id="data-dir"></code>
+                  <button type="button" class="copy" title="Copy path" data-i18n-title="settings.copyPath" hidden></button>
+                </dd>
+              </dl>
+            </div>
+          </div>
+          <p class="hint" data-i18n="settings.profileHint">Switching restarts Dagu. Active runs continue.</p>
+        </section>
+
         <section>
           <h2 data-i18n="settings.startup">Startup</h2>
           <div class="group" id="startup">
