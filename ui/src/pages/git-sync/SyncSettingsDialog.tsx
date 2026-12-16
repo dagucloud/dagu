@@ -318,9 +318,6 @@ function SettingsForm({
   const [submitted, setSubmitted] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const set = <K extends keyof Form>(key: K, value: Form[K]) =>
-    setForm((prev) => ({ ...prev, [key]: value }));
-
   // git_sync in config.yaml or its environment variables set the default
   // project's settings, which the form then shows without letting them
   // change.
@@ -346,19 +343,38 @@ function SettingsForm({
     (github?.cloudConnected
       ? SyncAuthConfigType.connection
       : SyncAuthConfigType.token);
+  // The first edit keeps the authentication shown, so that accounts read
+  // later do not switch it.
+  const update = (change: (prev: Form) => Form) =>
+    setForm((prev) => change({ ...prev, authType: prev.authType ?? authType }));
+  const set = <K extends keyof Form>(key: K, value: Form[K]) =>
+    update((prev) => ({ ...prev, [key]: value }));
   const accounts = github?.accounts ?? [];
-  const account =
-    accounts.find((item) => item.accountId === form.accountId) ??
-    defaultAccount(accounts, config);
+  // An account the user picked is not replaced once it is gone.
+  const account = form.accountId
+    ? accounts.find((item) => item.accountId === form.accountId)
+    : defaultAccount(accounts, config);
   const usesGitHub = authType === SyncAuthConfigType.connection;
+  const pushRaised =
+    form.pushEnabled && !(config.enabled && config.pushEnabled);
+  // Without the accounts, as when Dagu Cloud does not answer, settings that
+  // keep their connection and push no more than the saved sync did still
+  // save.
+  const keepsConnection =
+    !github &&
+    !form.accountId &&
+    config.auth?.type === SyncAuthConfigType.connection &&
+    !!config.auth.connection &&
+    !pushRaised;
 
   const tokenSet = !!config.auth?.tokenSet;
   const sshKeySet = !!config.auth?.sshKeySet;
   const problems: Problems = {};
   if (form.enabled) {
     if (usesGitHub) {
-      if (!account) problems.account = ts('Choose a GitHub account.');
-      else if (!isGitHubRepository(form.repository)) {
+      if (!account && !keepsConnection) {
+        problems.account = ts('Choose a GitHub account.');
+      } else if (!isGitHubRepository(form.repository)) {
         problems.repository = ts('Choose a repository.');
       }
     } else if (!form.repository.trim()) {
@@ -406,14 +422,14 @@ function SettingsForm({
       // the stored connection. So does a sync that keeps its connection
       // and pushes no more than the saved sync did.
       let connection: string | undefined;
-      const savedPush = config.enabled && config.pushEnabled;
+      const named = keepsConnection
+        ? config.auth?.connection
+        : account?.connection;
       const serves =
         !form.enabled ||
-        (!!account?.connection &&
-          account.connection === config.auth?.connection &&
-          (!form.pushEnabled || !!savedPush));
+        (!!named && named === config.auth?.connection && !pushRaised);
       if (usesGitHub && serves) {
-        connection = account?.connection;
+        connection = named;
       } else if (usesGitHub && account) {
         const { data: connected, error: connectError } = await client.POST(
           '/sync/github-accounts/{accountId}/connection',
@@ -515,7 +531,7 @@ function SettingsForm({
               account={account}
               onChange={(value) =>
                 // Another account reaches other repositories.
-                setForm((prev) =>
+                update((prev) =>
                   value === account?.accountId
                     ? prev
                     : { ...prev, accountId: value, repository: '' }
@@ -567,7 +583,7 @@ function SettingsForm({
                 consoleUrl={github.consoleUrl}
                 repository={form.repository}
                 onPick={(repo) =>
-                  setForm((prev) => ({
+                  update((prev) => ({
                     ...prev,
                     repository: repo.url,
                     branch: repo.defaultBranch,
