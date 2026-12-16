@@ -56,7 +56,7 @@ use rfd::{MessageButtons, MessageDialogResult};
 use tauri::{AppHandle, Manager};
 
 use crate::i18n::{t, tf};
-use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain};
+use crate::service::credentials::{self, Credentials, Keychain};
 use crate::service::{self, Command, State, settings};
 use crate::tray;
 use crate::window::{self, Locator};
@@ -118,7 +118,9 @@ impl From<String> for Quit {
 /// and must run off the main thread. Cancelling or failing quits the app
 /// and leaves the background service running.
 pub(crate) fn begin(app: &AppHandle) {
-    if let Err(quit) = start(app) {
+    // A switch from Settings or the menu waits for the profile that the
+    // start decides.
+    if let Err(quit) = switch::between_switches(|| start(app)) {
         if let Quit::Failed(reason) = quit {
             ask(app, reason, MessageButtons::Ok);
         }
@@ -132,10 +134,14 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
     let recorded = settings::read(&service::settings_file(&desktop))
         .map_err(|err| err.to_string())?
         .profile;
-    let recorded_id = recorded
-        .as_ref()
-        .and_then(|profile| profile.id.clone())
-        .filter(|id| import::is_profile_id(id));
+    // The browser password that an earlier version kept is the one of the
+    // profile that it recorded.
+    if let Some(id) = recorded.as_ref().and_then(|profile| profile.id.as_deref())
+        && import::is_profile_id(id)
+        && let Err(err) = credentials::adopt_browser_password(&Keychain, id)
+    {
+        eprintln!("Dagu Desktop: cannot keep the browser password for the profile: {err}");
+    }
     let mut candidate = match recorded {
         Some(settings::Profile {
             id: Some(id),
@@ -180,14 +186,9 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
         }
     }
     if let Candidate::Imported { report, .. } = &candidate {
-        // A profile that ran before keeps its sign-in.
-        setup::change_profile(
-            &locator,
-            &Keychain,
-            recorded_id.as_deref(),
-            &report.profile_id,
-            || import::record(&desktop, report),
-        )?;
+        setup::change_profile(&locator, &report.profile_id, || {
+            import::record(&desktop, report)
+        })?;
     }
     start_after_quit(app);
     // The background service runs the recorded profile once the OS service
@@ -219,9 +220,9 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
         welcome::open(
             app,
             Welcome {
+                browser_password: kept_browser_password(&report.profile_id),
                 profile: report.profile_id,
                 username,
-                browser_password: kept_browser_password(),
                 credentials: report.credential_values,
                 unsupported: report.unsupported,
             },
@@ -349,16 +350,20 @@ fn bind_after_restart(app: &AppHandle) {
         };
         if let Some(welcome) = app.try_state::<Mutex<Welcome>>() {
             let mut welcome = welcome.lock().unwrap();
-            welcome.username = Some(username);
-            welcome.browser_password = kept_browser_password();
+            // The welcome panel of another profile keeps its own.
+            if locator.profile_id().as_deref() == Some(welcome.profile.as_str()) {
+                welcome.username = Some(username);
+                welcome.browser_password = kept_browser_password(&welcome.profile);
+            }
         }
     });
 }
 
-/// Reports whether the keychain keeps the browser password.
-fn kept_browser_password() -> bool {
+/// Reports whether the keychain keeps the browser password of the profile
+/// `profile`, by profile ID.
+fn kept_browser_password(profile: &str) -> bool {
     Keychain
-        .get(BROWSER_PASSWORD)
+        .get(&credentials::browser_password(profile))
         .is_ok_and(|password| password.is_some())
 }
 

@@ -42,6 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Instant, SystemTime};
 
+pub(crate) use credentials::OTHER_PROFILE;
 use credentials::{Credentials, Keychain, Store};
 pub(crate) use ipc::{NOT_RUNNING, keep, send};
 pub(crate) use launch::{is_dagu_variable, url_port};
@@ -136,11 +137,13 @@ fn serve() -> io::Result<()> {
     #[cfg(not(target_os = "linux"))]
     let credentials: Box<dyn Credentials> = Box::new(Keychain);
     let (supervisor, requests) = Supervisor::new(paths, inherited, credentials);
-    ipc::serve(listener, move |command, keep| {
+    ipc::serve(listener, move |command, keep, profile| {
         // The host keeps the items it reads, so that the keychain lets it
         // read them without asking.
         if !keep.is_empty() {
-            credentials::keep(&settings, &keep, |name, value| Keychain.set(name, value))?;
+            credentials::keep(&settings, profile.as_deref(), &keep, |name, value| {
+                Keychain.set(name, value)
+            })?;
         }
         requests.send(command)
     });

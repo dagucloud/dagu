@@ -151,7 +151,7 @@
   "setup.cannotAsk": "无法请求输入密码：{err}",
   "welcome.title": "欢迎使用 Dagu Desktop",
   "welcome.chooseCredential": "请选择要保存的凭据。",
-  "welcome.otherProfile": "Dagu Desktop 现在运行的是另一个配置文件。",
+  "switch.otherProfile": "Dagu Desktop 现在运行的是另一个配置文件。",
   "setup.passwordOf": "{username} 的密码：",
   "setup.needsZenity": "Dagu Desktop 需要 zenity 或 kdialog 来请求输入密码。",
   "webview2.policy": "某项 Microsoft Edge WebView2 策略为 Dagu Desktop 设置了浏览器参数。",

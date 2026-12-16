@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use super::prompt::Typed;
 use crate::i18n::{t, tf};
-use crate::service::credentials::{BROWSER_PASSWORD, Store, hand_over_browser_password};
+use crate::service::credentials::{self, Store};
 use crate::service::{self, Command, State, settings};
 use crate::window::{Binding, DesktopRoute, Locator, Refusal};
 
@@ -95,15 +95,18 @@ pub(super) fn bind(
     if !ready(locator) || accepted() {
         return Ok(Bind::Unbound);
     }
+    let Some(profile) = locator.profile_id() else {
+        return Ok(Bind::Unbound);
+    };
     let username = account_name();
-    let password = browser_password(keys)?;
+    let password = browser_password(keys, &profile)?;
     let setup = locator.bind_desktop_user(DesktopRoute::Setup, &username, &password);
     let (binding, created) = match setup {
         Ok(binding) => (binding, true),
         Err(Refusal {
             status: NOT_FOUND, ..
         }) => {
-            forget_browser_password(keys);
+            forget_browser_password(keys, &profile);
             return Ok(Bind::NoSignIn);
         }
         // A setup whose answer was lost made the user already.
@@ -117,7 +120,7 @@ pub(super) fn bind(
             }) => {
                 // The kept password is no user's; the administrator signs
                 // in to browsers with their own.
-                forget_browser_password(keys);
+                forget_browser_password(keys, &profile);
                 let Some(binding) = bind_administrator(locator, &username, ask)? else {
                     return Ok(Bind::Unbound);
                 };
@@ -138,30 +141,16 @@ pub(super) fn bind(
 }
 
 /// Makes the profile `to`, which record writes to the settings file, the
-/// desktop profile in place of `from`, with the sign-in of its desktop
-/// user: `from` keeps its browser password, the one that `to` kept comes
-/// back, and locator then finds `to`. No bind runs meanwhile, so that each
-/// binding and browser password stays with the profile it was made for.
-/// When record fails, the browser password goes back to `from`.
+/// desktop profile, which locator then finds. No bind runs meanwhile, so
+/// that each binding and browser password goes to the profile it was made
+/// for.
 pub(super) fn change_profile<T>(
     locator: &Locator,
-    keys: &dyn Store,
-    from: Option<&str>,
     to: &str,
     record: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
     let _binding = BINDING.lock().unwrap_or_else(PoisonError::into_inner);
-    let from = from.filter(|from| *from != to);
-    if let Some(from) = from {
-        hand_over_browser_password(keys, from, to)?;
-    }
-    let recorded = record().inspect_err(|_| {
-        if let Some(from) = from
-            && let Err(err) = hand_over_browser_password(keys, to, from)
-        {
-            eprintln!("Dagu Desktop: {err}");
-        }
-    })?;
+    let recorded = record()?;
     locator.set_profile(to);
     Ok(recorded)
 }
@@ -193,12 +182,13 @@ pub(super) fn ready(locator: &Locator) -> bool {
     }
 }
 
-/// Returns the browser password that keys keeps, or keeps a new one first,
-/// so that a setup whose answer is lost can still bind with it. Without a
-/// keychain, the new password is kept nowhere: the window still signs in,
-/// and Settings sets a browser password later.
-fn browser_password(keys: &dyn Store) -> Result<String, String> {
-    let kept = keys.get(BROWSER_PASSWORD);
+/// Returns the browser password that keys keeps for the profile `profile`,
+/// or keeps a new one first, so that a setup whose answer is lost can still
+/// bind with it. Without a keychain, the new password is kept nowhere: the
+/// window still signs in, and Settings sets a browser password later.
+fn browser_password(keys: &dyn Store, profile: &str) -> Result<String, String> {
+    let account = credentials::browser_password(profile);
+    let kept = keys.get(&account);
     if let Ok(Some(password)) = kept {
         return Ok(password);
     }
@@ -206,7 +196,7 @@ fn browser_password(keys: &dyn Store) -> Result<String, String> {
     // A keychain that cannot be read may keep a password that a lost setup
     // made; it stays.
     let kept = match kept {
-        Ok(_) => keys.set(BROWSER_PASSWORD, &password),
+        Ok(_) => keys.set(&account, &password),
         Err(err) => Err(err),
     };
     if let Err(err) = kept {
@@ -215,9 +205,10 @@ fn browser_password(keys: &dyn Store) -> Result<String, String> {
     Ok(password)
 }
 
-/// Removes the browser password that keys keeps, which no user has.
-fn forget_browser_password(keys: &dyn Store) {
-    if let Err(err) = keys.delete(BROWSER_PASSWORD) {
+/// Removes the browser password that keys keeps for the profile `profile`,
+/// which no user has.
+fn forget_browser_password(keys: &dyn Store, profile: &str) {
+    if let Err(err) = keys.delete(&credentials::browser_password(profile)) {
         eprintln!("Dagu Desktop: cannot remove the browser password from the keychain: {err}");
     }
 }
@@ -322,7 +313,10 @@ mod tests {
         let bound = bind(&desktop.dir.0, &desktop.locator(), &keys, &mut never_asked).unwrap();
 
         assert_eq!(bound, Bind::Bound("alice".to_owned()));
-        let password = keys.get(BROWSER_PASSWORD).unwrap().unwrap();
+        let password = keys
+            .get(&credentials::browser_password(PROFILE))
+            .unwrap()
+            .unwrap();
         let request = desktop
             .received
             .try_iter()
@@ -418,7 +412,10 @@ mod tests {
             asked[1].starts_with("Invalid username or password"),
             "{asked:?}"
         );
-        assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
+        assert_eq!(
+            keys.get(&credentials::browser_password(PROFILE)).unwrap(),
+            None
+        );
         let saved = saved(&desktop);
         assert!(!saved.contains("admin-password"));
         let saved: Value = serde_json::from_str(&saved).unwrap();
@@ -437,33 +434,28 @@ mod tests {
         let bound = bind(&desktop.dir.0, &desktop.locator(), &keys, &mut never_asked).unwrap();
 
         assert_eq!(bound, Bind::NoSignIn);
-        assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
+        assert_eq!(
+            keys.get(&credentials::browser_password(PROFILE)).unwrap(),
+            None
+        );
     }
 
-    // The browser password follows the desktop profile, and stays when the
-    // profile cannot be recorded.
+    // The locator finds the new profile once the settings file records it.
     #[test]
-    fn change_profile_hands_over_the_sign_in() {
+    fn change_profile_moves_the_locator_once_recorded() {
         let desktop = Desktop::new(PROFILE, empty);
         let locator = desktop.locator();
-        let keys = Keys::default();
-        keys.set(BROWSER_PASSWORD, "first").unwrap();
         let other = "1".repeat(PROFILE.len());
 
-        let failed = change_profile(&locator, &keys, Some(PROFILE), &other, || {
+        let failed = change_profile(&locator, &other, || {
             Err::<(), _>("cannot record".to_owned())
         });
 
         assert_eq!(failed, Err("cannot record".to_owned()));
-        assert_eq!(
-            keys.get(BROWSER_PASSWORD).unwrap().as_deref(),
-            Some("first")
-        );
         assert_eq!(locator.profile_id().as_deref(), Some(PROFILE));
 
-        change_profile(&locator, &keys, Some(PROFILE), &other, || Ok(())).unwrap();
+        change_profile(&locator, &other, || Ok(())).unwrap();
 
-        assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
         assert_eq!(locator.profile_id(), Some(other));
     }
 }

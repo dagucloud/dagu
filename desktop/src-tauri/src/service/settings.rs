@@ -353,6 +353,11 @@ pub(crate) fn set_profile(settings: &mut Map<String, Value>, mut profile: Value)
     previous
 }
 
+/// Returns the ID of the desktop profile that settings record.
+pub(super) fn profile_id(settings: &Map<String, Value>) -> Option<&str> {
+    settings.get(PROFILE)?.get(PROFILE_ID)?.as_str()
+}
+
 /// Records the binding of the desktop user, from a setup or bind (Spec 110,
 /// Desktop User), and whether setup created the user.
 pub(crate) fn set_desktop_user(

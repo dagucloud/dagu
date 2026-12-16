@@ -151,7 +151,7 @@
   "setup.cannotAsk": "パスワードの入力画面を表示できません：{err}",
   "welcome.title": "Dagu Desktop へようこそ",
   "welcome.chooseCredential": "保存する認証情報を選んでください。",
-  "welcome.otherProfile": "Dagu Desktop は別のプロファイルを実行しています。",
+  "switch.otherProfile": "Dagu Desktop は別のプロファイルを実行しています。",
   "setup.passwordOf": "{username} のパスワード：",
   "setup.needsZenity": "Dagu Desktop がパスワードを尋ねるには zenity または kdialog が必要です。",
   "webview2.policy": "Microsoft Edge WebView2 のポリシーにより、Dagu Desktop のブラウザ引数が設定されています。",

@@ -13,10 +13,13 @@ use super::settings;
 /// The keychain service of Dagu Desktop's items. The account of an item is
 /// the name of the variable that carries it.
 pub(super) const KEYCHAIN_SERVICE: &str = "Dagu Desktop";
-/// The account of the browser password: the password of the desktop user,
-/// with which a browser signs in (RFC 033 §Local transport and the desktop
-/// user).
-pub(crate) const BROWSER_PASSWORD: &str = "browser-password";
+/// What keep returns for credentials of a profile that is not the desktop
+/// profile.
+pub(crate) const OTHER_PROFILE: &str = "Dagu Desktop now runs another profile.";
+/// The start of the account of each profile's browser password, and the
+/// account under which versions before profile switching kept the one of
+/// the desktop profile.
+const BROWSER_PASSWORD: &str = "browser-password";
 
 /// What a watch of the keychain calls, with a keychain to read.
 type Changed = Box<dyn Fn(&dyn Credentials) + Send>;
@@ -75,51 +78,36 @@ impl Credentials for Keychain {
     }
 }
 
-/// Hands the browser password over from the profile `from` to the profile
-/// `to`, by profile ID, as the desktop profile changes: each profile has its
-/// own desktop user. `from` keeps its password under its own name, and the
-/// one that `to` kept, if any, becomes the browser password. It fails when
-/// the keychain cannot be read or changed, and the browser password then
-/// stays the one of `from`.
-pub(crate) fn hand_over_browser_password(
-    keys: &dyn Store,
-    from: &str,
-    to: &str,
-) -> Result<(), String> {
-    let kept_by = |profile: &str| format!("{BROWSER_PASSWORD}.{profile}");
-    let failed =
-        |err: String| format!("Cannot hand over the browser password in the keychain: {err}");
-    // A password that cannot be read may still be the only copy.
-    let current = keys.get(BROWSER_PASSWORD).map_err(failed)?;
-    let returning = keys.get(&kept_by(to)).map_err(failed)?;
-    match current {
-        Some(password) => keys.set(&kept_by(from), &password),
-        // A password that from kept before is no longer its user's.
-        None => keys.delete(&kept_by(from)),
+/// Returns the account of the browser password of the profile `profile`,
+/// by profile ID: the password of its desktop user, with which a browser
+/// signs in (RFC 033 §Local transport and the desktop user). Each profile
+/// has its own desktop user.
+pub(crate) fn browser_password(profile: &str) -> String {
+    format!("{BROWSER_PASSWORD}.{profile}")
+}
+
+/// Makes the browser password that an earlier version kept, under no
+/// profile, the one of the profile `profile`, which was the desktop profile
+/// then. A password that the profile keeps already stays.
+pub(crate) fn adopt_browser_password(keys: &dyn Store, profile: &str) -> Result<(), String> {
+    let Some(password) = keys.get(BROWSER_PASSWORD)? else {
+        return Ok(());
+    };
+    let account = browser_password(profile);
+    if keys.get(&account)?.is_none() {
+        keys.set(&account, &password)?;
     }
-    .map_err(failed)?;
-    match returning {
-        Some(password) => {
-            keys.set(BROWSER_PASSWORD, &password).map_err(failed)?;
-            // A copy that stays is replaced when to is handed over again.
-            if let Err(err) = keys.delete(&kept_by(to)) {
-                eprintln!(
-                    "Dagu Desktop: cannot remove {} from the keychain: {err}",
-                    kept_by(to)
-                );
-            }
-        }
-        // Setup or bind gives to a password of its own.
-        None => keys.delete(BROWSER_PASSWORD).map_err(failed)?,
-    }
-    Ok(())
+    keys.delete(BROWSER_PASSWORD)
 }
 
 /// Keeps each of credentials, by the name of its variable, with set, and
 /// records the names in the settings file at path, so that the service gets
-/// them from its next start. Only variables that Dagu reads are kept.
+/// them from its next start. Only variables that Dagu reads are kept. When
+/// profile names the profile whose shell they come from, by profile ID,
+/// they are kept only while it is the desktop profile.
 pub(super) fn keep(
     path: &Path,
+    profile: Option<&str>,
     credentials: &BTreeMap<String, String>,
     set: impl Fn(&str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -129,13 +117,25 @@ pub(super) fn keep(
     {
         return Err(format!("{name} is not a variable that Dagu reads."));
     }
+    let other = |recorded: Option<&str>| profile.is_some_and(|profile| recorded != Some(profile));
+    let recorded = settings::read(path).map_err(|err| err.to_string())?;
+    if other(recorded.profile.and_then(|recorded| recorded.id).as_deref()) {
+        return Err(OTHER_PROFILE.to_owned());
+    }
     for (name, value) in credentials {
         set(name, value).map_err(|err| format!("Cannot keep {name} in the keychain: {err}"))?;
     }
+    // The profile may change meanwhile; the names go with the one they are of.
+    let mut changed = false;
     settings::update(path, |settings| {
-        settings::add_credentials(settings, credentials.keys().map(String::as_str))
+        changed = other(settings::profile_id(settings));
+        !changed && settings::add_credentials(settings, credentials.keys().map(String::as_str))
     })
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?;
+    if changed {
+        return Err(OTHER_PROFILE.to_owned());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -150,6 +150,8 @@ mod tests {
 
     const SECRET: &str = "secret-value-1";
 
+    // The settings file gets the names alone, and only while the profile
+    // that the credentials come from is the desktop profile.
     #[test]
     fn keep_records_names_only() {
         let dir = TestDir::new();
@@ -168,7 +170,14 @@ mod tests {
             ("DAGU_AUTH_TOKEN_SECRET".to_owned(), SECRET.to_owned()),
         ]);
 
-        keep(&path, &credentials, set).unwrap();
+        // Credentials of another profile are not kept.
+        assert_eq!(
+            keep(&path, Some("other"), &credentials, set),
+            Err(OTHER_PROFILE.to_owned())
+        );
+        assert!(kept.lock().unwrap().is_empty());
+
+        keep(&path, Some("p"), &credentials, set).unwrap();
 
         assert_eq!(kept.lock().unwrap().len(), 2);
         let saved = fs::read_to_string(&path).unwrap();
@@ -179,66 +188,27 @@ mod tests {
             serde_json::json!(["DAGU_A", "DAGU_AUTH_TOKEN_SECRET"])
         );
         let other = BTreeMap::from([("HOME".to_owned(), "/".to_owned())]);
-        assert!(keep(&path, &other, set).is_err());
+        assert!(keep(&path, None, &other, set).is_err());
         assert_eq!(kept.lock().unwrap().len(), 2);
     }
 
-    // Each profile signs browsers in with its own password: switching away
-    // keeps it, and switching back restores it.
+    // The browser password that an earlier version kept becomes the
+    // profile's, and a password that the profile keeps already stays.
     #[test]
-    fn browser_password_stays_with_its_profile() {
+    fn adopt_the_browser_password_of_an_earlier_version() {
         let keys = Keys::default();
-        keys.set(BROWSER_PASSWORD, "separate-password").unwrap();
+        keys.set(BROWSER_PASSWORD, "kept-before").unwrap();
 
-        hand_over_browser_password(&keys, "separate", "shell").unwrap();
+        adopt_browser_password(&keys, "shell").unwrap();
 
+        let shell = browser_password("shell");
+        assert_eq!(keys.get(&shell).unwrap().as_deref(), Some("kept-before"));
         assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
-        keys.set(BROWSER_PASSWORD, "shell-password").unwrap();
+        keys.set(BROWSER_PASSWORD, "stale").unwrap();
 
-        hand_over_browser_password(&keys, "shell", "separate").unwrap();
+        adopt_browser_password(&keys, "shell").unwrap();
 
-        assert_eq!(
-            keys.get(BROWSER_PASSWORD).unwrap().as_deref(),
-            Some("separate-password")
-        );
-        // A profile whose user has no browser password keeps none.
-        keys.delete(BROWSER_PASSWORD).unwrap();
-
-        hand_over_browser_password(&keys, "separate", "shell").unwrap();
-
-        assert_eq!(
-            keys.get(BROWSER_PASSWORD).unwrap().as_deref(),
-            Some("shell-password")
-        );
-        hand_over_browser_password(&keys, "shell", "separate").unwrap();
+        assert_eq!(keys.get(&shell).unwrap().as_deref(), Some("kept-before"));
         assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
-    }
-
-    /// A keychain that cannot be read, and fails a test that changes it.
-    struct Locked;
-
-    impl Credentials for Locked {
-        fn get(&self, _: &str) -> Result<Option<String>, String> {
-            Err("locked".to_owned())
-        }
-    }
-
-    impl Store for Locked {
-        fn set(&self, name: &str, _: &str) -> Result<(), String> {
-            panic!("set {name} in a keychain that cannot be read")
-        }
-
-        fn delete(&self, name: &str) -> Result<(), String> {
-            panic!("delete {name} from a keychain that cannot be read")
-        }
-    }
-
-    // A password that cannot be read may be the only copy, so the handover
-    // fails before it changes the keychain.
-    #[test]
-    fn unreadable_browser_password_stays() {
-        let err = hand_over_browser_password(&Locked, "shell", "separate").unwrap_err();
-
-        assert!(err.contains("locked"), "{err}");
     }
 }

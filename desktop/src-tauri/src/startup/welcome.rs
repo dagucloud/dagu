@@ -125,27 +125,11 @@ pub(crate) async fn read_welcome(
 /// Has the host keep the shell credentials names in the keychain, and
 /// restart Dagu so that it gets them.
 #[tauri::command]
-pub(crate) async fn keep_credentials(app: AppHandle, names: Vec<String>) -> Result<(), String> {
-    // A switch of the profile waits for dialogs, and the credentials for it.
-    let kept = {
-        let app = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            super::switch::between_switches(|| keep(&app, &names))
-        })
-        .await
-        .map_err(|err| err.to_string())?
-    };
-    kept?;
-    crate::tray::poll_now(&app);
-    // A service that lacked the credentials may start only now.
-    super::bind_after_restart(&app);
-    Ok(())
-}
-
-/// Has the host keep the shell credentials names of the welcome panel, as
-/// long as their profile runs.
-fn keep(app: &AppHandle, names: &[String]) -> Result<(), String> {
-    let welcome = app.state::<Mutex<Welcome>>();
+pub(crate) async fn keep_credentials(
+    app: AppHandle,
+    welcome: State<'_, Mutex<Welcome>>,
+    names: Vec<String>,
+) -> Result<(), String> {
     let (profile, credentials) = {
         let welcome = welcome.lock().unwrap();
         let credentials: BTreeMap<String, String> = names
@@ -154,24 +138,25 @@ fn keep(app: &AppHandle, names: &[String]) -> Result<(), String> {
             .collect();
         (welcome.profile.clone(), credentials)
     };
-    let desktop =
-        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
-    let running = settings::read(&service::settings_file(&desktop))
-        .map_err(|err| err.to_string())?
-        .profile
-        .and_then(|profile| profile.id);
-    if running.as_deref() != Some(profile.as_str()) {
-        return Err(t("welcome.otherProfile").to_owned());
-    }
     if credentials.is_empty() {
         return Err(t("welcome.chooseCredential").to_owned());
     }
-    service::keep(credentials)?;
+    // The host keeps them only while their profile is the desktop profile.
+    service::keep(&profile, credentials).map_err(|err| {
+        if err == service::OTHER_PROFILE {
+            t("switch.otherProfile").to_owned()
+        } else {
+            err
+        }
+    })?;
     welcome
         .lock()
         .unwrap()
         .credentials
         .retain(|name, _| !names.contains(name));
+    crate::tray::poll_now(&app);
+    // A service that lacked the credentials may start only now.
+    super::bind_after_restart(&app);
     Ok(())
 }
 

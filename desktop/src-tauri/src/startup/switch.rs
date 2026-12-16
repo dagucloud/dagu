@@ -40,7 +40,6 @@ use super::import::{self, DAGS_DIR, Report, Verdict};
 use super::welcome::{self, Welcome};
 use super::{CANCEL, setup};
 use crate::i18n::{t, tf};
-use crate::service::credentials::Keychain;
 use crate::service::{self, Command, settings};
 use crate::tray;
 use crate::window::{self, Locator};
@@ -204,15 +203,16 @@ fn switch(app: &AppHandle, target: Target) -> Result<Switched, String> {
     }
 
     let locator = Arc::clone(&app.state::<Arc<Locator>>());
-    let previous = setup::change_profile(
-        &locator,
-        &Keychain,
-        Some(&running),
-        &report.profile_id,
-        || import::record(&desktop, &report),
-    )?;
+    let previous = setup::change_profile(&locator, &report.profile_id, || {
+        import::record(&desktop, &report)
+    })?;
     welcome::close(app);
-    match take_on(app, &locator, report.credential_values.clone()) {
+    match take_on(
+        app,
+        &locator,
+        &report.profile_id,
+        report.credential_values.clone(),
+    ) {
         Ok(true) => {}
         Ok(false) => {
             // The host that keeps them does not run yet.
@@ -222,7 +222,7 @@ fn switch(app: &AppHandle, target: Target) -> Result<Switched, String> {
         Err(why) => {
             let back = previous
                 .ok_or_else(|| t("socket.noProfile").to_owned())
-                .and_then(|previous| go_back(app, &desktop, &locator, previous, &report, &running));
+                .and_then(|previous| go_back(app, &desktop, &locator, previous, &running));
             return Err(match back {
                 Ok(()) => tf("switch.wentBack", &[("err", &why)]),
                 Err(err) => tf("switch.cannotGoBack", &[("err", &why), ("back", &err)]),
@@ -333,15 +333,16 @@ fn mcp_clients() -> Vec<&'static str> {
     Vec::new()
 }
 
-/// Has Dagu run the profile that locator finds, which the settings file
-/// records: the window shows the profile's start page, the host keeps
-/// credentials for it, and Dagu restarts, also when Quit stopped it, until
-/// it answers on the local socket. It returns false when the background
-/// service does not run, which then starts with the profile, or why Dagu
-/// did not start.
+/// Has Dagu run the profile `profile`, by profile ID, which locator finds
+/// and the settings file records: the window shows the profile's start
+/// page, the host keeps credentials for it, and Dagu restarts, also when
+/// Quit stopped it, until it answers on the local socket. It returns false
+/// when the background service does not run, which then starts with the
+/// profile, or why Dagu did not start.
 fn take_on(
     app: &AppHandle,
     locator: &Locator,
+    profile: &str,
     credentials: BTreeMap<String, String>,
 ) -> Result<bool, String> {
     // The window shows the splash page until Dagu answers.
@@ -351,7 +352,7 @@ fn take_on(
     let restarted = if credentials.is_empty() {
         service::send(Command::Restart)
     } else {
-        service::keep(credentials)
+        service::keep(profile, credentials)
     };
     match restarted {
         Err(err) if err == service::NOT_RUNNING => return Ok(false),
@@ -367,30 +368,23 @@ fn take_on(
         .unwrap_or_else(|| t("switch.notReady").to_owned()))
 }
 
-/// Records previous, the profile before the switch to the one of report,
-/// as the desktop profile again with its sign-in, and has Dagu run it.
+/// Records previous, the profile `running` that ran before the switch, as
+/// the desktop profile again with its sign-in, and has Dagu run it.
 fn go_back(
     app: &AppHandle,
     desktop: &Path,
     locator: &Locator,
     previous: Value,
-    report: &Report,
     running: &str,
 ) -> Result<(), String> {
-    setup::change_profile(
-        locator,
-        &Keychain,
-        Some(&report.profile_id),
-        running,
-        || {
-            settings::update(&service::settings_file(desktop), |settings| {
-                settings::set_profile(settings, previous);
-                true
-            })
-            .map_err(|err| err.to_string())
-        },
-    )?;
-    if take_on(app, locator, BTreeMap::new())? {
+    setup::change_profile(locator, running, || {
+        settings::update(&service::settings_file(desktop), |settings| {
+            settings::set_profile(settings, previous);
+            true
+        })
+        .map_err(|err| err.to_string())
+    })?;
+    if take_on(app, locator, running, BTreeMap::new())? {
         super::bind_desktop_user(app, desktop, locator);
         super::show_dagu(app, locator, false);
     }
@@ -419,9 +413,9 @@ fn open_welcome(app: &AppHandle, desktop: &Path, report: Report, username: Optio
     welcome::open(
         app,
         Welcome {
+            browser_password: super::kept_browser_password(&report.profile_id),
             profile: report.profile_id,
             username,
-            browser_password: super::kept_browser_password(),
             credentials,
             unsupported: report.unsupported,
         },

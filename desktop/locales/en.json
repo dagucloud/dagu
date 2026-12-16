@@ -151,7 +151,7 @@
   "setup.cannotAsk": "Cannot ask for the password: {err}",
   "welcome.title": "Welcome to Dagu Desktop",
   "welcome.chooseCredential": "Choose a credential to keep.",
-  "welcome.otherProfile": "Dagu Desktop now runs another profile.",
+  "switch.otherProfile": "Dagu Desktop now runs another profile.",
   "setup.passwordOf": "The password of {username}:",
   "setup.needsZenity": "Dagu Desktop needs zenity or kdialog to ask for the password.",
   "webview2.policy": "A Microsoft Edge WebView2 policy sets browser arguments for Dagu Desktop.",
