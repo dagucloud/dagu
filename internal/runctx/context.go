@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -954,21 +955,17 @@ func NewContext(
 	// execution env > DAG env > params > defaults > inherited parent env >
 	// BaseEnv.
 	scope := cmnvalue.NewEnvScope(nil, false)
-	if baseEnv := config.GetBaseEnv(ctx); baseEnv != nil {
-		baseEntries := stringutil.KeyValuesToMap(baseEnv.WithoutCredentials())
-		if options.A2AContextID == "" {
-			deleteKeyFold(baseEntries, runenv.EnvKeyDAGA2AContextID)
-		}
-		scope = scope.WithEntries(baseEntries, cmnvalue.EnvSourceOS)
+	if host := hostEnv(ctx); host != nil {
+		scope = scope.WithEntries(host, cmnvalue.EnvSourceOS)
 	}
 	// An in-process child run observes the parent run scope as its ambient
 	// environment. The layer sits just above the process environment so the
 	// values the step passed as the child's own params, and everything else
-	// the child declares or resolves, win on conflict.
-	inheritedEnvs := options.inheritedEnvs
-	if options.A2AContextID == "" && len(inheritedEnvs) > 0 {
-		inheritedEnvs = filterEnvEntriesWithoutKey(inheritedEnvs, runenv.EnvKeyDAGA2AContextID)
-	}
+	// the child declares or resolves, win on conflict. The parent's run
+	// values describe the parent run, so the child keeps none of them.
+	inheritedEnvs := slices.DeleteFunc(options.inheritedEnvs, func(entry cmnvalue.EnvEntry) bool {
+		return runenv.IsNonTransferableRunEnvKey(entry.Key)
+	})
 	scope = scope.WithEnvEntries(inheritedEnvs)
 	scope = scope.WithEntriesOrigin(profileDefaults, cmnvalue.EnvSourceDAGEnv, runtimeProfileOrigin)
 	scope = scope.WithEntriesOrigin(profileDefaultSecrets, cmnvalue.EnvSourceSecret, runtimeProfileOrigin)
@@ -998,6 +995,22 @@ func NewContext(
 	options.RunWorkDir = options.workDir
 
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
+}
+
+// hostEnv returns the process environment a run admits: BaseEnv without
+// Dagu's credentials and without the values Dagu manages for a run. A step
+// that starts dagu passes the values of its own run on, which describe that
+// run and not the one being set up.
+func hostEnv(ctx context.Context) map[string]string {
+	baseEnv := config.GetBaseEnv(ctx)
+	if baseEnv == nil {
+		return nil
+	}
+	env := stringutil.KeyValuesToMap(baseEnv.WithoutCredentials())
+	maps.DeleteFunc(env, func(key, _ string) bool {
+		return runenv.IsNonTransferableRunEnvKey(key)
+	})
+	return env
 }
 
 func evaluateDAGEnvRuntime(
@@ -1041,8 +1054,8 @@ func evaluateDAGEnvRuntime(
 	}
 	result := make(map[string]string, len(envList))
 	scope := cmnvalue.NewEnvScope(nil, false)
-	if baseEnv := config.GetBaseEnv(ctx); baseEnv != nil {
-		scope = scope.WithEntries(stringutil.KeyValuesToMap(baseEnv.WithoutCredentials()), cmnvalue.EnvSourceOS)
+	if host := hostEnv(ctx); host != nil {
+		scope = scope.WithEntries(host, cmnvalue.EnvSourceOS)
 	}
 	scope = scope.WithEntries(base, cmnvalue.EnvSourceDAGEnv)
 	completionScope := cmnvalue.NewEnvScope(nil, false).WithEntries(runScoped, cmnvalue.EnvSourceDAGEnv)
@@ -1149,25 +1162,6 @@ func addDAGRunBuiltinValue(values map[string]string, path, value string) {
 		return
 	}
 	values[path] = value
-}
-
-func deleteKeyFold(entries map[string]string, key string) {
-	for k := range entries {
-		if strings.EqualFold(k, key) {
-			delete(entries, k)
-		}
-	}
-}
-
-func filterEnvEntriesWithoutKey(entries []cmnvalue.EnvEntry, key string) []cmnvalue.EnvEntry {
-	filtered := make([]cmnvalue.EnvEntry, 0, len(entries))
-	for _, entry := range entries {
-		if strings.EqualFold(entry.Key, key) {
-			continue
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
 }
 
 // WithContext returns a new context with the given DAGContext.

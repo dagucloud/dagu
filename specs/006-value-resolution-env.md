@@ -157,6 +157,10 @@ Rules:
   a step's process environment nor an expanded value. Dagu's own child
   processes still receive them, and other `DAGU_` variables are inherited as
   before.
+- The names Dagu manages for a run or a step, which `pass_env` rejects (see
+  [Sub-DAG Passed Environment](#sub-dag-passed-environment)), are never
+  inherited from the process environment. They describe one run, and a step
+  that starts `dagu` passes the values of its own run on.
 
 - Environment names are matched exactly during Dagu value resolution.
 - When Dagu builds a process environment on a platform where environment names are case-insensitive, duplicate names that differ only by case collapse according to the platform rule, and the higher-precedence Dagu source wins.
@@ -316,9 +320,11 @@ A step that runs a child DAG (`call`, or `action: dag.run`) may hand parent
 environment values to that child through the step field `pass_env`.
 
 `pass_env` is additive, not a filter. A child run that executes in the parent's
-process already observes the parent run environment scope; `pass_env` selects
-the values carried to a child run that may execute on another host. A name list
-therefore does not restrict what an in-process child observes.
+process already observes the parent run environment scope, except the names
+Dagu manages for a run or a step, listed below, which describe the parent run;
+`pass_env` selects the values carried to a child run that may execute on
+another host. A name list therefore does not restrict what an in-process child
+observes.
 
 Forms:
 
