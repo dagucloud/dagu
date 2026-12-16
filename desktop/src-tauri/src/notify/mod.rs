@@ -191,7 +191,7 @@ pub(crate) async fn set_up_notifications(app: AppHandle) -> Result<String, Strin
 }
 
 /// Has the open panels read their view again.
-fn refresh_panels(app: &AppHandle) {
+pub(crate) fn refresh_panels(app: &AppHandle) {
     for label in PANELS {
         if let Some(panel) = app.get_webview_window(label) {
             let _ = panel.eval("window.dispatchEvent(new Event('dagu:refresh'))");

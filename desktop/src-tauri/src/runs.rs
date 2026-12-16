@@ -203,9 +203,12 @@ fn refresh_lists(app: &AppHandle, locator: &Locator, lists: &Lists, wanted: &Rec
         loop {
             while wanted.try_recv().is_ok() {}
             lists.reading.store(true, Ordering::SeqCst);
+            let profile = locator.profile_id();
             let read = locator.run_activity::<Activity>();
+            // The runs of a profile that no longer runs are not listed.
             if let Ok(activity) = &read
                 && lists.following.load(Ordering::SeqCst)
+                && locator.profile_id() == profile
             {
                 let runs = Attention::of(activity);
                 *lists.runs.lock().unwrap() = runs.clone();

@@ -40,6 +40,7 @@ use super::import::{self, DAGS_DIR, Report, Verdict};
 use super::welcome::{self, Welcome};
 use super::{CANCEL, setup};
 use crate::i18n::{t, tf};
+use crate::notify;
 use crate::service::{self, Command, settings};
 use crate::tray;
 use crate::window::{self, Locator};
@@ -138,7 +139,10 @@ pub(crate) async fn switch_profile(app: AppHandle, target: Target) -> Result<Str
 /// user confirms, as the menu offers while the separate profile runs, and
 /// shows Dagu after the switch. It returns what else to tell the user.
 pub(crate) fn use_shell_profile(app: &AppHandle) -> Result<Option<String>, String> {
-    Ok(match switch(app, Target::Shell)? {
+    let switched = switch(app, Target::Shell);
+    // An open Settings panel shows the profile that runs now.
+    notify::refresh_panels(app);
+    Ok(match switched? {
         Switched::Cancelled => None,
         Switched::Already => Some(t("switch.already").to_owned()),
         Switched::Now => {
