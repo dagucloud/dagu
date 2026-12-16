@@ -23,8 +23,8 @@ export function CleanupDialog({
   return (
     <I18nProps>
       <ConfirmModal
-        title="Cleanup Missing Items"
-        buttonText={isCleaningUp ? 'Cleaning up...' : 'Cleanup'}
+        title="Stop tracking missing files"
+        buttonText={isCleaningUp ? 'Stopping...' : 'Stop tracking'}
         visible={open}
         dismissModal={onCancel}
         onSubmit={onConfirm}

@@ -190,10 +190,15 @@ describe('GitSyncPage', () => {
   it('lists calendars under their own filter', () => {
     renderPage('?type=calendar');
 
-    expect(screen.getByText('calendars/jp.yaml')).toBeInTheDocument();
-    expect(screen.getByText('calendar')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Calendars (1)' })).toBeVisible();
-    expect(screen.queryByText(itemID)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('combobox', { name: 'File type' })
+    ).toHaveTextContent('Calendars');
+    expect(
+      screen.getByRole('checkbox', { name: 'Select calendars/jp' })
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('checkbox', { name: `Select ${itemID}` })
+    ).not.toBeInTheDocument();
   });
 
   it('batch publishes comma-containing item IDs unchanged', async () => {
@@ -205,13 +210,14 @@ describe('GitSyncPage', () => {
     });
     await waitFor(() => expect(checkbox).toBeChecked());
 
-    await user.click(screen.getByTitle('Publish 1 selected'));
-    await user.click(screen.getByRole('button', { name: 'Publish' }));
+    await user.click(
+      screen.getByRole('button', { name: /^Publish 1 file to main/ })
+    );
 
     await waitFor(() =>
       expect(mocks.post).toHaveBeenCalledWith('/sync/publish-all', {
         params: { query: { remoteNode: 'local' } },
-        body: { message: 'Batch update', itemIds: [itemID] },
+        body: { message: `Update ${itemID}`, itemIds: [itemID] },
       })
     );
   });

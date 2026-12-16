@@ -386,8 +386,6 @@ export const baseChinese = {
     '选择请求如何向此 Webhook 进行身份验证。如果启用 HMAC，调用者必须发送',
   'Choose visible columns and arrange their display order.':
     '选择可见列并调整显示顺序。',
-  Cleanup: '清理',
-  'Cleanup Missing Items': '清理缺失项',
   Clear: '清除',
   'Clear all': '清除全部',
   'Clear all filters': '清除所有筛选',
@@ -592,14 +590,10 @@ export const baseChinese = {
   'Delete (': '删除 (',
   'Delete all missing': '删除所有缺失项',
   'Delete all missing items': '删除所有缺失项',
-  'Delete all missing items from remote repository': '从远程仓库删除所有缺失项',
   'Delete destination': '删除目标',
   'Delete entry': '删除条目',
-  'Delete from remote': '从远程删除',
-  'Delete from Remote': '从远程删除',
   'Delete incident connection': '删除事件连接',
   'Delete incident connection?': '删除事件连接？',
-  'Delete missing': '删除缺失项',
   'Delete profile': '删除配置文件',
   'Delete remote node': '删除远程节点',
   'Delete request accepted': '删除请求已接受',
@@ -643,7 +637,6 @@ export const baseChinese = {
   'Discard & Reload': '丢弃并重载',
   'Discard & Reload:': '丢弃并重载：',
   'Discard changes': '放弃更改',
-  'Discard Changes': '放弃更改',
   'Discard local changes to': '放弃对',
   'Disk Usage': '磁盘使用',
   'Dismiss license expiry notification': '关闭许可证过期通知',
@@ -698,7 +691,6 @@ export const baseChinese = {
   Enqueue: '入队',
   'Enqueue workflow': '将工作流加入队列',
   'Enqueuing...': '正在加入队列...',
-  'Enter a commit message for this change.': '请输入此更改的提交信息。',
   'Enter a new path for the Wiki page.': '请输入 Wiki 页面的新路径。',
   'Enter a path for the new Wiki page. Use / for directories.':
     '请输入新 Wiki 页面的路径。目录请使用 /。',
@@ -781,7 +773,6 @@ export const baseChinese = {
   'Filter by Run ID...': '按运行 ID 筛选...',
   'Filter by tags': '按标签筛选',
   'Filter by workflow name...': '按工作流名称筛选...',
-  'Filter items by status': '按状态筛选项目',
   'Filter outputs by key or value...': '按键或值筛选输出...',
   Filters: '筛选器',
   'Final failures open incidents. Later successful runs resolve them.':
@@ -793,9 +784,7 @@ export const baseChinese = {
   'Fit to screen': '适应屏幕',
   'Folders first': '文件夹优先',
   'Force move (override conflicts)': '强制移动（覆盖冲突）',
-  'Force publish (override conflict)': '强制发布（覆盖冲突）',
   Forget: '忽略',
-  'Forget Sync Item': '忘记同步项',
   Format: '格式',
   from: '来自',
   From: '发件人',
@@ -916,7 +905,6 @@ export const baseChinese = {
   'Interval (days per row)': '间隔（每行天数）',
   'is available as': '可作为',
   item: '项',
-  Item: '项目',
   'items? This cannot be undone.': '项？此操作无法撤销。',
   Iteration: '迭代',
   'Jump to line:': '跳转到行：',
@@ -1347,8 +1335,6 @@ export const baseChinese = {
   'Provider Ref': '提供商引用',
   Public: '公开',
   Publish: '发布',
-  'Publishing...': '发布中...',
-  Push: '推送',
   Queue: '队列',
   'Queue name is missing.': '缺少队列名称。',
   queued: '排队中',
@@ -1804,7 +1790,6 @@ export const baseChinese = {
   Remove: '移除',
   'Remove this run from the queue': '从队列中移除此运行',
   'Remove incident connection': '移除事件连接',
-  'Remove missing items from sync tracking': '从同步跟踪中移除缺失项',
   'Remove the license from this machine and return to community mode.':
     '从此机器移除许可证并返回社区模式。',
   'Remove this workflow override and inherit the project notification rules?':
@@ -1970,9 +1955,7 @@ export const baseChinese = {
   Search: '搜索',
   'Search by ID or labels...': '按 ID 或标签搜索...',
   'Search workflows...': '搜索工作流...',
-  'Search git sync items': '搜索 Git 同步项',
   'Search in loaded lines...': '在已加载的行中搜索...',
-  'Search items...': '搜索项目...',
   'Search queues...': '搜索队列...',
   'Search scope': '搜索范围',
   'Search text...': '搜索文本...',
@@ -2003,7 +1986,6 @@ export const baseChinese = {
   selected: '已选择',
   'selected DAG run': '所选 DAG 运行',
   'Selected workspaces': '已选工作区',
-  'Selected:': '已选中:',
   'Send Incidents To': '发送事件至',
   'Send notifications when this workflow is':
     '当此工作流处于以下状态时发送通知',
@@ -2173,7 +2155,6 @@ export const baseChinese = {
     '页面可能在此标签页打开后已更改。请重新加载以使用最新版本。',
   'The refresh token must have been granted with offline access and the https://mail.google.com/ scope.':
     '刷新令牌必须具有离线访问权限和 https://mail.google.com/ 范围。',
-  'The remote file was deleted.': '远程文件已被删除。',
   'The selected workflow definition files will be removed.':
     '选中的工作流定义文件将被删除。',
   'The step failed without an error message.': '步骤失败，无错误消息。',
@@ -2310,7 +2291,6 @@ export const baseChinese = {
   'View artifacts': '查看产物',
   'View DAG': '查看 DAG',
   'View workflow definition': '查看工作流定义',
-  'View diff': '查看差异',
   'View license status and activate a Dagu license or trial key.':
     '查看许可证状态并激活 Dagu 许可证或试用密钥。',
   'View mode': '查看模式',
@@ -2504,7 +2484,6 @@ export const baseChinese = {
     '确定要删除{name}吗？此操作无法撤销。',
   'Are you sure you want to delete the webhook for "{name}"? Any applications using this token will immediately lose access.':
     '确定要删除“{name}”的 Webhook 吗？使用此令牌的应用程序将立即失去访问权限。',
-  'Cleaning up...': '清理中...',
   delete: '删除',
   retry: '重试',
   reschedule: '重新调度',
@@ -2582,12 +2561,7 @@ export const baseChinese = {
     '多次执行：{count} 个子 DAG 运行',
   'Multiple executions: {visible} of {total} sub DAG runs':
     '多次执行：显示 {total} 个子 DAG 运行中的 {visible} 个',
-  'No {type}': '没有{type}',
   'No Wiki pages found': '未找到 Wiki 页面',
-  'No {type} matching "{query}"': '没有匹配“{query}”的{type}',
-  'No {type} with {status} status': '没有状态为{status}的{type}',
-  'No {type} with {status} status matching "{query}"':
-    '没有状态为{status}且匹配“{query}”的{type}',
   Operator: '操作员',
   operator: '操作员',
   'Output name is not declared': '输出名称未声明',
@@ -2610,7 +2584,6 @@ export const baseChinese = {
   'Script: {name}': '脚本：{name}',
   'Secret configured': '密钥已配置',
   'Secret configured ({preview})': '密钥已配置（{preview}）',
-  'Select all {type}': '选择所有{type}',
   'Select {name} {runId}': '选择 {name} {runId}',
   'Step references its own output': '步骤引用了自己的输出',
   'Sibling Properties ({count})': '同级属性（{count}）',
@@ -2649,7 +2622,6 @@ export const baseChinese = {
   '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
     '将为有权访问此工作区范围的所有人移除“{name}”。运行不受影响。',
   attachment: '附件',
-  attachments: '附件',
   calendar: '日历',
   calendars: '日历',
   'Audit ID': '审计 ID',
@@ -2663,9 +2635,6 @@ export const baseChinese = {
   missing: '缺失',
   'Resource type': '资源类型',
   Review: '审核',
-  'supporting file': '支持文件',
-  'supporting files': '支持文件',
-  Unpublished: '未发布',
   wiki: 'Wiki',
   'Wiki page': 'Wiki 页面',
   'Wiki page management is not available on this server.':
@@ -2707,8 +2676,6 @@ export const baseChinese = {
   'Auto-refresh is disabled after loading older events':
     '加载较早事件后，自动刷新已禁用',
   'Write permission required': '需要写入权限',
-  'Push disabled in read-only mode': '只读模式下已禁用推送',
-  'Publish {count} selected': '发布选中的 {count} 项',
   'Your Dagu {license} has expired. Features will be disabled on {date}. Please {action}.':
     '您的 Dagu {license}已过期。功能将于 {date} 停用。请{action}。',
   'Your Dagu {license} {expiry}! Please {action} to keep licensed features.':
@@ -2827,9 +2794,7 @@ export const baseChinese = {
   'Delete {count} sync item': '删除 {count} 个同步项',
   'Delete {count} sync items': '删除 {count} 个同步项',
   'Update {item}': '更新 {item}',
-  'Batch update': '批量更新',
   'Publish {item}': '发布 {item}',
-  'Delete {count} selected': '删除选中的 {count} 项',
   'Leave blank to keep existing routing key': '留空以保留现有路由密钥',
   'Paste routing key': '粘贴路由密钥',
   'Leave blank to keep existing webhook URL': '留空以保留现有 Webhook URL',

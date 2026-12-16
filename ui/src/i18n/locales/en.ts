@@ -394,8 +394,6 @@ export const baseEnglish = {
     'Choose how requests authenticate to this webhook. If you enable HMAC, callers must send',
   'Choose visible columns and arrange their display order.':
     'Choose visible columns and arrange their display order.',
-  Cleanup: 'Cleanup',
-  'Cleanup Missing Items': 'Cleanup Missing Items',
   Clear: 'Clear',
   'Clear all': 'Clear all',
   'Clear all filters': 'Clear all filters',
@@ -601,15 +599,10 @@ export const baseEnglish = {
   'Delete (': 'Delete (',
   'Delete all missing': 'Delete all missing',
   'Delete all missing items': 'Delete all missing items',
-  'Delete all missing items from remote repository':
-    'Delete all missing items from remote repository',
   'Delete destination': 'Delete destination',
   'Delete entry': 'Delete entry',
-  'Delete from remote': 'Delete from remote',
-  'Delete from Remote': 'Delete from Remote',
   'Delete incident connection': 'Delete incident connection',
   'Delete incident connection?': 'Delete incident connection?',
-  'Delete missing': 'Delete missing',
   'Delete profile': 'Delete profile',
   'Delete remote node': 'Delete remote node',
   'Delete request accepted': 'Delete request accepted',
@@ -655,7 +648,6 @@ export const baseEnglish = {
   'Discard & Reload': 'Discard & Reload',
   'Discard & Reload:': 'Discard & Reload:',
   'Discard changes': 'Discard changes',
-  'Discard Changes': 'Discard Changes',
   'Discard local changes to': 'Discard local changes to',
   'Disk Usage': 'Disk Usage',
   'Dismiss license expiry notification': 'Dismiss license expiry notification',
@@ -713,8 +705,6 @@ export const baseEnglish = {
   Enqueue: 'Enqueue',
   'Enqueue workflow': 'Enqueue workflow',
   'Enqueuing...': 'Enqueuing...',
-  'Enter a commit message for this change.':
-    'Enter a commit message for this change.',
   'Enter a new path for the Wiki page.': 'Enter a new path for the Wiki page.',
   'Enter a path for the new Wiki page. Use / for directories.':
     'Enter a path for the new Wiki page. Use / for directories.',
@@ -799,7 +789,6 @@ export const baseEnglish = {
   'Filter by Run ID...': 'Filter by Run ID...',
   'Filter by tags': 'Filter by tags',
   'Filter by workflow name...': 'Filter by workflow name...',
-  'Filter items by status': 'Filter items by status',
   'Filter outputs by key or value...': 'Filter outputs by key or value...',
   Filters: 'Filters',
   'Final failures open incidents. Later successful runs resolve them.':
@@ -811,9 +800,7 @@ export const baseEnglish = {
   'Fit to screen': 'Fit to screen',
   'Folders first': 'Folders first',
   'Force move (override conflicts)': 'Force move (override conflicts)',
-  'Force publish (override conflict)': 'Force publish (override conflict)',
   Forget: 'Forget',
-  'Forget Sync Item': 'Forget Sync Item',
   Format: 'Format',
   from: 'from',
   From: 'From',
@@ -935,7 +922,6 @@ export const baseEnglish = {
   'Interval (days per row)': 'Interval (days per row)',
   'is available as': 'is available as',
   item: 'item',
-  Item: 'Item',
   'items? This cannot be undone.': 'items? This cannot be undone.',
   Iteration: 'Iteration',
   'Jump to line:': 'Jump to line:',
@@ -1384,8 +1370,6 @@ export const baseEnglish = {
   'Provider Ref': 'Provider Ref',
   Public: 'Public',
   Publish: 'Publish',
-  'Publishing...': 'Publishing...',
-  Push: 'Push',
   Queue: 'Queue',
   'Queue name is missing.': 'Queue name is missing.',
   queued: 'queued',
@@ -1853,8 +1837,6 @@ export const baseEnglish = {
   Remove: 'Remove',
   'Remove this run from the queue': 'Remove this run from the queue',
   'Remove incident connection': 'Remove incident connection',
-  'Remove missing items from sync tracking':
-    'Remove missing items from sync tracking',
   'Remove the license from this machine and return to community mode.':
     'Remove the license from this machine and return to community mode.',
   'Remove this workflow override and inherit the project notification rules?':
@@ -2025,9 +2007,7 @@ export const baseEnglish = {
   Search: 'Search',
   'Search by ID or labels...': 'Search by ID or labels...',
   'Search workflows...': 'Search workflows...',
-  'Search git sync items': 'Search git sync items',
   'Search in loaded lines...': 'Search in loaded lines...',
-  'Search items...': 'Search items...',
   'Search queues...': 'Search queues...',
   'Search scope': 'Search scope',
   'Search text...': 'Search text...',
@@ -2063,7 +2043,6 @@ export const baseEnglish = {
   selected: 'selected',
   'selected DAG run': 'selected DAG run',
   'Selected workspaces': 'Selected workspaces',
-  'Selected:': 'Selected:',
   'Send Incidents To': 'Send Incidents To',
   'Send notifications when this workflow is':
     'Send notifications when this workflow is',
@@ -2234,7 +2213,6 @@ export const baseEnglish = {
     'The page may have changed since this tab was opened. Reload to use the latest version.',
   'The refresh token must have been granted with offline access and the https://mail.google.com/ scope.':
     'The refresh token must have been granted with offline access and the https://mail.google.com/ scope.',
-  'The remote file was deleted.': 'The remote file was deleted.',
   'The selected workflow definition files will be removed.':
     'The selected workflow definition files will be removed.',
   'The step failed without an error message.':
@@ -2377,7 +2355,6 @@ export const baseEnglish = {
   'View artifacts': 'View artifacts',
   'View DAG': 'View DAG',
   'View workflow definition': 'View workflow definition',
-  'View diff': 'View diff',
   'View license status and activate a Dagu license or trial key.':
     'View license status and activate a Dagu license or trial key.',
   'View mode': 'View mode',
@@ -2577,7 +2554,6 @@ export const baseEnglish = {
     'Are you sure you want to delete {name}? This action cannot be undone.',
   'Are you sure you want to delete the webhook for "{name}"? Any applications using this token will immediately lose access.':
     'Are you sure you want to delete the webhook for "{name}"? Any applications using this token will immediately lose access.',
-  'Cleaning up...': 'Cleaning up...',
   delete: 'delete',
   retry: 'retry',
   reschedule: 'reschedule',
@@ -2657,12 +2633,7 @@ export const baseEnglish = {
     'Multiple executions: {count} sub DAG runs',
   'Multiple executions: {visible} of {total} sub DAG runs':
     'Multiple executions: {visible} of {total} sub DAG runs',
-  'No {type}': 'No {type}',
   'No Wiki pages found': 'No Wiki pages found',
-  'No {type} matching "{query}"': 'No {type} matching "{query}"',
-  'No {type} with {status} status': 'No {type} with {status} status',
-  'No {type} with {status} status matching "{query}"':
-    'No {type} with {status} status matching "{query}"',
   Operator: 'Operator',
   operator: 'operator',
   'Output name is not declared': 'Output name is not declared',
@@ -2685,7 +2656,6 @@ export const baseEnglish = {
   'Script: {name}': 'Script: {name}',
   'Secret configured': 'Secret configured',
   'Secret configured ({preview})': 'Secret configured ({preview})',
-  'Select all {type}': 'Select all {type}',
   'Select {name} {runId}': 'Select {name} {runId}',
   'Step references its own output': 'Step references its own output',
   'Sibling Properties ({count})': 'Sibling Properties ({count})',
@@ -2727,7 +2697,6 @@ export const baseEnglish = {
   '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
     '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.',
   attachment: 'attachment',
-  attachments: 'attachments',
   calendar: 'calendar',
   calendars: 'calendars',
   'Audit ID': 'Audit ID',
@@ -2741,9 +2710,6 @@ export const baseEnglish = {
   missing: 'missing',
   'Resource type': 'Resource type',
   Review: 'Review',
-  'supporting file': 'supporting file',
-  'supporting files': 'supporting files',
-  Unpublished: 'Unpublished',
   wiki: 'wiki',
   'Wiki page': 'Wiki page',
   'Wiki page management is not available on this server.':
@@ -2786,8 +2752,6 @@ export const baseEnglish = {
   'Auto-refresh is disabled after loading older events':
     'Auto-refresh is disabled after loading older events',
   'Write permission required': 'Write permission required',
-  'Push disabled in read-only mode': 'Push disabled in read-only mode',
-  'Publish {count} selected': 'Publish {count} selected',
   'Your Dagu {license} has expired. Features will be disabled on {date}. Please {action}.':
     'Your Dagu {license} has expired. Features will be disabled on {date}. Please {action}.',
   'Your Dagu {license} {expiry}! Please {action} to keep licensed features.':
@@ -2907,9 +2871,7 @@ export const baseEnglish = {
   'Delete {count} sync item': 'Delete {count} sync item',
   'Delete {count} sync items': 'Delete {count} sync items',
   'Update {item}': 'Update {item}',
-  'Batch update': 'Batch update',
   'Publish {item}': 'Publish {item}',
-  'Delete {count} selected': 'Delete {count} selected',
   'Leave blank to keep existing routing key':
     'Leave blank to keep existing routing key',
   'Paste routing key': 'Paste routing key',
