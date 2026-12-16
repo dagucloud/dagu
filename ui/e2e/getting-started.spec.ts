@@ -88,7 +88,7 @@ test('guides a fresh install through its first steps @webkit', async ({
   await page.goto('/');
 
   const checklist = page.getByRole('region', { name: 'Getting started' });
-  await expect(checklist).toContainText('0 of 6 done');
+  await expect(checklist).toContainText('0 of 7 done');
   await expect(
     checklist.getByRole('link', { name: 'Open the sample' })
   ).toHaveAttribute('href', '/dags/example-06-retry-on-failure');
