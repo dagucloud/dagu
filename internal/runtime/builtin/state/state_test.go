@@ -148,6 +148,30 @@ func TestStateUnresolvedNamespace(t *testing.T) {
 	}
 }
 
+func TestStateLiteralReferenceNamespace(t *testing.T) {
+	t.Parallel()
+
+	stateStore := newStateStoreForTest(t)
+	for _, namespace := range []string{"price-$USD", "${params.NAMESPACE}", "literal-${context.a2a.context_id}"} {
+		t.Run(namespace, func(t *testing.T) {
+			runStateAction(t, stateStore, opSet, map[string]any{
+				"scope":     "custom",
+				"namespace": namespace,
+				"key":       "session_id",
+				"value":     namespace,
+			})
+			got := runStateAction(t, stateStore, opGet, map[string]any{
+				"scope":     "custom",
+				"namespace": namespace,
+				"key":       "session_id",
+			})
+			assertJSONField(t, got, "found", true)
+			assertJSONField(t, got, "namespace", namespace)
+			assertJSONField(t, got, "value", namespace)
+		})
+	}
+}
+
 func TestStateExecutorRequiresStateStore(t *testing.T) {
 	t.Parallel()
 

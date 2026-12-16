@@ -126,10 +126,12 @@ checks (below).
 
 - `with.scope: custom` without `with.namespace`: `namespace is required
   for custom scope`.
-- `with.namespace` still holding a value reference after runtime resolution:
-  `namespace contains an unresolved reference`. This fails before any state
-  access and never selects a default namespace. For example, an unavailable
-  `${context.a2a.context_key}` cannot name a shared literal namespace.
+- `with.namespace` still holding a reference to `context.a2a.context_key`
+  after runtime resolution: `namespace contains an unresolved reference:
+  context.a2a.context_key`. This fails before any state access and never
+  selects a default namespace. That binding is reserved even when supplied
+  as literal namespace data; other reference-shaped namespace data keeps
+  its existing behavior.
 - `with.key` or `with.namespace` containing a path separator, or equal to
   `.`/`..`, or (for `with.key`) starting or ending with `/`: `invalid key
   "<value>"` / `invalid namespace "<value>"`.

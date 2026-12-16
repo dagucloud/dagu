@@ -80,6 +80,17 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 6. **Answer.** The answer is always the task variant. With `returnImmediately: true` it answers at once. Otherwise it polls the run's status (100 ms, doubling to 2 s) until the task is terminal or waits for a person, or `a2a.max_wait` passes, and answers with the task as it is. It stops when the client disconnects. Answering a task that is still running at the limit deviates from A2A 1.0, which expects a blocking call to wait. The response write deadline is extended to `a2a.max_wait` plus 15 seconds.
 7. **Failure.** A store or queue failure answers `InternalError` with no cause in the message. The cause is logged.
 
+### Context key deployment
+
+Before using `context.a2a.context_key`, upgrade every server, coordinator and
+worker that can admit, execute or write status for the affected runs. Older
+executors can treat the unresolved binding as a shared literal namespace;
+older status writers can discard the stored key. Mixed-version execution of
+key-dependent workflows is not supported. Before rollback, stop new keyed
+admissions and finish or isolate existing keyed runs (including waiting runs)
+from older status writers. Upgrading again does not restore keys discarded by
+older writers or separate state already written to a shared literal namespace.
+
 ### Task
 
 `GetTask` reads the latest attempt of the run. The task `id` is the run ID, `contextId` is `a2aContextId` or the run ID, and history is omitted. Nothing but the run is stored. The run's steps read the task's `contextId` as `${context.a2a.context_id}` and `DAGU_A2A_CONTEXT_ID` ([Spec 017](017-built-in-run-context.md)).
