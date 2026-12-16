@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/sshconn"
 	gogit "github.com/go-git/go-git/v5"
 	gogitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -26,7 +27,6 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"github.com/gofrs/flock"
-	cryptossh "golang.org/x/crypto/ssh"
 )
 
 const (
@@ -249,7 +249,7 @@ func (e *executorImpl) runContext(parent context.Context) (context.Context, cont
 
 func (e *executorImpl) runCheckout(ctx context.Context) error {
 	target := e.resolvePath(e.cfg.Path)
-	auth, err := e.auth()
+	auth, err := e.auth(ctx)
 	if err != nil {
 		return err
 	}
@@ -455,13 +455,16 @@ func ensureCloneTarget(path string) error {
 	return nil
 }
 
-func (e *executorImpl) auth() (transport.AuthMethod, error) {
+// auth returns how the step signs in to the repository. A request it makes
+// to ssh-agent ends when ctx does.
+func (e *executorImpl) auth(ctx context.Context) (transport.AuthMethod, error) {
 	if e.cfg.SSHKeyPath != "" {
-		auth, err := newPublicKeysFromFile(e.sshUser(), e.resolvePath(e.cfg.SSHKeyPath), e.cfg.SSHPassphrase)
+		signer, err := sshconn.KeyFileSigner(ctx, e.resolvePath(e.cfg.SSHKeyPath), e.cfg.SSHPassphrase)
 		if err != nil {
 			return nil, fmt.Errorf("git checkout: load ssh key: %w", err)
 		}
-		return auth, nil
+		// No host key callback: go-git's transport checks known_hosts.
+		return &gitssh.PublicKeys{User: e.sshUser(), Signer: signer}, nil
 	}
 	if e.cfg.Token != "" {
 		return &githttp.BasicAuth{Username: "git", Password: e.cfg.Token}, nil
@@ -487,28 +490,6 @@ func (e *executorImpl) sshUser() string {
 		return endpoint.User
 	}
 	return "git"
-}
-
-// TODO: Delete this local key loader after go-git resolves the known_hosts regression.
-// See https://github.com/go-git/go-git/issues/1551.
-func newPublicKeysFromFile(user, keyPath, passphrase string) (*gitssh.PublicKeys, error) {
-	// Leave host-key verification unset; go-git's transport owns known_hosts handling.
-	key, err := os.ReadFile(keyPath) // #nosec G304 -- SSH key path is explicit git executor configuration.
-	if err != nil {
-		return nil, err
-	}
-
-	var signer cryptossh.Signer
-	if passphrase == "" {
-		signer, err = cryptossh.ParsePrivateKey(key)
-	} else {
-		signer, err = cryptossh.ParsePrivateKeyWithPassphrase(key, []byte(passphrase))
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	return &gitssh.PublicKeys{User: user, Signer: signer}, nil
 }
 
 func (e *executorImpl) resolvePath(path string) string {
