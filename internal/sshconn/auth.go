@@ -80,8 +80,8 @@ func encryptedKeyHint() string {
 }
 
 // defaultKeys offers the default key files, then the other keys ssh-agent
-// holds. An encrypted key file without a passphrase is offered only when the
-// agent holds it. It fails when there is no key to offer.
+// holds. An encrypted key file without a passphrase that the agent does not
+// hold is offered last. It fails when there is no key to offer.
 func defaultKeys(ctx context.Context, auth ir.SSHAuth, prefix string) (hopAuth, error) {
 	passphrase, err := credentialValue(ctx, prefix+"passphrase", auth.Passphrase, auth.PassphraseSecret)
 	if err != nil {
@@ -130,9 +130,10 @@ func defaultKeys(ctx context.Context, auth ir.SSHAuth, prefix string) (hopAuth, 
 	}, nil
 }
 
-// offeredKeys returns the key files, then the other keys the agent holds. A
-// key file that signs through the agent is left out unless the agent holds
-// it, since a failed signature ends authentication before the next key.
+// offeredKeys returns the key files, then the other keys the agent holds,
+// then the key files that sign through the agent but that it does not hold.
+// Those go last since a failed signature ends authentication before the
+// next key; one the server accepts fails with an error that says to add it.
 func offeredKeys(ctx context.Context, files []ssh.Signer, held []ssh.PublicKey, sshAgent sshAgent) []ssh.Signer {
 	heldKeys := make(map[string]bool, len(held))
 	for _, pub := range held {
@@ -147,14 +148,19 @@ func offeredKeys(ctx context.Context, files []ssh.Signer, held []ssh.PublicKey, 
 			signers = append(signers, signer)
 		}
 	}
+	var notHeld []ssh.Signer
 	for _, signer := range files {
 		if _, viaAgent := signer.(agentSigner); viaAgent && !heldKeys[string(signer.PublicKey().Marshal())] {
+			notHeld = append(notHeld, signer)
 			continue
 		}
 		offer(bindSigner(ctx, signer))
 	}
 	for _, pub := range held {
 		offer(agentSigner{agent: sshAgent, pub: pub, ctx: ctx})
+	}
+	for _, signer := range notHeld {
+		offer(bindSigner(ctx, signer))
 	}
 	return signers
 }
@@ -216,7 +222,13 @@ func fileSigner(ctx context.Context, path, passphrase string) (ssh.Signer, error
 	if err != nil {
 		return nil, err
 	}
-	return cachedSigner(ctx, pem, passphrase)
+	signer, err := cachedSigner(ctx, pem, passphrase)
+	if s, ok := signer.(agentSigner); ok {
+		// The cache is keyed by content, so the path is set on each copy.
+		s.file = path
+		return s, nil
+	}
+	return signer, err
 }
 
 // cachedSigner parses a key once per run (see WithSecretValues), or on every

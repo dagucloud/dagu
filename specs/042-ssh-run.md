@@ -45,7 +45,9 @@ These rules apply to `ssh.run`, `sftp.upload`, `sftp.download`, and DAG-level
   its `passphrase`. Otherwise a set `password` is used. Otherwise the hop
   offers the default key files (`~/.ssh/id_rsa`, `id_ecdsa`, `id_ed25519`,
   `id_dsa`) that load with the `passphrase`, in that order, then the other
-  keys that ssh-agent holds. A hop with no key to offer fails.
+  keys that ssh-agent holds. A default key file that signs through the agent
+  but that the agent does not hold is offered last. A hop with no key to
+  offer fails.
 - A passphrase is used only when the key is encrypted. A public key, and an
   encrypted key in OpenSSH format without a passphrase, sign through
   ssh-agent, which must hold the private key. An encrypted key in the legacy

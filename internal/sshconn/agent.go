@@ -70,6 +70,8 @@ type agentSigner struct {
 	// encrypted marks the key of an encrypted key file that has no
 	// passphrase, which Dagu could have decrypted with one.
 	encrypted bool
+	// file is the key file the key was read from, if any.
+	file string
 	// ctx is the context of the handshake the signer signs for. A parsed
 	// key is cached across handshakes without one, and bindSigner sets it
 	// for each handshake, since ssh.Signer takes no context.
@@ -101,7 +103,10 @@ func (s agentSigner) Sign(rand io.Reader, data []byte) (*ssh.Signature, error) {
 func (s agentSigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
 	sig, err := s.sign(rand, data, algorithm)
 	if err != nil && s.encrypted && s.ctx.Err() == nil {
-		return nil, fmt.Errorf("%w; %w", errEncryptedKey, err)
+		err = fmt.Errorf("%w; %w", errEncryptedKey, err)
+		if s.file != "" {
+			err = fmt.Errorf("%s: %w", s.file, err)
+		}
 	}
 	return sig, err
 }

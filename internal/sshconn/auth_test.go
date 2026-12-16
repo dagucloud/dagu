@@ -236,6 +236,38 @@ func TestDefaultKeyFilesBeforeAgentKeys(t *testing.T) {
 	assert.Equal(t, 1, server.AuthAttempts())
 }
 
+// An encrypted default key file that the agent does not hold is offered
+// after the agent's keys, so they still sign in. A server that accepts that
+// key fails the sign-in with an error that names the file.
+func TestDefaultKeyNotInAgent(t *testing.T) {
+	key := newTestKey(t)
+	keyPath := filepath.Join(useHome(t, map[string]string{"id_ed25519": key.encrypted}), "id_ed25519")
+	other := newAgentKey(t)
+
+	t.Run("AgentKeySignsIn", func(t *testing.T) {
+		startAgent(t, other.private)
+		server := startKeyServer(t, key.public, other.public)
+		require.NoError(t, open(t, hopConfig(server, ir.SSHAuth{})))
+	})
+
+	tests := []struct {
+		name  string
+		agent []any
+	}{
+		{name: "EmptyAgent"},
+		{name: "OtherKeys", agent: []any{other.private}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			socket := startAgent(t, tt.agent...)
+			server := startKeyServer(t, key.public)
+			err := open(t, hopConfig(server, ir.SSHAuth{}))
+			require.ErrorContains(t, err, keyPath+": the key is encrypted and no passphrase is set; ssh-agent at "+socket+
+				" does not hold the key "+gossh.FingerprintSHA256(key.public)+"; add it with ssh-add")
+		})
+	}
+}
+
 // A hop with no key to offer, or a key it cannot use, fails with an error
 // that says why and how to fix it.
 func TestAuthErrorsWithoutAgent(t *testing.T) {
