@@ -246,7 +246,9 @@ test('desktop startup restores the login choice on failure @webkit', async ({
   await expect(
     page.getByRole('checkbox', { name: /Start minimized/ })
   ).toBeDisabled();
-  await login.uncheck();
+  // The failed save checks the box again at once, so uncheck() could find
+  // it checked after its click.
+  await login.click();
   await expect(page.getByRole('status')).toContainText(
     'Cannot update the login item'
   );
