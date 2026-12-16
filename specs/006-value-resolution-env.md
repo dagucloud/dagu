@@ -355,7 +355,8 @@ Rules:
   `DAG_RUN_STEP_REPEAT_INDEX`, `DAG_RUN_STEP_STDOUT_FILE`,
   `DAG_RUN_STEP_STDERR_FILE`, `DAG_RUN_STATUS`, `DAG_RUN_WORK_DIR`,
   `DAG_RUN_ARTIFACTS_DIR`, `DAG_WIKI_DIR`, `DAG_DOCS_DIR`, `DAG_PARAMS_JSON`,
-  `DAGU_PARAMS_JSON`, `DAG_PUSHBACK*`, `PWD`, and the internal retry markers.
+  `DAGU_PARAMS_JSON`, `DAGU_A2A_CONTEXT_ID`, `DAG_PUSHBACK*`, `PWD`, and the
+  internal retry markers.
 - A listed name resolves against the environment scope visible to the calling
   step. Resolution never reads the Dagu process environment directly, so a host
   process value reaches a child only when the operator's base environment policy

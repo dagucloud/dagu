@@ -48,6 +48,8 @@ type Context struct {
 	Library      bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
+	// A2AContextID is the contextId of an A2A run's task, empty for other
+	// runs.
 	A2AContextID string
 	RunStartedAt string
 	ScheduleTime string
@@ -394,7 +396,8 @@ func WithTriggerActor(actor string) ContextOption {
 	}
 }
 
-// WithA2AContextID sets the A2A context ID for an inbound A2A run.
+// WithA2AContextID sets the contextId the A2A client sent. An A2A run that
+// was sent none uses its run ID.
 func WithA2AContextID(contextID string) ContextOption {
 	return func(o *contextOptions) {
 		o.A2AContextID = contextID
@@ -997,6 +1000,19 @@ func NewContext(
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
 }
 
+// effectiveA2AContextID returns the contextId of the run's A2A task, as
+// GetTask reports it: the one the client sent, else the run ID of an A2A run.
+// Other runs have none.
+func effectiveA2AContextID(dagRunID string, options *contextOptions) string {
+	if options.A2AContextID != "" {
+		return options.A2AContextID
+	}
+	if options.TriggerType == ir.TriggerTypeA2A {
+		return dagRunID
+	}
+	return ""
+}
+
 // hostEnv returns the process environment a run admits: BaseEnv without
 // Dagu's credentials and without the values Dagu manages for a run. A step
 // that starts dagu passes the values of its own run on, which describe that
@@ -1102,13 +1118,10 @@ func evaluateDAGEnvRuntime(
 // CreationContext returns the context values a run has when it is created,
 // which a param's eval may read: the DAG name, the run ID, and the slot and
 // its window.
-func CreationContext(dagName, dagRunID, scheduleTime string, window ir.ScheduleWindow, opts ...ContextOption) cmnvalue.BuiltinContext {
+func CreationContext(dagName, dagRunID, scheduleTime string, window ir.ScheduleWindow) cmnvalue.BuiltinContext {
 	options := &contextOptions{}
 	WithScheduleTime(scheduleTime)(options)
 	WithScheduleWindow(window)(options)
-	for _, opt := range opts {
-		opt(options)
-	}
 	return buildDAGRunBuiltinContext(&ir.DAG{Name: dagName}, dagRunID, nil, options)
 }
 
@@ -1136,7 +1149,7 @@ func buildDAGRunBuiltinContext(
 	addDAGRunBuiltinValue(values, "context.attempt.id", options.AttemptID)
 	addDAGRunBuiltinValue(values, "context.trigger.type", options.TriggerType.String())
 	addDAGRunBuiltinValue(values, "context.trigger.actor", options.TriggerActor)
-	values["context.a2a.context_id"] = effectiveA2AContextID(dagRunID, options)
+	addDAGRunBuiltinValue(values, "context.a2a.context_id", options.A2AContextID)
 	addDAGRunBuiltinValue(values, "context.paths.log_file", managedEnvs[runenv.EnvKeyDAGRunLogFile])
 	addDAGRunBuiltinValue(values, "context.paths.work_dir", managedEnvs[runenv.EnvKeyDAGRunWorkDir])
 	addDAGRunBuiltinValue(values, "context.paths.artifacts_dir", managedEnvs[runenv.EnvKeyDAGRunArtifactsDir])

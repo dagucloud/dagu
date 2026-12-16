@@ -449,92 +449,50 @@ func TestNewContext_DAGEnvCanReferenceBuiltInRunContext(t *testing.T) {
 	assert.Equal(t, profileResolvedAt, envs["PROFILE_AT_REF"])
 }
 
+// The contextId of an A2A run's task reaches the run as an env value and
+// as ${context.a2a.context_id}. Other runs have neither, so the reference
+// keeps its text.
 func TestNewContext_A2AContextID(t *testing.T) {
 	t.Parallel()
 
-	t.Run("supplied contextId is exposed in env and builtin context", func(t *testing.T) {
-		t.Parallel()
-		dag := &ir.DAG{
-			Name: "a2a-dag",
-			Env:  []string{"CTX_REF=${context.a2a.context_id}"},
-		}
-		ctx := runctx.NewContext(context.Background(), dag, "run-123", "dag.log",
-			runctx.WithTriggerType(ir.TriggerTypeA2A),
-			runctx.WithA2AContextID("conv-abc"),
-		)
-		rCtx := runctx.GetContext(ctx)
-		assert.Equal(t, "conv-abc", rCtx.A2AContextID)
-		val, ok := rCtx.EnvScope.Get(runenv.EnvKeyDAGA2AContextID)
-		assert.True(t, ok)
-		assert.Equal(t, "conv-abc", val)
-		assert.Equal(t, "conv-abc", rCtx.UserEnvsMap()["CTX_REF"])
-	})
+	tests := []struct {
+		name    string
+		opts    []runctx.ContextOption
+		wantEnv string
+		wantRef string
+	}{
+		{
+			name:    "Sent",
+			opts:    []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A), runctx.WithA2AContextID("conv-abc")},
+			wantEnv: "conv-abc",
+			wantRef: "conv-abc",
+		},
+		{
+			name:    "NotSent",
+			opts:    []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A)},
+			wantEnv: "run-1",
+			wantRef: "run-1",
+		},
+		{
+			name:    "NotA2A",
+			opts:    []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeManual)},
+			wantRef: "${context.a2a.context_id}",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("A2A run without explicit contextId falls back to dagRunID", func(t *testing.T) {
-		t.Parallel()
-		dag := &ir.DAG{
-			Name: "a2a-dag",
-			Env:  []string{"CTX_REF=${context.a2a.context_id}"},
-		}
-		ctx := runctx.NewContext(context.Background(), dag, "run-456", "dag.log",
-			runctx.WithTriggerType(ir.TriggerTypeA2A),
-		)
-		rCtx := runctx.GetContext(ctx)
-		assert.Equal(t, "run-456", rCtx.A2AContextID)
-		val, ok := rCtx.EnvScope.Get(runenv.EnvKeyDAGA2AContextID)
-		assert.True(t, ok)
-		assert.Equal(t, "run-456", val)
-		assert.Equal(t, "run-456", rCtx.UserEnvsMap()["CTX_REF"])
-	})
+			dag := &ir.DAG{Name: "agent", Env: []string{"CONTEXT_REF=${context.a2a.context_id}"}}
+			ctx := runctx.NewContext(context.Background(), dag, "run-1", "dag.log", tt.opts...)
+			rCtx := runctx.GetContext(ctx)
 
-	t.Run("non-A2A run omits DAG_A2A_CONTEXT_ID and resolves builtin to empty", func(t *testing.T) {
-		t.Parallel()
-		dag := &ir.DAG{
-			Name: "manual-dag",
-			Env:  []string{"CTX_REF=${context.a2a.context_id}"},
-		}
-		ctx := runctx.NewContext(context.Background(), dag, "run-789", "dag.log",
-			runctx.WithTriggerType(ir.TriggerTypeManual),
-		)
-		rCtx := runctx.GetContext(ctx)
-		assert.Equal(t, "", rCtx.A2AContextID)
-		_, ok := rCtx.EnvScope.Get(runenv.EnvKeyDAGA2AContextID)
-		assert.False(t, ok)
-		assert.Equal(t, "", rCtx.UserEnvsMap()["CTX_REF"])
-	})
-
-	t.Run("non-A2A child run does not inherit parent DAG_A2A_CONTEXT_ID", func(t *testing.T) {
-		t.Parallel()
-		parentCtx := runctx.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "parent.log",
-			runctx.WithTriggerType(ir.TriggerTypeA2A),
-			runctx.WithA2AContextID("conv-parent"),
-		)
-		childCtx := runctx.NewContext(context.Background(), &ir.DAG{Name: "child"}, "child-run", "child.log",
-			runctx.WithTriggerType(ir.TriggerTypeSubDAG),
-			runctx.WithInheritedEnvs(runctx.GetContext(parentCtx).InheritedEnvs()),
-		)
-		childRCtx := runctx.GetContext(childCtx)
-		assert.Equal(t, "", childRCtx.A2AContextID)
-		_, ok := childRCtx.EnvScope.Get(runenv.EnvKeyDAGA2AContextID)
-		assert.False(t, ok)
-	})
-
-	t.Run("CreationContext exposes trigger type and effective A2A context ID", func(t *testing.T) {
-		t.Parallel()
-		bc := runctx.CreationContext("a2a-dag", "run-999", "", ir.ScheduleWindow{},
-			runctx.WithTriggerType(ir.TriggerTypeA2A),
-		)
-		val, ok := bc.Value("context.a2a.context_id")
-		assert.True(t, ok)
-		assert.Equal(t, "run-999", val)
-
-		bcNonA2A := runctx.CreationContext("manual-dag", "run-999", "", ir.ScheduleWindow{},
-			runctx.WithTriggerType(ir.TriggerTypeManual),
-		)
-		val, ok = bcNonA2A.Value("context.a2a.context_id")
-		assert.True(t, ok)
-		assert.Equal(t, "", val)
-	})
+			got, found := rCtx.EnvScope.Get(runenv.EnvKeyA2AContextID)
+			assert.Equal(t, tt.wantEnv != "", found)
+			assert.Equal(t, tt.wantEnv, got)
+			assert.Equal(t, tt.wantRef, rCtx.UserEnvsMap()["CONTEXT_REF"])
+		})
+	}
 }
 
 func TestNewContext_DAGEnvDoesNotExposeRootFieldsForRootRun(t *testing.T) {

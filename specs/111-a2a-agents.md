@@ -82,7 +82,7 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 ### Task
 
-`GetTask` reads the latest attempt of the run. The task `id` is the run ID, `contextId` is `a2aContextId` or the run ID, and history is omitted. Nothing but the run is stored.
+`GetTask` reads the latest attempt of the run. The task `id` is the run ID, `contextId` is `a2aContextId` or the run ID, and history is omitted. Nothing but the run is stored. The run's steps read the task's `contextId` as `${context.a2a.context_id}` and `DAGU_A2A_CONTEXT_ID` ([Spec 017](017-built-in-run-context.md)).
 
 | Run status | Task state |
 | --- | --- |
@@ -154,5 +154,5 @@ paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
 ## Verification
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
-- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates. With projects on: an agent of a project and its run there, one agent ID in two projects, a project the caller cannot see, and the AI Catalog of the projects a key can see.
+- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with the `contextId` a step reads and a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates. With projects on: an agent of a project and its run there, one agent ID in two projects, a project the caller cannot see, and the AI Catalog of the projects a key can see.
 - `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`. With projects on: the project endpoints and the paths without a project, a run in the agent's project, a project hidden from a key, the AI Catalog by project, and a library DAG that publishes nothing.

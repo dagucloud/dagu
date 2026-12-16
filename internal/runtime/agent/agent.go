@@ -2126,8 +2126,9 @@ func (a *Agent) statusSourceTarget() *ir.DAGRunStatus {
 	return a.retryTarget
 }
 
+// a2aContextID is the contextId the A2A client sent with the run, or empty.
 func (a *Agent) a2aContextID() string {
-	if source := a.statusSourceTarget(); source != nil && source.A2AContextID != "" {
+	if source := a.statusSourceTarget(); source != nil {
 		return source.A2AContextID
 	}
 	return ""
@@ -2206,10 +2207,7 @@ func (a *Agent) evaluateDeferredParams(ctx context.Context) error {
 	if len(dag.DeferredParams) == 0 {
 		return nil
 	}
-	runContext := runctx.CreationContext(dag.Name, a.dagRunID, a.contextScheduleTime(), a.contextScheduleWindow(),
-		runctx.WithTriggerType(a.triggerType),
-		runctx.WithA2AContextID(a.a2aContextID()),
-	)
+	runContext := runctx.CreationContext(dag.Name, a.dagRunID, a.contextScheduleTime(), a.contextScheduleWindow())
 	evaluated, err := spec.EvaluateDeferredParams(ctx, dag.Clone(), dates, runContext)
 	if err != nil {
 		return fmt.Errorf("failed to evaluate params: %w", err)
