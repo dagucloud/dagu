@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -30,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
+
 	// The mcp.call and http.request steps of the definitions above declare
 	// connections.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/http"
@@ -127,9 +129,12 @@ func (f *holdFixture) pollNoneWith(t *testing.T, req *coordinatorv1.PollRequest)
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	polled, err := f.h.Poll(ctx, req)
-	if err == nil {
-		assert.Nil(t, polled.Task, "worker %s must not be handed a task", req.WorkerId)
+	if err != nil {
+		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+		require.True(t, errors.Is(err, context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded, "unexpected poll error: %v", err)
+		return
 	}
+	assert.Nil(t, polled.GetTask(), "worker %s must not be handed a task", req.WorkerId)
 }
 
 // ackFirstClaim has a matching worker poll for the held task and acknowledge
@@ -1275,6 +1280,40 @@ func TestHeldRetryReceiptOwnership(t *testing.T) {
 	}
 }
 
+func TestLegacyWorkerCannotStartUnreportableTask(t *testing.T) {
+	t.Parallel()
+	f := newHoldFixture(t, holdWait)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	labels := map[string]string{"type": "cpu"}
+	f.heartbeat(t, "old", labels)
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: cpuTask("mixed")})
+	require.NoError(t, err)
+	take := func(worker string, md metadata.MD) (*coordinatorv1.Task, *coordinatorv1.AckTaskClaimResponse) {
+		t.Helper()
+		call := metadata.NewIncomingContext(ctx, md)
+		poll, err := f.h.Poll(call, &coordinatorv1.PollRequest{WorkerId: worker, PollerId: worker, Labels: labels})
+		require.NoError(t, err)
+		task := poll.GetTask()
+		require.NotNil(t, task)
+		ack, err := f.h.AckTaskClaim(call, &coordinatorv1.AckTaskClaimRequest{
+			WorkerId: worker, AttemptKey: task.AttemptKey, ClaimToken: task.ClaimToken,
+		})
+		require.NoError(t, err)
+		return task, ack
+	}
+	old, ack := take("old", metadata.MD{})
+	require.False(t, ack.Accepted)
+	require.Contains(t, ack.Error, "upgrade worker")
+	_, err = f.leases.Get(ctx, old.AttemptKey)
+	require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
+	f.heartbeat(t, "new", labels)
+	current, ack := take("new", metadata.Pairs(reportClaimTokenHeader, "1"))
+	require.True(t, ack.Accepted, ack.Error)
+	require.Equal(t, old.AttemptKey, current.AttemptKey)
+	require.NotEqual(t, old.ClaimToken, current.ClaimToken)
+}
+
 func TestQueuedRetryClaimGeneration(t *testing.T) {
 	f := newHoldFixture(t, holdWait)
 	ctx := t.Context()
@@ -1282,7 +1321,8 @@ func TestQueuedRetryClaimGeneration(t *testing.T) {
 	labels := map[string]string{"type": "cpu"}
 	f.heartbeat(t, "worker-cpu", labels)
 	queued := &ir.DAGRunStatus{Name: "routed", DAGRunID: id, Status: ir.Queued, AttemptID: "source", QueuedAt: "2026-12-17T01:00:00.1Z", TriggerType: ir.TriggerTypeRetry}
-	f.runs.addAttempt(queued.DAGRun(), queued).SetDAG(&ir.DAG{Name: "routed"})
+	attempt := f.runs.addAttempt(queued.DAGRun(), queued)
+	attempt.SetDAG(&ir.DAG{Name: "routed"})
 	dispatchQueued := func(requestID string, snapshot *ir.DAGRunStatus) (*coordinatorv1.DispatchResponse, error) {
 		task := cpuTask(id)
 		task.Operation = coordinatorv1.Operation_OPERATION_RETRY
@@ -1310,6 +1350,15 @@ func TestQueuedRetryClaimGeneration(t *testing.T) {
 	claimed, err := convert.ProtoToDAGRunStatus(poll.GetTask().GetPreviousStatus())
 	require.NoError(t, err)
 	require.Equal(t, queued.QueuedAt, claimed.QueuedAt)
+	// A legacy worker can report this exact generation. Its claim records
+	// a lease under the run lock without reopening the unchanged status.
+	attempt.openError = errors.New("unexpected status rewrite")
+	task := poll.GetTask()
+	ack, err := f.h.AckTaskClaim(metadata.NewIncomingContext(ctx, metadata.MD{}), &coordinatorv1.AckTaskClaimRequest{
+		WorkerId: "worker-cpu", ClaimToken: task.ClaimToken, AttemptKey: task.AttemptKey,
+	})
+	require.NoError(t, err)
+	require.True(t, ack.Accepted, ack.Error)
 	f.pollNone(t, "worker-cpu", labels)
 }
 

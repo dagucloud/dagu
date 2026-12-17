@@ -2794,7 +2794,8 @@ func TestDirectWaitDoesNotObserveLaterQueuedExecution(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ir.Queued, queued.Status)
 	require.Equal(t, a.AttemptID, queued.AttemptID)
-	queued.Status = ir.Succeeded
+	finishedAt := time.Now()
+	queued.Status, queued.FinishedAt = ir.Succeeded, finishedAt.Format(time.RFC3339Nano)
 	require.NoError(t, manager.UpdateStatus(ctx, ref, *queued))
 	directOut := map[string]any{}
 	message := svc.waitForRun(ctx, in, ref.ID, a, directOut)
@@ -2805,8 +2806,20 @@ func TestDirectWaitDoesNotObserveLaterQueuedExecution(t *testing.T) {
 	attempt, err := repo.FindAttempt(ctx, ref)
 	require.NoError(t, err)
 	outputs := runOutputs(attempt.ID(), map[string]string{"result": "old"})
-	outputs.Metadata.DAGRunID = ref.ID
+	outputs.Metadata.DAGName, outputs.Metadata.DAGRunID = ref.Name, ref.ID
+	outputs.Metadata.Status = queued.Status.String()
+	outputs.Metadata.CompletedAt = finishedAt.Add(-time.Second).Format(time.RFC3339Nano)
 	require.NoError(t, attempt.WriteOutputs(ctx, outputs))
+	stale, err := api.GetDAGRunDetailsWithOutputsData(ctx, ref.Name, ref.ID, "")
+	require.NoError(t, err)
+	require.Error(t, stale.OutputsErr)
+	require.Nil(t, stale.Outputs)
+	outputs.Metadata.CompletedAt = finishedAt.Add(time.Millisecond).Format(time.RFC3339Nano)
+	require.NoError(t, attempt.WriteOutputs(ctx, outputs))
+	legacy, err := api.GetDAGRunDetailsWithOutputsData(ctx, ref.Name, ref.ID, "")
+	require.NoError(t, err)
+	require.NoError(t, legacy.OutputsErr)
+	require.Equal(t, outputs.Outputs, legacy.Outputs.Outputs)
 	queuedOut := map[string]any{}
 	svc.waitForRun(ctx, whole, ref.ID, b, queuedOut)
 	run := queuedOut["run"].(map[string]any)
@@ -2815,6 +2828,10 @@ func TestDirectWaitDoesNotObserveLaterQueuedExecution(t *testing.T) {
 	outputs.Metadata.QueuedAt = b.QueuedAt
 	outputs.Outputs["result"] = "current"
 	require.NoError(t, attempt.WriteOutputs(ctx, outputs))
+	// A later retry can finish between polls. The queue receipt still
+	// identifies the retained attempt, not the new failed execution.
+	write("later-direct", true)
+	queuedOut = map[string]any{}
 	svc.waitForRun(ctx, whole, ref.ID, b, queuedOut)
 	require.Equal(t, outputs.Outputs, queuedOut["run"].(map[string]any)["outputs"])
 	require.Equal(t, true, queuedOut["completed"])

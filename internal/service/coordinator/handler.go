@@ -47,6 +47,7 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -2652,6 +2653,10 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	}, nil
 }
 
+// An older worker knows how to acknowledge a claim but does not echo the
+// token on status reports. Negotiate this separately from the claim token.
+const reportClaimTokenHeader = "dagu-report-claim-token"
+
 // AckTaskClaim confirms that a worker accepted a claimed task and creates the
 // initial active lease for that distributed attempt.
 func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskClaimRequest) (*coordinatorv1.AckTaskClaimResponse, error) {
@@ -2702,6 +2707,20 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 	}
 	if req.AttemptKey != "" && req.AttemptKey != task.AttemptKey {
 		return &coordinatorv1.AckTaskClaimResponse{Accepted: false, Error: "claim belongs to a different attempt"}, nil
+	}
+	// In-process callers use the current protocol. A remote worker without
+	// token reporting can only identify a queued retry by its generation.
+	if md, remote := metadata.FromIncomingContext(ctx); remote && !slices.Contains(md.Get(reportClaimTokenHeader), "1") {
+		source, err := queueDispatchStatusForTask(task)
+		if err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		if task.Operation != coordinatorv1.Operation_OPERATION_RETRY || source == nil || source.RetryExecution().QueuedAt == "" {
+			if err := h.dispatchTaskStore.ReleaseClaim(ctx, req.ClaimToken); err != nil && !errors.Is(err, dispatch.ErrDispatchTaskNotFound) {
+				return nil, status.Error(codes.Internal, "failed to release incompatible worker claim: "+err.Error())
+			}
+			return &coordinatorv1.AckTaskClaimResponse{Error: "upgrade worker to report claim tokens before accepting this task"}, nil
+		}
 	}
 	// A duplicate task of an attempt that finished or was replaced must not
 	// start it again under that attempt's lease.
@@ -2780,7 +2799,7 @@ func (h *Handler) recordTaskClaim(ctx context.Context, task *coordinatorv1.Task,
 	execution := source.RetryExecution()
 	accepted := false
 	latest, _, err := repo.CompareAndSwapLatestAttemptStatus(scoped, ref, task.AttemptId, ir.Queued, func(current *ir.DAGRunStatus) error {
-		if !execution.Matches(current.RetryExecution()) || dispatch.AttemptKeyForStatus(current, task.AttemptId) != task.AttemptKey {
+		if current.PendingRetryID != "" || !execution.Matches(current.RetryExecution()) || dispatch.AttemptKeyForStatus(current, task.AttemptId) != task.AttemptKey {
 			return nil
 		}
 		if err := record(); err != nil {
@@ -4946,7 +4965,9 @@ func (h *Handler) reconcileRemoteStatuses(ctx context.Context, now time.Time) {
 			continue
 		}
 		if reconciledStatus.AttemptID != leaseState.attemptID || reconciledStatus.Status.IsTerminal() {
-			ownership.deleteTracking(context.WithoutCancel(ctx), leaseState.lease, nil)
+			if leaseState.lease != nil && leaseState.lease.AttemptKey == leaseState.attemptKey {
+				ownership.deleteTracking(context.WithoutCancel(ctx), leaseState.lease, nil)
+			}
 			continue
 		}
 		h.restoreConfirmedRun(ctx, status, reconciledStatus, status.WorkerID, leaseState.attemptID, false)
@@ -5041,6 +5062,9 @@ func (h *Handler) reconcileActiveRuns(ctx context.Context, now time.Time) {
 			continue
 		}
 		if reconciledStatus.AttemptID != record.AttemptID || reconciledStatus.Status.IsTerminal() {
+			if claimKey != record.AttemptKey {
+				lease = nil // An inline child shares its parent's lease, not its index entry.
+			}
 			ownership.deleteTracking(context.WithoutCancel(ctx), lease, &record)
 			continue
 		}

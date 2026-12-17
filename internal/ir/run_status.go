@@ -266,13 +266,16 @@ type DAGRunStatus struct {
 	TriggerActor string            `json:"triggerActor,omitempty"`
 	// Resume marks a queued checkpoint resume. Retry planning honors it only
 	// while the attempt is queued, so retries of finished runs reset as usual.
-	Resume          bool                   `json:"resume,omitempty"`
-	ResumeAdmission *ResumeAdmission       `json:"resumeAdmission,omitempty"`
-	WorkerID        string                 `json:"workerId,omitempty"`
-	PID             PID                    `json:"pid,omitempty"`
-	PIDStartedAt    int64                  `json:"pidStartedAt,omitempty"`
-	Nodes           []*Node                `json:"nodes,omitempty"`
-	AgentSessions   []AgentSessionResource `json:"agentSessions,omitempty"`
+	Resume          bool             `json:"resume,omitempty"`
+	ResumeAdmission *ResumeAdmission `json:"resumeAdmission,omitempty"`
+	// PendingRetryID prevents dispatch while a receipt-bearing retry is
+	// staged in the queue but not yet committed by its publisher.
+	PendingRetryID string                 `json:"pendingRetryId,omitempty"`
+	WorkerID       string                 `json:"workerId,omitempty"`
+	PID            PID                    `json:"pid,omitempty"`
+	PIDStartedAt   int64                  `json:"pidStartedAt,omitempty"`
+	Nodes          []*Node                `json:"nodes,omitempty"`
+	AgentSessions  []AgentSessionResource `json:"agentSessions,omitempty"`
 	// ModelUsageRecorded marks a status written by an engine that records
 	// each step's model usage, so a run that shows none used no model
 	// rather than ran before the engine recorded it.

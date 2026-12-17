@@ -86,6 +86,46 @@ func TestRepairStaleRunOnReadResumesProjectFence(t *testing.T) {
 	require.Equal(t, ir.Failed, saved.Status)
 	require.False(t, cleanup.deadline.IsZero())
 	require.False(t, cleanup.deadline.After(deadline))
+
+	a.dagRunLeaseStore = leases
+	other := saved
+	other.QueuedAt = "2026-01-02T00:00:00Z"
+	require.Equal(t, ir.Failed, a.repairStaleRunOnRead(ctx, &other, status.AttemptID).Status)
+	_, err = leases.Get(ctx, status.AttemptKey)
+	require.NoError(t, err, "a different generation must not remove the fence")
+	require.Equal(t, ir.Failed, a.repairStaleRunOnRead(ctx, &saved, status.AttemptID).Status)
+	_, err = leases.Get(ctx, status.AttemptKey)
+	require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
+}
+
+func TestRepairStaleRunOnReadRetriesOnlyTheFencedClaim(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	saved := ir.DAGRunStatus{
+		Name: "daily", DAGRunID: "run", AttemptID: "attempt", AttemptKey: "key",
+		Status: ir.Queued, TriggerType: ir.TriggerTypeRetry, QueuedAt: "2026-01-01T00:00:00Z",
+	}
+	backend := testutil.NewMemoryBackend()
+	leases := store.NewDAGRunLeaseStore(backend.Collection(persis.CollectionDAGRunLeases))
+	a := &API{
+		dagRunRepository:     persis.NewDAGRunRepository(&manualCASStore{status: &saved}, nil, persis.DAGRunRepositoryOptions{}),
+		dagRunLeaseStore:     &failedRecoveryCleanup{DAGRunLeaseStore: leases},
+		workerHeartbeatStore: store.NewWorkerHeartbeatStore(backend.Collection(persis.CollectionWorkerHeartbeats)),
+	}
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: saved.AttemptKey, DAGRun: saved.DAGRun(), AttemptID: saved.AttemptID,
+		WorkerID: "worker", ClaimToken: "claim", QueuedAt: saved.QueuedAt, LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+	require.Equal(t, ir.Failed, a.repairStaleRunOnRead(ctx, &saved, saved.AttemptID).Status)
+	a.dagRunLeaseStore = leases
+	other := saved
+	other.ClaimToken = "another-claim"
+	a.repairStaleRunOnRead(ctx, &other, saved.AttemptID)
+	_, err := leases.Get(ctx, saved.AttemptKey)
+	require.NoError(t, err)
+	a.repairStaleRunOnRead(ctx, &saved, saved.AttemptID)
+	_, err = leases.Get(ctx, saved.AttemptKey)
+	require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
 }
 
 func TestRepairStaleRunOnReadHeartbeatVetoesOnlyNewFence(t *testing.T) {

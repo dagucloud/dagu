@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
@@ -274,6 +275,7 @@ func (s startAll) holdRun(t *testing.T, dagu *harness.Runner, worker coordinator
 		require.NoError(t, err)
 		task = resp.Task
 	}
+	ctx = metadata.AppendToOutgoingContext(ctx, "dagu-report-claim-token", "1")
 	ack, err := worker.AckTaskClaim(ctx, &coordinatorv1.AckTaskClaimRequest{WorkerId: id, ClaimToken: task.ClaimToken, AttemptKey: task.AttemptKey})
 	require.NoError(t, err)
 	require.True(t, ack.Accepted, id)

@@ -494,8 +494,8 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 
 	output["completed"] = false
 	for waitCtx.Err() == nil {
-		result, err := svc.apiIn(waitCtx).GetRootRunWithOutputs(waitCtx, input.Name, dagRunID, retry.AttemptID)
-		if waitCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		result, err := svc.apiIn(waitCtx).GetRootRunWithOutputs(waitCtx, input.Name, dagRunID, retry.RetryExecution)
+		if waitCtx.Err() != nil {
 			break
 		}
 		if err == nil {

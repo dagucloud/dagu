@@ -67,6 +67,8 @@ func (p *Plan) PreviewRetryInvocation(
 			name = run.DAGName
 		} else if _, ok := previous[run.RunID]; ok {
 			reused = append(reused, run.RunID)
+		} else {
+			return "", nil, fmt.Errorf("step %s cannot reuse unsaved child DAG run %s", step.Name, run.RunID)
 		}
 	}
 	if name == "" {

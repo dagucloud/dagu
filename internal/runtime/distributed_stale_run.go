@@ -48,10 +48,13 @@ func RepairStaleRemoteRun(
 	}
 
 	workerID, ok := remoteWorkerIDForStatus(status, fallbackWorkerID)
-	if !ok {
-		return status, false, nil
+	if status.Status == ir.Failed && status.WorkerID == "" {
+		// Recovery before the first report records the worker in the
+		// failure reason, not in the original queued status.
+		workerID, ok = fallbackWorkerID, dispatch.IsRemoteWorkerID(fallbackWorkerID)
 	}
-	if !statusRepairable(status.Status) {
+	cleanup := status.Status == ir.Failed && status.Error == dispatch.DistributedLeaseExpiredReason(workerID)
+	if !ok || (!cleanup && !statusRepairable(status.Status)) {
 		return status, false, nil
 	}
 
@@ -82,6 +85,17 @@ func RepairStaleRemoteRun(
 		return status, false, err
 	}
 	if cfg.ExpectedLease != nil && (lease == nil || *lease != *cfg.ExpectedLease) {
+		return status, false, nil
+	}
+	if cleanup {
+		// A previous read committed the failure but may have run out of
+		// time removing its fence. Never remove a parent or a new claim.
+		if claimKey == attemptKey && lease != nil && lease.Reaping && lease.Project == cfg.Project &&
+			lease.MatchesClaim(claimKey, workerID) && dispatch.LeaseIdentityMatchesStatus(lease, status, attemptID) &&
+			lease.ClaimToken == status.ClaimToken &&
+			(lease.QueuedAt == status.RetryExecution().QueuedAt || (lease.QueuedAt == "" && lease.ClaimToken != "")) {
+			return status, false, deleteFencedLease(ctx, cfg.DAGRunLeaseStore, *lease)
+		}
 		return status, false, nil
 	}
 	// A queued retry has no token until its worker reports. Only a lease
@@ -157,6 +171,12 @@ func RepairStaleRemoteRun(
 			if cfg.BeforeWrite != nil {
 				cfg.BeforeWrite()
 			}
+			// A queued attempt may never have received its first report.
+			// Keep the fenced token so a later read can finish cleanup
+			// without mistaking another claim for this one.
+			if fenced != nil && claimKey == attemptKey {
+				current.ClaimToken = fenced.ClaimToken
+			}
 			markActiveStatusFailed(current, reason, now)
 			return nil
 		}, persis.DAGRunCompareAndSwapOptions{
@@ -176,17 +196,21 @@ func RepairStaleRemoteRun(
 	// Deletion can run after another coordinator has begun the next round.
 	// Compare the exact fenced record, including its heartbeat revision.
 	if fenced != nil && claimKey == attemptKey {
-		// Detach from a disconnect after commit, but don't extend a shorter
-		// foreground read deadline (for example an MCP wait).
-		deadline := time.Now().Add(staleLeaseCleanupTimeout)
-		if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
-			deadline = limit
-		}
-		cleanupCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
-		defer cancel()
-		err = cfg.DAGRunLeaseStore.DeleteSnapshot(cleanupCtx, *fenced)
+		err = deleteFencedLease(ctx, cfg.DAGRunLeaseStore, *fenced)
 	}
 	return currentStatus, true, err
+}
+
+func deleteFencedLease(ctx context.Context, leases dispatch.DAGRunLeaseStore, fenced dispatch.DAGRunLease) error {
+	// Detach from a disconnect after commit, but don't extend a shorter
+	// foreground read deadline (for example an MCP wait).
+	deadline := time.Now().Add(staleLeaseCleanupTimeout)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	cleanupCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancel()
+	return leases.DeleteSnapshot(cleanupCtx, fenced)
 }
 
 var errRecoveryMoved = errors.New("distributed execution or lease moved on")

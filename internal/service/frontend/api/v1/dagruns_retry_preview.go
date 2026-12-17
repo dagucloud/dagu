@@ -82,7 +82,7 @@ type stepRetryRun struct {
 }
 
 func (a *API) resolveStepRetry(
-	ctx context.Context, root ir.DAGRunRef, dag *ir.DAG, status *ir.DAGRunStatus, step, childRunID string,
+	ctx context.Context, root ir.DAGRunRef, dag *ir.DAG, status *ir.DAGRunStatus, step, childRunID string, preview bool,
 ) (dagrun.RetryPath, []stepRetryRun, error) {
 	if step == "" {
 		return dagrun.RetryPath{}, nil, nil
@@ -106,14 +106,26 @@ func (a *API) resolveStepRetry(
 		nodeIndex := slices.IndexFunc(status.Nodes, func(node *ir.Node) bool {
 			return node != nil && node.Step.Name == name
 		})
-		stepIndex := slices.IndexFunc(dag.Steps, func(s ir.Step) bool { return s.Name == name })
-		if nodeIndex < 0 || stepIndex < 0 {
+		var definition *ir.Step
+		if dag != nil {
+			if index := slices.IndexFunc(dag.Steps, func(s ir.Step) bool { return s.Name == name }); index >= 0 {
+				definition = &dag.Steps[index]
+			}
+		}
+		if nodeIndex < 0 || (dag != nil && definition == nil) {
 			err := fmt.Errorf("%w: %s in DAG run %s", dagrun.ErrRetryStepNotFound, name, status.DAGRunID)
 			return dagrun.RetryPath{}, nil, retryPathRequestError(err)
 		}
-		runs = append(runs, stepRetryRun{dag: dag, status: status, node: status.Nodes[nodeIndex], step: &dag.Steps[stepIndex]})
+		runs = append(runs, stepRetryRun{dag: dag, status: status, node: status.Nodes[nodeIndex], step: definition})
 		if i < len(children) {
 			child := children[i]
+			status = child.Status
+			// Execution resolves the child from its parent invocation. Only
+			// preview needs the saved definition to verify the plan.
+			if !preview {
+				dag = nil
+				continue
+			}
 			var err error
 			dag, err = child.Attempt.ReadDAG(ctx)
 			if errors.Is(err, os.ErrNotExist) {
@@ -126,7 +138,6 @@ func (a *API) resolveStepRetry(
 			if err != nil {
 				return dagrun.RetryPath{}, nil, fmt.Errorf("read DAG for child run %s: %w", child.Status.DAGRunID, err)
 			}
-			status = child.Status
 		}
 	}
 	return path, runs, nil

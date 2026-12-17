@@ -1284,12 +1284,12 @@ func (a *API) GetDAGRunDetailsWithOutputsData(ctx context.Context, name, dagRunI
 	if subDAGRunID != "" {
 		return a.getSubDAGRunDetails(ctx, name, dagRunID, subDAGRunID, true)
 	}
-	return a.GetRootRunWithOutputs(ctx, name, dagRunID, "")
+	return a.GetRootRunWithOutputs(ctx, name, dagRunID, ir.RetryExecution{})
 }
 
-// GetRootRunWithOutputs reads a specific direct retry, or the current execution
-// when attemptID is empty. Queue retries can change attempts during dispatch.
-func (a *API) GetRootRunWithOutputs(ctx context.Context, name, dagRunID, attemptID string) (DAGRunDetailsWithOutputs, error) {
+// GetRootRunWithOutputs reads the admitted execution, or the current run for
+// an ordinary read. A queue generation can move to another physical attempt.
+func (a *API) GetRootRunWithOutputs(ctx context.Context, name, dagRunID string, target ir.RetryExecution) (DAGRunDetailsWithOutputs, error) {
 	return withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint: "/dag-runs/{name}/{dagRunId}",
 		dagName:  name,
@@ -1299,11 +1299,12 @@ func (a *API) GetRootRunWithOutputs(ctx context.Context, name, dagRunID, attempt
 		if err != nil {
 			return DAGRunDetailsWithOutputs{}, err
 		}
-		if attemptID == "" {
-			attemptID = saved.AttemptID
+		ordinary := target == (ir.RetryExecution{})
+		if ordinary {
+			target = saved.RetryExecution()
 		}
-		if attemptID != "" && (attempt.ID() != attemptID || saved.AttemptID != attemptID) {
-			attempt, saved, err = a.readRetryAttempt(readCtx, saved.DAGRun(), attemptID)
+		if (saved.AttemptID != "" && attempt.ID() != saved.AttemptID) || !target.Matches(saved.RetryExecution()) {
+			attempt, saved, err = a.readRetryAttempt(readCtx, saved.DAGRun(), target)
 			if err != nil {
 				return DAGRunDetailsWithOutputs{}, err
 			}
@@ -1314,8 +1315,7 @@ func (a *API) GetRootRunWithOutputs(ctx context.Context, name, dagRunID, attempt
 		}
 		if saved.Status.IsTerminal() {
 			result.Outputs, result.OutputsErr = readAttemptOutputs(readCtx, attempt, tag.DAG(name), tag.RunID(saved.DAGRunID))
-			if outputs := result.Outputs; outputs != nil && (outputs.Metadata.QueuedAt != result.Execution.QueuedAt ||
-				(outputs.Metadata.AttemptID != "" && outputs.Metadata.AttemptID != attempt.ID())) {
+			if outputs := result.Outputs; outputs != nil && !outputsMatchRun(outputs.Metadata, saved, attempt.ID(), ordinary) {
 				result.Outputs = nil
 				result.OutputsErr = errors.New("outputs belong to a different execution")
 			}
@@ -1324,18 +1324,45 @@ func (a *API) GetRootRunWithOutputs(ctx context.Context, name, dagRunID, attempt
 	})
 }
 
-func (a *API) readRetryAttempt(ctx context.Context, ref ir.DAGRunRef, id string) (dagrun.Attempt, *ir.DAGRunStatus, error) {
+func outputsMatchRun(meta ir.OutputsMetadata, saved *ir.DAGRunStatus, attemptID string, ordinary bool) bool {
+	if meta.AttemptID != "" && meta.AttemptID != attemptID {
+		return false
+	}
+	if meta.QueuedAt == saved.RetryExecution().QueuedAt {
+		return true
+	}
+	// Old agents timestamped outputs when saving them, after the plan
+	// finished. A file predating this checkpoint is from an earlier run.
+	if !ordinary || meta.QueuedAt != "" || attemptID == "" || meta.AttemptID != attemptID ||
+		meta.DAGName != saved.Name || meta.DAGRunID != saved.DAGRunID || meta.Status != saved.Status.String() {
+		return false
+	}
+	finished, err := stringutil.ParseTime(saved.FinishedAt)
+	if err != nil || finished.IsZero() {
+		return false
+	}
+	completed, err := stringutil.ParseTime(meta.CompletedAt)
+	return err == nil && !completed.Before(finished)
+}
+
+func (a *API) readRetryAttempt(ctx context.Context, ref ir.DAGRunRef, target ir.RetryExecution) (dagrun.Attempt, *ir.DAGRunStatus, error) {
 	attempts, err := a.dagRunRepository.ListAttempts(ctx, ref)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, attempt := range attempts {
-		if attempt.ID() != id {
+		if target.AttemptID != "" && attempt.ID() != target.AttemptID {
 			continue
 		}
 		saved, err := attempt.ReadStatusUncached(ctx)
+		if errors.Is(err, dagrun.ErrNoStatusData) || errors.Is(err, os.ErrNotExist) {
+			continue // An empty reservation has not published an execution yet.
+		}
 		if err != nil {
 			return nil, nil, err
+		}
+		if saved.AttemptID != attempt.ID() || !target.Matches(saved.RetryExecution()) {
+			continue
 		}
 		if err := a.requireDAGRunStatusVisible(ctx, saved); err != nil {
 			return nil, nil, err
@@ -3568,7 +3595,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 	if err := queue.CheckRetryable(prevStatus); err != nil {
 		return retryDAGRunResult{}, retryDisabledError(err)
 	}
-	retryPath, steps, err := a.resolveStepRetry(ctx, ir.NewDAGRunRef(dagName, sourceDagRunID), dag, prevStatus, stepName, subDAGRunID)
+	retryPath, steps, err := a.resolveStepRetry(ctx, ir.NewDAGRunRef(dagName, sourceDagRunID), dag, prevStatus, stepName, subDAGRunID, opts.preview)
 	if err != nil {
 		return retryDAGRunResult{}, err
 	}

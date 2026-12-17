@@ -395,7 +395,13 @@ func TestMixedRetryAdmission(t *testing.T) {
 	for _, order := range []string{"direct first", "queue first", "expired reservation"} {
 		t.Run(order, func(t *testing.T) {
 			ctx := t.Context()
-			repo := newFileRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+			var followed []string
+			repo := newFileRepository(t.TempDir(), persis.DAGRunRepositoryOptions{
+				OnRetry: func(_ context.Context, status *ir.DAGRunStatus) error {
+					followed = append(followed, status.AttemptID)
+					return nil
+				},
+			})
 			items := store.NewQueueStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionQueue))
 			dag := &ir.DAG{Name: "mixed", Queue: "queue"}
 			now := time.Now()
@@ -426,7 +432,10 @@ func TestMixedRetryAdmission(t *testing.T) {
 				initial := source
 				initial.AttemptID, initial.Status = direct.ID(), ir.NotStarted
 				require.NoError(t, direct.Write(ctx, initial))
+				initial.Status = ir.Running
+				require.NoError(t, direct.Write(ctx, initial))
 				require.NoError(t, direct.Close(ctx))
+				require.Equal(t, []string{direct.ID()}, followed)
 			} else {
 				require.NoError(t, err)
 				require.NotEmpty(t, generation)
@@ -456,6 +465,7 @@ func TestMixedRetryAdmission(t *testing.T) {
 				require.Equal(t, ir.Queued, saved.Status)
 				require.Equal(t, generation, saved.QueuedAt)
 				require.Equal(t, 1, length)
+				require.Equal(t, []string{source.AttemptID}, followed)
 			}
 		})
 	}

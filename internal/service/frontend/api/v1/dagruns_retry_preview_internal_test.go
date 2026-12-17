@@ -72,6 +72,15 @@ func TestPreviewStepRetrySavedChild(t *testing.T) {
 	require.ErrorAs(t, err, &missing)
 	require.Equal(t, http.StatusConflict, missing.HTTPStatus)
 	require.Equal(t, openapiv1.ErrorCodeConflict, missing.Code)
+	source, err := rootAttempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	path, runs, err := a.resolveStepRetry(ctx, root, parent, source, "work", target, false)
+	require.NoError(t, err)
+	require.Equal(t, "invoke", path.RootStep())
+	require.Equal(t, "work", runs[1].node.Step.Name)
+	_, _, err = a.resolveStepRetry(ctx, root, parent, source, "absent", target, false)
+	require.ErrorAs(t, err, &missing)
+	require.Equal(t, openapiv1.ErrorCodeNotFound, missing.Code)
 
 	target = "no-such-child"
 	_, err = a.PreviewStepRetry(ctx, request)
@@ -110,7 +119,7 @@ func TestPreviewStepRetryParallel(t *testing.T) {
 		want   []string
 	}{
 		{"first", []string{}},
-		{"first,third,third,new", []string{id("third")}},
+		{"first,third,third", []string{id("third")}},
 		{"third,first,second", []string{id("third"), id("second")}},
 	} {
 		a.config.Core.BaseEnv = config.NewBaseEnv([]string{"SHARDS=" + tc.shards})
@@ -119,9 +128,14 @@ func TestPreviewStepRetryParallel(t *testing.T) {
 		require.Equal(t, tc.want, plan[0].ReusedSubDAGRunIDs, tc.shards)
 	}
 
-	// A worker's env is not the server's; a captured DAG env is still available.
 	var conflict *Error
-	_, err := a.previewStepRetry(ctx, runs, path, false, true)
+	a.config.Core.BaseEnv = config.NewBaseEnv([]string{"SHARDS=first,third,new"})
+	_, err := a.previewStepRetry(ctx, runs, path, false, false)
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, openapiv1.ErrorCodeConflict, conflict.Code)
+
+	// A worker's env is not the server's; a captured DAG env is still available.
+	_, err = a.previewStepRetry(ctx, runs, path, false, true)
 	require.ErrorAs(t, err, &conflict)
 	require.Equal(t, openapiv1.ErrorCodeConflict, conflict.Code)
 	dag.PresolvedBuildEnv = map[string]string{"SHARDS": "first,second"}

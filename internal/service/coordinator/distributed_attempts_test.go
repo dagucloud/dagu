@@ -285,6 +285,32 @@ func TestInlineRunSharesClaimLease(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestInlineChildFinishesDuringIndexedRepair(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newHoldFixture(t, holdWait)
+	f.h.activeDistributedRunStore = newTestActiveDistributedRunStore(f.baseDir)
+	child := &ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-run", AttemptID: "child-attempt",
+		AttemptKey: "child-key", ClaimKey: "parent-key", WorkerID: "worker", Status: ir.Running,
+	}
+	attempt := f.runs.addAttempt(child.DAGRun(), child)
+	parent := dispatch.DAGRunLease{AttemptKey: child.ClaimKey, WorkerID: child.WorkerID, LastHeartbeatAt: 1}
+	require.NoError(t, f.leases.Upsert(ctx, parent))
+	f.h.attemptOwnership().syncFromStatus(ctx, child.WorkerID, child, "")
+	f.runs.beforeCompareAndSwap = func() {
+		terminal := *child
+		terminal.Status = ir.Succeeded
+		attempt.status = &terminal
+	}
+	f.h.reconcileActiveRuns(ctx, time.Now())
+	_, err := f.h.activeDistributedRunStore.Get(ctx, child.AttemptKey)
+	require.ErrorIs(t, err, dispatch.ErrActiveRunNotFound)
+	lease, err := f.leases.Get(ctx, parent.AttemptKey)
+	require.NoError(t, err)
+	require.False(t, lease.Reaping)
+}
+
 func TestAttemptOwnershipTaskClaimTracking(t *testing.T) {
 	t.Parallel()
 

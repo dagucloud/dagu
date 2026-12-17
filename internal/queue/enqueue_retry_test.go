@@ -943,6 +943,33 @@ func TestEnqueueRetryReceiptInvalidatedBeforePublication(t *testing.T) {
 	}
 }
 
+func TestEnqueueRetryReceiptCannotDispatchBeforeCommit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	history := t.TempDir()
+	repo := testutil.NewFileDAGRunRepository(history, persis.DAGRunRepositoryOptions{})
+	dag := testQueueAbortDAG()
+	ref := ir.NewDAGRunRef(dag.Name, "run")
+	writeAttemptStatus(t, ctx, repo, dag, ref.ID, ir.Failed, persis.DAGRunCreateAttemptOptions{}, time.Now())
+	source := readRunStatus(t, ctx, repo, ref)
+	items := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	stalled := &lockLostAdmissionStore{QueueStore: items, takeover: func() {
+		require.NoError(t, dirlock.ForceUnlock(filepath.Join(history, dag.Name, "dag-runs")))
+		list, err := items.List(ctx, dag.ProcGroup())
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.ErrorContains(t, queue.AcknowledgeRetryAdmission(ctx, repo, list[0]), "not committed")
+		require.False(t, queue.MatchesRetryAdmission(list[0], readRunStatus(t, ctx, repo, ref)))
+	}}
+	receipt, err := queue.EnqueueRetryWithReceipt(ctx, repo, stalled, dag, source, queue.EnqueueRetryOptions{})
+	require.ErrorIs(t, err, dirlock.ErrLockNotHeld)
+	require.Empty(t, receipt)
+	require.Equal(t, ir.Failed, readRunStatus(t, ctx, repo, ref).Status)
+	list, err := items.List(ctx, dag.ProcGroup())
+	require.NoError(t, err)
+	require.Empty(t, list)
+}
+
 func TestEnqueueRetryReceiptStopTakesOverStalledPublisher(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

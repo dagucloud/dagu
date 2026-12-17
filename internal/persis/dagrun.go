@@ -107,6 +107,9 @@ type DAGRunCreateAttemptRequest struct {
 	UniqueAttemptID bool
 	// RetrySource guards root retry creation under the run lock.
 	RetrySource *ir.DAGRunStatus
+	// OnReservedRetry runs only after validating the reservation, before
+	// publishing its first status. An error must prevent publication.
+	OnReservedRetry func(context.Context, *ir.DAGRunStatus) error
 }
 
 // DAGRunLatestAttemptQuery selects the newest visible attempt for a DAG.

@@ -52,8 +52,32 @@ func TestQueuedRetryUpgrade(t *testing.T) {
 			definition := fmt.Sprintf("queue: retry_queue\nworker_selector: {retry-test: 'yes'}\nsteps:\n  - name: count\n    run: %q\n",
 				"echo ran >> "+test.PosixQuote(test.ShellPath(counter))+"; exit 1")
 			fixture.dagu.WriteFile(name+".yaml", definition)
-			seed := fixture.startWorker(t, "seed-worker", "yes")
+			conn, err := grpc.NewClient(fixture.coordinator, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			rpc := pb.NewCoordinatorServiceClient(conn)
+			labels := map[string]string{"retry-test": "yes"}
+			if scenario.binary == current {
+				_, err = rpc.Heartbeat(ctx, &pb.HeartbeatRequest{WorkerId: workerID, Labels: labels, Stats: &pb.WorkerStats{}})
+				require.NoError(t, err)
+			}
 			fixture.dagu.RunWithEnv(fixture.env, "enqueue", "--run-id="+runID, name+".yaml").ExpectExitCode(0)
+			if scenario.binary == current {
+				// A pre-upgrade worker acknowledges an ordinary start with
+				// no token-reporting capability. The upgraded worker below
+				// must receive the returned task and execute it exactly once.
+				oldCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				first, err := rpc.Poll(oldCtx, &pb.PollRequest{WorkerId: workerID, PollerId: "old", Labels: labels})
+				require.NoError(t, err)
+				task := first.GetTask()
+				require.NotNil(t, task)
+				refused, err := rpc.AckTaskClaim(oldCtx, &pb.AckTaskClaimRequest{WorkerId: workerID, AttemptKey: task.AttemptKey, ClaimToken: task.ClaimToken})
+				require.NoError(t, err)
+				require.False(t, refused.Accepted)
+				require.Contains(t, refused.Error, "upgrade worker")
+			}
+			seed := fixture.startWorker(t, "seed-worker", "yes")
 			fixture.dagu.WaitForStatus(fixture.env, runID, name+".yaml", "Failed")
 			seed.Stop()
 			require.Equal(t, 1, strings.Count(seed.FailureOutput(), "Executing remote task"))
@@ -71,11 +95,6 @@ func TestQueuedRetryUpgrade(t *testing.T) {
 				return saved
 			}
 			session := connectUpgradeMCP(t, fixture)
-			conn, err := grpc.NewClient(fixture.coordinator, grpc.WithTransportCredentials(insecure.NewCredentials()))
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = conn.Close() })
-			rpc := pb.NewCoordinatorServiceClient(conn)
-			labels := map[string]string{"retry-test": "yes"}
 			_, err = rpc.Heartbeat(ctx, &pb.HeartbeatRequest{WorkerId: workerID, Labels: labels, Stats: &pb.WorkerStats{}})
 			require.NoError(t, err)
 			require.False(t, callExecute(t, session, map[string]any{"action": "retry", "name": name, "dagRunId": runID}).IsError)

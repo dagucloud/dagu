@@ -4,6 +4,7 @@
 package coordinator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -454,15 +455,25 @@ func (m *mockDAGRunStore) CompareAndSwapLatestAttemptStatus(
 	if current.Status != req.ExpectedStatus {
 		return &current, false, nil
 	}
+	before, err := json.Marshal(&current)
+	if err != nil {
+		return nil, false, err
+	}
 	if err := req.Mutate(&current); err != nil {
 		return nil, false, err
 	}
-	if err := attempt.Open(ctx); err != nil {
+	after, err := json.Marshal(&current)
+	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _ = attempt.Close(ctx) }()
-	if err := attempt.Write(ctx, current); err != nil {
-		return nil, false, err
+	if !bytes.Equal(before, after) {
+		if err := attempt.Open(ctx); err != nil {
+			return nil, false, err
+		}
+		defer func() { _ = attempt.Close(ctx) }()
+		if err := attempt.Write(ctx, current); err != nil {
+			return nil, false, err
+		}
 	}
 	if req.AfterWrite != nil {
 		req.AfterWrite(&current)

@@ -86,7 +86,11 @@ func (r *DAGRunRepository) CreateAttempt(
 	if err != nil {
 		return nil, err
 	}
-	attempt, err := store.CreateAttempt(ctx, DAGRunCreateAttemptRequest{
+	var onRetry func(context.Context, *ir.DAGRunStatus) error
+	if !ephemeral && options.Retry && options.RootDAGRun.Zero() {
+		onRetry = r.onRetry
+	}
+	request := DAGRunCreateAttemptRequest{
 		DAG:        dag,
 		RootDAGRun: options.RootDAGRun,
 		Timestamp:  timestamp,
@@ -96,7 +100,11 @@ func (r *DAGRunRepository) CreateAttempt(
 
 		UniqueAttemptID: options.UniqueAttemptID,
 		RetrySource:     options.RetrySource,
-	})
+	}
+	if request.RetrySource != nil {
+		request.OnReservedRetry, onRetry = onRetry, nil
+	}
+	attempt, err := store.CreateAttempt(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -105,8 +113,8 @@ func (r *DAGRunRepository) CreateAttempt(
 	if r.slotIndex != nil && !ephemeral && !options.Retry && options.RootDAGRun.Zero() {
 		wrapped.(*eventingAttempt).slots = &slotRecorder{index: r.slotIndex, location: r.location, calendars: r.calendars}
 	}
-	if r.onRetry != nil && !ephemeral && options.Retry && options.RootDAGRun.Zero() {
-		wrapped.(*eventingAttempt).onRetry = r.onRetry
+	if onRetry != nil {
+		wrapped.(*eventingAttempt).onRetry = onRetry
 	}
 	return wrapped, nil
 }

@@ -271,38 +271,35 @@ func enqueueRetry(
 	return false, "", fmt.Errorf("enqueue retry: %w", enqueueErr)
 }
 
-// publishWithReceipt takes the same lock as AbortQueuedDAGRun after the
-// prepared status file has closed. A stop or a new generation in between
-// invalidates publication; once published there is no status file to compact.
+// The index can become visible before EnsureRetryAdmission returns. Only the
+// status swap clearing PendingRetryID makes the item runnable; no callback
+// or further lock renewal is required to return its receipt after that commit.
 func (a *RetryAdmission) publishWithReceipt(ctx context.Context, items QueueStore, store RetryAdmissionStore, name string) (string, error) {
 	queued := &a.queued
 	identity := RetryAdmissionIdentity{
-		ID: uuid.NewString(), Ordinary: true, AttemptID: queued.AttemptID,
+		ID: queued.PendingRetryID, Ordinary: true, AttemptID: queued.AttemptID,
 		AttemptKey: queued.AttemptKey, QueuedAt: queued.QueuedAt, Root: queued.Root,
 	}
-	var receipt string
 	var publishing bool
 	_, swapped, err := a.repository.CompareAndSwapLatestAttemptStatus(
 		ctx, queued.DAGRun(), queued.AttemptID, ir.Queued,
 		func(latest *ir.DAGRunStatus) error {
-			if !identity.matches(latest) {
+			if latest.PendingRetryID != identity.ID || !identity.matches(latest) {
 				return ErrRetryStaleLatest
 			}
 			publishing = true
-			_, err := store.EnsureRetryAdmission(ctx, name, PriorityOf(latest), latest.DAGRun(), identity)
-			return err
-		}, persis.DAGRunCompareAndSwapOptions{
-			RootDAGRun: a.root, ExpectedAttemptKey: queued.AttemptKey,
-			// The store renews ownership after publication, before confirming
-			// the receipt, even though this swap changes no status bytes.
-			AfterWrite: func(latest *ir.DAGRunStatus) { receipt = latest.QueuedAt },
-		},
+			if _, err := store.EnsureRetryAdmission(ctx, name, PriorityOf(latest), latest.DAGRun(), identity); err != nil {
+				return err
+			}
+			latest.PendingRetryID = ""
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: a.root, ExpectedAttemptKey: queued.AttemptKey},
 	)
+	if swapped {
+		return queued.QueuedAt, nil
+	}
 	if err == nil {
-		if !swapped {
-			return "", ErrRetryStaleLatest
-		}
-		return receipt, nil
+		return "", ErrRetryStaleLatest
 	}
 	if !publishing {
 		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
@@ -311,10 +308,17 @@ func (a *RetryAdmission) publishWithReceipt(ctx context.Context, items QueueStor
 		return "", err
 	}
 
-	// An index update may fail after creation, or a stop may take over a
-	// stalled publisher's lock. Never dequeue a successor by its run ID.
+	// A sync error can follow a visible commit. Only remove an item we
+	// know is still staged or was invalidated before publication.
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retryEnqueueRollbackTimeout)
 	defer cancel()
+	latest, readErr := readAdmissionStatus(cleanupCtx, a.repository, queued.DAGRun(), a.root)
+	if readErr != nil {
+		return "", errors.Join(err, readErr)
+	}
+	if latest.QueuedAt == queued.QueuedAt && latest.PendingRetryID == "" {
+		return queued.QueuedAt, nil
+	}
 	candidates, cleanupErr := items.ListByDAGName(cleanupCtx, name, queued.Name)
 	if cleanupErr == nil {
 		for _, item := range candidates {
@@ -418,6 +422,10 @@ func prepareRetry(
 			latest.TriggerType = ir.TriggerTypeRetry
 			latest.Resume = opts.Resume
 			latest.ResumeAdmission = nil
+			latest.PendingRetryID = ""
+			if opts.requireNewAdmission {
+				latest.PendingRetryID = uuid.NewString()
+			}
 			if recoverable {
 				latest.ResumeAdmission = &ir.ResumeAdmission{ID: uuid.NewString()}
 			}
@@ -485,7 +493,7 @@ func rollbackQueuedRetry(
 			if latest.ResumeAdmission != nil && queued.ResumeAdmission != nil {
 				ownsAdmission = latest.ResumeAdmission.ID == queued.ResumeAdmission.ID && !latest.ResumeAdmission.Admitted
 			}
-			if latest.QueuedAt != queued.QueuedAt || !ownsAdmission {
+			if latest.QueuedAt != queued.QueuedAt || latest.PendingRetryID != queued.PendingRetryID || !ownsAdmission {
 				return ErrRetryStaleLatest
 			}
 			if rollbackGuard != nil {
@@ -506,6 +514,7 @@ func rollbackQueuedRetry(
 			latest.TriggerActor = original.TriggerActor
 			latest.Resume = original.Resume
 			latest.ResumeAdmission = original.ResumeAdmission
+			latest.PendingRetryID = original.PendingRetryID
 			latest.AutoRetryCount = original.AutoRetryCount
 			latest.Root = original.Root
 			return nil

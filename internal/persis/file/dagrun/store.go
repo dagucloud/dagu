@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -347,6 +348,10 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	compact = status.Status.IsTerminal() || (status.Status.IsWaiting() && !req.ExpectedStatus.IsWaiting()) ||
 		(!snapshot.OnlyRecord && attempt.writer.end > attempt.maxSize)
 	if req.AfterWrite != nil {
+		if err := root.Heartbeat(ctx); err != nil {
+			compact = false
+			return status, true, fmt.Errorf("lock for dag-run %s was lost after writing the swap: %w", dagRun.ID, err)
+		}
 		req.AfterWrite(status)
 	}
 	return status, true, nil
@@ -424,7 +429,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		if current == nil || !current.SameRetrySource(*source) {
 			return nil, dagrun.ErrRetrySourceChanged
 		}
-		reservation = &retryReservation{root: &dataRoot, run: run, source: latest, snapshot: current}
+		reservation = &retryReservation{root: &dataRoot, run: run, source: latest, snapshot: current, onRetry: req.OnReservedRetry}
 		// Directory order is only precise to a millisecond. Reserve a strictly
 		// newer name even when the caller's clock ties or lags the source.
 		if ts.UnixMilli() <= createdAt.UnixMilli() {
@@ -443,13 +448,17 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 
 // A retry is not visible until its first complete status line. After an empty
 // reservation expires another retry may reserve a newer directory or queue
-// the source in place. Recheck both under the admission lock through the append.
+// the source in place. A takeover revokes the staged file before it can admit
+// a competitor, even if publication stalls after the last heartbeat.
 type retryReservation struct {
 	root     *DataRoot
 	run      *DAGRun
 	source   *Attempt
 	snapshot *ir.DAGRunStatus
+	onRetry  func(context.Context, *ir.DAGRunStatus) error
 }
+
+const stagedRetryStatus = ".retry-status.pending"
 
 func (r *retryReservation) publish(ctx context.Context, attempt *Attempt, status ir.DAGRunStatus) error {
 	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -478,10 +487,44 @@ func (r *retryReservation) publish(ctx context.Context, attempt *Attempt, status
 	if !current.SameRetrySource(*r.snapshot) {
 		return dagrun.ErrRetrySourceChanged
 	}
+
+	// Close the empty destination for Windows replacement. The next append
+	// opens the published file, not the inode of the empty reservation.
+	if err := attempt.writer.close(); err != nil {
+		return err
+	}
+	path := filepath.Join(attempt.Dir(), stagedRetryStatus)
+	staged := NewWriter(path)
+	if err := staged.Open(); err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(path) }()
+	if err := staged.Write(ctx, status); err != nil {
+		_ = staged.close()
+		return err
+	}
+	if err := staged.close(); err != nil {
+		return err
+	}
 	if err := r.root.Heartbeat(ctx); err != nil {
 		return fmt.Errorf("lost retry reservation lock: %w", err)
 	}
-	return attempt.writer.Write(ctx, status)
+	if r.onRetry != nil {
+		if err := r.onRetry(ctx, &status); err != nil {
+			return err
+		}
+		r.onRetry = nil
+		if err := r.root.Heartbeat(ctx); err != nil {
+			return fmt.Errorf("lost retry reservation lock: %w", err)
+		}
+	}
+	if err := fileutil.ReplaceFile(path, attempt.file); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return dagrun.ErrRetrySourceChanged
+		}
+		return fmt.Errorf("publish retry status: %w", err)
+	}
+	return nil
 }
 
 // latestRetryReservation must be called with the run's data-root lock held.
@@ -496,6 +539,11 @@ func (store *Store) latestRetryReservation(ctx context.Context, run *DAGRun) (*A
 		return nil, time.Time{}, err
 	}
 	if time.Since(createdAt) >= LockStaleThreshold && !latest.Exists() {
+		// Remove and rename race on the same directory entry. If rename won,
+		// the fresh lookup sees the committed retry, not its old source.
+		if err := os.Remove(filepath.Join(latest.Dir(), stagedRetryStatus)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, time.Time{}, fmt.Errorf("revoke expired retry reservation: %w", err)
+		}
 		latest, err = run.LatestAttempt(ctx, store.cache)
 	}
 	return latest, createdAt, err
