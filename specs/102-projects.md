@@ -644,7 +644,10 @@ Rules:
 
 - The event stream `/events/stream` takes `project`, as the API does, with
   the default project as the default. Every topic of a stream belongs to
-  its project.
+  its project, but `dagrunnotices:allprojects`. That topic tells of the
+  latest changes of the runs of every project the caller can see, the
+  newest 100, and each change names its project. A stream admits it, and
+  ends it, as it does its project topics.
 - `/events/stream/topics` adds and removes topics in the project of the
   session's stream. A request that names another project gets `400`.
 - A stream whose project the caller cannot see, or that does not exist,
@@ -662,9 +665,11 @@ Rules:
   stream stops sending that topic.
 - The stream does not take `library`: a request that names it refuses its
   project topics.
-- A project's file changes and run events wake only that project's topics.
-  The server watches a project's files and reads its run events only
-  while a stream has a topic of it.
+- A project's file changes and run events wake only that project's topics,
+  and its run events also wake `dagrunnotices:allprojects`. The server
+  watches a project's files only while a stream has a topic of it, and
+  reads its run events only while a stream has a topic of it or the
+  `dagrunnotices:allprojects` topic.
 - A change of a queue defined in `config.yaml` wakes the queue topics of
   every project a stream has a topic of, since each project's queue pages
   show that queue. A queue topic is also read again at least every 30
