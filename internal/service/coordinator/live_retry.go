@@ -24,6 +24,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// MaxLiveRetryReasonBytes is the wire limit for a worker's rejection reason.
+const MaxLiveRetryReasonBytes = 1024
+
 func liveRetryRoutingLabels(labels map[string]string, supports bool) map[string]string {
 	if !supports && labels[dispatch.LiveRetryWorkerLabel] == "" {
 		return labels
@@ -40,8 +43,10 @@ func liveRetryRoutingLabels(labels map[string]string, supports bool) map[string]
 type liveRetryCache struct {
 	mu      sync.Mutex
 	expires time.Time
-	scopes  map[dispatch.ProjectScope]map[liveRetryRecipient][]dagrun.LiveRetry
+	scopes  map[dispatch.ProjectScope]func() liveRetrySnapshot
 }
+
+type liveRetrySnapshot map[liveRetryRecipient][]dagrun.LiveRetry
 
 type liveRetryRecipient struct {
 	worker string
@@ -49,10 +54,14 @@ type liveRetryRecipient struct {
 }
 
 func (h *Handler) liveRetryOffers(ctx context.Context, worker string, supportsRetry bool, tasks []*coordinatorv1.RunningTask) []*coordinatorv1.LiveRetryOffer {
+	if h.dagRunLeaseStore == nil {
+		return nil
+	}
 	var offers []*coordinatorv1.LiveRetryOffer
 	seen := make(map[string]bool)
 	for _, task := range tasks {
-		if task == nil || task.GetAttemptKey() == "" {
+		identity, err := runningTaskIdentity(worker, task)
+		if err != nil {
 			continue
 		}
 		taskCtx, err := h.runningTaskContext(ctx, task)
@@ -63,11 +72,17 @@ func (h *Handler) liveRetryOffers(ctx context.Context, worker string, supportsRe
 		if inbox == nil {
 			continue
 		}
-		root := ir.NewDAGRunRef(task.GetRootDagRunName(), task.GetRootDagRunId())
-		if root.Zero() {
-			root = ir.NewDAGRunRef(task.GetDagName(), task.GetDagRunId())
+		pending := h.liveRetries.pending(taskCtx, inbox, liveRetryRecipient{worker, identity.root})
+		if len(pending) == 0 {
+			continue
 		}
-		for _, req := range h.liveRetries.pending(taskCtx, inbox, liveRetryRecipient{worker, root}) {
+		// Heartbeats include cancelled tasks. Check ownership after the scan
+		// and before either disclosing an offer or rejecting it for a legacy worker.
+		lease, err := h.attemptLease(taskCtx, identity)
+		if err != nil || !lease.IsFresh(time.Now(), h.staleLeaseThreshold) {
+			continue
+		}
+		for _, req := range pending {
 			if seen[req.ID] || !time.Now().Before(req.PickupDeadline) {
 				continue
 			}
@@ -86,30 +101,34 @@ func (h *Handler) liveRetryOffers(ctx context.Context, worker string, supportsRe
 }
 
 func (c *liveRetryCache) pending(ctx context.Context, inbox *persis.LiveRetryInbox, recipient liveRetryRecipient) []dagrun.LiveRetry {
+	scope := scopeOf(ctx)
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	now := time.Now()
 	if !now.Before(c.expires) {
 		c.expires = now.Add(time.Second)
-		c.scopes = make(map[dispatch.ProjectScope]map[liveRetryRecipient][]dagrun.LiveRetry)
+		c.scopes = make(map[dispatch.ProjectScope]func() liveRetrySnapshot)
 	}
-	scope := scopeOf(ctx)
-	grouped, ok := c.scopes[scope]
-	if !ok {
-		grouped = make(map[liveRetryRecipient][]dagrun.LiveRetry)
-		pending, err := inbox.Pending(ctx, ir.DAGRunRef{})
-		if err != nil {
-			logger.Warn(ctx, "Failed to list live child retries", tag.Error(err))
-		}
-		for _, req := range pending {
-			if req.OwnerWorker != "" {
-				key := liveRetryRecipient{req.OwnerWorker, req.Root}
-				grouped[key] = append(grouped[key], req)
+	snapshot := c.scopes[scope]
+	if snapshot == nil {
+		// Share a single scan per project without blocking unrelated projects.
+		snapshot = sync.OnceValue(func() liveRetrySnapshot {
+			pending, err := inbox.Pending(ctx, ir.DAGRunRef{})
+			if err != nil {
+				logger.Warn(ctx, "Failed to list live child retries", tag.Error(err))
 			}
-		}
-		c.scopes[scope] = grouped
+			grouped := make(liveRetrySnapshot)
+			for _, req := range pending {
+				if req.OwnerWorker != "" {
+					key := liveRetryRecipient{req.OwnerWorker, req.Root}
+					grouped[key] = append(grouped[key], req)
+				}
+			}
+			return grouped
+		})
+		c.scopes[scope] = snapshot
 	}
-	return grouped[recipient]
+	c.mu.Unlock()
+	return snapshot()[recipient]
 }
 
 // TransitionLiveRetry checks the lease held by the worker and uses the lease's
@@ -165,8 +184,8 @@ func (h *Handler) TransitionLiveRetry(ctx context.Context, req *coordinatorv1.Tr
 		err = inbox.Confirm(ctx, root, id, worker, carrier)
 	case coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_REJECT:
 		reason := req.GetReason()
-		if len(reason) > 1024 {
-			return nil, status.Error(codes.InvalidArgument, "live retry reason exceeds 1024 bytes")
+		if len(reason) > MaxLiveRetryReasonBytes {
+			return nil, status.Errorf(codes.InvalidArgument, "live retry reason exceeds %d bytes", MaxLiveRetryReasonBytes)
 		}
 		_, err = inbox.RejectClaim(ctx, root, id, worker, carrier, reason)
 	case coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_UNSPECIFIED:
@@ -178,6 +197,10 @@ func (h *Handler) TransitionLiveRetry(ctx context.Context, req *coordinatorv1.Tr
 		return nil, status.Error(codes.FailedPrecondition, "the live retry request changed or expired")
 	}
 	if err != nil {
+		if req.GetDecision() == coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CONFIRM {
+			// The retry is already queued; the worker can replay just the confirmation.
+			return nil, status.Error(codes.Unavailable, "failed to confirm live retry")
+		}
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	return resp, nil

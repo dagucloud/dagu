@@ -1950,6 +1950,8 @@ export const baseGerman = {
   'Retry this step?': 'Diesen Schritt wiederholen?',
   'Retry unavailable while the DAG run is running.':
     'Wiederholen geht nicht, solange der Lauf läuft.',
+  'Scheduling could not be confirmed. Check the child run before retrying again.':
+    'Die Planung konnte nicht bestätigt werden. Prüfen Sie den untergeordneten Lauf, bevor Sie es erneut versuchen.',
   'This step does not support retry while the root DAG run is running.':
     'Dieser Schritt kann während der Ausführung des Stamm-DAG nicht erneut gestartet werden.',
   'Retry this step inside the running root DAG run.':

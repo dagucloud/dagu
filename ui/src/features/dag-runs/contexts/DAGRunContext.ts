@@ -2,7 +2,7 @@ import { createContext } from 'react';
 import { Status } from '@/api/v1/schema';
 
 interface DAGRunContextType {
-  refresh: () => void;
+  refresh: (retriedAttemptId?: string) => void;
   name: string;
   dagRunId: string;
   rootStatus?: Status;

@@ -239,7 +239,8 @@ even if the available workers change after admission.
   deadline: 504. The caller should inspect the child run before sending
   another retry because the first request might have been scheduled.
 - The owner finished before it decided: the API chooses the owner again,
-  once.
+  once. If the client times out during handoff, check the child run before
+  sending another retry. The new owner may already have scheduled it.
 
 While the root is running, the API returns 409 if the target child attempt
 is still starting, running, or finishing, even if the attempt has no step
@@ -320,8 +321,12 @@ trust the abort flag. Nothing new is exposed.
 - Worker polling and heartbeat requests advertise live retry support
   through the target step. The internal selector and inbox namespace
   distinguish this protocol from preview builds.
-- Downgrade is safe. Older binaries ignore the inbox, and its records
-  expire.
+- Before downgrading the coordinator, stop submitting live retries and
+  drain the affected root runs, including queued child retries, with the
+  current coordinator and compatible workers. Older coordinators omit
+  the worker selector needed to claim these tasks. Inbox expiry does not
+  remove or convert tasks already in the dispatch queue. If a downgrade
+  strands a task, restore the compatible coordinator and workers to drain it.
 - Retry after the root has finished is unchanged.
 
 ## Verification and acceptance criteria

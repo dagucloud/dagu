@@ -4,6 +4,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"testing"
@@ -58,6 +60,29 @@ func TestWaitForLiveRetryDeadlines(t *testing.T) {
 			}
 		})
 	}
+}
+
+type failedRetryRejection struct{ persis.Collection }
+
+func (failedRetryRejection) CompareAndSwap(context.Context, string, []byte, []byte) error {
+	return errors.New("retry storage unavailable")
+}
+
+func TestWaitForLiveRetryRejectionFailure(t *testing.T) {
+	t.Parallel()
+	inbox := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{
+		LiveRetries: failedRetryRejection{file.NewCollection(filepath.Join(t.TempDir(), "inbox"))},
+	}).LiveRetryInbox()
+	req := dagrun.LiveRetry{
+		ID: "request", State: dagrun.LiveRetryPending, Root: ir.NewDAGRunRef("root", "run"),
+		CreatedAt: time.Now().Add(-time.Minute),
+	}
+	answer, err := waitForLiveRetry(t.Context(), inbox, req)
+	require.ErrorContains(t, err, "retry storage unavailable")
+	require.Empty(t, answer.State)
+	persisted, err := inbox.Get(t.Context(), req.Root, req.ID)
+	require.NoError(t, err)
+	require.Equal(t, dagrun.LiveRetryPending, persisted.State)
 }
 
 func TestWaitForLiveRetryTerminalRetention(t *testing.T) {

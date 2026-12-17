@@ -36,6 +36,7 @@ type LiveRetry struct {
 	RootAttempt         string         `json:"rootAttempt"`
 	OwnerAttempt        string         `json:"ownerAttempt"`
 	OwnerWorker         string         `json:"ownerWorker,omitempty"`
+	ChildAttempt        string         `json:"childAttempt,omitempty"` // Direct child of the owner, possibly above the target.
 	TargetAttempt       string         `json:"targetAttempt"`
 	Path                RetryPath      `json:"path"`
 	Actor               string         `json:"actor,omitempty"`

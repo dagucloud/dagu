@@ -219,7 +219,7 @@ export interface StepRunActionsOptions {
    */
   holder?: ApiDAGRunDetails | null;
   /** Called after an action changed the steps of `holder`. */
-  onChanged?(): void;
+  onChanged?(retriedAttemptId?: string): void;
 }
 
 /**
@@ -258,10 +258,13 @@ export function useStepRunActions(
   const rootRunning = !!subRun && run.details?.status === Status.Running;
   const rootRetryDisabled = !!subRun && run.details?.retryDisabled;
   const { refresh: refreshRun } = run;
-  const refreshHolder = useCallback(async () => {
-    onChanged?.();
-    await refreshRun();
-  }, [onChanged, refreshRun]);
+  const refreshHolder = useCallback(
+    async (retriedAttemptId?: string) => {
+      onChanged?.(retriedAttemptId);
+      await refreshRun();
+    },
+    [onChanged, refreshRun]
+  );
   const { handle } = editor;
   // The buffer is read when the confirmation opens: no edit can happen
   // while the dialog is open.
@@ -617,7 +620,8 @@ export function useStepRunActions(
           dagRun: details,
           stepName: retryNode.step.name,
           disabled: retryGateOf(retryNode).disabled,
-          onRetried: () => void refreshHolder(),
+          onRetried: () =>
+            void refreshHolder(rootRunning ? details.attemptId : undefined),
         })
       : null,
     confirm === null

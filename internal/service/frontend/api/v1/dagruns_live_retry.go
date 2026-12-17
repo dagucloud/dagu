@@ -56,26 +56,28 @@ func (a *API) retryLiveChild(ctx context.Context, root *ir.DAGRunStatus, path da
 		if err != nil {
 			return err
 		}
+		if req.TargetAttempt != target.AttemptID {
+			return liveRetryConflict("the child run changed before the retry was scheduled")
+		}
 		if req.OwnerAttempt == previousOwner {
 			return liveRetryConflict(previousReason)
 		}
 		previousOwner = req.OwnerAttempt
 		req.ID = uuid.NewString()
 		req.State = dagrun.LiveRetryPending
-		req.TargetAttempt = target.AttemptID
 		req.Actor = triggerActorFromContext(ctx)
 		req.IncludeDownstream = includeDownstream
 		req.BypassPreconditions = bypassPreconditions
 
 		answer, err := waitForLiveRetry(ctx, inbox, req)
+		if err != nil {
+			return err
+		}
 		a.logAudit(context.WithoutCancel(ctx), audit.CategoryDAG, "dag_retry", map[string]any{
 			"dag_name": root.Name, "dag_run_id": root.DAGRunID, "step_name": path.Step,
 			"sub_dag_run_id": target.DAGRunID, "live": true, "owner": req.Owner,
 			"outcome": answer.State, "reason": answer.Reason,
 		})
-		if err != nil {
-			return err
-		}
 		if answer.State == dagrun.LiveRetryAccepted {
 			return nil
 		}
@@ -183,14 +185,19 @@ func (a *API) resolveLiveRetryOwner(ctx context.Context, root *ir.DAGRunStatus, 
 		if err != nil {
 			return dagrun.LiveRetry{}, err
 		}
-		current, err = attempt.ReadStatus(ctx)
+		child, err := attempt.ReadStatus(ctx)
 		if err != nil {
 			return dagrun.LiveRetry{}, err
 		}
-		if current == nil {
+		if child == nil {
 			return dagrun.LiveRetry{}, liveRetryConflict(dagrun.LiveRetryOwnerGone)
 		}
+		if current.Status == ir.Running {
+			req.ChildAttempt = child.AttemptID
+		}
+		current = child
 	}
+	req.TargetAttempt = current.AttemptID
 	if err := checkWorker(current, attempt, "target"); err != nil {
 		return dagrun.LiveRetry{}, err
 	}
@@ -233,7 +240,7 @@ func waitForLiveRetry(ctx context.Context, inbox *persis.LiveRetryInbox, req dag
 		return dagrun.LiveRetry{}, err
 	}
 	defer func() {
-		if req.OwnerWorker == "" && (answer.State == dagrun.LiveRetryAccepted || answer.State == dagrun.LiveRetryRejected) {
+		if resultErr == nil && req.OwnerWorker == "" {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 			defer cancel()
 			_ = inbox.Delete(cleanup, req.Root, req.ID)
@@ -276,7 +283,11 @@ func waitForLiveRetry(ctx context.Context, inbox *persis.LiveRetryInbox, req dag
 				if errors.Is(err, persis.ErrConflict) {
 					continue
 				}
-				return answer, err
+				if err != nil {
+					// Reject can return its proposed state even when publication failed.
+					return dagrun.LiveRetry{}, err
+				}
+				return answer, nil
 			}
 		}
 	}

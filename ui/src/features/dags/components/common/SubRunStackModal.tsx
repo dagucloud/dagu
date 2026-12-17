@@ -8,6 +8,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import LoadingIndicator from '@/components/ui/loading-indicator';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useBoundedDAGRunDetails } from '@/features/dag-runs/hooks/useBoundedDAGRunDetails';
+import { usePageVisible } from '@/hooks/usePageVisible';
 import { shouldIgnoreKeyboardShortcuts } from '@/lib/keyboard-shortcuts';
 import { cn } from '@/lib/utils';
 import { ChevronRight, Loader2, Maximize2, Minimize2, X } from 'lucide-react';
@@ -101,7 +102,7 @@ type SubRunStackModalProps = {
   renderRun?: (
     run: components['schemas']['DAGRunDetails'],
     entry: SubRunStackEntry,
-    refresh: () => Promise<void>
+    refresh: (retriedAttemptId?: string) => Promise<void>
   ) => React.ReactNode;
 };
 
@@ -121,6 +122,7 @@ export function SubRunStackModal({
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
   const top = stack[stack.length - 1];
+  const visible = usePageVisible();
   const previousRef = React.useRef<
     components['schemas']['DAGRunDetails'] | null
   >(null);
@@ -137,7 +139,7 @@ export function SubRunStackModal({
         }
       : null,
     enabled: !!top,
-    pollIntervalMs: top ? 2000 : 0,
+    pollIntervalMs: top && visible ? 2000 : 0,
   });
 
   const fresh = data?.dagRunId === top?.dagRunId ? data : null;

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -17,6 +18,95 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/require"
 )
+
+// The worker publishes each terminal attempt before the parent receives its result.
+func TestParallelLiveRetryBetweenResults(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - name: work\n    run: echo child\n")}
+		parent := &ir.DAG{Name: "root", LocalDAGs: map[string]*ir.DAG{child.Name: child}}
+		runner := &delayedChildResults{results: make(chan ir.Status)}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ctx = runtime.NewContext(executor.WithSubWorkflowRunner(ctx, runner), parent, "root-run", "",
+			runtime.WithRootDAGRun(ir.NewDAGRunRef(parent.Name, "root-run")))
+		impl, err := executor.NewExecutor(ctx, ir.Step{
+			Name:           "fanout",
+			ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
+			SubDAG:         &ir.SubDAG{Name: child.Name},
+		})
+		require.NoError(t, err)
+		impl.(executor.ParallelExecutor).SetParamsList([]executor.RunParams{{RunID: "child-run", DAGName: child.Name}})
+		live := impl.(interface {
+			RetryLiveChild(context.Context, dagrun.LiveRetryDelivery) error
+		})
+		done := make(chan error, 1)
+		go func() { done <- impl.Run(ctx) }()
+
+		accepted := 0
+		submit := func(req dagrun.LiveRetry) chan error {
+			delivery := dagrun.LiveRetryDelivery{
+				Request: req,
+				Accept: func(context.Context) error {
+					accepted++
+					return nil
+				},
+			}
+			reply := make(chan error, 1)
+			go func() { reply <- live.RetryLiveChild(ctx, delivery) }()
+			synctest.Wait()
+			return reply
+		}
+
+		req := dagrun.LiveRetry{
+			ChildAttempt: "original", TargetAttempt: "original",
+			Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "fanout", RunID: "child-run"}}, Step: "work"},
+		}
+		first := submit(req)
+		require.Empty(t, first)
+		runner.results <- ir.Failed
+		require.NoError(t, <-first)
+
+		stale := submit(req)
+		require.NotEmpty(t, stale)
+		require.ErrorContains(t, <-stale, "child DAG-run child-run is running")
+
+		// A different leaf does not mean the immediate child finished.
+		req.Path.Hops = append(req.Path.Hops, dagrun.RetryHop{Step: "nested", RunID: "leaf-run"})
+		req.TargetAttempt = "leaf"
+		stale = submit(req)
+		require.NotEmpty(t, stale)
+		require.ErrorContains(t, <-stale, "child DAG-run child-run is running")
+
+		req.ChildAttempt = "retried"
+		next := submit(req)
+		require.Empty(t, next)
+		require.Equal(t, 1, accepted)
+		runner.results <- ir.Failed
+		require.NoError(t, <-next)
+		require.Equal(t, 2, accepted)
+		runner.results <- ir.Succeeded
+		require.NoError(t, <-done)
+	})
+}
+
+type delayedChildResults struct {
+	retryRecorder
+	results chan ir.Status
+}
+
+func (r *delayedChildResults) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
+	select {
+	case status := <-r.results:
+		return &ir.RunStatus{DAGRunID: req.RunID, Status: status}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (r *delayedChildResults) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
+	return r.Run(ctx, req.SubWorkflowRequest)
+}
 
 func TestParallelRetryPathReusesSiblings(t *testing.T) {
 	child := &ir.DAG{

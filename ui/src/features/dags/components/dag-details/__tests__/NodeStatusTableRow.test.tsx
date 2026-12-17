@@ -1078,6 +1078,7 @@ describe('NodeStatusTableRow', () => {
     'offers failed child step retries while the root run is running in the %s view (unsupported: %s)',
     async (view, unsupported) => {
       const user = userEvent.setup();
+      const refreshChild = vi.fn();
       const node = {
         step: { name: 'build' },
         status: NodeStatus.Failed,
@@ -1101,6 +1102,7 @@ describe('NodeStatusTableRow', () => {
             dagRunId: 'child-run',
             rootDAGRunName: 'root',
             rootDAGRunId: 'root-run',
+            attemptId: 'failed',
             finishedAt: '2026-10-01T00:01:00Z',
           }}
           view={view}
@@ -1112,7 +1114,7 @@ describe('NodeStatusTableRow', () => {
           <AppBarContext.Provider value={appBarValue}>
             <DAGRunContext.Provider
               value={{
-                refresh: vi.fn(),
+                refresh: refreshChild,
                 name: 'child',
                 dagRunId: 'child-run',
                 rootStatus: Status.Running,
@@ -1152,6 +1154,11 @@ describe('NodeStatusTableRow', () => {
         expect(retry).toHaveAttribute('data-disabled');
       } else {
         expect(retry).not.toHaveAttribute('data-disabled');
+        postMock.mockResolvedValueOnce({});
+        await user.click(retry);
+        const dialog = screen.getByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+        await waitFor(() => expect(refreshChild).toHaveBeenCalledWith('failed'));
       }
     }
   );

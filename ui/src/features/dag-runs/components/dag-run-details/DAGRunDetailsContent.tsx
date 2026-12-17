@@ -11,7 +11,7 @@ import DAGRunHeader from './DAGRunHeader';
 type DAGRunDetailsContentProps = {
   name: string;
   dagRun: components['schemas']['DAGRunDetails'];
-  refreshFn: () => void;
+  refreshFn: (retriedAttemptId?: string) => void;
   dagRunId?: string;
   initialTab?: StatusTab;
   activeTab?: StatusTab;
@@ -51,10 +51,13 @@ const DAGRunDetailsContent: React.FC<DAGRunDetailsContentProps> = ({
       enabled: isSubDAGRun,
       pollIntervalMs: isSubDAGRun ? 2000 : 0,
     });
-  const refresh = React.useCallback(() => {
-    refreshFn();
-    void refreshRootDAGRun();
-  }, [refreshFn, refreshRootDAGRun]);
+  const refresh = React.useCallback(
+    (retriedAttemptId?: string) => {
+      refreshFn(retriedAttemptId);
+      void refreshRootDAGRun();
+    },
+    [refreshFn, refreshRootDAGRun]
+  );
 
   return (
     <DAGRunContext.Provider

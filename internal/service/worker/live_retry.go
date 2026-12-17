@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc/status"
@@ -103,6 +105,7 @@ func (w *Worker) deliverLiveRetry(ctx context.Context, client liveRetryClient, o
 	if err != nil {
 		replyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
-		_, _ = transition(replyCtx, coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_REJECT, status.Convert(err).Message())
+		reason := stringutil.TruncUTF8Bytes(status.Convert(err).Message(), coordinator.MaxLiveRetryReasonBytes)
+		_, _ = transition(replyCtx, coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_REJECT, reason)
 	}
 }

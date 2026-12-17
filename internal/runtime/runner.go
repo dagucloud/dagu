@@ -340,13 +340,17 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		} else if plan.preserveRetryFailures && !r.isPartialSuccess(ctx, plan) {
 			var preservedFailure *Node
 			for _, node := range nodes {
-				if plan.inRetrySelection(node) || node.State().Status != ir.NodeFailed {
+				if plan.inRetrySelection(node) {
+					continue
+				}
+				status := node.State().Status
+				if status != ir.NodeFailed && status != ir.NodeAborted {
 					continue
 				}
 				if preservedFailure == nil {
 					preservedFailure = node
 				}
-				if !node.ShouldContinue(ctx) {
+				if status == ir.NodeAborted || !node.ShouldContinue(ctx) {
 					preservedFailure = node
 					break
 				}
@@ -354,7 +358,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			if preservedFailure != nil {
 				err := preservedFailure.Error()
 				if err == nil {
-					err = fmt.Errorf("step %q failed", preservedFailure.Name())
+					err = fmt.Errorf("step %q %s", preservedFailure.Name(), preservedFailure.State().Status)
 				}
 				r.setLastError(err)
 			}
@@ -2064,10 +2068,14 @@ func (r *Runner) isPartialSuccess(ctx context.Context, p *Plan) bool {
 	hasFailuresWithContinueOn := false
 	hasSuccessfulNodes := false
 
-	// First pass: check if any failed node is NOT allowed to continue
-	// If so, this is an error, not partial success
+	// Neither an abort preserved by a live retry nor a failure that was
+	// not allowed to continue can be a partial success.
 	for _, node := range p.Nodes() {
-		if node.State().Status == ir.NodeFailed {
+		status := node.State().Status
+		if status == ir.NodeAborted && p.preserveRetryFailures && !p.inRetrySelection(node) {
+			return false
+		}
+		if status == ir.NodeFailed {
 			if !node.ShouldContinue(ctx) {
 				// Found a failed node that was NOT allowed to continue
 				// This disqualifies the DAG from being partial success

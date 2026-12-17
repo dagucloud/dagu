@@ -109,7 +109,7 @@ export function SubRunView({
   /** A step to show when the run opens. */
   initialStep?: string;
   /** Called after a step action changed the run: the host reads it again. */
-  onChanged?(): void;
+  onChanged?(retriedAttemptId?: string): void;
 }): ReactElement {
   const dag = useMemo(() => dagOfRun(run), [run]);
   const overlay = useMemo(() => buildRunOverlay(run), [run]);
@@ -250,7 +250,7 @@ function SubRunActivity({
   run: DAGRunDetails;
   view: ActivityView;
   onViewChange(view: ActivityView): void;
-  onChanged?(): void;
+  onChanged?(retriedAttemptId?: string): void;
 }): ReactElement {
   const { ts } = useI18n();
   const fileName = usePageFile(run);
@@ -414,7 +414,7 @@ function RunStepPane({
   run: DAGRunDetails;
   node: ApiNode;
   onClose(): void;
-  onChanged?(): void;
+  onChanged?(retriedAttemptId?: string): void;
   /** Shows the agent sessions of the run, where a waiting agent is answered. */
   onOpenAgent(): void;
   /** Shows the node runs of the run. */

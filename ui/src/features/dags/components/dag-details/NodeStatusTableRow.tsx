@@ -582,6 +582,9 @@ function NodeStatusTableRow({
       dagRun={dagRun}
       stepName={node.step.name}
       disabled={retryDisabled || !canRetry}
+      onRetried={
+        rootRunning ? () => dagRunContext.refresh(dagRun.attemptId) : undefined
+      }
     />
   );
 

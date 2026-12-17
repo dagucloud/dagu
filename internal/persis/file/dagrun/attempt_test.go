@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -46,6 +47,32 @@ func TestAttempt_Open(t *testing.T) {
 	// Cleanup
 	err = att.Close(context.Background())
 	assert.NoError(t, err)
+}
+
+func TestAbortDuringRunRemoval(t *testing.T) {
+	t.Parallel()
+	run := DAGRun{baseDir: filepath.Join(t.TempDir(), "run")}
+	att, err := run.CreateAttempt(t.Context(), persis.NewUTC(time.Now()), nil, "")
+	require.NoError(t, err)
+
+	synctest.Test(t, func(t *testing.T) {
+		_, unlock, err := att.LockCancellation(t.Context())
+		require.NoError(t, err)
+		defer unlock()
+
+		stopped := make(chan error, 1)
+		go func() { stopped <- att.Abort(t.Context()) }()
+		synctest.Wait()
+		select {
+		case err := <-stopped:
+			t.Fatalf("stop did not wait for live retry authorization: %v", err)
+		default:
+		}
+
+		require.NoError(t, fileutil.RemoveAll(run.baseDir))
+		require.ErrorIs(t, <-stopped, os.ErrNotExist)
+		require.NoDirExists(t, run.baseDir)
+	})
 }
 
 func TestAttempt_OpenRejectsCorruptDAGDefinition(t *testing.T) {

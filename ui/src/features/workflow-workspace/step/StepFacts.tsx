@@ -83,7 +83,7 @@ export interface StepFactsProps {
   node: ApiNode | undefined;
   onOpenLogs?(t: StepRunTarget): void;
   /** Called after a step action changed the sub-run of the target. */
-  onRunChanged?(): void;
+  onRunChanged?(retriedAttemptId?: string): void;
   /**
    * Shows the node runs of the run. Without it, a step of the selected run
    * opens the Nodes tab of the dock, and a step of a sub-run offers none.

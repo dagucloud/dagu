@@ -35,14 +35,11 @@ func (e *parallelExecutor) RetryLiveChild(ctx context.Context, delivery dagrun.L
 	}
 }
 
-func (e *parallelExecutor) observedChildCompletion(runID string) bool {
-	e.lock.Lock()
-	defer e.lock.Unlock()
-	_, missing := e.noResult[runID]
-	return e.results[runID] != nil || missing
-}
+// Each busy child maps to the request that started its retry, or nil for an
+// ordinary attempt. The worker's result need not carry an attempt ID.
+type busyChildren map[string]*dagrun.LiveRetry
 
-func (e *parallelExecutor) scheduleLiveChild(ctx context.Context, call liveChildRetry, pending []scheduledAttempt, busy map[string]struct{}) (scheduledAttempt, error) {
+func (e *parallelExecutor) scheduleLiveChild(ctx context.Context, call liveChildRetry, pending []scheduledAttempt, busy busyChildren) (scheduledAttempt, error) {
 	req := call.delivery.Request
 	hop, ok := req.Path.Current()
 	if e.nodes != nil || !ok || hop.Step != e.step.Name || e.cancelled() || ctx.Err() != nil || call.ctx.Err() != nil {

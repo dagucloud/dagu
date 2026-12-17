@@ -5005,7 +5005,7 @@ paths:
                 subDAGRunId:
                   allOf:
                     - $ref: "#/components/schemas/DAGRunId"
-                    - description: "Optional. Identifies the persisted child DAG-run containing stepName. Use the root DAG-run ID in the URL and in dagRunId."
+                    - description: "Optional. Identifies the persisted child DAG-run containing the step to retry. Requires stepName. Use the root DAG-run ID in the URL and in dagRunId."
               not:
                 allOf:
                   - anyOf:

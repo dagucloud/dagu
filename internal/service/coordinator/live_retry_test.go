@@ -20,7 +20,56 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+type slowRetryCollection struct {
+	persis.Collection
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (c slowRetryCollection) List(ctx context.Context, q persis.ListQuery) (*persis.Page, error) {
+	close(c.started)
+	<-c.resume
+	return c.Collection.List(ctx, q)
+}
+
+func TestLiveRetryProjectScans(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	slow := slowRetryCollection{file.NewCollection(t.TempDir()), make(chan struct{}), make(chan struct{})}
+	defaults := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{LiveRetries: slow})
+	project := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{LiveRetries: file.NewCollection(t.TempDir())})
+	recipient := liveRetryRecipient{"worker", ir.NewDAGRunRef("root", "run")}
+	req := dagrun.LiveRetry{ID: uuid.NewString(), Root: recipient.root, OwnerWorker: recipient.worker, State: dagrun.LiveRetryPending}
+	require.NoError(t, project.LiveRetryInbox().Create(ctx, req))
+	other := context.WithValue(ctx, scopedStoresKey{}, scopedStores{scope: dispatch.ProjectScope{ID: "other"}, stores: &ProjectStores{DAGRunRepository: project}})
+
+	var cache liveRetryCache
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cache.pending(ctx, defaults.LiveRetryInbox(), recipient)
+	}()
+	<-slow.started
+	defer func() {
+		close(slow.resume)
+		<-done
+	}()
+	ready := make(chan []dagrun.LiveRetry, 1)
+	go func() {
+		ready <- cache.pending(other, project.LiveRetryInbox(), recipient)
+	}()
+	select {
+	case got := <-ready:
+		require.Len(t, got, 1)
+		require.Equal(t, req.ID, got[0].ID)
+	case <-time.After(time.Second):
+		t.Fatal("a slow inbox blocked a different project's heartbeat")
+	}
+}
 
 func TestLiveRetryCarrierAndStop(t *testing.T) {
 	t.Parallel()
@@ -116,6 +165,24 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 			DagName: ref.Name, DagRunId: ref.ID, RootDagRunName: root.Name, RootDagRunId: root.ID, AttemptKey: key,
 		}
 	}
+	stale := time.Now().Add(-time.Hour).UnixMilli()
+	for _, lease := range []dispatch.DAGRunLease{
+		{AttemptKey: "stale-lease", WorkerID: "worker", LastHeartbeatAt: stale},
+		{AttemptKey: "foreign-lease", WorkerID: "other", LastHeartbeatAt: now},
+	} {
+		lease.Root, lease.DAGRun, lease.AttemptID, lease.ClaimedAt = root, carrier, carrierID, lease.LastHeartbeatAt
+		require.NoError(t, leases.Upsert(ctx, lease))
+	}
+	invalid := []*coordinatorv1.RunningTask{
+		running(sibling, "carrier-lease"), running(carrier, "missing-lease"),
+		running(carrier, "stale-lease"), running(carrier, "foreign-lease"),
+	}
+	require.Empty(t, h.liveRetryOffers(ctx, "worker", true, invalid))
+	h.liveRetryOffers(ctx, "worker", false, invalid)
+	untouched, err := inbox.Get(ctx, root, local.ID)
+	require.NoError(t, err)
+	require.Equal(t, dagrun.LiveRetryPending, untouched.State)
+
 	for _, tasks := range [][]*coordinatorv1.RunningTask{
 		{running(sibling, "sibling-lease"), running(carrier, "carrier-lease")},
 		{running(carrier, "carrier-lease"), running(sibling, "sibling-lease")},
@@ -169,7 +236,7 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 		}
 		return stopErr
 	})
-	err := transition(beforePublish, pending.ID, "carrier-lease", accept)
+	err = transition(beforePublish, pending.ID, "carrier-lease", accept)
 	require.NoError(t, stopErr)
 	require.ErrorContains(t, err, "stopping")
 	answer, err := inbox.Get(ctx, root, pending.ID)
@@ -179,5 +246,8 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 	// A stop after authorization does not turn a committed delivery into a
 	// rejection or prevent the worker from replaying a lost response.
 	require.NoError(t, transition(ctx, local.ID, "carrier-lease", accept))
+	require.Equal(t, codes.FailedPrecondition, status.Code(transition(ctx, pending.ID, "carrier-lease", confirm)))
+	writeFailure := persis.WithWriteGuard(ctx, func() error { return errors.New("storage unavailable") })
+	require.Equal(t, codes.Unavailable, status.Code(transition(writeFailure, local.ID, "carrier-lease", confirm)))
 	require.NoError(t, transition(ctx, local.ID, "carrier-lease", confirm))
 }

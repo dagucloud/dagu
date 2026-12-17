@@ -172,6 +172,107 @@ describe('useBoundedDAGRunDetails', () => {
     expect(fetchDAGRunDetailsMock).toHaveBeenCalledTimes(2);
   });
 
+  it('follows an accepted child retry past a stale failure until the next attempt', async () => {
+    const failed = {
+      dagRunId: 'child',
+      status: Status.Failed,
+      attemptId: 'old',
+    };
+    fetchDAGRunDetailsMock.mockResolvedValue(failed);
+    const { result } = renderHook(() =>
+      useBoundedDAGRunDetails({
+        target: createTarget({
+          parentName: 'root',
+          parentDAGRunId: 'root-id',
+          subDAGRunId: 'child',
+        }),
+        pollIntervalMs: 2000,
+      })
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => result.current.refresh('old'));
+    expect(result.current.data?.attemptId).toBe('old');
+    fetchDAGRunDetailsMock.mockResolvedValue({ ...failed, attemptId: 'new' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(result.current.data?.attemptId).toBe('new');
+    fetchDAGRunDetailsMock.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(fetchDAGRunDetailsMock).not.toHaveBeenCalled();
+  });
+
+  it('reads the retried child when the tab returns after polling was paused', async () => {
+    const failed = {
+      dagRunId: 'child',
+      status: Status.Failed,
+      attemptId: 'old',
+    };
+    fetchDAGRunDetailsMock.mockResolvedValue(failed);
+    const target = createTarget({
+      parentName: 'root',
+      parentDAGRunId: 'root-id',
+      subDAGRunId: 'child',
+    });
+    const { result, rerender } = renderHook(
+      (pollIntervalMs) => useBoundedDAGRunDetails({ target, pollIntervalMs }),
+      { initialProps: 2000 }
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => result.current.refresh('old'));
+    rerender(0);
+    fetchDAGRunDetailsMock.mockClear().mockResolvedValue({
+      ...failed,
+      attemptId: 'new',
+      status: Status.Success,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(fetchDAGRunDetailsMock).not.toHaveBeenCalled();
+    rerender(2000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(result.current.data?.status).toBe(Status.Success);
+  });
+
+  it('bounds fallback reads if the accepted child attempt never appears', async () => {
+    fetchDAGRunDetailsMock.mockResolvedValue({
+      dagRunId: 'child',
+      status: Status.Failed,
+      attemptId: 'old',
+    });
+    const { result } = renderHook(() =>
+      useBoundedDAGRunDetails({
+        target: createTarget({
+          parentName: 'root',
+          parentDAGRunId: 'root-id',
+          subDAGRunId: 'child',
+        }),
+        pollIntervalMs: 2000,
+      })
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => result.current.refresh('old'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+    fetchDAGRunDetailsMock.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(fetchDAGRunDetailsMock).not.toHaveBeenCalled();
+  });
+
   it('stops polling after a terminal fallback result', async () => {
     dagRunSSEState.current = {
       data: null,

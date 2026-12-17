@@ -160,7 +160,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 
 	pending := make([]scheduledAttempt, 0, len(e.runParamsList))
 	pendingSet := make(map[string]struct{}, len(e.runParamsList))
-	busyRuns := make(map[string]struct{}, len(e.runParamsList))
+	busyRuns := make(busyChildren, len(e.runParamsList))
 	path := runctx.GetContext(ctx).RetryPath
 	hop, targeted := path.Current()
 	targeted = targeted && hop.Step == e.step.Name
@@ -231,7 +231,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			attempt := pending[idx]
 			pending = append(pending[:idx], pending[idx+1:]...)
 			delete(pendingSet, pendingAttemptKey(attempt))
-			busyRuns[attempt.runParams.RunID] = struct{}{}
+			busyRuns[attempt.runParams.RunID] = attempt.liveRetry
 			inFlight++
 			e.noteNodeStart(attempt.runParams.RunID)
 
@@ -323,12 +323,13 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			}
 
 		case call := <-e.liveRetries:
-			hop, _ := call.delivery.Request.Path.Current()
-			_, busy := busyRuns[hop.RunID]
-			if busy && !e.observedChildCompletion(hop.RunID) {
-				// A worker can publish the terminal attempt before the
-				// parent's result poll returns it. Decide after processing
-				// that result, including any automatic retry it schedules.
+			req := &call.delivery.Request
+			hop, _ := req.Path.Current()
+			active, busy := busyRuns[hop.RunID]
+			// Admission saw a terminal child. If it saw the same attempt
+			// that triggered the running retry, reject it as still busy.
+			// Otherwise wait for the worker's result and any automatic retry.
+			if busy && (active == nil || active.ChildAttempt != req.ChildAttempt) {
 				if previous, waiting := waitingLiveRetries[hop.RunID]; waiting && previous.ctx.Err() == nil {
 					call.reply <- fmt.Errorf("child DAG-run %s already has a retry pending", hop.RunID)
 				} else {
@@ -691,7 +692,7 @@ func pendingAttemptKey(attempt scheduledAttempt) string {
 func nextRunnableAttemptIndex(
 	pending []scheduledAttempt,
 	now time.Time,
-	busyRuns map[string]struct{},
+	busyRuns busyChildren,
 ) int {
 	bestIdx := -1
 	for i, attempt := range pending {
@@ -710,7 +711,7 @@ func nextRunnableAttemptIndex(
 
 func nextPendingDelay(
 	pending []scheduledAttempt,
-	busyRuns map[string]struct{},
+	busyRuns busyChildren,
 	now time.Time,
 ) (time.Duration, bool) {
 	var (

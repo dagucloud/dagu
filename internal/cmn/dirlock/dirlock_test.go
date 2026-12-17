@@ -67,6 +67,20 @@ func TestWindowsBusyFileErrorIsLockConflict(t *testing.T) {
 func TestTryLock(t *testing.T) {
 	tmpDir := t.TempDir()
 
+	t.Run("RequireExistingDir", func(t *testing.T) {
+		dir := filepath.Join(tmpDir, "missing")
+		lock := New(dir, &LockOptions{RequireExistingDir: true})
+		require.ErrorIs(t, lock.TryLock(), os.ErrNotExist)
+		require.NoDirExists(t, dir)
+
+		creator := New(dir, nil)
+		require.NoError(t, creator.TryLock())
+		require.ErrorIs(t, lock.TryLock(), ErrLockConflict)
+		require.NoError(t, creator.Unlock())
+		require.NoError(t, lock.TryLock())
+		require.NoError(t, lock.Unlock())
+	})
+
 	t.Run("AcquireLockSuccessfully", func(t *testing.T) {
 		lock := New(tmpDir, nil)
 

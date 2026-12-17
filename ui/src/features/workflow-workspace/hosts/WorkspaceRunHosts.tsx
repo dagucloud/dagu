@@ -79,13 +79,13 @@ async function parentsOf(
 const renderSubRun = (
   run: components['schemas']['DAGRunDetails'],
   entry: SubRunStackEntry,
-  refresh: () => Promise<void>
+  refresh: (retriedAttemptId?: string) => Promise<void>
 ) => (
   <SubRunView
     key={run.dagRunId}
     run={run}
     initialStep={entry.step}
-    onChanged={() => void refresh()}
+    onChanged={refresh}
   />
 );
 

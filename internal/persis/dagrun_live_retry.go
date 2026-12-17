@@ -5,6 +5,7 @@ package persis
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -54,13 +55,18 @@ func (s *LiveRetryInbox) Create(ctx context.Context, req dagrun.LiveRetry) error
 }
 
 func (s *LiveRetryInbox) Get(ctx context.Context, root ir.DAGRunRef, id string) (dagrun.LiveRetry, error) {
-	record, err := s.records.Get(ctx, liveRetryPrefix(root)+id)
+	req, _, err := s.read(ctx, liveRetryPrefix(root)+id)
+	return req, err
+}
+
+func (s *LiveRetryInbox) read(ctx context.Context, key string) (dagrun.LiveRetry, *Record, error) {
+	record, err := s.records.Get(ctx, key)
 	if err != nil {
-		return dagrun.LiveRetry{}, err
+		return dagrun.LiveRetry{}, nil, err
 	}
 	var req dagrun.LiveRetry
 	err = json.Unmarshal(record.Data, &req)
-	return req, err
+	return req, record, err
 }
 
 func (s *LiveRetryInbox) Delete(ctx context.Context, root ir.DAGRunRef, id string) error {
@@ -92,21 +98,19 @@ func (s *LiveRetryInbox) Confirm(ctx context.Context, root ir.DAGRunRef, id, wor
 	return err
 }
 
-func (s *LiveRetryInbox) transition(ctx context.Context, root ir.DAGRunRef, id, worker, carrier string, from, to dagrun.LiveRetryState, reason string, check func(dagrun.LiveRetry) error, lock func(dagrun.LiveRetry) (func() error, func(), error)) (dagrun.LiveRetry, error) {
+type liveRetryLock func(dagrun.LiveRetry) (func() error, func(), error)
+
+func (s *LiveRetryInbox) transition(ctx context.Context, root ir.DAGRunRef, id, worker, carrier string, from, to dagrun.LiveRetryState, reason string, check func(dagrun.LiveRetry) error, lock liveRetryLock) (dagrun.LiveRetry, error) {
 	key := liveRetryPrefix(root) + id
-	record, err := s.records.Get(ctx, key)
+	req, record, err := s.read(ctx, key)
 	if err != nil {
-		return dagrun.LiveRetry{}, err
-	}
-	var req dagrun.LiveRetry
-	if err := json.Unmarshal(record.Data, &req); err != nil {
 		return dagrun.LiveRetry{}, err
 	}
 	if req.OwnerWorker != worker || (from != dagrun.LiveRetryPending && (to != dagrun.LiveRetryRejected || carrier != "") && req.CarrierAttemptKey != carrier) {
 		return req, ErrConflict
 	}
 	if req.State == to && req.CarrierAttemptKey == carrier && replayLiveRetryTransition(req, to) {
-		return req, nil
+		return req, s.replay(ctx, record, req)
 	}
 	if req.State != from {
 		return req, ErrConflict
@@ -133,26 +137,52 @@ func (s *LiveRetryInbox) transition(ctx context.Context, root ir.DAGRunRef, id, 
 		return req, err
 	}
 	req.State, req.Reason = to, reason
-	next, err := json.Marshal(req)
-	if err != nil {
-		return req, err
+	err = s.publish(ctx, record, req, check, lock)
+	if errors.Is(err, ErrConflict) && to != dagrun.LiveRetryRejected {
+		current, record, readErr := s.read(ctx, key)
+		if readErr == nil && current.State == to && current.OwnerWorker == worker &&
+			current.CarrierAttemptKey == carrier && replayLiveRetryTransition(current, to) {
+			return current, s.replay(ctx, record, current)
+		}
 	}
-	if to == dagrun.LiveRetryClaimed || to == dagrun.LiveRetryAuthorized {
-		var unlock func()
-		defer func() {
-			if unlock != nil {
-				unlock()
-			}
-		}()
-		original := ctx
-		ctx = WithWriteGuard(ctx, func() error {
+	return req, err
+}
+
+func (s *LiveRetryInbox) replay(ctx context.Context, record *Record, req dagrun.LiveRetry) error {
+	if req.State != dagrun.LiveRetryAuthorized {
+		return nil
+	}
+	// A visible authorization may still be waiting for directory sync.
+	// Replay the write durably without repeating the admission decision.
+	return s.publish(ctx, record, req, nil, nil)
+}
+
+func (s *LiveRetryInbox) publish(ctx context.Context, record *Record, req dagrun.LiveRetry, check func(dagrun.LiveRetry) error, lock liveRetryLock) error {
+	to := req.State
+	var revision string
+	if to == dagrun.LiveRetryAuthorized {
+		// A failed writer can withdraw only its own publication, never a
+		// concurrent replay that succeeded for the same worker and carrier.
+		revision = rand.Text()
+	}
+	next, err := json.Marshal(struct {
+		dagrun.LiveRetry
+		Revision string `json:"revision,omitempty"`
+	}{req, revision})
+	if err != nil {
+		return err
+	}
+	var unlock func()
+	writeCtx := ctx
+	if to == dagrun.LiveRetryClaimed || lock != nil {
+		writeCtx = WithWriteGuard(ctx, func() error {
 			// Windows may retry a rename. Release the locks from the failed
 			// publication before running the caller's guard again.
 			if unlock != nil {
 				unlock()
 				unlock = nil
 			}
-			if err := CheckWriteGuard(original); err != nil {
+			if err := CheckWriteGuard(ctx); err != nil {
 				return err
 			}
 			if lock != nil {
@@ -175,18 +205,21 @@ func (s *LiveRetryInbox) transition(ctx context.Context, root ir.DAGRunRef, id, 
 			if to == dagrun.LiveRetryAuthorized && !now.Before(req.DecisionDeadline) {
 				return errors.New(dagrun.LiveRetryOwnerGone)
 			}
-			return original.Err()
+			return ctx.Err()
 		})
 	}
-	err = s.records.CompareAndSwap(ctx, key, record.Data, next)
-	if errors.Is(err, ErrConflict) && to != dagrun.LiveRetryRejected {
-		current, readErr := s.Get(ctx, root, id)
-		if readErr == nil && current.State == to && current.OwnerWorker == worker &&
-			current.CarrierAttemptKey == carrier && replayLiveRetryTransition(current, to) {
-			return current, nil
-		}
+	err = s.records.CompareAndSwap(writeCtx, record.ID, record.Data, next)
+	if unlock != nil {
+		unlock()
 	}
-	return req, err
+	if err != nil && to == dagrun.LiveRetryAuthorized && !errors.Is(err, ErrConflict) {
+		// Rename may have succeeded before sync failed. Restore the prior
+		// claim for owner rejection, but never report a failed write as success.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = s.records.CompareAndSwap(cleanup, record.ID, next, record.Data)
+	}
+	return err
 }
 
 func replayLiveRetryTransition(req dagrun.LiveRetry, to dagrun.LiveRetryState) bool {

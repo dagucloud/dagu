@@ -1945,6 +1945,8 @@ export const baseJapanese = {
   'Retry this step?': 'このステップを再試行しますか？',
   'Retry unavailable while the DAG run is running.':
     'DAG 実行が実行中のため再試行できません。',
+  'Scheduling could not be confirmed. Check the child run before retrying again.':
+    'スケジュールの登録を確認できませんでした。再試行する前に子 DAG の実行状況を確認してください。',
   'This step does not support retry while the root DAG run is running.':
     'ルート DAG の実行中は、このステップを再試行できません。',
   'Retry this step inside the running root DAG run.':

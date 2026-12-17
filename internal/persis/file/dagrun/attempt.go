@@ -827,9 +827,12 @@ func (att *Attempt) LockCancellation(ctx context.Context) (held func() error, un
 	if _, err := os.Stat(dir); err != nil {
 		return nil, nil, err
 	}
-	// The lock lives beside the attempt, so a concurrent removal cannot
-	// recreate the attempt directory when the lock is acquired.
-	lock := dirlock.New(filepath.Join(filepath.Dir(dir), ".cancel-lock"), nil)
+	// Create only the lock target, never the run if removal won the race.
+	lockDir := filepath.Join(filepath.Dir(dir), ".cancel-lock")
+	if err := os.Mkdir(lockDir, 0750); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, nil, err
+	}
+	lock := dirlock.New(lockDir, &dirlock.LockOptions{RequireExistingDir: true})
 	if err := lock.Lock(ctx); err != nil {
 		return nil, nil, err
 	}
