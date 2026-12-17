@@ -19,6 +19,57 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLiveRetryDuplicate(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	open := func() *persis.LiveRetryInbox {
+		return testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{
+			LiveRetries: file.NewCollection(filepath.Join(dir, ".live-retries")),
+		}).LiveRetryInbox()
+	}
+	first, second := open(), open()
+	req := dagrun.LiveRetry{
+		ID: "first", State: dagrun.LiveRetryPending, Root: ir.NewDAGRunRef("root", "run"),
+		Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{RunID: "child"}}, Step: "work"},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := waitForLiveRetry(ctx, first, req)
+		done <- err
+	}()
+	require.Eventually(t, func() bool {
+		_, err := second.Get(t.Context(), req.Root, req.ID)
+		return err == nil
+	}, 3*time.Second, 10*time.Millisecond)
+
+	duplicate := req
+	duplicate.ID, duplicate.OwnerWorker, duplicate.IncludeDownstream = "duplicate", "worker", true
+	checkDuplicate := func() {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := waitForLiveRetry(ctx, second, duplicate)
+		var conflict *Error
+		require.ErrorAs(t, err, &conflict)
+		require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
+		_, err = first.Get(t.Context(), req.Root, duplicate.ID)
+		require.ErrorIs(t, err, persis.ErrNotFound)
+	}
+	checkDuplicate()
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	// A disconnected HTTP caller does not withdraw an owner's offer.
+	checkDuplicate()
+	_, err := first.Reject(t.Context(), req.Root, req.ID, "", dagrun.LiveRetryPending, dagrun.LiveRetryOwnerGone)
+	require.NoError(t, err)
+	// A different owner can take the next request immediately.
+	duplicate.State = dagrun.LiveRetryAccepted
+	answer, err := waitForLiveRetry(t.Context(), second, duplicate)
+	require.NoError(t, err)
+	require.Equal(t, dagrun.LiveRetryAccepted, answer.State)
+}
+
 func TestWaitForLiveRetryDeadlines(t *testing.T) {
 	t.Parallel()
 	for _, state := range []dagrun.LiveRetryState{dagrun.LiveRetryPending, dagrun.LiveRetryClaimed, dagrun.LiveRetryAuthorized} {

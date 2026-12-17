@@ -37,7 +37,7 @@ func liveRetryPrefix(root ir.DAGRunRef) string {
 	return fmt.Sprintf("%x/", sha256.Sum256([]byte(root.Name+"\x00"+root.ID)))
 }
 
-func (s *LiveRetryInbox) Create(ctx context.Context, req dagrun.LiveRetry) error {
+func setLiveRetryDeadlines(req *dagrun.LiveRetry) {
 	if req.CreatedAt.IsZero() {
 		req.CreatedAt = time.Now().UTC()
 	}
@@ -47,6 +47,11 @@ func (s *LiveRetryInbox) Create(ctx context.Context, req dagrun.LiveRetry) error
 	if req.DecisionDeadline.IsZero() {
 		req.DecisionDeadline = req.PickupDeadline.Add(dagrun.LiveRetryDecisionWindow)
 	}
+}
+
+// Create stores a request as given. API callers use Submit for admission.
+func (s *LiveRetryInbox) Create(ctx context.Context, req dagrun.LiveRetry) error {
+	setLiveRetryDeadlines(&req)
 	data, err := json.Marshal(req)
 	if err != nil {
 		return err

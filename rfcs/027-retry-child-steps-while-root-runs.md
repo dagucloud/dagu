@@ -167,6 +167,14 @@ request takes.
 **The inbox.** The API writes a request record to a small collection in the
 DAG-run store, the store that holds the abort flag a stop writes.
 
+At most eight requests can be pending per root, and only one per child
+run and step. Concurrent submissions beyond either limit receive HTTP
+409 before they enter the inbox. The limit is shared by frontends and
+does not depend on the owner or retry options. A terminal decision frees
+capacity, including for a replacement owner. Disconnecting does not
+withdraw an outstanding request. An abandoned reservation expires at
+the end of the confirmation window.
+
 | Field | Meaning |
 | --- | --- |
 | `id` | Request ID |
@@ -288,8 +296,12 @@ an ended owner attempt.
 - **Coordinator.** One inbox listing per second, shared by every worker's
   heartbeat. A heartbeat response grows only while a request for that worker
   is pending.
-- **API.** Per click, reads the statuses on the path and an inbox record at
-  most four times per second for about 20 seconds. A request through a
+- **API.** Per click, reads the statuses on the path. Admission and release
+  each read and conditionally update one shared record per root (under
+  2 KiB). On contention, admission checks at most eight request IDs per
+  attempt, with at most eight attempts and no directory listing. Each
+  admitted request reads an inbox record at most four times per second for
+  about 20 seconds per owner, with at most one owner change. A request through a
   finished distributed child also reads live worker presence once and the
   stored definition of each such child.
 - **Growth.** Worker decisions and abandoned requests expire after ten

@@ -236,11 +236,19 @@ func checkFinishedLiveRetryRun(status *ir.DAGRunStatus, invocation string) error
 }
 
 func waitForLiveRetry(ctx context.Context, inbox *persis.LiveRetryInbox, req dagrun.LiveRetry) (answer dagrun.LiveRetry, resultErr error) {
-	if err := inbox.Create(ctx, req); err != nil {
+	release, err := inbox.Submit(ctx, req)
+	if err != nil {
+		if errors.Is(err, persis.ErrLiveRetryPending) || errors.Is(err, persis.ErrLiveRetryLimit) {
+			return dagrun.LiveRetry{}, liveRetryConflict(err.Error())
+		}
 		return dagrun.LiveRetry{}, err
 	}
 	defer func() {
-		if resultErr == nil && req.OwnerWorker == "" {
+		if resultErr != nil {
+			return
+		}
+		release()
+		if req.OwnerWorker == "" {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 			defer cancel()
 			_ = inbox.Delete(cleanup, req.Root, req.ID)

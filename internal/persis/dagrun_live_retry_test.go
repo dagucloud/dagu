@@ -6,6 +6,7 @@ package persis_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -17,6 +18,143 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLiveRetryAdmission(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := t.TempDir()
+	open := func() *persis.LiveRetryInbox {
+		return testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{
+			LiveRetries: file.NewCollection(filepath.Join(dir, ".live-retries")),
+		}).LiveRetryInbox()
+	}
+	first, second := open(), open()
+	req := dagrun.LiveRetry{
+		ID: "first", Root: ir.NewDAGRunRef("root", "run"), State: dagrun.LiveRetryPending,
+		Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{RunID: "child"}}, Step: "work"},
+	}
+
+	// A second frontend must not publish another request for the same leaf
+	// through a different owner, even when both start with an empty inbox.
+	other := req
+	other.ID, other.OwnerWorker = "second", "worker"
+	other.Path.Hops = []dagrun.RetryHop{{RunID: "middle"}, {RunID: "child"}}
+	start, errs := make(chan struct{}), make(chan error, 2)
+	for inbox, request := range map[*persis.LiveRetryInbox]dagrun.LiveRetry{first: req, second: other} {
+		go func() {
+			<-start
+			_, err := inbox.Submit(ctx, request)
+			errs <- err
+		}()
+	}
+	close(start)
+	a, b := <-errs, <-errs
+	if a != nil {
+		a, b = b, a
+	}
+	require.NoError(t, a)
+	require.ErrorIs(t, b, persis.ErrLiveRetryPending)
+	pending, err := second.Pending(ctx, req.Root)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+
+	// One step name on different child runs must not collide. Eight
+	// outstanding requests exhaust only this root's capacity.
+	for i := 1; i < 8; i++ {
+		child := req
+		child.ID = fmt.Sprintf("request-%d", i)
+		child.Path.Hops = []dagrun.RetryHop{{RunID: fmt.Sprintf("child-%d", i)}}
+		_, err := first.Submit(ctx, child)
+		require.NoError(t, err)
+	}
+	next := req
+	next.ID, next.Path.Step = "next", "other"
+	_, err = second.Submit(ctx, next)
+	require.ErrorIs(t, err, persis.ErrLiveRetryLimit)
+	_, err = first.Get(ctx, req.Root, next.ID)
+	require.ErrorIs(t, err, persis.ErrNotFound)
+	isolated := next
+	isolated.Root.ID = "other"
+	_, err = second.Submit(ctx, isolated)
+	require.NoError(t, err)
+
+	// The first waiter vanished. A terminal record frees room even when
+	// it is retained for replay, but a claim is still outstanding.
+	_, err = first.Claim(ctx, req.Root, "request-1", "", "")
+	require.NoError(t, err)
+	_, err = second.Submit(ctx, next)
+	require.ErrorIs(t, err, persis.ErrLiveRetryLimit)
+	_, err = first.RejectClaim(ctx, req.Root, "request-1", "", "", "owner stopped")
+	require.NoError(t, err)
+	_, err = second.Submit(ctx, next)
+	require.NoError(t, err)
+}
+
+func TestLiveRetryAdmissionExpiry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := t.TempDir()
+	inbox := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{
+		LiveRetries: file.NewCollection(filepath.Join(dir, ".live-retries")),
+	}).LiveRetryInbox()
+	req := dagrun.LiveRetry{
+		ID: "expired", Root: ir.NewDAGRunRef("root", "run"), State: dagrun.LiveRetryPending,
+		Path:      dagrun.RetryPath{Hops: []dagrun.RetryHop{{RunID: "child"}}, Step: "work"},
+		CreatedAt: time.Now().Add(-time.Minute),
+	}
+	release, err := inbox.Submit(ctx, req)
+	require.NoError(t, err)
+	req.ID, req.CreatedAt = "current", time.Time{}
+	_, err = inbox.Submit(ctx, req)
+	require.NoError(t, err)
+	release() // A late waiter cannot free a replacement's slot.
+	req.ID = "duplicate"
+	_, err = inbox.Submit(ctx, req)
+	require.ErrorIs(t, err, persis.ErrLiveRetryPending)
+}
+
+type failingRetryCreate struct {
+	persis.Collection
+	publish bool
+}
+
+func (c failingRetryCreate) Create(ctx context.Context, rec *persis.Record) error {
+	if filepath.Base(rec.ID) != "failing" {
+		return c.Collection.Create(ctx, rec)
+	}
+	if c.publish {
+		if err := c.Collection.Create(ctx, rec); err != nil {
+			return err
+		}
+	}
+	return errors.New("retry write failed")
+}
+
+func TestLiveRetryAdmissionFailure(t *testing.T) {
+	t.Parallel()
+	for _, publish := range []bool{false, true} {
+		t.Run(fmt.Sprintf("published=%t", publish), func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			inbox := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{
+				LiveRetries: failingRetryCreate{file.NewCollection(filepath.Join(dir, ".live-retries")), publish},
+			}).LiveRetryInbox()
+			req := dagrun.LiveRetry{
+				ID: "failing", Root: ir.NewDAGRunRef("root", "run"), State: dagrun.LiveRetryPending,
+				Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{RunID: "child"}}, Step: "work"},
+			}
+			_, err := inbox.Submit(ctx, req)
+			require.ErrorContains(t, err, "retry write failed")
+			req.ID = "replacement"
+			_, err = inbox.Submit(ctx, req)
+			if publish {
+				require.ErrorIs(t, err, persis.ErrLiveRetryPending)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
 
 func TestLiveRetryClaimRace(t *testing.T) {
 	t.Parallel()
