@@ -495,7 +495,6 @@ func TestStepOutputURLSafety(t *testing.T) {
 		{"https://", false},
 	} {
 		t.Run(tc.value, func(t *testing.T) {
-			assert.Equal(t, tc.want, safeStepOutputURL(tc.value))
 			node := stepOutputsNode("submit", "submit", map[string]any{"job": tc.value})
 			node.Step.Outputs = []ir.StepOutputDeclaration{
 				{Name: "job", Type: ir.StepDeclaredOutputTypeString, Display: "link"},

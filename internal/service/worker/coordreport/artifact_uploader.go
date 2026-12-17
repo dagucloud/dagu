@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -107,14 +108,37 @@ func (u *ArtifactUploader) openStream(ctx context.Context) (coordinatorv1.Coordi
 	return u.client.StreamArtifacts(ctx)
 }
 
+type artifactStreamOpener func(context.Context) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error)
+
+// FinalizeForeachHistory uploads the completed foreach tree using the same
+// file transfer and retry protocol as artifacts, with its own receiver.
+func (u *ArtifactUploader) FinalizeForeachHistory(ctx context.Context, attemptID, logDir string) error {
+	tree := filepath.Join(logDir, logpath.ForeachLogDirName)
+	if _, err := os.Stat(tree); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	client, ok := u.client.(coordinator.ForeachHistoryClient)
+	if !ok {
+		return errors.New("the coordinator client does not support foreach history")
+	}
+	return u.upload(ctx, tree, attemptID, true, func(ctx context.Context) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
+		return client.StreamForeachHistory(ctx, u.owner)
+	})
+}
+
 // UploadDir uploads every regular file under dir while preserving relative paths.
 func (u *ArtifactUploader) UploadDir(ctx context.Context, dir string) error {
 	if dir == "" {
 		return nil
 	}
 
-	attemptID := u.getAttemptID()
-	err := u.uploadDir(ctx, dir, attemptID)
+	return u.upload(ctx, dir, u.getAttemptID(), false, u.openStream)
+}
+
+func (u *ArtifactUploader) upload(ctx context.Context, dir, attemptID string, archive bool, open artifactStreamOpener) error {
+	err := u.uploadDir(ctx, dir, attemptID, archive, open)
 	if !isRetryableStreamError(err) {
 		return err
 	}
@@ -122,28 +146,39 @@ func (u *ArtifactUploader) UploadDir(ctx context.Context, dir string) error {
 	retryCtx, cancel := context.WithTimeout(ctx, finalDeliveryRetryTimeout)
 	defer cancel()
 	return backoff.Retry(retryCtx, func(ctx context.Context) error {
-		return u.uploadDir(ctx, dir, attemptID)
+		return u.uploadDir(ctx, dir, attemptID, archive, open)
 	}, finalDeliveryRetryPolicy(), isRetryableStreamError)
 }
 
-func (u *ArtifactUploader) uploadDir(ctx context.Context, dir, attemptID string) error {
+func (u *ArtifactUploader) uploadDir(ctx context.Context, dir, attemptID string, archive bool, open artifactStreamOpener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	seq := uint64(0)
+	var buf []byte
 	var stream coordinatorv1.CoordinatorService_StreamArtifactsClient
 	defer func() {
-		if stream != nil {
+		// Cancel an aborted archive so receivers that predate the archive
+		// marker cannot interpret a graceful EOF as a complete upload.
+		if stream != nil && !archive {
 			_ = stream.CloseSend()
 		}
 	}()
 
-	sendChunk := func(chunk *coordinatorv1.ArtifactChunk) error {
+	sendChunk := func(relPath string, data []byte, final, complete bool) error {
 		if stream == nil {
 			var err error
-			stream, err = u.openStream(ctx)
+			stream, err = open(ctx)
 			if err != nil {
 				return err
 			}
 		}
-		err := stream.Send(chunk)
+		seq++
+		err := stream.Send(&coordinatorv1.ArtifactChunk{
+			WorkerId: u.workerID, DagRunId: u.dagRunID, DagName: u.dagName,
+			RelativePath: relPath, Data: data, IsFinal: final, ArchiveComplete: complete, Sequence: seq,
+			RootDagRunName: u.rootRef.Name, RootDagRunId: u.rootRef.ID,
+			AttemptId: attemptID, OwnerCoordinatorId: u.owner.ID, AttemptKey: u.attemptKey(attemptID),
+		})
 		if errors.Is(err, io.EOF) {
 			if _, terminalErr := stream.CloseAndRecv(); terminalErr != nil {
 				return terminalErr
@@ -173,51 +208,26 @@ func (u *ArtifactUploader) uploadDir(ctx context.Context, dir, attemptID string)
 			}
 			defer func() { _ = file.Close() }()
 
-			buf := make([]byte, maxChunkSize)
+			if buf == nil {
+				buf = make([]byte, maxChunkSize)
+			}
 			for {
-				n, readErr := file.Read(buf)
+				n, readErr := io.ReadFull(file, buf)
 				if n > 0 {
-					seq++
-					chunk := &coordinatorv1.ArtifactChunk{
-						WorkerId:           u.workerID,
-						DagRunId:           u.dagRunID,
-						DagName:            u.dagName,
-						RelativePath:       relPath,
-						Data:               append([]byte(nil), buf[:n]...),
-						Sequence:           seq,
-						RootDagRunName:     u.rootRef.Name,
-						RootDagRunId:       u.rootRef.ID,
-						AttemptId:          attemptID,
-						OwnerCoordinatorId: u.owner.ID,
-						AttemptKey:         u.attemptKey(attemptID),
-					}
-					if err := sendChunk(chunk); err != nil {
+					if err := sendChunk(relPath, append([]byte(nil), buf[:n]...), false, false); err != nil {
 						return fmt.Errorf("send artifact chunk: %w", err)
 					}
 				}
 				if readErr == nil {
 					continue
 				}
-				if readErr != io.EOF {
+				if readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 					return fmt.Errorf("read artifact %s: %w", path, readErr)
 				}
 				break
 			}
 
-			seq++
-			if err := sendChunk(&coordinatorv1.ArtifactChunk{
-				WorkerId:           u.workerID,
-				DagRunId:           u.dagRunID,
-				DagName:            u.dagName,
-				RelativePath:       relPath,
-				IsFinal:            true,
-				Sequence:           seq,
-				RootDagRunName:     u.rootRef.Name,
-				RootDagRunId:       u.rootRef.ID,
-				AttemptId:          attemptID,
-				OwnerCoordinatorId: u.owner.ID,
-				AttemptKey:         u.attemptKey(attemptID),
-			}); err != nil {
+			if err := sendChunk(relPath, nil, true, false); err != nil {
 				return fmt.Errorf("send artifact final marker: %w", err)
 			}
 
@@ -231,6 +241,11 @@ func (u *ArtifactUploader) uploadDir(ctx context.Context, dir, attemptID string)
 	if stream == nil {
 		return nil
 	}
+	if archive {
+		if err := sendChunk("", nil, false, true); err != nil {
+			return fmt.Errorf("send archive completion marker: %w", err)
+		}
+	}
 
 	resp, err := stream.CloseAndRecv()
 	if err != nil {
@@ -238,6 +253,9 @@ func (u *ArtifactUploader) uploadDir(ctx context.Context, dir, attemptID string)
 	}
 	if resp != nil && resp.Error != "" {
 		return fmt.Errorf("artifact upload failed: %s", resp.Error)
+	}
+	if archive && !resp.GetArchiveComplete() {
+		return errors.New("coordinator did not confirm complete foreach archive")
 	}
 	return nil
 }

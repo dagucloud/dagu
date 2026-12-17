@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	gort "runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -431,4 +432,44 @@ func TestExpandItemsWithoutSecrets(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	assert.Equal(t, "git-value", items[0].value, "a DAG without step scope keeps Spec 069")
+}
+
+// An item's index and key can both stay the same when its value changes.
+func TestForeachExternalJobsStayWithTheirExpansion(t *testing.T) {
+	if gort.GOOS == "windows" {
+		t.Skip("fixture uses POSIX shell commands")
+	}
+	t.Parallel()
+	dir := t.TempDir()
+	ctx := runtime.NewContext(t.Context(), &ir.DAG{Name: "each"}, "run-1", "", runtime.WithDAGRunLogDir(dir))
+	e := &foreachExecutor{step: ir.Step{
+		Name: "each",
+		Foreach: &ir.ForeachConfig{
+			As: "item",
+			Steps: []ir.Step{{
+				Name: "body", TrackExternalJobs: true,
+				Script: `printf '{"provider":"batch","id":"%s","status":"done"}\n' '${foreach.item}' >> "$DAGU_EXTERNAL_JOBS_FILE"`,
+			}},
+		},
+	}}
+	e.SetStdout(io.Discard)
+	values := []string{"original", "replacement"}
+	for _, value := range values {
+		e.step.Foreach.Items = []any{value}
+		require.NoError(t, e.Run(ctx))
+	}
+	stepDir := logpath.ForeachStepDir(dir, e.step.Name, nil)
+	executions, _, err := logpath.ReadForeachExecutionPage(stepDir, 1)
+	require.NoError(t, err)
+	require.Len(t, executions, len(values))
+	for i, execution := range executions {
+		data, err := os.ReadFile(filepath.Join(logpath.ForeachExecutionDir(stepDir, execution.ID), "0", logpath.ForeachItemStatusFile))
+		require.NoError(t, err)
+		var item ir.ForeachItemStatus
+		require.NoError(t, json.Unmarshal(data, &item))
+		require.Zero(t, item.Index)
+		require.Equal(t, "0", item.Key)
+		require.Len(t, item.Steps[0].ExternalJobs, 1)
+		require.Equal(t, values[i], item.Steps[0].ExternalJobs[0].ID)
+	}
 }

@@ -1514,6 +1514,10 @@ func TestNormalizeRunDetailsIncludesStepsAndFailureDetails(t *testing.T) {
 	queuedAt := "2026-08-23T01:00:00Z"
 	params := `{"TARGET":"orders"}`
 	attemptID := "attempt-1"
+	jobs := []daguapi.ExternalJob{{
+		Provider: "batch", Id: "job-42", Status: "done", Url: new("https://jobs.example.test/42"),
+		RunAttemptId: &attemptID, ExecutionId: "execution-1", RetryCount: 1,
+	}}
 	raw := daguapi.GetDAGRunDetails200JSONResponse{
 		DagRunDetails: daguapi.DAGRunDetails{
 			Name:        "etl",
@@ -1527,11 +1531,13 @@ func TestNormalizeRunDetailsIncludesStepsAndFailureDetails(t *testing.T) {
 			Params:      &params,
 			Nodes: []daguapi.Node{
 				{
-					Step:        daguapi.Step{Name: "extract"},
-					Status:      4,
-					StatusLabel: "finished",
-					StartedAt:   "2026-08-23T01:00:05Z",
-					FinishedAt:  "2026-08-23T01:00:06Z",
+					Step:                  daguapi.Step{Name: "extract"},
+					ExternalJobs:          &jobs,
+					ExternalJobsTruncated: new(true),
+					Status:                4,
+					StatusLabel:           "finished",
+					StartedAt:             "2026-08-23T01:00:05Z",
+					FinishedAt:            "2026-08-23T01:00:06Z",
 				},
 				{
 					Step:        daguapi.Step{Name: "load"},
@@ -1566,6 +1572,10 @@ func TestNormalizeRunDetailsIncludesStepsAndFailureDetails(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, steps, 2)
 	require.Equal(t, "extract", steps[0]["name"])
+	require.Equal(t, jobs, steps[0]["externalJobs"])
+	require.Equal(t, true, steps[0]["externalJobsTruncated"])
+	require.NotContains(t, steps[1], "externalJobs")
+	require.NotContains(t, steps[1], "externalJobsTruncated")
 	require.NotContains(t, steps[0], "error")
 	require.Equal(t, "load", steps[1]["name"])
 	require.Equal(t, stepError, steps[1]["error"])

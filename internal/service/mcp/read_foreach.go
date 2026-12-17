@@ -165,10 +165,11 @@ func foreachItemsQuery(rawQuery string) frontendapi.ForeachItemsQuery {
 		return n
 	}
 	return frontendapi.ForeachItemsQuery{
-		Parent:  values.Get("parent"),
-		Status:  values.Get("status"),
-		Page:    intValue("page"),
-		PerPage: intValue("perPage"),
+		Parent:        values.Get("parent"),
+		Status:        values.Get("status"),
+		Page:          intValue("page"),
+		PerPage:       intValue("perPage"),
+		ExecutionPage: intValue("executionPage"),
 	}
 }
 
@@ -181,7 +182,7 @@ func validForeachItemsQueryValue(key, value string) bool {
 		case "not_started", "running", "succeeded", "failed", "aborted":
 			return true
 		}
-	case "page":
+	case "page", "executionPage":
 		return validIntRange(value, 1, 0)
 	case "perPage":
 		return validIntRange(value, 1, foreachItemsMaxPerPage)

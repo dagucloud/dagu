@@ -133,6 +133,7 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	node.Step = maskStepSecrets(masker, node.Step)
 	node.Error = masker.MaskString(node.Error)
 	node.StatusDetails = maskNodeStatusDetails(masker, node.StatusDetails)
+	node.ExternalJobs = ir.MaskExternalJobs(node.ExternalJobs, masker.MaskString)
 	// A node is masked on every status write, and text masked earlier no
 	// longer changes, so the record starts from the earlier one.
 	masked := node.MaskedOutputs.Clone()

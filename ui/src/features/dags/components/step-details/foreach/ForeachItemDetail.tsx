@@ -5,6 +5,7 @@ import { components, NodeStatus, Stream } from '@/api/v1/schema';
 import { formatElapsed } from '@/lib/dagRunTiming';
 import { isActiveNodeStatus } from '@/lib/status-utils';
 import { RetryCount } from '@/components/ui/retry-count';
+import { ExternalJobs } from '@/components/ui/external-jobs';
 import { cn } from '@/lib/utils';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -175,6 +176,14 @@ function BodyStepRow({
           {step.error}
         </div>
       )}
+      {(!!step.externalJobs?.length || step.externalJobsTruncated) && (
+        <div className="border-t border-border/60 p-1.5">
+          <ExternalJobs
+            jobs={step.externalJobs}
+            truncated={step.externalJobsTruncated}
+          />
+        </div>
+      )}
       {stream && (
         <div className="border-t border-border/60 p-1.5">
           <InlineLogViewer
@@ -191,6 +200,7 @@ function BodyStepRow({
       {step.foreachParent && step.startedAt && (
         <div className="border-t border-border/60 p-1.5">
           <ForeachItemsSection
+            key={step.foreachParent}
             stepRef={stepRef}
             stepStatus={step.status}
             parent={step.foreachParent}

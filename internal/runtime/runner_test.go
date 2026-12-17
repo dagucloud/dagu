@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -6243,5 +6244,63 @@ func TestRunner_ReportsEachRetry(t *testing.T) {
 	counts := <-drained
 	for retry := 1; retry <= 3; retry++ {
 		require.Contains(t, counts, retry)
+	}
+}
+
+type retryAttemptRefused struct{}
+
+func (retryAttemptRefused) Error() string                 { return "attempt rejected" }
+func (retryAttemptRefused) AttemptRejectedReason() string { return "stale attempt" }
+
+// The acknowledger deliberately sends no stop signal. An explicit rejection
+// must fence a zero-delay retry without waiting for asynchronous cleanup.
+func TestRunner_FencesRejectedExternalJobRetry(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("fixture uses POSIX shell commands")
+	}
+	for _, refuse := range []bool{true, false} {
+		t.Run(fmt.Sprint(refuse), func(t *testing.T) {
+			helper := setupRunner(t)
+			file := filepath.Join(t.TempDir(), "executions")
+			marker := test.PosixQuote(file)
+			plan := helper.newPlan(t, newStep("submit", withRetryPolicy(1, 0),
+				func(step *ir.Step) { step.TrackExternalJobs = true },
+				withScript("echo started >> "+marker+"\n"+
+					"printf '%s\\n' '{\"provider\":\"batch\",\"id\":\"job\",\"status\":\"failed\"}' >> \"$DAGU_EXTERNAL_JOBS_FILE\"\n"+
+					"test \"$(wc -l < "+marker+")\" -eq 2"),
+			))
+			ctx := runtime.NewContext(helper.Context, &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir},
+				helper.cfg.DAGRunID, filepath.Join(helper.cfg.LogDir, "test.log"))
+			progress := make(chan runtime.ProgressUpdate)
+			acknowledged := make(chan bool, 1)
+			go func() {
+				sawRetry := false
+				for update := range progress {
+					var err error
+					if update.BeforeRetry {
+						sawRetry = true
+						err = errors.New("temporary status write failure")
+						if refuse {
+							err = retryAttemptRefused{}
+						}
+					}
+					update.Ack(err)
+				}
+				acknowledged <- sawRetry
+			}()
+			err := helper.runner.Run(ctx, plan.Plan, progress)
+			close(progress)
+			require.True(t, <-acknowledged)
+			data, readErr := os.ReadFile(file)
+			require.NoError(t, readErr)
+			if refuse {
+				require.Equal(t, "started\n", string(data))
+				require.Error(t, err)
+				require.Equal(t, ir.NodeAborted, plan.Plan.Nodes()[0].State().Status)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "started\nstarted\n", string(data))
+			}
+		})
 	}
 }

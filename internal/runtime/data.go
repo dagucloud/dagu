@@ -86,6 +86,10 @@ type NodeState struct {
 	PreconditionResults []ir.ConditionResult
 	// StatusDetails tracks independently executed items within the node.
 	StatusDetails []ir.NodeStatusDetail
+	// ExternalJobs holds the step's recent registrations. Updates replace the slice.
+	ExternalJobs []ir.ExternalJob
+	// ExternalJobsTruncated records that the retention limit evicted a job.
+	ExternalJobsTruncated bool
 	// Build explains the materialization decision for this node.
 	Build *ir.BuildExecution
 	// ExitCode is the exit code that the command exited with.
@@ -324,6 +328,14 @@ func (d *Data) SetStatusDetails(details []ir.NodeStatusDetail) {
 	defer d.mu.Unlock()
 
 	d.inner.State.StatusDetails = append([]ir.NodeStatusDetail(nil), details...)
+}
+
+func (d *Data) setExternalJobs(jobs []ir.ExternalJob, truncated bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.ExternalJobs = jobs
+	d.inner.State.ExternalJobsTruncated = truncated
 }
 
 // setExecutionStart records where the latest execution's output begins in
@@ -894,13 +906,17 @@ func (d *Data) SetWorkingDir(workingDir string) {
 	d.inner.State.WorkingDir = workingDir
 }
 
-// ClearState resets the step for another execution. It keeps what the
-// step's earlier attempts spent on models, which the run still spent.
+// ClearState resets the step for another execution, retaining external jobs
+// and model usage from earlier executions in the run.
 func (d *Data) ClearState(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage}
+	d.inner.State = NodeState{
+		ExternalJobs:          d.inner.State.ExternalJobs,
+		ExternalJobsTruncated: d.inner.State.ExternalJobsTruncated,
+		ModelUsage:            d.inner.State.ModelUsage,
+	}
 
 	// Reset the state of the step
 	d.inner.Step = s
@@ -921,6 +937,8 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		PushBackInputs:         previous.PushBackInputs,
 		PushBackHistory:        previous.PushBackHistory,
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
+		ExternalJobs:           previous.ExternalJobs,
+		ExternalJobsTruncated:  previous.ExternalJobsTruncated,
 		ModelUsage:             previous.ModelUsage,
 		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
 	}

@@ -6,6 +6,7 @@ package api_test
 import (
 	"archive/zip"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -193,6 +194,8 @@ func TestForeachItems(t *testing.T) {
 		var item api.ForeachItem
 		f.get(t, "/steps/each/foreach/0?remoteNode=local", http.StatusOK).Unmarshal(t, &item)
 		require.Equal(t, "a", item.Key)
+		require.Nil(t, item.Execution)
+		require.Nil(t, item.Steps[0].ExternalJobsTruncated)
 		require.Equal(t, api.NodeStatusLabelFailed, item.StatusLabel)
 		require.Len(t, item.Steps, 1)
 		require.Equal(t, "body", item.Steps[0].Name)
@@ -321,4 +324,102 @@ func zipEntryNames(t *testing.T, body string) []string {
 		names = append(names, entry.Name)
 	}
 	return names
+}
+
+func TestForeachExecutionHistory(t *testing.T) {
+	t.Parallel()
+	f := seedForeachRun(t)
+	executions := []ir.ForeachExecution{
+		{ID: "f5519a89-5613-401f-afc2-adcaab943ba0", RunAttemptID: "attempt", RetryCount: 0},
+		{ID: "8accaaa0-34b0-4af4-810a-18f560e044e3", RunAttemptID: "attempt", RetryCount: 1},
+	}
+	writeJSON(t, filepath.Join(f.stepDir, logpath.ForeachExecutionsFile), executions)
+	for i, execution := range executions {
+		key := []string{"original", "replacement"}[i]
+		dir := logpath.ForeachExecutionDir(f.stepDir, execution.ID)
+		writeJSON(t, filepath.Join(dir, logpath.ForeachItemsFile), ir.ForeachItems{
+			Total: 1, Items: []ir.ForeachItemRef{{Index: 0, Key: key}},
+		})
+		writeJSON(t, filepath.Join(dir, "0", logpath.ForeachItemStatusFile), ir.ForeachItemStatus{
+			Index: 0, Key: key, Status: ir.NodeSucceeded, Execution: &execution,
+			Steps: []ir.ForeachBodyStepStatus{{
+				Name: "body", Status: ir.NodeSucceeded, Stdout: "body.out",
+				ExternalJobsTruncated: i == 0,
+				ExternalJobs:          []ir.ExternalJob{{ID: key, Provider: "batch", Status: "done", ExecutionID: key}},
+			}},
+		})
+		writeFile(t, filepath.Join(dir, "0", "body.out"), key+"\n")
+	}
+
+	const collection = "/steps/each/foreach"
+	var latest api.ForeachItemList
+	f.get(t, collection+"?remoteNode=local", http.StatusOK).Unmarshal(t, &latest)
+	require.NotNil(t, latest.Executions)
+	options := *latest.Executions
+	require.Len(t, options, 2)
+	require.False(t, options[0].IsCurrent)
+	require.False(t, options[0].IsSelected)
+	require.True(t, options[1].IsCurrent)
+	require.True(t, options[1].IsSelected)
+	require.Equal(t, "replacement", latest.Items[0].Key)
+
+	var earlier api.ForeachItemList
+	f.get(t, collection+"?remoteNode=local&parent="+url.QueryEscape(options[0].Parent), http.StatusOK).Unmarshal(t, &earlier)
+	require.True(t, (*earlier.Executions)[0].IsSelected)
+	require.Equal(t, "original", earlier.Items[0].Key)
+	require.NotEqual(t, earlier.Items[0].Item, latest.Items[0].Item)
+
+	var historical api.ForeachItem
+	f.get(t, collection+"/"+earlier.Items[0].Item+"?remoteNode=local", http.StatusOK).Unmarshal(t, &historical)
+	require.NotNil(t, historical.Execution)
+	require.Equal(t, options[0].Execution, *historical.Execution)
+	require.Equal(t, "original", (*historical.Steps[0].ExternalJobs)[0].Id)
+	require.NotNil(t, historical.Steps[0].ExternalJobsTruncated)
+	require.True(t, *historical.Steps[0].ExternalJobsTruncated)
+
+	var log api.Log
+	f.get(t, collection+"/"+historical.Item+"/steps/body/log?remoteNode=local", http.StatusOK).Unmarshal(t, &log)
+	require.Equal(t, "original", log.Content)
+
+	var alias api.ForeachItem
+	f.get(t, collection+"/0?remoteNode=local", http.StatusOK).Unmarshal(t, &alias)
+	require.Equal(t, latest.Items[0].Item, alias.Item)
+	require.Equal(t, 1, alias.Execution.RetryCount)
+	require.Nil(t, alias.Steps[0].ExternalJobsTruncated)
+}
+
+func TestForeachExecutionHistoryPagination(t *testing.T) {
+	t.Parallel()
+	f := seedForeachRun(t)
+	const collection = "/steps/each/foreach?remoteNode=local&perPage=1"
+	for i := 1; i <= 10_000; i++ {
+		entry := ir.ForeachExecution{ID: fmt.Sprintf("deafbeef-1234-4000-a000-%012d", i), RunAttemptID: "attempt"}
+		require.NoError(t, logpath.AppendForeachExecution(f.stepDir, entry))
+		if i != 1_000 && i != 10_000 {
+			continue
+		}
+		dir := logpath.ForeachExecutionDir(f.stepDir, entry.ID)
+		writeJSON(t, filepath.Join(dir, logpath.ForeachItemsFile), ir.ForeachItems{
+			Total: 1, Items: []ir.ForeachItemRef{{Index: 0, Key: "latest"}},
+		})
+		start := time.Now()
+		res := f.get(t, collection, http.StatusOK)
+		t.Logf("%d expansions: %d response bytes in %s", i, len(res.Body), time.Since(start))
+		var page api.ForeachItemList
+		res.Unmarshal(t, &page)
+		require.Len(t, *page.Executions, logpath.ForeachExecutionPageSize)
+		require.Less(t, len(res.Body), 10_000)
+		require.Equal(t, 1+(i-1)/logpath.ForeachExecutionPageSize, *page.ExecutionPages)
+		require.Equal(t, entry.ID, (*page.Executions)[len(*page.Executions)-1].Execution.Id)
+		require.Len(t, page.Items, 1)
+		require.Equal(t, logpath.ForeachItemPath(logpath.ForeachExecutionPath("", entry.ID), 0), page.Items[0].Item)
+	}
+	var oldest api.ForeachItemList
+	f.get(t, collection+"&executionPage=313", http.StatusOK).Unmarshal(t, &oldest)
+	require.Equal(t, "deafbeef-1234-4000-a000-000000000001", (*oldest.Executions)[0].Execution.Id)
+	require.Len(t, *oldest.Executions, 16)
+
+	// A selector still works on a different history page from the selected item.
+	f.get(t, collection+"&executionPage=1&parent="+url.QueryEscape((*oldest.Executions)[0].Parent), http.StatusOK).Unmarshal(t, &oldest)
+	require.Len(t, *oldest.Executions, logpath.ForeachExecutionPageSize)
 }

@@ -136,6 +136,12 @@ function StepRuntimeSection({
       )}
       {isForeach && dagRun && (
         <ForeachItemsSection
+          key={JSON.stringify([
+            dagRun.name,
+            dagRun.dagRunId,
+            dagRun.attemptId,
+            node.step.name,
+          ])}
           stepRef={{
             dagName: dagName || dagRun.name,
             dagRunId: dagRun.dagRunId,

@@ -331,3 +331,81 @@ func TestArtifactHandlerStreamKeyNormalizesRelativePath(t *testing.T) {
 
 	assert.Equal(t, handler.streamKey(normalized), handler.streamKey(duplicate))
 }
+
+func TestStreamForeachHistoryPublishesCompleteAttempt(t *testing.T) {
+	t.Parallel()
+
+	logs := t.TempDir()
+	logDir := filepath.Join(logs, "attempt-1")
+	store := newMockDAGRunStore()
+	ref := ir.NewDAGRunRef("test-dag", "run-1")
+	store.addAttempt(ref, &ir.DAGRunStatus{
+		Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1",
+		Log: filepath.Join(logDir, "scheduler.log"),
+	})
+	handler := NewHandler(HandlerConfig{DAGRunRepository: store.repository, LogDir: logs})
+	chunk := func(path string, final bool) *coordinatorv1.ArtifactChunk {
+		return &coordinatorv1.ArtifactChunk{
+			WorkerId: "worker-1", DagName: ref.Name, DagRunId: ref.ID, AttemptId: "attempt-1",
+			AttemptKey:   ir.GenerateAttemptKey(ref.Name, ref.ID, ref.Name, ref.ID, "attempt-1"),
+			RelativePath: path, IsFinal: final, Data: []byte("test record"),
+		}
+	}
+	dest := filepath.Join(logDir, "foreach")
+	marker := chunk("", false)
+	marker.Data = nil
+	marker.ArchiveComplete = true
+
+	for _, bad := range []*coordinatorv1.ArtifactChunk{
+		chunk("each/unfinished", false),
+		chunk("../../escape", true),
+	} {
+		stream := &mockStreamArtifactsServer{ctx: t.Context(), chunks: []*coordinatorv1.ArtifactChunk{
+			chunk(".safekey", true), bad,
+		}}
+		require.Error(t, handler.StreamForeachHistory(stream))
+		require.Nil(t, stream.response)
+		require.NoDirExists(t, dest)
+	}
+
+	for _, recvErr := range []error{nil, io.ErrUnexpectedEOF} {
+		prefix := &mockStreamArtifactsServer{
+			ctx: t.Context(), chunks: []*coordinatorv1.ArtifactChunk{chunk(".safekey", true)}, recvErr: recvErr,
+		}
+		require.Error(t, handler.StreamForeachHistory(prefix))
+		require.Nil(t, prefix.response)
+		require.NoDirExists(t, dest)
+	}
+	interrupted := &mockStreamArtifactsServer{
+		ctx: t.Context(), chunks: []*coordinatorv1.ArtifactChunk{chunk(".safekey", true), marker},
+		recvErr: io.ErrUnexpectedEOF,
+	}
+	require.Error(t, handler.StreamForeachHistory(interrupted))
+	require.NoDirExists(t, dest)
+
+	// Each file of the first transfer completes in staging. The whole tree
+	// becomes visible only when the stream ends, and replay is idempotent.
+	stream := &mockStreamArtifactsServer{
+		ctx: t.Context(), chunks: []*coordinatorv1.ArtifactChunk{
+			chunk(".safekey", true), chunk("each/executions/id/0/status.json", true), marker,
+		},
+		recvHook: func(_ int) { require.NoDirExists(t, dest) },
+	}
+	require.NoError(t, handler.StreamForeachHistory(stream))
+	require.NotNil(t, stream.response)
+	require.True(t, stream.response.ArchiveComplete)
+	require.FileExists(t, filepath.Join(dest, "each", "executions", "id", "0", "status.json"))
+
+	replay := &mockStreamArtifactsServer{ctx: t.Context(), chunks: stream.chunks}
+	require.NoError(t, handler.StreamForeachHistory(replay))
+	require.NotNil(t, replay.response)
+	different := &mockStreamArtifactsServer{ctx: t.Context(), chunks: []*coordinatorv1.ArtifactChunk{
+		chunk(".safekey", true), chunk("different.json", true), marker,
+	}}
+	require.ErrorContains(t, handler.StreamForeachHistory(different), "differs from replay")
+	require.NoFileExists(t, filepath.Join(dest, "different.json"))
+	require.FileExists(t, filepath.Join(dest, "each", "executions", "id", "0", "status.json"))
+	remaining, err := filepath.Glob(filepath.Join(logDir, ".dagu-foreach-*"))
+	require.NoError(t, err)
+	require.Empty(t, remaining)
+}

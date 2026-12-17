@@ -3,6 +3,8 @@
 
 package ir
 
+import "slices"
+
 // ForeachConfig contains the configuration for inline item-body iteration.
 type ForeachConfig struct {
 	// Items is the static list of items to iterate.
@@ -40,6 +42,14 @@ type ForeachItemRef struct {
 	Key   string `json:"key"`
 }
 
+// ForeachExecution identifies one expansion of a foreach step, within a
+// DAG-run attempt. Its items have their own step executions and retry counts.
+type ForeachExecution struct {
+	ID           string `json:"id"`
+	RunAttemptID string `json:"runAttemptId,omitempty"`
+	RetryCount   int    `json:"retryCount"`
+}
+
 // ForeachItemStatus records the body run of one foreach item. It is kept
 // beside the item's body logs, outside the run status, so that a foreach over
 // many items does not grow every status snapshot.
@@ -51,20 +61,23 @@ type ForeachItemStatus struct {
 	StartedAt  string                  `json:"startedAt,omitempty"`
 	FinishedAt string                  `json:"finishedAt,omitempty"`
 	Steps      []ForeachBodyStepStatus `json:"steps"`
+	Execution  *ForeachExecution       `json:"execution,omitempty"`
 }
 
 // ForeachBodyStepStatus records one body step of a foreach item. Stdout and
 // Stderr are file names relative to the item's directory.
 type ForeachBodyStepStatus struct {
-	Name       string     `json:"name"`
-	ID         string     `json:"id,omitempty"`
-	Status     NodeStatus `json:"status"`
-	Error      string     `json:"error,omitempty"`
-	StartedAt  string     `json:"startedAt,omitempty"`
-	FinishedAt string     `json:"finishedAt,omitempty"`
-	RetryCount int        `json:"retryCount,omitempty"`
-	Stdout     string     `json:"stdout,omitempty"`
-	Stderr     string     `json:"stderr,omitempty"`
+	Name                  string        `json:"name"`
+	ID                    string        `json:"id,omitempty"`
+	Status                NodeStatus    `json:"status"`
+	Error                 string        `json:"error,omitempty"`
+	StartedAt             string        `json:"startedAt,omitempty"`
+	FinishedAt            string        `json:"finishedAt,omitempty"`
+	RetryCount            int           `json:"retryCount,omitempty"`
+	Stdout                string        `json:"stdout,omitempty"`
+	Stderr                string        `json:"stderr,omitempty"`
+	ExternalJobs          []ExternalJob `json:"externalJobs,omitempty"`
+	ExternalJobsTruncated bool          `json:"externalJobsTruncated,omitempty"`
 	// AgentSession is the step's agent session, such as the operations of a
 	// browser step, kept as a node of the run status keeps it.
 	AgentSession *AgentSession `json:"agentSession,omitempty"`
@@ -73,4 +86,16 @@ type ForeachBodyStepStatus struct {
 	// Foreach marks a body step that is itself a foreach, whose items live
 	// in a nested directory.
 	Foreach bool `json:"foreach,omitempty"`
+}
+
+// HasExternalJobs reports whether a step or any of its foreach body registers jobs.
+func (s Step) HasExternalJobs() bool {
+	return s.TrackExternalJobs || s.Foreach != nil && slices.ContainsFunc(s.Foreach.Steps, Step.HasExternalJobs)
+}
+
+// HasForeachExternalJobs reports whether the run can produce recorded foreach histories.
+func (d *DAG) HasForeachExternalJobs() bool {
+	hasHistory := func(step Step) bool { return step.Foreach != nil && step.HasExternalJobs() }
+	return slices.ContainsFunc(d.Steps, hasHistory) ||
+		slices.ContainsFunc(d.handlerSteps(), func(step *Step) bool { return step != nil && hasHistory(*step) })
 }

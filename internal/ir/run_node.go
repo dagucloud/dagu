@@ -110,15 +110,17 @@ type Node struct {
 	// Unsettled records that the node failed after an attempt that may have
 	// changed something outside Dagu without confirming it, so automatic
 	// retries skip the run while manual retries remain available.
-	Unsettled        bool                 `json:"unsettled,omitempty"`
-	StatusDetails    []NodeStatusDetail   `json:"statusDetails,omitempty"`
-	Build            *BuildExecution      `json:"build,omitempty"`
-	SubRuns          []SubDAGRun          `json:"children,omitempty"`
-	SubRunsRepeated  []SubDAGRun          `json:"childrenRepeated,omitempty"` // repeated sub DAG runs
-	OutputVariables  *collections.SyncMap `json:"outputVariables,omitempty"`
-	OutputValue      *string              `json:"outputValue,omitempty"`
-	OutputsValue     *string              `json:"outputsValue,omitempty"`
-	StepOutputsValue *string              `json:"stepOutputsValue,omitempty"`
+	Unsettled             bool                 `json:"unsettled,omitempty"`
+	StatusDetails         []NodeStatusDetail   `json:"statusDetails,omitempty"`
+	ExternalJobs          []ExternalJob        `json:"externalJobs,omitempty"`
+	ExternalJobsTruncated bool                 `json:"externalJobsTruncated,omitempty"`
+	Build                 *BuildExecution      `json:"build,omitempty"`
+	SubRuns               []SubDAGRun          `json:"children,omitempty"`
+	SubRunsRepeated       []SubDAGRun          `json:"childrenRepeated,omitempty"` // repeated sub DAG runs
+	OutputVariables       *collections.SyncMap `json:"outputVariables,omitempty"`
+	OutputValue           *string              `json:"outputValue,omitempty"`
+	OutputsValue          *string              `json:"outputsValue,omitempty"`
+	StepOutputsValue      *string              `json:"stepOutputsValue,omitempty"`
 	// MaskedOutputs records which of the outputs above secret masking changed,
 	// so a retry does not feed the masked text to a step as if it were the value.
 	MaskedOutputs  *MaskedOutputs  `json:"maskedOutputs,omitempty"`

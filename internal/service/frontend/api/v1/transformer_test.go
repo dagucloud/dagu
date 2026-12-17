@@ -810,6 +810,34 @@ func TestToDAGDetailsIncludesTypedSchedules(t *testing.T) {
 	assert.Empty(t, (*details.Schedule)[0].Expression)
 }
 
+func TestToExternalJobsFiltersUnsafeLinks(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		"javascript:alert(1)",
+		"//jobs.example.test/42",
+		"https://user:pass@jobs.example.test/42",
+		"https://jobs.example.test/42?secret=123",
+		"https://jobs.example.test/42#secret",
+		"https://jobs.example.test\\@other.example.test/42",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			job := ir.ExternalJob{Provider: "batch", ID: "42", Status: "ready", URL: raw, RunAttemptID: "attempt", ExecutionID: "execution", RetryCount: 1}
+			jobs := toNode(&ir.Node{ExternalJobs: []ir.ExternalJob{job}}).ExternalJobs
+			require.NotNil(t, jobs)
+			require.Len(t, *jobs, 1)
+			require.Nil(t, (*jobs)[0].Url)
+			require.Equal(t, "42", (*jobs)[0].Id)
+			require.Equal(t, "execution", (*jobs)[0].ExecutionId)
+			require.Equal(t, 1, (*jobs)[0].RetryCount)
+		})
+	}
+	job := ir.ExternalJob{URL: "https://jobs.example.test/42"}
+	require.Equal(t, job.URL, *(*toExternalJobs([]ir.ExternalJob{job}))[0].Url)
+	require.Nil(t, toNode(&ir.Node{}).ExternalJobs)
+	require.Nil(t, toNode(&ir.Node{}).ExternalJobsTruncated)
+	require.Equal(t, new(true), toNode(&ir.Node{ExternalJobsTruncated: true}).ExternalJobsTruncated)
+}
+
 func TestToNodeMapsStatuses(t *testing.T) {
 	t.Parallel()
 

@@ -43,6 +43,7 @@ import { isRunActive } from '@/features/visual-editor/run/stepRunInfo';
 import { useCaptureStepOutputs } from '@/features/visual-editor/run/useCaptureStepOutputs';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Button } from '@/components/ui/button';
+import { ExternalJobs } from '@/components/ui/external-jobs';
 import { PanelMessage } from '@/components/ui/panel-message';
 import { useDock } from '../DockContext';
 import { CachedLogs, cachedSteps } from '../CachedLogs';
@@ -313,24 +314,29 @@ function RunOutputsList({ details }: { details: RunTabProps['details'] }) {
 }
 
 function OutputsBody({ run, details, step, fileName }: RunTabProps) {
-  if (step && stepHasNoOutput(run, step)) {
+  if (!step) {
     return (
       <div className={SCROLL}>
-        <StepDeclared step={step} node={run.nodeByStep.get(step)} />
+        <RunOutputsList details={details} />
       </div>
     );
   }
+  const node = run.nodeByStep.get(step);
   return (
-    <div className={SCROLL}>
-      {step ? (
+    <div className={`${SCROLL} space-y-3`}>
+      <ExternalJobs
+        jobs={node?.externalJobs}
+        truncated={node?.externalJobsTruncated}
+      />
+      {stepHasNoOutput(run, step) ? (
+        <StepDeclared step={step} node={node} />
+      ) : (
         <StepOutputsBody
           details={details}
           step={step}
-          status={run.nodeByStep.get(step)?.status}
+          status={node?.status}
           fileName={fileName}
         />
-      ) : (
-        <RunOutputsList details={details} />
       )}
     </div>
   );

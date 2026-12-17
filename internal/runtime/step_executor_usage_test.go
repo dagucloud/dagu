@@ -101,9 +101,10 @@ func TestStepExecutorReportsModelUsageWhileRunning(t *testing.T) {
 	reported := make(chan *ir.StepModelUsage, 8)
 	done := make(chan error, 1)
 	go func() {
-		done <- NewStepExecutor().ExecuteWithProgress(newTestStepExecutorContext(), node, nil, func() {
+		done <- NewStepExecutor().ExecuteWithProgress(newTestStepExecutorContext(), node, nil, func() bool {
 			progress.Add(1)
 			reported <- node.ModelUsage()
+			return true
 		})
 	}()
 

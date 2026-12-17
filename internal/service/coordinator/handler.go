@@ -4154,6 +4154,25 @@ func (h *Handler) StreamArtifacts(stream coordinatorv1.CoordinatorService_Stream
 	return artifactHandler.handleStream(scoped)
 }
 
+// StreamForeachHistory receives the final foreach log tree of an authorized worker attempt.
+func (h *Handler) StreamForeachHistory(stream coordinatorv1.CoordinatorService_StreamForeachHistoryServer) error {
+	scoped, err := h.scopeArtifactStream(stream)
+	if scoped == nil || err != nil {
+		return err
+	}
+	stores := h.stores(scoped.ctx)
+	if stores.LogDir == "" || stores.DAGRunRepository == nil {
+		return status.Error(codes.FailedPrecondition, "foreach history storage is not configured")
+	}
+
+	files := newArtifactHandler(stores.DAGRunRepository)
+	files.foreachLogDir = stores.LogDir
+	if h.dagRunLeaseStore != nil {
+		files.attemptValidator = h.validateAttempt
+	}
+	return files.handleStream(scoped)
+}
+
 // GetDAGRunStatus retrieves the status of a DAG run.
 // Parent DAGs use this to poll remote sub-DAG status through the coordinator.
 func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {

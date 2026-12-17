@@ -9388,6 +9388,23 @@ export interface components {
             producerRun?: components["schemas"]["BuildProducer"];
             producerAttemptId?: string;
         };
+        /** @description Latest provider-reported state of an external job registered by one execution of a step */
+        ExternalJob: {
+            /** @description Provider namespace supplied by the step */
+            provider: string;
+            /** @description Provider's job identifier */
+            id: string;
+            /** @description Provider-reported status supplied by the step */
+            status: string;
+            /** @description Optional absolute HTTP(S) link for opening the job */
+            url?: string;
+            /** @description DAG-run attempt that registered the job, when available */
+            runAttemptId?: string;
+            /** @description Unique identifier for the step execution that registered the job */
+            executionId: string;
+            /** @description Step retry count for the execution that registered the job. Zero on the initial execution. */
+            retryCount: number;
+        };
         /** @description Status of an individual step within a DAG-run */
         Node: {
             step: components["schemas"]["Step"];
@@ -9407,6 +9424,10 @@ export interface components {
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
             continuous?: boolean;
+            /** @description Recent external jobs registered by executions of this step, in registration order */
+            externalJobs?: components["schemas"]["ExternalJob"][];
+            /** @description True if older registered jobs were dropped from this step's retained history */
+            externalJobsTruncated?: boolean;
             /** @description List of sub DAG-runs associated with this step */
             subRuns?: components["schemas"]["SubDAGRun"][];
             /** @description List of repeated sub DAG-runs when using repeatPolicy */
@@ -9709,6 +9730,8 @@ export interface components {
             stderr?: string;
             /** @description Variable name to store the step's output */
             output?: string;
+            /** @description Allow the step to register external jobs during execution */
+            externalJobs?: boolean;
             /** @description Declared named outputs. Value outputs are published through DAGU_OUTPUT_FILE; path outputs publish a verified materialized file. Steps that declare outputs must also define id. */
             outputs?: components["schemas"]["StepOutputDeclaration"][];
             /** @description Named regular-file inputs used for build fingerprints and inferred dependencies. Steps that declare inputs must also define id. */
@@ -10065,11 +10088,31 @@ export interface components {
             failed: number;
             aborted: number;
         };
+        /** @description One expansion of a foreach step */
+        ForeachExecution: {
+            id: string;
+            runAttemptId?: string;
+            /** @description Retry count of the foreach step that expanded these items */
+            retryCount: number;
+        };
+        ForeachExecutionOption: {
+            execution: components["schemas"]["ForeachExecution"];
+            /** @description Parent query value that lists this execution's items */
+            parent: string;
+            /** @description Whether this is the latest execution */
+            isCurrent: boolean;
+            /** @description Whether these are the items listed in this response */
+            isSelected: boolean;
+        };
         /** @description One page of a foreach step's items */
         ForeachItemList: {
             /** @description Number of items the step expanded to, before any status filter */
             total: number;
             counts: components["schemas"]["ForeachItemCounts"];
+            /** @description One page of up to 32 foreach executions, oldest first within the page */
+            executions?: components["schemas"]["ForeachExecutionOption"][];
+            /** @description Number of foreach execution history pages */
+            executionPages?: number;
             items: components["schemas"]["ForeachItemSummary"][];
         };
         /** @description One item of a foreach step and the status its body run reached */
@@ -10100,6 +10143,7 @@ export interface components {
             startedAt?: string;
             /** @description RFC 3339 timestamp with millisecond precision when the body run finished */
             finishedAt?: string;
+            execution?: components["schemas"]["ForeachExecution"];
             /** @description Body steps in execution order */
             steps: components["schemas"]["ForeachBodyStep"][];
         };
@@ -10115,6 +10159,10 @@ export interface components {
             /** @description RFC 3339 timestamp with millisecond precision when the body step finished */
             finishedAt?: string;
             retryCount?: number;
+            /** @description Recent external jobs registered by executions of this body step */
+            externalJobs?: components["schemas"]["ExternalJob"][];
+            /** @description True if older registered jobs were dropped from this step's retained history */
+            externalJobsTruncated?: boolean;
             /** @description Whether a stdout log file was recorded for the step */
             hasStdout: boolean;
             /** @description Whether a stderr log file was recorded for the step */
@@ -13096,15 +13144,17 @@ export interface components {
         DAGName: components["schemas"]["DAGName"];
         /** @description name of the step */
         StepName: string;
-        /** @description Path of a foreach item: the item index, or for an item of a nested
-         *     foreach the parent path reported as foreachParent followed by a dot
-         *     and the item index, such as 2.inner.0.
+        /** @description Item path returned by the listing. Numeric aliases such as 2.inner.0
+         *     select the latest execution at each level. An @UUID segment selects
+         *     a specific execution, so the path stays valid across retries.
          *      */
         ForeachItemPath: string;
         /** @description name or ID of a body step of the foreach item */
         BodyStepName: string;
-        /** @description Lists the items of a nested foreach instead of the step's own items.
-         *     The value is the foreachParent a body step reports, such as 2.inner.
+        /** @description Page of foreach execution history. Page 1 contains the latest expansions. */
+        ForeachExecutionPage: number;
+        /** @description Selects a nested foreach using the foreachParent returned by its body
+         *     step, or a specific foreach execution using a listed execution's parent.
          *      */
         ForeachParent: string;
         /** @description only list nodes with a failed, aborted, or rejected run */
@@ -19637,10 +19687,12 @@ export interface operations {
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
                 library?: components["parameters"]["LibrarySelector"];
-                /** @description Lists the items of a nested foreach instead of the step's own items.
-                 *     The value is the foreachParent a body step reports, such as 2.inner.
+                /** @description Selects a nested foreach using the foreachParent returned by its body
+                 *     step, or a specific foreach execution using a listed execution's parent.
                  *      */
                 parent?: components["parameters"]["ForeachParent"];
+                /** @description Page of foreach execution history. Page 1 contains the latest expansions. */
+                executionPage?: components["parameters"]["ForeachExecutionPage"];
                 /** @description only list items whose body run reached this status */
                 status?: components["parameters"]["ForeachItemStatusFilter"];
                 /** @description page number of items to fetch (default is 1) */
@@ -19708,9 +19760,9 @@ export interface operations {
                 dagRunId: components["parameters"]["DAGRunId"];
                 /** @description name of the step */
                 stepName: components["parameters"]["StepName"];
-                /** @description Path of a foreach item: the item index, or for an item of a nested
-                 *     foreach the parent path reported as foreachParent followed by a dot
-                 *     and the item index, such as 2.inner.0.
+                /** @description Item path returned by the listing. Numeric aliases such as 2.inner.0
+                 *     select the latest execution at each level. An @UUID segment selects
+                 *     a specific execution, so the path stays valid across retries.
                  *      */
                 item: components["parameters"]["ForeachItemPath"];
             };
@@ -19775,9 +19827,9 @@ export interface operations {
                 dagRunId: components["parameters"]["DAGRunId"];
                 /** @description name of the step */
                 stepName: components["parameters"]["StepName"];
-                /** @description Path of a foreach item: the item index, or for an item of a nested
-                 *     foreach the parent path reported as foreachParent followed by a dot
-                 *     and the item index, such as 2.inner.0.
+                /** @description Item path returned by the listing. Numeric aliases such as 2.inner.0
+                 *     select the latest execution at each level. An @UUID segment selects
+                 *     a specific execution, so the path stays valid across retries.
                  *      */
                 item: components["parameters"]["ForeachItemPath"];
                 /** @description name or ID of a body step of the foreach item */
@@ -19836,9 +19888,9 @@ export interface operations {
                 dagRunId: components["parameters"]["DAGRunId"];
                 /** @description name of the step */
                 stepName: components["parameters"]["StepName"];
-                /** @description Path of a foreach item: the item index, or for an item of a nested
-                 *     foreach the parent path reported as foreachParent followed by a dot
-                 *     and the item index, such as 2.inner.0.
+                /** @description Item path returned by the listing. Numeric aliases such as 2.inner.0
+                 *     select the latest execution at each level. An @UUID segment selects
+                 *     a specific execution, so the path stays valid across retries.
                  *      */
                 item: components["parameters"]["ForeachItemPath"];
                 /** @description name or ID of a body step of the foreach item */
@@ -21041,10 +21093,12 @@ export interface operations {
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
                 library?: components["parameters"]["LibrarySelector"];
-                /** @description Lists the items of a nested foreach instead of the step's own items.
-                 *     The value is the foreachParent a body step reports, such as 2.inner.
+                /** @description Selects a nested foreach using the foreachParent returned by its body
+                 *     step, or a specific foreach execution using a listed execution's parent.
                  *      */
                 parent?: components["parameters"]["ForeachParent"];
+                /** @description Page of foreach execution history. Page 1 contains the latest expansions. */
+                executionPage?: components["parameters"]["ForeachExecutionPage"];
                 /** @description only list items whose body run reached this status */
                 status?: components["parameters"]["ForeachItemStatusFilter"];
                 /** @description page number of items to fetch (default is 1) */
@@ -21230,9 +21284,9 @@ export interface operations {
                 subDAGRunId: string;
                 /** @description name of the step */
                 stepName: components["parameters"]["StepName"];
-                /** @description Path of a foreach item: the item index, or for an item of a nested
-                 *     foreach the parent path reported as foreachParent followed by a dot
-                 *     and the item index, such as 2.inner.0.
+                /** @description Item path returned by the listing. Numeric aliases such as 2.inner.0
+                 *     select the latest execution at each level. An @UUID segment selects
+                 *     a specific execution, so the path stays valid across retries.
                  *      */
                 item: components["parameters"]["ForeachItemPath"];
             };
@@ -21299,9 +21353,9 @@ export interface operations {
                 subDAGRunId: string;
                 /** @description name of the step */
                 stepName: components["parameters"]["StepName"];
-                /** @description Path of a foreach item: the item index, or for an item of a nested
-                 *     foreach the parent path reported as foreachParent followed by a dot
-                 *     and the item index, such as 2.inner.0.
+                /** @description Item path returned by the listing. Numeric aliases such as 2.inner.0
+                 *     select the latest execution at each level. An @UUID segment selects
+                 *     a specific execution, so the path stays valid across retries.
                  *      */
                 item: components["parameters"]["ForeachItemPath"];
                 /** @description name or ID of a body step of the foreach item */
@@ -21362,9 +21416,9 @@ export interface operations {
                 subDAGRunId: string;
                 /** @description name of the step */
                 stepName: components["parameters"]["StepName"];
-                /** @description Path of a foreach item: the item index, or for an item of a nested
-                 *     foreach the parent path reported as foreachParent followed by a dot
-                 *     and the item index, such as 2.inner.0.
+                /** @description Item path returned by the listing. Numeric aliases such as 2.inner.0
+                 *     select the latest execution at each level. An @UUID segment selects
+                 *     a specific execution, so the path stays valid across retries.
                  *      */
                 item: components["parameters"]["ForeachItemPath"];
                 /** @description name or ID of a body step of the foreach item */

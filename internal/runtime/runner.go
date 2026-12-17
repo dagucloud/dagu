@@ -874,7 +874,8 @@ ExecRepeat: // repeat execution
 			return
 		}
 		cont.beforeExecution(node)
-		execErr := r.execNode(attemptCtx, node, progressCh)
+		before := node.State()
+		execErr := r.execNode(attemptCtx, node, progressCh, cont)
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
 			committed, commitErr := commitBuildAttempt(attemptCtx, node, buildSession, stagingPath)
@@ -887,6 +888,19 @@ ExecRepeat: // repeat execution
 		// The sample is of the execution alone, without the retry wait.
 		cont.afterExecution(ctx, node, execErr)
 		if isRetriable {
+			after := node.State()
+			if cont != nil || before.ExternalJobsTruncated != after.ExternalJobsTruncated ||
+				!slices.Equal(before.ExternalJobs, after.ExternalJobs) {
+				// The backoff may outlive the runner. Persist the failed
+				// execution's final registrations before waiting.
+				persistErr := r.publishProgress(ctx, progressCh, ProgressUpdate{Node: node, BeforeRetry: true})
+				if _, rejected := errors.AsType[AttemptRejected](persistErr); rejected {
+					r.FenceAttempt(plan)
+				}
+				if cont != nil {
+					cont.statusWritten()
+				}
+			}
 			isRetriable = r.waitForRetry(ctx, node, execErr)
 		}
 		if isRetriable {
@@ -1514,7 +1528,7 @@ func disableDeclaredStepOutputs(env *Env) {
 	}
 }
 
-func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan ProgressUpdate) error {
+func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan ProgressUpdate, cont *continuousStep) error {
 	if r.dry {
 		r.noteDryRunStep(ctx, node)
 		return nil
@@ -1522,12 +1536,28 @@ func (r *Runner) execNode(ctx context.Context, node *Node, progressCh chan Progr
 	report := func() {
 		r.report(ctx, progressCh, node)
 	}
+	// Executor and telemetry callbacks can run concurrently. They share
+	// the continuous step's normal status write interval.
+	var progressMu sync.Mutex
+	onProgress := func() bool {
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		if !cont.reportDue() {
+			return false
+		}
+		report()
+		return true
+	}
+	if cont != nil && cont.lastWrite.IsZero() {
+		// The runner already reported that the step started.
+		cont.statusWritten()
+	}
 	if progressCh != nil && node.Step().SubDAG != nil {
 		// Send an additional progress notification after the executor is set up
 		// so that SubRuns are persisted to storage before the subDAG starts running.
-		return r.stepExecutor.ExecuteWithProgress(ctx, node, report, report)
+		return r.stepExecutor.ExecuteWithProgress(ctx, node, report, onProgress)
 	}
-	return r.stepExecutor.ExecuteWithProgress(ctx, node, nil, report)
+	return r.stepExecutor.ExecuteWithProgress(ctx, node, nil, onProgress)
 }
 
 // Signal sends a signal to the runner.
@@ -1592,6 +1622,16 @@ func (r *Runner) Stop(
 		}
 		done <- true
 	}
+}
+
+// LogDir returns the directory holding this run's step logs.
+func (r *Runner) LogDir() string { return r.logDir }
+
+// FenceAttempt prevents the runner from starting more step attempts for a rejected
+// attempt. The caller can signal and clean up processes independently.
+func (r *Runner) FenceAttempt(plan *Plan) {
+	plan.requestCancel()
+	r.setCanceled()
 }
 
 // Cancel sends -1 signal to all nodes.
@@ -2152,7 +2192,7 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 		node.Step().RetryPolicy.MaxInterval,
 		node.GetRetryCount()-1, // -1 because the count includes this retry
 	)
-	if !r.waitForStep(ctx, node, interval) || r.isCanceled() {
+	if r.isCanceled() || !r.waitForStep(ctx, node, interval) || r.isCanceled() {
 		node.SetStatus(ir.NodeAborted)
 		if !r.isCanceled() && r.runDeadlineEnded(ctx) {
 			// The run's deadline, not a stop, a DAG timeout, or the failed

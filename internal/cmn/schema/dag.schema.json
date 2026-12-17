@@ -1855,6 +1855,10 @@
           "type": "string",
           "description": "Brief description of what this step does. Helps document the step's purpose."
         },
+        "external_jobs": {
+          "type": "boolean",
+          "description": "Allow a host command or shell step to register external jobs in DAGU_EXTERNAL_JOBS_FILE during execution."
+        },
         "working_dir": {
           "type": "string",
           "description": "Working directory for the step. Inherits from DAG's working_dir if not specified. Overrides DAG-level working_dir for this step."

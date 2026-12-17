@@ -97,7 +97,7 @@ type readInput struct {
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
 	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
 	StepName     string `json:"stepName,omitempty" jsonschema:"Step name for the step_log, foreach_items, and foreach_item targets."`
-	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."`
+	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. Use the item path returned by foreach_items to keep it stable across retries."`
 	BodyStepName string `json:"bodyStepName,omitempty" jsonschema:"Body step name inside a foreach item for the step_log target; requires item."`
 	Query        string `json:"query,omitempty" jsonschema:"URL query string for list targets, for example page=1&perPage=100 or status=running."`
 	Workspace    string `json:"workspace,omitempty" jsonschema:"Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global (when omitted) or a workspace name; default is not accepted."`
@@ -150,7 +150,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"item": {
 				"type": "string",
-				"description": "Foreach item path for the foreach_item target, or together with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."
+				"description": "Foreach item path for the foreach_item target, or together with bodyStepName for step_log. Use the item path returned by foreach_items to keep it stable across retries."
 			},
 			"bodyStepName": {
 				"type": "string",
@@ -158,7 +158,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"query": {
 				"type": "string",
-				"description": "URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs (tail), step_log (tail, head, offset, limit, stream), foreach_items (parent, status, page, perPage), nodes (labels, inventory, name, page, perPage), and connections (page, perPage)."
+				"description": "URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs (tail), step_log (tail, head, offset, limit, stream), foreach_items (parent, status, page, perPage, executionPage), nodes (labels, inventory, name, page, perPage), and connections (page, perPage)."
 			},
 			"workspace": {
 				"type": "string",
@@ -1556,7 +1556,7 @@ func isAllowedReadQueryParam(target, key string) bool {
 		}
 	case readTargetForeachItems:
 		switch key {
-		case "parent", "status", "page", "perPage":
+		case "parent", "status", "page", "perPage", "executionPage":
 			return true
 		}
 	case readTargetNodes:
@@ -2271,6 +2271,12 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 	}
 	if node.RetryCount > 0 {
 		entry["retryCount"] = node.RetryCount
+	}
+	if node.ExternalJobs != nil && len(*node.ExternalJobs) > 0 {
+		entry["externalJobs"] = *node.ExternalJobs
+	}
+	if node.ExternalJobsTruncated != nil && *node.ExternalJobsTruncated {
+		entry["externalJobsTruncated"] = true
 	}
 	// Only a waiting step is still holding the run for an operator.
 	if node.Status == daguapi.NodeStatusWaiting {

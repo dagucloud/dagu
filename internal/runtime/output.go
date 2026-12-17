@@ -172,6 +172,17 @@ func (oc *OutputCoordinator) maskCaptured(text string) string {
 	return oc.maskTokens(text)
 }
 
+func (oc *OutputCoordinator) maskExternalJob(job ir.ExternalJob) ir.ExternalJob {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return job.Mask(func(value string) string {
+		if oc.masker != nil {
+			value = oc.masker.MaskString(value)
+		}
+		return oc.maskTokens(value)
+	})
+}
+
 // maskError returns err with the step's connection tokens masked in its
 // text, which the run status records. The result unwraps to err.
 func (oc *OutputCoordinator) maskError(err error) error {
@@ -685,7 +696,7 @@ func (oc *OutputCoordinator) setupWriters(ctx context.Context, data NodeData) er
 
 	// Check if remote log streaming is available
 	rCtx := GetDAGContext(ctx)
-	if rCtx.LogWriterFactory != nil {
+	if rCtx.LogWriterFactory != nil && !rCtx.StageStepLogs {
 		return oc.setupRemoteWriters(ctx, data, rCtx.LogWriterFactory)
 	}
 

@@ -60,7 +60,8 @@ func (e *StepExecutor) Execute(ctx context.Context, node *Node, onSetup ...func(
 }
 
 // ExecuteWithProgress runs a step and reports live executor side-channel updates.
-func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSetup, onProgress func()) error {
+// onProgress reports whether the current snapshot was accepted for writing.
+func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSetup func(), onProgress func() bool) error {
 	var setup []func()
 	if onSetup != nil {
 		setup = append(setup, onSetup)
@@ -68,7 +69,7 @@ func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSe
 	return e.execute(ctx, node, setup, onProgress)
 }
 
-func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func()) (retErr error) {
+func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func() bool) (retErr error) {
 	// Every return hands the runner, its logs, and the CLI the error with
 	// the step's connection tokens masked, as the step records it.
 	defer func() { retErr = node.outputs.maskError(retErr) }()
@@ -77,6 +78,9 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	node.SetConnectionCause(nil)
 	ctx, cancel, stepTimeout := node.setupContextWithTimeout(ctx)
 	defer cancel()
+	if node.Step().Foreach != nil {
+		ctx = context.WithValue(ctx, foreachRetryCountKey{}, node.GetRetryCount())
+	}
 
 	// Every model call the step makes adds to its meter, which goes on from
 	// what the step's earlier attempts used. The executor is created with
@@ -102,6 +106,21 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 				tag.Error(cleanupErr))
 		}
 	}()
+	var jobs *externalJobRecorder
+	if node.Step().TrackExternalJobs {
+		var err error
+		ctx, jobs, err = openExternalJobs(ctx, node)
+		if err != nil {
+			err = wrapStepSetupError(err)
+			node.SetError(err)
+			return err
+		}
+		defer func() {
+			if err := jobs.close(); err != nil {
+				logger.Warn(ctx, "Failed to remove external job registration file", tag.Step(node.Name()), tag.Error(err))
+			}
+		}()
+	}
 	ctx, cmd, err := node.setupExecutor(ctx, e.override)
 	if errors.Is(err, errStepNotListed) {
 		node.SetStatus(ir.NodeSkipped)
@@ -166,9 +185,24 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		defer flusher.Stop()
 	}
 
-	flusher := node.startOutputFlusher()
+	var captureJobs func()
+	if jobs != nil {
+		var pending bool
+		captureJobs = func() {
+			pending = jobs.capture(ctx, node) || pending
+			// A continuous step can defer this snapshot until the next
+			// status interval, even if the process appends no more records.
+			if pending && onProgress != nil && onProgress() {
+				pending = false
+			}
+		}
+	}
+	flusher := node.startOutputFlusher(captureJobs)
 	defer func() {
 		node.stopOutputFlusher(flusher)
+		if jobs != nil {
+			jobs.capture(ctx, node)
+		}
 	}()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
@@ -193,6 +227,15 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return execErr
 	}
 	return statusErr
+}
+
+type foreachRetryCountKey struct{}
+
+// ForeachRetryCount returns the wrapper step's retry count at the start of
+// the expansion. Body steps establish their own retry counters.
+func ForeachRetryCount(ctx context.Context) int {
+	count, _ := ctx.Value(foreachRetryCountKey{}).(int)
+	return count
 }
 
 // captureStepOutputs publishes the step's named outputs once its executor has

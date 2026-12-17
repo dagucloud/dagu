@@ -180,6 +180,9 @@ func toStep(obj ir.Step) api.Step {
 		RepeatPolicy:  ptrOf(repeatPolicy),
 		Script:        ptrOf(obj.Script),
 	}
+	if obj.TrackExternalJobs {
+		step.ExternalJobs = new(true)
+	}
 	if len(obj.Inputs) > 0 {
 		inputs := make([]api.StepInputDeclaration, len(obj.Inputs))
 		for i, input := range obj.Inputs {
@@ -699,6 +702,8 @@ func toNode(node *ir.Node) api.Node {
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
 	}
+	result.ExternalJobs = toExternalJobs(node.ExternalJobs)
+	result.ExternalJobsTruncated = ptrOf(node.ExternalJobsTruncated)
 	result.ModelUsage = toStepModelUsage(node.ModelUsage)
 	if conn := node.Connection; conn != nil {
 		result.Connection = &api.NodeConnection{
@@ -740,6 +745,28 @@ func toNode(node *ir.Node) api.Node {
 		}
 	}
 	return result
+}
+
+func toExternalJobs(jobs []ir.ExternalJob) *[]api.ExternalJob {
+	if len(jobs) == 0 {
+		return nil
+	}
+	entries := make([]api.ExternalJob, len(jobs))
+	for i, job := range jobs {
+		entry := api.ExternalJob{
+			Provider:     job.Provider,
+			Id:           job.ID,
+			Status:       job.Status,
+			RunAttemptId: ptrOf(job.RunAttemptID),
+			ExecutionId:  job.ExecutionID,
+			RetryCount:   job.RetryCount,
+		}
+		if ir.SafeExternalJobURL(job.URL) {
+			entry.Url = &job.URL
+		}
+		entries[i] = entry
+	}
+	return &entries
 }
 
 func toAgentSession(session *ir.AgentSession) *api.AgentSession {

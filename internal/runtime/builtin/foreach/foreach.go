@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/google/uuid"
 )
 
 var (
@@ -44,7 +45,8 @@ type foreachExecutor struct {
 	// outcome is what the last Run saw, for DetermineNodeStatus.
 	outcome runOutcome
 	// stepDir holds the item bodies' logs and records for the current run.
-	stepDir string
+	stepDir   string
+	execution *ir.ForeachExecution
 }
 
 // runOutcome counts the item bodies of one run and keeps the error a run
@@ -125,8 +127,7 @@ func (e *foreachExecutor) Run(ctx context.Context) error {
 		return err
 	}
 	defer cleanup()
-	e.stepDir = stepDir
-	writeItems(ctx, stepDir, items)
+	e.prepareItems(ctx, stepDir, items)
 
 	results, dispatchErr := e.runItems(ctx, items)
 	e.statusDetails = foreachStatusDetails(items, results, e.step.Foreach.Key != "")
@@ -140,6 +141,32 @@ func (e *foreachExecutor) Run(ctx context.Context) error {
 		return err
 	}
 	return e.outcome.err
+}
+
+func (e *foreachExecutor) prepareItems(ctx context.Context, stepDir string, items []expandedItem) {
+	e.stepDir = stepDir
+	e.execution = nil
+	markItemsRoot(ctx, stepDir)
+	if !e.step.HasExternalJobs() {
+		_ = writeItems(ctx, stepDir, items)
+		return
+	}
+
+	dagCtx := runtime.GetDAGContext(ctx)
+	e.execution = &ir.ForeachExecution{
+		ID:           uuid.NewString(),
+		RunAttemptID: dagCtx.AttemptID,
+		RetryCount:   runtime.ForeachRetryCount(ctx),
+	}
+	e.stepDir = logpath.ForeachExecutionDir(stepDir, e.execution.ID)
+	if err := writeItems(ctx, e.stepDir, items); err != nil {
+		return
+	}
+	// Publish the execution only after its item list exists. Each execution
+	// has independent records, including if an index refers to a new value.
+	if err := logpath.AppendForeachExecution(stepDir, *e.execution); err != nil {
+		logger.Warn(ctx, "Failed to publish foreach execution", tag.Error(err))
+	}
 }
 
 // summarize decides what a run reports. A run every item body failed, or
@@ -401,6 +428,7 @@ dispatch:
 func (e *foreachExecutor) runItem(ctx context.Context, item expandedItem) itemResult {
 	logDir := filepath.Join(e.stepDir, strconv.Itoa(item.index))
 	recorder := newItemRecorder(ctx, logDir, item)
+	recorder.execution = e.execution
 	// An item that fails before its body runs is still recorded, so the
 	// record and the aggregate agree on it.
 	failed := func(err error) itemResult {
@@ -411,6 +439,14 @@ func (e *foreachExecutor) runItem(ctx context.Context, item expandedItem) itemRe
 	itemCtx, err := contextWithItemScope(ctx, e.step.Name, e.step.Foreach.As, item.index, item.key, item.value)
 	if err != nil {
 		return failed(err)
+	}
+
+	if e.execution != nil {
+		// The remote step stream names only a body step, so parallel items
+		// would share it. Keep their logs in the tree uploaded with the items.
+		runCtx := runtime.GetDAGContext(itemCtx)
+		runCtx.StageStepLogs = true
+		itemCtx = runtime.WithDAGContext(itemCtx, runCtx)
 	}
 
 	plan, err := runtime.NewPlan(cloneSteps(e.step.Foreach.Steps)...)

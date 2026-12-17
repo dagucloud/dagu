@@ -37,6 +37,7 @@ var workerMethods = map[string]bool{
 	coordinatorv1.CoordinatorService_RunHeartbeat_FullMethodName:                true,
 	coordinatorv1.CoordinatorService_ReportStatus_FullMethodName:                true,
 	coordinatorv1.CoordinatorService_StreamLogs_FullMethodName:                  true,
+	coordinatorv1.CoordinatorService_StreamForeachHistory_FullMethodName:        true,
 	coordinatorv1.CoordinatorService_StreamArtifacts_FullMethodName:             true,
 	coordinatorv1.CoordinatorService_GetWorkspaceBundle_FullMethodName:          true,
 	coordinatorv1.CoordinatorService_GetDAG_FullMethodName:                      true,

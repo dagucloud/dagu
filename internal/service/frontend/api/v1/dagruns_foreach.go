@@ -35,14 +35,15 @@ var errForeachItemNotFound = errors.New("foreach item not found")
 
 // ForeachItemsQuery selects which items of a foreach step to list.
 type ForeachItemsQuery struct {
-	Parent  string
-	Status  string
-	Page    int
-	PerPage int
+	Parent        string
+	Status        string
+	Page          int
+	PerPage       int
+	ExecutionPage int
 }
 
-func foreachItemsQuery(parent *api.ForeachParent, status *api.ForeachItemStatusFilter, page *api.Page, perPage *api.PerPage) ForeachItemsQuery {
-	query := ForeachItemsQuery{Page: valueOf(page), PerPage: valueOf(perPage)}
+func foreachItemsQuery(parent *api.ForeachParent, status *api.ForeachItemStatusFilter, page *api.Page, perPage *api.PerPage, executionPage *api.ForeachExecutionPage) ForeachItemsQuery {
+	query := ForeachItemsQuery{Page: valueOf(page), PerPage: valueOf(perPage), ExecutionPage: valueOf(executionPage)}
 	if parent != nil {
 		query.Parent = string(*parent)
 	}
@@ -61,7 +62,7 @@ func (a *API) GetDAGRunForeachItems(ctx context.Context, request api.GetDAGRunFo
 	if notFound != nil {
 		return api.GetDAGRunForeachItems404JSONResponse(*notFound), nil
 	}
-	list, err := a.listForeachItems(node, foreachItemsQuery(request.Params.Parent, request.Params.Status, request.Params.Page, request.Params.PerPage))
+	list, err := a.listForeachItems(node, foreachItemsQuery(request.Params.Parent, request.Params.Status, request.Params.Page, request.Params.PerPage, request.Params.ExecutionPage))
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +78,7 @@ func (a *API) GetSubDAGRunForeachItems(ctx context.Context, request api.GetSubDA
 	if notFound != nil {
 		return api.GetSubDAGRunForeachItems404JSONResponse(*notFound), nil
 	}
-	list, err := a.listForeachItems(node, foreachItemsQuery(request.Params.Parent, request.Params.Status, request.Params.Page, request.Params.PerPage))
+	list, err := a.listForeachItems(node, foreachItemsQuery(request.Params.Parent, request.Params.Status, request.Params.Page, request.Params.PerPage, request.Params.ExecutionPage))
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +234,7 @@ func (a *API) GetForeachStepLogDataByRef(ctx context.Context, ref ir.DAGRunRef, 
 	if err != nil {
 		return nil, err
 	}
-	itemDir, record, err := a.foreachItemRecord(node, item)
+	itemDir, _, record, err := a.foreachItemRecord(node, item)
 	if err != nil {
 		return nil, foreachDataError(err, foreachLogNotFound(api.ForeachItemPath(item), api.BodyStepName(bodyStepName)))
 	}
@@ -379,9 +380,28 @@ func (a *API) listForeachItems(node foreachStep, query ForeachItemsQuery) (api.F
 	if stepDir == "" {
 		return list, nil
 	}
-	dir, err := logpath.ForeachParentDir(stepDir, query.Parent)
+	location, err := logpath.ResolveForeachParent(stepDir, query.Parent)
 	if err != nil {
 		return list, invalidForeachPath(err)
+	}
+	dir := location.Dir
+	if location.Latest != "" {
+		executions, total, err := logpath.ReadForeachExecutionPage(location.StepDir, query.ExecutionPage)
+		if err != nil {
+			return list, err
+		}
+		list.ExecutionPages = ptrOf(1 + (total-1)/logpath.ForeachExecutionPageSize)
+		options := make([]api.ForeachExecutionOption, 0, len(executions))
+		for _, execution := range executions {
+			parent := logpath.ForeachExecutionPath(location.Parent, execution.ID)
+			options = append(options, api.ForeachExecutionOption{
+				Execution:  toForeachExecution(execution),
+				Parent:     parent,
+				IsCurrent:  execution.ID == location.Latest,
+				IsSelected: location.Path == parent,
+			})
+		}
+		list.Executions = &options
 	}
 
 	var items ir.ForeachItems
@@ -405,7 +425,7 @@ func (a *API) listForeachItems(node foreachStep, query ForeachItemsQuery) (api.F
 			continue
 		}
 		summaries = append(summaries, api.ForeachItemSummary{
-			Item:        logpath.ForeachItemPath(query.Parent, ref.Index),
+			Item:        logpath.ForeachItemPath(location.Path, ref.Index),
 			Index:       ref.Index,
 			Key:         ref.Key,
 			Status:      api.NodeStatus(record.Status),
@@ -490,23 +510,25 @@ func pageOfForeachItems(items []api.ForeachItemSummary, page, perPage int) []api
 }
 
 func (a *API) readForeachItem(node foreachStep, item string) (api.ForeachItem, error) {
-	itemDir, record, err := a.foreachItemRecord(node, item)
+	itemDir, item, record, err := a.foreachItemRecord(node, item)
 	if err != nil {
 		return api.ForeachItem{}, err
 	}
 	steps := make([]api.ForeachBodyStep, 0, len(record.Steps))
 	for _, step := range record.Steps {
 		entry := api.ForeachBodyStep{
-			Name:        step.Name,
-			Id:          ptrOf(step.ID),
-			Status:      api.NodeStatus(step.Status),
-			StatusLabel: api.NodeStatusLabel(step.Status.String()),
-			Error:       ptrOf(step.Error),
-			StartedAt:   ptrOf(step.StartedAt),
-			FinishedAt:  ptrOf(step.FinishedAt),
-			RetryCount:  ptrOf(step.RetryCount),
-			HasStdout:   step.Stdout != "",
-			HasStderr:   step.Stderr != "",
+			Name:                  step.Name,
+			Id:                    ptrOf(step.ID),
+			Status:                api.NodeStatus(step.Status),
+			StatusLabel:           api.NodeStatusLabel(step.Status.String()),
+			Error:                 ptrOf(step.Error),
+			StartedAt:             ptrOf(step.StartedAt),
+			FinishedAt:            ptrOf(step.FinishedAt),
+			RetryCount:            ptrOf(step.RetryCount),
+			ExternalJobs:          toExternalJobs(step.ExternalJobs),
+			ExternalJobsTruncated: ptrOf(step.ExternalJobsTruncated),
+			HasStdout:             step.Stdout != "",
+			HasStderr:             step.Stderr != "",
 		}
 		entry.AgentSession = toAgentSession(step.AgentSession)
 		entry.ModelUsage = toStepModelUsage(step.ModelUsage)
@@ -515,7 +537,7 @@ func (a *API) readForeachItem(node foreachStep, item string) (api.ForeachItem, e
 		}
 		steps = append(steps, entry)
 	}
-	return api.ForeachItem{
+	result := api.ForeachItem{
 		Item:        item,
 		Index:       record.Index,
 		Key:         record.Key,
@@ -525,7 +547,19 @@ func (a *API) readForeachItem(node foreachStep, item string) (api.ForeachItem, e
 		StartedAt:   ptrOf(record.StartedAt),
 		FinishedAt:  ptrOf(record.FinishedAt),
 		Steps:       steps,
-	}, nil
+	}
+	if record.Execution != nil {
+		result.Execution = new(toForeachExecution(*record.Execution))
+	}
+	return result, nil
+}
+
+func toForeachExecution(execution ir.ForeachExecution) api.ForeachExecution {
+	return api.ForeachExecution{
+		Id:           execution.ID,
+		RunAttemptId: ptrOf(execution.RunAttemptID),
+		RetryCount:   execution.RetryCount,
+	}
 }
 
 // bodyStepNames returns the names of an item's body steps, whose log files
@@ -540,23 +574,23 @@ func bodyStepNames(record ir.ForeachItemStatus) []string {
 
 // foreachItemRecord reads an item's record and returns the item directory
 // its body logs live in.
-func (a *API) foreachItemRecord(node foreachStep, item string) (string, ir.ForeachItemStatus, error) {
+func (a *API) foreachItemRecord(node foreachStep, item string) (string, string, ir.ForeachItemStatus, error) {
 	var record ir.ForeachItemStatus
 	stepDir := foreachStepDir(node)
 	if stepDir == "" {
-		return "", record, errForeachItemNotFound
+		return "", "", record, errForeachItemNotFound
 	}
-	itemDir, err := logpath.ForeachItemDir(stepDir, item)
+	itemDir, path, err := logpath.ResolveForeachItem(stepDir, item)
 	if err != nil {
-		return "", record, invalidForeachPath(err)
+		return "", "", record, invalidForeachPath(err)
 	}
 	if err := readJSONFile(filepath.Join(itemDir, logpath.ForeachItemStatusFile), &record); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", record, errForeachItemNotFound
+			return "", "", record, errForeachItemNotFound
 		}
-		return "", record, err
+		return "", "", record, err
 	}
-	return itemDir, record, nil
+	return itemDir, path, record, nil
 }
 
 // foreachBodyStep finds a body step by name, or by ID for convenience.
@@ -584,7 +618,7 @@ func foreachBodyLogPath(itemDir, name string) string {
 }
 
 func (a *API) foreachBodyLogFile(node foreachStep, item, bodyStepName string, stream *api.Stream) (string, error) {
-	itemDir, record, err := a.foreachItemRecord(node, item)
+	itemDir, _, record, err := a.foreachItemRecord(node, item)
 	if err != nil {
 		return "", err
 	}

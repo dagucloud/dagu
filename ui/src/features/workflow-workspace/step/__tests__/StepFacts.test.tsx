@@ -276,6 +276,27 @@ describe('StepFacts details variant', () => {
     expect(screen.queryByRole('region', { name: 'Execution' })).toBeNull();
     expect(useStepOutputsMock).not.toHaveBeenCalled();
   });
+
+  it('shows registered external jobs in Details', () => {
+    renderDetails(
+      node('a', NodeStatus.Success, {
+        externalJobs: [
+          {
+            provider: 'batch',
+            id: '42',
+            status: 'ready',
+            executionId: 'execution-42',
+            retryCount: 0,
+            url: 'https://jobs.example.test/42',
+          },
+        ],
+      })
+    );
+    expect(screen.getByRole('link', { name: 'batch / 42' })).toHaveAttribute(
+      'href',
+      'https://jobs.example.test/42'
+    );
+  });
 });
 
 describe('StepFacts of a step with nodes', () => {

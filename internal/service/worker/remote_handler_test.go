@@ -910,8 +910,9 @@ func TestCreateAgentEnv(t *testing.T) {
 		defer env.cleanup()
 
 		// Should contain the expected path structure
-		expectedPath := filepath.Join(os.TempDir(), "dagu", "worker-logs", "worker-nested", "run-nested")
-		assert.Equal(t, expectedPath, env.logDir)
+		expectedPath := filepath.Join(os.TempDir(), "dagu", "worker-logs", "worker-nested")
+		assert.Equal(t, expectedPath, filepath.Dir(env.logDir))
+		assert.Contains(t, filepath.Base(env.logDir), "run-nested-")
 	})
 }
 
@@ -1638,6 +1639,7 @@ func TestCreateAgentEnv_SameRunIDGetsSeparateStaging(t *testing.T) {
 
 	require.NotEmpty(t, first.artifactDir)
 	assert.NotEqual(t, first.artifactDir, second.artifactDir)
+	assert.NotEqual(t, first.logDir, second.logDir)
 
 	require.NoError(t, os.WriteFile(filepath.Join(first.artifactDir, "kept.txt"), []byte("x"), 0o600))
 	second.cleanup()

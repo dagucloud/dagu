@@ -733,6 +733,7 @@ type agentEnv struct {
 	logFile     string
 	artifactDir string
 	cleanup     func()
+	keepLogs    bool
 }
 
 // stagingPrefix names a staging directory after the run it serves, trimmed so
@@ -749,8 +750,12 @@ func stagingPrefix(dagRunID string) string {
 // The cleanup function must be called after execution completes.
 // Includes workerID in path to prevent collisions with concurrent workers on the same host.
 func (h *remoteTaskHandler) createAgentEnv(ctx context.Context, dag *ir.DAG, dagRunID string) (*agentEnv, error) {
-	logDir := filepath.Join(h.projectDir(filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID)), dagRunID)
-	if err := os.MkdirAll(logDir, 0o750); err != nil {
+	root := h.projectDir(filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID))
+	if err := os.MkdirAll(root, 0o750); err != nil {
+		return nil, fmt.Errorf("failed to create log directory: %w", err)
+	}
+	logDir, err := os.MkdirTemp(root, stagingPrefix(dagRunID))
+	if err != nil {
 		return nil, fmt.Errorf("failed to create log directory: %w", err)
 	}
 
@@ -764,34 +769,35 @@ func (h *remoteTaskHandler) createAgentEnv(ctx context.Context, dag *ir.DAG, dag
 	if dag != nil && dag.ArtifactsEnabled() {
 		stagingRoot := filepath.Join(os.TempDir(), "dagu", "worker-artifacts", h.workerID)
 		if err := os.MkdirAll(stagingRoot, 0o750); err != nil {
+			_ = fileutil.RemoveAll(logDir)
 			return nil, fmt.Errorf("failed to create artifact directory: %w", err)
 		}
 		dir, err := os.MkdirTemp(stagingRoot, stagingPrefix(dagRunID))
 		if err != nil {
+			_ = fileutil.RemoveAll(logDir)
 			return nil, fmt.Errorf("failed to create artifact directory: %w", err)
 		}
 		artifactDir = dir
 	}
 
-	return &agentEnv{
+	env := &agentEnv{
 		logDir:      logDir,
 		logFile:     filepath.Join(logDir, "scheduler.log"),
 		artifactDir: artifactDir,
-		cleanup: func() {
+	}
+	env.cleanup = func() {
+		if !env.keepLogs {
 			if err := os.RemoveAll(logDir); err != nil {
-				logger.Warn(ctx, "Failed to cleanup temp log directory",
-					slog.String("path", logDir),
-					tag.Error(err))
+				logger.Warn(ctx, "Failed to cleanup temp log directory", tag.Dir(logDir), tag.Error(err))
 			}
-			if artifactDir != "" {
-				if err := os.RemoveAll(artifactDir); err != nil {
-					logger.Warn(ctx, "Failed to cleanup temp artifact directory",
-						slog.String("path", artifactDir),
-						tag.Error(err))
-				}
+		}
+		if artifactDir != "" {
+			if err := os.RemoveAll(artifactDir); err != nil {
+				logger.Warn(ctx, "Failed to cleanup temp artifact directory", tag.Dir(artifactDir), tag.Error(err))
 			}
-		},
-	}, nil
+		}
+	}
+	return env, nil
 }
 
 func (h *remoteTaskHandler) executeDAGRun(
@@ -1036,6 +1042,10 @@ func (h *remoteTaskHandler) executeDAGRun(
 
 	// Run the agent
 	if err := agentInstance.Run(ctx); err != nil {
+		if errors.Is(err, runtime.ErrForeachHistoryDelivery) {
+			env.keepLogs = true
+			logger.Warn(ctx, "Keeping local logs after foreach history delivery failed", tag.Dir(env.logDir))
+		}
 		logger.Error(ctx, "DAG execution failed",
 			tag.RunID(dagRunID),
 			tag.Error(err))

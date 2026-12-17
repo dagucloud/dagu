@@ -6,9 +6,11 @@ package coordreport_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +31,11 @@ type artifactUploaderMockClient struct {
 	coordinator.Client
 	streamArtifactsFunc   func(context.Context) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error)
 	streamArtifactsToFunc func(context.Context, serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error)
+	streamForeachHistory  func(context.Context) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error)
+}
+
+func (m *artifactUploaderMockClient) StreamForeachHistory(ctx context.Context, _ serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
+	return m.streamForeachHistory(ctx)
 }
 
 func (m *artifactUploaderMockClient) StreamArtifacts(ctx context.Context) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
@@ -63,6 +70,7 @@ func (m *mockStreamArtifactsClient) Send(chunk *coordinatorv1.ArtifactChunk) err
 		Data:               append([]byte(nil), chunk.Data...),
 		Sequence:           chunk.Sequence,
 		IsFinal:            chunk.IsFinal,
+		ArchiveComplete:    chunk.ArchiveComplete,
 		RootDagRunName:     chunk.RootDagRunName,
 		RootDagRunId:       chunk.RootDagRunId,
 		AttemptId:          chunk.AttemptId,
@@ -85,6 +93,61 @@ func (m *mockStreamArtifactsClient) Send(chunk *coordinatorv1.ArtifactChunk) err
 		sendHook(chunkCopy)
 	}
 	return nil
+}
+
+func TestForeachHistoryUpload(t *testing.T) {
+	dir := t.TempDir()
+	tree := filepath.Join(dir, "foreach")
+	require.NoError(t, os.Mkdir(tree, 0o700))
+	for i := range 1000 {
+		name := fmt.Sprintf("%04d", i)
+		require.NoError(t, os.WriteFile(filepath.Join(tree, name), []byte(name), 0o600))
+	}
+	stream := &mockStreamArtifactsClient{response: &coordinatorv1.StreamArtifactsResponse{ArchiveComplete: true}}
+	client := &artifactUploaderMockClient{streamForeachHistory: func(context.Context) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
+		return stream, nil
+	}}
+	uploader := coordreport.NewArtifactUploader(client, "worker", "run", "dag", "attempt", ir.DAGRunRef{})
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	require.NoError(t, uploader.FinalizeForeachHistory(t.Context(), "attempt", dir))
+	runtime.ReadMemStats(&after)
+	allocated := after.TotalAlloc - before.TotalAlloc
+	t.Logf("1,000 small files allocated %d bytes", allocated)
+	require.Less(t, allocated, uint64(32<<20))
+	require.Len(t, stream.sentChunks, 2001)
+	for i := range 1000 {
+		name := fmt.Sprintf("%04d", i)
+		require.Equal(t, name, stream.sentChunks[i*2].RelativePath)
+		require.Equal(t, name, string(stream.sentChunks[i*2].Data))
+		require.True(t, stream.sentChunks[i*2+1].IsFinal)
+	}
+	require.True(t, stream.sentChunks[2000].ArchiveComplete)
+
+	legacy := &mockStreamArtifactsClient{}
+	client.streamForeachHistory = func(context.Context) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
+		return legacy, nil
+	}
+	require.ErrorContains(t, uploader.FinalizeForeachHistory(t.Context(), "attempt", dir), "did not confirm")
+
+	// A local read failure after sending a complete file aborts the stream.
+	stream = &mockStreamArtifactsClient{sendHook: func(chunk *coordinatorv1.ArtifactChunk) {
+		if chunk.IsFinal {
+			require.NoError(t, os.Remove(filepath.Join(tree, "0001")))
+		}
+	}}
+	var streamCtx context.Context
+	client.streamForeachHistory = func(ctx context.Context) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
+		streamCtx = ctx
+		return stream, nil
+	}
+	require.ErrorContains(t, uploader.FinalizeForeachHistory(t.Context(), "attempt", dir), "open artifact")
+	require.ErrorIs(t, streamCtx.Err(), context.Canceled)
+	require.Len(t, stream.sentChunks, 2)
+	require.True(t, stream.sentChunks[1].IsFinal)
+	require.False(t, stream.sentChunks[1].ArchiveComplete)
+	require.Nil(t, stream.response)
 }
 
 func (m *mockStreamArtifactsClient) CloseAndRecv() (*coordinatorv1.StreamArtifactsResponse, error) {

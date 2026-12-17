@@ -4,10 +4,14 @@
 package spec021_mcp_read_tool_test
 
 import (
+	"net/url"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/conformance/mcptest"
+	"github.com/dagucloud/dagu/v2/internal/test"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
@@ -109,4 +113,65 @@ func TestReadForeachDrillDown(t *testing.T) {
 	result = callRead(t, session, map[string]any{"target": "foreach_item", "name": "mcp_foreach", "dagRunId": dagRunID, "stepName": "each", "item": "9"})
 	require.True(t, result.IsError)
 	require.Equal(t, "resource_not_found", mcptest.StructuredMap(t, result)["code"])
+}
+
+func TestReadExternalJobsFromPriorForeachExecution(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses POSIX shell commands")
+	}
+	t.Parallel()
+	server := mcptest.NewServer(t)
+	const name = "mcp_foreach_retries"
+	marker := test.PosixQuote(filepath.Join(t.TempDir(), "retried"))
+	server.CreateDAG(t, name, `steps:
+  - id: each
+    retry_policy:
+      limit: 1
+      interval_sec: 0
+    foreach:
+      items: [one]
+      steps:
+        - id: body
+          external_jobs: true
+          run: |
+            marker=`+marker+`
+            if test -f "$marker"; then
+              printf '%s\n' '{"provider":"batch","id":"retried","status":"done"}' >> "$DAGU_EXTERNAL_JOBS_FILE"
+              rm "$marker"
+              exit 0
+            fi
+            touch "$marker"
+            for id in $(seq 1 33); do
+              printf '{"provider":"batch","id":"job-%s","status":"queued"}\n' "$id" >> "$DAGU_EXTERNAL_JOBS_FILE"
+            done
+            exit 1
+`)
+	runID := server.StartDAG(t, name)
+	server.WaitForDAGRunStatus(t, name, runID, api.StatusSuccess)
+	session := server.Connect(t, "")
+	uri := runURI(name, runID) + "/steps/each/foreach"
+
+	result := callRead(t, session, map[string]any{"uri": uri})
+	require.False(t, result.IsError)
+	latest := requireData(t, mcptest.StructuredMap(t, result))
+	options := latest["executions"].([]any)
+	require.Len(t, options, 2)
+	first := options[0].(map[string]any)
+	require.Equal(t, false, first["isCurrent"])
+
+	result = callRead(t, session, map[string]any{"uri": uri + "?parent=" + url.QueryEscape(requireString(t, first, "parent"))})
+	require.False(t, result.IsError)
+	items := requireItems(t, requireData(t, mcptest.StructuredMap(t, result)))
+	require.Len(t, items, 1)
+	item := requireString(t, items[0].(map[string]any), "item")
+
+	result = callRead(t, session, map[string]any{"uri": uri + "/" + item})
+	require.False(t, result.IsError)
+	detail := requireData(t, mcptest.StructuredMap(t, result))
+	require.Equal(t, first["execution"], detail["execution"])
+	step := requireItem(t, detail["steps"].([]any), "name", "body")
+	require.Equal(t, true, step["externalJobsTruncated"])
+	jobs := step["externalJobs"].([]any)
+	require.Len(t, jobs, 32)
+	require.Equal(t, "job-2", jobs[0].(map[string]any)["id"])
 }

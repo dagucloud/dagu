@@ -31,6 +31,11 @@ const (
 	// named by fileutil.SafeKey. A run of this version writes it.
 	ForeachKeysFile = ".safekey"
 
+	// ForeachExecutionsFile lists the executions of a versioned foreach step.
+	ForeachExecutionsFile  = "executions.json"
+	foreachExecutionsDir   = "executions"
+	foreachExecutionPrefix = "@"
+
 	// foreachItemPathSeparator joins the segments of an item path. SafeKey
 	// never produces it, so a path splits unambiguously.
 	foreachItemPathSeparator = "."
@@ -42,6 +47,7 @@ const (
 )
 
 var foreachSafeNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_~-]+$`)
+var foreachExecutionIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 // ForeachStepDir returns the directory holding the item bodies of a foreach
 // step whose log files are in logDir. With siblings empty, it returns the
@@ -89,60 +95,114 @@ func ForeachNestedParent(itemDir, itemPath, bodyStepName string, siblings []stri
 	return itemPath + foreachItemPathSeparator + strings.ReplaceAll(filepath.Base(dir), "%", foreachPathEscape)
 }
 
-// ForeachItemDir resolves an item path to its directory under stepDir. A path
-// is "<index>" for a top-level item and "<index>.<bodyStep>.<index>" for an
-// item of a nested foreach, where <bodyStep> names the body step's directory
-// as ForeachNestedParent writes it. Every segment is validated so the result
-// stays inside stepDir.
+// ForeachItemDir resolves an item path to its directory under stepDir.
 func ForeachItemDir(stepDir, itemPath string) (string, error) {
-	segments, endsWithIndex, err := splitForeachItemPath(itemPath)
-	if err != nil {
-		return "", err
-	}
-	if !endsWithIndex {
-		return "", fmt.Errorf("invalid foreach item path %q: must end with an item index", itemPath)
-	}
-	return filepath.Join(stepDir, filepath.Join(segments...)), nil
+	dir, _, err := ResolveForeachItem(stepDir, itemPath)
+	return dir, err
 }
 
-// ForeachParentDir resolves a parent path to the foreach directory of the
-// nested step it names. An empty parent resolves to stepDir itself.
+// ForeachParentDir resolves a parent path to the directory of a foreach
+// expansion. An empty parent selects the top-level step's latest expansion.
 func ForeachParentDir(stepDir, parent string) (string, error) {
-	if parent == "" {
-		return stepDir, nil
-	}
-	segments, endsWithIndex, err := splitForeachItemPath(parent)
-	if err != nil {
-		return "", err
-	}
-	if endsWithIndex {
-		return "", fmt.Errorf("invalid foreach parent path %q: must end with a body step", parent)
-	}
-	return filepath.Join(stepDir, filepath.Join(segments...)), nil
+	location, err := ResolveForeachParent(stepDir, parent)
+	return location.Dir, err
 }
 
-// splitForeachItemPath validates a path and returns its directory segments,
-// each index as is and each body step as "foreach/<directory name>", along
-// with whether the path ends with an index.
-func splitForeachItemPath(path string) ([]string, bool, error) {
+// ForeachExecutionDir returns the directory of an expansion whose ID was
+// assigned by the runner or validated by the path resolver.
+func ForeachExecutionDir(stepDir, id string) string {
+	return filepath.Join(stepDir, foreachExecutionsDir, id)
+}
+
+// ForeachExecutionPath addresses an expansion of the foreach at parent.
+func ForeachExecutionPath(parent, id string) string {
+	return joinForeachPath(parent, foreachExecutionPrefix+id)
+}
+
+// ForeachLocation is the directory of a selected expansion, its canonical
+// path, and the parent path that identifies its foreach step.
+type ForeachLocation struct {
+	Dir     string
+	Path    string
+	Parent  string
+	StepDir string
+	Latest  string
+}
+
+// ResolveForeachParent resolves a foreach collection. Each level can use an
+// explicit execution segment or implicitly select its latest execution.
+func ResolveForeachParent(stepDir, parent string) (ForeachLocation, error) {
+	return resolveForeachPath(stepDir, parent, true)
+}
+
+// ResolveForeachItem resolves an item and returns its canonical path, with
+// the owner execution selected at each level of a nested foreach.
+func ResolveForeachItem(stepDir, item string) (string, string, error) {
+	loc, err := resolveForeachPath(stepDir, item, false)
+	return loc.Dir, loc.Path, err
+}
+
+func joinForeachPath(path, part string) string {
 	if path == "" {
-		return nil, false, fmt.Errorf("foreach item path is empty")
+		return part
 	}
-	parts := strings.Split(path, foreachItemPathSeparator)
-	segments := make([]string, 0, len(parts)+len(parts)/2)
-	for i, part := range parts {
-		if i%2 == 0 {
-			index, err := strconv.Atoi(part)
-			if err != nil || index < 0 || strconv.Itoa(index) != part {
-				return nil, false, fmt.Errorf("invalid foreach item path %q: %q is not an item index", path, part)
+	return path + foreachItemPathSeparator + part
+}
+
+func resolveForeachPath(dir, raw string, collection bool) (ForeachLocation, error) {
+	var parts []string
+	if raw != "" {
+		parts = strings.Split(raw, foreachItemPathSeparator)
+	}
+	path := ""
+	for {
+		var id string
+		if len(parts) > 0 && strings.HasPrefix(parts[0], foreachExecutionPrefix) {
+			id = strings.TrimPrefix(parts[0], foreachExecutionPrefix)
+			if !foreachExecutionIDPattern.MatchString(id) {
+				return ForeachLocation{}, fmt.Errorf("invalid foreach execution in %q", raw)
 			}
-			segments = append(segments, part)
-			continue
+			parts = parts[1:]
 		}
-		if !foreachSafeNamePattern.MatchString(part) {
-			return nil, false, fmt.Errorf("invalid foreach item path %q: %q is not a body step name", path, part)
+		parent, stepDir := path, dir
+		var latest string
+		if id == "" || collection && len(parts) == 0 {
+			var err error
+			latest, err = latestForeachExecution(dir)
+			if err != nil {
+				return ForeachLocation{}, err
+			}
+			if id == "" {
+				id = latest
+			}
 		}
-		segments = append(segments, ForeachLogDirName, strings.ReplaceAll(part, foreachPathEscape, "%"))
+		if id != "" {
+			dir = ForeachExecutionDir(dir, id)
+			path = ForeachExecutionPath(path, id)
+		}
+		if len(parts) == 0 && collection {
+			return ForeachLocation{Dir: dir, Path: path, Parent: parent, StepDir: stepDir, Latest: latest}, nil
+		}
+		if len(parts) == 0 {
+			return ForeachLocation{}, fmt.Errorf("invalid foreach item path %q: missing item index", raw)
+		}
+		index, err := strconv.Atoi(parts[0])
+		if err != nil || index < 0 || strconv.Itoa(index) != parts[0] {
+			return ForeachLocation{}, fmt.Errorf("invalid foreach item path %q: %q is not an item index", raw, parts[0])
+		}
+		dir = filepath.Join(dir, parts[0])
+		path = joinForeachPath(path, parts[0])
+		if len(parts) == 1 {
+			if collection {
+				return ForeachLocation{}, fmt.Errorf("invalid foreach parent %q: ends with an item index", raw)
+			}
+			return ForeachLocation{Dir: dir, Path: path}, nil
+		}
+		if !foreachSafeNamePattern.MatchString(parts[1]) {
+			return ForeachLocation{}, fmt.Errorf("invalid foreach item path %q: %q is not a body step name", raw, parts[1])
+		}
+		dir = filepath.Join(dir, ForeachLogDirName, strings.ReplaceAll(parts[1], foreachPathEscape, "%"))
+		path = joinForeachPath(path, parts[1])
+		parts = parts[2:]
 	}
-	return segments, len(parts)%2 == 1, nil
 }

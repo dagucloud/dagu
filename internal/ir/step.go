@@ -81,6 +81,8 @@ type Step struct {
 	// LogOutput specifies how stdout and stderr are handled in log files for this step.
 	// Overrides the DAG-level LogOutput setting. Empty string means inherit from DAG.
 	LogOutput LogOutputMode `json:"logOutput,omitempty"`
+	// TrackExternalJobs enables execution-scoped external job registration.
+	TrackExternalJobs bool `json:"externalJobs,omitempty"`
 	// Output is the variable name to store captured stdout.
 	Output string `json:"output,omitempty"`
 	// StructuredOutput publishes post-processed step-scoped outputs for ${step.output.*} access.

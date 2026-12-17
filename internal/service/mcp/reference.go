@@ -62,6 +62,7 @@ Authoring rules:
 - DAG YAML does not contain the server-side default runtime profile. A schedule profile is an activation filter: the schedule runs only when it matches the DAG's effective default profile. Read it with dagu_read target=dag_profile. Set or clear it with dagu_change type=set_dag_profile or clear_dag_profile.
 - A DAG profile change is visible to the scheduler on its next minute tick. Time spent under a non-matching profile is not scheduler downtime, so catch-up does not replay those schedule slots.
 - Declared value outputs use a step-level outputs field and write records to DAGU_OUTPUT_FILE. Later steps read them as ${steps.step_id.outputs.name}. Dagu does not read stdout for them, so the command can keep logging to stdout.
+- A host command step with external_jobs: true can append newline-delimited JSON records with provider, id, status and an optional safe HTTP(S) url to DAGU_EXTERNAL_JOBS_FILE. Read them in the step summary with dagu_read target=run, or with target=foreach_item for a body step. The script reports the state and Dagu displays it.
 - String-form output: NAME captures the whole trimmed stdout, log lines included, into the env variable NAME.
 - type: build is for local workflows that transform stable regular-file inputs into reusable file outputs.
 - A build path step declares named inputs entries with path and at most one outputs entry with path. Only host command or shell steps without containers may declare build paths. Matching canonical producer-output and consumer-input paths infer dependencies, and each output path must have one producer.
@@ -193,11 +194,11 @@ Targets:
 - skill reads one skill: SKILL.md as content, hash, valid, errors, warnings, and files with path, size, sha256, and text.
 - skill_file reads the text of one file of a skill, such as references/guide.md, with the hash of the skill. A file that is not UTF-8 text is refused.
 - runs lists DAG-runs.
-- run reads one DAG-run. With subRunId, it reads the child run under the identified root run. A finished run carries its step outputs under outputs (bounded; see outputsOmitted and outputsError), so read the run before digging through step logs for a result. A run that failed before any step started carries the reason under error.
+- run reads one DAG-run. With subRunId, it reads the child run under the identified root run. A finished run carries its step outputs under outputs (bounded; see outputsOmitted and outputsError), so read the run before digging through step logs for a result. A run that failed before any step started carries the reason under error. A step with external jobs includes externalJobs and reports externalJobsTruncated when earlier registrations were dropped.
 - run_logs reads scheduler and step log metadata.
 - step_log reads stdout and stderr for one DAG-run step. With subRunId, it reads a child-run step. With item and bodyStepName, it reads one body step of a foreach item. Use the stream, tail, head, offset, and limit query parameters to bound the returned lines; without positioning parameters the last 1000 lines are returned.
-- foreach_items lists the items a foreach step expanded to, with total, counts per status, and one page of items sorted failed first. A run's step entry links here through foreachUri. Use status to keep one status, page and perPage to page, and parent to list the items of a nested foreach body step.
-- foreach_item reads one foreach item: its status, error, and each body step with status, timestamps, error, hasStdout, hasStderr, and for a nested foreach body step the foreachParent to pass to foreach_items.
+- foreach_items lists the items a foreach step expanded to, with total, counts per status, and one page of items sorted failed first. A run's step entry links here through foreachUri. Use status to keep one status, page and perPage to page, and parent to list the items of a nested foreach body step or select an execution from the executions array. Use executionPage to browse expansion history, starting with the latest page. Use the returned item path to keep references stable across retries.
+- foreach_item reads one foreach item: its status, error, and each body step with status, timestamps, error, hasStdout, hasStderr, and for a nested foreach body step the foreachParent to pass to foreach_items. For tracked steps, externalJobs lists retained registrations and externalJobsTruncated is true if older jobs were dropped. An item from a versioned foreach also reports the enclosing execution and its retry count.
 - nodes lists nodes in name order, one page at a time: inventory nodes, with each inventory's defaults applied, have kind ssh, name, inventory, host, port, user, auth, labels, timeout, disabled, and the other connection settings; workers that set worker.id have kind worker, name, host, labels, online, and lastSeenAt. auth holds key paths and secret names, never secret values.
 - node reads one node by name, compared without case.
 - inventories lists every inventory with its id, name, description, nodeCount, and version.
@@ -211,7 +212,7 @@ Query parameters:
 - runs: name, dagRunId, status, fromDate, toDate, limit, cursor, labels. status may repeat.
 - run_logs: tail. Values from 1 to 10000 are honored.
 - step_log: tail, head, offset, limit, stream. tail, head, and limit accept 1 to 10000. Use at most one of tail, head, and offset; limit may be used alone or with offset. limit alone reads from the beginning of the log. stream is stdout or stderr; omitted means both.
-- foreach_items: parent, status, page, perPage. status is one of not_started, running, succeeded, failed, or aborted. perPage accepts 1 to 500 and defaults to 50.
+- foreach_items: parent, status, page, perPage, executionPage. status is one of not_started, running, succeeded, failed, or aborted. perPage accepts 1 to 500 and defaults to 50.
 - connections: page, perPage. perPage accepts 1 to 200; without either, the first page of 50.
 - nodes: labels, inventory, name, page, perPage. labels is a node selector: comma-separated terms, each key, key=value, or a glob of either, and a leading ! negates a term; a node matches every term. inventory is an inventory ID or name, compared without case. name keeps nodes whose name contains it. perPage accepts 1 to 200 and defaults to 50. Encode spaces, for example inventory=Tokyo+production.
 

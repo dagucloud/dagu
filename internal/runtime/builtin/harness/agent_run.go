@@ -798,7 +798,7 @@ func saveStream(ctx context.Context, step, stdout string, spool *os.File, masker
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil {
+	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil && !rCtx.StageStepLogs {
 		return sendStream(ctx, rCtx.LogWriterFactory, step, spool, masker)
 	}
 	// The step is the only writer of the file. A handle without O_APPEND

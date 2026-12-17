@@ -34,6 +34,7 @@ const (
 	CoordinatorService_ReportStatus_FullMethodName                = "/coordinator.v1.CoordinatorService/ReportStatus"
 	CoordinatorService_StreamLogs_FullMethodName                  = "/coordinator.v1.CoordinatorService/StreamLogs"
 	CoordinatorService_StreamArtifacts_FullMethodName             = "/coordinator.v1.CoordinatorService/StreamArtifacts"
+	CoordinatorService_StreamForeachHistory_FullMethodName        = "/coordinator.v1.CoordinatorService/StreamForeachHistory"
 	CoordinatorService_PutWorkspaceBundle_FullMethodName          = "/coordinator.v1.CoordinatorService/PutWorkspaceBundle"
 	CoordinatorService_HasWorkspaceBundle_FullMethodName          = "/coordinator.v1.CoordinatorService/HasWorkspaceBundle"
 	CoordinatorService_GetWorkspaceBundle_FullMethodName          = "/coordinator.v1.CoordinatorService/GetWorkspaceBundle"
@@ -95,6 +96,9 @@ type CoordinatorServiceClient interface {
 	// StreamArtifacts is called by workers to upload DAG run artifacts to the coordinator.
 	// Uses client streaming for efficient file transmission.
 	StreamArtifacts(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ArtifactChunk, StreamArtifactsResponse], error)
+	// StreamForeachHistory persists a completed foreach log tree before the
+	// worker reports the terminal status and removes its staging directory.
+	StreamForeachHistory(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ArtifactChunk, StreamArtifactsResponse], error)
 	// PutWorkspaceBundle uploads an immutable content-addressed workspace bundle.
 	PutWorkspaceBundle(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WorkspaceBundleChunk, PutWorkspaceBundleResponse], error)
 	// HasWorkspaceBundle checks whether a coordinator already stores a bundle.
@@ -312,9 +316,22 @@ func (c *coordinatorServiceClient) StreamArtifacts(ctx context.Context, opts ...
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_StreamArtifactsClient = grpc.ClientStreamingClient[ArtifactChunk, StreamArtifactsResponse]
 
+func (c *coordinatorServiceClient) StreamForeachHistory(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ArtifactChunk, StreamArtifactsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[2], CoordinatorService_StreamForeachHistory_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ArtifactChunk, StreamArtifactsResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_StreamForeachHistoryClient = grpc.ClientStreamingClient[ArtifactChunk, StreamArtifactsResponse]
+
 func (c *coordinatorServiceClient) PutWorkspaceBundle(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WorkspaceBundleChunk, PutWorkspaceBundleResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[2], CoordinatorService_PutWorkspaceBundle_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[3], CoordinatorService_PutWorkspaceBundle_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +354,7 @@ func (c *coordinatorServiceClient) HasWorkspaceBundle(ctx context.Context, in *H
 
 func (c *coordinatorServiceClient) GetWorkspaceBundle(ctx context.Context, in *GetWorkspaceBundleRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WorkspaceBundleChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[3], CoordinatorService_GetWorkspaceBundle_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[4], CoordinatorService_GetWorkspaceBundle_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -466,7 +483,7 @@ func (c *coordinatorServiceClient) ResolveConnectionToken(ctx context.Context, i
 
 func (c *coordinatorServiceClient) RelayModelRequest(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[4], CoordinatorService_RelayModelRequest_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[5], CoordinatorService_RelayModelRequest_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -549,7 +566,7 @@ func (c *coordinatorServiceClient) RemoveWorker(ctx context.Context, in *RemoveW
 
 func (c *coordinatorServiceClient) FetchSkillFiles(ctx context.Context, in *FetchSkillFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SkillFileChunk], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[5], CoordinatorService_FetchSkillFiles_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[6], CoordinatorService_FetchSkillFiles_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -620,6 +637,9 @@ type CoordinatorServiceServer interface {
 	// StreamArtifacts is called by workers to upload DAG run artifacts to the coordinator.
 	// Uses client streaming for efficient file transmission.
 	StreamArtifacts(grpc.ClientStreamingServer[ArtifactChunk, StreamArtifactsResponse]) error
+	// StreamForeachHistory persists a completed foreach log tree before the
+	// worker reports the terminal status and removes its staging directory.
+	StreamForeachHistory(grpc.ClientStreamingServer[ArtifactChunk, StreamArtifactsResponse]) error
 	// PutWorkspaceBundle uploads an immutable content-addressed workspace bundle.
 	PutWorkspaceBundle(grpc.ClientStreamingServer[WorkspaceBundleChunk, PutWorkspaceBundleResponse]) error
 	// HasWorkspaceBundle checks whether a coordinator already stores a bundle.
@@ -746,6 +766,9 @@ func (UnimplementedCoordinatorServiceServer) StreamLogs(grpc.ClientStreamingServ
 }
 func (UnimplementedCoordinatorServiceServer) StreamArtifacts(grpc.ClientStreamingServer[ArtifactChunk, StreamArtifactsResponse]) error {
 	return status.Errorf(codes.Unimplemented, "method StreamArtifacts not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) StreamForeachHistory(grpc.ClientStreamingServer[ArtifactChunk, StreamArtifactsResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method StreamForeachHistory not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) PutWorkspaceBundle(grpc.ClientStreamingServer[WorkspaceBundleChunk, PutWorkspaceBundleResponse]) error {
 	return status.Errorf(codes.Unimplemented, "method PutWorkspaceBundle not implemented")
@@ -1036,6 +1059,13 @@ func _CoordinatorService_StreamArtifacts_Handler(srv interface{}, stream grpc.Se
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_StreamArtifactsServer = grpc.ClientStreamingServer[ArtifactChunk, StreamArtifactsResponse]
+
+func _CoordinatorService_StreamForeachHistory_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).StreamForeachHistory(&grpc.GenericServerStream[ArtifactChunk, StreamArtifactsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_StreamForeachHistoryServer = grpc.ClientStreamingServer[ArtifactChunk, StreamArtifactsResponse]
 
 func _CoordinatorService_PutWorkspaceBundle_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(CoordinatorServiceServer).PutWorkspaceBundle(&grpc.GenericServerStream[WorkspaceBundleChunk, PutWorkspaceBundleResponse]{ServerStream: stream})
@@ -1592,6 +1622,11 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "StreamArtifacts",
 			Handler:       _CoordinatorService_StreamArtifacts_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "StreamForeachHistory",
+			Handler:       _CoordinatorService_StreamForeachHistory_Handler,
 			ClientStreams: true,
 		},
 		{

@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 
@@ -52,4 +53,13 @@ type SchedulerLogStreamer interface {
 // ArtifactFinalizer persists artifacts before terminal status is reported.
 type ArtifactFinalizer interface {
 	Finalize(ctx context.Context, attemptID, dir string) error
+}
+
+// ErrForeachHistoryDelivery keeps the worker's local staging logs on a failed transfer.
+var ErrForeachHistoryDelivery = errors.New("foreach history delivery failed")
+
+// ForeachHistoryFinalizer publishes a completed foreach log tree before remote
+// terminal status releases the worker's attempt.
+type ForeachHistoryFinalizer interface {
+	FinalizeForeachHistory(ctx context.Context, attemptID, logDir string) error
 }

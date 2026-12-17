@@ -35,6 +35,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
@@ -152,6 +153,8 @@ type Agent struct {
 
 	// logDir is the directory to store the log files for each node in the DAG.
 	logDir string
+	// stageStepLogs gives a remote inline child its own disposable log copy.
+	stageStepLogs bool
 
 	// logFile is the file to write the runner log.
 	logFile string
@@ -195,6 +198,8 @@ type Agent struct {
 
 	// finished is true if the dag-run is finished.
 	finished atomic.Bool
+	// finalStatus holds the snapshot written after the runner and its finalizers.
+	finalStatus *ir.DAGRunStatus
 	// stoppedByDeadline reports that the run's deadline, before any other
 	// stop, stopped the run.
 	stoppedByDeadline atomic.Bool
@@ -560,6 +565,8 @@ type Options struct {
 	AgentRunOnWorker bool
 	// DAGRunLogDir is the base log directory used for child DAG runs created by executors.
 	DAGRunLogDir string
+	// StageStepLogs isolates step logs of a remote inline child with foreach history.
+	StageStepLogs bool
 	// DAGRunArtifactDir is the base artifact directory used for child DAG runs created by executors.
 	DAGRunArtifactDir string
 	// ArtifactFinalizer persists artifacts before the final terminal status is written.
@@ -625,6 +632,7 @@ func New(
 		noReuse:                  opts.NoReuse,
 		retryTarget:              opts.RetryTarget,
 		logDir:                   logDir,
+		stageStepLogs:            opts.StageStepLogs,
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
 		skillsDir:                opts.SkillsDir,
@@ -967,8 +975,30 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 	}
 
+	historyFinalizer := a.foreachHistoryFinalizer()
+	var stagedStepLogs string
+	var historyDelivered bool
+	if !a.dry && a.stageStepLogs && historyFinalizer != nil {
+		stagedStepLogs, err = os.MkdirTemp("", "dagu-child-logs-")
+		if err != nil {
+			return fmt.Errorf("create staging directory for child step logs: %w", err)
+		}
+		defer func() {
+			if !historyDelivered {
+				_, err := os.Stat(filepath.Join(stagedStepLogs, logpath.ForeachLogDirName))
+				if !errors.Is(err, os.ErrNotExist) {
+					logger.Warn(ctx, "Keeping staged child logs after foreach history delivery failed", tag.Dir(stagedStepLogs))
+					return
+				}
+			}
+			if err := fileutil.RemoveAll(stagedStepLogs); err != nil {
+				logger.Warn(ctx, "Failed to remove staged child logs", tag.Dir(stagedStepLogs), tag.Error(err))
+			}
+		}()
+	}
+
 	// Initialize the runner and execution plan for the DAG.
-	runner := a.newRunner(attempt)
+	runner := a.newRunner(attempt, stagedStepLogs)
 	plan, err := a.setupPlan(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to setup execution plan: %w", err)
@@ -1202,7 +1232,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 					runErr = errors.Join(runErr, snapshotErr)
 				}
 			}
-			if err := a.writeStatus(ctx, attempt, st); err != nil {
+			if err := a.writeFinalStatus(ctx, attempt, st); err != nil {
 				runErr = errors.Join(runErr, fmt.Errorf("persist failed DAG-run status: %w", err))
 			}
 		}
@@ -1469,19 +1499,18 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			a.progressDisplay.Stop()
 		}
 	}()
-	// Distributed runs push status over the network rather than to a local
-	// durability boundary, so senders are released before the push instead of
-	// after it; waiting would stall every node transition on a round-trip.
-	ackBeforeWrite := a.statusPusher != nil
+	// Distributed runs release ordinary progress updates before pushing
+	// status, so every node transition need not wait for a round trip.
 	go execWithRecovery(ctx, func() {
 		defer close(progressDone)
 		for update := range progressCh {
 			node := update.Node
-			if ackBeforeWrite {
+			waitForWrite := a.statusPusher == nil || update.BeforeRetry
+			if !waitForWrite {
 				update.Ack(nil)
 			}
 			status, writeErr := a.recordCurrentStatus(ctx, attempt)
-			if !ackBeforeWrite {
+			if waitForWrite {
 				update.Ack(writeErr)
 			}
 			if err := a.reporter.reportStep(ctx, a.dag, status, node); err != nil {
@@ -1615,6 +1644,21 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		lastErr = ctx.Err()
 	}
 
+	if historyFinalizer != nil {
+		finalizeCtx, cancelFinalize := context.WithTimeout(context.WithoutCancel(ctx), artifactFinalizeTimeout)
+		err := historyFinalizer.FinalizeForeachHistory(finalizeCtx, finishedStatus.AttemptID, a.runner.LogDir())
+		cancelFinalize()
+		historyDelivered = err == nil
+		if !historyDelivered {
+			uploadErr := fmt.Errorf("%w: %w", runtime.ErrForeachHistoryDelivery, err)
+			if finishedStatus.Status.IsSuccess() {
+				finishedStatus.Status = ir.Failed
+			}
+			finishedStatus.Error = appendDAGRunError(finishedStatus.Error, uploadErr)
+			lastErr = errors.Join(lastErr, uploadErr)
+		}
+	}
+
 	if a.artifactFinalizer != nil && a.artifactDir != "" {
 		artifactFinalizeStartedAt := time.Now()
 		logger.Info(ctx, "Finalizing DAG run artifacts before writing terminal status",
@@ -1689,7 +1733,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		logger.Error(ctx, "Mail notification failed", tag.Error(err))
 	}
 
-	if err := a.writeStatus(ctx, attempt, finishedStatus); err != nil {
+	if err := a.writeFinalStatus(ctx, attempt, finishedStatus); err != nil {
 		logger.Error(ctx, "Failed to persist terminal DAG-run status", tag.Error(err))
 		lastErr = errors.Join(lastErr, err)
 	}
@@ -1712,6 +1756,14 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	return lastErr
 }
 
+func (a *Agent) foreachHistoryFinalizer() runtime.ForeachHistoryFinalizer {
+	finalizer, ok := a.artifactFinalizer.(runtime.ForeachHistoryFinalizer)
+	if !ok || !a.dag.HasForeachExternalJobs() {
+		return nil
+	}
+	return finalizer
+}
+
 // shouldDelayTerminalStatus keeps local terminal snapshots behind Run's final
 // write so outputs are ready when completion becomes visible. Remote pushes
 // preserve their existing delays for pending finalizers.
@@ -1730,7 +1782,7 @@ func (a *Agent) shouldDelayTerminalStatus(status ir.Status) bool {
 				return true
 			}
 		}
-		if a.artifactFinalizer != nil && a.artifactDir != "" {
+		if (a.artifactFinalizer != nil && a.artifactDir != "") || a.foreachHistoryFinalizer() != nil {
 			return true
 		}
 		if a.handlerFetchesSecret() {
@@ -1971,11 +2023,16 @@ func (a *Agent) subRunResolver(ctx context.Context) output.SubRunResolver {
 	}
 }
 
-// Status collects the current running status of the DAG and returns it.
+// Status returns the current or finalized run snapshot. Callers must treat
+// the nested data as read-only.
 func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 	// Lock to avoid race condition.
 	a.lock.RLock()
 	defer a.lock.RUnlock()
+
+	if a.finalStatus != nil {
+		return *a.finalStatus
+	}
 
 	source := a.statusSourceTarget()
 	parallelItem := a.parallelItem
@@ -2369,6 +2426,16 @@ func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, statu
 	return a.writeStatusLocally(ctx, attempt, status)
 }
 
+// writeFinalStatus keeps the snapshot submitted to storage available to
+// in-process callers, including failures determined after step execution.
+func (a *Agent) writeFinalStatus(ctx context.Context, attempt runstate.Attempt, status ir.DAGRunStatus) error {
+	err := a.writeStatus(ctx, attempt, status)
+	a.lock.Lock()
+	a.finalStatus = &status
+	a.lock.Unlock()
+	return err
+}
+
 func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attempt) (ir.DAGRunStatus, error) {
 	a.statusWriteMu.Lock()
 	defer a.statusWriteMu.Unlock()
@@ -2400,6 +2467,11 @@ func (a *Agent) pushStatus(ctx context.Context, status ir.DAGRunStatus) error {
 			logger.Warn(ctx, "Coordinator rejected the worker attempt; stopping execution",
 				slog.String("reason", rejectedErr.AttemptRejectedReason()),
 			)
+			// Fence before returning the rejection, including when an
+			// ordinary status update did not wait for its acknowledgement.
+			if a.runner != nil && a.plan != nil {
+				a.runner.FenceAttempt(a.plan)
+			}
 			// The progress consumer must remain available while cleanup runs.
 			a.requestStop(context.Background(), syscall.SIGTERM, true)
 		}
@@ -2618,11 +2690,14 @@ func mailerConfigFromSMTP(config *ir.SMTPConfig) (mailer.Config, error) {
 }
 
 // newRunner creates a runner instance for the dag-run.
-func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
+func (a *Agent) newRunner(attempt runstate.Attempt, stagedStepLogs string) *runtime.Runner {
 	// runnerLogDir is the directory to store the log files for each node in the dag-run.
 	const dateTimeFormatUTC = "20060102_150405Z"
 	ts := time.Now().UTC().Format(dateTimeFormatUTC)
 	runnerLogDir := filepath.Join(a.logDir, "run_"+ts+"_"+a.dagRunAttemptID)
+	if stagedStepLogs != "" {
+		runnerLogDir = stagedStepLogs
+	}
 
 	autoRetryLimit := 0
 	if a.dag.RetryPolicy != nil {

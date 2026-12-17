@@ -135,6 +135,25 @@ steps:
 
 Use single quotes around context references when the shell should receive the resolved value as one argument.
 
+## External Jobs
+
+Set `external_jobs: true` on a host command or shell step to expose the status of jobs that the step submits to another system. Write one UTF-8 JSON object per line to the append-only file at `DAGU_EXTERNAL_JOBS_FILE`. The step can report a job as soon as it has an ID and append updates while it runs.
+
+```yaml
+steps:
+  - id: publish
+    external_jobs: true
+    run: |
+      printf '%s\n' '{"provider":"build-service","id":"build-42","status":"running","url":"https://builds.example.test/jobs/build-42"}' >> "$DAGU_EXTERNAL_JOBS_FILE"
+      printf '%s\n' '{"provider":"build-service","id":"build-42","status":"succeeded","url":"https://builds.example.test/jobs/build-42"}' >> "$DAGU_EXTERNAL_JOBS_FILE"
+```
+
+- Supply nonempty strings for `provider`, `id`, and `status`, with respective limits of 64, 256, and 64 bytes. Status values come from the provider or the script. Use a JSON encoder when constructing records from runtime values.
+- Append a complete line in one write if multiple processes report to the same file. Within the current execution, the same provider and ID replace the previous status and link. Other jobs keep their own entries. A retry or repeat opens a fresh file and gets a distinct execution ID, even when it reports the same external job. The retry count is the step's Dagu retry counter when that execution started.
+- Dagu reads complete lines during execution and again when the command returns, including when it fails. The last changes from a failed execution are saved before an inline retry waits. Continuous steps group ordinary changes into status writes at most once per minute and save changes immediately on transitions such as failure or stop. It ignores invalid records and incomplete lines. A record fits in 4 KiB including its newline. Reading stops at an oversized line or after 256 KiB per execution. The current step record keeps the last 32 distinct registrations across executions. When an older job is dropped, the UI shows a notice and the API and MCP report `externalJobsTruncated: true`. Updates to a retained job in the same execution do not consume another entry. Earlier DAG-run attempts keep their own snapshots.
+- The optional `url` accepts an absolute HTTP or HTTPS address of at most 1024 bytes. Dagu drops links with credentials, query strings, or fragments, and masks known secrets in the text fields. Use links intended for people with access to the run. Dagu displays the link for navigation. The script handles all provider requests, including starting, checking, and cancelling jobs. The step's exit status and Dagu's execution policies determine its outcome.
+- Open the step's run details to see its external jobs. The run details API returns them as `nodes[].externalJobs`. MCP `dagu_read` with `target=run` includes them in the step summary. For a command in a `foreach` body, expand the item in the UI or read the item details through the API or MCP `target=foreach_item`. The UI lets you select an earlier expansion when the enclosing `foreach` runs again. API and MCP item lists include an `executions` page with a `parent` selector for each expansion. Use `executionPage` to browse older expansions independently of item pagination. Use the returned `item` path for item details or logs. Each expansion keeps separate item records, even when a later expansion uses the same index for a different value. The enclosing expansion and body step have separate retry counts. The expansion records and logs are kept with the run. For a distributed run, the worker publishes the complete foreach archive before reporting terminal status. An open item panel reads the published history when its run reaches terminal status. Upgrade both the coordinator and workers to use distributed foreach history. After confirmation, workers remove the temporary copy, including for inline child runs. If delivery fails, the worker reports the error and logs the location of the retained copy. A child run that fails to deliver its history fails its calling step. A parallel call counts that child as failed and excludes its outputs from the collected outputs. Dependent steps follow the calling step's normal `continue_on` rules.
+
 ## Declared Value Outputs
 
 A step can declare value outputs and write them during execution. Dagu reads the output file after the command succeeds and publishes the values as `${steps.<step_id>.outputs.<name>}`.

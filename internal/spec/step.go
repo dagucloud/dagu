@@ -75,6 +75,8 @@ type step struct {
 	OutputSchema any `yaml:"output_schema,omitempty"`
 	// Outputs declares named step outputs.
 	Outputs any `yaml:"outputs,omitempty"`
+	// ExternalJobs lets a host command register external jobs during execution.
+	ExternalJobs bool `yaml:"external_jobs,omitempty"`
 	// Inputs declares named regular-file inputs for build execution.
 	Inputs any `yaml:"inputs,omitempty"`
 	// Dependencies declares DAG-local files required by the step.
@@ -620,6 +622,7 @@ var stepCommandValidationStage = stepValidationStage{
 
 var stepExecutionValidationStage = stepValidationStage{
 	{"container", validateContainer},
+	{"external_jobs", validateExternalJobs},
 	{"dag", validateSubDAG},
 	{"worker_selector", validateWorkerSelector},
 	{"nodes", validateNodeTargets},
@@ -666,8 +669,9 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	}
 
 	result := &ir.Step{
-		ExecutorConfig: ir.ExecutorConfig{Config: make(map[string]any)},
-		AgentRun:       agentRun,
+		ExecutorConfig:    ir.ExecutorConfig{Config: make(map[string]any)},
+		AgentRun:          agentRun,
+		TrackExternalJobs: s.ExternalJobs,
 	}
 
 	// Run the transformer pipeline
@@ -705,6 +709,20 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	}
 
 	return result, nil
+}
+
+func validateExternalJobs(step *ir.Step) error {
+	if !step.TrackExternalJobs {
+		return nil
+	}
+	switch step.ExecutorConfig.Type {
+	case "", "command", "shell":
+		if step.Container == nil && step.SubDAG == nil && step.Parallel == nil &&
+			step.Foreach == nil && step.Nodes == nil && step.HumanTask == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("external_jobs requires a host command or shell step")
 }
 
 // validateStdoutStderr checks that stdout and stderr don't point to the same file.

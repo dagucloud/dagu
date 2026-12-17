@@ -29,6 +29,12 @@ export function StepForeach({
 }: StepForeachProps) {
   return (
     <ForeachItemsSection
+      key={JSON.stringify([
+        holder.name,
+        holder.dagRunId,
+        holder.attemptId,
+        node.step.name,
+      ])}
       stepRef={{
         dagName: holder.name,
         dagRunId: holder.dagRunId,

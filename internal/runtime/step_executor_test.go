@@ -492,11 +492,12 @@ func TestParallelStepReportsModelUsageWhileRunning(t *testing.T) {
 	reported := make(chan *ir.StepModelUsage, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- runtime.NewStepExecutor().ExecuteWithProgress(ctx, node, nil, func() {
+		done <- runtime.NewStepExecutor().ExecuteWithProgress(ctx, node, nil, func() bool {
 			select {
 			case reported <- node.ModelUsage():
 			default:
 			}
+			return true
 		})
 	}()
 

@@ -131,6 +131,14 @@ func (c *projectClient) StreamArtifactsTo(ctx context.Context, owner serviceregi
 	return c.artifactStream(c.Client.StreamArtifactsTo(ctx, owner))
 }
 
+func (c *projectClient) StreamForeachHistory(ctx context.Context, owner serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
+	history, ok := c.Client.(ForeachHistoryClient)
+	if !ok {
+		return nil, errors.New("the coordinator client does not support foreach history")
+	}
+	return c.artifactStream(history.StreamForeachHistory(ctx, owner))
+}
+
 func (c *projectClient) artifactStream(stream coordinatorv1.CoordinatorService_StreamArtifactsClient, err error) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
 	if err != nil {
 		return nil, err

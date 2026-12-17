@@ -5538,6 +5538,7 @@ paths:
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
         - $ref: "#/components/parameters/ForeachParent"
+        - $ref: "#/components/parameters/ForeachExecutionPage"
         - $ref: "#/components/parameters/ForeachItemStatusFilter"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -6573,6 +6574,7 @@ paths:
           description: "ID of the sub DAG-run"
         - $ref: "#/components/parameters/StepName"
         - $ref: "#/components/parameters/ForeachParent"
+        - $ref: "#/components/parameters/ForeachExecutionPage"
         - $ref: "#/components/parameters/ForeachItemStatusFilter"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
@@ -17427,13 +17429,13 @@ components:
       name: item
       in: path
       description: |
-        Path of a foreach item: the item index, or for an item of a nested
-        foreach the parent path reported as foreachParent followed by a dot
-        and the item index, such as 2.inner.0.
+        Item path returned by the listing. Numeric aliases such as 2.inner.0
+        select the latest execution at each level. An @UUID segment selects
+        a specific execution, so the path stays valid across retries.
       required: true
       schema:
         type: string
-        pattern: "^[0-9]+(\\.[a-zA-Z0-9_~-]+\\.[0-9]+)*$"
+        pattern: "^(@[0-9a-f-]{36}\\.)?[0-9]+(\\.[a-zA-Z0-9_~-]+\\.(@[0-9a-f-]{36}\\.)?[0-9]+)*$"
 
     BodyStepName:
       name: bodyStepName
@@ -17443,16 +17445,24 @@ components:
       schema:
         type: string
 
+    ForeachExecutionPage:
+      name: executionPage
+      in: query
+      description: "Page of foreach execution history. Page 1 contains the latest expansions."
+      schema:
+        type: integer
+        minimum: 1
+
     ForeachParent:
       name: parent
       in: query
       description: |
-        Lists the items of a nested foreach instead of the step's own items.
-        The value is the foreachParent a body step reports, such as 2.inner.
+        Selects a nested foreach using the foreachParent returned by its body
+        step, or a specific foreach execution using a listed execution's parent.
       required: false
       schema:
         type: string
-        pattern: "^[0-9]+\\.[a-zA-Z0-9_~-]+(\\.[0-9]+\\.[a-zA-Z0-9_~-]+)*$"
+        pattern: "^((@[0-9a-f-]{36}\\.)?[0-9]+\\.[a-zA-Z0-9_~-]+\\.)*@[0-9a-f-]{36}$|^(@[0-9a-f-]{36}\\.)?[0-9]+\\.[a-zA-Z0-9_~-]+(\\.(@[0-9a-f-]{36}\\.)?[0-9]+\\.[a-zA-Z0-9_~-]+)*$"
 
     NodeRunsFailedOnly:
       name: failedOnly
@@ -23401,6 +23411,39 @@ components:
         - phase
         - reason
 
+    ExternalJob:
+      type: object
+      description: "Latest provider-reported state of an external job registered by one execution of a step"
+      properties:
+        provider:
+          type: string
+          description: "Provider namespace supplied by the step"
+        id:
+          type: string
+          description: "Provider's job identifier"
+        status:
+          type: string
+          description: "Provider-reported status supplied by the step"
+        url:
+          type: string
+          description: "Optional absolute HTTP(S) link for opening the job"
+        runAttemptId:
+          type: string
+          description: "DAG-run attempt that registered the job, when available"
+        executionId:
+          type: string
+          description: "Unique identifier for the step execution that registered the job"
+        retryCount:
+          type: integer
+          minimum: 0
+          description: "Step retry count for the execution that registered the job. Zero on the initial execution."
+      required:
+        - provider
+        - id
+        - status
+        - executionId
+        - retryCount
+
     Node:
       type: object
       description: "Status of an individual step within a DAG-run"
@@ -23432,6 +23475,15 @@ components:
         continuous:
           type: boolean
           description: "True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints)."
+        externalJobs:
+          type: array
+          description: "Recent external jobs registered by executions of this step, in registration order"
+          maxItems: 32
+          items:
+            $ref: "#/components/schemas/ExternalJob"
+        externalJobsTruncated:
+          type: boolean
+          description: "True if older registered jobs were dropped from this step's retained history"
         subRuns:
           type: array
           description: "List of sub DAG-runs associated with this step"
@@ -23976,6 +24028,9 @@ components:
         output:
           type: string
           description: "Variable name to store the step's output"
+        externalJobs:
+          type: boolean
+          description: "Allow the step to register external jobs during execution"
         outputs:
           type: array
           minItems: 1
@@ -24732,6 +24787,41 @@ components:
         - failed
         - aborted
 
+    ForeachExecution:
+      type: object
+      description: "One expansion of a foreach step"
+      properties:
+        id:
+          type: string
+        runAttemptId:
+          type: string
+        retryCount:
+          type: integer
+          description: "Retry count of the foreach step that expanded these items"
+      required:
+        - id
+        - retryCount
+
+    ForeachExecutionOption:
+      type: object
+      properties:
+        execution:
+          $ref: "#/components/schemas/ForeachExecution"
+        parent:
+          type: string
+          description: "Parent query value that lists this execution's items"
+        isCurrent:
+          type: boolean
+          description: "Whether this is the latest execution"
+        isSelected:
+          type: boolean
+          description: "Whether these are the items listed in this response"
+      required:
+        - execution
+        - parent
+        - isCurrent
+        - isSelected
+
     ForeachItemList:
       type: object
       description: "One page of a foreach step's items"
@@ -24741,6 +24831,14 @@ components:
           description: "Number of items the step expanded to, before any status filter"
         counts:
           $ref: "#/components/schemas/ForeachItemCounts"
+        executions:
+          type: array
+          description: "One page of up to 32 foreach executions, oldest first within the page"
+          items:
+            $ref: "#/components/schemas/ForeachExecutionOption"
+        executionPages:
+          type: integer
+          description: "Number of foreach execution history pages"
         items:
           type: array
           items:
@@ -24804,6 +24902,8 @@ components:
         finishedAt:
           type: string
           description: "RFC 3339 timestamp with millisecond precision when the body run finished"
+        execution:
+          $ref: "#/components/schemas/ForeachExecution"
         steps:
           type: array
           description: "Body steps in execution order"
@@ -24839,6 +24939,15 @@ components:
           description: "RFC 3339 timestamp with millisecond precision when the body step finished"
         retryCount:
           type: integer
+        externalJobs:
+          type: array
+          maxItems: 32
+          description: "Recent external jobs registered by executions of this body step"
+          items:
+            $ref: "#/components/schemas/ExternalJob"
+        externalJobsTruncated:
+          type: boolean
+          description: "True if older registered jobs were dropped from this step's retained history"
         hasStdout:
           type: boolean
           description: "Whether a stdout log file was recorded for the step"

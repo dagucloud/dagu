@@ -21,16 +21,15 @@ import (
 )
 
 // Item records are observability only: a failure to write one is logged
-// and never fails the item or the step, and they are not fsynced, so a body
-// step transition never waits on the disk.
+// and never fails the item or the step. A retry waits for its latest job
+// snapshot to be written. Records use atomic replacement without fsync.
 
 // recordInterval bounds how often a running item's record is rewritten.
 // Readers poll every few seconds, so a fast item is written once, when it
 // finishes, and a slow one at most once per interval while it changes.
 const recordInterval = time.Second
 
-// writeItems records the expanded items of the step in its foreach directory.
-func writeItems(ctx context.Context, stepDir string, items []expandedItem) {
+func markItemsRoot(ctx context.Context, stepDir string) {
 	// Readers tell directories of this version from those of earlier
 	// versions, named otherwise, by the mark.
 	parent := filepath.Dir(stepDir)
@@ -41,11 +40,15 @@ func writeItems(ctx context.Context, stepDir string, items []expandedItem) {
 	if err != nil {
 		logger.Warn(ctx, "Failed to mark foreach log directory", tag.Error(err), tag.Dir(parent))
 	}
+}
+
+// writeItems records the expanded items of the step in its foreach directory.
+func writeItems(ctx context.Context, stepDir string, items []expandedItem) error {
 	record := ir.ForeachItems{Total: len(items), Items: make([]ir.ForeachItemRef, len(items))}
 	for i, item := range items {
 		record.Items[i] = ir.ForeachItemRef{Index: item.index, Key: item.key}
 	}
-	writeRecord(ctx, filepath.Join(stepDir, logpath.ForeachItemsFile), record)
+	return writeRecord(ctx, filepath.Join(stepDir, logpath.ForeachItemsFile), record)
 }
 
 // itemRecorder keeps an item's status file current while its body runs.
@@ -56,6 +59,7 @@ type itemRecorder struct {
 	item      expandedItem
 	plan      *runtime.Plan
 	startedAt time.Time
+	execution *ir.ForeachExecution
 	// masker hides the run's secrets in the record, as the run status hides
 	// them in its nodes.
 	masker *masking.Masker
@@ -92,11 +96,16 @@ func (r *itemRecorder) progress(ctx context.Context, updates <-chan runtime.Prog
 			if !ok {
 				return
 			}
+			if update.BeforeRetry {
+				update.Ack(r.write(ctx, ir.NodeRunning, "", time.Time{}))
+				changed = false
+				continue
+			}
 			update.Ack(nil)
 			changed = true
 		case <-ticker.C:
 			if changed {
-				r.write(ctx, ir.NodeRunning, "", time.Time{})
+				_ = r.write(ctx, ir.NodeRunning, "", time.Time{})
 				changed = false
 			}
 		}
@@ -105,10 +114,10 @@ func (r *itemRecorder) progress(ctx context.Context, updates <-chan runtime.Prog
 
 // finished records the item's final status.
 func (r *itemRecorder) finished(ctx context.Context, status ir.NodeStatus, errMessage string) {
-	r.write(ctx, status, errMessage, time.Now())
+	_ = r.write(ctx, status, errMessage, time.Now())
 }
 
-func (r *itemRecorder) write(ctx context.Context, status ir.NodeStatus, errMessage string, finishedAt time.Time) {
+func (r *itemRecorder) write(ctx context.Context, status ir.NodeStatus, errMessage string, finishedAt time.Time) error {
 	record := ir.ForeachItemStatus{
 		Index:      r.item.index,
 		Key:        r.item.key,
@@ -117,8 +126,9 @@ func (r *itemRecorder) write(ctx context.Context, status ir.NodeStatus, errMessa
 		StartedAt:  stringutil.FormatTime(r.startedAt),
 		FinishedAt: stringutil.FormatTime(finishedAt),
 		Steps:      bodyStepStatuses(r.plan, r.masker),
+		Execution:  r.execution,
 	}
-	writeRecord(ctx, filepath.Join(r.dir, logpath.ForeachItemStatusFile), record)
+	return writeRecord(ctx, filepath.Join(r.dir, logpath.ForeachItemStatusFile), record)
 }
 
 func bodyStepStatuses(plan *runtime.Plan, masker *masking.Masker) []ir.ForeachBodyStepStatus {
@@ -130,15 +140,17 @@ func bodyStepStatuses(plan *runtime.Plan, masker *masking.Masker) []ir.ForeachBo
 	for _, node := range nodes {
 		data := node.NodeData()
 		step := ir.ForeachBodyStepStatus{
-			Name:         data.Step.Name,
-			ID:           data.Step.ID,
-			Status:       data.State.Status,
-			StartedAt:    stringutil.FormatTime(data.State.StartedAt),
-			FinishedAt:   stringutil.FormatTime(data.State.FinishedAt),
-			RetryCount:   data.State.RetryCount,
-			AgentSession: recordedSession(data.State.AgentSession, masker),
-			ModelUsage:   ir.CloneStepModelUsage(data.State.ModelUsage),
-			Foreach:      data.Step.ExecutorConfig.Type == ir.ExecutorTypeForeach,
+			Name:                  data.Step.Name,
+			ID:                    data.Step.ID,
+			Status:                data.State.Status,
+			StartedAt:             stringutil.FormatTime(data.State.StartedAt),
+			FinishedAt:            stringutil.FormatTime(data.State.FinishedAt),
+			RetryCount:            data.State.RetryCount,
+			ExternalJobs:          ir.MaskExternalJobs(data.State.ExternalJobs, masker.MaskString),
+			ExternalJobsTruncated: data.State.ExternalJobsTruncated,
+			AgentSession:          recordedSession(data.State.AgentSession, masker),
+			ModelUsage:            ir.CloneStepModelUsage(data.State.ModelUsage),
+			Foreach:               data.Step.ExecutorConfig.Type == ir.ExecutorTypeForeach,
 		}
 		if data.State.Error != nil {
 			step.Error = masker.MaskString(data.State.Error.Error())
@@ -193,7 +205,7 @@ func maskAll(masker *masking.Masker, texts []string) {
 	}
 }
 
-func writeRecord(ctx context.Context, path string, record any) {
+func writeRecord(ctx context.Context, path string, record any) error {
 	data, err := json.Marshal(record)
 	if err == nil {
 		err = replaceFile(path, data)
@@ -203,6 +215,7 @@ func writeRecord(ctx context.Context, path string, record any) {
 			tag.Error(err),
 			tag.File(path))
 	}
+	return err
 }
 
 // replaceFile swaps in the new contents through a temp file and rename, so

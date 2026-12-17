@@ -76,6 +76,23 @@ func TestMaskNodeSecretsMasksAgentSession(t *testing.T) {
 	assert.Contains(t, session.Events[0].Content, "very-secret-token", "the live session is not modified")
 }
 
+func TestMaskExternalJobs(t *testing.T) {
+	t.Parallel()
+	masker := newStatusSecretMasker([]string{"TOKEN=private token"})
+	record := ir.ExternalJob{
+		Provider: "batch",
+		ID:       "private token/42",
+		Status:   "ready",
+		URL:      "https://jobs.example.test/jobs/private%20token",
+	}
+	node := &ir.Node{ExternalJobs: []ir.ExternalJob{record}}
+	maskNodeSecrets(masker, node)
+	require.NotContains(t, node.ExternalJobs[0].ID, "private token")
+	require.Empty(t, node.ExternalJobs[0].URL)
+	require.Equal(t, "ready", node.ExternalJobs[0].Status)
+	require.NotEmpty(t, record.URL)
+}
+
 // Outputs a step publishes, such as those written to DAGU_OUTPUT_FILE, are
 // stored as JSON text, so a secret reaches persisted status through them too.
 func TestMaskNodeSecretsMasksStepOutputs(t *testing.T) {

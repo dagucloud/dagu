@@ -15,6 +15,7 @@ import { Link } from 'react-router-dom';
 import { NodeConnectionFailure, NodeStatus, Stream } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { CommandDisplay } from '@/components/ui/command-display';
+import { ExternalJobs } from '@/components/ui/external-jobs';
 import { PanelMessage } from '@/components/ui/panel-message';
 import RelativeTime from '@/components/ui/relative-time';
 import { CompactCount } from '@/components/ui/compact-count';
@@ -766,6 +767,10 @@ export function StepFacts({
       <ErrorCards node={node} />
       <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
       <TimingFacts node={node} />
+      <ExternalJobs
+        jobs={node.externalJobs}
+        truncated={node.externalJobsTruncated}
+      />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />
 

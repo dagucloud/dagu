@@ -696,6 +696,7 @@ func (r *Local) newAgent(
 	opts.SkillFiles = rCtx.SkillFiles
 	opts.AgentRunOnWorker = rCtx.AgentRunOnWorker
 	opts.DAGRunLogDir = logDir
+	opts.StageStepLogs = r.statusPusher != nil
 	opts.DAGRunArtifactDir = artifactBaseDir
 	opts.ArtifactFinalizer = r.artifactFinalizer
 

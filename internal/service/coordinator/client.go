@@ -1850,11 +1850,33 @@ func (cli *clientImpl) requestCancel(ctx context.Context, scope dispatch.Project
 }
 
 func (cli *clientImpl) StreamArtifactsTo(ctx context.Context, owner serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
+	return cli.streamArtifactsTo(ctx, owner, false)
+}
+
+// ForeachHistoryClient is implemented by clients that can send a completed foreach log tree.
+type ForeachHistoryClient interface {
+	StreamForeachHistory(context.Context, serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error)
+}
+
+func (cli *clientImpl) StreamForeachHistory(ctx context.Context, owner serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
+	if owner.Host == "" {
+		return openStreamWithFailover(cli, ctx, "foreach history", func(ctx context.Context, client *client) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
+			return client.client.StreamForeachHistory(ctx)
+		})
+	}
+	return cli.streamArtifactsTo(ctx, owner, true)
+}
+
+func (cli *clientImpl) streamArtifactsTo(ctx context.Context, owner serviceregistry.HostInfo, foreachHistory bool) (coordinatorv1.CoordinatorService_StreamArtifactsClient, error) {
 	var stream coordinatorv1.CoordinatorService_StreamArtifactsClient
 	var member serviceregistry.HostInfo
 	err := cli.callOwner(ctx, owner, true, func(ctx context.Context, selected serviceregistry.HostInfo, client *client) error {
 		var callErr error
-		stream, callErr = client.client.StreamArtifacts(ctx)
+		if foreachHistory {
+			stream, callErr = client.client.StreamForeachHistory(ctx)
+		} else {
+			stream, callErr = client.client.StreamArtifacts(ctx)
+		}
 		if callErr != nil {
 			return fmt.Errorf("stream artifacts failed: %w", callErr)
 		}

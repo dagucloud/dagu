@@ -43,6 +43,10 @@ service CoordinatorService {
   // Uses client streaming for efficient file transmission.
   rpc StreamArtifacts (stream ArtifactChunk) returns (StreamArtifactsResponse);
 
+  // StreamForeachHistory persists a completed foreach log tree before the
+  // worker reports the terminal status and removes its staging directory.
+  rpc StreamForeachHistory (stream ArtifactChunk) returns (StreamArtifactsResponse);
+
   // PutWorkspaceBundle uploads an immutable content-addressed workspace bundle.
   rpc PutWorkspaceBundle (stream WorkspaceBundleChunk) returns (PutWorkspaceBundleResponse);
 
@@ -616,6 +620,8 @@ message ArtifactChunk {
   // Durable attempt identity used to fence artifact writes.
   string attempt_key = 12;
   ProjectScope project = 13;
+  // StreamForeachHistory sends this separate marker after walking the entire tree.
+  bool archive_complete = 14;
 }
 
 // Response message for artifact streaming.
@@ -623,6 +629,8 @@ message StreamArtifactsResponse {
   uint64 chunks_received = 1;
   uint64 bytes_written = 2;
   string error = 3;
+  // The complete foreach archive was published or matched an identical replay.
+  bool archive_complete = 4;
 }
 
 // Workspace bundle descriptor.

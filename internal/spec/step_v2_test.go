@@ -50,6 +50,16 @@ steps:
 	assert.Contains(t, err.Error(), `run cannot be used together with command`)
 }
 
+func TestExternalJobsRequireHostCommands(t *testing.T) {
+	t.Parallel()
+	dag, err := LoadYAML(t.Context(), []byte("steps:\n  - run: echo hello\n    external_jobs: true\n"))
+	require.NoError(t, err)
+	require.True(t, dag.Steps[0].TrackExternalJobs)
+
+	_, err = LoadYAML(t.Context(), []byte("steps:\n  - action: noop\n    external_jobs: true\n"))
+	require.ErrorContains(t, err, "external_jobs requires a host command or shell step")
+}
+
 func TestStepSchemaV2_ActionDagRunParallel(t *testing.T) {
 	t.Parallel()
 

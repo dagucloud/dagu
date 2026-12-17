@@ -13,6 +13,9 @@ package runtime
 // releases nobody.
 type ProgressUpdate struct {
 	Node *Node
+	// BeforeRetry asks recorders that batch writes to save this update
+	// before allowing the execution to enter its retry wait.
+	BeforeRetry bool
 
 	ack chan error
 }

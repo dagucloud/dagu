@@ -299,7 +299,7 @@ type flusherControl struct {
 // startOutputFlusher starts a goroutine that periodically flushes output buffers.
 // It returns a flusherControl that must be passed to stopOutputFlusher to ensure
 // proper synchronization when stopping.
-func (n *Node) startOutputFlusher() *flusherControl {
+func (n *Node) startOutputFlusher(onTick func()) *flusherControl {
 	ctrl := &flusherControl{
 		done:     make(chan struct{}),
 		finished: make(chan struct{}),
@@ -314,6 +314,9 @@ func (n *Node) startOutputFlusher() *flusherControl {
 				return
 			case <-ticker.C:
 				_ = n.outputs.flushWritersIfDue()
+				if onTick != nil {
+					onTick()
+				}
 			}
 		}
 	}()

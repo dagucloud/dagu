@@ -37,6 +37,8 @@ func TestNodeFieldsRoundTrip(t *testing.T) {
 		RetryCount:             2,
 		DoneCount:              3,
 		Repeated:               true,
+		ExternalJobsTruncated:  true,
+		ExternalJobs:           []ir.ExternalJob{{Provider: "batch", ID: "job", Status: "done", ExecutionID: "execution"}},
 		Error:                  "test error",
 		StatusDetails:          statusDetails,
 		SubRuns:                []ir.SubDAGRun{{DAGRunID: "sub-1", Params: "p1"}},

@@ -146,7 +146,7 @@ func (a *Agent) recordStartupAbort(ctx context.Context, attempt runstate.Attempt
 	if a.dry {
 		return nil
 	}
-	return a.writeStatus(context.WithoutCancel(ctx), attempt, a.Status(ctx))
+	return a.writeFinalStatus(context.WithoutCancel(ctx), attempt, a.Status(ctx))
 }
 
 func bindStartupContext(ctx, startupCtx context.Context) (context.Context, func()) {

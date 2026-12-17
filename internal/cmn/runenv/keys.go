@@ -37,6 +37,9 @@ const (
 	// EnvKeyDAGUOutputFile holds the file path used for declared step outputs.
 	EnvKeyDAGUOutputFile = "DAGU_OUTPUT_FILE"
 
+	// EnvKeyExternalJobsFile holds the append-only file for this execution's registrations.
+	EnvKeyExternalJobsFile = "DAGU_EXTERNAL_JOBS_FILE"
+
 	// EnvKeyDAGRunStatus holds the current status of the DAG run (e.g., "running", "success", "failed").
 	EnvKeyDAGRunStatus = "DAG_RUN_STATUS"
 
@@ -128,6 +131,7 @@ var reservedRunEnvNames = []string{
 	EnvKeyDAGRunStepStdoutFile,
 	EnvKeyDAGRunStepStderrFile,
 	EnvKeyDAGRunStepRepeatIndex,
+	EnvKeyExternalJobsFile,
 	EnvKeyDAGRunStatus,
 	EnvKeyDAGWikiDir,
 	EnvKeyDAGDocsDir,

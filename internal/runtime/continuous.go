@@ -290,9 +290,14 @@ func (c *continuousStep) reportDue() bool {
 	if !c.writeDue && !c.lastWrite.IsZero() && now.Sub(c.lastWrite) < continuousStatusInterval {
 		return false
 	}
-	c.writeDue = false
 	c.lastWrite = now
+	c.writeDue = false
 	return true
+}
+
+func (c *continuousStep) statusWritten() {
+	c.writeDue = false
+	c.lastWrite = c.runner.clock()
 }
 
 // close flushes the store and records the stop of the step.

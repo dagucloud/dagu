@@ -1,10 +1,11 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { components, ForeachItemStatusFilter } from '@/api/v1/schema';
+import { components, ForeachItemStatusFilter, Status } from '@/api/v1/schema';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
+import type { Middleware } from 'swr';
 import { isSubDAGRun } from './useStepLogQuery';
 
 type DAGRunDetails = components['schemas']['DAGRunDetails'];
@@ -24,12 +25,28 @@ const LIVE_REFRESH_MS = 2000;
 
 // SWR skips a refresh that lands inside its dedupe window, so a window as
 // long as the interval would halve the polling rate.
-function liveOptions(live: boolean) {
+function liveOptions(ref: ForeachStepRef, live: boolean) {
+  const { attemptId, status } = ref.dagRun ?? {};
+  const archived =
+    status === Status.Success ||
+    status === Status.PartialSuccess ||
+    status === Status.Failed ||
+    status === Status.Aborted ||
+    status === Status.Rejected;
+  // A distributed worker publishes history before terminal status. Scope
+  // the cache to that phase so a pending pre-archive fetch cannot be reused.
+  const withArchivePhase: Middleware = (next) => (key, fetcher, config) =>
+    next(
+      Array.isArray(key) ? [...key, attemptId, archived] : key,
+      fetcher,
+      config
+    );
   return {
     refreshInterval: live ? LIVE_REFRESH_MS : 0,
     dedupingInterval: LIVE_REFRESH_MS / 2,
     keepPreviousData: true,
     revalidateOnFocus: false,
+    use: [withArchivePhase],
   };
 }
 
@@ -49,7 +66,12 @@ function routeOf(ref: ForeachStepRef) {
 /** Lists one page of a foreach step's items, polling while live. */
 export function useForeachItems(
   ref: ForeachStepRef,
-  query: { parent?: string; status?: ForeachItemStatusFilter; page: number },
+  query: {
+    parent?: string;
+    status?: ForeachItemStatusFilter;
+    page: number;
+    executionPage?: number;
+  },
   live: boolean
 ) {
   const remoteNode = useRemoteNode();
@@ -59,9 +81,10 @@ export function useForeachItems(
     parent: query.parent,
     status: query.status,
     page: query.page,
+    executionPage: query.executionPage,
     perPage: FOREACH_ITEMS_PER_PAGE,
   };
-  const options = liveOptions(live);
+  const options = liveOptions(ref, live);
   const rootQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/steps/{stepName}/foreach',
     whenEnabled(!sub, { params: { query: queryParams, path } }),
@@ -85,7 +108,7 @@ export function useForeachItem(
 ) {
   const remoteNode = useRemoteNode();
   const { sub, path, subDAGRunId } = routeOf(ref);
-  const options = liveOptions(live);
+  const options = liveOptions(ref, live);
   const rootQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}',
     whenEnabled(!sub, {

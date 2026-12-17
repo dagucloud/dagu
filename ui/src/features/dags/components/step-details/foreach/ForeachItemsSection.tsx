@@ -84,11 +84,18 @@ export function ForeachItemsSection({
   const { ts } = useI18n();
   const live = isActiveNodeStatus(stepStatus);
   const [filter, setFilter] = useState<Filter>('all');
+  const [execution, setExecution] = useState('');
+  const [executionPage, setExecutionPage] = useState(1);
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const { data, isLoading } = useForeachItems(
     stepRef,
-    { parent, status: filter === 'all' ? undefined : filter, page },
+    {
+      parent: execution || parent,
+      status: filter === 'all' ? undefined : filter,
+      page,
+      executionPage: executionPage > 1 ? executionPage : undefined,
+    },
     live
   );
 
@@ -118,10 +125,53 @@ export function ForeachItemsSection({
     setPage(1);
   };
 
+  const executions = data?.executions ?? [];
+  const executionPages = data?.executionPages ?? 1;
+  const selectedOutsidePage =
+    execution && !executions.some((option) => option.parent === execution);
+  const executionPicker = (executions.length > 1 || executionPages > 1) && (
+    <div className="flex flex-wrap items-center gap-1">
+      <select
+        aria-label={ts('Foreach execution')}
+        className="max-w-full rounded-md border border-border bg-background px-2 py-1 text-xs"
+        value={execution}
+        onChange={(event) => {
+          setExecution(event.target.value);
+          setFilter('all');
+          setPage(1);
+          setExpanded(new Set());
+        }}
+      >
+        <option value="">{ts('Latest execution')}</option>
+        {selectedOutsidePage && (
+          <option value={execution}>{ts('Selected execution')}</option>
+        )}
+        {executions.map((option) => (
+          <option key={option.parent} value={option.parent}>
+            {ts('Execution {id}', { id: option.execution.id.slice(0, 8) })}
+            {option.execution.retryCount > 0 &&
+              ` · ${ts('Retry {count}', { count: option.execution.retryCount })}`}
+          </option>
+        ))}
+      </select>
+      {executionPages > 1 && (
+        <div role="group" aria-label={ts('Foreach execution pages')}>
+          <DAGPagination
+            totalPages={executionPages}
+            page={Math.min(executionPage, executionPages)}
+            pageLimit={32}
+            pageChange={setExecutionPage}
+          />
+        </div>
+      )}
+    </div>
+  );
+
   if (!data || data.total === 0) {
     return (
       <section className="space-y-1" aria-label={ts('Items')}>
         {depth === 0 && <SectionHeading />}
+        {executionPicker}
         <div className="text-xs text-muted-foreground">
           {isLoading && !data ? (
             <I18nText text={'Loading items…'} />
@@ -152,6 +202,7 @@ export function ForeachItemsSection({
           <I18nText text={'{done} of {total} done'} values={{ done, total }} />
         </span>
       </div>
+      {executionPicker}
       {live && (
         <div
           className="h-1 w-full overflow-hidden rounded-full bg-muted"

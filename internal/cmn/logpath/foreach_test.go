@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -167,4 +169,54 @@ func TestForeachItemPathRoundTrip(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.Equal(t, filepath.Join(ForeachStepDir(itemDir, name, nil), "1"), dir, name)
 	}
+}
+
+func TestNestedForeachExecutionPaths(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	outer := "c72e4a3d-952b-480c-980e-3a92a3cb34a2"
+	inner := "bad8fb66-7373-4139-8523-12708fad1d58"
+	outerDir := ForeachExecutionDir(root, outer)
+	innerDir := filepath.Join(outerDir, "0", ForeachLogDirName, "inner")
+	for dir, id := range map[string]string{root: outer, innerDir: inner} {
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ForeachExecutionsFile), []byte(`[{"id":"`+id+`"}]`), 0o600))
+	}
+	explicitParent := "@" + outer + ".0.inner.@" + inner
+	loc, err := ResolveForeachParent(root, "0.inner")
+	require.NoError(t, err)
+	require.Equal(t, explicitParent, loc.Path)
+	require.Equal(t, "@"+outer+".0.inner", loc.Parent)
+	require.Equal(t, inner, loc.Latest)
+	dir, path, err := ResolveForeachItem(root, explicitParent+".2")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(ForeachExecutionDir(innerDir, inner), "2"), dir)
+	require.Equal(t, explicitParent+".2", path)
+}
+
+func TestForeachIndexMigratesLegacyAndIgnoresUncommittedTail(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	old := ir.ForeachExecution{ID: "c72e4a3d-952b-480c-980e-3a92a3cb34a2"}
+	latest := ir.ForeachExecution{ID: "deafbeef-1234-4000-a000-000000000002"}
+	next := ir.ForeachExecution{ID: "deafbeef-1234-4000-a000-000000000003"}
+	require.NoError(t, fileutil.WriteJSONAtomic(filepath.Join(root, ForeachExecutionsFile), []ir.ForeachExecution{old}, 0o600))
+	require.NoError(t, AppendForeachExecution(root, latest))
+
+	// A writer that stopped after replacing the segment never committed its tail.
+	raw := foreachSegmentPath(filepath.Join(root, foreachIndexDir), 0)
+	require.NoError(t, fileutil.WriteJSONAtomic(raw, []ir.ForeachExecution{old, latest, {ID: "uncommitted"}}, 0o600))
+	entries, total, err := ReadForeachExecutionPage(root, 1)
+	require.NoError(t, err)
+	require.Equal(t, 2, total)
+	require.Equal(t, []ir.ForeachExecution{old, latest}, entries)
+	require.NoError(t, AppendForeachExecution(root, next))
+	entries, total, err = ReadForeachExecutionPage(root, 1)
+	require.NoError(t, err)
+	require.Equal(t, 3, total)
+	require.Equal(t, []ir.ForeachExecution{old, latest, next}, entries)
+	loc, err := ResolveForeachParent(root, ForeachExecutionPath("", old.ID))
+	require.NoError(t, err)
+	require.Equal(t, ForeachExecutionDir(root, old.ID), loc.Dir)
+	require.Equal(t, next.ID, loc.Latest)
 }

@@ -528,3 +528,29 @@ func TestLastStderrLine(t *testing.T) {
 
 	assert.Empty(t, (&boundedLogs{}).lastStderrLine(filepath.Join(t.TempDir(), "none")))
 }
+
+func TestContinuousExternalJobsCoalesceStatusWrites(t *testing.T) {
+	t.Parallel()
+
+	step := shellStep("monitor", `
+for status in running checking done; do
+  printf '{"provider":"batch","id":"job","status":"%s"}\n' "$status" >> "$DAGU_EXTERNAL_JOBS_FILE"
+  sleep 0.6
+done
+`, ir.RepeatPolicy{
+		RepeatMode: ir.RepeatModeUntil,
+		ExitCode:   []int{99},
+		Interval:   time.Millisecond,
+	})
+	step.TrackExternalJobs = true
+	rec := &fakeRecorder{stopAfter: 2}
+	opens := 0
+	node, _, reports := runContinuousNode(t, step, rec, &opens)
+
+	require.Len(t, rec.samples, 2)
+	require.Equal(t, 1, reports, "updates within the minute are saved together at stop")
+	jobs := node.State().ExternalJobs
+	require.Len(t, jobs, 2)
+	require.Equal(t, "done", jobs[0].Status)
+	require.Equal(t, "done", jobs[1].Status)
+}

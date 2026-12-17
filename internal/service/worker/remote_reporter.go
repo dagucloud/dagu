@@ -202,6 +202,14 @@ func (r *remoteRunReporter) Finalize(ctx context.Context, attemptID, dir string)
 	return uploader.Finalize(ctx, attemptID, dir)
 }
 
+func (r *remoteRunReporter) FinalizeForeachHistory(ctx context.Context, attemptID, logDir string) error {
+	uploader := r.artifactUploaderFor(r.metadataFromContext(ctx).withAttemptID(attemptID))
+	if uploader == nil {
+		return errors.New("foreach history uploader is unavailable")
+	}
+	return uploader.FinalizeForeachHistory(ctx, attemptID, logDir)
+}
+
 func (r *remoteRunReporter) finalizeSchedulerLogForStatus(ctx context.Context, status ir.DAGRunStatus) (bool, error) {
 	if r == nil {
 		return false, nil

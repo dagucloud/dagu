@@ -147,6 +147,51 @@ describe('ForeachItemsSection', () => {
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
 
+  it('selects a saved execution using the parent value from the list', () => {
+    const first = 'f5519a89-5613-401f-afc2-adcaab943ba0';
+    const retry = '8accaaa0-34b0-4af4-810a-18f560e044e3';
+    api.list!.executionPages = 2;
+    api.list!.executions = [
+      {
+        execution: { id: first, retryCount: 0 },
+        parent: `@${first}`,
+        isCurrent: false,
+        isSelected: false,
+      },
+      {
+        execution: { id: retry, retryCount: 1 },
+        parent: `@${retry}`,
+        isCurrent: true,
+        isSelected: true,
+      },
+    ];
+    render(
+      <ForeachItemsSection stepRef={stepRef} stepStatus={NodeStatus.Success} />
+    );
+
+    const selector = screen.getByRole('combobox', {
+      name: 'Foreach execution',
+    });
+    fireEvent.change(selector, { target: { value: `@${first}` } });
+    expect(api.calls[api.calls.length - 1]?.query).toMatchObject({
+      parent: `@${first}`,
+      page: 1,
+    });
+    const historyPages = within(
+      screen.getByRole('group', { name: 'Foreach execution pages' })
+    );
+    fireEvent.click(historyPages.getByRole('button', { name: 'Next page' }));
+    expect(api.calls[api.calls.length - 1]?.query).toMatchObject({
+      executionPage: 2,
+      parent: `@${first}`,
+      page: 1,
+    });
+    fireEvent.click(historyPages.getByRole('button', { name: 'Previous page' }));
+    expect(api.calls[api.calls.length - 1]?.query.executionPage).toBeUndefined();
+    fireEvent.change(selector, { target: { value: '' } });
+    expect(api.calls[api.calls.length - 1]?.query.parent).toBeUndefined();
+  });
+
   it('filters by status through the API', () => {
     render(
       <ForeachItemsSection
