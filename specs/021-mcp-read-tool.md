@@ -196,7 +196,10 @@ run is read once, from its own saved status.
 A finding is where a branch of the tree ended: a step whose child runs do
 not account for how it ended, or a run that failed or was aborted outside
 its steps. `failures` holds the findings whose status is `failed` or
-`rejected`, and `aborts` the `aborted` ones. Each finding has `path`,
+`rejected`, and `aborts` the `aborted` ones. Child runs account for a
+step only with a finding in the step's own list, so a step that failed
+when its timeout aborted its child runs is a failure, and the steps of
+those child runs are aborts. Each finding has `path`,
 `statusLabel`, `logUri`, and the recorded `error` string when there is one.
 `path` starts at a step of the root run. Each hop has the `name`,
 `dagRunId`, and `uri` of its run and the `step` it goes through. The last

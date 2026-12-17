@@ -25,13 +25,13 @@ type DAGRunDiagnosis struct {
 	Root ir.DAGRunRef
 	// RootStatus is the status of the root run.
 	RootStatus ir.Status
-	// Failures are the steps that failed or were rejected and whose child
-	// runs do not account for it, and the runs that failed outside their
+	// Failures are the steps that failed or were rejected with no failure
+	// found in their child runs, and the runs that failed outside their
 	// steps.
 	Failures []DiagnosisFinding
-	// Aborts are the steps that a stop or timeout ended while they ran and
-	// whose child runs do not account for it, and the runs aborted outside
-	// their steps.
+	// Aborts are the steps that a stop or timeout ended while they ran with
+	// no abort found in their child runs, and the runs aborted outside their
+	// steps.
 	Aborts []DiagnosisFinding
 	// Gaps are the child runs of walked steps whose status could not be read
 	// or is not visible to the caller.
@@ -110,46 +110,44 @@ type diagnosisWalk struct {
 	result DAGRunDiagnosis
 }
 
-// visit records where run, reached through path, ended without success. It
-// reports whether it recorded anything, or stopped at a limit and so cannot
-// tell.
-func (w *diagnosisWalk) visit(ctx context.Context, run *ir.DAGRunStatus, path []DiagnosisHop) bool {
-	recorded := false
+// visit records where run, reached through path, ended without success.
+func (w *diagnosisWalk) visit(ctx context.Context, run *ir.DAGRunStatus, path []DiagnosisHop) {
+	ranSteps := false
 	for _, node := range run.NodesInRunOrder() {
 		if w.done {
-			return true
+			return
 		}
 		if !ranUnsuccessfully(node) {
 			continue
 		}
-		recorded = true
+		ranSteps = true
+		aborted := node.Status == ir.NodeAborted
 		stepPath := append(slices.Clip(path), DiagnosisHop{Run: run.DAGRun(), Step: node.Step.Name})
-		if !w.visitChildren(ctx, node, stepPath) {
-			w.record(stepPath, node.Status == ir.NodeAborted, node.Status.String(), node.Error)
+		// Only a finding in the step's own list accounts for the step, so a
+		// step whose timeout aborted its children is still a failure.
+		found := len(*w.findings(aborted))
+		w.visitChildren(ctx, node, stepPath)
+		if !w.done && len(*w.findings(aborted)) == found {
+			w.record(stepPath, aborted, node.Status.String(), node.Error)
 		}
 	}
-	if recorded || w.done {
-		return true
+	if ranSteps || w.done {
+		return
 	}
 	switch run.Status {
 	case ir.Failed, ir.Rejected, ir.Aborted:
 		w.record(append(slices.Clip(path), DiagnosisHop{Run: run.DAGRun()}),
 			run.Status == ir.Aborted, run.Status.String(), run.Error)
-		return true
-	default:
-		return false
 	}
 }
 
-// visitChildren walks the unsuccessful child runs of step and reports
-// whether they account for how it ended.
-func (w *diagnosisWalk) visitChildren(ctx context.Context, step *ir.Node, path []DiagnosisHop) bool {
+// visitChildren walks the unsuccessful child runs of step.
+func (w *diagnosisWalk) visitChildren(ctx context.Context, step *ir.Node, path []DiagnosisHop) {
 	// A dag.enqueue step ends once its child is queued, before the child
 	// runs.
 	if step.Step.ExecutorConfig.Type == ir.ExecutorTypeDAGEnqueue {
-		return false
+		return
 	}
-	accounted := false
 	for _, ref := range step.SubRuns {
 		// Parallel items with the same params share one child run ID.
 		if w.seen[ref.DAGRunID] {
@@ -157,7 +155,7 @@ func (w *diagnosisWalk) visitChildren(ctx context.Context, step *ir.Node, path [
 		}
 		if w.reads == diagnosisMaxChildReads || ctx.Err() != nil {
 			w.stop()
-			return true
+			return
 		}
 		w.seen[ref.DAGRunID] = true
 		w.reads++
@@ -168,24 +166,28 @@ func (w *diagnosisWalk) visitChildren(ctx context.Context, step *ir.Node, path [
 		switch {
 		case ctx.Err() != nil:
 			w.stop()
-			return true
+			return
 		case err != nil:
 			w.gap(path, ref.DAGRunID)
 		case !child.Status.IsSuccess():
-			accounted = w.visit(ctx, child, path) || accounted
+			w.visit(ctx, child, path)
 		}
 		if w.done {
-			return true
+			return
 		}
 	}
-	return accounted
+}
+
+// findings returns the list that holds aborted findings, or failed ones.
+func (w *diagnosisWalk) findings(aborted bool) *[]DiagnosisFinding {
+	if aborted {
+		return &w.result.Aborts
+	}
+	return &w.result.Failures
 }
 
 func (w *diagnosisWalk) record(path []DiagnosisHop, aborted bool, statusLabel, errorText string) {
-	list := &w.result.Failures
-	if aborted {
-		list = &w.result.Aborts
-	}
+	list := w.findings(aborted)
 	if len(*list) == diagnosisMaxEntries {
 		w.stop()
 		return

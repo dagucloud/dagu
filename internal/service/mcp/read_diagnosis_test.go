@@ -181,35 +181,47 @@ func TestDiagnoseStoppedRun(t *testing.T) {
 }
 
 // A failed step is the finding itself when no child run it started failed:
-// its children succeeded, even partially, were only queued, or could not be
-// read. Children of a successful step are not read.
+// its children succeeded, even partially, were only queued, could not be
+// read, or were aborted by the step's own timeout. Children of a successful
+// step are not read.
 func TestDiagnoseStepOwnFailure(t *testing.T) {
 	t.Parallel()
 	f := newDiagnosisFixture(t)
 	root := ir.NewDAGRunRef("pipeline", "root")
 	partial := ir.NewDAGRunRef("child", "partial")
 	queued := ir.NewDAGRunRef("child", "queued")
+	timedOut := ir.NewDAGRunRef("child", "timed-out")
 	enqueue := diagnosisStep("enqueue", ir.NodeFailed, "queue is full", queued)
 	enqueue.Step.ExecutorConfig.Type = ir.ExecutorTypeDAGEnqueue
+	const timeoutErr = "step timed out after 2s (timeout: 2s): context deadline exceeded"
 	f.write(t, ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, Status: ir.Failed, Nodes: []*ir.Node{
 		diagnosisStep("prepare", ir.NodeSucceeded, "", ir.NewDAGRunRef("child", "pruned")),
 		diagnosisStep("publish", ir.NodeFailed, "action output does not match outputs schema", partial),
 		enqueue,
 		diagnosisStep("call", ir.NodeFailed, "child failed", ir.NewDAGRunRef("child", "gone")),
+		diagnosisStep("deploy", ir.NodeFailed, timeoutErr, timedOut),
 	}})
 	// The partially succeeded child tolerated its failed step.
 	f.write(t, ir.DAGRunStatus{Name: partial.Name, DAGRunID: partial.ID, Root: root, Parent: root, Status: ir.PartiallySucceeded,
 		Nodes: []*ir.Node{diagnosisStep("lint", ir.NodeFailed, "exit status 2")}})
 	f.write(t, ir.DAGRunStatus{Name: queued.Name, DAGRunID: queued.ID, Root: root, Parent: root, Status: ir.Failed,
 		Nodes: []*ir.Node{diagnosisStep("work", ir.NodeFailed, "exit status 1")}})
+	f.write(t, ir.DAGRunStatus{Name: timedOut.Name, DAGRunID: timedOut.ID, Root: root, Parent: root, Status: ir.Aborted,
+		Nodes: []*ir.Node{diagnosisStep("sleep", ir.NodeAborted, "context deadline exceeded")}})
 
 	data := f.diagnose(t, root)
 	failures := data["failures"].([]any)
-	require.Len(t, failures, 3)
+	require.Len(t, failures, 4)
 	require.Equal(t, []string{"pipeline/root/publish"}, diagnosisPathOf(failures[0]))
 	require.Equal(t, "action output does not match outputs schema", failures[0].(map[string]any)["error"])
 	require.Equal(t, []string{"pipeline/root/enqueue"}, diagnosisPathOf(failures[1]))
 	require.Equal(t, []string{"pipeline/root/call"}, diagnosisPathOf(failures[2]))
+	require.Equal(t, []string{"pipeline/root/deploy"}, diagnosisPathOf(failures[3]))
+	require.Equal(t, timeoutErr, failures[3].(map[string]any)["error"])
+	// The aborted child is still listed, under the step that timed out.
+	aborts := data["aborts"].([]any)
+	require.Len(t, aborts, 1)
+	require.Equal(t, []string{"pipeline/root/deploy", "child/timed-out/sleep"}, diagnosisPathOf(aborts[0]))
 	gaps := data["gaps"].([]any)
 	require.Len(t, gaps, 1)
 	require.Equal(t, []string{"pipeline/root/call"}, diagnosisPathOf(gaps[0]))
