@@ -4,13 +4,13 @@
 package api_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -22,8 +22,8 @@ func TestMCPDiagnoseParallelRun(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
 	command := test.ForOS(
-		"if [ '${params.branch}' = bad ]; then echo 'syntax error' >&2; printf '%05000d\\n' 0 >&2; echo 'permission denied credential=fixture-secret' >&2; exit 42; fi",
-		"if ('${params.branch}' -eq 'bad') { [Console]::Error.WriteLine('syntax error'); [Console]::Error.WriteLine(('x' * 5000)); [Console]::Error.WriteLine('permission denied credential=fixture-secret'); exit 42 }",
+		"if [ '${params.branch}' = bad ]; then exit 42; fi",
+		"if ('${params.branch}' -eq 'bad') { exit 42 }",
 	)
 	spec := fmt.Sprintf(`type: graph
 steps:
@@ -81,42 +81,18 @@ steps:
 	args := map[string]any{"target": "diagnose", "project": "infra", "name": "diagnosis-root", "dagRunId": runID}
 	viewer := createAPIKey(t, server, token, newProjectAPIKeyRequest("diagnosis-viewer",
 		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer}))
-	viewerSession := connectMCP(t, server, viewer.Key)
-	rootRead := readMCP(t, viewerSession, map[string]any{
-		"target": "run", "project": "infra", "name": "diagnosis-root", "dagRunId": runID,
-	})
-	steps := rootRead["data"].(map[string]any)["steps"].([]any)
-	subRuns := steps[0].(map[string]any)["subRuns"].([]any)
-	require.Len(t, subRuns, 2)
-	var statuses []any
-	for _, sub := range subRuns {
-		child := readMCP(t, viewerSession, map[string]any{"uri": sub.(map[string]any)["uri"]})
-		statuses = append(statuses, child["data"].(map[string]any)["statusLabel"])
-	}
-	require.ElementsMatch(t, []any{"succeeded", "failed"}, statuses)
-
-	result := readMCP(t, viewerSession, args)
-	data := result["data"].(map[string]any)
-	root := data["root"].(map[string]any)
-	require.Equal(t, "failed", root["status"], data)
+	data := readMCP(t, connectMCP(t, server, viewer.Key), args)["data"].(map[string]any)
+	require.Equal(t, "failed", data["root"].(map[string]any)["statusLabel"], data)
+	require.Empty(t, data["aborts"], data)
+	require.Empty(t, data["gaps"], data)
 	failures := data["failures"].([]any)
 	require.Len(t, failures, 1, data)
-	leaf := failures[0].(map[string]any)
-	require.Equal(t, float64(42), leaf["exitCode"], leaf)
-	path := leaf["path"].([]any)
-	require.Len(t, path, 3, leaf)
-	require.Equal(t, "fan-out", path[0].(map[string]any)["step"])
-	require.Equal(t, "call-leaf", path[1].(map[string]any)["step"])
-	require.Equal(t, "work", path[2].(map[string]any)["step"])
-	stderr := leaf["stderr"].(map[string]any)
-	require.Equal(t, []any{"permission denied"}, stderr["matched"])
-	require.Equal(t, float64(4096), stderr["bytesInspected"])
-	require.Equal(t, true, stderr["truncated"])
-	encoded, err := json.Marshal(result)
-	require.NoError(t, err)
-	require.NotContains(t, string(encoded), "fixture-secret")
-	require.NotEmpty(t, data["rootAttempts"].(map[string]any)["items"])
-	require.Equal(t, "execution_not_permitted", data["operations"].(map[string]any)["retry"].(map[string]any)["blockedBy"])
+	failure := failures[0].(map[string]any)
+	require.Equal(t, []any{"fan-out", "call-leaf", "work"}, diagnosisPathSteps(failure))
+	require.Contains(t, failure["error"], "exit status 42")
+	logURI := failure["logUri"].(string)
+	require.True(t, strings.HasPrefix(logURI, "dagu://runs/diagnosis-root/"+runID+"/sub/"), logURI)
+	require.True(t, strings.HasSuffix(logURI, "/steps/work/logs?project=infra"), logURI)
 
 	outsider := createAPIKey(t, server, token, newProjectAPIKeyRequest("diagnosis-outsider",
 		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
@@ -135,9 +111,9 @@ func TestMCPDiagnoseLibraryRun(t *testing.T) {
 		"target": "diagnose", "project": "infra", "library": true, "name": "etl", "dagRunId": "latest",
 	}
 	out := readMCP(t, session, args)
-	data := out["data"].(map[string]any)
-	require.Equal(t, "library-run", data["root"].(map[string]any)["dagRunId"])
-	require.Len(t, data["rootAttempts"].(map[string]any)["items"], 1)
+	root := out["data"].(map[string]any)["root"].(map[string]any)
+	require.Equal(t, "library-run", root["dagRunId"])
+	require.Equal(t, "dagu://runs/etl/library-run?project=infra&library=true", root["uri"])
 
 	args["library"] = false
 	args["dagRunId"] = "library-run"
@@ -146,6 +122,9 @@ func TestMCPDiagnoseLibraryRun(t *testing.T) {
 	require.Equal(t, "resource_not_found", denied["code"])
 }
 
+// An action runs its workflow as a child run. A failure inside that workflow
+// is reported at its step; an action that fails on its own outputs is
+// reported at the step that calls it.
 func TestMCPDiagnoseActionRun(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
@@ -157,12 +136,12 @@ func TestMCPDiagnoseActionRun(t *testing.T) {
 		name         string
 		outerOutputs bool
 		nested       bool
-		expected     [][]string
+		expected     []any
 	}{
-		{name: "propagated", expected: [][]string{{"call-action", "work"}}},
-		{name: "invalid-outputs", outerOutputs: true, expected: [][]string{{"call-action", "work"}, {"call-action"}}},
-		{name: "nested-propagated", nested: true, expected: [][]string{{"call-action", "call-inner"}}},
-		{name: "nested-independent", nested: true, outerOutputs: true, expected: [][]string{{"call-action", "call-inner"}, {"call-action"}}},
+		{name: "propagated", expected: []any{"call-action", "work"}},
+		{name: "invalid-outputs", outerOutputs: true, expected: []any{"call-action", "work"}},
+		{name: "nested-propagated", nested: true, expected: []any{"call-action", "call-inner"}},
+		{name: "nested-independent", nested: true, outerOutputs: true, expected: []any{"call-action", "call-inner"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			steps := "  - name: work\n    run: exit 42\n"
@@ -194,28 +173,21 @@ func TestMCPDiagnoseActionRun(t *testing.T) {
 			data := readMCP(t, session, map[string]any{
 				"target": "diagnose", "project": "infra", "name": name, "dagRunId": runID,
 			})["data"].(map[string]any)
-			if tc.nested {
-				require.Equal(t, float64(2), data["examined"].(map[string]any)["childReferences"])
-			}
+			require.Empty(t, data["gaps"], data)
 			failures := data["failures"].([]any)
-			require.Len(t, failures, len(tc.expected), data)
-			require.Empty(t, data["gaps"])
-			for i, finding := range failures {
-				failure := finding.(map[string]any)
-				path := failure["path"].([]any)
-				require.Len(t, path, len(tc.expected[i]))
-				for j, hop := range path {
-					require.Equal(t, tc.expected[i][j], hop.(map[string]any)["step"])
-				}
-				require.Equal(t, "failed", failure["reason"])
-				if i == 0 && !tc.nested {
-					require.Equal(t, float64(42), failure["exitCode"])
-				} else {
-					require.NotContains(t, failure, "exitCode")
-				}
-			}
+			require.Len(t, failures, 1, data)
+			require.Equal(t, tc.expected, diagnosisPathSteps(failures[0].(map[string]any)))
 		})
 	}
+}
+
+// diagnosisPathSteps returns the step of each hop on a finding's path.
+func diagnosisPathSteps(finding map[string]any) []any {
+	var steps []any
+	for _, hop := range finding["path"].([]any) {
+		steps = append(steps, hop.(map[string]any)["step"])
+	}
+	return steps
 }
 
 func writeDiagnosisAction(t *testing.T, name, steps string, requireOutput bool) string {

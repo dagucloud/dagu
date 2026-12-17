@@ -81,5 +81,5 @@ func (store *Store) newestAttemptSince(ctx context.Context, root DataRoot, cutof
 			return nil, errLatestAttemptBeforeCutoff
 		}
 	}
-	return store.latestAttemptAfter(ctx, root, cutoff, false)
+	return store.latestAttemptAfter(ctx, root, cutoff)
 }

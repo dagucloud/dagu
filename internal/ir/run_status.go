@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"iter"
 	"slices"
 	"sort"
 	"strings"
@@ -450,28 +449,6 @@ const (
 	StepChangeUnknown StepChange = "unknown"
 )
 
-// MarkInterrupted fails a run that lost its executor and records which steps
-// were unfinished. Existing child references remain available as history.
-func (s *DAGRunStatus) MarkInterrupted(reason string, finishedAt time.Time) {
-	s.Status = Failed
-	s.FinishedAt = stringutil.FormatTime(finishedAt)
-	s.Error = reason
-	for _, node := range s.Nodes {
-		if node == nil {
-			continue
-		}
-		switch node.Status {
-		case NodeRunning, NodeNotStarted, NodeRetrying, NodeWaiting:
-			node.Status = NodeFailed
-			node.FinishedAt = s.FinishedAt
-			node.SetErrorText(reason)
-			node.RunInterrupted = true
-		case NodeFailed, NodeAborted, NodeSucceeded, NodeSkipped, NodePartiallySucceeded, NodeRejected:
-			// Preserve the outcome of steps that had already finished.
-		}
-	}
-}
-
 // EffectiveClaimKey returns ClaimKey, falling back to AttemptKey when no claim
 // is recorded.
 func (s DAGRunStatus) EffectiveClaimKey() string {
@@ -535,28 +512,19 @@ func (st *DAGRunStatus) DAGDefinitionID() string {
 // handler nodes that were configured, ordered by when they run. Handlers that
 // the DAG does not declare are omitted.
 func (st *DAGRunStatus) NodesInRunOrder() []*Node {
-	nodes := make([]*Node, 0, len(st.Nodes)+6)
-	return slices.AppendSeq(nodes, st.RunOrderNodes())
-}
+	afterSteps := []*Node{st.OnWait, st.OnSuccess, st.OnFailure, st.OnAbort, st.OnExit}
 
-// RunOrderNodes visits steps and configured lifecycle handlers in execution
-// order. A caller can stop without copying the remaining nodes.
-func (st *DAGRunStatus) RunOrderNodes() iter.Seq[*Node] {
-	return func(yield func(*Node) bool) {
-		if st.OnInit != nil && !yield(st.OnInit) {
-			return
-		}
-		for _, node := range st.Nodes {
-			if !yield(node) {
-				return
-			}
-		}
-		for _, node := range []*Node{st.OnWait, st.OnSuccess, st.OnFailure, st.OnAbort, st.OnExit} {
-			if node != nil && !yield(node) {
-				return
-			}
+	nodes := make([]*Node, 0, len(st.Nodes)+1+len(afterSteps))
+	if st.OnInit != nil {
+		nodes = append(nodes, st.OnInit)
+	}
+	nodes = append(nodes, st.Nodes...)
+	for _, node := range afterSteps {
+		if node != nil {
+			nodes = append(nodes, node)
 		}
 	}
+	return nodes
 }
 
 // Errors returns a slice of errors for the current status
@@ -788,11 +756,11 @@ func (st *DAGRunStatus) HasUnsettledFailure() bool {
 	if st == nil {
 		return false
 	}
-	if slices.ContainsFunc(st.Nodes, (*Node).IsUnsettledFailure) {
+	if slices.ContainsFunc(st.Nodes, isUnsettledFailureNode) {
 		return true
 	}
 	for _, h := range st.handlerNodes() {
-		if h.node.IsUnsettledFailure() {
+		if isUnsettledFailureNode(h.node) {
 			return true
 		}
 	}
@@ -807,8 +775,7 @@ func (st *DAGRunStatus) AwaitsAutoRetry() bool {
 		st.AutoRetryCount < st.AutoRetryLimit && !st.HasUnsettledFailure()
 }
 
-// IsUnsettledFailure reports whether the node ended with an unsettled failure.
-func (node *Node) IsUnsettledFailure() bool {
+func isUnsettledFailureNode(node *Node) bool {
 	return node != nil && node.Unsettled && (node.Status == NodeFailed || node.Status == NodeAborted)
 }
 

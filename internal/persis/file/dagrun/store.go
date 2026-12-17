@@ -26,7 +26,8 @@ var _ persis.DAGRunStore = (*Store)(nil)
 
 const defaultRetryCandidateCacheLimit = 2000
 
-// latestAttemptLookback bounds the search for a recorded retention policy.
+// latestAttemptLookback is how many of the newest runs are searched for the
+// latest attempt when the latest-attempt pointer is unusable.
 const latestAttemptLookback = 10
 
 // Store manages DAG run status files on the local filesystem.
@@ -143,8 +144,6 @@ func (store *Store) queryCache(opts persis.DAGRunStatusQuery) *fileutil.Cache[*i
 // resolveStatus resolves and filters a DAGRunStatus for a single dagRun.
 // Uses the index summary for fast filtering when available, falling back to
 // reading status.jsonl through cache, or around any cache when it is nil.
-// It returns nil for a run that is filtered out or unreadable, and an error
-// only when a bounded read cannot establish the run's newest attempt.
 func (store *Store) resolveStatus(
 	ctx context.Context,
 	dagRun *DAGRun,
@@ -153,22 +152,22 @@ func (store *Store) resolveStatus(
 	workspaceFilter *workspace.WorkspaceFilter,
 	statusesFilter map[ir.Status]struct{},
 	hasStatusFilter bool,
-) (*ir.DAGRunStatus, error) {
+) *ir.DAGRunStatus {
 	// Fast path: use pre-loaded summary for filtering.
 	if dagRun.summary != nil {
 		if hasStatusFilter {
 			if _, ok := statusesFilter[dagRun.summary.Status]; !ok {
-				return nil, nil
+				return nil
 			}
 		}
 		if len(labelFilters) > 0 {
 			summaryLabels := ir.NewLabels(dagRun.summary.Labels)
 			if !summaryLabels.MatchesFilters(labelFilters) {
-				return nil, nil
+				return nil
 			}
 		}
 		if !workspaceFilter.MatchesLabels(ir.NewLabels(dagRun.summary.Labels)) {
-			return nil, nil
+			return nil
 		}
 
 		// Passed filters — construct status directly from index.
@@ -201,45 +200,41 @@ func (store *Store) resolveStatus(
 			BackfillID:           s.BackfillID,
 			RetryDisabled:        s.RetryDisabled,
 			Dates:                s.Dates,
-		}, nil
+		}
 	}
 
 	// Standard path: discover latest attempt and read status.
 	run, err := dagRun.LatestAttempt(ctx, cache)
-	if errors.Is(err, errAttemptWindowUnavailable) {
-		// Skipping the run would let an older run stand in for it.
-		return nil, err
-	}
 	if err != nil {
 		if !errors.Is(err, dagrun.ErrNoStatusData) {
 			logger.Error(ctx, "Failed to get latest run", tag.Error(err))
 		}
-		return nil, nil
+		return nil
 	}
 
 	status, err := run.ReadStatus(ctx)
 	if err != nil {
 		logger.Error(ctx, "Failed to read status", tag.Error(err))
-		return nil, nil
+		return nil
 	}
 
 	if len(labelFilters) > 0 {
 		statusLabels := ir.NewLabels(status.Labels)
 		if !statusLabels.MatchesFilters(labelFilters) {
-			return nil, nil
+			return nil
 		}
 	}
 	if !workspaceFilter.MatchesLabels(ir.NewLabels(status.Labels)) {
-		return nil, nil
+		return nil
 	}
 
 	if hasStatusFilter {
 		if _, ok := statusesFilter[status.Status]; !ok {
-			return nil, nil
+			return nil
 		}
 	}
 
-	return status, nil
+	return status
 }
 
 func (store *Store) CompareAndSwapLatestAttemptStatus(
@@ -393,7 +388,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
-	attempt, err := store.createAttempt(ctx, run, ts, req)
+	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create attempt: %w", err)
 	}
@@ -440,28 +435,13 @@ func (store *Store) newChildAttempt(ctx context.Context, req persis.DAGRunCreate
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
-	attempt, err := store.createAttempt(ctx, run, ts, req)
+	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
 	if err != nil {
 		logger.Error(ctx, "Failed to create sub dag-run attempt", tag.Error(err))
 		return nil, err
 	}
 	attempt.SetDAG(req.DAG)
 
-	return attempt, nil
-}
-
-func (store *Store) createAttempt(ctx context.Context, run *DAGRun, ts persis.TimeInUTC, req persis.DAGRunCreateAttemptRequest) (*Attempt, error) {
-	var previous *recentAttemptIndex
-	if req.Retry {
-		previous = loadRecentAttempts(run.baseDir)
-	}
-	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
-	if err != nil {
-		return nil, err
-	}
-	if req.Retry {
-		refreshRecentAttempts(ctx, run.baseDir, previous, filepath.Base(attempt.Dir()))
-	}
 	return attempt, nil
 }
 
@@ -495,42 +475,63 @@ func (store *Store) RecentStatuses(ctx context.Context, dagName string, itemLimi
 func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatestAttemptQuery) (dagrun.Attempt, error) {
 	root := store.dataRoot(query.Name)
 
-	// A writer can miss the pointer lock. Diagnosis must consult saved runs
-	// even when the pointer still names a valid older attempt.
-	if !query.ReadOnly {
+	if !query.NotBefore.IsZero() {
 		if attempt, err := root.latestAttemptFromPointer(ctx, store.cache, query.NotBefore); err == nil {
 			return attempt, nil
 		}
-	}
-	return store.latestAttemptAfter(ctx, root, query.NotBefore, query.ReadOnly)
-}
 
-func (store *Store) latestAttemptAfter(ctx context.Context, root DataRoot, cutoff persis.TimeInUTC, readOnly bool) (*Attempt, error) {
-	missing := dagrun.ErrDAGRunIDNotFound
-	for run, err := range root.recentDAGRuns(ctx, cutoff) {
+		attempt, err := store.latestAttemptAfter(ctx, root, query.NotBefore)
 		if err != nil {
 			return nil, err
 		}
+		return attempt, nil
+	}
+
+	if attempt, err := root.latestAttemptFromPointer(ctx, store.cache, persis.TimeInUTC{}); err == nil {
+		return attempt, nil
+	}
+
+	runs, err := root.Latest(ctx, latestAttemptLookback)
+	if err != nil {
+		return nil, err
+	}
+	if len(runs) == 0 {
+		return nil, dagrun.ErrDAGRunIDNotFound
+	}
+	// A run without a visible attempt, such as one whose creation was cut
+	// short, does not hide the runs before it.
+	for _, run := range runs {
 		attempt, err := run.LatestAttempt(ctx, store.cache)
 		if errors.Is(err, dagrun.ErrNoStatusData) {
-			missing = dagrun.ErrNoStatusData
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if !readOnly {
-			store.refreshLatestPointer(ctx, attempt)
+		if markerErr := updateLatestAttemptPointer(ctx, attempt.file); markerErr != nil {
+			logger.Debug(ctx, "Failed to refresh DAG-run latest attempt pointer", tag.Error(markerErr))
 		}
 		return attempt, nil
 	}
-	return nil, missing
+	return nil, dagrun.ErrNoStatusData
 }
 
-func (*Store) refreshLatestPointer(ctx context.Context, attempt *Attempt) {
-	if err := updateLatestAttemptPointer(ctx, attempt.file); err != nil {
-		logger.Debug(ctx, "Failed to refresh DAG-run latest attempt pointer", tag.Error(err))
+// latestAttemptAfter lists root for its newest run created at or after cutoff
+// and points the latest-attempt pointer at that run's newest attempt.
+func (store *Store) latestAttemptAfter(ctx context.Context, root DataRoot, cutoff persis.TimeInUTC) (*Attempt, error) {
+	exec, err := root.LatestAfter(ctx, cutoff)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get latest after: %w", err)
 	}
+
+	attempt, err := exec.LatestAttempt(ctx, store.cache)
+	if err != nil {
+		return nil, err
+	}
+	if markerErr := updateLatestAttemptPointer(ctx, attempt.file); markerErr != nil {
+		logger.Debug(ctx, "Failed to refresh DAG-run latest attempt pointer", tag.Error(markerErr))
+	}
+	return attempt, nil
 }
 
 // FindAttempt finds the latest attempt by DAG-run ID.

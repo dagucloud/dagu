@@ -10,12 +10,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"iter"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -271,10 +271,14 @@ func (dr *DataRoot) Latest(ctx context.Context, itemLimit int) ([]*DAGRun, error
 // LatestAfter returns the most recent dag-run that occurred after the specified cutoff time.
 // Returns ErrDAGRunIDNotFound if no dag-run is found or if the latest run is before the cutoff.
 func (dr *DataRoot) LatestAfter(ctx context.Context, cutoff persis.TimeInUTC) (*DAGRun, error) {
-	for run, err := range dr.recentDAGRuns(ctx, cutoff) {
-		return run, err
+	runs, err := dr.listRecentDAGRuns(ctx, 1)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list recent runs: %w", err)
 	}
-	return nil, dagrun.ErrDAGRunIDNotFound
+	if len(runs) == 0 || runs[0].timestamp.Before(cutoff.Time) {
+		return nil, dagrun.ErrDAGRunIDNotFound
+	}
+	return runs[0], nil
 }
 
 // CreateDAGRun creates a new dag-run directory with the specified timestamp and ID.
@@ -643,65 +647,61 @@ SCAN:
 	return result
 }
 
-func (dr DataRoot) listRecentDAGRuns(ctx context.Context, itemLimit int) ([]*DAGRun, error) {
-	if itemLimit <= 0 {
-		return nil, nil
-	}
-	var runs []*DAGRun
-	for run, err := range dr.recentDAGRuns(ctx, persis.TimeInUTC{}) {
-		if err != nil {
-			return nil, err
-		}
-		runs = append(runs, run)
-		if len(runs) == itemLimit {
-			break
-		}
-	}
-	return runs, nil
-}
+func (dr DataRoot) listRecentDAGRuns(_ context.Context, itemLimit int) ([]*DAGRun, error) {
+	var founds []string
 
-// recentDAGRuns opens one day at a time and yields roots newest first.
-// The fixed-width UTC directory components sort in timestamp order, so
-// a cutoff can exclude an entire year, month or day before opening it.
-func (dr DataRoot) recentDAGRuns(ctx context.Context, cutoff persis.TimeInUTC) iter.Seq2[*DAGRun, error] {
-	return func(yield func(*DAGRun, error) bool) {
-		start := cutoff.UTC().Format("20060102")
-		patterns := [...]*regexp.Regexp{reYear, reMonth, reDay, reDAGRunDir}
-		var visit func(string, string, int) bool
-		visit = func(dir, date string, level int) bool {
-			if err := ctx.Err(); err != nil {
-				yield(nil, err)
-				return false
-			}
-			names, err := listDirsSorted(dir, true, patterns[level])
-			if err != nil {
-				yield(nil, fmt.Errorf("list recent runs in %s: %w", dir, err))
-				return false
-			}
-			for _, name := range names {
-				if level < len(patterns)-1 {
-					prefix := date + name
-					if prefix < start[:len(prefix)] || !visit(filepath.Join(dir, name), prefix, level+1) {
-						return false
-					}
-					continue
-				}
-				if err := ctx.Err(); err != nil {
-					yield(nil, err)
-					return false
-				}
-				run, err := newDAGRun(filepath.Join(dir, name), dr.artifactDir, dr.paths)
-				if err != nil {
-					continue
-				}
-				if run.timestamp.Before(cutoff.Time) || !yield(run, nil) {
-					return false
-				}
-			}
-			return true
-		}
-		visit(dr.dagRunsDir, "", 0)
+	years, err := listDirsSorted(dr.dagRunsDir, true, reYear)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list years: %w", err)
 	}
+
+YEAR_LOOP:
+	for _, year := range years {
+		yearPath := filepath.Join(dr.dagRunsDir, year)
+		months, err := listDirsSorted(yearPath, true, reMonth)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list months: %w", err)
+		}
+		for _, month := range months {
+			monthPath := filepath.Join(yearPath, month)
+			days, err := listDirsSorted(monthPath, true, reDay)
+			if err != nil {
+				return nil, fmt.Errorf("failed to list days: %w", err)
+			}
+			for _, day := range days {
+				dayPath := filepath.Join(monthPath, day)
+				// A day that cannot be read fails the listing, so its runs
+				// are not taken as absent.
+				runs, err := listDirsSorted(dayPath, true, reDAGRunDir)
+				if err != nil {
+					return nil, fmt.Errorf("failed to list runs: %w", err)
+				}
+				for _, run := range runs {
+					founds = append(founds, filepath.Join(dayPath, run))
+				}
+				if len(founds) >= itemLimit {
+					break YEAR_LOOP
+				}
+			}
+		}
+	}
+
+	sort.Strings(founds)
+	slices.Reverse(founds)
+	if len(founds) > itemLimit {
+		founds = founds[:itemLimit]
+	}
+
+	var result []*DAGRun
+	for _, f := range founds {
+		run, err := newDAGRun(f, dr.artifactDir, dr.paths)
+		if err != nil {
+			continue
+		}
+		result = append(result, run)
+	}
+
+	return result, nil
 }
 
 // listDirsSorted lists directories in the given path, optionally in reverse order.

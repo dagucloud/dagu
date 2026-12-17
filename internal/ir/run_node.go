@@ -90,14 +90,6 @@ type BuildExecution struct {
 	ProducerAttemptID  string        `json:"producerAttemptId,omitempty"`
 }
 
-// ActionFailureSource identifies where an action's error came from.
-type ActionFailureSource string
-
-const (
-	ActionFailureChild  ActionFailureSource = "child"
-	ActionFailureOutput ActionFailureSource = "output"
-)
-
 // Node represents a DAG step with its execution state for persistence
 type Node struct {
 	Step                Step              `json:"step,omitzero"`
@@ -115,10 +107,6 @@ type Node struct {
 	Continuous          bool              `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
 	SkippedByRetry      bool              `json:"skippedByRetry,omitempty"`
 	Error               string            `json:"error,omitempty"`
-	// ActionFailureSource records the error origin when the action supplied it.
-	ActionFailureSource ActionFailureSource `json:"actionFailureSource,omitempty"`
-	// RunInterrupted marks a failure assigned when the enclosing run lost its executor.
-	RunInterrupted bool `json:"runInterrupted,omitempty"`
 	// Unsettled records that the node failed after an attempt that may have
 	// changed something outside Dagu without confirming it, so automatic
 	// retries skip the run while manual retries remain available.
@@ -329,13 +317,6 @@ func presentRawJSON(candidates ...json.RawMessage) json.RawMessage {
 		}
 	}
 	return nil
-}
-
-// SetErrorText replaces the saved error and clears the previous error's provenance.
-func (n *Node) SetErrorText(message string) {
-	n.Error = message
-	n.ActionFailureSource = ""
-	n.RunInterrupted = false
 }
 
 // MarshalJSON keeps runtime condition results inside the persisted step object.

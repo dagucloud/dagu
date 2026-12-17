@@ -386,7 +386,11 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		}
 	case readTargetDiagnose:
 		if err = svc.requireAPI(); err == nil {
-			data, err = svc.apiIn(ctx).DiagnoseDAGRun(ctx, input.Name, input.DAGRunID)
+			var diagnosis frontendapi.DAGRunDiagnosis
+			diagnosis, err = svc.apiIn(ctx).DiagnoseDAGRun(ctx, input.Name, input.DAGRunID)
+			if err == nil {
+				data = diagnosisData(diagnosis)
+			}
 		}
 	case readTargetRunLogs:
 		if err = svc.requireAPI(); err == nil {
@@ -1353,7 +1357,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if err := validateReadQuery(input.Target, input.Query, false, ""); err != nil {
 			return err
 		}
-	case readTargetRun, readTargetDiagnose:
+	case readTargetRun:
 		if input.Name == "" {
 			return missingTargetField(input.Target, readFieldName)
 		}
@@ -1363,12 +1367,20 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.Target == readTargetRun {
-			if input.SubRunID != "" {
-				input.URI = subRunURI(input.Name, input.DAGRunID, input.SubRunID)
-			} else {
-				input.URI = runURI(input.Name, input.DAGRunID)
-			}
+		if input.SubRunID != "" {
+			input.URI = subRunURI(input.Name, input.DAGRunID, input.SubRunID)
+		} else {
+			input.URI = runURI(input.Name, input.DAGRunID)
+		}
+	case readTargetDiagnose:
+		if input.Name == "" {
+			return missingTargetField(input.Target, readFieldName)
+		}
+		if input.DAGRunID == "" {
+			return missingTargetField(input.Target, readFieldDAGRunID)
+		}
+		if input.Query != "" {
+			return invalidTargetField(input.Target, readFieldQuery)
 		}
 	case readTargetRunLogs:
 		if input.Name == "" {
@@ -2021,6 +2033,13 @@ func (a runAddress) stepLogURI(stepName string) string {
 		return stepLogURI(a.name, a.dagRunID, stepName)
 	}
 	return subStepLogURI(a.name, a.dagRunID, a.subRunID, stepName)
+}
+
+func (a runAddress) logsURI() string {
+	if a.subRunID == "" {
+		return runLogsURI(a.name, a.dagRunID)
+	}
+	return subRunURI(a.name, a.dagRunID, a.subRunID) + "/logs"
 }
 
 // subRunAddress addresses a child run under the same root as this address.

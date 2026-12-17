@@ -107,7 +107,7 @@ func RepairStaleRemoteRun(
 		attemptID,
 		status.Status,
 		func(current *ir.DAGRunStatus) error {
-			current.MarkInterrupted(reason, now)
+			markActiveStatusFailed(current, reason, now)
 			return nil
 		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: status.Root, ExpectedAttemptKey: attemptKey},
 	)

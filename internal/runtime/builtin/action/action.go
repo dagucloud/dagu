@@ -216,12 +216,9 @@ func (e *Executor) runActionDAG(ctx context.Context, bundle *actionBundle, m *ma
 	}
 	outputs := actionOutputsFromRunStatus(result)
 	if err := e.writeJSONOutput(outputs, m); err != nil {
-		return runtimeexec.WithActionFailureSource(err, ir.ActionFailureOutput)
+		return err
 	}
 	e.setOutputs(outputs)
-	if result.Status.IsTerminal() && !result.Status.IsSuccess() {
-		return runtimeexec.WithActionFailureSource(execErr, ir.ActionFailureChild)
-	}
 	return execErr
 }
 

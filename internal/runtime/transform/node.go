@@ -36,9 +36,6 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 	var err error
 	if n.Error != "" {
 		err = errors.New(n.Error)
-		if !n.RunInterrupted {
-			err = executor.WithActionFailureSource(err, n.ActionFailureSource)
-		}
 		if n.Unsettled {
 			err = executor.Unsettled(err)
 		}
@@ -59,7 +56,6 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		SkippedByNodeList:      n.SkippedByNodeList,
 		RetryNodeRunsDir:       n.RetryNodeRunsDir,
 		Error:                  err,
-		RunInterrupted:         n.RunInterrupted,
 		Unsettled:              n.Unsettled,
 		PreconditionResults:    slices.Clone(n.PreconditionResults),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), n.StatusDetails...),
@@ -107,12 +103,8 @@ func newNode(node runtime.NodeData) *ir.Node {
 		children[i] = ir.SubDAGRun(child)
 	}
 	var errText string
-	var actionFailureSource ir.ActionFailureSource
 	if node.State.Error != nil {
 		errText = node.State.Error.Error()
-		if node.Step.ExecutorConfig.Type == ir.ExecutorTypeAction && !node.State.RunInterrupted {
-			actionFailureSource = executor.ActionFailureSource(node.State.Error)
-		}
 	}
 	childrenRepeated := make([]ir.SubDAGRun, len(node.State.SubRunsRepeated))
 	for i, child := range node.State.SubRunsRepeated {
@@ -138,8 +130,6 @@ func newNode(node runtime.NodeData) *ir.Node {
 		SkippedByNodeList:      node.State.SkippedByNodeList,
 		RetryNodeRunsDir:       node.State.RetryNodeRunsDir,
 		Error:                  errText,
-		ActionFailureSource:    actionFailureSource,
-		RunInterrupted:         node.State.RunInterrupted,
 		Unsettled:              node.State.Unsettled || executor.IsUnsettled(node.State.Error),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), node.State.StatusDetails...),
 		Build:                  node.State.Build,

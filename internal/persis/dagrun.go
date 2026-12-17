@@ -56,23 +56,6 @@ type DAGRunStore interface {
 	PruneArtifacts(ctx context.Context, req ArtifactPruneRequest) (*ArtifactPruneResult, error)
 }
 
-// RootRunReader locates related records inside an already resolved root run.
-type RootRunReader interface {
-	FindChildAttempt(ctx context.Context, runID string) (dagrun.Attempt, error)
-	// RecentAttempts returns up to limit slots and the index of the selected
-	// attempt, or -1 if it is outside those slots.
-	RecentAttempts(ctx context.Context, limit int) (slots []dagrun.Attempt, selected int, err error)
-}
-
-// RootRunReaderFor reuses the storage location carried by the selected attempt.
-func RootRunReaderFor(attempt dagrun.Attempt) (RootRunReader, bool) {
-	if wrapped, ok := attempt.(*eventingAttempt); ok {
-		attempt = wrapped.Attempt
-	}
-	reader, ok := attempt.(RootRunReader)
-	return reader, ok
-}
-
 // DAGRunStatusQuery contains normalized backend filters for listing runs.
 // Limit is zero for an unbounded query and positive otherwise.
 type DAGRunStatusQuery struct {
@@ -92,8 +75,6 @@ type DAGRunStatusQuery struct {
 	// SkipStatusCache keeps the statuses that the query reads out of the
 	// shared status cache.
 	SkipStatusCache bool
-	// ReadOnly prevents persisted index refreshes during a lookup.
-	ReadOnly bool
 	// ExcludeDAGNames drops the runs of these DAGs. A cursor records only
 	// whether it is set, so a page stays valid when the names change.
 	ExcludeDAGNames []string
@@ -130,7 +111,6 @@ type DAGRunCreateAttemptRequest struct {
 type DAGRunLatestAttemptQuery struct {
 	Name      string
 	NotBefore TimeInUTC
-	ReadOnly  bool
 }
 
 // DAGRunLatestStatusesQuery selects the newest run of every DAG.
@@ -346,8 +326,6 @@ type DAGRunCreateAttemptOptions struct {
 type DAGRunLatestAttemptOptions struct {
 	// AllHistory disables the repository's optional today-only lookup window.
 	AllHistory bool
-	// ReadOnly prevents refreshing persisted lookup indexes.
-	ReadOnly bool
 }
 
 // DAGRunListOptions configures status listing.
@@ -374,7 +352,6 @@ type DAGRunListOptions struct {
 	// SkipStatusCache keeps the statuses that the query reads out of the
 	// shared status cache, for a caller that keeps what it needs itself.
 	SkipStatusCache bool
-	ReadOnly        bool
 	// ExcludeBackfill drops backfill runs.
 	ExcludeBackfill bool
 	// OnlyBackfill keeps only backfill runs.
@@ -419,20 +396,6 @@ type TimeInUTC struct{ time.Time }
 // NewUTC returns t normalized to UTC.
 func NewUTC(t time.Time) TimeInUTC {
 	return TimeInUTC{Time: t.UTC()}
-}
-
-type recentAttemptsOnlyKey struct{}
-
-// WithRecentAttemptsOnly bounds attempt discovery throughout a read,
-// including lookups of children and non-backfill runs.
-func WithRecentAttemptsOnly(ctx context.Context) context.Context {
-	return context.WithValue(ctx, recentAttemptsOnlyKey{}, true)
-}
-
-// RecentAttemptsOnly reports whether a lookup must fail rather than enumerate
-// an unbounded attempt history.
-func RecentAttemptsOnly(ctx context.Context) bool {
-	return ctx.Value(recentAttemptsOnlyKey{}) != nil
 }
 
 type dagRunListReadBatchContextKey struct{}

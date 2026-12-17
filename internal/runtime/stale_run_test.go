@@ -28,10 +28,8 @@ func TestRepairStaleLocalRunDoesNotMutateReadStatusSnapshot(t *testing.T) {
 		FinishedAt: stringutil.FormatTime(time.Time{}),
 		Nodes: []*ir.Node{
 			{
-				Step:                ir.Step{Name: "step-1"},
-				Status:              ir.NodeRunning,
-				Error:               "exit status 42",
-				ActionFailureSource: ir.ActionFailureChild,
+				Step:   ir.Step{Name: "step-1"},
+				Status: ir.NodeRunning,
 			},
 		},
 	}
@@ -58,9 +56,7 @@ func TestRepairStaleLocalRunDoesNotMutateReadStatusSnapshot(t *testing.T) {
 
 	require.Equal(t, ir.Running, sharedStatus.Status)
 	require.Equal(t, ir.NodeRunning, sharedStatus.Nodes[0].Status)
-	require.Equal(t, "exit status 42", sharedStatus.Nodes[0].Error)
-	require.Equal(t, ir.ActionFailureChild, sharedStatus.Nodes[0].ActionFailureSource)
-	require.False(t, sharedStatus.Nodes[0].RunInterrupted)
+	require.Empty(t, sharedStatus.Nodes[0].Error)
 
 	require.Equal(t, ir.Failed, repaired.Status)
 	require.Equal(t, ir.NodeFailed, repaired.Nodes[0].Status)
@@ -68,8 +64,6 @@ func TestRepairStaleLocalRunDoesNotMutateReadStatusSnapshot(t *testing.T) {
 	require.Equal(t, ir.Failed, written.Status)
 	require.Equal(t, ir.NodeFailed, written.Nodes[0].Status)
 	require.Equal(t, staleLocalRunErrorText(), written.Nodes[0].Error)
-	require.Empty(t, written.Nodes[0].ActionFailureSource)
-	require.True(t, written.Nodes[0].RunInterrupted)
 
 	attempt.AssertExpectations(t)
 }

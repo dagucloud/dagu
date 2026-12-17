@@ -3054,7 +3054,7 @@ func restoreStaleLeaseFailure(status *ir.DAGRunStatus, lease *dispatch.DAGRunLea
 			node.StartedAt = "-"
 			node.FinishedAt = "-"
 		}
-		node.SetErrorText("")
+		node.Error = ""
 		node.Unsettled = false
 	}
 }
@@ -4927,7 +4927,24 @@ func (h *Handler) failCurrentRemoteAttempt(
 	h.closeCachedAttemptForRun(ctx, storeCtx, dagRun.ID, attemptID)
 
 	mutate := func(status *ir.DAGRunStatus) error {
-		status.MarkInterrupted(reason, time.Now())
+		finishedAt := time.Now()
+		finishedAtStr := stringutil.FormatTime(finishedAt)
+		status.Status = ir.Failed
+		status.FinishedAt = finishedAtStr
+		status.Error = reason
+		for i, node := range status.Nodes {
+			if node == nil {
+				continue
+			}
+			switch node.Status {
+			case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
+				status.Nodes[i].Status = ir.NodeFailed
+				status.Nodes[i].FinishedAt = finishedAtStr
+				status.Nodes[i].Error = reason
+			case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
+				// Keep terminal node results intact when the run is failed due to lease loss.
+			}
+		}
 		return nil
 	}
 
@@ -5068,7 +5085,18 @@ func (h *Handler) markRunFailed(ctx context.Context, dagName, dagRunID, reason s
 		return
 	}
 
-	dagRunStatus.MarkInterrupted(reason, time.Now())
+	finishedAt := stringutil.FormatTime(time.Now())
+	dagRunStatus.Status = ir.Failed
+	dagRunStatus.FinishedAt = finishedAt
+	dagRunStatus.Error = reason
+
+	for i, node := range dagRunStatus.Nodes {
+		if node.Status == ir.NodeRunning || node.Status == ir.NodeNotStarted || node.Status == ir.NodeWaiting || node.Status == ir.NodeRetrying {
+			dagRunStatus.Nodes[i].Status = ir.NodeFailed
+			dagRunStatus.Nodes[i].FinishedAt = finishedAt
+			dagRunStatus.Nodes[i].Error = reason
+		}
+	}
 
 	if needsOpen {
 		if err := attempt.Open(storeCtx); err != nil {

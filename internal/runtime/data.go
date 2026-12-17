@@ -79,8 +79,6 @@ type NodeState struct {
 	RetryNodeRunsDir string
 	// Error is the error that the executor encountered.
 	Error error
-	// RunInterrupted is carried with a saved error until that error is replaced.
-	RunInterrupted bool
 	// Unsettled records that Error came from an attempt that may have changed
 	// something outside Dagu without confirming it.
 	Unsettled bool
@@ -234,7 +232,6 @@ func (d *Data) ResetError() {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = nil
-	d.inner.State.RunInterrupted = false
 	d.inner.State.Unsettled = false
 	d.inner.State.ExitCode = 0
 }
@@ -668,7 +665,6 @@ func (d *Data) SetError(err error) {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = err
-	d.inner.State.RunInterrupted = false
 	if err == nil {
 		d.inner.State.Unsettled = false
 	} else if executor.IsUnsettled(err) {
@@ -936,7 +932,6 @@ func (d *Data) MarkError(err error) {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = err
-	d.inner.State.RunInterrupted = false
 	if err == nil {
 		d.inner.State.Unsettled = false
 	} else if executor.IsUnsettled(err) {

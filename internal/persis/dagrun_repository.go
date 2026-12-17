@@ -148,7 +148,7 @@ func (r *DAGRunRepository) LatestAttempt(
 	name string,
 	options DAGRunLatestAttemptOptions,
 ) (dagrun.Attempt, error) {
-	query := DAGRunLatestAttemptQuery{Name: name, ReadOnly: options.ReadOnly}
+	query := DAGRunLatestAttemptQuery{Name: name}
 	if r.latestStatusToday && !options.AllHistory {
 		query.NotBefore = NewUTC(r.startOfDay())
 	}
@@ -157,7 +157,7 @@ func (r *DAGRunRepository) LatestAttempt(
 		return nil, err
 	}
 	if status, err := attempt.ReadStatus(ctx); err == nil && status.BackfillID != "" {
-		if live, err := r.latestLiveStatus(ctx, DAGRunListOptions{ExactName: name, From: query.NotBefore, ReadOnly: query.ReadOnly}); err != nil {
+		if live, err := r.latestLiveStatus(ctx, DAGRunListOptions{ExactName: name, From: query.NotBefore}); err != nil {
 			return nil, err
 		} else if live != nil {
 			if attempt, err = r.store.FindAttempt(ctx, live.DAGRun()); err != nil {
@@ -239,7 +239,6 @@ func (r *DAGRunRepository) statusQuery(options DAGRunListOptions) DAGRunStatusQu
 		WorkspaceFilter: options.WorkspaceFilter,
 		FullStatus:      options.FullStatus,
 		SkipStatusCache: options.SkipStatusCache,
-		ReadOnly:        options.ReadOnly,
 		ExcludeDAGNames: options.ExcludeDAGNames,
 		ExcludeBackfill: options.ExcludeBackfill,
 		OnlyBackfill:    options.OnlyBackfill,
