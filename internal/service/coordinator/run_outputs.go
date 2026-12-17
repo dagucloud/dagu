@@ -15,21 +15,25 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 )
 
-// recordRunOutputs publishes a worker's outputs only after its final
-// status has been committed. The worker reports its nodes masked, as it
-// writes them to the status of a local run, so the outputs hold none either.
-// A run whose nodes publish nothing gets no outputs file.
-func recordRunOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {
+// Prepare from the worker's masked nodes. Only the expectation is committed
+// with the status; the file is not visible until that commit succeeds.
+func prepareWorkerOutputs(status *ir.DAGRunStatus) *ir.DAGRunOutputs {
+	status.WorkerHasOutputs = nil
 	if !status.Status.IsTerminal() {
 		return nil
 	}
 	outputs := runOutputs(status)
+	status.WorkerHasOutputs = new(outputs != nil)
+	return outputs
+}
+
+func recordRunOutputs(ctx context.Context, attempt dagrun.Attempt, outputs *ir.DAGRunOutputs) error {
 	if outputs == nil {
 		return nil
 	}
 	if err := attempt.WriteOutputs(ctx, outputs); err != nil {
 		logger.Error(ctx, "Failed to write the outputs of a run finished on a worker",
-			tag.RunID(status.DAGRunID), tag.AttemptID(attempt.ID()), tag.Error(err))
+			tag.RunID(outputs.Metadata.DAGRunID), tag.AttemptID(attempt.ID()), tag.Error(err))
 		return err
 	}
 	return nil
@@ -63,6 +67,7 @@ func runOutputs(status *ir.DAGRunStatus) *ir.DAGRunOutputs {
 			AttemptID:   status.AttemptID,
 			Status:      status.Status.String(),
 			CompletedAt: status.FinishedAt,
+			QueuedAt:    status.QueuedAt,
 			Params:      params,
 		},
 		Outputs: outputs,

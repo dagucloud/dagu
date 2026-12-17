@@ -542,7 +542,14 @@ func (r *Local) existingChildStatus(
 		parent, _ := runctx.LookupContext(ctx)
 		path := parent.RetryPath
 		if hop, ok := path.Current(); ok && path.Leaf == dagrun.RetryLeafRestore && (hop.RunID == req.RunID || req.Reuse) {
-			return getFullStatus(ctx, r.statusSource, req)
+			saved, err := getFullStatus(ctx, r.statusSource, req)
+			if err != nil || req.Reuse || saved.ArchiveDir == "" {
+				return saved, err
+			}
+			// The coordinator's archive is not a worker staging directory.
+			checkpoint := *saved
+			checkpoint.ArchiveDir = ""
+			return &checkpoint, nil
 		}
 	}
 	if req.RootDAGRun.ID != "" && req.RunID != "" {

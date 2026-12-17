@@ -91,6 +91,85 @@ func (f *restorationClaimFixture) ack(t *testing.T, task *coordinatorv1.Task) *c
 	return response
 }
 
+func TestStaleRepairSkipsNewRestoration(t *testing.T) {
+	t.Parallel()
+	f := newRestorationClaimFixture(t)
+	ctx := t.Context()
+	f.handler.workerHeartbeatStore = newTestWorkerHeartbeatStore(t.TempDir())
+	observed := f.checkpoint
+	observed.AttemptKey = "protected-attempt"
+	observed.WorkerID = restorationWorker
+	newer := observed
+	newer.QueuedAt = time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
+	f.runs.addAttempt(observed.DAGRun(), &observed)
+	f.runs.beforeCompareAndSwap = func() {
+		f.runs.beforeCompareAndSwap = nil
+		f.runs.addAttempt(newer.DAGRun(), &newer)
+	}
+	repair := func(s *ir.DAGRunStatus) (*ir.DAGRunStatus, bool) {
+		t.Helper()
+		current, repaired, err := f.handler.repairStaleRun(ctx, s, s.AttemptID, s.WorkerID, s.AttemptKey)
+		require.NoError(t, err)
+		return current, repaired
+	}
+	current, repaired := repair(&observed)
+	require.False(t, repaired)
+	require.True(t, newer.SameExecutionCheckpoint(current))
+	current, repaired = repair(current)
+	require.True(t, repaired)
+	require.Equal(t, ir.Failed, current.Status)
+}
+
+func TestPrePlanReplayCleansMatchingExecution(t *testing.T) {
+	t.Parallel()
+	for _, newer := range []bool{false, true} {
+		f := newRestorationClaimFixture(t)
+		active := newTestActiveDistributedRunStore(t.TempDir())
+		f.handler.activeDistributedRunStore = active
+		f.enqueue(t, f.checkpoint)
+		task := f.poll(t)
+		require.True(t, f.ack(t, task).Accepted)
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimMetadataKey, task.ClaimToken))
+		failed := ir.DAGRunStatus{
+			Name: f.checkpoint.Name, DAGRunID: f.checkpoint.DAGRunID, AttemptID: task.AttemptId,
+			AttemptKey: task.AttemptKey, WorkerID: restorationWorker, Status: ir.Failed,
+			FinishedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		}
+		payload, err := convert.DAGRunStatusToProto(&failed)
+		require.NoError(t, err)
+		lease, err := f.leases.Get(ctx, task.AttemptKey)
+		require.NoError(t, err)
+		req := &coordinatorv1.ReportStatusRequest{WorkerId: restorationWorker, Status: payload}
+		resp, err := f.handler.ReportStatus(ctx, req)
+		require.NoError(t, err)
+		require.True(t, resp.Accepted, resp.Error)
+		// Recreate tracking left behind by a crash between commit and cleanup.
+		f.attempt.writeError = context.Canceled
+		if newer {
+			lease.RestorationQueuedAt = time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
+			lease.ClaimToken = "newer"
+		}
+		require.NoError(t, f.leases.Upsert(ctx, *lease))
+		require.NoError(t, active.Upsert(ctx, dispatch.ActiveDistributedRun{
+			AttemptKey: task.AttemptKey, RestorationQueuedAt: lease.RestorationQueuedAt,
+		}))
+		resp, err = f.handler.ReportStatus(ctx, req)
+		require.NoError(t, err)
+		require.True(t, resp.Accepted, resp.Error)
+		remaining, leaseErr := f.leases.Get(ctx, task.AttemptKey)
+		record, activeErr := active.Get(ctx, task.AttemptKey)
+		if newer {
+			require.NoError(t, leaseErr)
+			require.NoError(t, activeErr)
+			require.Equal(t, lease.RestorationQueuedAt, remaining.RestorationQueuedAt)
+			require.Equal(t, lease.RestorationQueuedAt, record.RestorationQueuedAt)
+		} else {
+			require.ErrorIs(t, leaseErr, dispatch.ErrDAGRunLeaseNotFound)
+			require.ErrorIs(t, activeErr, dispatch.ErrActiveRunNotFound)
+		}
+	}
+}
+
 func TestRestorationFailureBeforePlan(t *testing.T) {
 	t.Parallel()
 	for _, legacy := range []bool{false, true} {

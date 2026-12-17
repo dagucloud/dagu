@@ -82,6 +82,12 @@ type EnqueueRetryOptions struct {
 	// AdmissionGuard checks related checkpoints under the run tree lock
 	// before this retry is admitted. It must not acquire that lock again.
 	AdmissionGuard func(context.Context, *ir.DAGRunStatus) error
+	// BeforePublish runs immediately before publishing a queue item,
+	// including recovery of an earlier unpublished admission.
+	BeforePublish func() error
+	// RestorationReplay is a direct coordinator handoff, persisted with
+	// its queue generation before sending the first RPC.
+	RestorationReplay *ir.RestorationReplay
 	// Resume preserves partially succeeded nodes and completed manual gates in
 	// a checkpoint resume. Ordinary retries leave this false.
 	Resume bool
@@ -204,7 +210,7 @@ func EnqueueRetry(
 				}
 			}
 		}
-		queued, enqueueErr := ensureResumeAdmission(ctx, dagRunRepository, admissionStore, dag, target, opts.RootDAGRun)
+		queued, enqueueErr := ensureResumeAdmission(ctx, dagRunRepository, admissionStore, dag, target, opts)
 		if enqueueErr == nil {
 			return queued, nil
 		}
@@ -222,7 +228,12 @@ func EnqueueRetry(
 	if procGroup := retryProcGroup(dag, admission.Status); procGroup == "" {
 		enqueueErr = errors.New("proc group is empty")
 	} else {
-		enqueueErr = queueStore.Enqueue(ctx, procGroup, PriorityOf(admission.Status), admission.Status.DAGRun())
+		if opts.BeforePublish != nil {
+			enqueueErr = opts.BeforePublish()
+		}
+		if enqueueErr == nil {
+			enqueueErr = queueStore.Enqueue(ctx, procGroup, PriorityOf(admission.Status), admission.Status.DAGRun())
+		}
 	}
 	if enqueueErr == nil {
 		return true, nil
@@ -317,7 +328,13 @@ func prepareRetry(
 			latest.TriggerType = ir.TriggerTypeRetry
 			latest.Resume = opts.Resume
 			latest.RestorationPending = latest.RestorationPending || opts.Restore
+			latest.WorkerHasOutputs = nil
 			latest.RestorationReplay = nil
+			if opts.RestorationReplay != nil {
+				replay := *opts.RestorationReplay
+				replay.QueuedAt = latest.QueuedAt
+				latest.RestorationReplay = &replay
+			}
 			latest.ResumeAdmission = nil
 			if recoverable {
 				latest.ResumeAdmission = &ir.ResumeAdmission{ID: uuid.NewString()}
@@ -387,6 +404,10 @@ func rollbackQueuedRetry(
 			if latest.ResumeAdmission != nil && queued.ResumeAdmission != nil {
 				ownsAdmission = latest.ResumeAdmission.ID == queued.ResumeAdmission.ID && !latest.ResumeAdmission.Admitted
 			}
+			if latest.RestorationReplay != nil || queued.RestorationReplay != nil {
+				ownsAdmission = ownsAdmission && latest.RestorationReplay != nil && queued.RestorationReplay != nil &&
+					*latest.RestorationReplay == *queued.RestorationReplay
+			}
 			if latest.QueuedAt != queued.QueuedAt || !ownsAdmission {
 				return ErrRetryStaleLatest
 			}
@@ -407,6 +428,7 @@ func rollbackQueuedRetry(
 			latest.Resume = original.Resume
 			latest.RestorationPending = original.RestorationPending
 			latest.RestorationReplay = original.RestorationReplay
+			latest.WorkerHasOutputs = original.WorkerHasOutputs
 			latest.ResumeAdmission = original.ResumeAdmission
 			latest.AutoRetryCount = original.AutoRetryCount
 			latest.Root = original.Root

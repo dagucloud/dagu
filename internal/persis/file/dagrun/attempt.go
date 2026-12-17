@@ -89,8 +89,8 @@ type Attempt struct {
 	mu        sync.RWMutex                      // Mutex for thread safety
 	cache     *fileutil.Cache[*ir.DAGRunStatus] // Optional cache for read operations
 	isClosing atomic.Bool                       // Flag to prevent writes during Close/Compact
-	// finalizing excludes restorations from the first terminal write through
-	// Close, even if this process pauses long enough to lose its heartbeat.
+	// finalizing excludes restorations during appends and stays held from
+	// the first terminal write through Close, even past a heartbeat timeout.
 	finalizing *fileutil.FileLock
 	// appended counts the records written since the file was opened or compacted.
 	appended int
@@ -313,31 +313,9 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	if att.writer == nil {
 		return fmt.Errorf("status file not open: %w", ErrStatusFileNotOpen)
 	}
-	if att.finalizing == nil && (status.Status.IsTerminal() || status.RestorationPending) {
-		lock, err := att.lockStatus(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: lock final status: %w", ErrWriteFailed, err)
-		}
-		att.finalizing = lock
+	if err := att.appendStatus(ctx, &status); err != nil {
+		return err
 	}
-	if !att.writer.IsOpen() {
-		if err := att.writer.Open(); err != nil {
-			return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
-		}
-	}
-	if err := att.writer.prepareAppend(ctx); err != nil {
-		return fmt.Errorf("%w: prepare status append: %w", ErrWriteFailed, err)
-	}
-
-	ir.NormalizeDAGRunConditions(&status)
-
-	stored := storedPaths(att.paths, status)
-	if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
-		return fmt.Errorf("%w: %w", ErrWriteFailed, writeErr)
-	}
-
-	att.appended++
-	att.compactIfLargeLocked(ctx, &stored)
 
 	// Invalidate cache after successful write
 	if att.cache != nil {
@@ -360,6 +338,46 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	}
 
 	return nil
+}
+
+// A paused runner must not append between a restoration's write and Close.
+// Hold the same lock from the checkpoint check through the append, retaining
+// it until Close for a writer that has made a terminal checkpoint visible.
+func (att *Attempt) appendStatus(ctx context.Context, status *ir.DAGRunStatus) error {
+	if att.finalizing == nil {
+		lock, err := att.lockStatus(ctx)
+		if err != nil {
+			return fmt.Errorf("%w: lock status: %w", ErrWriteFailed, err)
+		}
+		att.finalizing = lock
+		if !status.Status.IsTerminal() && !status.RestorationPending {
+			defer att.unlockStatus()
+		}
+	}
+	if !att.writer.IsOpen() {
+		if err := att.writer.Open(); err != nil {
+			return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
+		}
+	}
+	if err := att.writer.prepareAppend(ctx); err != nil {
+		return fmt.Errorf("%w: prepare status append: %w", ErrWriteFailed, err)
+	}
+
+	ir.NormalizeDAGRunConditions(status)
+
+	stored := storedPaths(att.paths, *status)
+	if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
+		return fmt.Errorf("%w: %w", ErrWriteFailed, writeErr)
+	}
+
+	att.appended++
+	att.compactIfLargeLocked(ctx, &stored)
+	return nil
+}
+
+func (att *Attempt) unlockStatus() {
+	_ = att.finalizing.Unlock()
+	att.finalizing = nil
 }
 
 // compactIfLargeLocked replaces the status file with a file that holds only
@@ -429,10 +447,7 @@ func (att *Attempt) Close(ctx context.Context) error {
 	}
 
 	if att.finalizing != nil {
-		defer func() {
-			_ = att.finalizing.Unlock()
-			att.finalizing = nil
-		}()
+		defer att.unlockStatus()
 	}
 	// Create a copy to avoid nil dereference in deferred function
 	w := att.writer

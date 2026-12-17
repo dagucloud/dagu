@@ -6,6 +6,7 @@ package coordinator_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -146,6 +147,8 @@ func TestSubWorkflowRunnerRestoresInlineChildOnWorker(t *testing.T) {
 	th := test.Setup(t)
 	root := ir.NewDAGRunRef("worker-root", "root-run")
 	child := th.DAG(t, `name: child
+artifacts:
+  enabled: true
 steps:
   - name: restored
     run: exit 1
@@ -156,6 +159,8 @@ steps:
 	saved.Root, saved.Parent = root, root
 	saved.DAGRunID, saved.AttemptID = "child-run", "saved-attempt"
 	saved.Status, saved.RestorationPending = ir.Failed, true
+	saved.ArchiveDir = filepath.Join(t.TempDir(), "coordinator")
+	workerDir := t.TempDir()
 	saved.Nodes[0].Status = ir.NodeSucceeded
 	saved.Nodes[1].Status = ir.NodeFailed
 	coord := &workerCoordinator{
@@ -163,7 +168,7 @@ steps:
 	}
 	factory := coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
 		Dispatcher: coord, StatusPusher: coord, WorkerID: "worker-1",
-		DAGRunMgr: th.DAGRunMgr, DAGRepository: th.DAGRepository,
+		DAGRunMgr: th.DAGRunMgr, DAGRepository: th.DAGRepository, DAGRunArtifactDir: workerDir,
 	})
 	ctx := runctx.WithContext(th.Context, runctx.Context{RetryPath: dagrun.RetryPath{
 		Hops: []dagrun.RetryHop{{Step: "child", RunID: saved.DAGRunID}}, Leaf: dagrun.RetryLeafRestore,
@@ -191,6 +196,12 @@ steps:
 	require.NoError(t, err, "the worker must not rerun the restored step")
 	require.Equal(t, ir.Succeeded, result.Status)
 	require.Equal(t, saved.AttemptID, result.AttemptID)
+	pushed := coord.pushes()
+	require.NotEmpty(t, pushed)
+	relative, err := filepath.Rel(workerDir, pushed[len(pushed)-1].ArchiveDir)
+	require.NoError(t, err)
+	require.True(t, filepath.IsLocal(relative), "worker staged artifacts outside its own base: %s", relative)
+	require.NoDirExists(t, saved.ArchiveDir)
 }
 
 // workerCoordinator stands in for the coordinator of a worker: it answers

@@ -78,10 +78,21 @@ type hookedLeaseStore struct {
 }
 
 func (s hookedLeaseStore) Delete(ctx context.Context, attemptKey string) error {
+	return s.aroundDelete(func() error { return s.DAGRunLeaseStore.Delete(ctx, attemptKey) })
+}
+
+func (s hookedLeaseStore) DeleteForExecution(ctx context.Context, attemptKey, queuedAt string) error {
+	store := s.DAGRunLeaseStore.(interface {
+		DeleteForExecution(context.Context, string, string) error
+	})
+	return s.aroundDelete(func() error { return store.DeleteForExecution(ctx, attemptKey, queuedAt) })
+}
+
+func (s hookedLeaseStore) aroundDelete(remove func() error) error {
 	if s.onDelete != nil {
 		s.onDelete()
 	}
-	err := s.DAGRunLeaseStore.Delete(ctx, attemptKey)
+	err := remove()
 	if err == nil && s.afterDelete != nil {
 		s.afterDelete()
 	}
@@ -4590,6 +4601,8 @@ func TestReportStatusRetriesOutputPublication(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, report.Status, saved.Status)
 			require.Equal(t, tc.prePlan, saved.RestorationPending)
+			require.NotNil(t, saved.WorkerHasOutputs)
+			require.True(t, *saved.WorkerHasOutputs)
 			require.Equal(t, value, *saved.Nodes[0].OutputValue)
 			require.True(t, f.attempt.WasClosed())
 			_, err = f.leases.Get(ctx, task.AttemptKey)
@@ -4626,6 +4639,7 @@ func TestReportStatusRetriesOutputPublication(t *testing.T) {
 			require.NotNil(t, outputs)
 			require.Equal(t, value, outputs.Outputs["result"])
 			require.Equal(t, saved.FinishedAt, outputs.Metadata.CompletedAt)
+			require.Equal(t, saved.QueuedAt, outputs.Metadata.QueuedAt)
 			current, err := f.attempt.ReadStatusUncached(ctx)
 			require.NoError(t, err)
 			require.Equal(t, saved, current)

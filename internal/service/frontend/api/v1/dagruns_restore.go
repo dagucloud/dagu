@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/profile"
@@ -434,7 +435,10 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root, target *
 	if group == "" {
 		group = dag.ProcGroup()
 	}
-	opts := queue.EnqueueRetryOptions{Processes: a.procRepository, Resume: true, Restore: true}
+	if err := a.requireAdmission(); err != nil {
+		return false, err
+	}
+	opts := queue.EnqueueRetryOptions{Processes: a.procRepository, Resume: true, Restore: true, BeforePublish: a.requireAdmission}
 	if len(path.Hops) != 0 {
 		// A save-only restoration can complete a call after the child save.
 		// Check the entire path again in the CAS that admits the root.
@@ -485,28 +489,34 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root, target *
 	if len(path.Hops) != 0 {
 		owner = ir.RetryPathAgentOwnerWorkerID(root, path.RootStep(), target, "", false)
 	}
-	replayIdentity := func(queuedAt string) ir.RestorationReplay {
-		return ir.RestorationReplay{
-			QueuedAt: queuedAt, AttemptID: target.AttemptID, Step: restored.Step.Name,
-			RestoredAt: restored.Restoration.At, RetryPath: path.Encode(),
-		}
+	worker, err := a.boundWorker(ctx, dag, root.TargetNodes, root.BoundWorker, false)
+	if err != nil {
+		return false, err
 	}
-	var err error
-	var replay ir.RestorationReplay
+	replay := ir.RestorationReplay{
+		AttemptID: target.AttemptID, Step: restored.Step.Name,
+		RestoredAt: restored.Restoration.At, RetryPath: path.Encode(),
+	}
 	if directReplay {
-		replay = replayIdentity(root.QueuedAt)
-		if *root.RestorationReplay != replay {
+		replay.QueuedAt = root.QueuedAt
+		replay.OwnerUntil = root.RestorationReplay.OwnerUntil
+		if *root.RestorationReplay != replay || replay.OwnerUntil > time.Now().UnixNano() {
 			return false, queue.ErrRetryStaleLatest
 		}
-		// Consume the permission before sending. Concurrent repeats cannot
-		// dispatch, and success leaves nothing for another replay to claim.
-		root, err = a.swapRestorationReplay(ctx, root, nil, opts)
+		// Keep the durable intent. Only the bounded RPC owns this handoff;
+		// another frontend can reclaim it after the RPC deadline.
+		replay.OwnerUntil = deadline.UnixNano()
+		root, err = a.swapRestorationReplay(ctx, root, &replay, opts.AdmissionGuard)
 		if err != nil {
 			return false, err
 		}
 		// Even a definitive refusal here cannot disprove the first admission.
-		err = a.resumeManagedAttempt(ctx, dag, root, root.DAGRunID, nil, path, owner)
+		err = a.launchManagedResume(ctx, dag, root, root.DAGRunID, nil, path, owner, worker)
 	} else {
+		if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+			replay.OwnerUntil = deadline.UnixNano()
+			opts.RestorationReplay = &replay
+		}
 		admission, prepareErr := queue.PrepareRetry(ctx, a.dagRunRepository, dag, root, opts)
 		if prepareErr != nil {
 			return false, prepareErr
@@ -515,29 +525,34 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root, target *
 			return false, queue.ErrRetryStaleLatest
 		}
 		root = admission.Status
-		err = a.launchResumeWithRollback(ctx, dag, root, root.DAGRunID, admission, path, owner)
-		if err != nil {
-			if !errors.Is(err, errRestoreDispatchUnknown) {
-				return false, fmt.Errorf("admit restoration resume: %w", err)
-			}
-			replay = replayIdentity(root.QueuedAt)
+		err = a.launchManagedResume(ctx, dag, root, root.DAGRunID, admission, path, owner, worker)
+		if err != nil && !errors.Is(err, errRestoreDispatchUnknown) {
+			return false, fmt.Errorf("admit restoration resume: %w", rollbackFailedResume(ctx, admission, err))
 		}
 	}
-	if err == nil {
-		return true, nil
+	if root.RestorationReplay == nil {
+		return err == nil, err
+	}
+	// A lost acknowledgement or failed release still leaves the original
+	// identity on disk. The coordinator deduplicates it by attempt and QueuedAt.
+	var next *ir.RestorationReplay
+	if err != nil {
+		released := *root.RestorationReplay
+		released.OwnerUntil = 0
+		next = &released
 	}
 	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	_, saveErr := a.swapRestorationReplay(recovery, root, &replay, opts)
+	_, saveErr := a.swapRestorationReplay(recovery, root, next, nil)
 	if saveErr != nil && !errors.Is(saveErr, queue.ErrRetryStaleLatest) {
-		return false, errors.Join(err, saveErr)
+		logger.Warn(ctx, "Failed to release restoration handoff", tag.RunID(root.DAGRunID), tag.Error(saveErr))
 	}
-	return false, err
+	return err == nil, err
 }
 
 // swapRestorationReplay never changes QueuedAt: the coordinator uses it with
 // the attempt key to recognize a dispatch whose response was lost.
-func (a *API) swapRestorationReplay(ctx context.Context, root *ir.DAGRunStatus, next *ir.RestorationReplay, opts queue.EnqueueRetryOptions) (*ir.DAGRunStatus, error) {
+func (a *API) swapRestorationReplay(ctx context.Context, root *ir.DAGRunStatus, next *ir.RestorationReplay, guard func(context.Context, *ir.DAGRunStatus) error) (*ir.DAGRunStatus, error) {
 	updated, swapped, err := a.dagRunRepository.CompareAndSwapLatestAttemptStatus(
 		ctx, root.DAGRun(), root.AttemptID, ir.Queued, func(latest *ir.DAGRunStatus) error {
 			if !root.SameExecutionCheckpoint(latest) || !latest.RestorationPending || !latest.Resume ||
@@ -545,8 +560,8 @@ func (a *API) swapRestorationReplay(ctx context.Context, root *ir.DAGRunStatus, 
 				!reflect.DeepEqual(latest.RestorationReplay, root.RestorationReplay) {
 				return queue.ErrRetryStaleLatest
 			}
-			if next == nil && opts.AdmissionGuard != nil {
-				if err := opts.AdmissionGuard(ctx, latest); err != nil {
+			if guard != nil {
+				if err := guard(ctx, latest); err != nil {
 					return err
 				}
 			}

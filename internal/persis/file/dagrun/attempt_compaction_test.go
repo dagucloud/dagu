@@ -283,6 +283,47 @@ func TestAttempt_WriteFollowsCompactionByOtherAttempt(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, status.Status)
 }
 
+func TestRunningWriterCannotOverwriteRestoration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	file := filepath.Join(createTempDir(t), JSONLStatusFile)
+	runner, err := NewAttempt(file, nil)
+	require.NoError(t, err)
+	require.NoError(t, runner.Open(ctx))
+	t.Cleanup(func() { _ = runner.Close(ctx) })
+	running := createTestStatus(ir.Running)
+	require.NoError(t, runner.Write(ctx, running))
+
+	other, err := NewAttempt(file, nil)
+	require.NoError(t, err)
+	require.NoError(t, other.Open(ctx))
+	t.Cleanup(func() { _ = other.Close(ctx) })
+	stopped := createTestStatus(ir.Failed)
+	require.NoError(t, other.Write(ctx, stopped))
+	require.ErrorIs(t, runner.Write(ctx, running), fileutil.ErrLocked)
+	// An I/O failure drops the stale writer's descriptor before the operator
+	// saves the restoration. Reopening onto the new file must not authorize it.
+	runner.writer.mu.Lock()
+	runner.writer.discardLocked()
+	runner.writer.mu.Unlock()
+	stopped.RestorationPending = true
+	stopped.Nodes[0].Status = ir.NodeSucceeded
+	stopped.Nodes[0].Restoration = &ir.StepRestoration{Reason: "verified"}
+	require.NoError(t, other.Write(ctx, stopped))
+	require.NoError(t, other.Close(ctx))
+	for range 2 {
+		require.ErrorIs(t, runner.Write(ctx, running), ErrWriteFailed)
+	}
+	// Closing the descriptor for compaction must not reset the fence either.
+	require.NoError(t, runner.writer.close())
+	require.ErrorIs(t, runner.Write(ctx, running), ErrWriteFailed)
+	require.NoError(t, runner.Close(ctx))
+	saved, err := ParseStatusFile(file)
+	require.NoError(t, err)
+	require.True(t, saved.RestorationPending)
+	require.Equal(t, "verified", saved.Nodes[0].Restoration.Reason)
+}
+
 func TestAttempt_StaleSizeCompactionPreservesRestoration(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

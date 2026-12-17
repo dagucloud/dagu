@@ -2165,8 +2165,62 @@ func runOutputs(attemptID string, values map[string]string) *ir.DAGRunOutputs {
 	return &ir.DAGRunOutputs{Metadata: ir.OutputsMetadata{AttemptID: attemptID}, Outputs: values}
 }
 
+func TestWaitForCurrentWorkerOutputs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newDecisionFixture(t)
+	ref := ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID)
+	saved, swapped, err := f.runs.CompareAndSwapLatestAttemptStatus(ctx, ref, f.attemptID, ir.Waiting,
+		func(current *ir.DAGRunStatus) error {
+			current.Status = ir.Succeeded
+			current.WorkerID = "worker-1"
+			current.WorkerHasOutputs = new(true)
+			current.QueuedAt = "2026-01-02T00:00:00Z"
+			for _, node := range current.Nodes {
+				node.Status = ir.NodeSucceeded
+			}
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{})
+	require.NoError(t, err)
+	require.True(t, swapped)
+	attempt, err := f.runs.FindAttempt(ctx, ref)
+	require.NoError(t, err)
+	publish := func(queuedAt, value string) {
+		t.Helper()
+		outputs := runOutputs(f.attemptID, map[string]string{"result": value})
+		outputs.Metadata.DAGName, outputs.Metadata.DAGRunID = ref.Name, ref.ID
+		outputs.Metadata.QueuedAt = queuedAt
+		outputs.Metadata.CompletedAt = saved.FinishedAt
+		require.NoError(t, attempt.WriteOutputs(ctx, outputs))
+	}
+	publish("2026-01-01T00:00:00Z", "previous")
+	request := daguapi.GetDAGRunOutputsRequestObject{Name: ref.Name, DagRunId: ref.ID}
+	_, err = f.svc.api.GetDAGRunOutputs(ctx, request)
+	var pending *frontendapi.Error
+	require.ErrorAs(t, err, &pending)
+	require.Equal(t, http.StatusServiceUnavailable, pending.HTTPStatus)
+
+	input := executeInput{Name: ref.Name, WaitTimeoutSeconds: 1}
+	result := map[string]any{}
+	message := f.svc.waitForRun(ctx, input, ref.ID, result)
+	require.Equal(t, false, result["completed"])
+	require.NotContains(t, result, "run")
+	require.Contains(t, message, "outputs are not available yet")
+
+	publish(saved.QueuedAt, "current")
+	response, err := f.svc.api.GetDAGRunOutputs(ctx, request)
+	require.NoError(t, err)
+	require.Equal(t, "current", response.(daguapi.GetDAGRunOutputs200JSONResponse).Outputs["result"])
+	f.svc.waitForRun(ctx, input, ref.ID, result)
+	require.Equal(t, true, result["completed"])
+	require.Equal(t, map[string]string{"result": "current"}, result["run"].(map[string]any)["outputs"])
+}
+
 func TestBoundedRunOutputs(t *testing.T) {
 	t.Parallel()
+	pending := boundedRunOutputs(runOutputs("same", map[string]string{"stale": "previous"}), "same", frontendapi.ErrRunOutputsPending)
+	require.NotContains(t, pending, "outputs")
+	require.Contains(t, pending["outputsError"], "not available yet")
 
 	require.Nil(t, boundedRunOutputs(nil, "a1", nil))
 	require.Nil(t, boundedRunOutputs(runOutputs("a1", map[string]string{}), "a1", nil))

@@ -36,6 +36,9 @@ type Writer struct {
 	// counting what the buffer holds. A larger file means that another writer
 	// appended since.
 	end int64
+	// A replacement descriptor's size says nothing about which execution
+	// wrote the file while the old descriptor was unavailable.
+	recheck bool
 }
 
 // WriterOption defines functional options for configuring a Writer.
@@ -157,7 +160,10 @@ func (w *Writer) prepareAppend(ctx context.Context) error {
 	open, openErr := w.file.Stat()
 	current, err := os.Stat(w.target)
 	same := openErr == nil && err == nil && os.SameFile(open, current)
-	if err == nil && current.Size() > 0 && (!same || current.Size() != w.end) {
+	if w.recheck && err != nil {
+		return err
+	}
+	if err == nil && current.Size() > 0 && (w.recheck || !same || current.Size() != w.end) {
 		// A stale execution can still have the file open when another
 		// writer repairs it to Failed and an operator restores that stop.
 		// Do not follow that replacement, even on a repeated write.
@@ -169,6 +175,7 @@ func (w *Writer) prepareAppend(ctx context.Context) error {
 			return errors.New("status writer superseded by a step restoration")
 		}
 	}
+	w.recheck = false
 	if same || (openErr == nil && err != nil) {
 		if open.Size() != w.end {
 			w.endPartialLineLocked()
@@ -230,6 +237,7 @@ func (w *Writer) write(st ir.DAGRunStatus) error {
 // left in the buffer. A buffer that failed to write keeps failing, so the file
 // must be opened again before the next write.
 func (w *Writer) discardLocked() {
+	w.recheck = true
 	_ = w.file.Close()
 	w.file = nil
 	w.buffer = nil
@@ -265,6 +273,8 @@ func (w *Writer) close() error {
 		errs = append(errs, fmt.Errorf("close error: %w", err))
 	}
 
+	// A compaction can also leave this writer closed if reopening fails.
+	w.recheck = true
 	w.file = nil
 	w.buffer = nil
 

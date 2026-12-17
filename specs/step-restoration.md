@@ -34,11 +34,12 @@ root and open run admission. The reason is required, with a
 maximum of 2,048 characters. It is recorded with the actor and time in the step's
 `restoration` field and in the audit log when auditing is available.
 
-Supply every output named by the step's string-form `output` and value
-`outputs` declarations. Send strings as written and JSON-typed outputs as JSON
-text. For a step with `output_schema`, supply its replacement JSON text in
-`stdout`. Dagu validates it against the schema and publishes it through the
-usual stdout output channels. Steps with no outputs can omit both fields.
+Supply each independent value-output declaration in `outputs`. Send strings
+as written and JSON-typed outputs as JSON text. Include a string-form `output`
+there too, unless the step declares `output_schema`. With `output_schema`,
+supply the replacement JSON text in `stdout` only; do not repeat the scalar
+`output` in `outputs`. Dagu validates `stdout` against the schema and publishes
+it through the usual stdout channels. Steps with no outputs can omit both fields.
 The DAG's output size limit applies. Path-backed outputs, executor-sourced
 outputs, object-form `output`, and `stdout.outputs` require normal execution.
 Dagu rejects replacement values when the checkpoint has masked outputs or its
@@ -55,6 +56,9 @@ execution resumes, the run keeps its terminal status and the restored step
 shows as successful. REST run outputs and MCP run reads show the restored
 checkpoint's run-level outputs, including when the request only saves it.
 Normal run-order precedence still applies to repeated output keys.
+When a distributed run has finished but its outputs are not yet available,
+the REST outputs route returns `503` and MCP run reads report `outputsError`.
+MCP `wait: true` keeps waiting for those outputs within the requested timeout.
 Set `resume: true` to continue from the checkpoint,
 preserving completed steps. A child resume continues the ancestor call steps
 and their unfinished downstream steps in the original root run. Ancestor
@@ -88,6 +92,9 @@ refusal for lack of workers before accepting the dispatch. If an earlier RPC
 may have been accepted, a later refusal leaves the outcome unconfirmed.
 If the handoff or rollback could not be confirmed, the response contains
 `resumeUnconfirmed: true`. Check the root run's state before retrying.
+If the frontend stops during a direct coordinator handoff, repeat the same
+request after the in-flight dispatch expires. Dagu reuses the saved route
+and queue timestamp so the coordinator can recognize an accepted dispatch.
 
 ## MCP
 

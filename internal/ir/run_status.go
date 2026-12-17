@@ -311,10 +311,12 @@ type DAGRunStatus struct {
 	RetryDisabled bool   `json:"retryDisabled,omitempty"`
 	StartedAt     string `json:"startedAt,omitempty"`
 	FinishedAt    string `json:"finishedAt,omitempty"`
+	// WorkerHasOutputs distinguishes a terminal report awaiting its output
+	// file from an empty result. Local and older checkpoints omit it.
+	WorkerHasOutputs *bool `json:"workerHasOutputs,omitempty"`
 	// RestorationPending holds a restored checkpoint for an explicit resume.
 	RestorationPending bool `json:"restorationPending,omitempty"`
-	// RestorationReplay permits another coordinator dispatch of this queued
-	// checkpoint only after the previous dispatch returned an uncertain result.
+	// RestorationReplay identifies a queued coordinator handoff until confirmed.
 	RestorationReplay *RestorationReplay `json:"restorationReplay,omitempty"`
 	// RestorationClaimDigest identifies the worker claim that resumed this attempt.
 	RestorationClaimDigest string `json:"restorationClaimDigest,omitempty"`
@@ -793,6 +795,9 @@ type RestorationReplay struct {
 	Step       string `json:"step"`
 	RestoredAt string `json:"restoredAt"`
 	RetryPath  string `json:"retryPath,omitempty"`
+	// OwnerUntil is the dispatch RPC deadline in Unix nanoseconds. A lost
+	// frontend cannot keep the same queued checkpoint claimed indefinitely.
+	OwnerUntil int64 `json:"ownerUntil,omitempty"`
 }
 
 // RestorationCheckpoint identifies one stop within an attempt. Its fields

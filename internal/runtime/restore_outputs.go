@@ -45,11 +45,12 @@ func RestoreStepOutputs(ctx context.Context, dag *ir.DAG, node *ir.Node, outputs
 	values := make(map[string]string, len(declarations))
 	n := NodeWithData(NodeData{Step: step})
 	for name, value := range outputs {
-		total += len(name) + len(value)
+		total += len(value)
 		if strings.ContainsRune(value, 0) {
 			return fmt.Errorf("output values cannot contain NUL")
 		}
 		if _, ok := declared[name]; ok {
+			total += len(name)
 			if err := recordDeclaredStepOutput(values, declared, name, value); err != nil {
 				return err
 			}

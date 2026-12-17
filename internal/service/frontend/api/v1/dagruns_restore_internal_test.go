@@ -132,6 +132,92 @@ func TestConcurrentRestorationResume(t *testing.T) {
 	}
 }
 
+func TestRestoreReclaimsInterruptedHandoff(t *testing.T) {
+	t.Parallel()
+	f := newRestorePathFixture(t, errors.New("frontend lost its store before releasing the handoff"))
+	ctx := t.Context()
+	f.body.Resume = ptrOf(true)
+	var initial *dispatch.DispatchTask
+	calls := 0
+	dispatcher := &replayDispatcher{dispatch: func(rpc context.Context, task *dispatch.DispatchTask) error {
+		calls++
+		saved, err := f.rootAttempt.ReadStatusUncached(rpc)
+		require.NoError(t, err)
+		require.NotNil(t, saved.RestorationReplay)
+		require.Equal(t, task.PreviousStatus.QueuedAt, saved.RestorationReplay.QueuedAt)
+		require.Equal(t, task.RetryPath, saved.RestorationReplay.RetryPath)
+		deadline, ok := rpc.Deadline()
+		require.True(t, ok)
+		require.Equal(t, deadline.UnixNano(), saved.RestorationReplay.OwnerUntil)
+		if initial == nil {
+			initial = task
+			return context.DeadlineExceeded
+		}
+		require.Equal(t, initial.PreviousStatus.QueuedAt, task.PreviousStatus.QueuedAt)
+		require.Equal(t, initial.RetryPath, task.RetryPath)
+		return nil
+	}}
+	f.api.coordinatorCli = dispatcher
+	_, err := f.api.restoreStep(ctx, f.root, f.leafID, "broken", f.body)
+	var failure *Error
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, true, failure.Details["resumeUnconfirmed"])
+	require.Equal(t, 1, calls)
+
+	// Another frontend shares only the durable repository, not owner state.
+	restarted := &API{
+		config: f.api.config, dagRunRepository: f.api.dagRunRepository,
+		defaultExecMode: f.api.defaultExecMode, coordinatorCli: dispatcher,
+	}
+	f.store.rollbackErr = nil
+	_, err = restarted.restoreStep(ctx, f.root, f.leafID, "broken", f.body)
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, http.StatusConflict, failure.HTTPStatus)
+	require.Equal(t, 1, calls)
+	_, swapped, err := restarted.dagRunRepository.CompareAndSwapLatestAttemptStatus(ctx, f.root, f.rootAttempt.ID(), ir.Queued,
+		func(current *ir.DAGRunStatus) error {
+			current.RestorationReplay.OwnerUntil = time.Now().Add(-time.Minute).UnixNano()
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{})
+	require.NoError(t, err)
+	require.True(t, swapped)
+	resumed, err := restarted.restoreStep(ctx, f.root, f.leafID, "broken", f.body)
+	require.NoError(t, err)
+	require.True(t, resumed.Resumed)
+	require.Equal(t, 2, calls)
+	saved, err := f.rootAttempt.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	require.Nil(t, saved.RestorationReplay)
+}
+
+func TestRestoreClosesIntakeBeforeDispatch(t *testing.T) {
+	t.Parallel()
+	f := newRestorePathFixture(t, nil)
+	f.body.Resume = ptrOf(true)
+	f.api.admission = new(intake.Gate)
+	f.store.beforeSwap = func(ref ir.DAGRunRef) {
+		if ref == f.root {
+			f.api.admission.Close("draining")
+		}
+	}
+	f.api.coordinatorCli = &replayDispatcher{dispatch: func(context.Context, *dispatch.DispatchTask) error {
+		t.Fatal("dispatched after intake closed")
+		return nil
+	}}
+	_, err := f.api.restoreStep(t.Context(), f.root, f.leafID, "broken", f.body)
+	var failure *Error
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, http.StatusServiceUnavailable, failure.HTTPStatus)
+	require.Equal(t, true, failure.Details["restorationStored"])
+	require.Equal(t, true, failure.Details["resumePending"])
+	root, err := f.rootAttempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, ir.Failed, root.Status)
+	target, err := f.leaf.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	require.True(t, target.RestorationPending)
+}
+
 func TestRestoreReplayUncertainDispatch(t *testing.T) {
 	t.Parallel()
 	for _, nested := range []bool{false, true} {
@@ -629,6 +715,65 @@ func TestRestoreRejectsProfileSecrets(t *testing.T) {
 			require.Equal(t, ir.NodeFailed, persisted.Nodes[0].Status)
 		})
 	}
+}
+
+func TestReadWorkerOutputsForCurrentExecution(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newRestorePathFixture(t, nil)
+	update := func(queued string, expected *bool) *ir.DAGRunStatus {
+		t.Helper()
+		saved, swapped, err := f.api.dagRunRepository.CompareAndSwapLatestAttemptStatus(ctx, f.root, f.rootAttempt.ID(), ir.Failed,
+			func(current *ir.DAGRunStatus) error {
+				current.QueuedAt = queued
+				current.WorkerID = "worker"
+				current.WorkerHasOutputs = expected
+				current.RestorationPending = true
+				checkpoint := current.RestorationCheckpoint()
+				current.Nodes = []*ir.Node{{
+					Status: ir.NodeSucceeded, Step: ir.Step{Name: "step", Output: "RESTORED"}, OutputValue: ptrOf("replacement"),
+					Restoration: &ir.StepRestoration{AttemptID: current.AttemptID, Checkpoint: &checkpoint},
+				}}
+				return nil
+			}, persis.DAGRunCompareAndSwapOptions{})
+		require.NoError(t, err)
+		require.True(t, swapped)
+		return saved
+	}
+	older := update("previous", nil)
+	current := update("next", ptrOf(true))
+	outputs, err := readAttemptOutputs(ctx, f.rootAttempt, older)
+	require.Nil(t, outputs)
+	require.ErrorContains(t, err, "attempt changed")
+	_, err = readAttemptOutputs(ctx, f.rootAttempt, current)
+	require.ErrorIs(t, err, ErrRunOutputsPending)
+	recorded := &ir.DAGRunOutputs{
+		Metadata: ir.OutputsMetadata{
+			DAGRunID: f.root.ID, DAGName: f.root.Name, AttemptID: current.AttemptID,
+			CompletedAt: current.FinishedAt, QueuedAt: older.QueuedAt,
+		},
+		Outputs: map[string]string{"ordinary": "***"},
+	}
+	require.NoError(t, f.rootAttempt.WriteOutputs(ctx, recorded))
+	_, err = readAttemptOutputs(ctx, f.rootAttempt, current)
+	require.ErrorIs(t, err, ErrRunOutputsPending)
+	recorded.Metadata.QueuedAt, recorded.Metadata.CompletedAt = current.QueuedAt, "prior-finish"
+	require.NoError(t, f.rootAttempt.WriteOutputs(ctx, recorded))
+	_, err = readAttemptOutputs(ctx, f.rootAttempt, current)
+	require.ErrorIs(t, err, ErrRunOutputsPending)
+	legacy := update("next", nil)
+	_, err = readAttemptOutputs(ctx, f.rootAttempt, legacy)
+	require.ErrorIs(t, err, ErrRunOutputsPending)
+	current = update("next", ptrOf(true))
+	recorded.Metadata.CompletedAt = current.FinishedAt
+	require.NoError(t, f.rootAttempt.WriteOutputs(ctx, recorded))
+	outputs, err = readAttemptOutputs(ctx, f.rootAttempt, current)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"ordinary": "***", "restored": "replacement"}, outputs.Outputs)
+	empty := update("empty", new(false))
+	outputs, err = readAttemptOutputs(ctx, f.rootAttempt, empty)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"restored": "replacement"}, outputs.Outputs)
 }
 
 func TestReadDistributedChildOutputs(t *testing.T) {

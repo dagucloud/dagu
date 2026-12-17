@@ -64,6 +64,10 @@ const artifactImagePreviewMaxBytes int64 = 5 * 1024 * 1024
 
 var errArtifactUnavailable = errors.New("artifact directory not found")
 
+// ErrRunOutputsPending means the current execution's outputs have not been
+// published yet. Pollers must not treat this as a completed empty result.
+var ErrRunOutputsPending = errors.New("current run outputs are not available yet")
+
 const (
 	manualStepSettleTimeout      = 5 * time.Second
 	manualStepSettlePollInterval = 50 * time.Millisecond
@@ -1227,6 +1231,9 @@ func (a *API) GetDAGRunOutputs(ctx context.Context, request api.GetDAGRunOutputs
 		resolvedRunID = runStatus.DAGRunID
 	}
 	outputs, err := readAttemptOutputs(ctx, attempt, runStatus, tag.DAG(request.Name), tag.RunID(resolvedRunID))
+	if errors.Is(err, ErrRunOutputsPending) {
+		return nil, &Error{HTTPStatus: http.StatusServiceUnavailable, Code: api.ErrorCodeInternalError, Message: ErrRunOutputsPending.Error()}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1305,13 +1312,18 @@ func (a *API) GetDAGRunDetailsWithOutputsData(ctx context.Context, name, dagRunI
 // readAttemptOutputs reads the outputs of attempt and logs a read error with
 // the given run identity attributes.
 func readAttemptOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus, runAttrs ...slog.Attr) (*ir.DAGRunOutputs, error) {
-	outputs, err := attempt.ReadOutputs(ctx)
-	if err != nil {
-		logOutputsError(ctx, "Failed to read outputs", err, runAttrs...)
-		return nil, fmt.Errorf("error reading outputs: %w", err)
+	var outputs *ir.DAGRunOutputs
+	if status == nil || status.WorkerHasOutputs == nil || *status.WorkerHasOutputs {
+		var err error
+		outputs, err = attempt.ReadOutputs(ctx)
+		if err != nil {
+			logOutputsError(ctx, "Failed to read outputs", err, runAttrs...)
+			return nil, fmt.Errorf("error reading outputs: %w", err)
+		}
 	}
 	if status != nil && status.AttemptID != "" &&
-		(status.AttemptID != attempt.ID() || !status.Parent.Zero() || (!status.Root.Zero() && status.Root.ID != status.DAGRunID)) {
+		(status.RestorationPending || status.WorkerHasOutputs != nil || status.AttemptID != attempt.ID() ||
+			!status.Parent.Zero() || (!status.Root.Zero() && status.Root.ID != status.DAGRunID)) {
 		// A worker-created child can have a logical attempt ID different
 		// from the ID of its storage directory. Compare the saved execution
 		// after reading the file, including retries that reuse the same ID.
@@ -1320,10 +1332,23 @@ func readAttemptOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.
 			logOutputsError(ctx, "Failed to verify the attempt for outputs", err, runAttrs...)
 			return nil, err
 		}
-		if !status.SameExecutionCheckpoint(current) || status.DAGRun() != current.DAGRun() {
-			err := errors.New("attempt changed before reading outputs")
-			logOutputsError(ctx, "Failed to read outputs", err, runAttrs...)
-			return nil, err
+		if !status.SameExecutionCheckpoint(current) || status.DAGRun() != current.DAGRun() ||
+			status.RestorationPending != current.RestorationPending {
+			return nil, fmt.Errorf("attempt changed before reading outputs: %w", ErrRunOutputsPending)
+		}
+	}
+	if status != nil && status.WorkerHasOutputs != nil && *status.WorkerHasOutputs {
+		if outputs == nil || outputs.Metadata.AttemptID != status.AttemptID ||
+			outputs.Metadata.QueuedAt != status.QueuedAt || outputs.Metadata.CompletedAt != status.FinishedAt {
+			return nil, ErrRunOutputsPending
+		}
+	} else if status != nil && outputs != nil {
+		// Older worker reports lack the publication marker. Local capture
+		// uses a separate clock, so its completion timestamp may differ.
+		if (outputs.Metadata.QueuedAt != "" && outputs.Metadata.QueuedAt != status.QueuedAt) ||
+			(dispatch.IsRemoteWorkerID(status.WorkerID) && outputs.Metadata.CompletedAt != "" &&
+				status.FinishedAt != "" && outputs.Metadata.CompletedAt != status.FinishedAt) {
+			return nil, ErrRunOutputsPending
 		}
 	}
 	if status != nil && status.Status.IsTerminal() && status.RestorationPending {
@@ -4729,16 +4754,18 @@ func (a *API) resumeWaitingDAGRun(ctx context.Context, ref ir.DAGRunRef, status 
 var errRestoreDispatchUnknown = errors.New("restoration dispatch outcome unknown")
 
 func (a *API) launchResumeWithRollback(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, runID string, admission retryAdmission, path dagrun.RetryPath, owner string) error {
-	if err := a.resumeManagedAttempt(ctx, dag, status, runID, admission, path, owner); err != nil {
-		if errors.Is(err, errRestoreDispatchUnknown) {
-			return err
-		}
-		if rollbackErr := admission.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
-			return errors.Join(err, rollbackErr)
-		}
+	err := a.resumeManagedAttempt(ctx, dag, status, runID, admission, path, owner)
+	return rollbackFailedResume(ctx, admission, err)
+}
+
+func rollbackFailedResume(ctx context.Context, admission retryAdmission, err error) error {
+	if err == nil || errors.Is(err, errRestoreDispatchUnknown) {
 		return err
 	}
-	return nil
+	if rollbackErr := admission.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
+		return errors.Join(err, rollbackErr)
+	}
+	return err
 }
 
 func (a *API) resumeSubDAGRun(ctx context.Context, rootRef ir.DAGRunRef, subDAGRunID string) error {
@@ -4954,11 +4981,6 @@ type retryAdmission interface {
 // hops retries path.RootStep along path instead of running the default retry
 // plan, and pathOwner is the worker that holds the sessions it resumes.
 func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, runID string, admission retryAdmission, path dagrun.RetryPath, pathOwner string) error {
-	step := path.RootStep()
-	owner := pathOwner
-	if len(path.Hops) == 0 {
-		owner = ir.RetryAgentOwnerWorkerID(status, "", false)
-	}
 	// A root run bound to a worker node resumes on that worker.
 	var worker string
 	var err error
@@ -4967,8 +4989,16 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 			return err
 		}
 	}
+	return a.launchManagedResume(ctx, dag, status, runID, admission, path, pathOwner, worker)
+}
+
+func (a *API) launchManagedResume(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, runID string, admission retryAdmission, path dagrun.RetryPath, owner, worker string) error {
+	step := path.RootStep()
+	if len(path.Hops) == 0 {
+		owner = ir.RetryAgentOwnerWorkerID(status, "", false)
+	}
 	if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
-		dag, err = a.refreshBaseSMTP(ctx, dag, status)
+		dag, err := a.refreshBaseSMTP(ctx, dag, status)
 		if err != nil {
 			return err
 		}
@@ -5008,6 +5038,12 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 			options = append(options, executor.WithTaskParams(status.Params))
 		}
 		task := executor.CreateTask(dag.Name, string(dag.YamlData), dispatch.DispatchOperationRetry, runID, options...)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := a.requireAdmission(); err != nil {
+			return err
+		}
 		if err := a.coordinatorCli.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
 			if status.RestorationPending && coordinator.DispatchOutcomeUnknown(err) {
 				return fmt.Errorf("%w: %w", errRestoreDispatchUnknown, err)
@@ -5038,6 +5074,9 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 	}
 	retrySpec := a.subCmdBuilder.Retry(prepared, opts)
 	retrySpec.Env = append(retrySpec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
+	if err := a.requireAdmission(); err != nil {
+		return err
+	}
 	started, err := launcher.StartProcess(ctx, retrySpec)
 	if err != nil {
 		return err

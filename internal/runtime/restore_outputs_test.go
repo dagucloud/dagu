@@ -29,6 +29,17 @@ func TestRestoreStepOutputsLegacyVariableWhitespace(t *testing.T) {
 	require.Equal(t, stdout, *explicit.OutputValue)
 }
 
+func TestRestoreLegacyOutputLimit(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{MaxOutputSize: 8}
+	node := &ir.Node{Step: ir.Step{Output: "RESULT"}}
+	require.NoError(t, RestoreStepOutputs(t.Context(), dag, node, map[string]string{"RESULT": "hello"}, nil))
+	require.Equal(t, "hello", *node.OutputValue)
+	require.Error(t, RestoreStepOutputs(t.Context(), dag, node, map[string]string{"RESULT": "123456789"}, nil))
+	named := &ir.Node{Step: ir.Step{Outputs: []ir.StepOutputDeclaration{{Name: "x"}}}}
+	require.Error(t, RestoreStepOutputs(t.Context(), dag, named, map[string]string{"x": "hello"}, nil))
+}
+
 func TestRestoreStepOutputs(t *testing.T) {
 	t.Parallel()
 	node := &ir.Node{Step: ir.Step{
