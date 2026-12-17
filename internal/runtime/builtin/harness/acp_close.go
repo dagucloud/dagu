@@ -37,6 +37,8 @@ func (e *harnessExecutor) closeACPSession(ctx context.Context, conn *acp.ClientS
 	var err error
 	select {
 	case err = <-done:
+	case <-ctx.Done():
+		return
 	case <-closeCtx.Done():
 		err = closeCtx.Err()
 	}

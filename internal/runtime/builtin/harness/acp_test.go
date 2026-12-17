@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,6 +40,14 @@ func TestACPAgent(_ *testing.T) {
 		return
 	}
 	mode := os.Args[marker+1]
+	// A +close or +closehang suffix advertises session/close; the latter never answers it.
+	closeMode := ""
+	for _, suffix := range []string{"+closehang", "+close"} {
+		if strings.HasSuffix(mode, suffix) {
+			closeMode, mode = suffix, strings.TrimSuffix(mode, suffix)
+			break
+		}
+	}
 	// config-quiet is config whose set_config_option responses carry no options.
 	quiet, empty := mode == "config-quiet", mode == "config-empty"
 	if quiet || empty {
@@ -92,6 +101,9 @@ func TestACPAgent(_ *testing.T) {
 				_, _ = os.Stdout.WriteString("adapter banner\n")
 			}
 			caps := map[string]any{"loadSession": mode != "noload"}
+			if closeMode != "" {
+				caps["sessionCapabilities"] = map[string]any{"close": map[string]any{}}
+			}
 			respond(map[string]any{"protocolVersion": version, "agentCapabilities": caps})
 		case "session/load":
 			var params struct {
@@ -196,6 +208,11 @@ func TestACPAgent(_ *testing.T) {
 				continue
 			}
 			respond(map[string]any{"configOptions": configOptions()})
+		case "session/close":
+			_ = os.WriteFile("closed", []byte(sid), 0o600)
+			if closeMode == "+close" {
+				respond(map[string]any{})
+			}
 		case "session/cancel":
 			if mode == "wait" {
 				// Cleanup that a forced kill would cut short.
@@ -348,6 +365,84 @@ func TestACPSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// runACPClose runs one stdio step and returns its result, stdout, stderr and
+// the session closed by the agent ("" if none).
+func runACPClose(t *testing.T, mode, session string, ctxFor func(context.Context, string) context.Context) (out, stderr, closedID string, err error) {
+	t.Helper()
+	step, dag := acpSessionStep(mode, session)
+	ctx := newHarnessTestContext(t, dag, step)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	exec, newErr := newHarness(ctx, step)
+	require.NoError(t, newErr)
+	var o, e bytes.Buffer
+	exec.SetStdout(&o)
+	exec.SetStderr(&e)
+	dir := exec.(*harnessExecutor).workDir
+	runCtx := ctx
+	if ctxFor != nil {
+		runCtx = ctxFor(ctx, dir)
+	}
+	err = exec.Run(runCtx)
+	if data, readErr := os.ReadFile(filepath.Join(dir, "closed")); readErr == nil {
+		closedID = string(data)
+	}
+	return o.String(), e.String(), closedID, err
+}
+
+// TestACPClose checks session/close over stdio: sent for an opened session when
+// advertised, skipped otherwise and after cancellation, and never able to
+// change the result.
+func TestACPClose(t *testing.T) {
+	t.Parallel()
+	expireOnPrompt := func(ctx context.Context, dir string) context.Context {
+		return expireWhen(ctx, fileAppears(ctx, filepath.Join(dir, "prompted")))
+	}
+	for _, tc := range []struct {
+		name, mode, session, wantClosed, wantError string
+		wantWarning                                bool
+		ctxFor                                     func(context.Context, string) context.Context
+	}{
+		{name: "unsupported", mode: "echo"},
+		{name: "new", mode: "echo+close", wantClosed: "test-session"},
+		{name: "loaded", mode: "echo+close", session: "prev", wantClosed: "prev"},
+		{name: "failed turn", mode: "refuse+close", wantClosed: "test-session", wantError: "refusal"},
+		{name: "failed load", mode: "echo+close", session: "missing", wantError: "unknown session"},
+		{name: "cancelled", mode: "wait+close", wantError: "deadline exceeded", ctxFor: expireOnPrompt},
+		{name: "no answer", mode: "echo+closehang", wantClosed: "test-session", wantWarning: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			out, stderr, closedID, err := runACPClose(t, tc.mode, tc.session, tc.ctxFor)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError, stderr)
+				require.Empty(t, out)
+			} else {
+				require.NoError(t, err, stderr)
+				require.Equal(t, "reply:hello", out)
+			}
+			assert.Equal(t, tc.wantClosed, closedID)
+			assert.Equal(t, tc.wantWarning, strings.Contains(stderr, "session/close failed"), stderr)
+			if tc.wantWarning {
+				require.Less(t, time.Since(start), acpCloseTimeout+20*time.Second, "an unanswered close must stay bounded")
+			}
+		})
+	}
+}
+
+// TestACPCloseThenLoad checks that a closed session can be loaded by the next run.
+func TestACPCloseThenLoad(t *testing.T) {
+	t.Parallel()
+	_, _, closedID, err := runACPClose(t, "echo+close", "", nil)
+	require.NoError(t, err)
+	require.Equal(t, "test-session", closedID)
+	out, stderr, closedID, err := runACPClose(t, "echo+close", closedID, nil)
+	require.NoError(t, err, stderr)
+	require.Equal(t, "reply:hello", out, "replayed history must not reach stdout")
+	require.Equal(t, "test-session", closedID)
 }
 
 // A failed session load must not fall back to another agent or a new session.
