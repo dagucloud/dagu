@@ -421,6 +421,20 @@ func NewUTC(t time.Time) TimeInUTC {
 	return TimeInUTC{Time: t.UTC()}
 }
 
+type recentAttemptsOnlyKey struct{}
+
+// WithRecentAttemptsOnly bounds attempt discovery throughout a read,
+// including lookups of children and non-backfill runs.
+func WithRecentAttemptsOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, recentAttemptsOnlyKey{}, true)
+}
+
+// RecentAttemptsOnly reports whether a lookup must fail rather than enumerate
+// an unbounded attempt history.
+func RecentAttemptsOnly(ctx context.Context) bool {
+	return ctx.Value(recentAttemptsOnlyKey{}) != nil
+}
+
 type dagRunListReadBatchContextKey struct{}
 
 var nextDAGRunListReadBatchID atomic.Uint64

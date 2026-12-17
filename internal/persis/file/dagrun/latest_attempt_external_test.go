@@ -353,7 +353,10 @@ func TestReadOnlyLatestSkipsStalePointerAndEmptyRun(t *testing.T) {
 	require.NoError(t, err)
 	write("newer", now)
 	require.NoError(t, os.WriteFile(pointer, stale, 0o600))
-	createStatuslessRunDir(t, base, dag.Name, now.Add(time.Minute), "empty")
+	// The newest saved run is beyond the former ten-root lookback.
+	for i := range 12 {
+		createStatuslessRunDir(t, base, dag.Name, now.Add(time.Duration(i+1)*time.Minute), fmt.Sprintf("empty-%d", i))
+	}
 	for _, all := range []bool{false, true} {
 		selected, err := repo.LatestAttempt(ctx, dag.Name, persis.DAGRunLatestAttemptOptions{ReadOnly: true, AllHistory: all})
 		require.NoError(t, err)
@@ -367,6 +370,38 @@ func TestReadOnlyLatestSkipsStalePointerAndEmptyRun(t *testing.T) {
 	now = now.AddDate(0, 0, 1)
 	_, err = repo.LatestAttempt(ctx, dag.Name, persis.DAGRunLatestAttemptOptions{ReadOnly: true})
 	require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+}
+
+func TestLatestSkipsExcludedDays(t *testing.T) {
+	persistestutil.SkipIfPOSIXPermissionErrorsUnsupported(t)
+	t.Parallel()
+	ctx := t.Context()
+	base := t.TempDir()
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	repo := newFileRepository(base, persis.DAGRunRepositoryOptions{
+		LatestStatusToday: true, Location: time.UTC, Now: func() time.Time { return now },
+	})
+	dag := &ir.DAG{Name: "cutoff"}
+	yesterday := createStatuslessRunDir(t, base, dag.Name, now.AddDate(0, 0, -1), "yesterday")
+	day := filepath.Dir(filepath.Dir(filepath.Dir(yesterday)))
+	require.NoError(t, os.Chmod(day, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(day, 0o750) })
+
+	opts := persis.DAGRunLatestAttemptOptions{ReadOnly: true}
+	_, err := repo.LatestAttempt(ctx, dag.Name, opts)
+	require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+	createStatuslessRunDir(t, base, dag.Name, now, "empty")
+	_, err = repo.LatestAttempt(ctx, dag.Name, opts)
+	require.ErrorIs(t, err, dagrun.ErrNoStatusData)
+	today := createStatuslessRunDir(t, base, dag.Name, now.Add(-time.Minute), "today")
+	data, err := json.Marshal(ir.DAGRunStatus{Name: dag.Name, DAGRunID: "today", Status: ir.Succeeded})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(today, append(data, '\n'), 0o600))
+	selected, err := repo.LatestAttempt(ctx, dag.Name, opts)
+	require.NoError(t, err)
+	status, err := selected.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "today", status.DAGRunID)
 }
 
 func TestReadOnlyLatestDoesNotRefreshPointer(t *testing.T) {
@@ -387,6 +422,80 @@ func TestReadOnlyLatestDoesNotRefreshPointer(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, attempt.ID(), selected.ID())
 	require.NoFileExists(t, pointer)
+}
+
+func TestRecentAttemptsUnindexed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := t.TempDir()
+	repository := newFileRepository(base, persis.DAGRunRepositoryOptions{})
+	root := ir.NewDAGRunRef("history", "legacy")
+	start := time.Now().UTC().Truncate(time.Second)
+	first, err := repository.CreateAttempt(ctx, &ir.DAG{Name: root.Name}, start, root.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	reader, ok := persis.RootRunReaderFor(first)
+	require.True(t, ok)
+	require.NoError(t, first.Open(ctx))
+	require.NoError(t, first.Write(ctx, ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, AttemptID: first.ID(), Status: ir.Failed}))
+	require.NoError(t, first.Close(ctx))
+
+	// An older writer created more attempts than a single directory page.
+	// No prefix of filesystem order proves which ones are newest.
+	runDir := filepath.Dir(reader.(*filedagrun.Attempt).Dir())
+	for i := range 80 {
+		name := filedagrun.AttemptDirPrefix + start.Add(time.Duration(i+1)*time.Second).Format("20060102_150405_000Z") + fmt.Sprintf("_legacy%d", i)
+		require.NoError(t, os.Mkdir(filepath.Join(runDir, name), 0o750))
+	}
+	_, _, err = reader.RecentAttempts(ctx, 9)
+	require.Error(t, err)
+
+	bounded := persis.WithRecentAttemptsOnly(ctx)
+	_, err = repository.FindAttempt(bounded, root)
+	require.Error(t, err)
+	_, err = repository.LatestAttempt(bounded, root.Name, persis.DAGRunLatestAttemptOptions{ReadOnly: true})
+	require.Error(t, err)
+
+	// A retry can publish the recent window, even with an older timestamp.
+	retry, err := repository.CreateAttempt(ctx, &ir.DAG{Name: root.Name}, start.Add(-time.Second), root.ID,
+		persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	attempts, selected, err := reader.RecentAttempts(ctx, 9)
+	require.NoError(t, err)
+	require.Equal(t, -1, selected)
+	require.Len(t, attempts, 9)
+	for i, attempt := range attempts {
+		require.NotEqual(t, retry.ID(), attempt.ID())
+		require.Equal(t, fmt.Sprintf("legacy%d", 79-i), attempt.ID())
+	}
+
+	// None of the indexed slots is saved. A diagnosis must not guess about
+	// older slots, but the ordinary lookup still resolves the original run.
+	_, err = repository.FindAttempt(bounded, root)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, dagrun.ErrNoStatusData)
+	resolved, err := repository.FindAttempt(ctx, root)
+	require.NoError(t, err)
+	require.Equal(t, first.ID(), resolved.ID())
+
+	saved, err := repository.CreateAttempt(ctx, &ir.DAG{Name: root.Name}, start.Add(2*time.Minute), root.ID,
+		persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	require.NoError(t, saved.Open(ctx))
+	require.NoError(t, saved.Write(ctx, ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, AttemptID: saved.ID(), Status: ir.Succeeded}))
+	require.NoError(t, saved.Close(ctx))
+	resolved, err = repository.FindAttempt(bounded, root)
+	require.NoError(t, err)
+	require.Equal(t, saved.ID(), resolved.ID())
+	resolved, err = repository.LatestAttempt(bounded, root.Name, persis.DAGRunLatestAttemptOptions{ReadOnly: true})
+	require.NoError(t, err)
+	require.Equal(t, saved.ID(), resolved.ID())
+
+	// A changed run directory invalidates the published window. A read
+	// must not silently present a stale history or rebuild it.
+	changed := start.Add(time.Hour)
+	require.NoError(t, os.Chtimes(runDir, changed, changed))
+	_, _, err = reader.RecentAttempts(ctx, 9)
+	require.Error(t, err)
 }
 
 func TestRootRunReaderKeepsResolvedDirectory(t *testing.T) {

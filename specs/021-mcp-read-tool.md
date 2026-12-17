@@ -222,10 +222,13 @@ a `child_unavailable` gap and a `child_unresolved` finding. A step
 limit produces a `step_limit` gap. Reads span independent saved snapshots,
 so an active tree may change during diagnosis. Diagnosis leaves saved
 statuses and lookup indexes unchanged, including on a cold `latest`
-lookup. Child lookups reuse the selected root directory, and reading
-recent attempts scans that directory's attempt names with bounded
-memory. Resolving a concrete run ID can still require the store's normal
-history lookup before the root directory is known.
+lookup. Child lookups reuse the selected root directory. Diagnosis uses
+a bounded window of recent attempts, including for root and child selection.
+A small unindexed history can be read directly. When the newest saved
+attempt cannot be established within the window, diagnosis reports
+unavailable evidence rather than selecting an older attempt. Resolving
+a concrete run ID can still require the store's normal history lookup
+before the root directory is known.
 
 The traversal reads at most 64 child references and inspects at most 4,096
 steps, across at most 12 run levels. `examined` reports traversal counts.
@@ -241,7 +244,9 @@ The source text, file path, and raw saved error are excluded.
 
 `rootAttempts` reads the newest eight visible attempt slots of the resolved
 root, with `partial` for missing or inaccessible snapshots in those slots
-and `truncated` when more visible attempts exist. The saved auto-retry
+and `truncated` when more visible attempts exist. If the recent window
+becomes unavailable, `rootAttempts` reports `unavailable` and `partial`
+instead of inferring whether more slots exist. The saved auto-retry
 counters are included with run identities. `awaitsAutoRetry` is returned as
 true or false when known. It is omitted when reserved retry budget remains
 and the available steps cannot establish

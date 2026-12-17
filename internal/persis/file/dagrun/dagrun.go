@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -245,7 +244,14 @@ func (dr DAGRun) ListSubDAGRuns(ctx context.Context) ([]*DAGRun, error) {
 // It searches through all run directories and returns the first valid Attempt found.
 // It skips hidden attempts (dequeued ones).
 func (dr DAGRun) LatestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DAGRunStatus]) (*Attempt, error) {
-	attDirs, err := dr.listAttemptDirs()
+	var attDirs []string
+	var more bool
+	var err error
+	if persis.RecentAttemptsOnly(ctx) {
+		attDirs, more, err = dr.recentAttemptDirs(ctx)
+	} else {
+		attDirs, err = dr.listAttemptDirs()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to list run directories: %w", err)
 	}
@@ -265,6 +271,11 @@ func (dr DAGRun) LatestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DA
 		if att.Exists() {
 			return att, nil
 		}
+	}
+	// A saved attempt may be just outside the window. It is not safe to
+	// skip this run and diagnose an earlier one as the latest.
+	if more {
+		return nil, errAttemptWindowUnavailable
 	}
 	return nil, dagrun.ErrNoStatusData
 }
@@ -294,42 +305,15 @@ func (dr DAGRun) listAttempts(ctx context.Context, cache *fileutil.Cache[*ir.DAG
 	return attempts, nil
 }
 
-// recentAttempts scans this run's attempt names in batches and keeps only
-// the newest visible ones. It does not read or instantiate older attempts.
 func (dr DAGRun) recentAttempts(ctx context.Context, root *Attempt, limit int) ([]dagrun.Attempt, int, error) {
-	dir, err := fileutil.Open(dr.baseDir)
+	names, more, err := dr.recentAttemptDirs(ctx)
 	if err != nil {
 		return nil, -1, err
 	}
-	defer func() { _ = dir.Close() }()
-
-	var names []string
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, -1, err
-		}
-		entries, err := dir.ReadDir(128)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, -1, err
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if !entry.IsDir() || strings.HasPrefix(name, ".") || !IsAttemptDirName(name) {
-				continue
-			}
-			i := sort.Search(len(names), func(i int) bool { return attemptDirNewer(name, names[i]) })
-			if i == limit {
-				continue
-			}
-			if len(names) == limit {
-				names = names[:limit-1]
-			}
-			names = slices.Insert(names, i, name)
-		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
+	if more && len(names) < limit {
+		return nil, -1, errAttemptWindowUnavailable
 	}
+	names = names[:min(limit, len(names))]
 	attempts := make([]dagrun.Attempt, 0, len(names))
 	selected := -1
 	rootFile := filepath.Clean(root.file)

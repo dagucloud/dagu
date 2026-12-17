@@ -43,6 +43,7 @@ func (a *API) DiagnoseDAGRun(ctx context.Context, name, runID string) (map[strin
 		dagName:  name,
 		dagRunID: runID,
 	}, func(ctx context.Context) (map[string]any, error) {
+		ctx = persis.WithRecentAttemptsOnly(ctx)
 		var attempt dagrun.Attempt
 		var err error
 		if runID == "latest" {
@@ -420,11 +421,11 @@ func (d *runDiagnosis) stall(path []map[string]any, run *ir.DAGRunStatus, since 
 
 func (a *API) diagnosisAttempts(ctx context.Context, reader persis.RootRunReader, root *ir.DAGRunStatus, pending *bool) map[string]any {
 	if reader == nil {
-		return map[string]any{"unavailable": true}
+		return map[string]any{"unavailable": true, "partial": true}
 	}
 	attempts, selected, err := reader.RecentAttempts(ctx, diagnosisMaxAttempts+1)
 	if err != nil {
-		return map[string]any{"unavailable": true}
+		return map[string]any{"unavailable": true, "partial": true}
 	}
 	entries := make([]map[string]any, 0, min(len(attempts), diagnosisMaxAttempts))
 	for i, attempt := range attempts[:min(len(attempts), diagnosisMaxAttempts)] {

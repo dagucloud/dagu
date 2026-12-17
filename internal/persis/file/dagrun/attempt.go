@@ -909,6 +909,11 @@ func (att *Attempt) Hide(ctx context.Context) error {
 	// Update internal file path
 	att.file = filepath.Join(newDir, filepath.Base(att.file))
 
+	runDir := filepath.Dir(currentDir)
+	if _, err := fileutil.Stat(filepath.Join(runDir, SubDAGRunsDir, attemptIndexFile)); err == nil {
+		refreshRecentAttempts(ctx, runDir, nil, "")
+	}
+
 	// Invalidate cache if present
 	if att.cache != nil {
 		att.cache.Invalidate(att.file)

@@ -26,8 +26,7 @@ var _ persis.DAGRunStore = (*Store)(nil)
 
 const defaultRetryCandidateCacheLimit = 2000
 
-// latestAttemptLookback is how many of the newest runs are searched for the
-// latest attempt when the latest-attempt pointer is unusable.
+// latestAttemptLookback bounds the search for a recorded retention policy.
 const latestAttemptLookback = 10
 
 // Store manages DAG run status files on the local filesystem.
@@ -388,7 +387,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
-	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
+	attempt, err := store.createAttempt(ctx, run, ts, req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create attempt: %w", err)
 	}
@@ -435,13 +434,28 @@ func (store *Store) newChildAttempt(ctx context.Context, req persis.DAGRunCreate
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
-	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
+	attempt, err := store.createAttempt(ctx, run, ts, req)
 	if err != nil {
 		logger.Error(ctx, "Failed to create sub dag-run attempt", tag.Error(err))
 		return nil, err
 	}
 	attempt.SetDAG(req.DAG)
 
+	return attempt, nil
+}
+
+func (store *Store) createAttempt(ctx context.Context, run *DAGRun, ts persis.TimeInUTC, req persis.DAGRunCreateAttemptRequest) (*Attempt, error) {
+	var previous *recentAttemptIndex
+	if req.Retry {
+		previous = loadRecentAttempts(run.baseDir)
+	}
+	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
+	if err != nil {
+		return nil, err
+	}
+	if req.Retry {
+		refreshRecentAttempts(ctx, run.baseDir, previous, filepath.Base(attempt.Dir()))
+	}
 	return attempt, nil
 }
 
@@ -486,21 +500,14 @@ func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatest
 }
 
 func (store *Store) latestAttemptAfter(ctx context.Context, root DataRoot, cutoff persis.TimeInUTC, readOnly bool) (*Attempt, error) {
-	runs, err := root.Latest(ctx, latestAttemptLookback)
-	if err != nil {
-		return nil, err
-	}
-	if len(runs) == 0 || runs[0].timestamp.Before(cutoff.Time) {
-		return nil, dagrun.ErrDAGRunIDNotFound
-	}
-	// A run without a visible attempt, such as one whose creation was cut
-	// short, does not hide the runs before it.
-	for _, run := range runs {
-		if run.timestamp.Before(cutoff.Time) {
-			break
+	missing := dagrun.ErrDAGRunIDNotFound
+	for run, err := range root.recentDAGRuns(ctx, cutoff) {
+		if err != nil {
+			return nil, err
 		}
 		attempt, err := run.LatestAttempt(ctx, store.cache)
 		if errors.Is(err, dagrun.ErrNoStatusData) {
+			missing = dagrun.ErrNoStatusData
 			continue
 		}
 		if err != nil {
@@ -511,7 +518,7 @@ func (store *Store) latestAttemptAfter(ctx context.Context, root DataRoot, cutof
 		}
 		return attempt, nil
 	}
-	return nil, dagrun.ErrNoStatusData
+	return nil, missing
 }
 
 func (*Store) refreshLatestPointer(ctx context.Context, attempt *Attempt) {
