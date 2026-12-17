@@ -1167,10 +1167,12 @@ func workDirSkills(step ir.Step, cfg providerConfig) []ir.SkillEntry {
 // dropInheritedRemoteOptions removes DAG-level options that a step inherited
 // before its provider resolved to a remote ACP agent, which accepts none.
 // Options set on the step itself remain, so the attempt still rejects them.
+// A DAG-level session is dropped for any ACP agent, local or remote.
 func dropInheritedRemoteOptions(cfg *providerConfig, metadata map[string]any) {
-	if cfg.definition == nil || !cfg.definition.IsRemote() {
+	if cfg.definition == nil || cfg.definition.Protocol != ir.HarnessProtocolACP {
 		return
 	}
+	remote := cfg.definition.IsRemote()
 	var keys []string
 	switch inherited := metadata[ir.HarnessInheritedOptionsKey].(type) {
 	case []string:
@@ -1183,7 +1185,7 @@ func dropInheritedRemoteOptions(cfg *providerConfig, metadata map[string]any) {
 		}
 	}
 	for _, key := range keys {
-		if !agentcli.IsReservedKey(key) {
+		if key == acpSessionKey || (remote && !agentcli.IsReservedKey(key) && key != acpSessionConfigKey) {
 			delete(cfg.flags, key)
 		}
 	}
@@ -1211,6 +1213,14 @@ func buildProviderConfigs(cfg map[string]any, defs ir.HarnessDefinitions) ([]pro
 				return nil, err
 			}
 			return nil, fmt.Errorf("harness: invalid fallback[%d]: %w", i-1, err)
+		}
+		if resolved.definition == nil || resolved.definition.Protocol != ir.HarnessProtocolACP {
+			// Only an ACP agent takes these as opaque strings; a CLI keeps the coercion of its flags.
+			for _, key := range []string{acpSessionKey, acpSessionConfigKey} {
+				if value, ok := attempts[i][key]; ok {
+					attempts[i][key] = normalizeConfigValue(value)
+				}
+			}
 		}
 		resolved.flags = mergeProviderDefaultConfig(resolved.cli, attempts[i])
 		if managed := resolved.provider().Invocation().Managed; managed != nil {
@@ -1306,6 +1316,11 @@ func normalizeConfigMap(cfg map[string]any) map[string]any {
 
 	normalized := make(map[string]any, len(cfg))
 	for key, value := range cfg {
+		// ACP session IDs and option values are opaque strings: "001" stays "001".
+		if key == acpSessionKey || key == acpSessionConfigKey {
+			normalized[key] = cloneConfigValue(value)
+			continue
+		}
 		normalized[key] = normalizeConfigValue(value)
 	}
 	return normalized

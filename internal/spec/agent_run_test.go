@@ -651,11 +651,24 @@ func TestAgentRunNeeds(t *testing.T) {
 		{"aider", "max_tool_iterations: 3", "max_tool_iterations", "a turn limit"},
 		{"aider", "max_tool_iterations: null", "max_tool_iterations", "a turn limit"},
 		{"cursor", "connection: openai-team", "connection", "a model adapter"},
+		{"aider", "session_config: [{ model: big }]", "session_config", "an ACP session"},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: "+tc.provider+"\n      "+tc.with)
 		require.ErrorContains(t, err, fmt.Sprintf("with.%s': the provider %q lacks %s, which %s needs", tc.key, tc.provider, tc.capability, tc.key), tc.with)
 		assert.NotContains(t, err.Error(), "unknown field", tc.with)
 	}
+
+	// An ACP agent takes session_config, and the compiled step carries it.
+	const acpAgent = "harnesses:\n  agent: { protocol: acp, binary: adapter }\n"
+	dag, err := loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: [{ model: big }, { effort: high }] }\n")
+	require.NoError(t, err)
+	assert.Equal(t, []any{map[string]any{"model": "big"}, map[string]any{"effort": "high"}}, dag.Steps[0].ExecutorConfig.Config["session_config"])
+
+	// null is rejected, an empty list is valid.
+	_, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: null }\n")
+	require.ErrorContains(t, err, "session_config must be a list")
+	_, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: [] }\n")
+	require.NoError(t, err)
 
 	// output_schema is a key of the step itself.
 	for _, schema := range []string{"{ type: object, additionalProperties: false, properties: {} }", "null"} {
@@ -669,6 +682,24 @@ func TestAgentRunNeeds(t *testing.T) {
 		_, err := loadAgentRun(t, t.TempDir(), remote+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: remote, prompt: hello, skills: "+skills+" }\n")
 		require.ErrorContains(t, err, `with.skills': the provider "remote" lacks a skill delivery, which skills needs`, skills)
 	}
+}
+
+// The session key continues an ACP session, so only an ACP provider takes it.
+func TestAgentRunSession(t *testing.T) {
+	t.Parallel()
+
+	const head = "harnesses:\n  acp-agent: { protocol: acp, binary: codex-acp }\n"
+	dag, err := loadAgentRun(t, t.TempDir(), head+"steps:\n  - action: agent.run\n    with: { provider: acp-agent, prompt: hi, session: s1 }\n")
+	require.NoError(t, err)
+	assert.Equal(t, "s1", dag.Steps[0].AgentRun.Session)
+	assert.Equal(t, "s1", dag.Steps[0].ExecutorConfig.Config["session"])
+
+	dag, err = loadAgentRun(t, t.TempDir(), head+"steps:\n  - action: agent.run\n    with: { provider: acp-agent, prompt: hi }\n")
+	require.NoError(t, err)
+	assert.NotContains(t, dag.Steps[0].ExecutorConfig.Config, "session")
+
+	_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    with: { provider: claude, prompt: hi, session: s1 }\n")
+	require.ErrorContains(t, err, `the provider "claude" lacks an ACP session, which session needs`)
 }
 
 // The tool map of a claude step keeps the builtin category apart from the DAG
