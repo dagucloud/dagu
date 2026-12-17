@@ -231,6 +231,15 @@ func TestACPMCPWorkerAndContainer(t *testing.T) {
 
 			step := build()
 			step.Container = &ir.Container{}
+			if action == "harness.run" {
+				// harness.run refuses it when the step is built.
+				dag := acpMCPDAG(t, "mcp")
+				dag.Name, dag.WorkingDir = "release", t.TempDir()
+				ctx := runtime.NewContext(t.Context(), dag, "run-1", "")
+				_, err = newHarness(runtime.WithEnv(ctx, runtime.NewEnv(ctx, step)), step)
+				require.ErrorContains(t, err, "cannot run in a container")
+				return
+			}
 			run = newACPMCPRun(t, step, acpMCPDAG(t, "mcp"), true)
 			err = run.exec.Run(run.ctx)
 			require.ErrorContains(t, err, "not supported inside containers")
