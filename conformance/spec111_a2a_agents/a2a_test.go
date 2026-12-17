@@ -633,7 +633,7 @@ func TestStreamingMessage(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, code, stream)
 			var frames []map[string]json.RawMessage
-			for _, line := range strings.Split(stream, "\n") {
+			for line := range strings.SplitSeq(stream, "\n") {
 				data, ok := strings.CutPrefix(line, "data:")
 				if !ok {
 					continue
