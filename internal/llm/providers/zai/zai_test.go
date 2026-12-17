@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/llm/llmtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -96,4 +97,57 @@ func TestStreamResponse_PrematureEOF(t *testing.T) {
 	assert.True(t, llm.IsRetryable(got[1].Error))
 	require.NotNil(t, got[1].Usage)
 	assert.Equal(t, 10, got[1].Usage.PromptTokens)
+}
+
+// A refusal is a final, non-retryable error so a step can fall back to its
+// next model; answer text takes precedence over a refusal.
+func TestChat_Refusal(t *testing.T) {
+	t.Parallel()
+
+	server := &llmtest.Server{
+		Path: defaultChatEndpoint,
+		Responses: []string{
+			`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":"I cannot assist with that."},"finish_reason":"stop"}]}`,
+			`{"choices":[{"index":0,"message":{"role":"assistant","content":"Allowed response","refusal":"ignored"},"finish_reason":"stop"}]}`,
+		},
+	}
+	provider, err := New(llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	req := &llm.ChatRequest{
+		Model:    "glm-4",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "test"}},
+	}
+
+	_, err = provider.Chat(context.Background(), req)
+	require.ErrorContains(t, err, "declined the request: I cannot assist with that.")
+	assert.False(t, llm.ShouldRetryRequest(context.Background(), err))
+
+	resp, err := provider.Chat(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "Allowed response", resp.Content)
+}
+
+func TestStreamResponse_Refusal(t *testing.T) {
+	t.Parallel()
+
+	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"refusal\":\"I cannot \"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"assist with that.\"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: [DONE]\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var deltas strings.Builder
+	var last llm.StreamEvent
+	for event := range events {
+		deltas.WriteString(event.Delta)
+		last = event
+	}
+	assert.Empty(t, deltas.String())
+	assert.True(t, last.Done)
+	require.ErrorContains(t, last.Error, "declined the request: I cannot assist with that.")
+	assert.False(t, llm.ShouldRetryRequest(context.Background(), last.Error))
 }
