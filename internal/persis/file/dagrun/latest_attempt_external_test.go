@@ -585,3 +585,43 @@ func TestReadOnlyLatestExcludesBackfillWithoutRefreshingDayIndex(t *testing.T) {
 	require.Equal(t, "run-0", status.DAGRunID)
 	require.NoFileExists(t, index)
 }
+
+// When a backfill run is newest, a bounded read must not skip a newer live
+// run whose newest attempt it cannot establish and select an older one.
+func TestBoundedLatestLiveRunOutsideWindow(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := t.TempDir()
+	repository := newFileRepository(base, persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "bounded-backfill"}
+	start := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	write := func(runID string, at time.Time, backfillID string) dagrun.Attempt {
+		t.Helper()
+		attempt, err := repository.CreateAttempt(ctx, dag, at, runID, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: runID,
+			AttemptID: attempt.ID(), Status: ir.Succeeded, BackfillID: backfillID}))
+		require.NoError(t, attempt.Close(ctx))
+		return attempt
+	}
+	write("older", start, "")
+	live := write("live", start.Add(time.Minute), "")
+	write("backfill", start.Add(2*time.Minute), "backfill")
+
+	// An older writer left more attempts than a single directory page.
+	reader, ok := persis.RootRunReaderFor(live)
+	require.True(t, ok)
+	runDir := filepath.Dir(reader.(*filedagrun.Attempt).Dir())
+	for i := range 80 {
+		name := filedagrun.AttemptDirPrefix + start.Add(time.Duration(i+1)*time.Second).Format("20060102_150405_000Z") + fmt.Sprintf("_legacy%d", i)
+		require.NoError(t, os.Mkdir(filepath.Join(runDir, name), 0o750))
+	}
+
+	opts := persis.DAGRunLatestAttemptOptions{ReadOnly: true}
+	_, err := repository.LatestAttempt(persis.WithRecentAttemptsOnly(ctx), dag.Name, opts)
+	require.Error(t, err)
+	selected, err := repository.LatestAttempt(ctx, dag.Name, opts)
+	require.NoError(t, err)
+	require.Equal(t, live.ID(), selected.ID())
+}

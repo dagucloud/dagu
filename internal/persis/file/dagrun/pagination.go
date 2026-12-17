@@ -122,7 +122,11 @@ func (store *Store) listStatusesOrdered(
 		if opts.Cursor == "" || compareDagRunListKeys(current.Item.Key, cursorKey) > 0 {
 			// The item past the limit only tells that a next page exists.
 			beyondPage := limit > 0 && len(statuses) == limit
-			if status := store.pageStatus(ctx, current.Item, beyondPage, store.queryCache(opts)); status != nil {
+			status, err := store.pageStatus(ctx, current.Item, beyondPage, store.queryCache(opts))
+			if err != nil {
+				return nil, "", err
+			}
+			if status != nil {
 				statuses = append(statuses, status)
 				keys = append(keys, current.Item.Key)
 			}
@@ -152,9 +156,9 @@ func (store *Store) listStatusesOrdered(
 // pageStatus returns the status that a page lists for an item, or nil when
 // its whole status cannot be read. An item beyond the page keeps its summary,
 // since no page lists it.
-func (store *Store) pageStatus(ctx context.Context, item dagRunListItem, beyondPage bool, cache *fileutil.Cache[*ir.DAGRunStatus]) *ir.DAGRunStatus {
+func (store *Store) pageStatus(ctx context.Context, item dagRunListItem, beyondPage bool, cache *fileutil.Cache[*ir.DAGRunStatus]) (*ir.DAGRunStatus, error) {
 	if item.whole == nil || beyondPage {
-		return item.Status
+		return item.Status, nil
 	}
 	return store.resolveStatus(ctx, item.whole, cache, nil, nil, nil, false)
 }
@@ -377,7 +381,11 @@ func (it *dagRunStatusIterator) loadDay(ctx context.Context, dayPath string, ent
 		if !it.allowsTimestamp(run.timestamp, before) {
 			continue
 		}
-		if item, ok := it.toListItem(ctx, run); ok {
+		item, ok, err := it.toListItem(ctx, run)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			items = append(items, item)
 		}
 	}
@@ -432,7 +440,11 @@ func (it *dagRunStatusIterator) nextLazyGroup(ctx context.Context) ([]dagRunList
 			if entry, ok := day.index.Lookup(filepath.Base(run.baseDir), run.timestamp); ok {
 				run.summary = summaryFromIndexEntry(entry)
 			}
-			if item, ok := it.toListItem(ctx, run); ok {
+			item, ok, err := it.toListItem(ctx, run)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
 				items = append(items, item)
 			}
 		}
@@ -495,9 +507,9 @@ func (it *dagRunStatusIterator) allowsTimestamp(ts, before time.Time) bool {
 
 // toListItem reads a run into a list item, or reports false when the run is
 // unreadable or filtered out.
-func (it *dagRunStatusIterator) toListItem(ctx context.Context, run *DAGRun) (dagRunListItem, bool) {
+func (it *dagRunStatusIterator) toListItem(ctx context.Context, run *DAGRun) (dagRunListItem, bool, error) {
 	if it.opts.DAGRunID != "" && !strings.Contains(run.dagRunID, it.opts.DAGRunID) {
-		return dagRunListItem{}, false
+		return dagRunListItem{}, false, nil
 	}
 	var whole *DAGRun
 	if it.opts.FullStatus && run.summary != nil {
@@ -507,14 +519,17 @@ func (it *dagRunStatusIterator) toListItem(ctx context.Context, run *DAGRun) (da
 		copied.summary = nil
 		whole = &copied
 	}
-	status := it.store.resolveStatus(ctx, run, it.store.queryCache(it.opts), it.labelFilters, it.opts.WorkspaceFilter, it.statusesFilter, it.hasStatusFilter)
+	status, err := it.store.resolveStatus(ctx, run, it.store.queryCache(it.opts), it.labelFilters, it.opts.WorkspaceFilter, it.statusesFilter, it.hasStatusFilter)
+	if err != nil {
+		return dagRunListItem{}, false, err
+	}
 	if status == nil || (it.opts.ExcludeBackfill && status.BackfillID != "") ||
 		(it.opts.OnlyBackfill && status.BackfillID == "") ||
 		(it.opts.BackfillID != "" && status.BackfillID != it.opts.BackfillID) {
-		return dagRunListItem{}, false
+		return dagRunListItem{}, false, nil
 	}
 	if it.opts.Name != "" && !containsFold(status.Name, it.opts.Name) {
-		return dagRunListItem{}, false
+		return dagRunListItem{}, false, nil
 	}
 	return dagRunListItem{
 		Key: dagRunListKey{
@@ -524,7 +539,7 @@ func (it *dagRunStatusIterator) toListItem(ctx context.Context, run *DAGRun) (da
 		},
 		Status: status,
 		whole:  whole,
-	}, true
+	}, true, nil
 }
 
 func containsFold(value, query string) bool {

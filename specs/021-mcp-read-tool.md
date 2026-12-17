@@ -226,7 +226,7 @@ lookup. Child lookups reuse the selected root directory. Diagnosis uses
 a bounded window of recent attempts, including for root and child selection.
 A small unindexed history can be read directly. When the newest saved
 attempt cannot be established within the window, diagnosis reports
-unavailable evidence rather than selecting an older attempt. Resolving
+unavailable evidence rather than selecting an older attempt or run. Resolving
 a concrete run ID can still require the store's normal history lookup
 before the root directory is known.
 

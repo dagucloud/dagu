@@ -143,6 +143,8 @@ func (store *Store) queryCache(opts persis.DAGRunStatusQuery) *fileutil.Cache[*i
 // resolveStatus resolves and filters a DAGRunStatus for a single dagRun.
 // Uses the index summary for fast filtering when available, falling back to
 // reading status.jsonl through cache, or around any cache when it is nil.
+// It returns nil for a run that is filtered out or unreadable, and an error
+// only when a bounded read cannot establish the run's newest attempt.
 func (store *Store) resolveStatus(
 	ctx context.Context,
 	dagRun *DAGRun,
@@ -151,22 +153,22 @@ func (store *Store) resolveStatus(
 	workspaceFilter *workspace.WorkspaceFilter,
 	statusesFilter map[ir.Status]struct{},
 	hasStatusFilter bool,
-) *ir.DAGRunStatus {
+) (*ir.DAGRunStatus, error) {
 	// Fast path: use pre-loaded summary for filtering.
 	if dagRun.summary != nil {
 		if hasStatusFilter {
 			if _, ok := statusesFilter[dagRun.summary.Status]; !ok {
-				return nil
+				return nil, nil
 			}
 		}
 		if len(labelFilters) > 0 {
 			summaryLabels := ir.NewLabels(dagRun.summary.Labels)
 			if !summaryLabels.MatchesFilters(labelFilters) {
-				return nil
+				return nil, nil
 			}
 		}
 		if !workspaceFilter.MatchesLabels(ir.NewLabels(dagRun.summary.Labels)) {
-			return nil
+			return nil, nil
 		}
 
 		// Passed filters — construct status directly from index.
@@ -199,41 +201,45 @@ func (store *Store) resolveStatus(
 			BackfillID:           s.BackfillID,
 			RetryDisabled:        s.RetryDisabled,
 			Dates:                s.Dates,
-		}
+		}, nil
 	}
 
 	// Standard path: discover latest attempt and read status.
 	run, err := dagRun.LatestAttempt(ctx, cache)
+	if errors.Is(err, errAttemptWindowUnavailable) {
+		// Skipping the run would let an older run stand in for it.
+		return nil, err
+	}
 	if err != nil {
 		if !errors.Is(err, dagrun.ErrNoStatusData) {
 			logger.Error(ctx, "Failed to get latest run", tag.Error(err))
 		}
-		return nil
+		return nil, nil
 	}
 
 	status, err := run.ReadStatus(ctx)
 	if err != nil {
 		logger.Error(ctx, "Failed to read status", tag.Error(err))
-		return nil
+		return nil, nil
 	}
 
 	if len(labelFilters) > 0 {
 		statusLabels := ir.NewLabels(status.Labels)
 		if !statusLabels.MatchesFilters(labelFilters) {
-			return nil
+			return nil, nil
 		}
 	}
 	if !workspaceFilter.MatchesLabels(ir.NewLabels(status.Labels)) {
-		return nil
+		return nil, nil
 	}
 
 	if hasStatusFilter {
 		if _, ok := statusesFilter[status.Status]; !ok {
-			return nil
+			return nil, nil
 		}
 	}
 
-	return status
+	return status, nil
 }
 
 func (store *Store) CompareAndSwapLatestAttemptStatus(
