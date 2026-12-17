@@ -124,7 +124,7 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	if valid {
 		omitted := len(call.Params) == 0
 		switch {
-		case call.Method == "SendMessage":
+		case call.Method == "SendMessage" || call.Method == "SendStreamingMessage":
 			var req a2a.SendMessageRequest
 			if err := json.Unmarshal(call.Params, &req); err != nil {
 				writeRPCError(r, w, call.ID, invalidParamsCode, invalid("%v", err))
@@ -147,7 +147,7 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 // unsupportedMethods are the A2A methods every agent answers with
 // UnsupportedOperationError.
 var unsupportedMethods = map[string]bool{
-	"ListTasks": true, "SubscribeToTask": true, "SendStreamingMessage": true, "GetExtendedAgentCard": true,
+	"ListTasks": true, "SubscribeToTask": true, "GetExtendedAgentCard": true,
 	"CreateTaskPushNotificationConfig": true, "GetTaskPushNotificationConfig": true,
 	"ListTaskPushNotificationConfigs": true, "DeleteTaskPushNotificationConfig": true,
 }

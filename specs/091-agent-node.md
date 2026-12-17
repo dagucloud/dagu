@@ -3055,3 +3055,6 @@ Each item of this table has a default. The default applies until the owner decid
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
 | A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object`, `properties`, `patternProperties`, `additionalProperties` or `unevaluatedProperties`. A schema with only keywords that restrict an object, such as `required`, is not an object schema. |
 
+## A2A tool progress
+
+`agent.run` steps that drive an ACP agent use the same shared handler as `harness.run`, so the A2A tool progress of [Spec 067](067-harness.md#a2a-tool-progress) applies to them unchanged.

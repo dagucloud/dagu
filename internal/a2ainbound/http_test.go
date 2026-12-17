@@ -41,6 +41,8 @@ type fakeBackend struct {
 	// Queued before.
 	flipAt time.Time
 	busy   bool
+	// tools are the tool snapshots the run's node status shows.
+	tools []ir.ToolProgress
 	// endOnCancel, when set, is the status a cancel leaves in place of
 	// Aborted: the run ended on its own after the cancel's last check.
 	endOnCancel ir.Status
@@ -92,7 +94,7 @@ func (b *fakeBackend) Run(ctx context.Context, _ a2apub.Entry, id string, access
 	if time.Now().Before(b.flipAt) {
 		return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: ir.Queued}}, nil
 	}
-	return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: run.status}}, nil
+	return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: run.status, Nodes: []*ir.Node{{ToolProgress: b.tools}}}}, nil
 }
 
 func (b *fakeBackend) Cancel(ctx context.Context, e a2apub.Entry, id string) error {

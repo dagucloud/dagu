@@ -133,6 +133,9 @@ type Node struct {
 	// a retry of this step with nodes keeps: those of the step's latest
 	// attempt that recorded its nodes (RFC 013 §Retry).
 	RetryNodeRunsDir string `json:"retryNodeRunsDir,omitempty"`
+	// ToolProgress is the live state of the latest tool calls of an
+	// A2A-triggered ACP step. It is cleared when the step ends.
+	ToolProgress []ToolProgress `json:"toolProgress,omitempty"`
 	// HumanTaskCompletedBy records who completed this human task.
 	HumanTaskCompletedBy string `json:"humanTaskCompletedBy,omitempty"`
 	// HumanTaskCompletedByID records the subject ID that completed this human task.

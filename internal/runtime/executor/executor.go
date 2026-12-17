@@ -178,6 +178,12 @@ type AgentSessionHandler interface {
 	GetAgentSession() *ir.AgentSession
 }
 
+// ToolProgressHandler is implemented by executors that report the live,
+// sanitized state of their tool calls. A finished executor returns nil.
+type ToolProgressHandler interface {
+	GetToolProgress() []ir.ToolProgress
+}
+
 // ProgressCallbackAware reports executor side-channel changes during execution.
 type ProgressCallbackAware interface {
 	SetProgressCallback(func())

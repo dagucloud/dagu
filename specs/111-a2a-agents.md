@@ -8,7 +8,7 @@ Implemented.
 
 This spec defines how Dagu serves a published DAG as an A2A 1.0 agent over the JSON-RPC binding: the endpoints, the authenticated Agent Card, the AI Catalog, the `a2a` API-key surface and its access checks, `SendMessage` admission and deduplication, the task a run projects to, `GetTask`, `CancelTask`, and the failure answers. [RFC 023](../rfcs/023-a2a-agents.md) holds the rationale.
 
-It does not define the publishing files and their loader (`a2a.enabled`, `a2a.max_wait`, `paths.a2a_dir`), DAG outputs (Spec 106), run ownership and retry refusal, or outbound delegation (Spec 099). It does not define `ListTasks`, streaming, push notifications, extended or public cards, or multi-turn tasks.
+It does not define the publishing files and their loader (`a2a.enabled`, `a2a.max_wait`, `paths.a2a_dir`), DAG outputs (Spec 106), run ownership and retry refusal, or outbound delegation (Spec 099). It does not define `ListTasks`, `SubscribeToTask`, push notifications, extended or public cards, or multi-turn tasks.
 
 ## Behavior
 
@@ -55,7 +55,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 - `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG other than leading or trailing whitespace changes it.
 - One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
 - `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
-- `capabilities` set `streaming` and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema as Dagu keeps it: the schema of the params its UI can render, else one built from the parameter definitions; a richer schema is still enforced by `SendMessage` but not shown), `outputs` (name to type; `json` for an output whose step does not declare it, since its source keeps the JSON value it published), and `maxWaitSeconds` (`a2a.max_wait`).
+- `capabilities` set `streaming` to true and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema as Dagu keeps it: the schema of the params its UI can render, else one built from the parameter definitions; a richer schema is still enforced by `SendMessage` but not shown), `outputs` (name to type; `json` for an output whose step does not declare it, since its source keeps the JSON value it published), and `maxWaitSeconds` (`a2a.max_wait`).
 - `securitySchemes` is one HTTP `Bearer` scheme, required by `securityRequirements`.
 
 ### AI Catalog
@@ -119,9 +119,24 @@ older writers or separate state already written to a shared literal namespace.
 - A terminal task answers `TaskNotCancelableError`. When the run ends while the cancel is on its way, the same answer applies.
 - A run with `retryDisabled` is refused any retry once terminal, on every surface. A run waiting for a person still resumes.
 
+### SendStreamingMessage
+
+- Admission, deduplication, access, and errors are those of `SendMessage`.
+- The stream is the task, then one status update for each change of task state or status message, then, for a completed run, the `outputs` artifact, then the terminal status update. It ends there, when the client disconnects, or after `a2a.max_wait`; the client continues with `GetTask`. No history is replayed.
+- The stream reads the run status with the polling of a blocking `SendMessage`.
+
+#### Tool progress (`stream_progress`)
+
+- The publishing file may set `stream_progress: true` (default false). It is independent of the `streaming` capability. When false, the stream forwards no ACP data and the ACP converter is never invoked.
+- Source: an ACP step of a run triggered by A2A keeps up to 8 sanitized tool snapshots in its node status (`toolProgress`: opaque ID `tool-N` unique within the run's process, a known ACP kind else `other`, a known ACP status), written with the executor's existing throttled status updates and cleared when the step ends. Only `tool_call` and `tool_call_update` notifications are read; plans, thoughts, assistant text, tool titles, inputs, results, files, and agent IDs are never stored. Sparse updates are merged; updates of unknown calls are ignored. History replay and notifications after the turn are ignored.
+- Stream: with the flag, each status poll of the stream compares the snapshots of the run's nodes with what it already sent and, for each status change, builds a new snapshot (opaque ID, kind as both kind and title, status), converts it with the official A2A Go SDK (`a2aacp.ConvertUpdate`), and sends the SDK's parts unchanged as a working status message. A conversion that yields nothing, such as `pending`, sends nothing. No progress follows the terminal status.
+- Latency and coalescing: a change shows after one status write and one stream poll tick (100 ms backing off to 2 s). Quick calls can coalesce, because only the latest 8 are kept.
+- Distributed runs: the snapshots travel in the status a worker already pushes, so they work as on one host. A sub-DAG run has its own node status and is not forwarded to its parent's stream.
+- A tool failure is not a task failure.
+
 ### Other methods
 
-`ListTasks`, `SubscribeToTask`, `SendStreamingMessage`, `GetExtendedAgentCard`, and the push-notification methods answer `UnsupportedOperationError`.
+`ListTasks`, `SubscribeToTask`, `GetExtendedAgentCard`, and the push-notification methods answer `UnsupportedOperationError`.
 
 ### Audit
 
