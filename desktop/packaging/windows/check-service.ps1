@@ -6,10 +6,13 @@
 # starts, a host that runs outside the task's job, a service that admits
 # runs, a host that the task's process starts again as soon as it ends, an
 # uninstall that replaces the app and keeps the service, and an uninstall
-# that removes it.
+# that removes it. With -Release it also runs the release service tests:
+# nothing listens on the network for the window, a scheduled DAG runs while
+# the app is closed, and a run outlives a Stop of Dagu.
 param(
   [Parameter(Mandatory = $true)]
-  [string] $Installer
+  [string] $Installer,
+  [switch] $Release
 )
 
 $ErrorActionPreference = 'Stop'
@@ -136,6 +139,47 @@ function Test-Running([int] $ProcessId) {
   return $null -ne (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)
 }
 
+# Sends command to the host over its IPC pipe, as the tray does, and fails
+# unless the host replies within the tray's ten seconds.
+function Send-Command([string] $Command) {
+  $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', "dagu-desktop-$Sid", [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+  try {
+    $pipe.Connect(5000)
+    $writer = [IO.StreamWriter]::new($pipe)
+    $writer.WriteLine("{`"command`": `"$Command`"}")
+    $writer.Flush()
+    $read = [IO.StreamReader]::new($pipe).ReadLineAsync()
+    if (-not $read.Wait(10000)) {
+      Show-State
+      throw "Timed out: the host's reply to $Command"
+    }
+    $reply = $read.Result | ConvertFrom-Json
+  } finally {
+    $pipe.Dispose()
+  }
+  Assert "the host takes $Command" ($null -eq $reply.error)
+}
+
+# Writes a DAG whose one step writes marker.started, with Hold waits until
+# marker.release exists, and then writes marker.
+function Write-Dag([string] $Path, [string] $Marker, [string] $Schedule = '', [switch] $Hold) {
+  $lines = @()
+  if ($Schedule) { $lines += "schedule: `"$Schedule`"" }
+  $lines += @(
+    'steps:'
+    '  - id: mark'
+    '    run: |'
+    "      Set-Content -LiteralPath '$Marker.started' -Value started -Encoding ascii"
+  )
+  if ($Hold) { $lines += "      while (-not (Test-Path -LiteralPath '$Marker.release')) { Start-Sleep -Seconds 1 }" }
+  $lines += @(
+    "      Set-Content -LiteralPath '$Marker' -Value done -Encoding ascii"
+    '    with:'
+    '      shell: powershell'
+  )
+  Set-Content -LiteralPath $Path -Value $lines -Encoding ascii
+}
+
 Invoke-Setup $Installer '/S'
 Assert 'the installer ships dagu' (Test-Path (Join-Path $Cli 'dagu.exe'))
 Assert 'the shipped dagu follows the desktop profile' (Test-Path (Join-Path $Cli 'desktop-profile'))
@@ -186,6 +230,42 @@ Assert 'the replacing install keeps the host and the service' (@($running | Wher
 Assert 'Dagu admits runs after the replacing install' (Test-Admitting)
 Assert 'the replacing install adds the app again' (Test-Path (Join-Path $Desktop 'dagu-desktop.exe'))
 Assert 'the replacing install keeps dagu on PATH' (Test-OnPath)
+
+if ($Release) {
+  # The window reaches Dagu in process; only the service listens, and only
+  # for browsers on this computer.
+  $app = Start-Process -FilePath (Join-Path $Desktop 'dagu-desktop.exe') -PassThru
+  Wait-Until 'the app opens its window' { (Get-Process -Id $app.Id).MainWindowHandle -ne 0 } 60
+  Start-Sleep -Seconds 5
+  Assert 'the app listens on no port' ($null -eq (Get-NetTCPConnection -State Listen -OwningProcess $app.Id -ErrorAction SilentlyContinue))
+  $service = (Get-CopyProcess | Where-Object Name -eq 'dagu.exe')[0].ProcessId
+  $remote = @(Get-NetTCPConnection -State Listen -OwningProcess $service | Where-Object { $_.LocalAddress -notin @('127.0.0.1', '::1') })
+  Assert 'the service listens on loopback only' ($remote.Count -eq 0)
+  Stop-Process -Id $app.Id -Force
+
+  $dagu = Join-Path $Cli 'dagu.exe'
+  $dags = ((& $dagu config | Select-String '^DAGs directory:\s*(.+)$').Matches[0].Groups[1].Value).Trim()
+  $markers = Join-Path ([IO.Path]::GetTempPath()) 'dagu-release-check'
+  New-Item -ItemType Directory -Force $markers, $dags | Out-Null
+
+  $scheduled = Join-Path $dags 'release-check-scheduled.yaml'
+  Write-Dag $scheduled (Join-Path $markers 'scheduled') '* * * * *'
+  Wait-Until 'a scheduled DAG runs while the app is closed' { Test-Path (Join-Path $markers 'scheduled') } 150
+  Remove-Item $scheduled
+
+  $survivor = Join-Path $markers 'survivor.yaml'
+  Write-Dag $survivor (Join-Path $markers 'survived') -Hold
+  & $dagu enqueue $survivor
+  Assert 'dagu enqueues a run' ($LASTEXITCODE -eq 0)
+  Wait-Until 'the run starts' { Test-Path (Join-Path $markers 'survived.started') } 60
+  Send-Command 'stop'
+  # The run waits for its release, so a Stop that waits for runs never ends.
+  Wait-Until 'Dagu stops' { -not (Test-Running $service) } 60
+  Set-Content -LiteralPath (Join-Path $markers 'survived.release') -Value release -Encoding ascii
+  Wait-Until 'the run finishes after Stop' { Test-Path (Join-Path $markers 'survived') } 60
+  Send-Command 'start'
+  Wait-Until 'Dagu admits runs after Start' { Test-Admitting }
+}
 
 # The uninstaller runs in place, so that the wait covers it. The path after
 # _?= takes no quotes.
