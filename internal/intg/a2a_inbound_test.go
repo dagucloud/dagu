@@ -643,6 +643,13 @@ func TestA2AKeysOfOneAccountShareTasks(t *testing.T) {
 	// A message without a contextId records the run ID as one, so every
 	// attempt of the run, a resume after a person acts included, reads it.
 	assert.Equal(t, task.ID, status.A2AContextID)
+	require.Regexp(t, "^[0-9a-f]{64}$", status.A2AContextKey)
+
+	followup := taskFrom(t, env.rpc(t, "hello", second.secret, "SendMessage", a2aMessage("s2", map[string]any{"PROMPT": "y"}, map[string]any{"contextId": task.ContextID})))
+	require.NotEqual(t, task.ID, followup.ID)
+	followupStatus, err := env.server.DAGRunMgr.GetSavedStatus(env.server.Context, ir.NewDAGRunRef("hello", followup.ID))
+	require.NoError(t, err)
+	assert.Equal(t, status.A2AContextKey, followupStatus.A2AContextKey)
 
 	got := taskFrom(t, env.rpc(t, "hello", second.secret, "GetTask", map[string]any{"id": task.ID}))
 	assert.Equal(t, task.ID, got.ID)

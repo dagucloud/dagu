@@ -86,6 +86,8 @@ var (
 	WithTriggerActor = runctx.WithTriggerActor
 	// WithA2AContextID sets the contextId of the run's A2A task.
 	WithA2AContextID = runctx.WithA2AContextID
+	// WithA2AContextKey sets the stored authenticated context key.
+	WithA2AContextKey = runctx.WithA2AContextKey
 	// WithRunStartedAt sets the recorded DAG-run start timestamp.
 	WithRunStartedAt = runctx.WithRunStartedAt
 	// WithScheduleTime sets the logical schedule time.

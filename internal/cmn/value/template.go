@@ -41,6 +41,7 @@ var supportedBuiltinContextBindings = map[string]struct{}{
 	"context.trigger.type":                  {},
 	"context.trigger.actor":                 {},
 	"context.a2a.context_id":                {},
+	"context.a2a.context_key":               {},
 	"context.paths.log_file":                {},
 	"context.paths.work_dir":                {},
 	"context.paths.artifacts_dir":           {},
