@@ -367,9 +367,14 @@ func TestACPSession(t *testing.T) {
 	}
 }
 
-// runACPClose runs one stdio step and returns its result, stdout, stderr and
-// the session closed by the agent ("" if none).
-func runACPClose(t *testing.T, mode, session string, ctxFor func(context.Context, string) context.Context) (out, stderr, closedID string, err error) {
+// acpCloseRun is the outcome of one step and the session its agent saw closed ("" if none).
+type acpCloseRun struct {
+	out, stderr, closed string
+	err                 error
+}
+
+// runACPClose runs one stdio step against the agent of mode.
+func runACPClose(t *testing.T, mode, session string, ctxFor func(context.Context, string) context.Context) acpCloseRun {
 	t.Helper()
 	step, dag := acpSessionStep(mode, session)
 	ctx := newHarnessTestContext(t, dag, step)
@@ -385,11 +390,11 @@ func runACPClose(t *testing.T, mode, session string, ctxFor func(context.Context
 	if ctxFor != nil {
 		runCtx = ctxFor(ctx, dir)
 	}
-	err = exec.Run(runCtx)
+	run := acpCloseRun{err: exec.Run(runCtx), out: o.String(), stderr: e.String()}
 	if data, readErr := os.ReadFile(filepath.Join(dir, "closed")); readErr == nil {
-		closedID = string(data)
+		run.closed = string(data)
 	}
-	return o.String(), e.String(), closedID, err
+	return run
 }
 
 // TestACPClose checks session/close over stdio: sent for an opened session when
@@ -416,16 +421,16 @@ func TestACPClose(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			start := time.Now()
-			out, stderr, closedID, err := runACPClose(t, tc.mode, tc.session, tc.ctxFor)
+			run := runACPClose(t, tc.mode, tc.session, tc.ctxFor)
 			if tc.wantError != "" {
-				require.ErrorContains(t, err, tc.wantError, stderr)
-				require.Empty(t, out)
+				require.ErrorContains(t, run.err, tc.wantError, run.stderr)
+				require.Empty(t, run.out)
 			} else {
-				require.NoError(t, err, stderr)
-				require.Equal(t, "reply:hello", out)
+				require.NoError(t, run.err, run.stderr)
+				require.Equal(t, "reply:hello", run.out)
 			}
-			assert.Equal(t, tc.wantClosed, closedID)
-			assert.Equal(t, tc.wantWarning, strings.Contains(stderr, "session/close failed"), stderr)
+			assert.Equal(t, tc.wantClosed, run.closed)
+			assert.Equal(t, tc.wantWarning, strings.Contains(run.stderr, "session/close failed"), run.stderr)
 			if tc.wantWarning {
 				require.Less(t, time.Since(start), acpCloseTimeout+20*time.Second, "an unanswered close must stay bounded")
 			}
@@ -436,13 +441,13 @@ func TestACPClose(t *testing.T) {
 // TestACPCloseThenLoad checks that a closed session can be loaded by the next run.
 func TestACPCloseThenLoad(t *testing.T) {
 	t.Parallel()
-	_, _, closedID, err := runACPClose(t, "echo+close", "", nil)
-	require.NoError(t, err)
-	require.Equal(t, "test-session", closedID)
-	out, stderr, closedID, err := runACPClose(t, "echo+close", closedID, nil)
-	require.NoError(t, err, stderr)
-	require.Equal(t, "reply:hello", out, "replayed history must not reach stdout")
-	require.Equal(t, "test-session", closedID)
+	first := runACPClose(t, "echo+close", "", nil)
+	require.NoError(t, first.err)
+	require.Equal(t, "test-session", first.closed)
+	second := runACPClose(t, "echo+close", first.closed, nil)
+	require.NoError(t, second.err, second.stderr)
+	require.Equal(t, "reply:hello", second.out, "replayed history must not reach stdout")
+	require.Equal(t, "test-session", second.closed)
 }
 
 // A failed session load must not fall back to another agent or a new session.
