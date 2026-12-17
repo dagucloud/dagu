@@ -190,9 +190,18 @@ func TestRetryStatusDelivery(t *testing.T) {
 			require.Equal(t, second.QueuedAt, saved.QueuedAt)
 			require.False(t, first.Matches(saved.RetryExecution()))
 			require.True(t, second.Matches(saved.RetryExecution()))
-			stale := wait(first)
-			require.Equal(t, false, stale["completed"])
-			require.NotContains(t, stale, "run")
+			prior := wait(first)
+			if scenario == "legacy to direct" {
+				// The direct dispatch created a new attempt. Its failed
+				// result must not hide the retained queue generation.
+				require.Equal(t, true, prior["completed"])
+				require.Equal(t, daguapi.StatusLabelSucceeded, prior["statusLabel"])
+				require.Equal(t, first.QueuedAt, prior["run"].(map[string]any)["queuedAt"])
+			} else {
+				// The second queue generation replaced the first in place.
+				require.Equal(t, false, prior["completed"])
+				require.NotContains(t, prior, "run")
+			}
 			out := wait(second)
 			require.Equal(t, true, out["completed"])
 			require.Equal(t, daguapi.StatusLabelFailed, out["statusLabel"])

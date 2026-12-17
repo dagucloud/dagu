@@ -2655,7 +2655,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 
 // An older worker knows how to acknowledge a claim but does not echo the
 // token on status reports. Negotiate this separately from the claim token.
-const reportClaimTokenHeader = "dagu-report-claim-token"
+const claimReportingHeader = "dagu-report-claim-token"
 
 // AckTaskClaim confirms that a worker accepted a claimed task and creates the
 // initial active lease for that distributed attempt.
@@ -2710,7 +2710,7 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 	}
 	// In-process callers use the current protocol. A remote worker without
 	// token reporting can only identify a queued retry by its generation.
-	if md, remote := metadata.FromIncomingContext(ctx); remote && !slices.Contains(md.Get(reportClaimTokenHeader), "1") {
+	if md, remote := metadata.FromIncomingContext(ctx); remote && !slices.Contains(md.Get(claimReportingHeader), "1") {
 		source, err := queueDispatchStatusForTask(task)
 		if err != nil {
 			return nil, status.Error(codes.Internal, err.Error())

@@ -313,10 +313,12 @@ func (a *RetryAdmission) publishWithReceipt(ctx context.Context, items QueueStor
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retryEnqueueRollbackTimeout)
 	defer cancel()
 	latest, readErr := readAdmissionStatus(cleanupCtx, a.repository, queued.DAGRun(), a.root)
-	if readErr != nil {
+	// A stop can hide the only attempt and remove its run while the
+	// publisher is stalled. That invalidates the staged item too.
+	if readErr != nil && !errors.Is(readErr, dagrun.ErrDAGRunIDNotFound) && !errors.Is(readErr, dagrun.ErrNoStatusData) {
 		return "", errors.Join(err, readErr)
 	}
-	if latest.QueuedAt == queued.QueuedAt && latest.PendingRetryID == "" {
+	if readErr == nil && latest.QueuedAt == queued.QueuedAt && latest.PendingRetryID == "" {
 		return queued.QueuedAt, nil
 	}
 	candidates, cleanupErr := items.ListByDAGName(cleanupCtx, name, queued.Name)

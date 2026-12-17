@@ -881,6 +881,37 @@ func TestEnqueueRetryReceiptOwnsGeneration(t *testing.T) {
 	require.Equal(t, 1, count)
 }
 
+type lostPublicationResult struct{ stubDAGRunStore }
+
+func (s *lostPublicationResult) CompareAndSwapLatestAttemptStatus(ctx context.Context, req persis.DAGRunCompareAndSwapStatusRequest) (*ir.DAGRunStatus, bool, error) {
+	saved, swapped, err := s.stubDAGRunStore.CompareAndSwapLatestAttemptStatus(ctx, req)
+	if swapped && req.ExpectedStatus == ir.Queued {
+		// A sync failure can follow the append that made this generation
+		// runnable. Its worker might even have reported before the reread.
+		s.status.Status = ir.Running
+		return nil, false, errors.New("sync failed")
+	}
+	return saved, swapped, err
+}
+
+func TestEnqueueRetryReceiptReconcilesVisibleCommit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	source := ir.DAGRunStatus{Name: "dag", DAGRunID: "run", AttemptID: "attempt", Status: ir.Failed}
+	backend := &lostPublicationResult{stubDAGRunStore{status: cloneDAGRunStatus(&source)}}
+	repo := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+	items := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	receipt, err := queue.EnqueueRetryWithReceipt(ctx, repo, items, nil, &source, queue.EnqueueRetryOptions{})
+	require.NoError(t, err)
+	require.NotEmpty(t, receipt)
+	require.Equal(t, backend.status.QueuedAt, receipt)
+	require.Equal(t, ir.Running, backend.status.Status)
+	list, err := items.List(ctx, source.Name)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.True(t, queue.MatchesRetryAdmission(list[0], backend.status))
+}
+
 func TestEnqueueRetryReceiptRollbackRemovesOnlyFailedPublication(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

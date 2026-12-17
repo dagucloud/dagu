@@ -1505,7 +1505,7 @@ func (cli *clientImpl) AckTaskClaimTo(ctx context.Context, owner serviceregistry
 	var resp *coordinatorv1.AckTaskClaimResponse
 	err := cli.callOwner(ctx, owner, false, func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
 		var callErr error
-		ctx = metadata.AppendToOutgoingContext(ctx, reportClaimTokenHeader, "1")
+		ctx = metadata.AppendToOutgoingContext(ctx, claimReportingHeader, "1")
 		resp, callErr = client.client.AckTaskClaim(ctx, req)
 		if callErr != nil {
 			return fmt.Errorf("ack task claim failed: %w", callErr)

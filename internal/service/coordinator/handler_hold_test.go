@@ -1308,7 +1308,7 @@ func TestLegacyWorkerCannotStartUnreportableTask(t *testing.T) {
 	_, err = f.leases.Get(ctx, old.AttemptKey)
 	require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
 	f.heartbeat(t, "new", labels)
-	current, ack := take("new", metadata.Pairs(reportClaimTokenHeader, "1"))
+	current, ack := take("new", metadata.Pairs(claimReportingHeader, "1"))
 	require.True(t, ack.Accepted, ack.Error)
 	require.Equal(t, old.AttemptKey, current.AttemptKey)
 	require.NotEqual(t, old.ClaimToken, current.ClaimToken)
