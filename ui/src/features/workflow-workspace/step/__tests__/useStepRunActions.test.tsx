@@ -1063,6 +1063,31 @@ describe('useStepRunActions on a sub-run', () => {
     );
   });
 
+  it('disables unsupported live child retries before opening the dialog', () => {
+    probeSubRun = {
+      holder: {
+        ...subRun,
+        finishedAt: '2026-10-01T00:01:00Z',
+        nodes: [
+          node('load', {
+            status: NodeStatus.Failed,
+            liveRetryUnsupported: true,
+          }),
+        ],
+      },
+    };
+    renderActions(runValue(details(Status.Running)));
+
+    expect(actions.can('load')).toMatchObject({
+      retry: true,
+      retryDisabled: true,
+      reason:
+        'This step does not support retry while the root DAG run is running.',
+    });
+    act(() => actions.retryStep('load'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   // The lifecycle handlers of a child run are its steps, as on the root run.
   it('acts on a lifecycle handler of a sub-run', () => {
     probeSubRun = {

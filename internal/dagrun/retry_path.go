@@ -24,6 +24,9 @@ type RetryPath struct {
 	Hops []RetryHop `json:"hops"`
 	Step string     `json:"step"`
 	Leaf RetryLeaf  `json:"leaf,omitempty"`
+	// Live carries forward unselected failures and reopens blocked dependents
+	// in finished intermediate runs.
+	Live bool `json:"live,omitempty"`
 }
 
 // RetryLeaf selects how the last child run on a path is entered when the path
@@ -87,11 +90,19 @@ func (p RetryPath) NextLeaf() RetryLeaf {
 
 // Encode serializes the path for internal transport.
 func (p RetryPath) Encode() string {
-	if len(p.Hops) == 0 || !p.hasTarget() {
+	if !p.validTarget() {
 		return ""
 	}
 	data, _ := json.Marshal(p)
 	return string(data)
+}
+
+// validTarget permits a hopless path only for the final step of a live retry.
+func (p RetryPath) validTarget() bool {
+	if len(p.Hops) == 0 {
+		return p.Live && p.Leaf == "" && p.Step != ""
+	}
+	return p.hasTarget()
 }
 
 // hasTarget reports whether the path ends at exactly one of a step or a known
@@ -116,7 +127,7 @@ func ParseRetryPath(value string) (RetryPath, error) {
 	if err := json.Unmarshal([]byte(value), &path); err != nil {
 		return RetryPath{}, fmt.Errorf("parse retry path: %w", err)
 	}
-	if len(path.Hops) == 0 || !path.hasTarget() {
+	if !path.validTarget() {
 		return RetryPath{}, fmt.Errorf("parse retry path: path is incomplete")
 	}
 	for _, hop := range path.Hops {

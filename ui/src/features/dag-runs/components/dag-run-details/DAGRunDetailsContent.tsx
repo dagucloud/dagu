@@ -63,6 +63,7 @@ const DAGRunDetailsContent: React.FC<DAGRunDetailsContentProps> = ({
         name: name || '',
         dagRunId: dagRunId || '',
         rootStatus: rootDAGRun?.status,
+        rootRetryDisabled: rootDAGRun?.retryDisabled,
       }}
     >
       <div

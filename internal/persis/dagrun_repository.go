@@ -20,17 +20,19 @@ import (
 
 // DAGRunRepository provides application-level access to persisted DAG runs.
 type DAGRunRepository struct {
-	store             DAGRunStore
-	workDirs          dagrun.WorkDirStore
-	latestStatusToday bool
-	location          *time.Location
-	now               func() time.Time
-	retentionDays     int
-	removalEnqueuer   DAGRunRemovalEnqueuer
-	ephemeral         DAGRunStore
-	slotIndex         SlotIndex
-	calendars         *spec.CalendarSource
-	onRetry           func(context.Context, *ir.DAGRunStatus) error
+	store              DAGRunStore
+	liveRetries        Collection
+	retiredLiveRetries []Collection
+	workDirs           dagrun.WorkDirStore
+	latestStatusToday  bool
+	location           *time.Location
+	now                func() time.Time
+	retentionDays      int
+	removalEnqueuer    DAGRunRemovalEnqueuer
+	ephemeral          DAGRunStore
+	slotIndex          SlotIndex
+	calendars          *spec.CalendarSource
+	onRetry            func(context.Context, *ir.DAGRunStatus) error
 }
 
 // NewDAGRunRepository creates a repository backed by store.
@@ -47,17 +49,19 @@ func NewDAGRunRepository(store DAGRunStore, workDirs dagrun.WorkDirStore, option
 		workDirs = noopWorkDirStore{}
 	}
 	return &DAGRunRepository{
-		store:             store,
-		workDirs:          workDirs,
-		latestStatusToday: options.LatestStatusToday,
-		location:          location,
-		now:               now,
-		retentionDays:     options.RetentionDays,
-		removalEnqueuer:   options.RemovalEnqueuer,
-		ephemeral:         options.EphemeralStore,
-		slotIndex:         options.SlotIndex,
-		calendars:         calendarSource(options.CalendarsDir),
-		onRetry:           options.OnRetry,
+		store:              store,
+		liveRetries:        options.LiveRetries,
+		retiredLiveRetries: options.RetiredLiveRetries,
+		workDirs:           workDirs,
+		latestStatusToday:  options.LatestStatusToday,
+		location:           location,
+		now:                now,
+		retentionDays:      options.RetentionDays,
+		removalEnqueuer:    options.RemovalEnqueuer,
+		ephemeral:          options.EphemeralStore,
+		slotIndex:          options.SlotIndex,
+		calendars:          calendarSource(options.CalendarsDir),
+		onRetry:            options.OnRetry,
 	}
 }
 

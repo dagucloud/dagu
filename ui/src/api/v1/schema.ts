@@ -1725,7 +1725,7 @@ export interface paths {
         put?: never;
         /**
          * Retry DAG-run execution
-         * @description Retries the existing DAG-run by reusing its DAG-run ID rather than creating a new DAG-run. Resets only the selected step or reachable descendants.
+         * @description Retries the existing DAG-run. While the root is running, a request with subDAGRunId and stepName can retry a failed or aborted step in a finished child run.
          */
         post: operations["retryDAGRun"];
         delete?: never;
@@ -9405,6 +9405,8 @@ export interface components {
             retryCount: number;
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
+            /** @description True if the step executor cannot be retried while the root DAG-run is running. */
+            liveRetryUnsupported?: boolean;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
             continuous?: boolean;
             /** @description List of sub DAG-runs associated with this step */
@@ -18961,8 +18963,17 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Conflict: the DAG-run is ephemeral */
+            /** @description The run or step cannot be retried in its current state. The response message explains the conflict. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The owner authorized a live child retry, but scheduling could not be confirmed. Check the child run before retrying again. */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };

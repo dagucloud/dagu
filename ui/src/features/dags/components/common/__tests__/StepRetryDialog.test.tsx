@@ -219,17 +219,22 @@ describe('StepRetryDialog', () => {
     });
   });
 
-  it('keeps the dialog open with the error inline when the API rejects', async () => {
+  it('keeps the dialog open with the live retry conflict inline', async () => {
     postMock.mockResolvedValueOnce({
-      error: { message: 'The DAG run cannot be retried' },
+      error: {
+        message: 'The child DAG-run must be finished before retrying a step',
+      },
+      response: { status: 409 },
     });
-    const { user, refresh } = renderDialog();
+    const { user, refresh } = renderDialog({ dagRun: childRun });
     const dialog = await openDialog(user);
 
     await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
 
     expect(
-      await within(dialog).findByText('The DAG run cannot be retried')
+      await within(dialog).findByText(
+        'The child DAG-run must be finished before retrying a step'
+      )
     ).toBeVisible();
     expect(screen.getByRole('dialog')).toBeVisible();
     expect(refresh).not.toHaveBeenCalled();

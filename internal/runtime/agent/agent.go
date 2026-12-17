@@ -1535,8 +1535,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		)
 	}
 
-	go execWithRecovery(ctx, func() {
-		a.watchCancelRequested(ctx, attempt)
+	ctx, unregisterLiveRetry := a.registerLiveRetry(ctx)
+	defer unregisterLiveRetry()
+	watchCtx := ctx
+	go execWithRecovery(watchCtx, func() {
+		a.watchCancelRequested(watchCtx, attempt)
 	})
 
 	// Add registry authentication to context for docker executors
@@ -2427,6 +2430,7 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	inbox, registry := a.localLiveRetryInbox(), dagrun.LiveRetryRegistryFrom(ctx)
 
 	for {
 		select {
@@ -2448,6 +2452,8 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 		case <-ticker.C:
 			if cancelled, _ := attempt.CancelRequested(ctx); cancelled {
 				a.stopChildren(ctx, syscall.SIGTERM, true)
+			} else if inbox != nil && registry != nil {
+				a.pickUpLiveRetries(ctx, inbox, registry)
 			}
 		}
 	}
@@ -3387,9 +3393,12 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	// expand that container's siblings. Downstream expansion applies in the
 	// DAG that contains the selected step (empty remaining retry hops).
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
+	liveChildPath := a.retryPath.Live && len(a.retryPath.Hops) > 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
 		IncludeDownstream:   includeDownstream,
-		BypassPreconditions: a.bypassPreconditions,
+		BypassPreconditions: a.bypassPreconditions && !liveChildPath,
+		LiveChildPath:       liveChildPath,
+		PreserveFailures:    a.retryPath.Live,
 	})
 	if err != nil {
 		return nil, err

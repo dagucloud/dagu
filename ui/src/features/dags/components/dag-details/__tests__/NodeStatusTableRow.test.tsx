@@ -1069,20 +1069,26 @@ describe('NodeStatusTableRow', () => {
     ).not.toBeChecked();
   });
 
-  it.each(['desktop', 'mobile'] as const)(
-    'disables child step retries while the root run is running in the %s view',
-    async (view) => {
+  it.each([
+    ['desktop', false],
+    ['mobile', false],
+    ['desktop', true],
+    ['mobile', true],
+  ] as const)(
+    'offers failed child step retries while the root run is running in the %s view (unsupported: %s)',
+    async (view, unsupported) => {
       const user = userEvent.setup();
       const node = {
         step: { name: 'build' },
-        status: NodeStatus.Success,
-        statusLabel: NodeStatusLabel.succeeded,
+        status: NodeStatus.Failed,
+        statusLabel: NodeStatusLabel.failed,
         stdout: '',
         stderr: '',
         startedAt: '',
         finishedAt: '',
         retryCount: 0,
         doneCount: 1,
+        liveRetryUnsupported: unsupported,
       } as components['schemas']['Node'];
       const row = (
         <NodeStatusTableRow
@@ -1095,6 +1101,7 @@ describe('NodeStatusTableRow', () => {
             dagRunId: 'child-run',
             rootDAGRunName: 'root',
             rootDAGRunId: 'root-run',
+            finishedAt: '2026-10-01T00:01:00Z',
           }}
           view={view}
         />
@@ -1134,10 +1141,18 @@ describe('NodeStatusTableRow', () => {
       await user.click(screen.getByRole('button', { name: 'Step actions' }));
       expect(
         screen.getByRole('menuitem', { name: 'Retry step' })
-      ).toHaveAttribute('data-disabled');
-      expect(
-        screen.getByText('Retry unavailable while the root DAG run is running.')
-      ).toBeVisible();
+      ).toHaveAttribute(
+        'title',
+        unsupported
+          ? 'This step does not support retry while the root DAG run is running.'
+          : 'Retry this step inside the running root DAG run.'
+      );
+      const retry = screen.getByRole('menuitem', { name: 'Retry step' });
+      if (unsupported) {
+        expect(retry).toHaveAttribute('data-disabled');
+      } else {
+        expect(retry).not.toHaveAttribute('data-disabled');
+      }
     }
   );
 

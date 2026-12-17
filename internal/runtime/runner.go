@@ -15,12 +15,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 
 	"github.com/dagucloud/dagu/v2/internal/build"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
@@ -59,6 +61,7 @@ type ChatMessagesHandler interface {
 
 // Runner runs a plan of steps.
 type Runner struct {
+	liveRetries      atomic.Pointer[graphLiveRetries]
 	logDir           string
 	attemptDir       string
 	maxActiveRuns    int
@@ -228,7 +231,9 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	if err := prepareBuildPlan(ctx, plan); err != nil {
 		return err
 	}
-	plan.finalizeStepRetrySelection()
+	if err := plan.finalizeStepRetrySelection(); err != nil {
+		return err
+	}
 	r.resetRunState(plan)
 
 	// Create a cancellable context for the entire execution
@@ -332,6 +337,27 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			r.setLastError(err)
 		} else if r.noListedNode(ctx) {
 			r.setLastError(ErrNoListedNode)
+		} else if plan.preserveRetryFailures && !r.isPartialSuccess(ctx, plan) {
+			var preservedFailure *Node
+			for _, node := range nodes {
+				if plan.inRetrySelection(node) || node.State().Status != ir.NodeFailed {
+					continue
+				}
+				if preservedFailure == nil {
+					preservedFailure = node
+				}
+				if !node.ShouldContinue(ctx) {
+					preservedFailure = node
+					break
+				}
+			}
+			if preservedFailure != nil {
+				err := preservedFailure.Error()
+				if err == nil {
+					err = fmt.Errorf("step %q failed", preservedFailure.Name())
+				}
+				r.setLastError(err)
+			}
 		}
 	}
 
@@ -482,6 +508,21 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// Buffer size = total nodes to avoid blocking
 	readyCh := make(chan *Node, len(nodes))
 	doneCh := make(chan *Node, len(nodes))
+	liveRetries := &graphLiveRetries{calls: make(chan liveRetryCall), done: make(chan struct{})}
+	r.liveRetries.Store(liveRetries)
+	defer func() {
+		r.liveRetries.Store(nil)
+		close(liveRetries.done)
+	}()
+	active := make(map[*Node]bool)
+	retries := make(map[*Node]dagrun.LiveRetry)
+	queued := make(map[*Node]bool)
+	enqueue := func(node *Node) {
+		if !queued[node] {
+			queued[node] = true
+			readyCh <- node
+		}
+	}
 
 	settleBlockedNodes(ctx, plan, nodes)
 
@@ -489,7 +530,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	for _, node := range nodes {
 		if node.State().Status == ir.NodeNotStarted && isReady(ctx, plan, node) {
 			logger.Debug(ctx, "Initial node ready", tag.Step(node.Name()))
-			readyCh <- node
+			enqueue(node)
 		}
 	}
 
@@ -532,10 +573,14 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		}
 
 		select {
+		case call := <-liveRetries.calls:
+			call.reply <- r.applyLiveRetry(ctx, plan, call, active, enqueue, retries)
+
 		case node := <-activeReadyCh:
+			delete(queued, node)
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
 			// Double check status - must be NotStarted to proceed
-			if node.State().Status != ir.NodeNotStarted {
+			if r.isCanceled() || node.State().Status != ir.NodeNotStarted || !isReady(ctx, plan, node) {
 				continue
 			}
 
@@ -544,13 +589,19 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			node.SetStatus(ir.NodeRunning)
 
 			running++
+			active[node] = true
+			nodeCtx := ctx
+			if req, ok := retries[node]; ok {
+				nodeCtx = liveRetryContext(ctx, req)
+				delete(retries, node)
+			}
 			wg.Add(1)
 
 			logger.Info(ctx, "Step started", tag.Step(node.Name()))
 
-			go func(n *Node) {
+			go func(ctx context.Context, n *Node) {
 				// Set step context for all logs in this goroutine
-				ctx := logger.WithValues(ctx, tag.Step(n.Name()))
+				ctx = logger.WithValues(ctx, tag.Step(n.Name()))
 
 				// Finish the node and clamp its dependents before the runner loop
 				// queues them and before the wait group lets the run end, so that
@@ -605,7 +656,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				r.report(ctx, progressCh, n)
 
 				r.runNodeExecution(ctx, plan, n, progressCh)
-			}(node)
+			}(nodeCtx, node)
 
 			if r.delay > 0 {
 				waitForExecution(ctx, r.delay)
@@ -614,7 +665,8 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
-			r.processCompletedNode(ctx, plan, node, readyCh)
+			delete(active, node)
+			r.processCompletedNode(ctx, plan, node, enqueue)
 
 		case <-ctxDoneCh:
 			r.recordDeadline(ctx)
@@ -708,7 +760,7 @@ func isUnsettledFailureState(state NodeState) bool {
 		(state.Unsettled || executor.IsUnsettled(state.Error))
 }
 
-func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, readyCh chan *Node) {
+func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
 	if r.isCanceled() {
 		return
 	}
@@ -728,7 +780,7 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 						tag.Step(child.Name()),
 						tag.Parent(curr.Name()),
 					)
-					readyCh <- child
+					enqueue(child)
 				} else if child.State().Status != ir.NodeNotStarted {
 					// Child was marked as Aborted/Skipped/Failed by isReady
 					// Add to queue to propagate to its children

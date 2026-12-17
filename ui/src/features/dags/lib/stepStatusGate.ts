@@ -11,6 +11,9 @@ export interface StepGate {
   reason?: string;
 }
 
+export const LIVE_CHILD_RETRY_HINT =
+  'Retry this step inside the running root DAG run.';
+
 /** The result of the retry gate. */
 export interface StepRetryGate extends StepGate {
   /** The retry is offered, but it cannot start now. reason tells why. */
@@ -59,13 +62,12 @@ export function canChangeStepStatus(
 }
 
 /**
- * Tells whether the step table offers 'Retry step' for a step. A child run
- * cannot retry its steps while its root run is running.
+ * Tells whether the step table offers 'Retry step' for a step.
  */
 export function canRetryStep(
-  run: { status: Status; retryDisabled?: boolean } | null,
+  run: { status: Status; finishedAt?: string; retryDisabled?: boolean } | null,
   node: Node,
-  p: { runDags: boolean; rootRunning: boolean }
+  p: { runDags: boolean; rootRunning: boolean; rootRetryDisabled?: boolean }
 ): StepRetryGate {
   if (!p.runDags) {
     return {
@@ -84,7 +86,7 @@ export function canRetryStep(
       reason: 'A waiting or queued DAG run cannot retry a step.',
     };
   }
-  if (run.retryDisabled) {
+  if (run.retryDisabled || p.rootRetryDisabled) {
     return { ok: true, disabled: true, reason: RETRY_DISABLED_REASON };
   }
   if (node.step.humanTask) {
@@ -104,18 +106,36 @@ export function canRetryStep(
       reason: 'A waiting or rejected step cannot be retried.',
     };
   }
-  if (p.rootRunning) {
-    return {
-      ok: true,
-      disabled: true,
-      reason: 'Retry unavailable while the root DAG run is running.',
-    };
-  }
   if (run.status === Status.Running) {
     return {
       ok: true,
       disabled: true,
       reason: 'Retry unavailable while the DAG run is running.',
+    };
+  }
+  if (
+    p.rootRunning &&
+    (!run.finishedAt ||
+      run.status === Status.NotStarted ||
+      run.status === Status.Rejected ||
+      (node.status !== NodeStatus.Failed && node.status !== NodeStatus.Aborted))
+  ) {
+    return {
+      ok: true,
+      disabled: true,
+      reason:
+        'Only failed or aborted steps in finished child runs can be retried while the root runs.',
+    };
+  }
+  if (
+    p.rootRunning &&
+    (node.liveRetryUnsupported || node.step.executorConfig?.type === 'agent')
+  ) {
+    return {
+      ok: true,
+      disabled: true,
+      reason:
+        'This step does not support retry while the root DAG run is running.',
     };
   }
   return { ok: true, disabled: false };

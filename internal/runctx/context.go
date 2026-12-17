@@ -1183,6 +1183,15 @@ func WithContext(ctx context.Context, rCtx Context) context.Context {
 	return context.WithValue(ctx, dagCtxKey{}, rCtx)
 }
 
+// WithLiveRetryOptions scopes retry options and the actor to the selected child.
+func WithLiveRetryOptions(ctx context.Context, retry dagrun.LiveRetry) context.Context {
+	run := GetContext(ctx)
+	run.IncludeDownstream = retry.IncludeDownstream
+	run.BypassPreconditions = retry.BypassPreconditions
+	run.TriggerActor = retry.Actor
+	return WithContext(ctx, run)
+}
+
 // GetContext retrieves the DAGContext from the context.
 func GetContext(ctx context.Context) Context {
 	value := ctx.Value(dagCtxKey{})

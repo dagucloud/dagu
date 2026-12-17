@@ -805,7 +805,8 @@ export function StepFacts({
               type="button"
               variant="outline"
               size="xs"
-              title={gates.reason}
+              title={gates.reason && ts(gates.reason)}
+              disabled={gates.retryDisabled}
               onClick={() => actions.retryStep(node.step.name)}
             >
               <RotateCcw aria-hidden="true" />

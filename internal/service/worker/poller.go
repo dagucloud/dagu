@@ -222,6 +222,7 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		ConnectionTokens:    true,
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 		Projects:            p.projects,
+		LiveRetryWithLeaf:   true,
 	}
 
 	// Use coordinator client's Poll method which handles retries and failover

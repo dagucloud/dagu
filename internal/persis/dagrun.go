@@ -278,9 +278,12 @@ type ArtifactPruneResult struct {
 
 // DAGRunRepositoryOptions configures application-level DAG-run behavior.
 type DAGRunRepositoryOptions struct {
-	LatestStatusToday bool
-	Location          *time.Location
-	Now               func() time.Time
+	LiveRetries Collection
+	// RetiredLiveRetries holds previous inbox formats for expiration only.
+	RetiredLiveRetries []Collection
+	LatestStatusToday  bool
+	Location           *time.Location
+	Now                func() time.Time
 	// RetentionDays is the server's retention of finished runs. A DAG
 	// keeps its runs at least this long, and 0 leaves each DAG its own.
 	RetentionDays   int

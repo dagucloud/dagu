@@ -696,6 +696,9 @@ func toNode(node *ir.Node) api.Node {
 		RejectionReason:        ptrOf(node.RejectionReason),
 		ApprovalIteration:      ptrOf(node.ApprovalIteration),
 	}
+	if !dagrun.LiveRetryableStep(node.Step) {
+		result.LiveRetryUnsupported = ptrOf(true)
+	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
 	}

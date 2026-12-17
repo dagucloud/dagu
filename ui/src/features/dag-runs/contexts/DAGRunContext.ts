@@ -6,6 +6,7 @@ interface DAGRunContextType {
   name: string;
   dagRunId: string;
   rootStatus?: Status;
+  rootRetryDisabled?: boolean;
 }
 
 export const DAGRunContext = createContext<DAGRunContextType>({

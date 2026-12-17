@@ -82,3 +82,19 @@ func TestRetryPathRejectsAmbiguousTarget(t *testing.T) {
 	assert.Empty(t, dagrun.RetryPath{Hops: hops, Step: "work", Leaf: dagrun.RetryLeafReuse}.Encode())
 	assert.Empty(t, dagrun.RetryPath{Hops: hops, Leaf: "restart"}.Encode())
 }
+
+func TestLiveRetryPathWithoutHops(t *testing.T) {
+	t.Parallel()
+	path := dagrun.RetryPath{
+		Hops: []dagrun.RetryHop{{Step: "fanout", RunID: "leaf"}},
+		Step: "work", Live: true,
+	}.Advance()
+	roundTrip, err := dagrun.ParseRetryPath(path.Encode())
+	require.NoError(t, err)
+	require.Equal(t, path, roundTrip)
+
+	path.Live = false
+	require.Empty(t, path.Encode())
+	_, err = dagrun.ParseRetryPath(`{"step":"work"}`)
+	require.ErrorContains(t, err, "path is incomplete")
+}

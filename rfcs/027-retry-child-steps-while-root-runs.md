@@ -139,7 +139,12 @@ step failed or was aborted. The runner:
    usual dependency rules.
 
 The step's earlier execution stays in the attempt, as an execution that a
-`retry_policy` retry replaces does.
+`retry_policy` retry replaces does. Every attempt on the live retry path,
+including the target child, carries forward failures outside its retry
+selection. The usual `continue_on` rules determine whether their dependents
+can proceed and whether the run fails or partially succeeds. Intermediate
+runs reopen invocations and blocked dependents along the path. In the
+target child, the request's downstream option determines the retry scope.
 
 **Otherwise the owner rejects the request** and names the reason:
 
@@ -171,21 +176,31 @@ DAG-run store, the store that holds the abort flag a stop writes.
 | `path` | The hops below the owner and the target step |
 | `include_downstream` | As in today's retry |
 | `actor` | Who asked |
-| `created_at` | When the API wrote the record |
+| `created_at` | When the API prepared the record |
+| `pickup_deadline` | Latest time to claim the request |
+| `decision_deadline` | Latest time to authorize the request |
+| `carrier_attempt_key` | Worker lease bound at claim time, empty for a local owner |
 | `state`, `reason` | See below |
 
 Each change of state is a compare-and-swap:
 
 ```text
-pending ──▶ claimed ──▶ accepted
-   │           └──────▶ rejected   (by the owner)
-   └──────────────────▶ rejected   (API timeout, owner finished, older worker)
+pending ──▶ claimed ──▶ authorized ──▶ accepted
+   │           └──────▶ rejected   (owner conflict or decision timeout)
+   └──────────────────▶ rejected   (pickup timeout or older worker)
 ```
 
-The host that runs the owner claims a record before the owner's runner
-decides, and the owner acts only on a record it claimed. The API can reject
-only a record that is still `pending`. So a retry never runs after the API
-has answered no.
+The host claims the record before asking the owner's runner. Claim and
+authorization check the deadlines in the record at publication, even when no
+API is waiting. The API can reject a pending request at its pickup deadline or a
+claimed request at its decision deadline. Authorization and rejection race
+on the same record. A successful rejection prevents the owner from
+scheduling that request.
+
+The owner authorizes the request just before inserting the retry into its
+execution queue and confirms it after insertion. The same task lease can
+replay the authorization and confirmation if a reply is lost. The runner
+submits the work once.
 
 **Local owners.** A local root process runs its children in its own
 process, except those dispatched to workers. On the 5-second tick that
@@ -199,24 +214,45 @@ as stop does.
 second, and all heartbeats share that listing. In the heartbeat response to
 the worker named by `owner_worker`, it adds that worker's records next to
 `cancelled_runs`. The worker claims each record through a new coordinator
-RPC, hands it to the agent that runs the owner (the task's agent or one of
-its children in process), and reports the decision through the same RPC. A
-coordinator that sees from the heartbeat that the worker predates this
-feature rejects the record at once.
+RPC through the lease of the task hosting the registered owner. The task
+can host the owner as its own agent or as an in-process child. Checking
+that lease prevents a stopped sibling task on the same worker from
+affecting the decision. Publication holds the cancellation locks of the root,
+owner, and carrier and the root and carrier worker lease locks where applicable.
+Authorization rechecks stop markers and lease ownership under those locks.
 
-**The answer.** The API reads the record every 250 ms for up to 10 seconds:
+A coordinator rejects requests for owners that lack live retry support
+through the target step. Before offering a retry of a distributed child,
+the API checks for a compatible worker matching its recorded routing.
+The dispatcher requires the same capability for each retry on that path,
+even if the available workers change after admission.
 
-- `accepted`: 200.
+**The answer.** The API reads the record every 250 ms.
+
+- `accepted`: 200 after the owner confirms scheduling.
 - `rejected`: 409 with the reason.
 - Still `pending` at 10 seconds: the API rejects the record and returns 409:
   `the DAG-run did not pick up the retry; it may run an older version`.
 - `claimed` with no decision 5 seconds later: 409: `the DAG-run stopped
   before it answered`.
+- `authorized` without confirmation 5 seconds after the decision
+  deadline: 504. The caller should inspect the child run before sending
+  another retry because the first request might have been scheduled.
 - The owner finished before it decided: the API chooses the owner again,
   once.
 
-The API deletes the record once it has answered. Whoever lists the inbox
-deletes records older than 10 minutes.
+While the root is running, the API returns 409 if the target child attempt
+is still starting, running, or finishing, even if the attempt has no step
+records yet. An unknown child or a missing step in a finished child returns
+404.
+
+The API deletes terminal local requests after it observes their outcome.
+Worker decisions stay available for transport retries for ten minutes.
+The frontend removes expired records across all roots at startup and on its
+existing minute maintenance tick, including when there is no coordinator.
+It sweeps both the project's own run store and its Library run store when
+projects are enabled. A lost process cannot recover the execution queue of
+an ended owner attempt.
 
 ### After the owner accepts
 
@@ -234,10 +270,12 @@ deletes records older than 10 minutes.
 
 - **API.** Same endpoint and body: `POST /dag-runs/{name}/{dagRunId}/retry`
   with `subDAGRunId` and `stepName`. Where it returned 409 because the root
-  was active, it now returns 200 when the owner accepts, or 409 with the
-  owner's reason. The schema does not change.
-- **UI.** In a finished child run, **Retry step** is enabled while the root
-  runs. Its tooltip says the retry runs inside the running root. A 409 shows
+  was active, it now reports the outcome of the live retry. The retry
+  endpoint adds a 504 response for an unconfirmed authorization. Step
+  status responses expose the optional `liveRetryUnsupported` field for
+  clients that check support.
+- **UI.** In a finished child run, **Retry step** is enabled for supported
+  failed or aborted steps while the root runs. Its tooltip says the retry runs inside the running root. A 409 shows
   its reason. In a child run that is running, waiting, or queued, the button
   stays disabled, as today.
 
@@ -249,10 +287,17 @@ deletes records older than 10 minutes.
 - **Coordinator.** One inbox listing per second, shared by every worker's
   heartbeat. A heartbeat response grows only while a request for that worker
   is pending.
-- **API.** Per click, the statuses along the path, as today, and up to 40
-  reads of one record.
-- **Growth.** None with the number of DAGs or stored runs. The inbox holds
-  only requests from the last few seconds, each under 1 KB.
+- **API.** Per click, reads the statuses on the path and an inbox record at
+  most four times per second for about 20 seconds. A request through a
+  finished distributed child also reads live worker presence once and the
+  stored definition of each such child.
+- **Growth.** Worker decisions and abandoned requests expire after ten
+  minutes and the next sweep. Each frontend scans each run store's inbox
+  and its retired namespaces at startup and once per minute on its
+  existing ephemeral run cleanup tick. On the file backend, a sweep lists
+  each namespace once and conditionally deletes each expired record.
+  The work grows with inbox entries and stops with the frontend. A record
+  grows with the length of its retry path. Cleanup does not scan run history.
 - **Upgrade.** No migration, index, or change to persisted run status.
 
 ## Security
@@ -272,8 +317,9 @@ trust the abort flag. Nothing new is exposed.
   after 10 seconds.
 - An older worker is rejected at once. An older coordinator never relays
   requests, so they time out.
-- Proto: one field in both heartbeat responses and one unary RPC. Older
-  peers ignore the field.
+- Worker polling and heartbeat requests advertise live retry support
+  through the target step. The internal selector and inbox namespace
+  distinguish this protocol from preview builds.
 - Downgrade is safe. Older binaries ignore the inbox, and its records
   expire.
 - Retry after the root has finished is unchanged.

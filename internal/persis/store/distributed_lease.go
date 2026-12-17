@@ -36,6 +36,23 @@ func NewDAGRunLeaseStore(col persis.Collection, opts ...DistributedStoreOption) 
 	}
 }
 
+// LockLeases excludes mutations of the run leases while a live retry publishes.
+func (s *DAGRunLeaseStore) LockLeases(ctx context.Context, attemptKeys ...string) (held func() error, unlock func(), err error) {
+	locker, ok := s.col.(interface {
+		LockRecords(context.Context, ...string) (func() error, func(), error)
+	})
+	if !ok {
+		return nil, nil, errors.New("lease store cannot lock live retry authorization")
+	}
+	ids := make([]string, 0, len(attemptKeys))
+	for _, key := range attemptKeys {
+		if key != "" {
+			ids = append(ids, distributedRecordKey(key))
+		}
+	}
+	return locker.LockRecords(ctx, ids...)
+}
+
 // Upsert creates or refreshes a lease without changing its claim identity.
 func (s *DAGRunLeaseStore) Upsert(ctx context.Context, lease dispatch.DAGRunLease) error {
 	if lease.AttemptKey == "" {

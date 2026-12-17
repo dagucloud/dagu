@@ -9,6 +9,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
+// CancellationLocker coordinates a durable stop marker with the publication
+// of a live retry on the same run.
+type CancellationLocker interface {
+	LockCancellation(ctx context.Context) (held func() error, unlock func(), err error)
+}
+
 // Attempt represents a single execution of a dag-run to record the status and execution details.
 type Attempt interface {
 	// ID returns the identifier for the attempt that is unique within the dag-run.

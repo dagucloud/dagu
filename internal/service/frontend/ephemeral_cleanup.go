@@ -57,17 +57,39 @@ func (srv *Server) startEphemeralRunCleanup(ctx context.Context) {
 	}
 
 	go func() {
+		srv.pruneLiveRetries(ctx, time.Now())
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case now := <-ticker.C:
+				srv.pruneLiveRetries(ctx, now)
 				if _, err := repo.RemoveEndedEphemeralRuns(ctx, ttl); err != nil {
 					logger.Warn(ctx, "Failed to remove ended ephemeral runs", tag.Error(err))
 				}
 			}
 		}
 	}()
+}
+
+func (srv *Server) pruneLiveRetries(ctx context.Context, now time.Time) {
+	prune := func(repo *persis.DAGRunRepository) {
+		if err := repo.PruneLiveRetries(ctx, now); err != nil && ctx.Err() == nil {
+			logger.Warn(ctx, "Failed to prune live retries", tag.Error(err))
+		}
+	}
+	if srv.projectStores == nil {
+		prune(srv.dagRunRepository)
+		return
+	}
+	for _, id := range srv.projectStores.IDs() {
+		if stores, ok := srv.projectStores.Get(id); ok {
+			prune(stores.DAGRunRepository)
+			if library, _ := stores.LibraryRuns(); library != nil {
+				prune(library)
+			}
+		}
+	}
 }

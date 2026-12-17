@@ -34,6 +34,7 @@ var workerMethods = map[string]bool{
 	coordinatorv1.CoordinatorService_Poll_FullMethodName:                        true,
 	coordinatorv1.CoordinatorService_Heartbeat_FullMethodName:                   true,
 	coordinatorv1.CoordinatorService_AckTaskClaim_FullMethodName:                true,
+	coordinatorv1.CoordinatorService_TransitionLiveRetry_FullMethodName:         true,
 	coordinatorv1.CoordinatorService_RunHeartbeat_FullMethodName:                true,
 	coordinatorv1.CoordinatorService_ReportStatus_FullMethodName:                true,
 	coordinatorv1.CoordinatorService_StreamLogs_FullMethodName:                  true,

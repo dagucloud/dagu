@@ -129,6 +129,8 @@ func boundWorkerCannotServe(task *dispatch.DispatchTask, record dispatch.WorkerH
 	case task.Project != (dispatch.ProjectScope{}) && !record.Projects:
 		return fmt.Sprintf("worker node %q runs %s without projects on, so it cannot take a run of another project; upgrade it to %s and turn projects on",
 			node, daguVersion(record.Version), daguVersion(config.Version)), true
+	case task.WorkerSelector[dispatch.LiveRetryWorkerLabel] != "" && !record.LiveRetryWithLeaf:
+		return fmt.Sprintf("worker node %q does not support live child retries", node), true
 	case !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, task.ConnectionConsumers):
 		shortfall := connectionShortfall([]dispatch.WorkerHeartbeatRecord{record}, nil, "", task.ConnectionConsumers)
 		return fmt.Sprintf("worker node %q: %v", node, shortfall), true
@@ -150,6 +152,7 @@ func (h *Handler) lastHeartbeat(ctx context.Context, workerID string) (*dispatch
 		return &dispatch.WorkerHeartbeatRecord{
 			WorkerID: workerID, Projects: info.projects, Version: info.version,
 			ConnectionConsumers: info.connectionConsumers,
+			LiveRetryWithLeaf:   info.liveRetryWithLeaf,
 		}, info.lastHeartbeatAt, nil
 	}
 	record, err := h.workerHeartbeatStore.Get(ctx, workerID)

@@ -73,7 +73,8 @@ type heartbeatInfo struct {
 	connection          peerConnection
 	environment         coordinatorv1.HostEnvironment
 	// projects is the heartbeat's projects flag.
-	projects bool
+	projects          bool
+	liveRetryWithLeaf bool
 
 	host string
 	// certificateID is the worker certificate the heartbeat arrived with,
@@ -209,6 +210,7 @@ func (s *runLockSet) unlock(dagRunID string, entry *runLock) {
 }
 
 type Handler struct {
+	liveRetries liveRetryCache
 	coordinatorv1.UnimplementedCoordinatorServiceServer
 
 	mu             sync.Mutex
@@ -626,6 +628,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 		// The worker takes no task from a coordinator without projects.
 		return &coordinatorv1.PollResponse{}, nil
 	}
+	labels := liveRetryRoutingLabels(req.Labels, req.GetLiveRetryWithLeaf())
 	if h.dispatchTaskStore == nil {
 		// Backward-compatible single-coordinator fallback for tests and legacy
 		// in-memory coordination paths.
@@ -635,7 +638,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			workerID:    req.WorkerId,
 			pollerID:    req.PollerId,
 			taskChan:    taskChan,
-			labels:      req.Labels,
+			labels:      labels,
 			connectedAt: time.Now(),
 
 			connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
@@ -694,7 +697,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 		claimed, err := h.dispatchTaskStore.ClaimNext(ctx, dispatch.DispatchTaskClaim{
 			WorkerID:     req.WorkerId,
 			PollerID:     req.PollerId,
-			Labels:       req.Labels,
+			Labels:       labels,
 			Owner:        h.owner,
 			ClaimTimeout: h.staleLeaseThreshold,
 
@@ -1783,6 +1786,7 @@ func applyTaskWorkerSelector(dag *ir.DAG, task *coordinatorv1.Task) {
 		return
 	}
 	dag.WorkerSelector = maps.Clone(task.WorkerSelector)
+	delete(dag.WorkerSelector, dispatch.LiveRetryWorkerLabel)
 	dag.ForceLocal = false
 }
 
@@ -2500,6 +2504,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		connection:          connection,
 		environment:         req.Environment,
 		projects:            req.Projects,
+		liveRetryWithLeaf:   req.GetLiveRetryWithLeaf(),
 
 		host: req.Host,
 	}
@@ -2541,6 +2546,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			CertificateID:       info.certificateID,
 			InviteID:            info.inviteID,
 			Projects:            req.Projects,
+			LiveRetryWithLeaf:   req.GetLiveRetryWithLeaf(),
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -2568,6 +2574,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	return &coordinatorv1.HeartbeatResponse{
 		CancelledRuns: cancelledRuns,
 		Projects:      h.servesProjects(),
+		LiveRetries:   h.liveRetryOffers(ctx, req.WorkerId, req.GetLiveRetryWithLeaf(), req.GetStats().GetRunningTasks()),
 	}, nil
 }
 
@@ -2832,7 +2839,10 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 	cancelledRuns = appendCancelledRuns(cancelledRuns, h.getCancelledRunsForWorker(ctx, req.WorkerId, &coordinatorv1.WorkerStats{
 		RunningTasks: req.RunningTasks,
 	}))
-	return &coordinatorv1.RunHeartbeatResponse{CancelledRuns: cancelledRuns}, nil
+	return &coordinatorv1.RunHeartbeatResponse{
+		CancelledRuns: cancelledRuns,
+		LiveRetries:   h.liveRetryOffers(ctx, req.WorkerId, req.GetLiveRetryWithLeaf(), req.RunningTasks),
+	}, nil
 }
 
 // refreshRunningTaskLease refreshes the lease of a task that workerID runs.
@@ -3071,6 +3081,7 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 
 				ConnectionConsumers: hb.connectionConsumers,
 				Projects:            hb.projects,
+				LiveRetryWithLeaf:   hb.liveRetryWithLeaf,
 			})
 		}
 		h.mu.Unlock()

@@ -1975,8 +1975,12 @@ export const baseFrench = {
   'Retry this step?': 'Réessayer cette étape\u00a0?',
   'Retry unavailable while the DAG run is running.':
     'Nouvelle tentative impossible tant que l’exécution est en cours.',
-  'Retry unavailable while the root DAG run is running.':
-    'Nouvelle tentative impossible tant que l’exécution de premier niveau est en cours.',
+  'This step does not support retry while the root DAG run is running.':
+    'Cette étape ne peut pas être relancée pendant l’exécution du DAG racine.',
+  'Retry this step inside the running root DAG run.':
+    'Réessayer cette étape dans le DAG racine en cours d’exécution.',
+  'Only failed or aborted steps in finished child runs can be retried while the root runs.':
+    'Pendant l’exécution du DAG racine, seules les étapes échouées ou interrompues des exécutions enfants terminées peuvent être relancées.',
   'Retrying...': 'Nouvelle tentative…',
   'Reuse previous output': 'Réutiliser la sortie précédente',
   Revert: 'Restaurer',

@@ -125,7 +125,7 @@ func runRetry(ctx *Context, args []string) error {
 	if subDAGRunID != "" && stepName == "" {
 		return fmt.Errorf("--sub-run-id requires --step")
 	}
-	if subDAGRunID != "" && (rootRefStr != "" || len(retryPath.Hops) > 0) {
+	if subDAGRunID != "" && (rootRefStr != "" || retryPath.Live || len(retryPath.Hops) > 0) {
 		return fmt.Errorf("--sub-run-id cannot be combined with internal child retry flags")
 	}
 	workerID := getWorkerID(ctx)
@@ -839,7 +839,7 @@ func retryTaskOptions(opts runOptions) []executor.TaskOption {
 	if opts.bypassPreconditions {
 		taskOpts = append(taskOpts, executor.WithBypassPreconditions(true))
 	}
-	if len(opts.retryPath.Hops) > 0 {
+	if opts.retryPath.Live || len(opts.retryPath.Hops) > 0 {
 		taskOpts = append(taskOpts, executor.WithRetryPath(opts.retryPath))
 	}
 	return taskOpts

@@ -25,6 +25,10 @@ type runStateStore struct {
 	prepared   dagrun.Attempt
 }
 
+func (s *runStateStore) LiveRetryInbox() *LiveRetryInbox {
+	return s.repository.LiveRetryInbox()
+}
+
 func (s *runStateStore) BeginAttempt(ctx context.Context, req runstate.BeginAttemptRequest) (runstate.Attempt, error) {
 	if req.DAG != nil && req.DAG.HistRetentionRuns == 0 {
 		if _, err := s.repository.RemoveOldDAGRuns(ctx, req.DAG.Name, s.repository.HistRetentionDays(req.DAG), DAGRunRetentionOptions{}); err != nil {
