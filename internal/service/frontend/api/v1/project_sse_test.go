@@ -322,6 +322,13 @@ func TestProjectParam_SSENoticesOfEveryProject(t *testing.T) {
 	paid := startProjectRun(t, server, token, "payments", "etl", succeeded)
 	frame := nextFrame(t, payments, topicMessage(topic, paid.DagRunId))
 	assert.NotContains(t, frame.data, infra.DagRunId)
+
+	// A save of a project's settings builds its API again, and the notices
+	// of its runs go on.
+	server.Client().Put("/api/v1/sync/config?project=infra", api.UpdateSyncConfigJSONRequestBody{Enabled: new(false)}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	again := startProjectRun(t, server, token, "infra", "report", succeeded)
+	nextFrame(t, every, topicMessage(topic, again.DagRunId))
 }
 
 // noticesOf returns the notices of runs that frame carries.

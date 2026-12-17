@@ -632,7 +632,8 @@ func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Pr
 	var changed sse.DAGRunsChanged
 	stop = func() {}
 	if api, ok := p.srv.projectAPIs.get(proj); ok {
-		feed := &runEventFeed{api: api}
+		current := func() (*apiv1.API, bool) { return p.srv.projectAPIs.get(proj) }
+		feed := &runEventFeed{current: current, api: api}
 		changed, stop = feed.changed, feed.stop
 	}
 	// The project's connection events, which its store records, change
@@ -643,20 +644,28 @@ func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Pr
 }
 
 // runEventFeed passes the runs that a project's run events change to the
-// project's API until it stops.
+// project's API until it stops. A save of the project's settings builds
+// the API again, so each change goes to the API that serves the project
+// then.
 type runEventFeed struct {
-	api *apiv1.API
+	current func() (*apiv1.API, bool)
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// api is the API told last.
+	api     *apiv1.API
 	stopped bool
 }
 
 func (f *runEventFeed) changed(changes []*eventstore.DAGRunStatusSnapshot) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.stopped {
-		f.api.DAGRunsChanged(changes)
+	if f.stopped {
+		return
 	}
+	if api, ok := f.current(); ok {
+		f.api = api
+	}
+	f.api.DAGRunsChanged(changes)
 }
 
 // stop tells the API that the events are no longer read. A read that ends
