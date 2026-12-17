@@ -647,14 +647,6 @@ Session updates report progress at most once per second during long turns.
 Client filesystem/terminal callbacks, local ACP adapters in containers, `session/resume`, interactive authentication, and MCP injection are not included. Remote
 steps ignore a DAG-level `container:`. Adapters authenticate beforehand.
 
-### Verification
-
-Package tests cover stdio, WSS certificate verification, HTTP cookies and scoped
-SSE/callback routing, permission decisions, disconnects, cancellation, and cleanup.
-Binary conformance tests exercise all three transports and downstream output use.
-Interoperability acceptance also runs the real Dagu binary against Codex via stdio,
-WSS, and the official TypeScript SDK's Streamable HTTP server profile.
-
 ### Session close
 
 After a session is opened, ACP executions send `session/close` before the
@@ -667,3 +659,11 @@ log and never changes the step result or output; an unknown session counts as
 already closed. Agents without the capability see no change. Closing releases
 active resources only, so a closed session can still be loaded where the agent
 supports `session/load`.
+
+### Verification
+
+Package tests cover stdio, WSS certificate verification, HTTP cookies and scoped
+SSE/callback routing, permission decisions, disconnects, cancellation, and cleanup.
+Binary conformance tests exercise all three transports and downstream output use.
+Interoperability acceptance also runs the real Dagu binary against Codex via stdio,
+WSS, and the official TypeScript SDK's Streamable HTTP server profile.
