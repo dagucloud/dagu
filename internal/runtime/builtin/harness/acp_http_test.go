@@ -298,7 +298,7 @@ func TestACPHTTPStop(t *testing.T) {
 
 // TestACPWSS verifies a full executor turn over TLS using an explicit private CA.
 func TestACPWSS(t *testing.T) {
-	server, _, _ := newACPWebSocketPeer(t, true)
+	server, _, _, _ := newACPWebSocketPeer(t, true)
 	caFile := filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.TLS.Certificates[0].Certificate[0]}), 0o600))
 	def := &ir.HarnessDefinition{Protocol: "acp", Transport: "websocket", URL: strings.Replace(server.URL, "https", "wss", 1), Cwd: "/remote/workspace", CAFile: caFile}
