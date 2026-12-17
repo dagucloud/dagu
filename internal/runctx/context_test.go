@@ -495,6 +495,27 @@ func TestNewContext_A2AContextID(t *testing.T) {
 	}
 }
 
+func TestNewContext_A2AContextKey(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		opts []runctx.ContextOption
+		want string
+	}{
+		{"A2A", []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A), runctx.WithA2AContextID("ctx"), runctx.WithA2AContextKey("context-key")}, "context-key"},
+		{"Resume", []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeRetry), runctx.WithA2AContextID("ctx"), runctx.WithA2AContextKey("context-key")}, "context-key"},
+		{"Missing", []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeManual)}, "${context.a2a.context_key}"},
+		{"Legacy", []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A), runctx.WithA2AContextID("ctx")}, "${context.a2a.context_key}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dag := &ir.DAG{Name: "agent", Env: []string{"CONTEXT_KEY=${context.a2a.context_key}"}}
+			ctx := runctx.NewContext(context.Background(), dag, "run-1", "dag.log", tt.opts...)
+			assert.Equal(t, tt.want, runctx.GetContext(ctx).UserEnvsMap()["CONTEXT_KEY"])
+		})
+	}
+}
+
 func TestNewContext_DAGEnvDoesNotExposeRootFieldsForRootRun(t *testing.T) {
 	t.Parallel()
 

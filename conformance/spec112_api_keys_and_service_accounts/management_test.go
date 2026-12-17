@@ -86,8 +86,6 @@ func TestManageServiceAccounts(t *testing.T) {
 	requireStatus(http.StatusUnauthorized, http.MethodGet, "/api/v1/dag-runs", secret, "")
 	requireStatus(http.StatusNotFound, http.MethodGet, ciPath, in.admin, "")
 
-	// The key limit of a server without a license counts the deleted key no
-	// more, so the manager's key fits.
 	manager, _ := in.createKey(t, `{"name":"payments-manager","role":"viewer",`+
 		`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":"payments","role":"manager"}],`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"service_account"}`)
@@ -102,8 +100,7 @@ func TestManageServiceAccounts(t *testing.T) {
 // TestServiceAccountKeys proves Spec 112 "Management API" for keys. Two keys
 // of one account run as the account, deleting one leaves the other working,
 // and the 11th key of an account answers 409. The account's 10 keys are
-// stored before the start, since a server without a license creates no more
-// than 2 keys in all.
+// stored before the start.
 func TestServiceAccountKeys(t *testing.T) {
 	t.Parallel()
 	const accountID = "0d6c3f5e-8a41-4b7e-9c2d-5e1f7a3b9c60"

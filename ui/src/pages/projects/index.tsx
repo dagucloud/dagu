@@ -51,7 +51,7 @@ import {
   DisplayNameDialog,
   RestoreProjectDialog,
   type UnattachedProject,
-} from './ProjectDialogs';
+} from '@/components/project/ProjectDialogs';
 
 const MIGRATION_REPORT_PATH = '/projects/migration-report';
 

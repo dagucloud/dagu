@@ -180,6 +180,13 @@ func WithA2AContextID(id string) StatusOption {
 	}
 }
 
+// WithA2AContextKey sets the authenticated A2A context key of the run.
+func WithA2AContextKey(key string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.A2AContextKey = key
+	}
+}
+
 // WithRetryDisabled marks the run as not retryable once terminal.
 func WithRetryDisabled(disabled bool) StatusOption {
 	return func(status *DAGRunStatus) {

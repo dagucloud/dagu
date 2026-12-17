@@ -20,8 +20,10 @@ seeing exactly what is sent, and then sends metadata only. Remote access is
 off until an administrator of the server turns it on, on the server itself,
 and it never exceeds the role they choose.
 
-Workflows never depend on Dagu Cloud. Losing the connection stops reports and
-remote access, nothing else.
+Workflows never depend on Dagu Cloud, except for steps that use a cloud-held
+connection ([RFC 034](034-cloud-held-connections.md)). Losing the connection
+stops reports and remote access, and those steps once their cached token runs
+low, nothing else.
 
 ## Problem statement
 
@@ -49,7 +51,10 @@ Today they:
 4. **The server decides.** Remote access is opt-in per server, capped by a
    local role, and can be paused from the server at any time.
 5. **No execution dependency.** An unreachable Dagu Cloud changes nothing about
-   how workflows run.
+   how workflows run, except for steps that use a cloud-held connection
+   ([RFC 034](034-cloud-held-connections.md)). Such a step needs Dagu Cloud
+   when its cached access token has less than the step's `minTTL` left (five
+   minutes for most steps), within about an hour for Google.
 6. **Versioned contracts.** Servers upgrade years apart; every message carries
    a protocol version.
 
@@ -656,7 +661,7 @@ projects:
 
 | Situation | Behavior |
 | --- | --- |
-| Dagu Cloud unreachable | Workflows unaffected. Reports back off and resume from the cursor. License grace applies as today. |
+| Dagu Cloud unreachable | Workflows unaffected, except steps that use a cloud-held connection: they fail once their cached token has less than the step's `minTTL` left, and recover with the step's retry policy. Reports back off and resume from the cursor. License grace applies as today. |
 | Unreachable longer than event retention | The next report carries a gap. |
 | Relay unreachable | Each connection reconnects with backoff, from 1 second to 1 minute. Dagu Cloud answers its users with the server's last report and when it was last seen. |
 | License revoked or server disconnected | Reporting and the connections stop at once. |

@@ -28,6 +28,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 ## Prerequisites (check once per session)
 
 - **Endpoint:** find the server's listen address from its configuration or process (listener check from step 4). Do not dump a process environment; it may hold secrets.
+- **Dagu Desktop:** listens on `127.0.0.1`, at port 8080 or the port its Settings show, and needs a credential over TCP like any server. The MCP clients that Dagu Desktop set up run `dagu mcp` over its local socket; use them as connected Dagu MCP tools.
 - **Credential:** check by name only, never print the value. MCP and REST take `Authorization: Bearer <key>`, or a username and password when the server uses `auth.mode: basic`. API keys can be limited to surfaces (`rest_api`, `mcp`, `a2a`), so a REST-only key can be rejected by MCP.
 - **Key owner:** an API key belongs to a service account or to a user. It acts as its owner.
   - A service account's key has the account's role and workspace access.
@@ -72,7 +73,7 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 - Pass the key to `curl` through a config file on stdin (`-K -`) so it stays out of argv and output.
 - A new key's secret is in the create response (`key`) only. Prefer asking the user to create keys in the Web UI. When you create one by API, write the response to a file with mode 600, never to tool output or chat, and give the user the path.
 - A service account holds the role and workspace access. Its keys only prove the caller is the account.
-- Key limits: at most 10 keys per account (the 11th answers 409). Without an active paid license, the server rejects an otherwise valid key create with 403 if it already holds at least 2 keys. Expired keys count until deleted.
+- Key limit: at most 10 keys per service account (the 11th answers 409). Expired keys count until deleted.
 - `PATCH /service-accounts/{id}` with `"disabled": true` stops all the account's keys. `false` restores the unexpired ones.
 - `expiresAt` (RFC 3339) makes a key fail from that time. On create it must be in the future. On `PATCH`, a past time expires the key at once, and `null` removes the expiry, which revives an expired key. Answers show `expired: true` once it passes.
 - To rotate a service account's key, confirm the old key's new expiry with the user first, then:

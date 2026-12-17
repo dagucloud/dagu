@@ -859,7 +859,10 @@ export const mainListItems = React.forwardRef<
             return (
               <div className="space-y-2 empty:hidden">
                 {projectsOn ? (
-                  <ProjectSelector collapsed={!isOpen} />
+                  <ProjectSelector
+                    collapsed={!isOpen}
+                    onNavigate={onNavItemClick}
+                  />
                 ) : (
                   <WorkspaceSelector
                     workspaces={workspaces ?? []}

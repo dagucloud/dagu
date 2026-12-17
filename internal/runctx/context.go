@@ -51,6 +51,9 @@ type Context struct {
 	// A2AContextID is the contextId of an A2A run's task, empty for other
 	// runs.
 	A2AContextID string
+	// A2AContextKey is the stored authenticated context key, empty when unavailable.
+	A2AContextKey string
+
 	RunStartedAt string
 	ScheduleTime string
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
@@ -401,6 +404,13 @@ func WithTriggerActor(actor string) ContextOption {
 func WithA2AContextID(contextID string) ContextOption {
 	return func(o *contextOptions) {
 		o.A2AContextID = contextID
+	}
+}
+
+// WithA2AContextKey sets the stored authenticated context key.
+func WithA2AContextKey(key string) ContextOption {
+	return func(o *contextOptions) {
+		o.A2AContextKey = key
 	}
 }
 
@@ -1150,6 +1160,7 @@ func buildDAGRunBuiltinContext(
 	addDAGRunBuiltinValue(values, "context.trigger.type", options.TriggerType.String())
 	addDAGRunBuiltinValue(values, "context.trigger.actor", options.TriggerActor)
 	addDAGRunBuiltinValue(values, "context.a2a.context_id", options.A2AContextID)
+	addDAGRunBuiltinValue(values, "context.a2a.context_key", options.A2AContextKey)
 	addDAGRunBuiltinValue(values, "context.paths.log_file", managedEnvs[runenv.EnvKeyDAGRunLogFile])
 	addDAGRunBuiltinValue(values, "context.paths.work_dir", managedEnvs[runenv.EnvKeyDAGRunWorkDir])
 	addDAGRunBuiltinValue(values, "context.paths.artifacts_dir", managedEnvs[runenv.EnvKeyDAGRunArtifactsDir])

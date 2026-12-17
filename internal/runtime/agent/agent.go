@@ -1011,6 +1011,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithA2AContextID(a.a2aContextID()),
+		runtime.WithA2AContextKey(a.a2aContextKey()),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
 		runtime.WithParams(payload.params),
 		runtime.WithRuntimeProfileValues(
@@ -2017,6 +2018,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 				ir.WithTriggerSubject(source.TriggerSubject),
 				ir.WithRetryDisabled(source.RetryDisabled),
 				ir.WithA2AContextID(source.A2AContextID),
+				ir.WithA2AContextKey(source.A2AContextKey),
 			)
 		}
 		statusOpts = append(statusOpts, a.slotStatusOptions(source)...)
@@ -2088,6 +2090,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			ir.WithTriggerSubject(source.TriggerSubject),
 			ir.WithRetryDisabled(source.RetryDisabled),
 			ir.WithA2AContextID(source.A2AContextID),
+			ir.WithA2AContextKey(source.A2AContextKey),
 		)
 	}
 	opts = append(opts, a.slotStatusOptions(source)...)
@@ -2130,6 +2133,13 @@ func (a *Agent) statusSourceTarget() *ir.DAGRunStatus {
 func (a *Agent) a2aContextID() string {
 	if source := a.statusSourceTarget(); source != nil {
 		return source.A2AContextID
+	}
+	return ""
+}
+
+func (a *Agent) a2aContextKey() string {
+	if source := a.statusSourceTarget(); source != nil {
+		return source.A2AContextKey
 	}
 	return ""
 }
@@ -3163,6 +3173,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithA2AContextID(a.a2aContextID()),
+		runtime.WithA2AContextKey(a.a2aContextKey()),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
 		runtime.WithParams(a.dag.Params),
 	}
