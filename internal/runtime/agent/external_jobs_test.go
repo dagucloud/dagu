@@ -16,7 +16,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	dagRuntime "github.com/dagucloud/dagu/v2/internal/runtime"
+	dagruntime "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -68,7 +68,7 @@ func TestStagedChildForeachHistory(t *testing.T) {
 				require.NoError(t, err)
 				require.NoDirExists(t, delivery.dir)
 			} else {
-				require.ErrorIs(t, err, dagRuntime.ErrForeachHistoryDelivery)
+				require.ErrorIs(t, err, dagruntime.ErrForeachHistoryDelivery)
 				items, err := filepath.Glob(filepath.Join(delivery.dir, "foreach", "each", "executions", "*", "0", "status.json"))
 				require.NoError(t, err)
 				require.Len(t, items, 1)

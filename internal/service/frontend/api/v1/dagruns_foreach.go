@@ -234,7 +234,7 @@ func (a *API) GetForeachStepLogDataByRef(ctx context.Context, ref ir.DAGRunRef, 
 	if err != nil {
 		return nil, err
 	}
-	itemDir, _, record, err := a.foreachItemRecord(node, item)
+	loc, record, err := a.foreachItemRecord(node, item)
 	if err != nil {
 		return nil, foreachDataError(err, foreachLogNotFound(api.ForeachItemPath(item), api.BodyStepName(bodyStepName)))
 	}
@@ -242,7 +242,7 @@ func (a *API) GetForeachStepLogDataByRef(ctx context.Context, ref ir.DAGRunRef, 
 	if err != nil {
 		return nil, foreachDataError(err, foreachLogNotFound(api.ForeachItemPath(item), api.BodyStepName(bodyStepName)))
 	}
-	stdout, stderr := foreachBodyLogPath(itemDir, step.Stdout), foreachBodyLogPath(itemDir, step.Stderr)
+	stdout, stderr := foreachBodyLogPath(loc.dir, step.Stdout), foreachBodyLogPath(loc.dir, step.Stderr)
 	return a.stepLogFromFiles(ctx, stdout, stderr, bodyStepName, opts)
 }
 
@@ -510,7 +510,7 @@ func pageOfForeachItems(items []api.ForeachItemSummary, page, perPage int) []api
 }
 
 func (a *API) readForeachItem(node foreachStep, item string) (api.ForeachItem, error) {
-	itemDir, item, record, err := a.foreachItemRecord(node, item)
+	loc, record, err := a.foreachItemRecord(node, item)
 	if err != nil {
 		return api.ForeachItem{}, err
 	}
@@ -533,12 +533,12 @@ func (a *API) readForeachItem(node foreachStep, item string) (api.ForeachItem, e
 		entry.AgentSession = toAgentSession(step.AgentSession)
 		entry.ModelUsage = toStepModelUsage(step.ModelUsage)
 		if step.Foreach {
-			entry.ForeachParent = ptrOf(logpath.ForeachNestedParent(itemDir, item, step.Name, bodyStepNames(record)))
+			entry.ForeachParent = ptrOf(logpath.ForeachNestedParent(loc.dir, loc.path, step.Name, bodyStepNames(record)))
 		}
 		steps = append(steps, entry)
 	}
 	result := api.ForeachItem{
-		Item:        item,
+		Item:        loc.path,
 		Index:       record.Index,
 		Key:         record.Key,
 		Status:      api.NodeStatus(record.Status),
@@ -572,25 +572,28 @@ func bodyStepNames(record ir.ForeachItemStatus) []string {
 	return names
 }
 
-// foreachItemRecord reads an item's record and returns the item directory
-// its body logs live in.
-func (a *API) foreachItemRecord(node foreachStep, item string) (string, string, ir.ForeachItemStatus, error) {
+type foreachItemLocation struct {
+	dir  string // Directory containing the status and body logs.
+	path string // Canonical item path returned to the client.
+}
+
+func (a *API) foreachItemRecord(node foreachStep, item string) (foreachItemLocation, ir.ForeachItemStatus, error) {
 	var record ir.ForeachItemStatus
 	stepDir := foreachStepDir(node)
 	if stepDir == "" {
-		return "", "", record, errForeachItemNotFound
+		return foreachItemLocation{}, record, errForeachItemNotFound
 	}
 	itemDir, path, err := logpath.ResolveForeachItem(stepDir, item)
 	if err != nil {
-		return "", "", record, invalidForeachPath(err)
+		return foreachItemLocation{}, record, invalidForeachPath(err)
 	}
 	if err := readJSONFile(filepath.Join(itemDir, logpath.ForeachItemStatusFile), &record); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", "", record, errForeachItemNotFound
+			return foreachItemLocation{}, record, errForeachItemNotFound
 		}
-		return "", "", record, err
+		return foreachItemLocation{}, record, err
 	}
-	return itemDir, path, record, nil
+	return foreachItemLocation{dir: itemDir, path: path}, record, nil
 }
 
 // foreachBodyStep finds a body step by name, or by ID for convenience.
@@ -618,7 +621,7 @@ func foreachBodyLogPath(itemDir, name string) string {
 }
 
 func (a *API) foreachBodyLogFile(node foreachStep, item, bodyStepName string, stream *api.Stream) (string, error) {
-	itemDir, _, record, err := a.foreachItemRecord(node, item)
+	loc, record, err := a.foreachItemRecord(node, item)
 	if err != nil {
 		return "", err
 	}
@@ -633,7 +636,7 @@ func (a *API) foreachBodyLogFile(node foreachStep, item, bodyStepName string, st
 	if name == "" {
 		return "", errForeachItemNotFound
 	}
-	return foreachBodyLogPath(itemDir, name), nil
+	return foreachBodyLogPath(loc.dir, name), nil
 }
 
 func (a *API) readForeachStepLog(node foreachStep, item, bodyStepName string, stream *api.Stream, options fileutil.LogReadOptions) (api.Log, error) {
