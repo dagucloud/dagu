@@ -547,8 +547,8 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		return
 	}
 
-	// If we get here without message_stop, still signal completion
-	events <- done()
+	// Stream ended before message_stop; treat as an unexpected closure.
+	events <- llm.StreamEvent{Error: llm.WrapError(providerName, llm.ErrStreamClosed), Done: true}
 }
 
 // streamErrorStatus returns the HTTP status the API uses for an error type,

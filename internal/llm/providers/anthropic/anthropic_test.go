@@ -621,3 +621,24 @@ func TestStreamResponse_ErrorEventType(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamResponse_PrematureEOF(t *testing.T) {
+	t.Parallel()
+
+	stream := `data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}` + "\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var got []llm.StreamEvent
+	for event := range events {
+		got = append(got, event)
+	}
+
+	require.Len(t, got, 2)
+	assert.Equal(t, "partial", got[0].Delta)
+	assert.True(t, got[1].Done)
+	require.ErrorIs(t, got[1].Error, llm.ErrStreamClosed)
+	assert.True(t, llm.IsRetryable(got[1].Error))
+}

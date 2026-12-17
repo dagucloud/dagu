@@ -372,7 +372,11 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		return
 	}
 
-	// If we get here without [DONE], still signal completion
+	if finishReason == "" {
+		events <- llm.StreamEvent{Error: llm.WrapError(providerName, llm.ErrStreamClosed), Done: true}
+		return
+	}
+
 	events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
 }
 
