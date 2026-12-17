@@ -252,7 +252,7 @@ admins:
 | `bound_hosts` | Hosts added beyond the services' presets that may receive the token. Required for `oauth2` |
 | `resource` | MCP connections: the canonical server URL (RFC 8707) |
 | `allow_token_export` | Admin opt-in for the `connection` secret provider. Off by default |
-| `holder` | Who keeps the tokens: `local`, this server. `cloud`, a connection Dagu Cloud keeps, which this server reads but does not change ([RFC 034](034-cloud-held-connections.md)). The app's `kind` says who owns the client; `holder` says who keeps the tokens |
+| `holder` | Who keeps the tokens: `local`, this server. `cloud`, a connection Dagu Cloud keeps, which this server reads but does not change ([RFC 034](034-cloud-held-connections.md)); only `github` uses it so far ([RFC 037](037-github-connections.md)). The app's `kind` says who owns the client; `holder` says who keeps the tokens |
 
 The token state record (`<data_dir>/connection-tokens/`) is written only by
 the `connection` package: the connect flow and the token broker.
@@ -981,7 +981,7 @@ Dagu Cloud's part has two layers. This RFC reserves room for both.
 | Layer | Client owned by | Tokens kept by | In this RFC |
 | --- | --- | --- | --- |
 | Hosted app | Dagu | Each server | Reserved: app `kind: hosted` |
-| Cloud-held connection | The user or Dagu | Dagu Cloud | Specified by [RFC 034](034-cloud-held-connections.md): connection `holder: cloud` |
+| Cloud-held connection | The user or Dagu | Dagu Cloud | Specified by [RFC 034](034-cloud-held-connections.md), and for GitHub by [RFC 037](037-github-connections.md): connection `holder: cloud` |
 
 **Cloud-held connections** suit a team that runs several servers. Today each
 server connects on its own, so a team with five servers consents five times,
