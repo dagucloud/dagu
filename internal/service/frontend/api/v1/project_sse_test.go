@@ -297,6 +297,43 @@ func TestProjectParam_SSERereadsRunsMissedUnwatched(t *testing.T) {
 	assert.Contains(t, activityRunIDs(&current.Dags[0].Activity), missed.DagRunId)
 }
 
+// The notices of every project tell of a run of a project that no stream
+// watches, naming its project, and leave out the projects the caller
+// cannot see, whatever project the stream serves (RFC 033 "Notifications").
+func TestProjectParam_SSENoticesOfEveryProject(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	succeeded := func(details api.DAGRunDetails) bool { return details.Status == api.Status(ir.Succeeded) }
+	const topic = "dagrunnotices:allprojects"
+	viewer := createAPIKey(t, server, token, newProjectAPIKeyRequest("payments-viewer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+
+	_, every := openStream(t, server, token, streamQuery("", topic))
+	_, payments := openStream(t, server, viewer.Key, streamQuery("payments", topic))
+	nextFrame(t, every, topicMessage(topic, "changes"))
+	nextFrame(t, payments, topicMessage(topic, "changes"))
+
+	infra := startProjectRun(t, server, token, "infra", "report", succeeded)
+	notices := noticesOf(t, nextFrame(t, every, topicMessage(topic, infra.DagRunId)))
+	require.NotEmpty(t, notices.Changes)
+	assert.Equal(t, infra.DagRunId, notices.Changes[0].Run.DagRunId)
+	assert.Equal(t, "infra", notices.Changes[0].Project)
+
+	paid := startProjectRun(t, server, token, "payments", "etl", succeeded)
+	frame := nextFrame(t, payments, topicMessage(topic, paid.DagRunId))
+	assert.NotContains(t, frame.data, infra.DagRunId)
+}
+
+// noticesOf returns the notices of runs that frame carries.
+func noticesOf(t *testing.T, frame sseFrame) api.DAGRunNotices {
+	t.Helper()
+	var message struct {
+		Payload api.DAGRunNotices `json:"payload"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(frame.data), &message))
+	return message.Payload
+}
+
 // projectActivity reads the activity over the last hour of the DAG of
 // fileName in the project.
 func projectActivity(t *testing.T, server test.Server, token, projectName, fileName string) api.DAGListActivityPage {

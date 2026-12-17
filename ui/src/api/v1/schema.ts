@@ -1343,7 +1343,9 @@ export interface paths {
          *     changes with a later `changedAt` than the last one it saw. The
          *     `dagrunnotices:all` topic of the stream gives the same list as runs
          *     change. Runs of service DAGs are left out. The list is of the project
-         *     that `project` names.
+         *     that `project` names. The `dagrunnotices:allprojects` topic merges
+         *     the lists of every project that the caller can see, the latest 100,
+         *     and a client compares `changedAt` within each project.
          *
          */
         get: operations["getDAGRunNotices"];

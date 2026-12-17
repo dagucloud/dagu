@@ -66,7 +66,8 @@ type TopicType string
 //   - TopicTypeQueues: URL query string
 //   - TopicTypeDAGsList: URL query string (e.g., "page=1&perPage=100&name=mydag")
 //   - TopicTypeDAGRunChanges: "all", its only identifier
-//   - TopicTypeDAGRunNotices: "all", its only identifier
+//   - TopicTypeDAGRunNotices: "all" for the runs of the stream's project,
+//     or "allprojects" for those of every project the subscriber can see
 //   - TopicTypeServiceDAGs: URL query string (e.g., "workspace=ops")
 //   - TopicTypeWikiPage: Wiki page path (e.g., "runbooks/deployment")
 //   - TopicTypeWikiTree: URL query string (e.g., "page=1&perPage=200")

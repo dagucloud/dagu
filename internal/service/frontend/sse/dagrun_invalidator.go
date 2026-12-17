@@ -274,6 +274,7 @@ func handleDAGRunEvents(w runWakes, events []*eventstore.Event, serviceDAGs Serv
 	if len(changes) > 0 {
 		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunChanges)
 		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunNotices)
+		w.mux.WakeTopicType(EveryProjectScope, TopicTypeDAGRunNotices)
 	}
 	if len(events) == 0 {
 		return
