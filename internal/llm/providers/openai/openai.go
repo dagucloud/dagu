@@ -82,8 +82,12 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	if reasoningContent == "" {
 		reasoningContent = choice.Message.Reasoning
 	}
+	content := choice.Message.Content
+	if content == "" {
+		content = choice.Message.Refusal
+	}
 	result := &llm.ChatResponse{
-		Content:          choice.Message.Content,
+		Content:          content,
 		ReasoningContent: reasoningContent,
 		FinishReason:     choice.FinishReason,
 		Usage:            resp.Usage.LLM(),
@@ -298,8 +302,12 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			if chunk.Choices[0].FinishReason != "" {
 				finishReason = chunk.Choices[0].FinishReason
 			}
-			if chunk.Choices[0].Delta.Content != "" {
-				events <- llm.StreamEvent{Delta: chunk.Choices[0].Delta.Content}
+			delta := chunk.Choices[0].Delta.Content
+			if delta == "" {
+				delta = chunk.Choices[0].Delta.Refusal
+			}
+			if delta != "" {
+				events <- llm.StreamEvent{Delta: delta}
 			}
 		}
 	}
@@ -382,6 +390,7 @@ type chatCompletionResponse struct {
 type responseMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	Refusal string `json:"refusal,omitempty"`
 	// Reasoning is the field name used by some providers (e.g. Moonshot/KIMI via OpenCode)
 	// in their response. We capture it and echo it back as reasoning_content on the next turn.
 	Reasoning        string     `json:"reasoning,omitempty"`
@@ -401,6 +410,7 @@ type streamChunk struct {
 		Delta struct {
 			Role    string `json:"role,omitempty"`
 			Content string `json:"content,omitempty"`
+			Refusal string `json:"refusal,omitempty"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason,omitempty"`
 	} `json:"choices"`

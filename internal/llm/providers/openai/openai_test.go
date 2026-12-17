@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/llm/llmtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -164,4 +165,59 @@ func TestStreamResponse_PreservesFinishReason(t *testing.T) {
 	}
 	require.NotNil(t, doneEvent)
 	assert.Equal(t, "length", doneEvent.FinishReason)
+}
+
+func TestChat_RefusalFallback(t *testing.T) {
+	t.Parallel()
+
+	server := &llmtest.Server{
+		Path: defaultChatEndpoint,
+		Responses: []string{
+			`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":"I cannot assist with that."},"finish_reason":"stop"}]}`,
+			`{"choices":[{"index":0,"message":{"role":"assistant","content":"Allowed response","refusal":"ignored"},"finish_reason":"stop"}]}`,
+		},
+	}
+	provider, err := New(llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	req := &llm.ChatRequest{
+		Model:    "gpt-4o",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "test"}},
+	}
+
+	resp, err := provider.Chat(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "I cannot assist with that.", resp.Content)
+	assert.Equal(t, "stop", resp.FinishReason)
+
+	resp2, err := provider.Chat(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "Allowed response", resp2.Content)
+}
+
+func TestStreamResponse_RefusalFallback(t *testing.T) {
+	t.Parallel()
+
+	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"refusal\":\"I cannot \"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"assist with that.\"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: [DONE]\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var content strings.Builder
+	var doneEvent *llm.StreamEvent
+	for event := range events {
+		require.NoError(t, event.Error)
+		content.WriteString(event.Delta)
+		if event.Done {
+			e := event
+			doneEvent = &e
+		}
+	}
+	require.NotNil(t, doneEvent)
+	assert.Equal(t, "I cannot assist with that.", content.String())
+	assert.Equal(t, "stop", doneEvent.FinishReason)
 }
