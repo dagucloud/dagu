@@ -245,6 +245,7 @@
   "notifications.mutedHint": "Ces workflows et projets de ce profil n’envoient aucune notification.",
   "notifications.mutedNone": "Rien n’est en sourdine. La notification d’une exécution permet de mettre en sourdine son workflow ou son projet.",
   "notifications.workflow": "Workflow",
+  "notifications.workflowIn": "Workflow dans {project}",
   "notifications.project": "Projet",
   "notifications.unmuteName": "Réactiver {name}",
   "settings.keyboard": "Clavier",

@@ -245,6 +245,7 @@
   "notifications.mutedHint": "These workflows and projects of this profile send no notifications.",
   "notifications.mutedNone": "Nothing is muted. The notification of a run offers to mute its workflow or project.",
   "notifications.workflow": "Workflow",
+  "notifications.workflowIn": "Workflow in {project}",
   "notifications.project": "Project",
   "notifications.unmuteName": "Unmute {name}",
   "settings.keyboard": "Keyboard",

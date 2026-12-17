@@ -28,7 +28,7 @@ const MAX_HEALTH_SIZE: u64 = 64 << 10;
 /// The longest error reply that the app reads for its own requests.
 pub(super) const MAX_ERROR_SIZE: u64 = 64 << 10;
 /// The most bytes that the run activity takes, which lists a few hundred
-/// runs at most.
+/// runs at most, or the list of projects.
 const MAX_ACTIVITY_SIZE: u64 = 1 << 20;
 /// A profile ID is the hexadecimal SHA-256 of the profile.
 const PROFILE_ID_LENGTH: usize = 64;
@@ -55,6 +55,8 @@ const PAUSE_REASON: &str = "Paused from Dagu Desktop";
 /// The route of the run activity of the last 24 hours without the runs of
 /// service DAGs, as the web UI reads it.
 const RUN_ACTIVITY: &str = "dag-run-activity?excludeServiceDAGRuns=true&hours=24";
+/// The route of the projects that the caller can see.
+const PROJECTS: &str = "projects";
 /// The route of the server's event stream, which carries the topics that
 /// a request names.
 const EVENT_STREAM: &str = "events/stream";
@@ -455,14 +457,22 @@ impl Locator {
         Ok(pause.paused)
     }
 
-    /// Reads the run activity of the last 24 hours as the desktop user,
-    /// without the runs of service DAGs.
-    pub(crate) fn run_activity<T: DeserializeOwned>(&self) -> Result<T, String> {
+    /// Reads the run activity of the last 24 hours of the project as the
+    /// desktop user, without the runs of service DAGs.
+    pub(crate) fn run_activity<T: DeserializeOwned>(&self, project: &str) -> Result<T, String> {
+        let project = utf8_percent_encode(project, NON_ALPHANUMERIC);
+        self.read_api(&format!("{RUN_ACTIVITY}&project={project}"))
+    }
+
+    /// Reads the projects that the desktop user can see.
+    pub(crate) fn projects<T: DeserializeOwned>(&self) -> Result<T, String> {
+        self.read_api(PROJECTS)
+    }
+
+    /// Reads the route of the REST API as the desktop user.
+    fn read_api<T: DeserializeOwned>(&self, route: &str) -> Result<T, String> {
         let connection = self.connect().map_err(|err| err.0)?;
-        let target = format!(
-            "{}/{RUN_ACTIVITY}",
-            connection.api_path.trim_end_matches('/')
-        );
+        let target = format!("{}/{route}", connection.api_path.trim_end_matches('/'));
         let (status, reply) = exchange_up_to(
             &connection.socket,
             "GET",

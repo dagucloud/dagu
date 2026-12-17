@@ -419,8 +419,8 @@ fn runs_menu(
     let submenu = Submenu::new(app, format!("{label} ({})", runs.len()), true)?;
     for run in runs.iter().take(MAX_LISTED_RUNS) {
         let text = match &run.failed_step {
-            Some(step) => format!("{} — {step}", run.name),
-            None => run.name.clone(),
+            Some(step) => format!("{} — {step}", run.label),
+            None => run.label.clone(),
         };
         // A menu reads & as the mark of a mnemonic, and && as an &.
         let text = text.replace('&', "&&");
@@ -449,6 +449,7 @@ fn runs_menu(
 /// approval.
 fn run_item(run: &Run, approval: bool) -> String {
     let target = Target::Run {
+        project: run.project.clone(),
         name: run.name.clone(),
         dag_run_id: run.dag_run_id.clone(),
         approval,
@@ -949,7 +950,9 @@ mod tests {
     #[test]
     fn a_run_item_opens_its_run() {
         let run = Run {
+            project: "ops".to_owned(),
             name: "etl-daily".to_owned(),
+            label: "etl-daily (Operations)".to_owned(),
             dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
             failed_step: Some("load".to_owned()),
         };
@@ -957,6 +960,7 @@ mod tests {
         assert_eq!(
             item_target(&run_item(&run, true)),
             Some(Target::Run {
+                project: "ops".to_owned(),
                 name: "etl-daily".to_owned(),
                 dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
                 approval: true,

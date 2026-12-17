@@ -87,9 +87,6 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-/// The project whose runs the app follows (crate::runs). A link names it, so
-/// that the UI opens the run there whichever project the user chose.
-const RUN_PROJECT: &str = "default";
 /// The node whose runs the app follows. A run link names it, so that the UI
 /// reads the run there whichever node the user chose.
 const RUN_NODE: &str = "local";
@@ -295,13 +292,22 @@ pub(crate) fn show(app: &AppHandle) {
     }
 }
 
-/// Shows the page of the run dag_run_id of the DAG name in the window of
-/// Dagu, at its approval with approval.
-pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str, approval: bool) {
+/// Shows the page of the run dag_run_id of the DAG name of the project in
+/// the window of Dagu, at its approval with approval. The link names the
+/// project, so that the UI opens the run there whichever project the user
+/// chose.
+pub(crate) fn show_run(
+    app: &AppHandle,
+    project: &str,
+    name: &str,
+    dag_run_id: &str,
+    approval: bool,
+) {
     let mut page = format!(
-        "/dag-runs/{}/{}?project={RUN_PROJECT}&remoteNode={RUN_NODE}",
+        "/dag-runs/{}/{}?project={}&remoteNode={RUN_NODE}",
         utf8_percent_encode(name, PATH_SEGMENT),
-        utf8_percent_encode(dag_run_id, PATH_SEGMENT)
+        utf8_percent_encode(dag_run_id, PATH_SEGMENT),
+        utf8_percent_encode(project, NON_ALPHANUMERIC)
     );
     if approval {
         page.push_str(&format!("&tab={APPROVAL_TAB}"));
@@ -309,11 +315,12 @@ pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str, approval: 
     show_page(app, &page);
 }
 
-/// Shows the activity of Dagu, which lists the runs that need the user.
+/// Shows the activity of Dagu, which lists the runs that need the user, in
+/// the project that the user last chose.
 pub(crate) fn show_activity(app: &AppHandle) {
     // The overview at / opens the tab the user last chose, which may not
     // list runs.
-    show_page(app, &format!("/dashboard?project={RUN_PROJECT}"));
+    show_page(app, "/dashboard");
 }
 
 /// Shows page, a path under the base path of the server, in the window of
