@@ -245,6 +245,7 @@
   "notifications.mutedHint": "此配置文件中的以下工作流和项目不会发送通知。",
   "notifications.mutedNone": "没有已静音的内容。可在运行的通知中将其工作流或项目静音。",
   "notifications.workflow": "工作流",
+  "notifications.workflowIn": "{project} 中的工作流",
   "notifications.project": "项目",
   "notifications.unmuteName": "取消 {name} 的静音",
   "settings.keyboard": "键盘",

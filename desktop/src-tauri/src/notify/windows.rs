@@ -228,7 +228,7 @@ mod tests {
             title: "<etl> & \"co\" failed".to_owned(),
             body: String::new(),
             target: Target::Dagu,
-            actions: Action::mutes("0b1c", "etl", Some(("ops", "Ops & Co"))),
+            actions: Action::mutes("0b1c", ("ops", "Ops & Co"), "etl"),
         };
         let content = XmlDocument::new().unwrap();
         content.LoadXml(&HSTRING::from(xml(&notice))).unwrap();

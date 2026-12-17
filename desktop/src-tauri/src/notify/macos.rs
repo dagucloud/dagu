@@ -334,6 +334,7 @@ mod tests {
     #[test]
     fn the_id_of_a_notice_names_its_target() {
         let run = Target::Run {
+            project: "ops".to_owned(),
             name: "etl".to_owned(),
             dag_run_id: "0193a".to_owned(),
             approval: true,
@@ -359,7 +360,7 @@ mod tests {
             title: String::new(),
             body: String::new(),
             target: Target::Dagu,
-            actions: Action::mutes("0b1c", "etl", Some(("ops", "Ops & Co"))),
+            actions: Action::mutes("0b1c", ("ops", "Ops & Co"), "etl"),
         };
         let info = user_info(&notice);
         for action in &notice.actions {

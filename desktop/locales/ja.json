@@ -245,6 +245,7 @@
   "notifications.mutedHint": "このプロファイルの次のワークフローとプロジェクトは通知しません。",
   "notifications.mutedNone": "ミュート中のものはありません。実行の通知から、そのワークフローやプロジェクトをミュートできます。",
   "notifications.workflow": "ワークフロー",
+  "notifications.workflowIn": "{project} のワークフロー",
   "notifications.project": "プロジェクト",
   "notifications.unmuteName": "{name} のミュートを解除",
   "settings.keyboard": "キーボード",

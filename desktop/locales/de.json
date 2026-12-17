@@ -245,6 +245,7 @@
   "notifications.mutedHint": "Diese Abläufe und Projekte dieses Profils senden keine Benachrichtigungen.",
   "notifications.mutedNone": "Nichts ist stummgeschaltet. In der Benachrichtigung eines Laufs kannst du seinen Ablauf oder sein Projekt stummschalten.",
   "notifications.workflow": "Ablauf",
+  "notifications.workflowIn": "Ablauf in {project}",
   "notifications.project": "Projekt",
   "notifications.unmuteName": "Stummschaltung von {name} aufheben",
   "settings.keyboard": "Tastatur",

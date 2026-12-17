@@ -143,7 +143,8 @@
   element('notified').addEventListener('click', (event) => {
     const button = event.target.closest('[data-unmute]');
     if (!button) return;
-    const source = { kind: button.dataset.unmute, name: button.dataset.name };
+    const { unmute: kind, project, name } = button.dataset;
+    const source = kind === 'workflow' ? { kind, project, name } : { kind, name };
     run(
       'set_muted',
       { source, muted: false },
