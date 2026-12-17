@@ -600,3 +600,43 @@ func (in *instance) catalog(t *testing.T, key string) []string {
 	}
 	return ids
 }
+
+// TestStreamingMessage proves Spec 111 "SendStreamingMessage": the card
+// advertises streaming, and a streaming message runs the DAG and streams the
+// task, then the outputs artifact, then the completed status, with
+// stream_progress off or on. The DAG has no ACP step, so no tool data appears.
+func TestStreamingMessage(t *testing.T) {
+	t.Parallel()
+	publications := map[string]string{
+		"progress off": "dag: hello\ntext_param: PROMPT\n",
+		"progress on":  "dag: hello\ntext_param: PROMPT\nstream_progress: true\n",
+	}
+	for name, publication := range publications {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			home := newHome(t)
+			writeFile(t, home, "dags/a2a/hello.yaml", publication)
+			in := startIn(t, home, true)
+			in.login(t)
+			key := in.key(t, "agent", "a2a")
+
+			code, card := in.do(t, http.MethodGet, "/a2a/agents/hello/.well-known/agent-card.json", key, "")
+			require.Equal(t, http.StatusOK, code, card)
+			require.Contains(t, card, `"streaming":true`)
+
+			request, err := json.Marshal(map[string]any{
+				"jsonrpc": "2.0", "id": 1, "method": "SendStreamingMessage",
+				"params": message("s1", map[string]any{"PROMPT": "hi"}),
+			})
+			require.NoError(t, err)
+			code, stream := in.do(t, http.MethodPost, "/a2a/agents/hello", key, string(request))
+
+			require.Equal(t, http.StatusOK, code, stream)
+			require.Contains(t, stream, `"outputs"`)
+			completed := strings.LastIndex(stream, "TASK_STATE_COMPLETED")
+			require.Positive(t, completed, stream)
+			require.Greater(t, completed, strings.Index(stream, `"outputs"`), "the artifact precedes the terminal status")
+			require.NotContains(t, stream, "toolCall")
+		})
+	}
+}
