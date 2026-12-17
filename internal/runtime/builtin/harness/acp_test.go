@@ -39,8 +39,8 @@ func TestACPAgent(_ *testing.T) {
 	}
 	mode := os.Args[marker+1]
 	// config-quiet is config whose set_config_option responses carry no options.
-	quiet := mode == "config-quiet"
-	if quiet {
+	quiet, empty := mode == "config-quiet", mode == "config-empty"
+	if quiet || empty {
 		mode = "config"
 	}
 	send := func(value any) { _ = json.NewEncoder(os.Stdout).Encode(value) }
@@ -52,6 +52,9 @@ func TestACPAgent(_ *testing.T) {
 		options := []any{map[string]any{"type": "select", "id": "model", "name": "Model", "currentValue": model, "options": []any{
 			map[string]any{"value": "small", "name": "Small"}, map[string]any{"value": "big", "name": "Big"},
 		}}}
+		options = append(options, map[string]any{"type": "select", "id": "budget", "name": "Budget", "currentValue": "8192", "options": []any{
+			map[string]any{"value": "001", "name": "One"}, map[string]any{"value": "1.0", "name": "Float"}, map[string]any{"value": "8192", "name": "Big"},
+		}})
 		if model == "big" {
 			options = append(options, map[string]any{"type": "select", "id": "thought_level", "name": "Thought", "currentValue": "low", "options": []any{
 				map[string]any{"value": "low", "name": "Low"}, map[string]any{"value": "high", "name": "High"},
@@ -101,6 +104,10 @@ func TestACPAgent(_ *testing.T) {
 			}
 			sid = params.SessionID
 			_ = os.WriteFile("loaded", []byte(sid), 0o600)
+			if mode == "slow-load" {
+				_ = os.WriteFile("loading", nil, 0o600)
+				time.Sleep(time.Minute)
+			}
 			chunk("history:old turn;")
 			loaded := map[string]any{}
 			if mode == "config" {
@@ -181,6 +188,10 @@ func TestACPAgent(_ *testing.T) {
 			}
 			if quiet {
 				respond(map[string]any{})
+				continue
+			}
+			if empty {
+				respond(map[string]any{"configOptions": []any{}})
 				continue
 			}
 			respond(map[string]any{"configOptions": configOptions()})
@@ -354,6 +365,88 @@ func TestACPSessionNoFallback(t *testing.T) {
 	require.NotContains(t, stderr.String(), "trying fallback")
 }
 
+// A numeric-looking session ID reaches the agent verbatim.
+func TestACPSessionNumericID(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("echo", "001")
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(ctx), stderr.String())
+	loaded, err := os.ReadFile(filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+	require.NoError(t, err)
+	require.Equal(t, "001", string(loaded))
+}
+
+// A DAG-level session inherited by a step whose provider resolves to a local
+// ACP agent is dropped; the explicit session of a step is loaded.
+func TestACPInheritedSessionDropped(t *testing.T) {
+	t.Parallel()
+	for _, inherited := range []bool{true, false} {
+		step, dag := acpSessionStep("echo", "prev")
+		if inherited {
+			step.ExecutorConfig.Metadata = map[string]any{ir.HarnessInheritedOptionsKey: []string{"session"}}
+		}
+		ctx := newHarnessTestContext(t, dag, step)
+		exec, err := newHarness(ctx, step)
+		require.NoError(t, err)
+		var out, stderr bytes.Buffer
+		exec.SetStdout(&out)
+		exec.SetStderr(&stderr)
+		require.NoError(t, exec.Run(ctx), stderr.String())
+		loaded, err := os.ReadFile(filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+		if inherited {
+			require.ErrorIs(t, err, os.ErrNotExist)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, "prev", string(loaded))
+	}
+}
+
+// An invalid session_config must not start a fallback provider.
+func TestACPSessionConfigParseNoFallback(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("config", "")
+	step.ExecutorConfig.Config["session_config"] = map[string]any{"model": "big"}
+	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.ErrorContains(t, exec.Run(ctx), "session_config must be a list")
+	require.NotContains(t, stderr.String(), "trying fallback")
+}
+
+// A stop during session setup cancels the setup, so no prompt is submitted.
+func TestACPStopDuringSetup(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("slow-load", "prev")
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	e := exec.(*harnessExecutor)
+	done := make(chan error, 1)
+	go func() { done <- e.Run(ctx) }()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(e.workDir, "loading"))
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)))
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("ACP setup did not stop")
+	}
+	require.NoFileExists(t, filepath.Join(e.workDir, "prompted"))
+}
+
 // A failed session_config must not start a fallback provider.
 func TestACPSessionConfigNoFallback(t *testing.T) {
 	t.Parallel()
@@ -422,6 +515,8 @@ func TestACPSessionConfig(t *testing.T) {
 		{name: "none", mode: "config", want: "reply:"},
 		{name: "ordered", mode: "config", config: []any{pair("model", "big"), pair("thought_level", "high")}, want: "reply:model=big;thought_level=high;"},
 		{name: "response without options keeps previous", mode: "config-quiet", config: []any{pair("model", "big"), pair("model", "small")}, want: "reply:model=big;model=small;"},
+		{name: "empty response replaces previous", mode: "config-empty", config: []any{pair("model", "big"), pair("model", "small")}, wantError: `"model" is not advertised`},
+		{name: "numeric-looking value verbatim", mode: "config", config: []any{pair("budget", "001"), pair("budget", "1.0")}, want: "reply:budget=001;budget=1.0;"},
 		{name: "later option needs earlier", mode: "config", config: []any{pair("thought_level", "high"), pair("model", "big")}, wantError: `"thought_level" is not advertised`},
 		{name: "unknown id", mode: "config", config: []any{pair("color", "red")}, wantError: `"color" is not advertised`},
 		{name: "unknown value", mode: "config", config: []any{pair("model", "huge")}, wantError: `"model" does not offer value "huge"`},

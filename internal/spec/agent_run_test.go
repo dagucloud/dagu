@@ -664,6 +664,12 @@ func TestAgentRunNeeds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []any{map[string]any{"model": "big"}, map[string]any{"effort": "high"}}, dag.Steps[0].ExecutorConfig.Config["session_config"])
 
+	// null is rejected, an empty list is valid.
+	_, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: null }\n")
+	require.ErrorContains(t, err, "session_config must be a list")
+	_, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: [] }\n")
+	require.NoError(t, err)
+
 	// output_schema is a key of the step itself.
 	for _, schema := range []string{"{ type: object, additionalProperties: false, properties: {} }", "null"} {
 		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    output_schema: "+schema+"\n    with: { provider: aider, prompt: hello }\n")

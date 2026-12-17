@@ -53,7 +53,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	}
 	session, err := takeACPSession(flags)
 	if err != nil {
-		return nil, err
+		return nil, noFallbackError{err}
 	}
 	if policy != "deny" && policy != "allow" {
 		return nil, errors.New("harness: acp_permission must be deny or allow")
@@ -61,7 +61,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	var sessionConfig []acpConfigOption
 	if raw, ok := flags[acpSessionConfigKey]; ok {
 		if sessionConfig, err = parseACPSessionConfig(raw); err != nil {
-			return nil, err
+			return nil, noFallbackError{err}
 		}
 		delete(flags, acpSessionConfigKey)
 	}
@@ -279,9 +279,19 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	client.mu.Unlock()
 	if len(client.config) > 0 {
 		if err := applyACPSessionConfig(ctx, conn, sessionID, options, client.config); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
 			return noFallbackError{err}
 		}
 	}
+	client.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		client.mu.Unlock()
+		return err
+	}
+	client.prompting = true
+	client.mu.Unlock()
 	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	client.mu.Lock()
 	defer client.mu.Unlock()
@@ -312,6 +322,9 @@ type acpHarnessClient struct {
 	err       error
 	cancelled bool
 	finished  bool
+	// prompting is set once the prompt is about to be submitted; a stop before
+	// that cancels the setup instead.
+	prompting bool
 	progress  chan struct{}
 	// load is the session to load, or "" for a new one. loading is set while
 	// the agent replays its history.
@@ -355,7 +368,7 @@ func (e *harnessExecutor) newACPClient(out io.Writer, allow bool) (*acpHarnessCl
 func (c *acpHarnessClient) cancelTurn() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conn == nil || c.finished {
+	if c.conn == nil || c.finished || !c.prompting {
 		return false
 	}
 	if !c.cancelled {

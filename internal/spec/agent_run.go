@@ -310,6 +310,9 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	}
 	run.Session, _, err = src.str("session")
 	add(err)
+	if raw, present := src.raw["session_config"]; present && raw == nil {
+		add(ir.NewValidationError(src.field("session_config"), nil, fmt.Errorf("session_config must be a list of single-key maps, got null")))
+	}
 	add(inheritAgentRunModel(ctx, src, run))
 
 	errs = append(errs, compileAgentRunToolKeys(ctx, src, run, provider)...)
