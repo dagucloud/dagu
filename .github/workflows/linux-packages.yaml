@@ -2,9 +2,12 @@ name: Linux package repository
 
 # Rebuilds the apt and dnf repository at https://pkg.dagu.sh from the newest
 # releases and uploads it to its R2 bucket, see
-# scripts/ci/linux-package-repo.sh. The release workflow calls it after each
-# release. A manual run republishes the repository, such as after a change to
-# this workflow or to the signing key.
+# scripts/ci/linux-package-repo.sh. It serves every .deb and .rpm that a
+# release carries: dagu and Dagu Desktop. The release workflow calls it after
+# each release. A manual run republishes the repository, such as after a
+# change to this workflow or to the signing key, or after a manual desktop
+# release attached packages. linux-packages-test.yaml checks the repository
+# without publishing it.
 on:
   workflow_call:
   workflow_dispatch:

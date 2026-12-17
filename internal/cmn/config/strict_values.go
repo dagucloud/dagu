@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -9,8 +9,8 @@ import (
 	"sort"
 )
 
-// The blocks untrusted and agent_tools are closed. These helpers read their
-// values and make their error messages. The loader changes no value to make it fit.
+// The block agent_tools is closed. These helpers read its values and make
+// its error messages. The loader changes no value to make it fit.
 
 // showConfigValue shows a raw value in an error message.
 func showConfigValue(value any) string {

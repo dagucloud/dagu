@@ -1,0 +1,10 @@
+labels: [workspace=ops]
+worker_selector:
+  spec094: "true"
+steps:
+  - name: summarize
+    action: chat.completion
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Summarize the release notes.

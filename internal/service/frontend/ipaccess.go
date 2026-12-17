@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
 
 type ipAccessPolicy struct {
@@ -81,8 +82,12 @@ func (p *ipAccessPolicy) middleware(next http.Handler) http.Handler {
 }
 
 // fromTrustedProxy reports whether the request's direct peer is a trusted
-// proxy. With no trusted proxies configured, only loopback peers qualify.
+// proxy. With no trusted proxies configured, only loopback peers qualify. A
+// request on the local socket never does.
 func (p *ipAccessPolicy) fromTrustedProxy(r *http.Request) bool {
+	if auth.FromLocalSocket(r) {
+		return false
+	}
 	peer, err := parseRequestIP(r.RemoteAddr)
 	if err != nil {
 		return false

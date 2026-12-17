@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -6,6 +6,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
@@ -36,6 +38,10 @@ type OutputCoordinator struct {
 	stderrFileName string
 	stderrFile     *os.File
 	stderrWriter   io.Writer
+
+	// agentStreamWriter streams the stream file of an agent.run step when
+	// the logs of the run go to another host. It ends with the step's logs.
+	agentStreamWriter io.WriteCloser
 
 	stdoutRedirectFile   *os.File
 	stdoutRedirectWriter io.Writer
@@ -74,17 +80,6 @@ func (oc *OutputCoordinator) StdoutFile() string {
 	return oc.stdoutFileName
 }
 
-// stderrLog returns the writer of the stderr log of the step, or io.Discard
-// before the setup of the writers.
-func (oc *OutputCoordinator) stderrLog() io.Writer {
-	oc.mu.Lock()
-	defer oc.mu.Unlock()
-	if oc.stderrWriter == nil {
-		return io.Discard
-	}
-	return oc.stderrWriter
-}
-
 func (oc *OutputCoordinator) lock() {
 	oc.mu.Lock()
 }
@@ -112,10 +107,13 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 
 	// Create masker if there are secrets to mask. A step that uses a
 	// connection gets one in any case, so that it can mask tokens minted
-	// while it runs and Google token formats in its logs. So does a step of
-	// a run in which a step can fetch a registry secret while this one runs
-	// (Spec 103).
-	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || rCtx.RunSecrets != nil {
+	// while it runs and Google token formats in its logs, and so does a step
+	// whose CLI uses a model connection, for its relay secret, and a step
+	// with mcp_servers, for the secret of its MCP gateway. So does a step
+	// of a run in which a step can fetch a registry secret while this one
+	// runs (Spec 103).
+	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || usesModelConnection(ctx, data.Step) ||
+		data.Step.MCPServers() != nil || rCtx.RunSecrets != nil {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
@@ -203,6 +201,123 @@ func (oc *OutputCoordinator) maskTokens(text string) string {
 		return text
 	}
 	return oc.tokenMasker.MaskString(text)
+}
+
+// maskChatMessages returns a copy of msgs with the step's secrets and
+// connection tokens masked in each message text and tool-call argument.
+func (oc *OutputCoordinator) maskChatMessages(msgs []ir.LLMMessage) []ir.LLMMessage {
+	oc.mu.Lock()
+	maskers := slices.DeleteFunc([]*masking.Masker{oc.masker, oc.tokenMasker},
+		func(m *masking.Masker) bool { return m == nil })
+	oc.mu.Unlock()
+	if len(msgs) == 0 || len(maskers) == 0 {
+		return msgs
+	}
+	masked := make([]ir.LLMMessage, len(msgs))
+	for i, msg := range msgs {
+		msg.Content = maskText(msg.Content, maskers)
+		msg.ToolCalls = slices.Clone(msg.ToolCalls)
+		for j := range msg.ToolCalls {
+			args := &msg.ToolCalls[j].Function.Arguments
+			*args = maskArguments(*args, maskers)
+		}
+		masked[i] = msg
+	}
+	return masked
+}
+
+// maskArguments masks tool-call arguments. JSON arguments stay JSON, as a
+// later request sends them back to a model: each key, string, and number is
+// masked as decoded, so an escaped spelling cannot hide a secret, and a
+// document in which a secret still spans values becomes {}. Other arguments
+// are masked as text.
+func maskArguments(args string, maskers []*masking.Masker) string {
+	dec := json.NewDecoder(strings.NewReader(args))
+	dec.UseNumber()
+	var doc any
+	if !json.Valid([]byte(args)) || dec.Decode(&doc) != nil {
+		return maskText(args, maskers)
+	}
+	doc, changed := maskJSONValue(doc, maskers)
+	if !changed && !matchesAny(args, maskers) {
+		return args
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return "{}"
+	}
+	masked := strings.TrimSuffix(buf.String(), "\n")
+	if matchesAny(masked, maskers) {
+		return "{}"
+	}
+	return masked
+}
+
+// maskJSONValue masks the keys, strings, and numbers of a decoded JSON value
+// and reports whether any of them changed. A masked number becomes a string.
+func maskJSONValue(v any, maskers []*masking.Masker) (any, bool) {
+	switch v := v.(type) {
+	case string:
+		masked := maskText(v, maskers)
+		return masked, masked != v
+	case json.Number:
+		if masked := maskText(string(v), maskers); masked != string(v) {
+			return masked, true
+		}
+		return v, false
+	case []any:
+		changed := false
+		for i, elem := range v {
+			var c bool
+			v[i], c = maskJSONValue(elem, maskers)
+			changed = changed || c
+		}
+		return v, changed
+	case map[string]any:
+		masked := make(map[string]any, len(v))
+		changed := false
+		var renamed []string
+		for key, elem := range v {
+			var c bool
+			v[key], c = maskJSONValue(elem, maskers)
+			changed = changed || c
+			if maskText(key, maskers) == key {
+				masked[key] = v[key]
+			} else {
+				renamed = append(renamed, key)
+			}
+		}
+		// A masked key that collides with another key gets a numbered name,
+		// so no value is lost and the result does not depend on map order.
+		slices.Sort(renamed)
+		for _, key := range renamed {
+			base := maskText(key, maskers)
+			name := base
+			for n := 2; ; n++ {
+				if _, taken := masked[name]; !taken {
+					break
+				}
+				name = fmt.Sprintf("%s#%d", base, n)
+			}
+			masked[name] = v[key]
+		}
+		return masked, changed || len(renamed) > 0
+	default:
+		return v, false
+	}
+}
+
+func maskText(text string, maskers []*masking.Masker) string {
+	for _, m := range maskers {
+		text = m.MaskString(text)
+	}
+	return text
+}
+
+func matchesAny(text string, maskers []*masking.Masker) bool {
+	return slices.ContainsFunc(maskers, func(m *masking.Masker) bool { return m.Matches(text) })
 }
 
 func (oc *OutputCoordinator) setup(ctx context.Context, data NodeData) (err error) {
@@ -408,7 +523,7 @@ func (oc *OutputCoordinator) closeResources() error {
 	// Log streaming failures are non-fatal - they shouldn't fail an otherwise
 	// successful step execution. Lost logs are unfortunate but acceptable.
 	closedWriters := make(map[io.Writer]bool)
-	for _, w := range []io.Writer{oc.stdoutWriter, oc.stderrWriter, oc.stdoutRedirectWriter, oc.stderrRedirectWriter} {
+	for _, w := range []io.Writer{oc.stdoutWriter, oc.stderrWriter, oc.stdoutRedirectWriter, oc.stderrRedirectWriter, oc.agentStreamWriter} {
 		if w == nil || closedWriters[w] {
 			continue
 		}
@@ -594,6 +709,12 @@ func (oc *OutputCoordinator) setupRemoteWriters(ctx context.Context, data NodeDa
 	}
 	oc.stderrFileName = data.State.Stderr
 
+	// The executor of the step writes the stream, already masked, through
+	// the AgentStreamSaver of the factory.
+	oc.agentStreamWriter = nil
+	if data.Step.AgentRun != nil {
+		oc.agentStreamWriter = factory.NewStepWriter(ctx, stepName, runctx.StreamTypeAgentStream)
+	}
 	return nil
 }
 
@@ -669,10 +790,6 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath s
 		// Keep existing content until an attempt starts, and avoid append mode:
 		// Windows does not allow truncating an append-mode file.
 		open = fileutil.OpenOrCreateFileForRandomWrite
-	} else if untrustedRun(ctx) {
-		open = func(path string) (*os.File, error) {
-			return OpenStepFile(ctx, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
-		}
 	}
 	file, err := open(absFilePath)
 	// Artifact parents are created and validated when the path is resolved.

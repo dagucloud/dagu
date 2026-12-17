@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package chatusage reads the usage objects of OpenAI's chat completions and
@@ -68,6 +68,7 @@ func (u Responses) LLM() llm.Usage {
 	}
 	if u.InputTokensDetails != nil {
 		usage.CachedPromptTokens = u.InputTokensDetails.CachedTokens
+		usage.CacheWritePromptTokens = u.InputTokensDetails.CacheWriteTokens
 	}
 	if u.OutputTokensDetails != nil {
 		usage.ReasoningTokens = u.OutputTokensDetails.ReasoningTokens

@@ -1,11 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React, { useContext, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Pencil } from 'lucide-react';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useCanWriteForWorkspace } from '@/contexts/AuthContext';
+import { useCanManageViews } from '@/contexts/AuthContext';
 import { ViewEditorDialog } from '@/features/views/ViewEditorDialog';
 import { ViewPanel } from '@/features/views/ViewPanel';
 import { PeekHost } from '@/features/peek/PeekHost';
@@ -29,7 +29,7 @@ export default function ViewPage(): React.ReactElement | null {
   const { views, isLoading, error, refresh } = useViews();
   const { ts } = useI18n();
   const view = views.find((v) => v.id === viewId);
-  const canWrite = useCanWriteForWorkspace(view?.workspace ?? '');
+  const canWrite = useCanManageViews(view?.workspace ?? '');
   const [editorOpen, setEditorOpen] = useState(false);
   const { setTitle } = useContext(AppBarContext);
   const viewTitle =

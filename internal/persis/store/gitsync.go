@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -18,8 +18,13 @@ import (
 const gitSyncRecordID = "config"
 
 var (
-	errGitSyncNoEncryptor    = errors.New("git sync store: the server's encryption key is unavailable")
-	errGitSyncURLCredentials = errors.New("git sync store: the repository URL carries credentials; set them as the token instead")
+	errGitSyncNoEncryptor = errors.New("git sync store: the server's encryption key is unavailable")
+	// errGitSyncURLCredentials is a validation error, so the API answers it
+	// as a bad request.
+	errGitSyncURLCredentials = &gitsync.ValidationError{
+		Field:   "repository",
+		Message: "the repository URL carries credentials, which would be stored in plain text; remove them from the URL and set the token or SSH key instead",
+	}
 )
 
 // GitSyncStore keeps a project's git sync settings. Its token, SSH key, and
@@ -39,6 +44,7 @@ type gitSyncRecord struct {
 	InventoryPath string `json:"inventoryPath,omitempty"`
 
 	AuthType         string `json:"authType,omitempty"`
+	AuthConnection   string `json:"authConnection,omitempty"`
 	TokenEnc         string `json:"tokenEnc,omitempty"`
 	SSHKeyEnc        string `json:"sshKeyEnc,omitempty"`
 	SSHPassphraseEnc string `json:"sshPassphraseEnc,omitempty"`
@@ -52,7 +58,8 @@ type gitSyncRecord struct {
 }
 
 // NewGitSyncStore returns the git sync settings kept in col, whose
-// credentials enc encrypts. A nil enc refuses settings with credentials.
+// credentials enc encrypts. A nil enc refuses settings with credentials,
+// and keeps stored settings that hold credentials as they are.
 func NewGitSyncStore(col persis.Collection, enc *crypto.Encryptor) *GitSyncStore {
 	return &GitSyncStore{rec: NewSingleRecord[gitSyncRecord](col, gitSyncRecordID), enc: enc}
 }
@@ -76,7 +83,7 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 		Path:          rec.Path,
 		PushEnabled:   rec.PushEnabled,
 		InventoryPath: rec.InventoryPath,
-		Auth:          gitsync.AuthConfig{Type: rec.AuthType},
+		Auth:          gitsync.AuthConfig{Type: rec.AuthType, Connection: rec.AuthConnection},
 		AutoSync: gitsync.AutoSyncConfig{
 			Enabled:   rec.AutoSyncEnabled,
 			OnStartup: rec.AutoSyncOnStartup,
@@ -105,20 +112,34 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 
 // Save replaces the stored settings with cfg. SSHKeyPath is not stored: a
 // project's SSH key is kept in the store, not read from the server's disk.
-// It refuses an HTTP or HTTPS repository URL that carries credentials,
-// which would be stored in plain text.
+// It refuses a repository URL that carries credentials, which would be
+// stored in plain text: user information in an HTTP or HTTPS URL, which
+// may be a token, or a password in any other URL.
 func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 	repo := cfg.Repository
-	if !strings.Contains(repo, "://") && !strings.HasPrefix(repo, "git@") {
+	scpLike := gitsync.IsSCPLike(repo)
+	if !strings.Contains(repo, "://") && !scpLike {
 		// A clone takes a URL without a scheme as an HTTPS one.
 		repo = "https://" + repo
 	}
 	u, parseErr := url.Parse(repo)
 	isHTTP := strings.HasPrefix(strings.ToLower(repo), "http://") || strings.HasPrefix(strings.ToLower(repo), "https://")
-	// Credentials need an @; a URL that does not parse, such as a local
-	// Windows path taken as one, carries none without it.
-	if isHTTP && ((parseErr == nil && u.User != nil) || (parseErr != nil && strings.Contains(repo, "@"))) {
+	switch {
+	case scpLike:
+		// An scp-like URL names an SSH user and no password.
+	case parseErr != nil:
+		// Credentials need an @; a URL that does not parse, such as a
+		// local Windows path taken as one, carries none without it.
+		if strings.Contains(repo, "@") {
+			return errGitSyncURLCredentials
+		}
+	case u.User == nil:
+	case isHTTP:
 		return errGitSyncURLCredentials
+	default:
+		if _, ok := u.User.Password(); ok {
+			return errGitSyncURLCredentials
+		}
 	}
 	rec := gitSyncRecord{
 		Enabled:           cfg.Enabled,
@@ -128,11 +149,24 @@ func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 		PushEnabled:       cfg.PushEnabled,
 		InventoryPath:     cfg.InventoryPath,
 		AuthType:          cfg.Auth.Type,
+		AuthConnection:    cfg.Auth.Connection,
 		AutoSyncEnabled:   cfg.AutoSync.Enabled,
 		AutoSyncOnStartup: cfg.AutoSync.OnStartup,
 		AutoSyncInterval:  cfg.AutoSync.Interval,
 		AuthorName:        cfg.Commit.AuthorName,
 		AuthorEmail:       cfg.Commit.AuthorEmail,
+	}
+	if s.enc == nil {
+		// Without the key, the stored credentials cannot be read, so a
+		// save would lose them, also one that leaves them alone.
+		var stored gitSyncRecord
+		found, err := s.rec.Load(ctx, &stored)
+		if err != nil {
+			return fmt.Errorf("git sync store: load: %w", err)
+		}
+		if found && (stored.TokenEnc != "" || stored.SSHKeyEnc != "" || stored.SSHPassphraseEnc != "") {
+			return errGitSyncNoEncryptor
+		}
 	}
 	var err error
 	for _, field := range []struct {

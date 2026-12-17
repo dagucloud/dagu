@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -373,6 +373,18 @@ describe('DAGStatus', () => {
     expect(screen.getByRole('button', { name: 'Retry resume' })).toBeVisible();
     rerender(dagStatusView({ ...pendingRun }, 'local', true));
     expect(screen.getByText('Approval saved; resume failed.')).toBeVisible();
+    rerender(
+      dagStatusView(
+        {
+          ...pendingRun,
+          status: Status.Queued,
+          approvalResumePending: true,
+        },
+        'local',
+        true
+      )
+    );
+    expect(screen.getByRole('button', { name: 'Retry resume' })).toBeVisible();
     rerender(
       dagStatusView(
         {

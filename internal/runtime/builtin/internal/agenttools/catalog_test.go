@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agenttools
@@ -16,7 +16,6 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -351,45 +350,13 @@ func TestExecuteToolCallsRefusesFixedInput(t *testing.T) {
 	}
 }
 
-// The check of model inputs counts only the inputs that the model sets. A
-// fixed input can reach a command, and an input that the model sets cannot.
-func TestBuildToolRegistryChecksOnlyModelInputs(t *testing.T) {
-	t.Parallel()
-
-	const params = "name: tool\nparams:\n  - name: TARGET\n    type: string\n  - name: Q\n    type: string\n"
-	for name, tc := range map[string]struct {
-		run    string
-		params map[string]ir.ToolParam
-		want   string
-	}{
-		"fixed input in a command": {"echo ${params.TARGET}", map[string]ir.ToolParam{"TARGET": {Value: "prod"}}, ""},
-		"open input in a command":  {"echo ${params.TARGET}", nil, "refers to ${params.TARGET}"},
-		"from_ai input":            {"echo ${params.TARGET}", map[string]ir.ToolParam{"TARGET": {FromAI: true}}, "refers to ${params.TARGET}"},
-		"model input beside fixed": {"echo ${params.Q}", map[string]ir.ToolParam{"TARGET": {Value: "prod"}}, "refers to ${params.Q}"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			tool, err := spec.LoadYAML(context.Background(), []byte(params+"steps:\n  - id: s\n    run: "+tc.run+"\n"))
-			require.NoError(t, err)
-			entry := dagEntry("tool")
-			entry.Params = tc.params
-			_, err = BuildToolRegistry(catalogContext(t, map[string]*ir.DAG{"tool": tool}), &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
-			if tc.want == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-		})
-	}
-}
-
 // The record of the catalog gives the source of each tool and keeps the fixed
 // inputs out of the schemas.
 func TestToolDefinitionsRecordTheSource(t *testing.T) {
 	t.Parallel()
 
-	ctx := catalogContext(t, map[string]*ir.DAG{
+	dir := t.TempDir()
+	ctx := skillsContext(t, dir, map[string]*ir.DAG{
 		"refund": toolDAG("refund", "Refund", "customer_id", "amount"),
 		"lookup": toolDAG("lookup", "Lookup"),
 	})
@@ -397,7 +364,7 @@ func TestToolDefinitionsRecordTheSource(t *testing.T) {
 	refund.Params = map[string]ir.ToolParam{"customer_id": {Value: "c-42"}}
 	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{
 		ToolEntries: []ir.ToolEntry{refund, listedEntry("lookup")},
-		Skills:      []ir.SkillEntry{skillEntry("tone", "Be kind.")},
+		Skills:      []ir.SkillEntry{writeSkill(t, dir, "tone", "Be kind.", nil)},
 	})
 	require.NoError(t, err)
 

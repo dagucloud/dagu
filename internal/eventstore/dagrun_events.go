@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package eventstore
@@ -66,6 +66,7 @@ type DAGRunNodeSnapshot struct {
 	FinishedAt        string                `json:"finished_at,omitempty"`
 	Status            ir.NodeStatus         `json:"status,omitempty"`
 	Error             string                `json:"error,omitempty"`
+	Unsettled         bool                  `json:"unsettled,omitempty"`
 	StatusDetails     []ir.NodeStatusDetail `json:"status_details,omitempty"`
 	RetryCount        int                   `json:"retry_count,omitempty"`
 	DoneCount         int                   `json:"done_count,omitempty"`
@@ -75,6 +76,9 @@ type DAGRunNodeSnapshot struct {
 	// connection handed it no token, and holds no account.
 	Connection      *ir.NodeConnection `json:"connection,omitempty"`
 	ConnectionCause []string           `json:"connection_cause,omitempty"`
+	// MCPConnections holds the connections of the step's mcp_servers that
+	// failed its start, with no account or outcome.
+	MCPConnections []ir.NodeMCPConnection `json:"mcp_connections,omitempty"`
 }
 
 func newDAGRunNodeSnapshot(node *ir.Node) *DAGRunNodeSnapshot {
@@ -90,13 +94,27 @@ func newDAGRunNodeSnapshot(node *ir.Node) *DAGRunNodeSnapshot {
 		FinishedAt:        node.FinishedAt,
 		Status:            node.Status,
 		Error:             node.Error,
+		Unsettled:         node.Unsettled,
 		StatusDetails:     append([]ir.NodeStatusDetail(nil), node.StatusDetails...),
 		RetryCount:        node.RetryCount,
 		DoneCount:         node.DoneCount,
 		ApprovalIteration: node.ApprovalIteration,
 		Connection:        failedConnection(node.Connection),
 		ConnectionCause:   slices.Clone(node.ConnectionCause),
+		MCPConnections:    failedMCPConnections(node.MCPConnections),
 	}
+}
+
+// failedMCPConnections returns the part of conns that a run event carries:
+// the name and failure of each connection that failed the step's start.
+func failedMCPConnections(conns []ir.NodeMCPConnection) []ir.NodeMCPConnection {
+	var failed []ir.NodeMCPConnection
+	for _, conn := range conns {
+		if conn.Failure != "" {
+			failed = append(failed, ir.NodeMCPConnection{Name: conn.Name, Failure: conn.Failure})
+		}
+	}
+	return failed
 }
 
 // failedConnection returns the part of conn that a run event carries: its
@@ -121,12 +139,14 @@ func (s *DAGRunNodeSnapshot) Node() *ir.Node {
 		FinishedAt:        s.FinishedAt,
 		Status:            s.Status,
 		Error:             s.Error,
+		Unsettled:         s.Unsettled,
 		StatusDetails:     append([]ir.NodeStatusDetail(nil), s.StatusDetails...),
 		RetryCount:        s.RetryCount,
 		DoneCount:         s.DoneCount,
 		ApprovalIteration: s.ApprovalIteration,
 		Connection:        s.Connection.Clone(),
 		ConnectionCause:   slices.Clone(s.ConnectionCause),
+		MCPConnections:    slices.Clone(s.MCPConnections),
 	}
 }
 

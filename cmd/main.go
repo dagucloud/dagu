@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package main
@@ -76,9 +76,12 @@ func init() {
 	rootCmd.AddCommand(cmd.Schema())
 	rootCmd.AddCommand(cmd.Example())
 	rootCmd.AddCommand(cmd.Config())
+	rootCmd.AddCommand(cmd.Desktop())
+	rootCmd.AddCommand(cmd.MCP())
 	rootCmd.AddCommand(cmd.ContextCommand())
 	rootCmd.AddCommand(cmd.Profile())
 	rootCmd.AddCommand(cmd.Project())
+	rootCmd.AddCommand(cmd.Migrate())
 	rootCmd.AddCommand(cmd.Nodes())
 	rootCmd.AddCommand(cmd.Connection())
 	rootCmd.AddCommand(cmd.HumanTask())

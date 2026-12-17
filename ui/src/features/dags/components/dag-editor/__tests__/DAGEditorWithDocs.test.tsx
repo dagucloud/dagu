@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -30,7 +30,9 @@ describe('DAGEditorWithDocs layout', () => {
     expect(docs).toHaveClass('w-full', 'h-2/5');
     expect(docs).toHaveClass('@[40rem]:w-80', '@[40rem]:border-l');
     const row = docs.parentElement as HTMLElement;
-    expect(row).toHaveClass('@container', 'flex-col', '@[40rem]:flex-row');
+    expect(row).toHaveClass('flex-col', '@[40rem]:flex-row');
+    // A container query measures an ancestor, never the element it styles.
+    expect(row.parentElement).toHaveClass('@container');
     expect(container.contains(row)).toBe(true);
   });
 });

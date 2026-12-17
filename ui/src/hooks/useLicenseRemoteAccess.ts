@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useCallback } from 'react';
@@ -35,7 +35,7 @@ export function useLicenseRemoteAccess(
       );
       if (apiError || !next) {
         throw new Error(
-          apiError?.message || ts('Could not change remote access.')
+          apiError?.message || ts('Could not change remote MCP.')
         );
       }
       await mutate(next, { revalidate: false });

@@ -1,0 +1,31 @@
+working_dir: .
+labels: [workspace=ops]
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    stderr: review.err
+    continue_on: { failure: true }
+    with:
+      provider: {{.Provider}}
+{{- with .Connection}}
+      connection: {{.}}
+      model: contract-model
+{{- end}}
+      prompt: contract-{{.Case}}
+{{- range .With}}
+      {{.}}
+{{- end}}
+  - id: after
+    depends: [review]
+    env:
+      - CODE: ${review.exit_code}
+    with: { shell: bash }
+    run: printf '%s\n' "$CODE"
+    stdout: code.txt
+---
+name: lookup
+description: Look up a ticket
+steps:
+  - run: echo "ticket t-42"
+    output: ANSWER

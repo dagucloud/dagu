@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useCallback, useEffect, useState, type MouseEvent } from 'react';
@@ -15,6 +15,8 @@ import { formatElapsed } from '@/lib/dagRunTiming';
 import { cn } from '@/lib/utils';
 import type { ApiDAGRunDetails } from '../data/types';
 import { NODE_RUN_STATUS, NODE_RUNS_PER_PAGE, useNodeRuns } from './nodeRuns';
+import { useRequestProject } from '@/contexts/ProjectContext';
+import { projectLink } from '@/lib/project';
 
 type NodeRun = components['schemas']['NodeRun'];
 type NodeRunStep = components['schemas']['NodeRunStep'];
@@ -256,6 +258,7 @@ function NodeRunCell({
 function useOpenNodeRun(details: ApiDAGRunDetails) {
   const openOnStack = useOpenSubRun();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   return useCallback(
     (run: NodeRun, newTab: boolean) => {
       if (!run.dagRunId) return;
@@ -264,15 +267,18 @@ function useOpenNodeRun(details: ApiDAGRunDetails) {
         return;
       }
       window.open(
-        buildDAGRunPageURL({
-          rootDAGRunName: details.rootDAGRunName || details.name,
-          rootDAGRunId: details.rootDAGRunId || details.dagRunId,
-          subDAGRunId: run.dagRunId,
-          remoteNode,
-        }),
+        projectLink(
+          buildDAGRunPageURL({
+            rootDAGRunName: details.rootDAGRunName || details.name,
+            rootDAGRunId: details.rootDAGRunId || details.dagRunId,
+            subDAGRunId: run.dagRunId,
+            remoteNode,
+          }),
+          project
+        ),
         '_blank'
       );
     },
-    [details, openOnStack, remoteNode]
+    [details, openOnStack, project, remoteNode]
   );
 }

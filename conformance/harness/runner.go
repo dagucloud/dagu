@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -76,6 +76,12 @@ func (b *lockedBuffer) String() string {
 // while the command runs.
 func (p *Process) Output() string {
 	return p.stdout.String() + p.stderr.String()
+}
+
+// Stdout returns what the command wrote to stdout until now. It is safe to
+// call while the command runs.
+func (p *Process) Stdout() string {
+	return p.stdout.String()
 }
 
 // ExitCode returns the command's process exit code.
@@ -213,6 +219,27 @@ func (r *Runner) RunWithStdin(env []string, stdin io.Reader, args ...string) *Re
 // StartWithEnv starts the configured Dagu binary and returns without waiting.
 func (r *Runner) StartWithEnv(env []string, args ...string) *Process {
 	r.t.Helper()
+	return r.start(env, nil, nil, args...)
+}
+
+// StartWithStdin starts the configured Dagu binary with stdin as its
+// standard input and returns without waiting. The caller retains ownership
+// of stdin. A file, rather than a reader, lets the command's exit end the
+// wait for it whether or not stdin reaches its end.
+func (r *Runner) StartWithStdin(env []string, stdin *os.File, args ...string) *Process {
+	r.t.Helper()
+	return r.start(env, stdin, nil, args...)
+}
+
+// StartWithFiles is StartWithStdin that also passes extra, from file
+// descriptor 3 on, as exec.Cmd.ExtraFiles does. Windows does not support it.
+func (r *Runner) StartWithFiles(env []string, stdin *os.File, extra []*os.File, args ...string) *Process {
+	r.t.Helper()
+	return r.start(env, stdin, extra, args...)
+}
+
+func (r *Runner) start(env []string, stdin *os.File, extra []*os.File, args ...string) *Process {
+	r.t.Helper()
 
 	stdout := &lockedBuffer{}
 	stderr := &lockedBuffer{}
@@ -220,6 +247,10 @@ func (r *Runner) StartWithEnv(env []string, args ...string) *Process {
 	cmd := exec.Command(r.binaryPath(), args...) //nolint:gosec
 	cmd.Dir = r.dir
 	cmd.Env = appendEnv(append(isolatedEnv(r.t), "PWD="+r.dir), env...)
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
+	cmd.ExtraFiles = extra
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	proc, err := cmdutil.StartManagedProcess(cmd)
@@ -258,15 +289,28 @@ const (
 )
 
 // FreePort returns a loopback TCP port, outside the ephemeral range, that is
-// free for a test service to bind.
+// free for a test service to bind. No other FreePort call, in this process
+// or in another test process, returns the port until t ends.
 func FreePort(t *testing.T) int {
 	t.Helper()
 	for range servicePortAttempts {
 		port := servicePortMin + rand.IntN(servicePortMax-servicePortMin) //nolint:gosec // Spreads test ports; needs no unpredictability.
-		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		address := fmt.Sprintf("127.0.0.1:%d", port)
+		// The service binds the port only after it starts, and test packages
+		// run side by side, so two tests could each find the same port free
+		// and one would reach the other's service. A UDP socket on the same
+		// number marks the port as taken: no TCP service contends for it,
+		// and the system frees it even when the test process is killed.
+		reservation, err := net.ListenPacket("udp", address)
 		if err != nil {
 			continue
 		}
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			_ = reservation.Close()
+			continue
+		}
+		t.Cleanup(func() { _ = reservation.Close() })
 		if err := listener.Close(); err != nil {
 			t.Fatalf("releasing TCP port: %v", err)
 		}

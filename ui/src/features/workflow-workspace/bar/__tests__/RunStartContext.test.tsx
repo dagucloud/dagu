@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -44,7 +44,8 @@ vi.mock('@/contexts/ConfigContext', () => ({
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => true,
   useCanExecute: () => true,
-  useCanExecuteForWorkspace: () => true,
+  // It checks runDags as the app's hook does.
+  useCanExecuteForWorkspace: () => h.runDags,
   useIsAdmin: () => false,
   useCanManageProfiles: () => false,
   useCanManageWebhooks: () => false,
@@ -464,6 +465,7 @@ describe('RunStartContext', () => {
         fileName: 'etl.yaml',
         dagRunId: 'new-run',
         remoteNode: 'local',
+        project: '',
       })
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

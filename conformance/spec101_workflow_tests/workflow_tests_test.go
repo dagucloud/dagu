@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec101_workflow_tests_test
@@ -190,6 +190,60 @@ func TestWorkflowTestVerbose(t *testing.T) {
 			require.NotContains(t, plain.Stdout(), tc.line)
 		})
 	}
+}
+
+// A DAG with a step no case asserts and a handler no case reaches has a COVER
+// line, which -v details and --run leaves out. The JSON report holds the
+// same gaps.
+func TestWorkflowTestCoverage(t *testing.T) {
+	t.Parallel()
+
+	const headline = "COVER  workflows/gaps.yaml: 1 not reached, 1 reached but unasserted\n"
+	const file = "workflows/gaps.test.yaml"
+
+	t.Run("text", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("test", file)
+		result.ExpectExitCode(0)
+		expectLines(t, result.Stdout(), "PASS   "+file, headline, "\nCases: 1 passed\n")
+		require.NotContains(t, result.Stdout(), "Not reached:")
+	})
+
+	t.Run("verbose", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("test", "-v", file)
+		result.ExpectExitCode(0)
+		expectLines(t, result.Stdout(), headline,
+			"       Not reached: handler_on.failure.\n",
+			"       Reached but unasserted: publish.\n",
+			"\nCases: 1 passed\n")
+	})
+
+	t.Run("json", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("test", "--format", "json", file)
+		result.ExpectExitCode(0)
+		require.Contains(t, result.Stdout(),
+			`"coverage":[{"dag":"workflows/gaps.yaml","not_reached":["handler_on.failure"],"unasserted":["publish"]}]`)
+	})
+
+	t.Run("run skips the report", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("test", "--run", "builds", file)
+		result.ExpectExitCode(0)
+		require.NotContains(t, result.Stdout(), "COVER")
+		jsonResult := dagu.Run("test", "--format", "json", "--run", "builds", file)
+		jsonResult.ExpectExitCode(0)
+		require.NotContains(t, jsonResult.Stdout(), `"coverage"`)
+	})
 }
 
 // The fix an invalid case prints, pasted into its test file, makes the case

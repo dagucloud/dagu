@@ -21,4 +21,5 @@ steps:
   - id: drain
     run: echo "${node.name} drain" >> "${params.DIR}/order.log"
   - id: restart
+    depends: [drain]
     run: sleep 0.2 && echo "${node.name} restart" >> "${params.DIR}/order.log"

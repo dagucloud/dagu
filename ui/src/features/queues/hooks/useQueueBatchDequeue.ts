@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
@@ -134,6 +134,7 @@ export function useQueueBatchDequeue({
             },
             query: {
               remoteNode: batchRemoteNode,
+              project: dagRun.project,
             },
           },
         });

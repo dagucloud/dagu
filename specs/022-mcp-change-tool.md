@@ -33,11 +33,12 @@ writes only after the same validation succeeds.
 Rules:
 
 - The tool name is `dagu_change`.
-- The tool supports DAG YAML upsert only.
+- This spec defines DAG YAML upsert and the changes of
+  [Skill Changes](#skill-changes).
 - A preview call must not create, update, delete, start, enqueue, retry, or
   stop any DAG or DAG run.
-- An apply call may create or update one stored DAG only when validation
-  succeeds.
+- An apply call may create or update one stored DAG, or change one skill,
+  only when validation succeeds.
 - Audit, metrics, logging, and transport side effects are allowed.
 
 ### Input
@@ -48,9 +49,11 @@ Tool input is a JSON object. Fields outside this table fail with
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
 | `mode` | string | Optional. Defaults to `preview`. | Change execution mode. Supported values are `preview` and `apply`. |
-| `type` | string | Optional. Defaults to `upsert_dag`. | Change type. The only supported value is `upsert_dag`. |
-| `name` | string | Required. | Target DAG name. |
-| `spec` | string | Required. | DAG YAML document to validate and optionally store. |
+| `type` | string | Optional. Defaults to `upsert_dag`. | Change type: `upsert_dag`, or a type of [Skill Changes](#skill-changes). |
+| `name` | string | Required. | Target DAG name, or the skill name of a skill change. |
+| `spec` | string | Required for `upsert_dag`. | DAG YAML document to validate and optionally store. |
+| `path` | string | As [Skill Changes](#skill-changes) states. | Path of a file of the skill. |
+| `content` | string | As [Skill Changes](#skill-changes) states. | Whole text of the file the change writes. |
 
 Rules:
 
@@ -104,6 +107,56 @@ Rules:
   that DAG and returns `created=false`, `updated=true`, and `applied=true`.
 - A successful apply affects only the DAG identified by `name`.
 - A successful apply must not start, enqueue, retry, or stop a DAG run.
+
+### Skill Changes
+
+A skill change changes a skill of the skills directory of
+[Spec 096](096-skills.md) through its HTTP API, with the same role and the
+same rules. An apply of a valid change by a caller below the developer
+role fails with `unauthorized`; a change whose content fails a check gives
+`valid=false` first, as below.
+
+| Type | Required fields | Apply |
+| --- | --- | --- |
+| `upsert_skill` | `name`, `content` | Writes `content` as the `SKILL.md` of the skill, which creates a missing skill. |
+| `upsert_skill_file` | `name`, `path`, `content` | Writes `content` as the file `path` of an existing skill, under `references/`, `assets/`, or `scripts/`. |
+| `delete_skill_file` | `name`, `path` | Deletes the file `path` of a skill, or an entry at `path` that breaks the layout. `SKILL.md` is not deleted alone. |
+| `delete_skill` | `name` | Deletes the skill with every file. |
+
+Rules:
+
+- A skill change takes `mode`, `type`, and the fields of its row. Another
+  field fails with `invalid_tool_input`. `content` is not trimmed, and empty
+  `content` is allowed.
+- `name` is the name of a skill folder: no path separator, no leading dot,
+  and 255 bytes at most. A `path` outside the layout of Spec 096, and
+  `SKILL.md` as the `path` of `upsert_skill_file` or `delete_skill_file`,
+  fail with `invalid_tool_input`.
+- An upsert checks `content` as a write of the HTTP API does: its size, its
+  encoding, for `SKILL.md` the Agent Skills format, and the number and the
+  total size of the files of the skill after the write. A failed check is
+  not a tool-level error: the result has `valid=false` and `applied=false`,
+  and nothing is written.
+- Preview reads the skill and writes nothing. A change of a skill that does
+  not exist, other than `upsert_skill`, fails with `resource_not_found`,
+  and so does a `delete_skill_file` of an entry the skill lacks. A
+  `delete_skill_file` of a folder of the layout fails with
+  `invalid_tool_input`. Preview and apply give these answers alike.
+- Apply writes only while the skill has the version the call read. A
+  change of the skill in between fails with `conflict`.
+
+Structured output has `mode`, `type`, `skillName`, `valid`, `applied`, and
+`references`, as for `upsert_dag`, and these fields:
+
+| Field | Present when | Shape |
+| --- | --- | --- |
+| `path` | The change names a file. | The file path. |
+| `created`, `updated` | An upsert. | Booleans: the file did not exist, or did. |
+| `errors`, `warnings` | An upsert. | Arrays of the issues of `content`. An issue has `severity`, `rule`, and `message` strings, and `file` when one file has it. `errors` is empty when `valid=true`. |
+| `skill` | An apply that writes or deletes a file. | The skill after the change: `hash` string, `valid` boolean, and `errors` and `warnings` arrays of issues. A step refuses a skill that is not valid. |
+
+A skill change returns no resource link, and its error object carries
+`skillName` in place of `dagName` and `dagUri`.
 
 ### Output
 
@@ -173,6 +226,29 @@ Resource-link content item rules:
 
 URI path segments in returned URIs follow Spec 020 escaping.
 
+### Projects
+
+While `experimental_projects` is on ([Spec 102](102-projects.md)):
+
+- Every change type takes the optional string field `project`, a project
+  name matched without regard to case, defaulting to `default`. The change
+  reads and writes that project's DAGs, DAG settings, Wiki, or skills, with
+  the caller's role in it. A project the caller cannot see fails with
+  `resource_not_found`, as one that does not exist.
+- Wiki changes take no `workspace`: `upsert_wiki_page` requires `path` and
+  `content`, `rename_wiki_page` requires `path` and `newPath`, and
+  `delete_wiki_page` requires `path`. A Wiki change with `workspace` fails
+  with `invalid_tool_input`, and the message says to name the project
+  instead. Wiki output carries `project` in place of `workspace`, and its
+  URIs are `dagu://wiki/{project}/{path}`.
+- A change of a DAG the project lacks fails with `resource_not_found`, and
+  the message names the projects the caller can see that have a DAG of that
+  name.
+- `dagUri`, `newDagUri`, and the resource links carry `?project=<name>` when
+  the change names a project.
+
+While `experimental_projects` is off, `project` is an unknown field.
+
 ## Errors
 
 Failed tool calls return an MCP tool result with `isError=true`. When the
@@ -206,6 +282,7 @@ Optional field rules:
 | `dagName` | A non-empty DAG name has been resolved. |
 | `field` | Exactly one input field caused the failure. For an unknown field, this is the unknown field name. |
 | `dagUri` | A non-empty DAG name has been resolved. |
+| `skillName` | A skill change names a skill. |
 | `details` | More than one field caused the failure, or the server needs to expose structured error details. |
 
 Common conditions map to codes as follows:
@@ -220,7 +297,7 @@ Common conditions map to codes as follows:
 | `name` is absent or empty after trimming. | `invalid_tool_input` |
 | `spec` is absent, empty, or all whitespace. | `invalid_tool_input` |
 | `mode` is present but is not `preview` or `apply`. | `unsupported_change_mode` |
-| `type` is present but is not `upsert_dag`. | `unsupported_change_type` |
+| `type` is present but is not a supported change type. | `unsupported_change_type` |
 | DAG validation fails. | No tool error. Return `valid=false`. |
 | The target DAG cannot currently be read or written during apply. | `resource_unavailable` |
 | The server fails unexpectedly while handling the change. | `internal_error` |

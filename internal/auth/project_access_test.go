@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -9,6 +9,28 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestFallbackOnlyIn(t *testing.T) {
+	const projectID = "default-id"
+	fallback := ProjectGrant{ProjectID: projectID, Role: RoleViewer, Fallback: true}
+	tests := []struct {
+		name       string
+		serverRole Role
+		grants     []ProjectGrant
+		want       bool
+	}{
+		{name: "FallbackGrantOnly", grants: []ProjectGrant{fallback}, want: true},
+		{name: "ServerRole", serverRole: RoleViewer, grants: []ProjectGrant{fallback}},
+		{name: "RealGrant", grants: []ProjectGrant{{ProjectID: projectID, Role: RoleViewer}}},
+		{name: "FallbackOnAnotherProject", grants: []ProjectGrant{{ProjectID: "other", Role: RoleViewer, Fallback: true}}},
+		{name: "NoGrant"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, FallbackOnlyIn(tt.serverRole, tt.grants, projectID))
+		})
+	}
+}
 
 func TestRoleInProject(t *testing.T) {
 	const projectID = "project-a"

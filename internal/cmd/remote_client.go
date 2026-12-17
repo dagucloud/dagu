@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -217,11 +217,11 @@ func (c *remoteClient) listDAGRuns(ctx context.Context, query remoteHistoryQuery
 }
 
 func (c *remoteClient) getDAGRunDetails(ctx context.Context, name, dagRunID string) (*api.DAGRunDetails, error) {
-	var out api.DAGRunDetails
+	var out api.GetDAGRunDetails200JSONResponse
 	if err := c.do(ctx, http.MethodGet, dagRunPath(name, dagRunID), nil, &out, nil); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return &out.DagRunDetails, nil
 }
 
 func (c *remoteClient) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRunID string) (*api.DAGRunDetails, error) {

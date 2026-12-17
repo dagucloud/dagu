@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intg_test
@@ -69,7 +69,7 @@ steps:
 	})
 }
 
-func TestParams_AcceptsAnythingWithNoParamsSection(t *testing.T) {
+func TestParams_RejectsNamedParamWithNoParamsSection(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
@@ -81,7 +81,7 @@ steps:
 `)
 
 	runID := uuid.Must(uuid.NewV7()).String()
-	th.RunCommand(t, cmd.Start(), test.CmdTest{
+	err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
 		Args: []string{
 			"start",
 			"--run-id", runID,
@@ -89,8 +89,9 @@ steps:
 			"--",
 			"foo=bar",
 		},
-		ExpectedOut: []string{"DAG run finished"},
 	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `unknown parameter(s): "foo"`)
 }
 
 func TestParams_RejectsUnknownNamedParam_LegacyNamed(t *testing.T) {

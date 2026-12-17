@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -113,6 +113,9 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
 
 	opts, err := editRetryOptionsFromBody(request.Body)
 	if err != nil {
@@ -170,6 +173,9 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 
 func (a *API) authorizeEditRetryPlan(ctx context.Context, plan *editRetryPlan) error {
 	if err := a.requireEditRetryPermissions(ctx, plan); err != nil {
+		return err
+	}
+	if err := a.requireExternalRetryName(ctx, plan.sourceStatus.Name, plan.editedDAG.Name); err != nil {
 		return err
 	}
 	if err := queue.CheckRetryable(plan.sourceStatus); err != nil {

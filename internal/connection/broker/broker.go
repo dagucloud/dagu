@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package broker hands out the access tokens of connections. A process
@@ -23,19 +23,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
 
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/oauthrefresh"
 )
-
-//nolint:gosec // A fixed provider endpoint, not a credential.
-const googleTokenURL = "https://oauth2.googleapis.com/token"
 
 // ExportMinTTL is the minTTL that a token exported to a step's environment
 // asks for, since the step cannot ask again when the token runs low.
@@ -50,6 +50,10 @@ const (
 
 // redacted replaces a secret in a provider's error text.
 const redacted = "[redacted]"
+
+// keyRejectedReason is the status reason of a model connection whose key
+// the provider rejected.
+const keyRejectedReason = "the provider rejected the key"
 
 // StepMinTTL is the minTTL that a step using a token in process asks for.
 const StepMinTTL = 5 * time.Minute
@@ -75,17 +79,28 @@ var ErrNeedsAttention = errors.New("connection needs attention")
 // holds the provider's error, without secrets, and the status stays.
 var ErrRefreshFailed = errors.New("token refresh failed")
 
+// ErrKeyMissing reports a model connection of the api_key grant that holds
+// no key: key_missing.
+var ErrKeyMissing = errors.New("the connection has no key")
+
 var (
 	// errStartOver drops a refresh result that a concurrent change made
 	// stale, so the call reads the token state again.
 	errStartOver = errors.New("token state changed during the refresh")
 	// errNoChange skips a status write that another process already made.
 	errNoChange = errors.New("status already set")
+	// errStaleKey skips the status write of a rejected key that a rotation
+	// or a change of base URLs has replaced.
+	errStaleKey = errors.New("the rejected key is no longer stored")
 )
 
 // Source hands out the access tokens of connections. The local Broker
 // refreshes them; a process without the connection store asks one that
-// has it.
+// has it. A model connection has no token: both methods fail for it with
+// connection.ErrModelConnection. Its key is handed out only by the
+// Broker's ModelKey, which is not part of Source. Likewise a static mcp
+// connection fails with connection.ErrStaticConnection; only the connect
+// engine sends its values.
 type Source interface {
 	// Token returns an access token of conn, valid at resource, that stays
 	// valid for at least minTTL, and how long it stays valid. An empty
@@ -125,6 +140,25 @@ type StatusChange struct {
 	AppFrom, AppTo connection.AppStatus
 	// Reason is the provider's error, without secrets.
 	Reason string
+	// KeyRejected marks a model connection, or a shared key, whose
+	// provider refused its key, which a rotation fixes, not a reconnect.
+	KeyRejected bool
+	// CredentialRejected marks a static mcp connection whose server
+	// refused its credential, which a rotation fixes, not a reconnect.
+	CredentialRejected bool
+	// Restored marks a connect of a static mcp connection whose rotation
+	// followed a rejection: it ends that rejection, through the pending
+	// status of the rotation.
+	Restored bool
+}
+
+// ModelKey is what the gateway sends a model connection's requests with.
+type ModelKey struct {
+	// Credential holds the key, empty for the none grant, and the full
+	// base URL and auth form of each protocol.
+	Credential connection.ModelCredential
+	// Generation names the stored credential, for ModelKeyRejected.
+	Generation int64
 }
 
 // Config is what a Broker needs.
@@ -141,7 +175,17 @@ type Config struct {
 	CacheTokens bool
 	// OnStatusChange, when set, receives each status change that the
 	// broker's own writes make, after the connection's lock is released.
+	// StaticRejected reports while it holds the lock, as the connect
+	// engine does for the same connections.
 	OnStatusChange func(context.Context, StatusChange)
+	// Cloud hands out the tokens of connections that Dagu Cloud holds. Such
+	// a connection gets no token while it is nil.
+	Cloud CloudTokens
+}
+
+// CloudTokens hands out the tokens of connections that Dagu Cloud holds.
+type CloudTokens interface {
+	Token(ctx context.Context, req cloudconn.TokenRequest) (cloudconn.Token, error)
 }
 
 var _ Source = (*Broker)(nil)
@@ -152,6 +196,7 @@ type Broker struct {
 	locks          connection.Locks
 	cache          bool
 	onStatusChange func(context.Context, StatusChange)
+	cloud          CloudTokens
 
 	mu    sync.Mutex
 	gates map[gateKey]*gateEntry
@@ -174,6 +219,9 @@ type gateEntry struct {
 type request struct {
 	// resource is the token's key in the token state.
 	resource string
+	// named is the resource as the caller named it. GitHub may match a
+	// repository's name by its case, so Dagu Cloud gets this one.
+	named    string
 	minTTL   time.Duration
 	rejected string
 	// failures is the count of failed refreshes of resource that the call
@@ -192,6 +240,7 @@ func New(cfg Config) (*Broker, error) {
 		locks:          cfg.Locks,
 		cache:          cfg.CacheTokens,
 		onStatusChange: cfg.OnStatusChange,
+		cloud:          cfg.Cloud,
 		gates:          make(map[gateKey]*gateEntry),
 	}, nil
 }
@@ -204,21 +253,63 @@ func (b *Broker) Rejected(ctx context.Context, conn *connection.Connection, reso
 	return b.token(ctx, conn, resource, request{minTTL: minTTL, rejected: token})
 }
 
+// Connected reports whether conn, an OAuth connection, can get a token: it
+// fails with ErrReconnectRequired while conn is not connected or its app
+// is invalid. It reads the stored state alone, and never refreshes a token.
+func (b *Broker) Connected(ctx context.Context, conn *connection.Connection) error {
+	if conn == nil {
+		return connection.ErrNotFound
+	}
+	app, state, err := b.read(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if app.Status == connection.AppStatusInvalid {
+		return appInvalid(conn, app.Name, app.StatusReason)
+	}
+	switch state.Status {
+	case connection.TokenStatusConnected:
+	case connection.TokenStatusPending:
+		return reconnectRequired(conn, "the connection was never connected")
+	case connection.TokenStatusNeedsReconnect:
+		return needsReconnect(conn, state.StatusReason)
+	}
+	return nil
+}
+
 func (b *Broker) token(ctx context.Context, conn *connection.Connection, resource string, req request) (string, time.Duration, error) {
 	if conn == nil {
 		return "", 0, connection.ErrNotFound
+	}
+	// A stored record may name a provider this build does not have. Its
+	// connection gets no token, and an admin can remove it.
+	if !conn.Provider.Known() {
+		return "", 0, fmt.Errorf("connection %q: provider %q is not supported; remove the connection", conn.Name, conn.Provider)
+	}
+	if conn.Provider.HoldsModelKey() {
+		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrModelConnection)
+	}
+	if conn.Grant == connection.GrantStatic {
+		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrStaticConnection)
+	}
+	// Without Dagu Cloud, as in a run or on the coordinator, a stored
+	// token of a connection it holds is not handed out either.
+	if conn.Provider.CloudHeld() && b.cloud == nil {
+		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, cloudconn.ErrNotConnected)
 	}
 	key, err := resourceKey(conn, resource)
 	if err != nil {
 		return "", 0, err
 	}
-	req.resource = key
+	req.resource, req.named = key, resource
 	gate, release := b.acquire(gateKey{connectionID: conn.ID, resource: key})
 	defer release()
 
 	// A rejection is settled against the stored token, never the cache,
-	// and the rejected token leaves the cache.
-	cached := b.cache && req.rejected == ""
+	// and the rejected token leaves the cache. The token of a connection
+	// that Dagu Cloud holds is settled against its scopes, which only the
+	// stored token keeps.
+	cached := b.cache && req.rejected == "" && !conn.Provider.CloudHeld()
 	if req.rejected != "" {
 		gate.Forget(req.rejected)
 	}
@@ -267,6 +358,180 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 	return result(token)
 }
 
+// ModelKey returns the stored key of conn, a model connection, with the
+// base URLs and auth forms saved with it and its generation. It is not
+// part of Source, so no step and no worker reaches it: only the gateway
+// of a process with the connection store calls it.
+//
+// It hands out a key only while conn is connected: it fails with
+// ErrReconnectRequired while conn is pending or needs a reconnect, and
+// fails for a status it does not know. It also fails with ErrKeyMissing
+// for the api_key grant without a key, and when a base URL is not on one
+// of conn's bound hosts. A connection of another provider fails with
+// connection.ErrNotModelConnection.
+//
+// A connection on a shared key gets the key that the app holds, with its
+// generation, only while the app is ok, and reads no token state.
+func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (ModelKey, error) {
+	if err := modelConnection(conn); err != nil {
+		return ModelKey{}, err
+	}
+	if conn.App != "" {
+		return b.sharedModelKey(ctx, conn)
+	}
+	state, err := b.store.TokenState(ctx, conn)
+	if err != nil {
+		return ModelKey{}, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	switch state.Status {
+	case connection.TokenStatusConnected:
+	case connection.TokenStatusPending:
+		return ModelKey{}, reconnectRequired(conn, "the connection was never connected")
+	case connection.TokenStatusNeedsReconnect:
+		return ModelKey{}, needsReconnect(conn, state.StatusReason)
+	default:
+		// A status this build does not know, such as one a newer binary
+		// wrote, hands out no key.
+		return ModelKey{}, fmt.Errorf("connection %q: unknown status %q", conn.Name, state.Status)
+	}
+	return boundModelKey(conn, state.ModelCredential, state.Generation)
+}
+
+// sharedModelKey returns the key of the shared key that conn uses. The key
+// is checked against the bound hosts of the app read with it, so a change of
+// the app's base URLs after conn was read applies at once.
+func (b *Broker) sharedModelKey(ctx context.Context, conn *connection.Connection) (ModelKey, error) {
+	app, err := b.store.GetApp(ctx, conn.App)
+	if err != nil {
+		return ModelKey{}, fmt.Errorf("connection %q: shared key: %w", conn.Name, err)
+	}
+	if !app.Provider.HoldsModelKey() {
+		return ModelKey{}, fmt.Errorf("connection %q: app %q is not a shared key", conn.Name, app.Name)
+	}
+	if app.Status == connection.AppStatusInvalid {
+		return ModelKey{}, needsReconnect(conn, fmt.Sprintf("shared key %q: %s", app.Name, app.StatusReason))
+	}
+	current := *conn
+	current.UseSharedKey(app)
+	return boundModelKey(&current, app.ModelCredential, app.Generation)
+}
+
+// boundModelKey returns cred, the stored credential of conn, with its
+// generation, once each base URL is on conn's bound hosts.
+func boundModelKey(conn *connection.Connection, cred *connection.ModelCredential, generation int64) (ModelKey, error) {
+	switch {
+	case conn.Grant == connection.GrantAPIKey && (cred == nil || cred.Key == ""):
+		return ModelKey{}, fmt.Errorf("connection %q: %w", conn.Name, ErrKeyMissing)
+	case cred == nil:
+		return ModelKey{}, fmt.Errorf("connection %q has no stored base URLs", conn.Name)
+	}
+	for _, protocol := range slices.Sorted(maps.Keys(cred.Endpoints)) {
+		u, err := url.Parse(cred.Endpoints[protocol].BaseURL)
+		if err != nil || !conn.BindsModelURL(protocol, u) {
+			// The record's origins are the bound hosts; a credential that
+			// a change wrote before its record fails until the record
+			// follows.
+			return ModelKey{}, fmt.Errorf("connection %q: the base URL of %s is not on one of its bound hosts (%s)",
+				conn.Name, protocol, strings.Join(conn.AllBoundHosts(), ", "))
+		}
+	}
+	return ModelKey{Credential: *cred, Generation: generation}, nil
+}
+
+// ModelKeyRejected reports that the provider rejected the key of conn, a
+// model connection, that ModelKey returned with generation: the one
+// cause of a rejected key (Spec 093 "Connection Status"). It sets
+// needs_reconnect once and only while generation is still stored, so a
+// rejection from before a rotation or a change of base URLs changes
+// nothing. The process whose write changed the status reports it. A
+// connection of the none grant holds no key, so its status never changes.
+// Like ModelKey, it is not part of Source.
+//
+// For a connection on a shared key, it sets the app invalid in place of the
+// connection's status, under the same rules, against the app's generation.
+//
+// The status, the connection event, its notification, and the audit entry
+// carry one fixed reason, so no request or answer data reaches them.
+func (b *Broker) ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error {
+	if err := modelConnection(conn); err != nil {
+		return err
+	}
+	if conn.Grant == connection.GrantNone {
+		return nil
+	}
+	if conn.App != "" {
+		return b.sharedModelKeyRejected(ctx, conn, generation)
+	}
+	var from connection.TokenStatus
+	_, err := b.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if st.Generation != generation {
+			return errStaleKey
+		}
+		if st.Status == connection.TokenStatusNeedsReconnect {
+			return errNoChange
+		}
+		from = st.Status
+		st.Status = connection.TokenStatusNeedsReconnect
+		st.StatusReason = keyRejectedReason
+		return nil
+	})
+	switch {
+	case errors.Is(err, errStaleKey), errors.Is(err, errNoChange):
+		return nil
+	case err != nil:
+		return fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	if b.onStatusChange != nil {
+		change := newStatusChange(conn, keyRejectedReason)
+		change.ConnectionFrom, change.ConnectionTo = from, connection.TokenStatusNeedsReconnect
+		change.KeyRejected = true
+		b.onStatusChange(context.WithoutCancel(ctx), *change)
+	}
+	return nil
+}
+
+// sharedModelKeyRejected sets the shared key of conn invalid once, while
+// generation is still its credential's.
+func (b *Broker) sharedModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error {
+	var from connection.AppStatus
+	_, err := b.store.UpdateApp(ctx, conn.App, func(a *connection.App) error {
+		if a.Generation != generation {
+			return errStaleKey
+		}
+		if a.Status == connection.AppStatusInvalid {
+			return errNoChange
+		}
+		from = a.Status
+		a.Status = connection.AppStatusInvalid
+		a.StatusReason = keyRejectedReason
+		return nil
+	})
+	switch {
+	case errors.Is(err, errStaleKey), errors.Is(err, errNoChange):
+		return nil
+	case err != nil:
+		return fmt.Errorf("connection %q: shared key: %w", conn.Name, err)
+	}
+	if b.onStatusChange != nil {
+		change := newStatusChange(conn, keyRejectedReason)
+		change.AppFrom, change.AppTo = from, connection.AppStatusInvalid
+		change.KeyRejected = true
+		b.onStatusChange(context.WithoutCancel(ctx), *change)
+	}
+	return nil
+}
+
+// modelConnection reports why conn is not a model connection.
+func modelConnection(conn *connection.Connection) error {
+	switch {
+	case conn == nil:
+		return connection.ErrNotFound
+	case !conn.Provider.HoldsModelKey():
+		return fmt.Errorf("connection %q: %w", conn.Name, connection.ErrNotModelConnection)
+	}
+	return nil
+}
+
 // acquire returns the gate of key. Without the cache a gate only coalesces
 // the calls in flight, so release drops it after the last of them.
 func (b *Broker) acquire(key gateKey) (*oauthrefresh.Gate, func()) {
@@ -289,9 +554,13 @@ func (b *Broker) acquire(key gateKey) (*oauthrefresh.Gate, func()) {
 }
 
 func (b *Broker) read(ctx context.Context, conn *connection.Connection) (*connection.App, *connection.TokenState, error) {
-	app, err := b.store.GetApp(ctx, conn.App)
-	if err != nil {
-		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	// Dagu Cloud holds the client of a cloud-held connection.
+	app := &connection.App{}
+	if !conn.Provider.CloudHeld() {
+		var err error
+		if app, err = b.store.GetApp(ctx, conn.App); err != nil {
+			return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		}
 	}
 	state, err := b.store.TokenState(ctx, conn)
 	if err != nil {
@@ -314,7 +583,7 @@ func (b *Broker) fetch(ctx context.Context, conn *connection.Connection, req req
 		if at, done, err := req.settle(conn, app, state); done || err != nil {
 			return at, change, err
 		}
-		if !fetchesTokens(conn.Grant) {
+		if !conn.Provider.CloudHeld() && !fetchesTokens(conn.Grant) {
 			return connection.AccessToken{}, change, fmt.Errorf("connection %q: the %s grant cannot fetch tokens", conn.Name, conn.Grant)
 		}
 
@@ -380,10 +649,26 @@ func (b *Broker) refreshHeld(
 	if err != nil {
 		return connection.AccessToken{}, nil, err
 	}
+	if conn.Provider.CloudHeld() {
+		// The caller's record may predate a change of the services'
+		// access, so the token serves the stored record, read under the
+		// lock.
+		current, err := b.store.Get(ctx, conn.Key())
+		if err == nil && current.ID != conn.ID {
+			err = connection.ErrNotFound
+		}
+		if err != nil {
+			return connection.AccessToken{}, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		}
+		conn = current
+	}
 	retriedGrant, retriedClient := false, false
 	for {
 		if at, done, err := req.settle(conn, app, state); done || err != nil {
 			return at, nil, err
+		}
+		if conn.Provider.CloudHeld() {
+			return b.cloudToken(ctx, conn, lock, state, req)
 		}
 		if state.RefreshToken == "" && conn.Grant != connection.GrantClientCredentials {
 			return connection.AccessToken{}, nil, reconnectRequired(conn, "the connection has no refresh token")
@@ -436,6 +721,77 @@ func (b *Broker) refreshHeld(
 	}
 }
 
+// cloudToken asks Dagu Cloud for the token of req.resource of conn, a
+// cloud-held connection, while lock is held, and saves it. A token restores a
+// connection that needed a reconnect, which someone did in Dagu Console, and
+// a refusal of the account marks the connection as needing one.
+func (b *Broker) cloudToken(
+	ctx context.Context,
+	conn *connection.Connection,
+	lock connection.Lock,
+	base *connection.TokenState,
+	req request,
+) (connection.AccessToken, *StatusChange, error) {
+	// The bound covers the call alone, so a failure is still recorded
+	// after the call timed out.
+	callCtx, cancel := context.WithTimeout(ctx, b.locks.StaleThreshold()/2)
+	defer cancel()
+	scopes := conn.RequestedScopes()
+	token, err := b.cloud.Token(callCtx, cloudconn.TokenRequest{
+		Provider:  conn.Provider,
+		AccountID: conn.CloudAccount,
+		Resource:  req.named,
+		Scopes:    scopes,
+		MinTTL:    req.minTTL,
+		Rejected:  req.rejected,
+	})
+	if refusal, ok := errors.AsType[*cloudconn.RefusalError](err); ok && refusal.AccountGone() {
+		change, err := b.markNeedsReconnect(ctx, conn, lock, base, refusal.Error())
+		return connection.AccessToken{}, change, err
+	}
+	if err != nil {
+		return connection.AccessToken{}, nil, b.recordFailure(ctx, conn, lock, base, req.resource, err.Error())
+	}
+	now := time.Now()
+	at := connection.AccessToken{Token: token.AccessToken, IssuedAt: now, Scopes: scopes}
+	if token.ExpiresIn > 0 {
+		at.ExpiresAt = now.Add(time.Duration(token.ExpiresIn) * time.Second)
+	}
+	var restored bool
+	_, err = b.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if err := lock.Held(); err != nil {
+			return err
+		}
+		if st.Generation != base.Generation {
+			return errStartOver
+		}
+		if st.AccessTokens == nil {
+			st.AccessTokens = make(map[string]connection.AccessToken, 1)
+		}
+		st.AccessTokens[req.resource] = at
+		st.Account, st.AccountID, st.GrantedScopes = token.Account, token.AccountID, token.Scopes
+		if e, ok := st.RefreshErrors[req.resource]; ok {
+			e.Reason = ""
+			st.RefreshErrors[req.resource] = e
+		}
+		st.RefreshedAt = now
+		restored = st.Status == connection.TokenStatusNeedsReconnect
+		if restored {
+			st.Status, st.StatusReason = connection.TokenStatusConnected, ""
+		}
+		return nil
+	})
+	if err != nil {
+		return connection.AccessToken{}, nil, fmt.Errorf("connection %q: save the token from Dagu Cloud: %w", conn.Name, err)
+	}
+	var change *StatusChange
+	if restored {
+		change = newStatusChange(conn, "")
+		change.ConnectionFrom, change.ConnectionTo = connection.TokenStatusNeedsReconnect, connection.TokenStatusConnected
+	}
+	return at, change, nil
+}
+
 // refresh asks the provider for a new token of conn: with the refresh
 // token of state, or, for the client credentials grant, with the client's
 // credentials alone. It also returns the scopes a client credentials token
@@ -470,23 +826,17 @@ func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *
 		}
 		return token, GrantedScopes(token, grant.Scopes), nil
 	}
-	token, err := refreshGrant(grant, app, conn, state.RefreshToken, state.GrantedScopes).Refresh(ctx, nil)
+	token, err := refreshGrant(grant, app, conn, state.RefreshToken).Refresh(ctx, nil)
 	return token, nil, err
 }
 
 // refreshGrant returns grant, the requests of app's client, set to refresh
-// refreshToken of conn, whose grant holds scopes.
-func refreshGrant(grant oauthrefresh.Grant, app *connection.App, conn *connection.Connection, refreshToken string, scopes []string) oauthrefresh.Grant {
+// refreshToken of conn.
+func refreshGrant(grant oauthrefresh.Grant, app *connection.App, conn *connection.Connection, refreshToken string) oauthrefresh.Grant {
 	grant.RefreshToken = refreshToken
-	// Microsoft requires scopes on a refresh. Other providers grant the
-	// scopes of the original grant when none are sent (RFC 6749, section
-	// 6).
-	if app.Provider == connection.ProviderMicrosoft {
-		grant.Scopes = oauthrefresh.MicrosoftScopes(scopes)
-	}
 	// The MCP authorization spec asks for the resource in every token
 	// request, so the server keeps issuing tokens for the MCP server alone.
-	if app.Provider == connection.ProviderMCP {
+	if app.Provider.ResourceBound() {
 		grant.Resource = conn.Resource
 	}
 	return grant
@@ -500,7 +850,7 @@ func Refresh(ctx context.Context, app *connection.App, conn *connection.Connecti
 	if err != nil {
 		return nil, err
 	}
-	token, err := refreshGrant(grant, app, conn, refreshToken, conn.RequestedScopes()).Refresh(ctx, nil)
+	token, err := refreshGrant(grant, app, conn, refreshToken).Refresh(ctx, nil)
 	if err != nil {
 		return nil, errors.New(redact(err.Error(), refreshToken, app.ClientSecret))
 	}
@@ -536,21 +886,14 @@ func ClientCredentials(ctx context.Context, app *connection.App, conn *connectio
 // tokenGrant returns the requests of app's client to its provider's token
 // endpoint.
 func tokenGrant(app *connection.App) (oauthrefresh.Grant, error) {
-	grant := oauthrefresh.Grant{ClientID: app.ClientID, ClientSecret: app.ClientSecret}
-	switch app.Provider {
-	case connection.ProviderGoogle:
-		grant.TokenURL = googleTokenURL
-	case connection.ProviderMicrosoft:
-		grant.TokenURL = oauthrefresh.MicrosoftTokenURL(app.Tenant)
-	case connection.ProviderOAuth2, connection.ProviderMCP:
-		if app.Endpoints == nil || app.Endpoints.Token == "" {
-			return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
-		}
-		grant.TokenURL = app.Endpoints.Token
-		// The exchange sends the secret the same way (generic.Provider).
+	grant := oauthrefresh.Grant{ClientID: app.ClientID, ClientSecret: app.ClientSecret, TokenURL: app.TokenEndpoint()}
+	if grant.TokenURL == "" {
+		return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
+	}
+	// An app that names its token endpoint says how its client sends the
+	// secret, which the exchange also follows (generic.Provider).
+	if app.TokenURL() != "" {
 		grant.BasicAuth = app.UsesBasicAuth()
-	default:
-		return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has unknown provider %q", app.Name, app.Provider)
 	}
 	return grant, nil
 }
@@ -561,9 +904,8 @@ func fetchesTokens(grant connection.Grant) bool {
 	switch grant {
 	case connection.GrantAuthorizationCode, connection.GrantDeviceCode, connection.GrantClientCredentials:
 		return true
-	case connection.GrantServiceAccount:
-		// A service account's token comes from a signed assertion, which
-		// the broker does not make yet.
+	case connection.GrantAPIKey, connection.GrantNone, connection.GrantStatic:
+		// A model or static mcp connection has no token.
 		return false
 	}
 	return false
@@ -753,15 +1095,27 @@ func (r request) settle(conn *connection.Connection, app *connection.App, state 
 	case connection.TokenStatusPending:
 		return connection.AccessToken{}, false, reconnectRequired(conn, "the connection was never connected")
 	case connection.TokenStatusNeedsReconnect:
+		// The account of a cloud-held connection is reconnected in Dagu
+		// Console, which only Dagu Cloud's answer tells, so the call asks
+		// it, unless a call that asked since this one began failed.
+		if conn.Provider.CloudHeld() {
+			return connection.AccessToken{}, false, r.sharedFailure(conn, state)
+		}
 		return connection.AccessToken{}, false, needsReconnect(conn, state.StatusReason)
 	}
-	if at, ok := state.AccessTokens[r.resource]; ok && r.usable(at) {
+	if at, ok := state.AccessTokens[r.resource]; ok && r.usable(at) && servesScopes(conn, at) {
 		return at, true, nil
 	}
+	return connection.AccessToken{}, false, r.sharedFailure(conn, state)
+}
+
+// sharedFailure returns the failure to get r.resource's token that another
+// call recorded in state since this call read it, or nil.
+func (r request) sharedFailure(conn *connection.Connection, state *connection.TokenState) error {
 	if e := state.RefreshErrors[r.resource]; e.Failures > r.failures && e.Reason != "" {
-		return connection.AccessToken{}, false, refreshFailed(conn, e.Reason)
+		return refreshFailed(conn, e.Reason)
 	}
-	return connection.AccessToken{}, false, nil
+	return nil
 }
 
 // usable reports whether at serves the call without a refresh. A rejected
@@ -783,6 +1137,14 @@ func (r request) usable(at connection.AccessToken) bool {
 	return time.Until(at.ExpiresAt) >= minTTL
 }
 
+// servesScopes reports whether at was asked for the scopes that conn asks
+// for. A connection that Dagu Cloud holds asks for its services' access,
+// which can change while its tokens last; another connection's tokens
+// carry what its grant gives.
+func servesScopes(conn *connection.Connection, at connection.AccessToken) bool {
+	return !conn.Provider.CloudHeld() || slices.Equal(at.Scopes, conn.RequestedScopes())
+}
+
 func (r request) usableCached(token *oauth2.Token) bool {
 	return token != nil && r.usable(fromCached(token))
 }
@@ -790,17 +1152,11 @@ func (r request) usableCached(token *oauth2.Token) bool {
 // resourceKey returns the key under which conn keeps the token of
 // resource.
 func resourceKey(conn *connection.Connection, resource string) (string, error) {
-	switch conn.Provider {
-	case connection.ProviderGoogle, connection.ProviderOAuth2:
-		if resource == "" {
-			return "", nil
-		}
-	case connection.ProviderMCP:
-		if resource == "" || resource == conn.Resource {
-			return "", nil
-		}
-	case connection.ProviderMicrosoft:
-		// Microsoft resources come with its service presets.
+	if conn.Provider == connection.ProviderGitHub {
+		return connection.GitHubRepository(resource)
+	}
+	if resource == "" || conn.Provider.ResourceBound() && resource == conn.Resource {
+		return "", nil
 	}
 	return "", fmt.Errorf("connection %q does not serve resource %q", conn.Name, resource)
 }

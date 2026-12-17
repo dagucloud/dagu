@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordreport_test
@@ -2093,4 +2093,38 @@ func TestLogStreamer_RaceDetector(t *testing.T) {
 
 	wg.Wait()
 	assert.Greater(t, ops, int64(0))
+}
+
+// A save of the stream file ends every stream that it used, also the one
+// that a large record opened before the save sent the rest, so the saves of
+// a repeating step leave no stream context behind.
+func TestSaveAgentStreamEndsItsStreams(t *testing.T) {
+	t.Parallel()
+	var (
+		mu       sync.Mutex
+		contexts []context.Context
+	)
+	client := &logStreamerMockClient{
+		streamLogsFunc: func(ctx context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			contexts = append(contexts, ctx)
+			return &mockStreamLogsClient{}, nil
+		},
+	}
+	streamer := coordreport.NewLogStreamer(client, "w", "r", "d", "a", ir.DAGRunRef{})
+	writer := streamer.NewStepWriter(context.Background(), "review", runctx.StreamTypeAgentStream)
+	t.Cleanup(func() { _ = writer.Close() })
+
+	for range 2 {
+		record := strings.Repeat("x", coordreport.LogBufferSize) + "\n"
+		require.NoError(t, streamer.SaveAgentStream(context.Background(), "review", strings.NewReader(record)))
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, contexts)
+	for i, ctx := range contexts {
+		assert.Error(t, ctx.Err(), "stream %d", i)
+	}
 }

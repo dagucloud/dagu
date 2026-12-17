@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -160,7 +160,7 @@ func TestWebhooksPublicURLPlanLimit(t *testing.T) {
 	f.enable(t, "public_second", http.StatusOK)
 
 	require.NoError(t, f.relay.SetStatus(ctx, publicwebhook.Status{
-		Connected: true, URL: relayURL, MaxHooks: 1, LeftOut: []string{"public_second"},
+		Connected: true, URL: relayURL, MaxHooks: 1, LeftOut: []string{f.webhookID(t, "public_second")},
 	}))
 	assert.Equal(t, api.WebhookPublicStateActive, f.public(t, "public_first").State)
 	assert.Equal(t, api.WebhookPublicStateOverLimit, f.public(t, "public_second").State)

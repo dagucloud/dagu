@@ -6,6 +6,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { AppBarContext } from '../../../../contexts/AppBarContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { isAbortLikeError } from '../../../../lib/requestTimeout';
 import {
   fetchDAGRunDetails,
@@ -84,6 +85,7 @@ export function StepDetailsTooltip({
   const { ts } = useI18n();
   const appBarContext = React.useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
+  const project = useRequestProject();
   const [isOpen, setIsOpen] = React.useState(false);
   const [details, setDetails] = React.useState<DAGRunDetails | null>(null);
   const [error, setError] = React.useState<Error | null>(null);
@@ -94,7 +96,7 @@ export function StepDetailsTooltip({
   const controllerRef = React.useRef<AbortController | null>(null);
 
   const canRequestDetails = Boolean(dagRun.name && dagRun.dagRunId);
-  const cacheKey = `${remoteNode}:${dagRun.name}:${dagRun.dagRunId}`;
+  const cacheKey = `${remoteNode}:${project}:${dagRun.name}:${dagRun.dagRunId}`;
 
   React.useEffect(() => {
     if (fetchTimerRef.current) {
@@ -131,6 +133,7 @@ export function StepDetailsTooltip({
       void fetchDAGRunDetails(
         {
           remoteNode,
+          project,
           name: dagRun.name,
           dagRunId: dagRun.dagRunId,
         },
@@ -177,6 +180,7 @@ export function StepDetailsTooltip({
     dagRun.dagRunId,
     dagRun.name,
     isOpen,
+    project,
     remoteNode,
   ]);
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/stretchr/testify/assert"
@@ -1117,7 +1118,15 @@ func newTestServiceWithAPIKeyStore(tb testing.TB, apiKeyStore auth.APIKeyStore) 
 		TokenTTL:    time.Hour,
 		BcryptCost:  4, // Low cost for faster tests
 	}
-	return New(userStore, config, WithAPIKeyStore(apiKeyStore))
+	return New(userStore, config, WithAPIKeyStore(apiKeyStore, newTestServiceAccountStore()))
+}
+
+func newTestServiceAccountStore() *persiststore.ServiceAccountStore {
+	backend := testutil.NewMemoryBackend()
+	return persiststore.NewServiceAccountStore(
+		backend.Collection(persis.CollectionServiceAccounts),
+		backend.Lock(persis.CollectionServiceAccounts),
+	)
 }
 
 type observedAPIKeyStore struct {
@@ -1158,13 +1167,16 @@ func (s *observedAPIKeyStore) counts() (promote, updateLastUsed int) {
 	return s.promoteCalls, s.updateLastUsedCalls
 }
 
-func createLegacyAPIKey(tb testing.TB, store auth.APIKeyStore, name string) (*auth.APIKey, *apiKeyParts) {
+// createLegacyAPIKey stores a key without a digest, as releases before
+// digests did, and gives it an account, as a start of svc does.
+func createLegacyAPIKey(tb testing.TB, svc *Service, name string) (*auth.APIKey, *apiKeyParts) {
 	tb.Helper()
 	parts, err := generateAPIKey(4)
 	require.NoError(tb, err)
 	key, err := auth.NewAPIKey(name, "", auth.RoleViewer, parts.keyHash, parts.keyPrefix, "creator-id")
 	require.NoError(tb, err)
-	require.NoError(tb, store.Create(context.Background(), key))
+	require.NoError(tb, svc.apiKeyStore.Create(context.Background(), key))
+	require.NoError(tb, svc.SyncServiceAccounts(context.Background()))
 	return key, parts
 }
 
@@ -1566,7 +1578,7 @@ func TestService_ValidateAPIKey_LazilyPersistsLegacyDigest(t *testing.T) {
 	require.NoError(t, err)
 	observed := &observedAPIKeyStore{APIKeyStore: store}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "legacy-key")
 
 	validated, err := svc.ValidateAPIKey(context.Background(), parts.fullKey)
 	require.NoError(t, err)
@@ -1582,6 +1594,7 @@ func TestService_ValidateAPIKey_LazilyPersistsLegacyDigest(t *testing.T) {
 	restartedStore, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
 	restartedSvc := newTestServiceWithAPIKeyStore(t, restartedStore)
+	restartedSvc.serviceAccountStore = svc.serviceAccountStore
 	restartedKey, err := restartedSvc.ValidateAPIKey(context.Background(), parts.fullKey)
 	require.NoError(t, err)
 	assert.Equal(t, legacy.ID, restartedKey.ID)
@@ -1600,7 +1613,7 @@ func TestService_ValidateAPIKey_SerializesLegacyMigration(t *testing.T) {
 	require.NoError(t, err)
 	observed := &observedAPIKeyStore{APIKeyStore: store}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "concurrent-legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "concurrent-legacy-key")
 
 	const workers = 24
 	start := make(chan struct{})
@@ -1638,7 +1651,7 @@ func TestService_ValidateAPIKey_PromotionFailureDoesNotRejectLegacyKey(t *testin
 		promoteErr:  errors.New("promotion failed"),
 	}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "promotion-failure-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "promotion-failure-key")
 
 	validated, err := svc.ValidateAPIKey(context.Background(), parts.fullKey)
 	require.NoError(t, err)
@@ -1657,7 +1670,7 @@ func TestService_ValidateAPIKey_DoesNotPromoteLegacyKeyForWrongSecret(t *testing
 	require.NoError(t, err)
 	observed := &observedAPIKeyStore{APIKeyStore: store}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "wrong-secret-legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "wrong-secret-legacy-key")
 	wrongSecret := parts.keyPrefix + "different-secret"
 
 	_, err = svc.ValidateAPIKey(context.Background(), wrongSecret)
@@ -1681,7 +1694,7 @@ func TestService_ValidateAPIKey_PromotesLegacyKeyBeforeRejectingDisabledOwner(t 
 	owner.IsDisabled = true
 	require.NoError(t, svc.store.Create(context.Background(), owner))
 
-	legacy, parts := createLegacyAPIKey(t, store, "disabled-owner-legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "disabled-owner-legacy-key")
 	legacy.AttributionClass = auth.APIKeyAttributionUserOwned
 	legacy.OwnerUserID = owner.ID
 	require.NoError(t, store.Update(context.Background(), legacy))
@@ -1890,6 +1903,90 @@ func TestGenerateAPIKey_UniqueKeys(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, keys[keyParts.fullKey], "Generated key should be unique")
 		keys[keyParts.fullKey] = true
+	}
+}
+
+// A key fails as an unknown key from its expiry on, a user's key as a
+// service-account key does, and stays listed with its expiry.
+func TestValidateAPIKeyExpiry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _ := setupTestServiceWithAPIKeys(t)
+	now := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	expiresAt := now.Add(time.Hour)
+	owner := createOwner(t, svc)
+
+	accountKey, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci", Role: auth.RoleViewer, ExpiresAt: &expiresAt,
+	}, "admin-id")
+	require.NoError(t, err)
+	userKey, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "alice-laptop", Role: auth.RoleViewer, ExpiresAt: &expiresAt,
+		AttributionClass: auth.APIKeyAttributionUserOwned, OwnerUserID: owner.ID,
+	}, "admin-id")
+	require.NoError(t, err)
+
+	for _, secret := range []string{accountKey.FullKey, userKey.FullKey} {
+		now = expiresAt.Add(-time.Nanosecond)
+		_, err := svc.ValidateAPIKey(ctx, secret)
+		require.NoError(t, err)
+		now = expiresAt
+		_, err = svc.ValidateAPIKey(ctx, secret)
+		require.ErrorIs(t, err, ErrInvalidAPIKey)
+	}
+
+	keys, err := svc.ListAPIKeys(ctx)
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	for _, key := range keys {
+		require.NotNil(t, key.ExpiresAt, key.Name)
+		assert.True(t, expiresAt.Equal(*key.ExpiresAt), key.Name)
+	}
+}
+
+// A key is created only with an expiry in the future, through /api-keys and
+// on an account. A change may set any time, and a past one expires the key
+// at once; clearing the expiry restores it.
+func TestAPIKeyExpiryChanges(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _ := setupTestServiceWithAPIKeys(t)
+	now := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+
+	_, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer, ExpiresAt: &now}, "admin-id")
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
+	created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+	_, err = svc.CreateServiceAccountKey(ctx, created.APIKey.ServiceAccountID, CreateServiceAccountKeyInput{
+		Name: "ci-2", AllowedSurfaces: auth.DefaultAPIKeySurfaces(), ExpiresAt: &now,
+	}, "admin-id")
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
+
+	past := now.Add(-time.Hour)
+	updated, err := svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ExpiresAt: &past})
+	require.NoError(t, err)
+	require.NotNil(t, updated.ExpiresAt)
+	assert.True(t, past.Equal(*updated.ExpiresAt))
+	_, err = svc.ValidateAPIKey(ctx, created.FullKey)
+	require.ErrorIs(t, err, ErrInvalidAPIKey)
+
+	updated, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ClearExpiresAt: true})
+	require.NoError(t, err)
+	assert.Nil(t, updated.ExpiresAt)
+	_, err = svc.ValidateAPIKey(ctx, created.FullKey)
+	require.NoError(t, err)
+
+	// A time whose UTC year is outside 1 through 9999 cannot be stored,
+	// on create or on change.
+	tooLate := time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -5*60*60))
+	tooEarly := time.Date(1, 1, 1, 0, 0, 0, 0, time.FixedZone("", 60*60))
+	_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "late", Role: auth.RoleViewer, ExpiresAt: &tooLate}, "admin-id")
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
+	for _, expiresAt := range []time.Time{tooLate, tooEarly} {
+		_, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ExpiresAt: &expiresAt})
+		require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry, expiresAt)
 	}
 }
 

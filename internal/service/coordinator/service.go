@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -79,6 +79,11 @@ func NewService(
 // DisableHealthServer disables the dedicated HTTP health check server.
 func (srv *Service) DisableHealthServer() {
 	srv.disableHealthServer = true
+}
+
+// Addr returns the address the coordinator listens on.
+func (srv *Service) Addr() string {
+	return srv.hostPort
 }
 
 // ServeBuiltinTLS makes the registry entry report built-in TLS with ca.

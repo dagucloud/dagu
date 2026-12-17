@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package desktop
@@ -36,6 +36,24 @@ func TestReadSettings(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, &Profile{ConfigFile: configFile, Paths: map[string]string{"paths.data_dir": dataDir}}, settings.Profile)
 		assert.Equal(t, settingsFile, settings.File)
+	})
+
+	// desktopUser fails only the desktop service, which reads it.
+	t.Run("DesktopUser", func(t *testing.T) {
+		writeSettings(t, settingsFile, `{"desktopUser": {"storeId": "c0b7e5d2f81a4e39", "userId": "7f3a91e0"}}`)
+		settings, err := ReadSettings()
+		require.NoError(t, err)
+		binding, err := settings.DesktopUser()
+		require.NoError(t, err)
+		assert.Equal(t, &UserBinding{StoreID: "c0b7e5d2f81a4e39", UserID: "7f3a91e0"}, binding)
+
+		writeSettings(t, settingsFile, `{"desktopUser": "7f3a91e0"}`)
+		settings, err = ReadSettings()
+		require.NoError(t, err)
+		_, err = settings.DesktopUser()
+		var settingsErr *SettingsError
+		require.ErrorAs(t, err, &settingsErr)
+		assert.True(t, strings.HasPrefix(err.Error(), "Cannot read Dagu Desktop settings "+settingsFile+": desktopUser: "), err.Error())
 	})
 
 	t.Run("StoreKeys", func(t *testing.T) {
@@ -134,10 +152,16 @@ func TestIsDesktopExecutable(t *testing.T) {
 func useFolder(t *testing.T) string {
 	t.Helper()
 	folder := t.TempDir()
+	useFolderAt(t, folder)
+	return folder
+}
+
+// useFolderAt points the Desktop folder at folder for the test.
+func useFolderAt(t *testing.T, folder string) {
+	t.Helper()
 	previous := folderOverride
 	folderOverride = folder
 	t.Cleanup(func() { folderOverride = previous })
-	return folder
 }
 
 func writeSettings(t *testing.T, path, content string) {

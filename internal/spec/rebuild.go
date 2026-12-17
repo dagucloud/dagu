@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -76,11 +76,13 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...
 	}
 
 	// The steps of dag keep the skills that the run received, so the
-	// rebuild reads no skill folder.
+	// rebuild reads no skill folder. The run keeps the queue it was admitted
+	// to, so the rebuild does not resolve the queue field again.
 	loadOpts := []LoadOption{
 		WithParams(params),
 		SkipSchemaValidation(),
 		SkipSkillRead(),
+		DeferQueue(),
 	}
 	runtimeResolved := dag.RuntimeResolved || presolvedBuildEnv.RuntimeResolved
 	if len(buildEnvMap) > 0 || runtimeResolved {

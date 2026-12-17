@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"sort"
@@ -153,46 +154,25 @@ func EnvReferenceNames(raw string) []string {
 	return names
 }
 
-// InsertedEnvNames returns the environment names whose value Dagu may write
-// into the text of raw, in order and without duplicates: the names of
-// EnvReferenceNames, and a variable read by a path, such as ${NAME.key}. When
-// shellReadsNames is set, a plain $NAME, with no braces and no path, is not
-// one: Dagu leaves it to the POSIX shell that runs the text, which reads the
-// value from its environment.
-func InsertedEnvNames(raw string, shellReadsNames bool) []string {
-	if shellReadsNames {
-		raw = withoutPlainShellVariables(raw)
-	}
-	names := EnvReferenceNames(raw)
+// ParamReferenceNames returns the param names that raw refers to with
+// ${params.NAME} or a path below it, such as ${params.NAME.key}, in order and
+// without duplicates. An escaped dollar and the unbraced $params.NAME are not
+// references.
+func ParamReferenceNames(raw string) []string {
+	var names []string
 	for _, ref := range scanReferences(raw, true) {
-		if ref.Kind != referenceEval {
+		if !ref.Braced || (ref.Kind != referenceStrict && ref.Kind != referenceEval) {
 			continue
 		}
-		if name, _, ok := referenceParts(ref.Raw); ok && !slices.Contains(names, name) {
+		if ref.Namespace != "params" || len(ref.Segments) < 2 {
+			continue
+		}
+		name := leadingEnvName(ref.Segments[1])
+		if name != "" && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
 	return names
-}
-
-// withoutPlainShellVariables returns raw without each $NAME that has no braces
-// and no path.
-func withoutPlainShellVariables(raw string) string {
-	var b strings.Builder
-	last := 0
-	for _, loc := range reVarSubstitution.FindAllStringSubmatchIndex(raw, -1) {
-		if loc[4] < 0 {
-			continue
-		}
-		end := loc[1]
-		if end+1 < len(raw) && raw[end] == '.' && !unicode.IsSpace(rune(raw[end+1])) {
-			continue
-		}
-		b.WriteString(raw[last:loc[0]])
-		last = end
-	}
-	b.WriteString(raw[last:])
-	return b.String()
 }
 
 // addBracedEnvNames adds the names that the expression of a braced reference
@@ -402,6 +382,44 @@ func (f Field) HasStepRuntimeOutputReference(raw, stepID string) bool {
 		return true
 	}
 	return false
+}
+
+// StepDependencyReference identifies a reference that may require an upstream
+// producer. An empty RuntimePath denotes a canonical declared-output reference;
+// a nonempty path denotes a legacy attempt-output or JSON environment reference.
+type StepDependencyReference struct {
+	StepName    string
+	RuntimePath string
+}
+
+// StepDependencyReferences collects canonical and legacy dependency references
+// in one scan, respecting the field's dollar-escape policy.
+func (f Field) StepDependencyReferences(raw string) []StepDependencyReference {
+	var out []StepDependencyReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if ref.StepOutput != nil {
+			out = append(out, StepDependencyReference{StepName: ref.StepOutput.StepName})
+			continue
+		}
+		if ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if ok && isStepRuntimeOutputPath(path) {
+			out = append(out, StepDependencyReference{StepName: name, RuntimePath: path})
+		}
+	}
+	return out
+}
+
+// ResolvesLegacyStepReference checks a collected legacy reference with the
+// field's normal lookup, including its JSON environment fallback. It does not
+// evaluate command substitutions or the rest of the prompt.
+func (r Resolver) ResolvesLegacyStepReference(ctx context.Context, field Field, ref StepDependencyReference) bool {
+	ctx = r.withRuntimeEnv(ctx)
+	lookup := newResolver(ctx, buildOptions(r.optionsFor(policyForField(field))))
+	_, ok := lookup.resolveReference(ctx, ref.StepName, ref.RuntimePath)
+	return ok
 }
 
 // StepTextReferences returns the references in raw, read as a value of the

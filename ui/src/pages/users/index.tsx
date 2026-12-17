@@ -17,7 +17,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useAuth, useIsAdmin } from '@/contexts/AuthContext';
+import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
+import { RoleBadge } from '@/components/project/RoleBadge';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useHasFeature } from '@/hooks/useLicense';
 import dayjs from '@/lib/dayjs';
@@ -128,16 +130,13 @@ export default function UsersPage() {
     setResetPasswordUser(null);
     setDeletingUser(null);
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
       const response = await fetch(
         `${config.apiURL}/users?remoteNode=${remoteNode}`,
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 
@@ -178,7 +177,6 @@ export default function UsersPage() {
     if (!deletingUser) return;
 
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
@@ -186,9 +184,7 @@ export default function UsersPage() {
         `${config.apiURL}/users/${deletingUser.id}?remoteNode=${remoteNode}`,
         {
           method: 'DELETE',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 
@@ -207,7 +203,6 @@ export default function UsersPage() {
 
   const handleToggleDisabled = async (user: User) => {
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
@@ -217,7 +212,7 @@ export default function UsersPage() {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+            ...getSessionHeaders(),
           },
           body: JSON.stringify({ isDisabled: !user.isDisabled }),
         }
@@ -339,9 +334,10 @@ export default function UsersPage() {
                     </div>
                   </TableCell>
                   <TableCell>
-                    <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize">
-                      {user.role}
-                    </span>
+                    <RoleBadge
+                      role={user.role}
+                      workspaceAccess={user.workspaceAccess}
+                    />
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     <AuthProviderBadge

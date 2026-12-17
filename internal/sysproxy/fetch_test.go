@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sysproxy
@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 const testPAC = `function FindProxyForURL(url, host) {
@@ -97,9 +99,7 @@ func TestFetchPAC(t *testing.T) {
 
 func TestSystemConfigPACWhenScriptUnreachable(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.NotFoundHandler())
-	scriptURL := server.URL + "/proxy.pac"
-	server.Close()
+	scriptURL := "http://" + nettest.RefusedAddr + "/proxy.pac"
 
 	script, warnings := systemConfig{
 		autoConfigURL: scriptURL,

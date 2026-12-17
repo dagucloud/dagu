@@ -2,7 +2,10 @@
 
 ## Status
 
-Partially implemented.
+Partially implemented. [MCP servers](#mcp-servers) is implemented for
+`claude`, in a local run and on a worker. `dagu validate` refuses
+`mcp_servers` on a step with an attempt of another provider, as Spec 095
+[Status](095-mcp-servers.md#status) states.
 
 ## Scope
 
@@ -15,15 +18,19 @@ command step.
 
 This spec covers:
 
-- the `action: harness.run` step shape: `with.prompt` (required, becomes
-  the step's command/prompt text), `with.stdin` (optional, piped to the
+- the `action: harness.run` step shape: exactly one of `with.prompt`
+  (inline command/prompt text) or `with.prompt_files` (an ordered array of
+  external prompt files), `with.stdin` (optional, piped to the
   process's stdin), `with.provider` (required, selects a built-in CLI
   provider or a custom `harnesses:` entry), and `with.fallback` (an
   ordered list of alternative provider configs tried after the primary
   fails)
+- `with.skills`: Agent Skills that Dagu installs into the step's working
+  directory before each attempt of a supported built-in CLI provider
 - any other `with:` key becomes a CLI flag passed to the provider's
   binary: a boolean `true` becomes a bare flag, a string or number becomes
-  `--key value`, and an array repeats `--key` once per element
+  `--key value`, and an array repeats `--key` once per element; the
+  exception is `mcp_servers`, the MCP servers of the step
 - the top-level `harnesses:` block, which defines a named, reusable custom
   provider (`binary`, `prefix_args`, `prompt_mode`, `prompt_flag`,
   `prompt_position`, `flag_style`, `option_flags`) that a step selects via
@@ -61,6 +68,8 @@ This spec does not define:
   ([Spec 032: Agent DAGs](032-agent-dag.md))
 - prompt engineering, model behavior, or the semantics of any particular
   agent CLI's own flags
+- a successful skill installation, which needs npm registry and GitHub
+  access
 - the failed check output that a harness step repeating `until` its condition
   is met gets, which [Spec 075: Repeat Policy](075-repeat-policy.md#failed-check-output)
   defines
@@ -75,12 +84,35 @@ names or an arbitrary custom CLI wired in through `harnesses:`.
 
 ### Step shape and invocation building
 
-A harness step is written `action: harness.run` with `with.prompt`
-required; `with.prompt` becomes the step's command text (equivalent to a
-`run:` step's command), and `with.stdin`, when set, is piped to the
-process's stdin as a separate script body. `with.provider` selects either
+A harness step is written `action: harness.run` with exactly one of
+`with.prompt` or `with.prompt_files`. The resulting prompt becomes the step's
+command text (equivalent to a `run:` step's command), and `with.stdin`, when set, is piped to the
+process's stdin as a separate script body. A built-in CLI provider that does not read stdin
+beside its prompt gets `with.stdin` after the prompt and a blank line instead. `with.provider` selects either
 a built-in CLI provider name or a name defined under the DAG's top-level
 `harnesses:` block; an unknown name fails with `unknown provider`.
+
+The file form accepts one or more literal paths relative to the authored DAG
+directory (not the agent's working directory). Files are read as UTF-8 text
+and concatenated in declaration order with exactly two newline characters
+between their original contents. The combined text follows normal command
+value substitution, without shell command substitution. Empty arrays,
+non-string entries, path traversal, absolute paths, and glob patterns are
+invalid. A missing, unreadable, non-regular or blank file fails setup before
+any provider is invoked. The combined raw file text, including separators,
+is limited to 4 MiB; this does not change provider-specific argument limits.
+Because files are loaded at runtime, their step-output references do not
+infer graph edges. Declare `depends` on referenced producers (or ensure they
+are already upstream); a reference to an unavailable predecessor fails setup.
+Attempt-only outputs of reusable build steps are rejected, just as for inline
+prompts. File reads are confined to the authored directory or materialized
+workspace; symlinks cannot redirect a read outside that root.
+Local runs always use the authored DAG directory, even when dependencies
+are packed from a different working directory. Legacy dotted references
+retain their normal JSON environment fallback when no step value is available.
+For distributed runs, declare the files under
+step-level `dependencies`; the dependency workspace must contain the authored DAG
+directory. The worker resolves paths inside the materialized workspace.
 
 For a custom (`harnesses:`-defined) provider, the invocation is built as:
 
@@ -98,8 +130,10 @@ For a custom (`harnesses:`-defined) provider, the invocation is built as:
    to the process's stdin as a separate stream from the argument-delivered
    prompt.
 
-The input keys `prompt` and `stdin`, and executor options `provider`,
-`fallback`, and `managed`, do not become CLI flags. Other keys are sorted
+The input keys `prompt`, `prompt_files` and `stdin`, and executor options `provider`,
+`fallback`, `skills`, and `managed`, do not become CLI flags. Neither does
+`mcp_servers`, which [MCP servers](#mcp-servers) describes. Only that
+spelling is reserved; `mcp-servers` stays a CLI flag. Other keys are sorted
 by key for deterministic ordering. Each key becomes `--key` (or `-key`
 when the definition's `flag_style` is `single_dash`) unless
 `option_flags` maps that key to a different literal flag token. A boolean
@@ -166,12 +200,12 @@ repository there using the existing container volume configuration.
 ### Containerized execution
 
 A step-level `container:` block runs the resolved provider's binary inside
-an image-created container, using that binary as its entrypoint.
+an image-created container, using that binary as its entrypoint. The
+process in a container reads the same standard input as on the host, which
+ends after its last byte.
 `dagu validate` checks the general harness configuration. The following
 container-specific restrictions are checked at runtime:
 
-- `prompt_mode: stdin` fails with `harness: containerized harness does not
-  support stdin input`.
 - `container.name` is rejected for image-mode harness steps. Running inside
   an existing container uses `container.exec`.
 - `provider: opencode` with `managed: true` fails with `harness: managed
@@ -189,6 +223,125 @@ that config's stdout becomes the step's stdout; each earlier attempt's own
 stderr remains part of the step's stderr. If every config fails, the step
 fails with the last config's own error.
 
+### Skills
+
+`with.skills` is an array. An item is either a skill name, which names a skill
+of the skills directory ([Spec 096](096-skills.md)), or a `{source, name}`
+entry, which names a skill from GitHub. `source` is a GitHub `owner/repo`,
+optionally followed by `@<tag>` or `@<full 40-character commit SHA>`. `name`
+is a lowercase skill name of at most 64 characters. A name is unique within
+the step, whichever kind its item is. Skills are declared on the step only,
+not on a `with.fallback` entry or in DAG-level `harness:` defaults. An
+explicit empty list clears skills that a handler would otherwise inherit. A
+handler that a DAG writes with its own list replaces the inherited list,
+names included.
+
+Within a DAG, a skill name has one source: a skill of the skills directory and
+a skill from GitHub, or two different GitHub sources, cannot share a name.
+
+`dagu validate` reads each named skill of the skills directory as `chat.completion`
+does ([Spec 090](090-agent-tools.md#skill-errors)): a skill that does not
+exist or breaks the format of Spec 096 is refused, and so are skills above the
+limits of a step. The run records the name, description and hash of each,
+and a step on a worker gets their files as
+[Spec 091](091-agent-node.md#the-contract) states.
+
+Every provider a step with skills may run, fallbacks included, must run on the
+host: not in a container, not on a node target, not as a remote ACP agent, and
+not as managed OpenCode. An `opencode` step that does not set `managed: true`
+runs the local CLI. A skill of the skills directory works with any such
+provider, an entry of `harnesses` included. A skill from GitHub also needs one
+of the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
+`cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
+`qwen`. When skills are declared, `with.cd` (codex), `with.workspace`
+(cursor) and `with.cwd` (omp) must name the step's working directory.
+
+Before each provider attempt, Dagu puts every skill in the step's working
+directory, under the skills folder of a project folder: the folder where the
+skills installer puts skills for the attempt's CLI (for example
+`.claude/skills/<name>`), or `.agents/skills/<name>` for a provider that has
+none. Dagu reads a skill of the skills directory as it is at that moment and
+copies its whole folder. A file with an execute bit keeps it in the copy, so
+the agent can run a script of the skill directly. Dagu installs a skill from
+GitHub with the skills installer. A lockfile in the `dagu` binary pins the
+installer and every package it loads; npm installs them once per tools
+directory and checks each against its integrity hash. Dagu then publishes the
+complete skill directory. A tag is fetched as `refs/tags/<tag>`, never as a
+branch of the same name, and a commit must match the fetched commit exactly. A
+source without a revision uses the repository's default branch.
+
+An existing skill directory with identical contents is reused. The comparison
+ignores directories named `__pycache__` or `__pypackages__`, which running a
+skill can create. For a skill from GitHub, it also ignores the other entries
+that the installer never copies: files named `metadata.json` and directories
+named `.git`. A directory that Dagu published earlier, and that has not
+changed since, is replaced with the new contents. Any other existing directory
+is left in place and the step fails. A directory Dagu published from the same
+full commit SHA with the same installer, unchanged since, is reused without
+installing again, so it needs no network. The prompt of each attempt ends with
+a line that asks the agent to load the skills, and names each skill with the
+absolute path of the `SKILL.md` of its copy, so an agent without its own skill
+discovery can read it.
+
+npm and the installer receive only the host, proxy, certificate and npm
+settings of the step's environment, not workflow variables or secrets. Unless
+the DAG declares `nodejs/node` among its `tools`, Dagu adds Node.js for the
+installer and puts it on the `PATH` of the steps that declare skills from
+GitHub only.
+
+### MCP servers
+
+`with.mcp_servers` names MCP servers, as
+[Spec 095](095-mcp-servers.md#one-key) states. Dagu points the CLI of each
+attempt at the MCP gateway of that attempt through the CLI's adapter
+([Spec 095](095-mcp-servers.md#clis)). The arguments of a `claude`
+attempt start with `--strict-mcp-config`, `--mcp-config` with the file of
+the attempt, and `--allowedTools` with the rule
+`mcp__dagu_gateway__<tool>` of each tool that the gateway offers, as for
+`agent.run` ([Spec 091](091-agent-node.md#flags-of-the-claude-provider)).
+
+Only the step itself takes `mcp_servers`. `dagu validate` refuses it in a
+`fallback` entry, and in DAG-level `harness:` defaults or a base config
+that a harness step or handler of the DAG inherits. Defaults that no such
+step runs are not refused.
+
+The step fails before its first attempt starts when:
+
+- an attempt of the step, `fallback` entries included, runs a provider
+  without an MCP adapter, or a remote ACP agent
+- the step runs in a container
+- an option of an attempt names a setting of the CLI's MCP servers or tool
+  permissions. Dagu reads the options of the step, of each `fallback`
+  entry, and of DAG-level `harness:` defaults, each as the flag that
+  `option_flags` maps it to. It drops leading dashes and any `=` with what
+  follows, and compares the rest without case, `-`, or `_`. For `claude`,
+  the refused names are `mcpconfig`, `strictmcpconfig`, `allowedtools`,
+  `disallowedtools`, and `permissionprompttool`. A bare `--` is refused
+  too, since it ends the options of the CLI.
+- a string value of an option of an attempt, or a string in its list,
+  starts with `-`, or the prompt does, since the CLI can read it as an
+  option of its own
+
+`dagu validate` checks the option values as written, and the step checks
+them again, with the prompt, after references resolve.
+
+In this version only the adapter of `claude` is implemented; `codex` and a
+local ACP agent come later, as Spec 095 [Status](095-mcp-servers.md#status)
+states. `dagu validate` makes these checks for each attempt whose provider
+is not a reference.
+
+An attempt whose CLI exits with 0 before the gateway accepted a request
+with the attempt's secret fails the step with
+`gateway_unavailable`, and no `fallback` entry runs, since the attempt may
+already have had effects. A CLI that exits non-zero falls back as
+[Fallback](#fallback) states. A coordinator that does not serve the
+gateway fails a step whose `mcp_servers` names a connection once, before
+any attempt, with no fallback. A step whose entries are all inline does
+not need the coordinator, as Spec 095
+[Inline Entries](095-mcp-servers.md#inline-entries) states.
+A `Retry-After` hold of a connection lasts across the step's `fallback`
+attempts, as Spec 095 [Limits](095-mcp-servers.md#limits) states.
+
 ### Result
 
 A harness step captures the provider process's stdout and stderr. A declared
@@ -203,7 +356,9 @@ A harness step captures the provider process's stdout and stderr. A declared
 `harnesses:` definitions fully -- both are local to the DAG file and this
 binary, unlike a remote action's schema. It checks:
 
-- `with.prompt` missing: `with.prompt is required`.
+- Neither `with.prompt` nor `with.prompt_files` supplied:
+  `with.prompt is required when with.prompt_files is not supplied`.
+  Supplying both sources, or an invalid or empty file list, is also a validation error.
 - `with.provider` missing, or naming neither a built-in provider nor a
   defined `harnesses:` entry: `config.provider is required` or `unknown
   provider "<name>"`.
@@ -217,6 +372,26 @@ binary, unlike a remote action's schema. It checks:
 - A `harnesses:` entry's `prompt_flag` set when `prompt_mode` is not
   `flag`, or unset when it is: `prompt_flag is only valid when prompt_mode
   is flag` / `prompt_flag is required when prompt_mode is flag`.
+- `with.skills` not an array of `{source, name}` objects, with an invalid
+  source (an abbreviated commit included) or name, or with a duplicate name:
+  for example `skills[0].source must be GitHub owner/repo, optionally
+  followed by @<tag> or @<full commit SHA>`.
+- One skill name declared from two sources in a DAG: `use one source per
+  skill name in a DAG`. Steps that share a working directory share the skill
+  directory, so one step would replace the copy another is running with.
+- Skills on a fallback entry: `declare skills on the step`. Skills in
+  DAG-level `harness:` defaults: `declare skills on each harness.run step
+  with with.skills`.
+- `session_config` in DAG-level `harness:` defaults: `declare session_config
+  on each harness.run step with with.session_config`.
+- `with.mcp_servers` that breaks a rule of
+  [MCP servers](#mcp-servers), on a provider without an MCP adapter for
+  example: `harness provider "amp" cannot use mcp_servers: Dagu has no MCP
+  adapter for amp; remove mcp_servers, or use claude`.
+- Skills with an unsupported provider: `harness skills are not supported
+  for provider "<name>"`; with managed OpenCode: `harness skills do not
+  support managed OpenCode`; on a containerized step: `skills require
+  host-local harness execution`.
 
 `dagu validate` does not check whether the configured binary actually
 exists on disk or in `PATH` -- that is deferred to run time.
@@ -231,14 +406,19 @@ exists on disk or in `PATH` -- that is deferred to run time.
   process's own real exit code, and its own stdout/stderr are captured as
   usual -- this is a real process failure, not a wrapper-level validation
   error.
-- A containerized step (`container:` set) whose provider's `prompt_mode` is
-  `stdin`, whose `container.name` is set (image mode), or whose
-  `provider: opencode` step sets `managed: true`: each fails as described
-  above in Containerized execution, before any container daemon is
-  contacted.
+- A containerized step (`container:` set) whose `container.name` is set
+  (image mode), or whose `provider: opencode` step sets `managed: true`:
+  each fails as described above in Containerized execution, before any
+  container daemon is contacted.
+- A step with skills that runs in a container or on a node target fails
+  with `harness: skills require trusted host-local execution`. A skill that cannot be installed or published fails
+  the step with `harness: provision skill "<name>": ...` before that
+  provider attempt starts.
 - A containerized step whose configured container daemon cannot be reached
   (wrong socket, daemon not running): the step fails with `harness: failed
   to initialize container client: ...`.
+- A step with `with.mcp_servers` fails as [MCP servers](#mcp-servers)
+  states, or with an error of [Spec 095](095-mcp-servers.md#errors).
 
 ## Related Specs
 
@@ -343,7 +523,7 @@ steps:
 ```
 
 Supply tokens through workflow environment/secrets settings. Remote steps accept
-`provider`, `fallback`, and `acp_permission`, not adapter CLI flags. Of the
+`provider`, `fallback`, `acp_permission`, `session`, and `session_config`, not adapter CLI flags. Of the
 DAG-level `harness:` options, remote steps inherit only `acp_permission`, also
 when a variable selects the provider; options set on the step are still rejected.
 `url` and `cwd` values that reference variables are validated after resolution.
@@ -375,7 +555,8 @@ an overall turn deadline. Disconnects do not automatically reconnect or replay w
 
 All three transports use the same Go ACP SDK, protocol negotiation, session setup,
 prompt handling, permissions, output capture, cancellation, and provider fallback.
-Each execution creates a fresh session. Local processes inherit step environment,
+Each execution creates a fresh session unless `with.session` names one to continue
+(see [Session continuation](#session-continuation)). Local processes inherit step environment,
 working directory, and resource limits; remote agent processes remain server-owned.
 
 Assistant text chunks become step stdout and can feed downstream output variables.
@@ -388,6 +569,71 @@ applies only to steps whose provider uses ACP; CLI steps never receive it as a f
 not a sandbox around the agent's own tools. A denial selects an offered reject
 option and fails the attempt.
 
+### Session continuation
+
+`with.session` is an ACP control option, like `acp_permission`: it is never forwarded as an
+adapter CLI flag, and CLI (non-ACP) providers treat it as before. It accepts a string; surrounding
+whitespace is trimmed. A DAG-level `harness.session` is not inherited by steps of ACP providers, local or remote,
+since it would make every such step load the same session.
+
+- Absent, empty, or whitespace-only: the execution creates a new session with `session/new`.
+- Non-empty: Dagu calls `session/load` with that ID and the step working directory (the
+  configured `cwd` for remote agents), only when the agent advertised the `loadSession`
+  capability in `initialize`. Otherwise the attempt fails with `agent does not support loading
+  sessions`. Dagu never falls back to `session/new`.
+- A failed `session/load`, including an unknown ID, fails the step with the agent's error. Such a
+  failure never starts a fallback provider, so a conversation is not replaced or moved to
+  another agent. The same holds for a failed `session_config` (see below). Cancellation and Stop behave as for a new session.
+- The history that the agent replays during `session/load` is discarded; only text of the
+  new prompt reaches stdout.
+- The loaded session ID is published as the step output `session_id` when the step declares
+  it (`outputs: [{name: session_id}]`) and the attempt succeeds. Dagu appends
+  `session_id=<id>` to `DAGU_OUTPUT_FILE`, so the output is read as any file-declared output
+  (`${steps.<id>.outputs.session_id}`). A new session publishes the ID that the agent returned.
+  A failed attempt publishes nothing. An ID that cannot be published fails the step without
+  starting a fallback provider, since the turn has already run.
+- Permissions, `acp_permission`, and output capture apply unchanged. Session persistence
+  across connections is up to the agent.
+
+```yaml
+steps:
+  - id: reply
+    action: harness.run
+    with:
+      provider: agent
+      session: "${params.SESSION_ID}"
+      prompt: "${params.PROMPT}"
+    outputs:
+      - name: session_id
+    stdout:
+      outputs: answer
+```
+
+### Session configuration
+
+`with.session_config` sets ACP session configuration options (`session/set_config_option`)
+before the prompt. It is a list of single-key maps, each from an option ID that the agent
+advertises in `configOptions` to one of its values; both are strings, so only select options
+are supported:
+
+```yaml
+session_config:
+  - model: ${MODEL}
+  - thought_level: high
+```
+
+The list, not a map, fixes the order, since a value can change which options exist. Dagu sets
+the options in list order after it creates the session, or after `session/load` returns for a
+loaded one (the replayed history is still discarded), and before the prompt. It checks each option against the
+`configOptions` that the agent returned last (the `session/new` or `session/load` response, then each
+`session/set_config_option` response that carries `configOptions`; a response without them keeps the previous list). An option the agent does not advertise, a value it does
+not offer, or a boolean option fails the attempt with an error that names the option, before the
+prompt is sent, and never starts a fallback provider. A step without `session_config` sends no `session/set_config_option`. The key is
+an ACP control option like `acp_permission`: it is never an adapter CLI flag of an ACP provider. It is not reserved for CLI providers, which still receive it as
+the option `--session-config` as before; `agent.run` rejects it for them. A DAG-level `harness.session_config` is an error, since
+option IDs belong to one agent: declare it on each step.
+Dagu offers no model registry and no legacy `session/set_model` or `session/set_mode`.
+
 A graceful Stop sends `session/cancel` and waits for the agent to end the turn.
 A forced Stop, issued once `max_clean_up_time_sec` elapses, and a timeout send
 `session/cancel` and then interrupt the transport. Local process trees are
@@ -398,8 +644,7 @@ code (143 for graceful termination, 137 for forced termination); timeouts report
 124. A local adapter that exits on its own after a failed turn keeps its exit code.
 Session updates report progress at most once per second during long turns.
 
-Client filesystem/terminal callbacks, local ACP adapters in containers, session
-resume, interactive authentication, and MCP injection are not included. Remote
+Client filesystem/terminal callbacks, local ACP adapters in containers, `session/resume`, interactive authentication, and MCP injection are not included. Remote
 steps ignore a DAG-level `container:`. Adapters authenticate beforehand.
 
 ### Verification

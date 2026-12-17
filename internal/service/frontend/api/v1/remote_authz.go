@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -58,6 +58,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetDAGRunActivity":               remoteNodeAccessRead,
 	"GetDAGListActivity":              remoteNodeAccessRead,
 	"GetDAGRunChanges":                remoteNodeAccessRead,
+	"GetDAGRunNotices":                remoteNodeAccessRead,
 	"ListDAGRuns":                     remoteNodeAccessRead,
 	"ListDAGRunsByName":               remoteNodeAccessRead,
 	"GetDAGRunDetails":                remoteNodeAccessRead,
@@ -117,6 +118,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetHealthStatus":                 remoteNodeAccessRead,
 	"GetLicenseStatus":                remoteNodeAccessRead,
 	"GetOpenapiJson":                  remoteNodeAccessRead,
+	"ListCliProviders":                remoteNodeAccessRead,
 	"ListQueues":                      remoteNodeAccessRead,
 	"GetQueue":                        remoteNodeAccessRead,
 	"ListQueueItems":                  remoteNodeAccessRead,
@@ -200,6 +202,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"SyncPublishAll":           remoteNodeAccessWrite,
 	"SyncPull":                 remoteNodeAccessWrite,
 	"UpdateSkill":              remoteNodeAccessWrite,
+	"ImportSkill":              remoteNodeAccessWrite,
 	"DeleteSkill":              remoteNodeAccessWrite,
 	"PutSkillFile":             remoteNodeAccessWrite,
 	"DeleteSkillFile":          remoteNodeAccessWrite,
@@ -242,6 +245,9 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ChangePassword":        remoteNodeAccessDenied,
 	"Login":                 remoteNodeAccessDenied,
 	"Setup":                 remoteNodeAccessDenied,
+	"DesktopSetup":          remoteNodeAccessDenied,
+	"DesktopBind":           remoteNodeAccessDenied,
+	"DesktopAdministrators": remoteNodeAccessDenied,
 	"GetMetrics":            remoteNodeAccessDenied,
 	"TriggerWebhook":        remoteNodeAccessDenied,
 	"TriggerProjectWebhook": remoteNodeAccessDenied,
@@ -278,6 +284,9 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"UpdateConnection": remoteNodeAccessDenied,
 	"DeleteConnection": remoteNodeAccessDenied,
 
+	"ShareOAuthApp":      remoteNodeAccessDenied,
+	"ListOAuthAppShares": remoteNodeAccessDenied,
+
 	"ListConnectionProviders":         remoteNodeAccessDenied,
 	"ListConnectionTemplates":         remoteNodeAccessDenied,
 	"StartConnectionAuthorization":    remoteNodeAccessDenied,
@@ -289,6 +298,9 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"FetchConnectionToken":            remoteNodeAccessDenied,
 	"ImportConnection":                remoteNodeAccessDenied,
 	"ListConnectionTools":             remoteNodeAccessDenied,
+	"GetConnectionModels":             remoteNodeAccessDenied,
+	"ListModelChoices":                remoteNodeAccessDenied,
+	"ReloadConnectionModels":          remoteNodeAccessDenied,
 	"GetConnectionAttention":          remoteNodeAccessDenied,
 	"CallConnectionTool":              remoteNodeAccessDenied,
 	"AnswerConnectionToolCall":        remoteNodeAccessDenied,
@@ -321,6 +333,10 @@ var remoteNodeProfileOperations = map[string]bool{
 // to find the runtime profile it names.
 const maxRemoteNodeProfileProbeBody = 10 << 20
 
+// remoteNodeOperationKey is the context key of the OpenAPI operation ID of a
+// remote node request.
+type remoteNodeOperationKey struct{}
+
 // remoteNodeAuthorization rejects remote node requests the caller could not
 // make locally.
 func (a *API) remoteNodeAuthorization(swagger *openapi3.T, apiBasePath string) (func(http.Handler) http.Handler, error) {
@@ -345,7 +361,8 @@ func (a *API) remoteNodeAuthorization(swagger *openapi3.T, apiBasePath string) (
 					return
 				}
 			}
-			next.ServeHTTP(w, r)
+			ctx := context.WithValue(r.Context(), remoteNodeOperationKey{}, operationID)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}, nil
 }

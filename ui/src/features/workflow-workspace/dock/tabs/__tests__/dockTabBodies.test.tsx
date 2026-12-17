@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -651,6 +651,44 @@ describe('dock tab bodies', () => {
       expect((propsOf('humanTasks').dagRun as ApiDAGRunDetails).dagRunId).toBe(
         'run-1'
       );
+    });
+
+    it('shows the approval resume alert for a queued run with an unpublished approval resume', async () => {
+      const queuedPending = run(
+        'run-queued',
+        [node('gate', NodeStatus.Success, { step: { approval: {} } })],
+        Status.Queued,
+        { approvalResumePending: true }
+      );
+      setLatest(queuedPending);
+      await renderBody('actions');
+      expect(screen.getByTestId('leaf-approvalResume')).toBeInTheDocument();
+    });
+
+    it('shows the approval resume alert on the approval step for a queued unpublished approval resume', async () => {
+      const queuedPending = run(
+        'run-queued',
+        [node('gate', NodeStatus.Success, { step: { approval: {} } })],
+        Status.Queued,
+        { approvalResumePending: true }
+      );
+      setLatest(queuedPending);
+      await renderBody('actions', `/dags/${FILE_NAME}`, 'gate');
+      expect(screen.getByTestId('leaf-approvalResume')).toBeInTheDocument();
+    });
+
+    it('hides the approval resume alert for a healthy indexed queued run', async () => {
+      setLatest(
+        run(
+          'run-queued-healthy',
+          [node('gate', NodeStatus.Success, { step: { approval: {} } })],
+          Status.Queued
+        )
+      );
+      await renderBody('actions');
+      expect(
+        screen.queryByTestId('leaf-approvalResume')
+      ).not.toBeInTheDocument();
     });
 
     it('refreshes the run when a human task changes', async () => {

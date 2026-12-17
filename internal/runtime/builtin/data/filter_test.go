@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package data
@@ -191,7 +191,7 @@ func TestFilterReferenceResolvesWhenTheStepRuns(t *testing.T) {
 func TestParseNumberAndDate(t *testing.T) {
 	t.Parallel()
 
-	for text, want := range map[string]float64{"4,280万円": 42800000, "1億2,000万円": 120000000, "徒歩4分": 4, "１２，３００円": 12300, "6.5万": 65000} {
+	for text, want := range map[string]float64{"4,280万円": 42800000, "1億2,000万円": 120000000, "徒歩4分": 4, "１２，３００円": 12300, "6.5万": 65000, "-1億2,000万円": -120000000, "3万-5万円": 30000} {
 		got, ok := parseNumber(text)
 		assert.True(t, ok, text)
 		assert.InDelta(t, want, got, 0.001, text)

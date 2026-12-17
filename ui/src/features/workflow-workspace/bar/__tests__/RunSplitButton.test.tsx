@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -67,7 +67,8 @@ vi.mock('@/contexts/ConfigContext', () => ({
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => true,
   useCanExecute: () => h.canExecute,
-  useCanExecuteForWorkspace: () => true,
+  // It checks runDags as the app's hook does.
+  useCanExecuteForWorkspace: () => h.runDags,
   useIsAdmin: () => false,
   useCanManageProfiles: () => false,
   useCanManageWebhooks: () => false,
@@ -355,7 +356,7 @@ describe('RunSplitButton', () => {
 
   // The palette commands Run…, Stop and Retry click the bar controls that
   // carry data-ww-action.
-  it('marks Start, Stop and Retry for the command palette', () => {
+  it('marks Start, Stop and Retry for the command palette', async () => {
     const running = runDetails('run-3', Status.Running);
     const first = setup({ latest: running, cluster: true });
     const start = document.querySelector<HTMLElement>(
@@ -370,7 +371,7 @@ describe('RunSplitButton', () => {
     expect(barControlAvailable('retry')).toBe(false);
     // The palette clicks the control as a script does.
     act(() => start!.click());
-    expect(screen.getByTestId('start-modal')).toBeInTheDocument();
+    expect(await screen.findByTestId('start-modal')).toBeInTheDocument();
     first.unmount();
 
     setup({ latest: runDetails('run-3', Status.Failed), cluster: true });
@@ -383,7 +384,7 @@ describe('RunSplitButton', () => {
 
   // parity:shell-unsaved-guard
   // parity:spec-unsaved-context
-  it('asks before the Start dialog while the definition is unsaved', () => {
+  it('asks before the Start dialog while the definition is unsaved', async () => {
     setup({ dirtyFlag: true });
 
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
@@ -394,7 +395,7 @@ describe('RunSplitButton', () => {
     expect(screen.queryByTestId('start-modal')).toBeNull();
 
     fireEvent.click(within(guard).getByRole('button', { name: 'Run anyway' }));
-    expect(screen.getByTestId('start-modal')).toBeInTheDocument();
+    expect(await screen.findByTestId('start-modal')).toBeInTheDocument();
   });
 
   // parity:run-progress-stack
@@ -412,7 +413,9 @@ describe('RunSplitButton', () => {
       const { refresh } = setup();
 
       fireEvent.click(screen.getByRole('button', { name: 'Start' }));
-      fireEvent.click(screen.getByRole('button', { name: `Submit ${action}` }));
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Submit ${action}` })
+      );
 
       await waitFor(() =>
         expect(h.pushRunProgress).toHaveBeenCalledWith({
@@ -420,6 +423,7 @@ describe('RunSplitButton', () => {
           fileName: 'etl.yaml',
           dagRunId: 'new-run',
           remoteNode: 'local',
+          project: '',
         })
       );
       expect(h.client.POST).toHaveBeenCalledWith(path, {

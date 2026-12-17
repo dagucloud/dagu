@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package chat provides an executor for chat (LLM-based session) steps.
@@ -148,9 +148,10 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 
 	// Parse provider type. A provider carrying a value reference only has a final
 	// value once the step runs, so leave it unparsed here and let
-	// createProviderForModel reject an unsupported value after resolution.
+	// createProviderForModel reject an unsupported value after resolution. A
+	// model on a connection takes no provider.
 	var providerType llmpkg.ProviderType
-	if !cmnvalue.HasValueReference(primaryProvider) {
+	if models[0].Connection == "" && !cmnvalue.HasValueReference(primaryProvider) {
 		var err error
 		providerType, err = llmpkg.ParseProviderType(primaryProvider)
 		if err != nil {
@@ -461,6 +462,18 @@ func maskSecretText(ctx context.Context) func(string) string {
 
 // Run executes the chat request.
 func (e *Executor) Run(ctx context.Context) error {
+	if err := refuseWithoutGateway(ctx, e.step); err != nil {
+		return err
+	}
+	// The start checks run before any model request, also with an empty
+	// list, and the attempt spans the model fallbacks.
+	if e.step.LLM.MCPServers != nil {
+		session, err := e.startMCP(ctx)
+		if err != nil {
+			return err
+		}
+		defer session.Close(ctx)
+	}
 	allMessages, err := e.executionMessages(ctx)
 	if err != nil {
 		return err
@@ -528,12 +541,24 @@ func (e *Executor) runWithModel(ctx context.Context, model ir.ModelEntry, allMes
 		effectiveCfg.Stream = new(false)
 	}
 
+	if model.Connection != "" {
+		provider, transport, err := e.connectionProvider(ctx, model.Connection)
+		if err != nil {
+			return err
+		}
+		return connectionError(model.Connection, transport, e.runProvider(ctx, provider, allMessages, effectiveCfg))
+	}
+
 	// Create provider for this model
 	provider, err := e.createProviderForModel(ctx, model, effectiveCfg)
 	if err != nil {
 		return err
 	}
+	return e.runProvider(ctx, provider, allMessages, effectiveCfg)
+}
 
+// runProvider sends the chat request of the step to provider.
+func (e *Executor) runProvider(ctx context.Context, provider llmpkg.Provider, allMessages []ir.LLMMessage, effectiveCfg *ir.LLMConfig) error {
 	// A structured answer is never streamed.
 	if e.answer != nil {
 		return e.runStructuredForModel(ctx, provider, allMessages, effectiveCfg)
@@ -870,6 +895,9 @@ func (e *Executor) processToolCalls(
 			e.collectedSubRuns = append(e.collectedSubRuns, tcr.SubRun)
 		}
 
+		if tcr.Logged {
+			continue
+		}
 		contentPreview := result.Content
 		if len(contentPreview) > 200 {
 			contentPreview = stringutil.TruncUTF8Bytes(contentPreview, 200) + "..."

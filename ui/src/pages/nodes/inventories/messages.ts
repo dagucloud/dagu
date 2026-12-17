@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { defineMessages } from '@/features/workflow-workspace/messages/define';
@@ -25,6 +25,8 @@ export const inventoryMessages = defineMessages({
       'The default port must be a whole number.',
     'Give a key file or a key secret, not both.':
       'Give a key file or a key secret, not both.',
+    'A node with no key or password, of its own or from the inventory, signs in with the default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects. A key file can be the .pub file of a key in ssh-agent.':
+      'A node with no key or password, of its own or from the inventory, signs in with the default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects. A key file can be the .pub file of a key in ssh-agent.',
     'Someone changed this inventory after you opened it. Load it as it is now, then make your change again.':
       'Someone changed this inventory after you opened it. Load it as it is now, then make your change again.',
     'Load current version': 'Load current version',
@@ -87,6 +89,8 @@ export const inventoryMessages = defineMessages({
     'The default port must be a whole number.': '默认端口必须是整数。',
     'Give a key file or a key secret, not both.':
       '请提供密钥文件或密钥引用，不能同时提供。',
+    'A node with no key or password, of its own or from the inventory, signs in with the default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects. A key file can be the .pub file of a key in ssh-agent.':
+      '节点自身和清单都未设置密钥或密码时，使用发起连接的主机上 ~/.ssh 中的默认密钥登录，然后尝试 ssh-agent 中的密钥。密钥文件也可以是 ssh-agent 中某个密钥的 .pub 文件。',
     'Someone changed this inventory after you opened it. Load it as it is now, then make your change again.':
       '你打开此清单后，有人修改了它。请加载当前版本，然后重新进行修改。',
     'Load current version': '加载当前版本',
@@ -148,6 +152,8 @@ export const inventoryMessages = defineMessages({
       'デフォルトのポートは整数で指定してください。',
     'Give a key file or a key secret, not both.':
       '鍵ファイルか鍵のシークレットのどちらか一方を指定してください。',
+    'A node with no key or password, of its own or from the inventory, signs in with the default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects. A key file can be the .pub file of a key in ssh-agent.':
+      'ノード自身にもインベントリにも鍵やパスワードがない場合は、接続するホストの ~/.ssh にある既定の鍵、次に ssh-agent の鍵でサインインします。鍵ファイルには ssh-agent にある鍵の .pub ファイルも指定できます。',
     'Someone changed this inventory after you opened it. Load it as it is now, then make your change again.':
       '開いた後にこのインベントリが変更されました。現在の内容を読み込んでから、もう一度変更してください。',
     'Load current version': '現在の内容を読み込む',
@@ -212,6 +218,8 @@ export const inventoryMessages = defineMessages({
       'Der Standard-Port muss eine ganze Zahl sein.',
     'Give a key file or a key secret, not both.':
       'Schlüsseldatei oder Schlüssel-Geheimnis angeben, nicht beides.',
+    'A node with no key or password, of its own or from the inventory, signs in with the default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects. A key file can be the .pub file of a key in ssh-agent.':
+      'Ein Knoten ohne Schlüssel oder Passwort, weder eigenes noch aus dem Inventar, meldet sich mit den Standardschlüsseln in ~/.ssh und dann mit den Schlüsseln in ssh-agent des verbindenden Hosts an. Eine Schlüsseldatei kann die .pub-Datei eines Schlüssels in ssh-agent sein.',
     'Someone changed this inventory after you opened it. Load it as it is now, then make your change again.':
       'Jemand hat dieses Inventar nach dem Öffnen geändert. Den aktuellen Stand laden und die Änderung erneut vornehmen.',
     'Load current version': 'Aktuelle Fassung laden',
@@ -276,6 +284,8 @@ export const inventoryMessages = defineMessages({
       'Le port par défaut doit être un nombre entier.',
     'Give a key file or a key secret, not both.':
       'Indiquez un fichier de clé ou un secret de clé, pas les deux.',
+    'A node with no key or password, of its own or from the inventory, signs in with the default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects. A key file can be the .pub file of a key in ssh-agent.':
+      'Un nœud sans clé ni mot de passe, ni propre ni hérité de l’inventaire, se connecte avec les clés par défaut de ~/.ssh, puis avec les clés de ssh-agent, de l’hôte qui se connecte. Un fichier de clé peut être le fichier .pub d’une clé de ssh-agent.',
     'Someone changed this inventory after you opened it. Load it as it is now, then make your change again.':
       'Quelqu’un a modifié cet inventaire après que vous l’avez ouvert. Chargez-le dans son état actuel, puis refaites votre modification.',
     'Load current version': 'Charger la version actuelle',

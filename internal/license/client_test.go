@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package license
@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // newTestCloudClient creates a test HTTP server with the given handler and a CloudClient
@@ -190,11 +192,7 @@ func TestCloudClient_Activate(t *testing.T) {
 	t.Run("network error returns error", func(t *testing.T) {
 		t.Parallel()
 
-		// Close the server immediately so all connections are refused.
-		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
-		server.Close()
-
-		client := NewCloudClient(server.URL)
+		client := NewCloudClient("http://" + nettest.RefusedAddr)
 
 		resp, err := client.Activate(context.Background(), ActivateRequest{
 			Key:         "key",

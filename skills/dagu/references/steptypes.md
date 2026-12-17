@@ -59,7 +59,7 @@ steps:
 
 - Use string-form `output: VAR_NAME` only for small stdout values. Large reports, JSON dumps, Markdown summaries, and logs belong in `stdout.artifact` / `stderr.artifact`.
 
-Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
+Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
 
 ```yaml
 labels:
@@ -567,7 +567,7 @@ steps:
 
 Shared SSH fields: `user`, `host`, `port`, `key`, `password`, `passphrase`, `timeout`, `strict_host_key`, `known_host_file`, `bastion`. `ssh.run` also accepts `shell` and `shell_args`.
 
-`key` is a path, `{file: <path>}`, or `{secret: <ref>}`. `password` and `passphrase` are a string or `{secret: <ref>}`. `bastion` takes the same three fields. A `secret` names a Dagu-managed registry secret, is literal (no `${...}`), resolves once at run start, and is masked but never exported to step environments. A passphrase unlocks an encrypted key, including a default `~/.ssh/id_*` key.
+`key` is a path, `{file: <path>}`, or `{secret: <ref>}`. `password` and `passphrase` are a string or `{secret: <ref>}`. `bastion` takes the same three fields. A `secret` names a Dagu-managed registry secret, is literal (no `${...}`), resolves once at run start, and is masked but never exported to step environments. A passphrase unlocks an encrypted key, including a default key file. Each hop uses its `key` alone, else its `password`, else the default key files `~/.ssh/id_rsa`, `id_ecdsa`, `id_ed25519`, and `id_dsa` (no other names), then the keys in ssh-agent (`SSH_AUTH_SOCK`). A `key` that is a public key (`.pub`) signs through ssh-agent, which picks one key from an agent that holds many. An encrypted key without a passphrase also signs through ssh-agent when it is in OpenSSH format, which holds its public key; for an encrypted legacy PEM key, give its `.pub` file instead.
 
 ```yaml
 ssh:
@@ -613,7 +613,7 @@ steps:
 
 Do not set the multipart `Content-Type` header manually. `body` cannot be combined with `form` or `files`.
 
-Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step.
+Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step.
 
 ```yaml
 labels: [workspace=ops]
@@ -665,7 +665,7 @@ Image, audio, and blob resource data is base64 in the output by default. With `s
 
 Put credentials in `headers`, never in the URL. Values of headers and URL query parameters whose name contains `auth`, `key`, `token`, `secret`, `cookie`, or `password` are masked in the output. Redirects are not followed.
 
-A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it unless it was obtained less than a minute earlier, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a workspace's connections and `target=connection` adds the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
+A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are on by default; `experimental_connections: false` in the Dagu configuration turns them off. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it unless it was obtained less than a minute earlier, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a workspace's connections and `target=connection` adds the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
 
 ```yaml
 labels:
@@ -680,7 +680,7 @@ steps:
       arguments: { query: "is:unread newer_than:1d" }
 ```
 
-Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call` (experimental, like connections: they need `experimental_connections: true`), which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
+Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call`, which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
 
 `with` fields: `url`, `tool`, `connection`, `server`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
 
@@ -1058,8 +1058,7 @@ goes through that entry of `mail_accounts` instead, and `from` defaults to its
 address.
 
 The DAG's (or base config's) `smtp` may name a `connection` in place of
-`password` or `oauth` (experimental: it needs `experimental_connections: true`,
-otherwise sending through it fails). It needs `host` and `username`, and `port`
+`password` or `oauth`. It needs `host` and `username`, and `port`
 defaults to 587. The token signs in with `XOAUTH2`, over TLS on port 465 and
 STARTTLS on any other, only to a host on the connection's bound hosts with a
 verified certificate. The connection is checked when mail is sent, also for
@@ -1100,9 +1099,7 @@ its grant needs `https://www.googleapis.com/auth/gmail.modify` or
 `https://mail.google.com/`, and the Google Cloud project of `client_id` must have
 the Gmail API enabled.
 
-Instead of `password` or `oauth`, `connection` names a connection (experimental:
-it needs `experimental_connections: true`, otherwise a step that uses the account
-fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
+Instead of `password` or `oauth`, `connection` names a connection in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
 over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
 connection's bound hosts with a verified certificate, so the server blocks take no
 `skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
@@ -1436,11 +1433,191 @@ steps:
 
 `with` fields: `source`, `destination`, `format`, `compression_level`, `password`, `overwrite`, `strip_components`, `include`, `exclude`.
 
+## AI Steps: Model Connections, MCP Servers, And Skills
+
+`chat.completion`, `agent.run`, and `harness.run` share these keys.
+
+**Model connection.** A model connection is a named API key kept by the server (`dagu connection add model`, or Add on the Connections page). A step names it with `connection` and a `model` of that connection. The DAG holds no key, and the step never sees it: Dagu sends each model request through its own gateway, which also enforces the connection's allowed models.
+
+```yaml
+llm:
+  connection: anthropic-main
+  model: claude-sonnet-4-6
+
+steps:
+  - id: summarize
+    action: chat.completion
+    with:
+      prompt: Summarize the release notes.
+
+  - id: review
+    action: harness.run
+    with:
+      provider: codex
+      connection: openai-team
+      model: gpt-5
+      effort: high
+      prompt: Review the change.
+```
+
+- `connection` is a literal name; a `${...}` reference fails validation. `model` may be a reference. Set `model` beside `connection`, unless `llm.connection` names the same connection and `llm.model` gives one model.
+- `effort` (`low`, `medium`, `high`, `xhigh`, `max`) applies to `agent.run` and `harness.run`, within the levels of the CLI in the table below; another level fails with `effort_unsupported`. `chat.completion` keeps `thinking`.
+- `llm.connection` is the default of every `chat.completion` step that sets neither `provider`, `connection`, nor a model list, and of every `agent.run` step without `connection`; such a step keeps its own `model` and takes `llm.model` only when it sets none. In a project's base config it is the project's default model. A `harness.run` attempt of a CLI with protocols in the table below without `connection` takes it only when the process that runs the step (a worker's configuration on a worker) sets `ai.require_connections: true`; the run then fails with `connection_required` when that connection is missing, is not a model connection, or serves none of the CLI's protocols.
+- A `chat.completion` step with `connection` sets no `provider`, `base_url`, or `api_key_name`, and no model list. To fall back across connections, give `with.model` entries of `{connection, name}` instead.
+- `harness.run` takes `connection` on each CLI with protocols in the table below, on the step and on each `fallback` entry. Another built-in CLI fails validation with `adapter_missing`; a local custom harness gets `connection` as a CLI flag, and a remote ACP harness refuses it. A harness step on a connection cannot run in a container or set an option that changes the CLI's provider or credential (`option_conflict`).
+- The connection must serve a protocol of its consumer, and the step uses the first one of the consumer's order that it serves: `chat.completion` uses `anthropic-messages` or `openai-chat`, and each CLI the protocols of the table below. Otherwise the run fails at start with `protocol_mismatch`.
+- Without a connection, `harness.run` uses the CLI's own sign-in and `chat.completion` its `provider` keys. With `ai.require_connections: true` in the server configuration, both fail with `connection_required`.
+- A run on a worker cannot use a connection whose base URL is a loopback address, such as the default of the `ollama` preset.
+- At run time, a model outside the connection's allowed models fails with `model_not_allowed`. A key the provider rejects (401) fails that request with `key_rejected`, and later requests fail with `reconnect_required` until a manager rotates the key (`dagu connection rotate`).
+
+The built-in agent CLIs. A CLI with protocols has a model adapter: it uses them in that order, and accepts the `effort` levels of its row, those after `on` on that protocol alone. `agent.run` drives a `driven` CLI and runs a `text` CLI as a text agent. A driven CLI turns on the built-in tools of its row, those joined by `+` only together, and gets skills as folders that it reads itself or through the tools `load_skill` and `read_skill_file`. A text CLI gets them in its working directory, as on `harness.run`. It takes every key of `agent.run` and `output_schema` but those of its last column. `harness.run` installs `skills` for a CLI with Yes in its column.
+
+<!-- BEGIN agent CLIs: make schema writes this table from the CLI definitions. -->
+
+| CLI | `agent.run` | Protocols | `effort` | Built-in tools | `skills` | `harness.run` skills | Keys not taken |
+|-----|-------------|-----------|----------|----------------|----------|----------------------|----------------|
+| `aider` | text | `openai-chat`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; None on `anthropic-messages`; None on `gemini-generate-content` | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session` |
+| `amp` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session`, `connection`, `model`, `effort` |
+| `claude` | driven | `anthropic-messages` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search`, `shell` | Folders | Yes | `session_config`, `session` |
+| `cline` | driven | `anthropic-messages`, `openai-chat`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh` | `read`, `write+edit`, `search` | Folders | Yes | `session_config`, `output_schema`, `session` |
+| `codex` | driven | `openai-responses` | `low`, `medium`, `high`, `xhigh`, `max` | `write+edit`, `shell`; `shell` not with `write+edit` | Tools | Yes | `session_config`, `session` |
+| `copilot` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `cursor` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session`, `connection`, `model`, `effort` |
+| `deepseek` | driven | `openai-chat`, `openai-responses`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high`, `xhigh` on `gemini-generate-content` | `read`, `write`, `edit`, `search` | Folders | No | `system`, `session_config`, `output_schema`, `session` |
+| `droid` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh` | `read`, `write`, `edit`, `search` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `gemini` | driven | `gemini-generate-content` | `low`, `medium`, `high` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `goose` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | None | `write`, `edit` | Folders | Yes | `session_config`, `session` |
+| `kilo` | driven | `anthropic-messages`, `openai-responses`, `gemini-generate-content`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high` on `gemini-generate-content` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `kiro` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session`, `connection`, `model`, `effort` |
+| `omp` | text | None | None | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session`, `connection`, `model`, `effort` |
+| `opencode` | driven | `anthropic-messages`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `pi` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `qwen` | driven | `openai-chat`, `anthropic-messages` | None | `read`, `write+edit`, `shell` | Tools | Yes | `session_config`, `session` |
+
+<!-- END agent CLIs -->
+
+**MCP servers.** `mcp_servers` lists `mcp` connections of the project: an OAuth sign-in (`dagu connection add mcp`), or a static URL with a token or headers (Connections page, or `POST /connections` with `grant: static`). The step reaches each server through Dagu's MCP gateway and never sees its token. An inline entry names a server in the DAG file instead, with `name` and `url`, and needs no connection.
+
+```yaml
+steps:
+  - id: triage
+    action: chat.completion
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Find the open issues about login errors.
+      mcp_servers:
+        - connection: docs
+          unattended: [search]
+        - connection: tracker
+          tools: [search_issues, get_issue]
+          unattended: [search_issues, get_issue]
+```
+
+- An entry is a connection name, or `{connection, tools, unattended}`. A bare name offers every tool but lets the step call none, since it has no `unattended`. `tools` limits the tools offered; left out, every tool of the server is offered. Names are literals.
+- Every tool of an `mcp` connection counts as a write tool, and these steps refuse a call of a tool that `unattended` does not name (`approval_required`). List in `unattended` each tool the step should call.
+- A name in `tools` or `unattended` that the server does not list fails the step when it starts.
+- Supported on `chat.completion`, on `agent.run` with a driven CLI (see `agent.run`), and on `harness.run` when every attempt, `fallback` entries included, is `claude` outside a container; in a local run and on a worker. Declare it on the step, not in `harness:` defaults or `fallback`. `dagu validate` refuses it on any other provider.
+
+An inline entry has `name` (required, a connection-style name, not `dagu`), `url` (required, `http` or `https`, no user information), optional `headers` (string values, at most 16), and `tools` and `unattended` as above. An entry has `connection` or `url`, never both.
+
+```yaml
+secrets:
+  - name: DOCS_KEY
+    provider: env
+    key: DOCS_API_KEY
+steps:
+  - id: research
+    action: chat.completion
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Find the release notes.
+      mcp_servers:
+        - name: docs
+          url: https://docs.example.com/mcp
+          headers:
+            authorization: Bearer ${DOCS_KEY}
+          unattended: [search]
+```
+
+- Put a credential in a secret. A literal `url` or header value is stored and shown with the DAG, like a literal `env` value.
+- The step resolves `url` and the headers when it starts, each reference once, with no command and no host variable; a reference with no value, such as `${CREDS.missing}`, fails the step. The gateway sends the headers only to `url`, follows no redirect, and removes the header values, each value a secret brought in, and the `url` past its host from what the server returns. A 401 fails the listing, or gives a call `auth_rejected`, with no retry.
+- On `agent.run` and `harness.run`, an inline `url` or header cannot refer to a secret, since the CLI would hold it; `dagu validate` refuses it, and a value from any other secret, such as a runtime profile's, fails the step before the CLI starts. Use an `mcp` connection for a server that needs a key there.
+- The step's own process lists and calls the server, also on a worker, so an inline-only step needs no coordinator support. `experimental_connections: false` on the host that runs the step turns inline entries off too. Every tool counts as a write tool; list in `unattended` each tool the step should call.
+
+**Skills.** `skills` lists skill names on `chat.completion` (in `with` or the DAG-level `llm` block) and `agent.run`, at most 20 per step. A skill is a folder `skills/<name>/` at the top of the project's DAGs directory, which DAG discovery skips. Its `SKILL.md` starts with front matter:
+
+```markdown
+---
+name: refund-policy
+description: Rules for refunding an order and when to ask a manager
+---
+# Refund policy
+
+Refund an order within 30 days. Ask a manager above 100 euros.
+```
+
+With that file at `skills/refund-policy/SKILL.md`, a step names the skill:
+
+```yaml
+steps:
+  - id: answer
+    action: chat.completion
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: May I get a refund for an order from 40 days ago?
+      skills: [refund-policy]
+```
+
+- `name` equals the folder name: lowercase letters, digits, and single `-`. `description` is required. Other allowed keys are `license`, `compatibility`, `metadata` (string values only), and `allowed-tools`; any other key refuses the skill.
+- Besides `SKILL.md`, the folder may hold only `references/`, `scripts/`, and `assets/`. Symlinks, hidden files other than `.gitkeep`, and non-UTF-8 text in `SKILL.md`, `references/`, or `scripts/` refuse the skill. `dagu validate` reports a missing or refused skill, naming the rule.
+- The model of a `chat.completion` step reads a skill with the tools `load_skill` and `read_skill_file`. An `agent.run` step gives the skill folders to a CLI with Folders in the `skills` column of the table above, and those two tools to a CLI with Tools. To a CLI with Working directory, a `harnesses:` entry, or a local ACP agent, it gives a copy of each skill in the step's working directory, and its prompt names each `SKILL.md`, as on `harness.run`. Dagu never runs a script of a skill and never expands `${...}` in it, so keep secrets out.
+- Manage skills on the Skills page or through `/skills` of the REST API.
+- `harness.run` has a different `with.skills`: entries of `{source, name}` that install skills from GitHub. See `references/harnesses.md`.
+
+The visual editor's form for an AI step (Model, Tools, Skills, and Limits sections) writes these same keys. It shows `params` of a `dags` entry read-only, and it does not edit `mcp_servers` of a `harness.run` step, so set those in YAML.
+
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `dags`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `connection`, `model`, `system`, `dags`, `skills`, `mcp_servers`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely, except that a step setting neither `provider`, `connection`, nor a model list still takes `llm.connection`, and `llm.model` when it sets no `model`. `with.model` can be a list of `{provider, name}` or `{connection, name}` entries tried in order. See the section above for `connection`, `mcp_servers`, and `skills`.
 
-`with.dags` offers other DAGs to the model as tools, as a list of `{name: <dag>}` entries; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both.
+`with.dags` offers other DAGs to the model as tools. Each entry has `name` and optional `params`; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`, at most 64 characters. The tool's description is the DAG's `description`, and its input schema comes from the DAG's declared params. In `params`, a plain value is a fixed input the model never sees, and `{from_ai: true}` or `{from_ai: {description: ...}}` leaves an input to the model; an input not named stays open to the model. A tool DAG is a DAG of the DAGs directory or of the same file. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both. A fixed input must not reference a secret, since the params of a child run are not masked.
+
+```yaml
+params:
+  - TICKET: T-1001
+
+steps:
+  - id: triage
+    action: chat.completion
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: The order of ticket ${params.TICKET} arrived broken. Refund its 40 euros.
+      dags:
+        - name: refund
+          params:
+            TICKET: ${params.TICKET}
+            AMOUNT:
+              from_ai:
+                description: Amount to refund, in euros
+
+---
+name: refund
+description: Refund an amount on a ticket
+params: [TICKET, AMOUNT]
+steps:
+  - id: refund
+    with:
+      shell: sh
+    run: printf 'refunded %s euros on %s\n' "$AMOUNT" "$TICKET"
+```
+
+The model sets `AMOUNT`. Reading it as the quoted shell variable `"$AMOUNT"` keeps its text as data; `${AMOUNT}` would write it into the command.
+
+`max_tools` (default 64) limits the catalog: DAG tools, MCP tools, and `load_skill`/`read_skill_file` together; a larger catalog fails the step. `tool_result_max_bytes` (default 524288) cuts each tool result. The server's `agent_tools` configuration block sets both defaults.
 
 With `provider: openrouter`, `provider_order` lists the upstream providers OpenRouter tries first, such as `[azure/eu]`; a `with.model` entry can set its own. OpenRouter can pass over an endpoint, such as one with a regional surcharge, unless the request names it, so an account limited to zero-data-retention endpoints may need it to reach some models. Other providers refuse `provider_order`. Every `llm` block takes it, including the DAG-level one and `with.llm` of `browser.run` and `computer.run`. A request that carries tools, or forces a tool call, also sets OpenRouter's `provider.require_parameters`, so it reaches only endpoints that support them.
 
@@ -1504,6 +1681,77 @@ Structured output behavior:
 - Validation checks shape, not truth. For extraction, leave a field out of `required` when the text may not contain it; a required field makes the model invent a value.
 - With `dags`, the tool DAGs are offered next to `respond`. Reaching `max_tool_iterations` without an answer fails that model like an unusable answer, so the next `with.model` entry starts over, running the tools again. The answer is never streamed.
 
+## agent.run
+
+Run a coding-agent CLI as one step, with only the tools, skills, and MCP servers the step names. Every `harness.run` provider is an `agent.run` provider. A driven CLI reads none of its own settings, sign-in, servers, or skills, so its step always needs a model connection. Use `harness.run` to give a CLI its own flags or its own sign-in.
+
+```yaml
+params:
+  - NOTE: The order of customer c-42 arrived broken. They ask for a refund of 40 euros.
+
+steps:
+  - id: triage
+    action: agent.run
+    timeout_sec: 600
+    retry_policy: {limit: 3, interval_sec: 60, exit_code: [75]}
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      effort: high
+      system: Answer only from the note.
+      prompt: |
+        Write a two-line summary of this support note to summary.txt,
+        then classify it.
+
+        ${params.NOTE}
+      max_tool_iterations: 10
+      tools:
+        builtin:
+          write: true
+          shell:
+            allow: ["wc -l *"]
+            deny: ["rm *"]
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        category: {type: string, enum: [refund, complaint, question]}
+        amount: {type: number, description: "Euros the note asks for, or 0"}
+      required: [category, amount]
+
+  - id: report
+    depends: [triage]
+    env:
+      - CATEGORY: ${steps.triage.outputs.category}
+      - AMOUNT: ${steps.triage.outputs.amount}
+    with:
+      shell: sh
+    run: printf 'category=%s amount=%s\n' "$CATEGORY" "$AMOUNT"
+```
+
+`with` is closed: `prompt` and `provider` are required, and the other keys are `system`, `connection`, `model`, `effort`, `dags`, `tools`, `skills`, `mcp_servers`, `max_tool_iterations`, and `max_tool_calls`.
+
+The table of the built-in agent CLIs in the AI Steps section gives the keys that each CLI takes and its built-in tools.
+
+- `provider` is a literal name, as on `harness.run`: a `harnesses:` entry, which wins over a built-in CLI of its name, or a built-in CLI. A CLI that the table of the AI Steps section marks `driven` is driven. One that it marks `text`, and an entry without `protocol`, are text agents whose stdout is the result; on a connection, a failed latest model request fails such an attempt with the gateway's reason even when the CLI exits 0; an entry with `protocol: acp` is an ACP agent whose answer is the result. Text and ACP agents take none of `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, and `output_schema`, and publish no `tool_calls`. They take `skills` as `harness.run` does, but a remote ACP agent takes none. A key the provider cannot honor fails validation with `the provider "<name>" lacks <capability>, which <key> needs`.
+- The model comes from `connection` and `model`, or from `llm.connection` and `llm.model`. Without one, a step of a CLI with a model adapter (each CLI with protocols in the table of the AI Steps section) fails `dagu validate` with `connection_required`. Any other provider runs on the CLI's own sign-in and takes none of `connection`, `model`, and `effort`. The AI Steps section lists the protocols and `effort` levels of each CLI.
+- A driven CLI runs in an empty folder of the attempt unless `tools.builtin` names a tool; then it runs in the step's working directory. See the AI Steps section above.
+- `tools.builtin` picks the CLI's own tools of the table of the AI Steps section; it is the only key of `tools`. `read`, `write`, `edit`, and `search` are each `true`. `shell` takes `allow`, a non-empty list of command prefixes where a final ` *` means any arguments, and an optional `deny` that wins over `allow`. `shell: true` and a `*` pattern are invalid; on `codex`, a pattern with another `*`, a quote, or a backslash fails the attempt. A tool the step does not name has no effect.
+- `dags` offers DAGs as tools, as on `chat.completion`, through a local MCP bridge of each attempt; `max_tool_calls` (default 100) caps the calls in one attempt. The agent sets each param that `params` does not fix, as the model does on `chat.completion`. Its steps must be command steps on this host (no container, SSH, `approval`, or sub-DAG), it cannot be `type: agent`, and its child run must stay local (`worker_selector: local` under distributed execution). Put it in the step's file so the DAG runs anywhere. A tool DAG alone in its own file also works, but a worker refuses one it would fetch from the coordinator; only a copy in the worker's own DAGs directory runs there.
+- `skills` and `mcp_servers` are as in the AI Steps section; every driven CLI takes both.
+- `max_tool_iterations` caps model turns. Reaching it fails the attempt, as on a `chat.completion` step with `output_schema`; an unstructured `chat.completion` step still succeeds there.
+- `output_schema` must be closed: `type: object` with `properties`, `additionalProperties: false` on every object, each `required` name listed, top-level property names of a letter followed by letters, digits, or `_`, and no property named `tool_calls`. It cannot be combined with `stdout.outputs`, object-form `output:`, or an `outputs:` entry of the same name. Each property becomes `${steps.<id>.outputs.<name>}`. Without it, the step's stdout is the agent's text reply.
+- Every successful attempt of a driven CLI publishes `${steps.<id>.outputs.tool_calls}`, a JSON array of the names of the tools the agent called.
+- Agent outputs are ordinary step outputs, usable in any field. The agent controls them, so a workflow that acts on one checks it in a later step first. `report` above reads them through `env` as `"$NAME"`, which keeps the text out of the shell command.
+- Exit code 77 is `auth_required`, such as a rejected key (`key_rejected`) or one waiting for rotation (`reconnect_required`); it is never retried. Exit code 75 means rate limited; retry it with `retry_policy.exit_code: [75]` as above.
+- An agent step gets no secret: `secrets` on the step, and a secret reference in `prompt` or `system`, fail validation, and a variable whose value holds a secret does not reach the CLI.
+- Not allowed: `container` (step or DAG level), an `agent.run` step in a `foreach` body or in a `type: agent` DAG. `goose` does not run on Windows.
+
+The agent runs as the Dagu user and can read Dagu's data directory and any other file that user can read. A DAG tool or later step that runs files the agent changed, such as a test command, runs agent code with the Dagu user's rights and that step's secrets, and so does another run of the same files. Run such a check inside the agent step, or under an isolation of its own, such as a container that sees only a copy of the files.
+
+`agent.run` steps also run on workers, which need the CLI on their `PATH`. The coordinator relays their model requests and MCP calls, so a worker never holds a key.
+
 ## harness.run
 
 Invoke external coding-agent CLIs through built-in provider adapters or custom harness definitions.
@@ -1531,7 +1779,7 @@ steps:
     output: RESULT
 ```
 
-`with.prompt` is required and is passed to the selected provider according to its built-in adapter or custom harness definition. `with.provider` can be a built-in provider adapter (`aider`, `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi`, `qwen`) or a top-level `harnesses:` entry. For host subprocess runs, each built-in adapter either pipes `with.stdin` to stdin or folds it into the prompt; see `references/harnesses.md` for the provider table.
+Set exactly one of `with.prompt` (inline text) or `with.prompt_files` (an ordered array of external prompt files). The resulting prompt is passed to the selected provider according to its built-in adapter or custom harness definition. `with.provider` can be a built-in CLI of the table of the AI Steps section or a top-level `harnesses:` entry. For host subprocess runs, each built-in adapter either pipes `with.stdin` to stdin or folds it into the prompt; see `references/harnesses.md` for the provider table. `with.skills` installs Agent Skills into the step's working directory before each attempt of a supported host-local provider; see `references/harnesses.md`.
 
 Harness behavior:
 
@@ -1547,7 +1795,7 @@ Container support:
 - Use step-level `container:` when only that step needs a container, or when it needs a different container from the root-level container.
 - Step-level `container:` takes precedence for that step.
 - The selected provider binary must exist inside the container that runs the step.
-- `with.stdin` and custom `prompt_mode: stdin` are rejected for containerized harness steps.
+- A containerized harness step reads `with.stdin` and a `prompt_mode: stdin` prompt as on the host.
 - Do not set `container.name` for step-level image-mode harness steps. Use `container.exec` when the step must run inside an existing container.
 - Docker or Podman is selected by the Dagu service process, not by a DAG YAML field.
 
@@ -1677,7 +1925,7 @@ steps:
 Computer behavior:
 
 - Each `do` item sets exactly one of `launch` (a command, or `{command, args}`; on macOS use `{command: open, args: [-a, TextEdit]}`), `act`, `extract`, `expect`, `wait` (a duration), `screenshot`, `outline`, or `ask`, plus optional `when` and `timeout` (default 5m).
-- A `launch` waits, up to 5 seconds or its `timeout` if shorter, until what it opened is in front (a window of the app `open -a` (by name or path) or a Windows `.exe` names, or any new window), so the next operation maximizes and reads that window rather than the one in front before. The app it names, or the one a launch naming none brought forward, becomes the one the step works in, which comes back after a person brings another app forward. Where the host cannot say which window was in front, or nothing comes forward in time, the step goes on with whatever is in front; follow such a launch with an exact `expect: {window: ...}` when the next operation must work that app.
+- A `launch` waits, up to 5 seconds or its `timeout` if shorter, until what it opened is in front (a window of the app `open -a` (by name or path) or a Windows `.exe` names, or any new window), so the next operation maximizes and reads that window rather than the one in front before. The app it names, or the one a launch naming none brought forward, becomes the one the step works in, which comes back after a person brings another app forward. The app a launch names is the one the step works in even when nothing comes forward in time or another app's window comes forward first, so the windows other apps had open are not operated; name the app as the system names its windows, and follow a launch of a slow app with an exact `expect: {window: ...}` that waits for it. A launch that names no app and brings nothing forward goes on with whatever is in front.
 - An `act` is a whole task: the model acts until it reports the task done, up to `max_actions` actions (default 50). It fails when the model reports it cannot finish.
 - A combo box or pop-up is set to an option by name through the control itself, by the model (generic mode's `choose_option` tool) and by a pinned `choose` step alike: nothing when it shows the option already, else opening it and pressing the option, typing the option into it once it holds the keyboard focus (never Enter), or stepping down its list, each checked by what the control then shows. A control or option `with.refuse` names is not chosen. A choice is recorded with its option as a placeholder when it is a variable's value, so a loop's replay chooses each row's own.
 - `expect` and `when` take a statement the model judges against a screenshot, or an exact check that reads the window's elements without a model: `{text}` (the name or value of a visible element contains it), `{element: {role, name | id | near, in, nth}}` (the selector matches exactly one element; several is a miss), or `{window}` (the title of the window read contains it; `*` wildcards). An exact check reads a window of the app its selector names or the step works in, where that window is, and the window in front only while the step works in no app yet. `{statement, within: 30s}` rechecks a false statement until it holds; an exact `expect` keeps looking until `within` or the operation timeout, and an exact `when` keeps looking for two seconds unless `within` is set. Prefer exact checks for steps that repeat; they give the same result on every run, need no model, and work under `ai: never`. `%name%` placeholders in an exact check are replaced from variables and ask answers. Exact checks need macOS, through the Accessibility permission a step already has, or 64-bit Windows.
@@ -1695,7 +1943,9 @@ Computer behavior:
 - When a model provider asks for confirmation before sensitive actions, the step fails unless `on_confirmation: allow`. Put an `ask` before such an act instead.
 - `with.refuse` lists words the step never presses an element named with, such as `[保存, Save, Submit]` to keep a run from pressing the buttons that save or send. It limits presses only, not a read-only mode: the step still types into fields and sends other keys. A click on such an element or on what it holds, such as its label, whether the model aims it or a replay does, fails with the reason, as do a button press with the pointer on one, a drag that starts on one, and Enter, pressed, held, typed as a line break, or held with a click, while one is in the window in front, since Enter may press it as the default button. A Latin word matches a whole word, ignoring case and character width; any other word matches wherever a name holds it. A host that cannot read elements cannot tell what a click lands on, so the words hold only where elements are read.
 - `ask: {prompt, as}` puts the step in Waiting and leaves the desktop as it is; the answer becomes `%<as>%` and the step resumes at the next operation.
-- One computer step at a time holds a user's desktop, across Dagu processes with different data directories; others wait. A step holds it only from the look its input is based on to the end of that operation: a launch, a model-driven act, a replayed click, key, or typing, a model-read extract, a statement check, a screenshot, and focusing an element, bringing a window forward, or restoring a minimized one, and, on Windows, every element pattern, since UI Automation brings the window forward to perform one. Element patterns under `input: direct` on macOS, exact checks, extracts read from bindings, outlines, and waits run without it, beside a person and beside steps working other apps, in the step's app's window wherever it is, and wait for no person. Two steps working the same app take turns; the one that waits logs an `app` event. While a step holds the desktop, the display stays awake. A step that starts on a locked screen, or while nobody is logged in, waits for it to be unlocked, up to its timeout or 24 hours; a screen that locks while a step runs fails it. Screenshots are saved under `computer/<step id>/` in the run artifacts on failure by default and are not masked.
+- One computer step at a time holds a user's desktop, across Dagu processes with different data directories; others wait. A step holds it only from the look its input is based on to the end of that operation: a launch, a model-driven act, a replayed click, key, or typing, a model-read extract, a statement check, a screenshot, and focusing an element, bringing a window forward, or restoring a minimized one. Element patterns under `input: direct`, exact checks, extracts read from bindings, outlines, and waits run without it, beside a person and beside steps working other apps, in the step's app's window wherever it is, and wait for no person. A model-driven act starts without it too, once the step works in an app whose window is open: the model sees only that app's windows, and elements it names by id act where the window is; the act takes the desktop, after the person pauses, for its first action at a screen position, with keys, choosing an option, focusing a field, or on an element with no pattern, and holds it until the act ends. On macOS the act's left clicks and double clicks inside its window, typing, keys without the command key, and focusing a field go to the window where it is instead, moving neither the pointer nor the app in front, and take the desktop only when the window cannot take them there. Two steps working the same app take turns; the one that waits logs an `app` event. While a step holds the desktop, the display stays awake. A step that starts on a locked screen, or while nobody is logged in, waits for it to be unlocked, up to its timeout or 24 hours; a screen that locks while a step runs fails it. Screenshots are saved under `computer/<step id>/` in the run artifacts on failure by default and are not masked.
+- A step that fails in an operation where the application did not confirm an element's action, such as a press that got no answer in time, is not run again by the step's `retry_policy` or `repeat_policy`: the action may have taken effect, and a second attempt could do it twice. The error names the element; check the application before rerunning. The protection ends if that operation completes normally; if the step fails unsettled, a DAG-level `retry_policy` skips the run too until a manual retry runs the step again. A `call`, `parallel`, or `nodes` step whose child run failed that way fails unsettled too, so its run is not retried automatically either.
+- `with.screen: ask` makes a step ask before it takes the pointer, the keyboard, and the window in front (default `when_away`: it takes them once the desktop has been idle for `with.idle`). The first operation that needs them puts the step in Waiting with a `computer.screen` permission; allowing it resumes the step at that operation, and refusing it fails the step. A model-driven act that already pressed elements in its window goes on from there and does not repeat them. Any other operation in which an element already acted, such as a replay under `input: direct` on macOS that then needs a click, cannot start over, so it takes them after the idle wait without asking. Work that needs no desktop, such as element patterns on macOS, checks, and reads, runs without asking.
 - Before sending input, a step waits until nobody has touched the desktop for `with.idle` (default `5s`). Actions the model chose on a screen a person has since used are not run; the act brings back the application it was working in, never maximizes the window the person left in front, and the model gets the new screen instead. `idle: 0` turns this off, for example on a dedicated host.
 - While a step runs on the console, a mark shows a person at the desktop where each action lands, just before it acts: a frame around the element the step presses, toggles, selects, opens, sets, or focuses through the element itself, a square around the point of a click, scroll, or move, a frame from one end of a drag to the other, and for typing and keys a frame around the field the step focused, or else around the window that takes them. Each mark is labelled with the step's name and the action, never the text typed, in a color of the step's own. A mark takes no focus or input, never moves the pointer, and lets clicks through; Windows and macOS leave it out of every screenshot the step takes, so neither the model nor a replay sees it. `with.marks: false` shows none; a remote session shows none unless `with.marks: true`.
 

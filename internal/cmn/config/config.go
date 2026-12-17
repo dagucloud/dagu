@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -24,10 +24,11 @@ type Config struct {
 	Core            Core
 	OpenCode        OpenCodeConfig
 	Browser         BrowserConfig
-	Untrusted       UntrustedConfig
 	AgentTools      AgentToolsConfig
+	AI              AIConfig
 	Server          Server
 	EventStore      EventStoreConfig
+	DAGRuns         DAGRunsConfig
 	Webhooks        WebhooksConfig
 	Paths           PathsConfig
 	DAGDiscovery    DAGDiscoveryConfig
@@ -49,7 +50,8 @@ type Config struct {
 	Notices         []string
 	Warnings        []string
 	// Sources holds, by config key such as "coordinator.host", where Load
-	// found the value of each peer.* key and of coordinator.host.
+	// found the value of each peer.* key, coordinator.enabled, and
+	// coordinator.host.
 	Sources map[string]ValueSource
 	// WorkspaceAccessKeys lists the workspace access keys the configuration
 	// sets. v3.0 reads them as their project equivalents until v3.1.
@@ -58,7 +60,7 @@ type Config struct {
 	// experimental_projects key and is off by default.
 	ProjectsEnabled bool
 	// ConnectionsEnabled turns connections on. It comes from the
-	// undocumented experimental_connections key and is off by default.
+	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
 	// Desktop is what a process in desktop mode reads from the Dagu Desktop
 	// settings, or nil outside desktop mode (Spec 110).
@@ -200,6 +202,12 @@ type GitSyncConfig struct {
 	// InventoryPath is the node inventory file, from the repository root
 	// (empty = none).
 	InventoryPath string
+}
+
+// IsSet reports whether git_sync sets the default project's git sync: it
+// turns it on or names a repository.
+func (c GitSyncConfig) IsSet() bool {
+	return c.Enabled || c.Repository != ""
 }
 
 // GitSyncAuthConfig holds authentication configuration for Git operations.
@@ -420,6 +428,7 @@ type Server struct {
 	Terminal           TerminalConfig
 	Audit              AuditConfig
 	SSE                SSEConfig
+	A2A                A2AConfig
 	IPAccess           IPAccessConfig
 	// AllowedHosts lists host names the server answers to where no
 	// credential is needed: every request with auth mode none, and
@@ -428,6 +437,13 @@ type Server struct {
 	// home.arpa are always accepted. Entries are exact names, ".example.com"
 	// for a domain and its subdomains, or "*" for any name.
 	AllowedHosts []string
+	// LocalSocket makes a start-all or server also serve on the local socket
+	// of its profile, private to the user who runs it (Spec 110).
+	LocalSocket bool
+	// LocalSocketUser names the user that a request on the local socket
+	// without a credential acts as, under builtin authentication. Empty
+	// binds no user.
+	LocalSocketUser string
 }
 
 // IPAccessConfig restricts HTTP access by client network address.
@@ -442,6 +458,12 @@ type TerminalConfig struct {
 	MaxSessions int  // Default: 5
 }
 
+// A2AConfig contains configuration for publishing workflows as A2A agents.
+type A2AConfig struct {
+	Enabled bool          // Default: false
+	MaxWait time.Duration // Default: 30s
+}
+
 // AuditConfig contains configuration for the audit logging feature.
 type AuditConfig struct {
 	Enabled       bool // Default: true
@@ -452,6 +474,17 @@ type AuditConfig struct {
 type EventStoreConfig struct {
 	Enabled       bool // Default: true
 	RetentionDays int  // Default: 1; 0 = keep forever
+}
+
+// DAGRunsConfig contains configuration for stored DAG runs.
+type DAGRunsConfig struct {
+	// RetentionDays is the least number of days a finished DAG run is kept.
+	// A DAG keeps its runs for its own hist_retention_days when that is
+	// longer, and a DAG that keeps a number of runs is not affected. When
+	// set, the scheduler removes the runs past retention of every DAG,
+	// whether or not it runs again or is still defined. 0 leaves each DAG
+	// its own retention, applied when it starts a run.
+	RetentionDays int // Default: 0
 }
 
 // WebhooksConfig contains configuration for webhook trigger endpoints.
@@ -509,6 +542,8 @@ type Auth struct {
 	OIDC    AuthOIDC
 	Proxy   AuthTrustedProxy
 	Builtin AuthBuiltin
+	// External delegates authorization to an external policy decision point.
+	External AuthExternal
 }
 
 // AuthBasic represents basic authentication credentials.
@@ -597,6 +632,10 @@ type OIDCRoleMapping struct {
 	// workspace keys while projects are on, and are empty while they are off.
 	ProjectMappings      map[string][]ProjectMappingGrant // IdP group -> project grants
 	DefaultProjectAccess string                           // Default: "all"; required with project mappings
+	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default project for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // OIDCWorkspaceGrant assigns an OIDC group member a role in one workspace.
@@ -655,6 +694,13 @@ type TrustedProxyRoleMapping struct {
 	// workspace keys while projects are on, and are empty while they are off.
 	ProjectMappings      map[string][]ProjectMappingGrant
 	DefaultProjectAccess string
+	// DefaultAccessBuiltIn reports that no default access key and no
+	// mappings are set, so DefaultProjectAccess is the built-in default.
+	DefaultAccessBuiltIn bool
+	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default project for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // TrustedProxyWorkspaceGrant assigns a proxy group member a role in one workspace.
@@ -669,6 +715,42 @@ const (
 	// TrustedProxyDefaultWorkspaceAccessNone denies unmatched users access to named workspaces.
 	TrustedProxyDefaultWorkspaceAccessNone = "none"
 )
+
+// AuthExternal configures the external authorization hook. Dagu verifies a
+// signed identity token set by an access gateway and asks an OpenID AuthZEN
+// policy decision point (PDP) whether the subject may perform each action.
+// It stores no users, roles or decisions and requires auth.mode "none".
+type AuthExternal struct {
+	Enabled bool
+	Token   ExternalIdentityToken
+	AuthZEN ExternalAuthZEN
+}
+
+// ExternalIdentityToken configures verification of the gateway identity token.
+type ExternalIdentityToken struct {
+	// Header is the request header that carries the compact JWT.
+	Header string
+	// Issuer is the required "iss" claim.
+	Issuer string
+	// Audience is a required value of the "aud" claim.
+	Audience string
+	// MaxAge is the maximum accepted age of the token, measured from "iat".
+	MaxAge time.Duration
+	// PublicKeysFile is a PEM file or a JWKS document with the verification keys.
+	PublicKeysFile string
+}
+
+// ExternalAuthZEN configures the AuthZEN policy decision point.
+type ExternalAuthZEN struct {
+	// BaseURL is the PDP base URL; the evaluation paths are appended to it.
+	BaseURL string
+	// Timeout bounds each PDP request.
+	Timeout time.Duration
+	// CacheTTL keeps decisions in memory for this duration; zero disables the cache.
+	CacheTTL time.Duration
+	// TokenFile optionally holds a bearer token sent to the PDP.
+	TokenFile string
+}
 
 // PathsConfig represents the file system paths configuration.
 type PathsConfig struct {
@@ -690,24 +772,29 @@ type PathsConfig struct {
 	EventStoreDir         string
 	BaseConfig            string
 	CalendarsDir          string
-	AltDAGsDir            string
-	DAGRunsDir            string
-	DAGRunWorkDir         string
-	QueueDir              string
-	ProcDir               string
-	ServiceRegistryDir    string
-	UsersDir              string
-	APIKeysDir            string
-	WebhooksDir           string
-	ContextsDir           string
-	RemoteNodesDir        string
-	WorkspacesDir         string
-	ViewsDir              string
-	ConfigFileUsed        string
-	ConfigFilesUsed       []string
+	// A2ADir is the directory of A2A publishing files; defaults to <dags_dir>/a2a.
+	A2ADir             string
+	AltDAGsDir         string
+	DAGRunsDir         string
+	DAGRunWorkDir      string
+	QueueDir           string
+	ProcDir            string
+	ServiceRegistryDir string
+	UsersDir           string
+	APIKeysDir         string
+	WebhooksDir        string
+	ContextsDir        string
+	RemoteNodesDir     string
+	WorkspacesDir      string
+	ViewsDir           string
+	ConfigFileUsed     string
+	ConfigFilesUsed    []string
 	// DefaultConfigFile is the config.yaml in the config directory, which
 	// Load reads when no config file is given.
 	DefaultConfigFile string
+	// AdminConfigFile is the legacy admin.yaml that Load merged over the
+	// config file, or empty.
+	AdminConfigFile string
 	// Explicit reports which paths the configuration sets rather than
 	// leaving to their defaults.
 	Explicit ExplicitPaths
@@ -994,6 +1081,9 @@ func (c *Config) Validate() error {
 	if err := c.validateBuiltinAuth(); err != nil {
 		return err
 	}
+	if err := c.validateExternalAuth(); err != nil {
+		return err
+	}
 	if err := c.validateExecutionMode(); err != nil {
 		return err
 	}
@@ -1022,6 +1112,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateEventStore(); err != nil {
+		return err
+	}
+	if err := c.validateDAGRuns(); err != nil {
 		return err
 	}
 	if err := c.validateWebhooks(); err != nil {
@@ -1145,6 +1238,13 @@ func (c *Config) validateEventStore() error {
 	return nil
 }
 
+func (c *Config) validateDAGRuns() error {
+	if c.DAGRuns.RetentionDays < 0 {
+		return fmt.Errorf("dag_runs.retention_days must be >= 0")
+	}
+	return nil
+}
+
 func (c *Config) validateWebhooks() error {
 	if c.Webhooks.MaxPayloadSize <= 0 {
 		return fmt.Errorf("webhooks.max_payload_size must be > 0")
@@ -1212,6 +1312,12 @@ func (c *Config) validateServer() error {
 
 	if c.Server.Terminal.MaxSessions <= 0 {
 		return fmt.Errorf("terminal.max_sessions must be > 0")
+	}
+	if c.Server.A2A.MaxWait < 0 {
+		return fmt.Errorf("a2a.max_wait must be >= 0")
+	}
+	if c.Server.A2A.Enabled && c.Server.PublicURL == "" {
+		return fmt.Errorf("a2a.enabled requires public_url")
 	}
 	if c.Server.SSE != (SSEConfig{}) {
 		if c.Server.SSE.MaxTopicsPerConnection <= 0 {
@@ -1462,6 +1568,58 @@ func (c *Config) validateTrustedProxyAuth() error {
 	}
 	if c.ProjectsEnabled {
 		return validateTrustedProxyProjectMappings(trustedProxy.RoleMapping)
+	}
+	return nil
+}
+
+func (c *Config) validateExternalAuth() error {
+	external := c.Server.Auth.External
+	if !external.Enabled {
+		return nil
+	}
+	if c.Server.Auth.Mode != AuthModeNone {
+		return fmt.Errorf("auth.external.enabled requires auth.mode to be none (got %q); the external hook does not combine with basic or builtin authentication", c.Server.Auth.Mode)
+	}
+	if err := validateTrustedProxyHeaderName("auth.external.token.header", external.Token.Header); err != nil {
+		return err
+	}
+	if external.Token.Issuer == "" {
+		return fmt.Errorf("auth.external.token.issuer is required")
+	}
+	if external.Token.Audience == "" {
+		return fmt.Errorf("auth.external.token.audience is required")
+	}
+	if external.Token.MaxAge <= 0 {
+		return fmt.Errorf("auth.external.token.max_age must be a positive duration")
+	}
+	if external.Token.PublicKeysFile == "" {
+		return fmt.Errorf("auth.external.token.public_keys_file is required")
+	}
+	if err := validateExternalAuthZENBaseURL(external.AuthZEN.BaseURL); err != nil {
+		return err
+	}
+	if external.AuthZEN.Timeout <= 0 {
+		return fmt.Errorf("auth.external.authzen.timeout must be a positive duration")
+	}
+	if external.AuthZEN.CacheTTL < 0 {
+		return fmt.Errorf("auth.external.authzen.cache_ttl must not be negative")
+	}
+	return nil
+}
+
+func validateExternalAuthZENBaseURL(raw string) error {
+	if raw == "" {
+		return fmt.Errorf("auth.external.authzen.base_url is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("auth.external.authzen.base_url is not a valid URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("auth.external.authzen.base_url must use http or https (got %q)", raw)
+	}
+	if u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("auth.external.authzen.base_url must be an absolute URL without credentials, query or fragment (got %q)", raw)
 	}
 	return nil
 }

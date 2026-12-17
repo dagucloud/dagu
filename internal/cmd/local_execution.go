@@ -1,11 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 
@@ -100,10 +99,6 @@ func (o runOptions) withTestOptions(agentOpts agent.Options) agent.Options {
 	agentOpts.SkipWaits = o.skipWaits
 	agentOpts.KeepWaits = o.keepWaits
 	return agentOpts
-}
-
-func dagDefinitionIDFromEnv() string {
-	return os.Getenv(runenv.EnvKeyDAGDefinitionID)
 }
 
 func parallelItemFromEnv(env []string) string {

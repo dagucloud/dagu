@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build windows
@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // A helper started under the browser is part of its recorded process tree.
@@ -96,13 +96,9 @@ func TestExitSessionBrowserLeavesChildrenOfExitedBrowser(t *testing.T) {
 	require.True(t, ok)
 	require.NoError(t, browser.Process.Kill())
 	_ = browser.Wait()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	cdpURL := "http://" + listener.Addr().String()
-	require.NoError(t, listener.Close())
 
-	err = exitSessionBrowser(context.Background(), browserhost.Record{
-		CDPURL:           cdpURL,
+	err := exitSessionBrowser(context.Background(), browserhost.Record{
+		CDPURL:           "http://" + nettest.RefusedAddr,
 		BrowserPID:       browser.Process.Pid,
 		BrowserStartedAt: startedAt,
 	})

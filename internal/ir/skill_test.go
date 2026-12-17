@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -17,7 +17,7 @@ func TestSkillEntries(t *testing.T) {
 	skills := func(names ...string) *LLMConfig {
 		cfg := &LLMConfig{}
 		for _, name := range names {
-			cfg.Skills = append(cfg.Skills, SkillEntry{Name: name, Body: name + " body"})
+			cfg.Skills = append(cfg.Skills, SkillEntry{Name: name, Description: name + " description"})
 		}
 		return cfg
 	}
@@ -36,8 +36,25 @@ func TestSkillEntries(t *testing.T) {
 	var names []string
 	for _, entry := range SkillEntries(dag, other) {
 		names = append(names, entry.Name)
-		assert.Equal(t, entry.Name+" body", entry.Body)
+		assert.Equal(t, entry.Name+" description", entry.Description)
 	}
 	assert.Equal(t, []string{"dag", "foreach", "handler", "local", "other", "step", "tone"}, names)
 	assert.Nil(t, SkillEntries(&DAG{Steps: []Step{{}}}, nil))
+}
+
+// The skills of an agent.run step travel with the run as those of a chat step.
+func TestSkillEntriesOfAnAgentStep(t *testing.T) {
+	t.Parallel()
+
+	agent := &AgentRun{CLI: &AgentCLIConfig{Skills: []SkillEntry{{Name: "review"}, {Name: "tone"}}}}
+	dag := &DAG{Steps: []Step{
+		{AgentRun: agent},
+		{LLM: &LLMConfig{Skills: []SkillEntry{{Name: "tone"}}}},
+	}}
+
+	var names []string
+	for _, entry := range SkillEntries(dag) {
+		names = append(names, entry.Name)
+	}
+	assert.Equal(t, []string{"review", "tone"}, names)
 }

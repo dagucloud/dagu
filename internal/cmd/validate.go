@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -69,6 +69,21 @@ argument that is not an existing path is a DAG name, resolved in the DAGs
 directory. A test file argument is invalid, since a test file is not a
 DAG; dagu test runs it.
 
+An argument that is paths.a2a_dir, or a file directly in it, validates A2A
+publishing files rather than DAGs (RFC 023): the file is strict YAML with
+the fields dag, name, description, tags, text_param, and retired, its base
+name is a valid agent ID, its DAG exists and is valid, text_param names one
+of that DAG's parameters, and no other file in the directory publishes the
+same DAG. A directory argument checks every .yaml file in the directory,
+and reports a .yml file as invalid. A file there that is not a .yaml
+publishing file, such as notes.txt, is an argument error: exit 2, and
+nothing is validated or reported. A publishing file never runs a workflow.
+With projects on, a project's publishing folder, the a2a folder of its DAG
+directory, and the files directly in it are checked the same way against
+that project's DAGs, whatever project the command addresses. A file whose
+DAG is a library DAG is invalid, since a library DAG's runs cannot be
+queued.
+
 Files are validated in lexicographic order, then the child DAG files in
 the order found, and every file is validated even after one is invalid.
 Each finding prints one line with its file: ERROR for each error of an
@@ -85,7 +100,10 @@ when the arguments are invalid.
 
 Example:
   dagu validate workflows/
-  dagu validate workflows/release.yaml workflows/etl.yaml`,
+  dagu validate workflows/release.yaml workflows/etl.yaml
+  dagu validate <dags_dir>/a2a                    # the publishing directory (default)
+  dagu validate <dags_dir>/a2a/incident-diagnostics.yaml  # one file
+  dagu validate <projects_dir>/billing/a2a        # the publishing folder of project billing`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
 				return &exitStatusError{code: validateExitInvalidArgs, err: err}
@@ -123,9 +141,21 @@ Example:
 // each invalid one to stderr as it is found, then a summary when it
 // validates more than one file.
 func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) error {
+	a2aArgs, args, err := splitA2AArgs(ctx, args)
+	if err != nil {
+		return &exitStatusError{code: validateExitInvalidArgs, err: err}
+	}
 	files, selected, err := selectValidateFiles(ctx, args)
 	if err != nil {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
+	}
+	// Arguments are checked before any file is validated, so a bad one exits
+	// 2 with nothing reported.
+	var publishing []publishingFile
+	if len(a2aArgs) > 0 {
+		if publishing, err = selectPublishing(ctx, a2aArgs); err != nil {
+			return &exitStatusError{code: validateExitInvalidArgs, err: err}
+		}
 	}
 	stderr := ctx.Command.ErrOrStderr()
 	report := &validateReport{out: stderr, color: paletteFor(stderr), quiet: ctx.Quiet, verbose: verbose, warned: map[string]struct{}{}}
@@ -144,8 +174,10 @@ func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) erro
 		report.writeError(files[i].path, err)
 		errs = append(errs, err)
 	}
-	if len(files) > 1 {
-		report.writeSummary(len(files), len(errs))
+	total := len(files) + len(publishing)
+	errs = append(errs, reportPublishing(report, publishing)...)
+	if total > 1 {
+		report.writeSummary(total, len(errs))
 	}
 	if len(errs) == 0 {
 		return nil
@@ -206,8 +238,13 @@ func selectValidateFiles(ctx *Context, args []string) ([]validateFile, selectedF
 		if spec.IsTestFile(arg) {
 			return nil, nil, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
 		}
-		// A file argument, or a DAG name, is validated as given.
-		file, err := fileAt(arg)
+		// A file argument, or a DAG name, is validated as given. The name of
+		// a file that runs in place is validated by that file.
+		target, err := ctx.dagTarget(arg)
+		if err != nil {
+			return nil, nil, err
+		}
+		file, err := fileAt(target)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -236,6 +273,9 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 	if err != nil {
 		return nil, newValidationFailure(file, err)
 	}
+	if err := fileCtx.refuseBlocked(file); err != nil {
+		return nil, newValidationFailure(file, err)
+	}
 	// Try loading the DAG without evaluation, resolving relative names against DAGsDir
 	loadOpts := append(fileCtx.projectLoadOptions(),
 		spec.WithoutEval(),
@@ -254,6 +294,10 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 	)
 	if target.scanned {
 		children, problems = fileCtx.calledDAGFiles(target.foundFile, dag)
+	} else {
+		// A file given alone is checked only for the children its run
+		// would refuse as another project's.
+		problems = fileCtx.childrenElsewhere(dag)
 	}
 
 	if !validatedInput && dag.Location != "" {
@@ -269,6 +313,11 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 		} else {
 			problems = append(ir.ErrorList{vErr}, problems...)
 		}
+	}
+	// ai.require_connections refuses a model step with no model
+	// connection (Spec 093 "Policy").
+	if ctx.Config.AI.RequireConnections {
+		problems = append(problems, spec.MissingModelConnections(dag)...)
 	}
 	if len(problems) > 0 {
 		return children, newValidationFailure(file, problems)

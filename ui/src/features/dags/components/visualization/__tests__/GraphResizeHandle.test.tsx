@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -70,6 +70,54 @@ describe('useResizableGraphHeight', () => {
     unmount();
     render(<ResizableGraph />);
     expect(graphHeight()).toBe('360');
+  });
+
+  // Chrome on Linux can give the moves of a mouse drag another pointer ID
+  // than its press: the drag follows the mouse events instead.
+  it('follows a mouse drag across the page', () => {
+    render(<ResizableGraph />);
+
+    fireEvent.pointerDown(handle(), {
+      pointerType: 'mouse',
+      pointerId: 1,
+      button: 0,
+      clientY: 100,
+    });
+    fireEvent.pointerMove(handle(), { pointerId: 9, clientY: 400 });
+    fireEvent.mouseMove(document.body, { clientY: 160 });
+    expect(graphHeight()).toBe('360');
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+    fireEvent.mouseUp(document.body, { button: 0, clientY: 180 });
+    expect(graphHeight()).toBe('380');
+    expect(localStorage.getItem(STORAGE_KEY)).toBe('380');
+  });
+
+  // A touch that starts during a mouse drag takes the handle over: the mouse
+  // moves nothing after it, and its release saves nothing.
+  it('lets a touch take a mouse drag over', () => {
+    render(<ResizableGraph />);
+
+    fireEvent.pointerDown(handle(), {
+      pointerType: 'mouse',
+      pointerId: 1,
+      button: 0,
+      clientY: 100,
+    });
+    fireEvent.pointerDown(handle(), {
+      pointerType: 'touch',
+      pointerId: 2,
+      button: 0,
+      clientY: 100,
+    });
+    fireEvent.mouseMove(document.body, { clientY: 400 });
+    expect(graphHeight()).toBe('auto');
+
+    fireEvent.pointerMove(handle(), { pointerId: 2, clientY: 160 });
+    fireEvent.pointerUp(handle(), { pointerId: 2, clientY: 160 });
+    fireEvent.mouseUp(document.body, { button: 0, clientY: 400 });
+    expect(graphHeight()).toBe('360');
+    expect(localStorage.getItem(STORAGE_KEY)).toBe('360');
   });
 
   it('keeps the automatic size after a press without movement', () => {

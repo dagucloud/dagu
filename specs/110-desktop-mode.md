@@ -12,21 +12,21 @@ tests for what the binary shows. The rows of [Messages](#messages) and
 | Sections | Part | Status |
 | --- | --- | --- |
 | [Desktop Folder](#desktop-folder), [Settings File](#settings-file), [Profile Resolution](#profile-resolution) | D5 | Implemented |
-| [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Not implemented |
-| [Lifeline](#lifeline) | D7 | Not implemented |
-| [Local Socket](#local-socket) | D8 | Not implemented |
-| [Desktop User](#desktop-user) | D9 | Not implemented |
-| [Profile Report](#profile-report), [Eligibility](#eligibility) | D10 | Not implemented |
-| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) | D11 | Not implemented |
-| [Health](#health), [Discovery Records](#discovery-records) | D12 | Not implemented |
-| [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Not implemented |
+| [Runtime Folder](#runtime-folder), [Profile ID](#profile-id), [Profile Locks](#profile-locks) | D6 | Implemented |
+| [Lifeline](#lifeline), with its [Launch Record](#launch-record) and [Report Pipe](#report-pipe), and `admission` of [Health](#health) | D7 | Implemented |
+| [Local Socket](#local-socket), and `server.local_socket` of [Socket Opt-In](#socket-opt-in) | D8 | Implemented |
+| [Desktop User](#desktop-user), and the stream checks and generation of [Socket Opt-In](#socket-opt-in) | D9 | Implemented |
+| [Profile Report](#profile-report), [Eligibility](#eligibility) except its runtime folder row | D10 | Implemented |
+| [Service Overrides](#service-overrides), [Socket Opt-In](#socket-opt-in) except its stream checks and generation, the runtime folder row of [Eligibility](#eligibility) | D11 | Implemented |
+| [Health](#health), [Discovery Records](#discovery-records), and their part of the [Start Lock](#start-lock) | D12 | Implemented |
+| [Run Binaries](#run-binaries), [Run Folders](#run-folders) | D13 | Implemented |
 | [Install Ownership](#install-ownership) | D14 | Implemented |
 | [Store Key](#store-key) | D15 | Implemented |
-| [Migration Wait](#migration-wait) | D16 | Not implemented |
-| [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Not implemented |
-| [MCP Bridge](#mcp-bridge) | D18 | Not implemented |
-| [Coordinator](#coordinator) | D20 | Not implemented |
-| [Windows Run Isolation](#windows-run-isolation) | D21 | Not implemented |
+| [Migration Wait](#migration-wait) | D16 | Implemented |
+| [Web UI in a Desktop Session](#web-ui-in-a-desktop-session) | D17 | Implemented |
+| [MCP Bridge](#mcp-bridge) | D18 | Implemented |
+| [Coordinator](#coordinator) | D20 | Implemented |
+| [Windows Run Isolation](#windows-run-isolation) | D21 | Implemented |
 
 Until a part lands, its flags, keys, files, routes, and fields have no
 effect, and Dagu behaves as it does without this spec.
@@ -142,9 +142,10 @@ The binary reads these members and ignores every other one:
 
 | Member | Read by | Section |
 | --- | --- | --- |
-| `profile.configFile` | A desktop binary | [Profile Resolution](#profile-resolution) |
-| `profile.paths` | A desktop binary | [Profile Resolution](#profile-resolution) |
-| `desktopUser` | The desktop service | [Desktop User](#desktop-user) |
+| `profile.configFile` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
+| `profile.paths` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
+| `desktopUser.storeId` | The desktop service | [Desktop User](#desktop-user) |
+| `desktopUser.userId` | The desktop service | [Desktop User](#desktop-user) |
 | `storeKeys` | A process in desktop mode | [Store Key](#store-key) |
 
 ```json
@@ -211,8 +212,10 @@ variable, and goes on with the desktop profile:
 
 Rules:
 
-- A binary without the marker resolves as before this spec, and does not
-  read `profile`.
+- The desktop service resolves its profile as a desktop binary does,
+  whatever binary runs it.
+- Another process of a binary without the marker resolves as before this
+  spec, and does not read `profile`.
 - `dagu desktop report` resolves as a binary without the marker, whatever
   binary runs it, as [Profile Report](#profile-report) states.
 - A run in desktop mode takes its profile from the process that launched
@@ -226,11 +229,15 @@ The runtime folder is `run/` in the Desktop folder.
   have no permission on it; on Windows its DACL is protected from
   inheritance and grants access only to the user.
 - The Desktop folder that holds it is owned by the user, and no other
-  account can write it.
+  account can write it. On Windows, SYSTEM and the Administrators group,
+  which can take over any file, may own either folder and write the
+  Desktop folder.
 - It is on a file system that the OS reports as local. A network-mounted
   home is not managed.
 - A process that uses the runtime folder creates it, and the Desktop
-  folder, private when they are missing.
+  folder, private when they are missing. A server that takes no
+  [profile lock](#profile-lock), and the [MCP bridge](#mcp-bridge), use it
+  only when it exists, so installs without Dagu Desktop get no new folder.
 - A process that finds the runtime folder or the Desktop folder breaking a
   rule above does not use it:
   - A socket server and the [MCP bridge](#mcp-bridge) exit with code 1 and
@@ -279,6 +286,10 @@ Rules:
 
 ### Profile Locks
 
+Each lock is an exclusive lock on its file in the runtime folder: `flock`
+on macOS and Linux, and on Windows `LockFileEx` over a range that holds the
+first byte.
+
 #### Profile Lock
 
 - A `start-all` in desktop mode, and every socket server, takes the
@@ -302,17 +313,26 @@ The start lock orders the starts, stops, and discovery of one profile.
   [discovery records](#discovery-records), and again at exit while it
   closes its listeners and removes its records. It holds it at no other
   time.
+- The listeners of the migration gate of a server whose state waits for a
+  [migration](#migration-wait) count as its listeners: the server frees
+  the start lock once the gate listens, its records are written, and a
+  process, itself or another it waits for, holds the migration lock, so
+  that a server that starts meanwhile cannot begin the migration. It takes
+  the start lock again to close the gate and remove the records, then
+  keeps it until its own listeners listen.
 - A socket server takes the start lock before the profile lock. Under the
-  start lock, before it opens a listener, the desktop service exits with
-  code 1 and `Another Dagu serves this profile (process <pid>)` when a
-  private discovery record of its profile names a process that runs, so a
-  server that started after the app's decision is not joined by a second
-  one.
+  start lock, before it opens a listener, a server that takes the profile
+  lock exits with code 1 and
+  `Another Dagu serves this profile (process <pid>)` when a private
+  discovery record of its profile names a process that runs, so a server
+  that started after the app's decision is not joined by a second one.
 - A process that reads discovery records to decide whether to start a
   server, such as the app's startup decision, holds the start lock while it
   reads and decides.
-- A process waits while another holds the start lock. The start lock ends
-  as the profile lock does.
+- A process waits while another holds the start lock. A server that stops
+  waits at most 30 seconds, then closes its listeners without it, so a
+  stuck holder cannot keep it running. The start lock ends as the profile
+  lock does.
 
 ### Lifeline
 
@@ -325,6 +345,10 @@ The start lock orders the starts, stops, and discovery of one profile.
 | `--report-pipe` | The number of an inherited pipe: a file descriptor on macOS and Linux, a handle on Windows |
 
 `--launch-id` and `--report-pipe` need `--lifeline=stdin`.
+
+The host passes `--host=127.0.0.1` and `--port` with the port it chose.
+Flags win over the config file and the environment, so the web server
+listens on loopback whatever the profile's `host` says.
 
 Rules:
 
@@ -365,9 +389,10 @@ Rules:
   the next start, behave as when a `start-all` restarts before this spec.
 - Closing the lifeline while a [migration waits](#migration-wait) ends the
   wait. Nothing is migrated.
-- Outside this spec, these still end runs: a reboot or logout, the end of
-  the session of a managed OpenCode host for its agent steps, and a worker
-  that cancels a dispatched run when its coordinator stays away.
+- Outside this spec, these still end runs: a reboot, a logout on macOS
+  and Windows or on Linux without lingering, the end of the session of a
+  managed OpenCode host for its agent steps, and a worker that cancels a
+  dispatched run when its coordinator stays away.
 
 #### Launch Record
 
@@ -522,15 +547,17 @@ credential act as on the desktop service, under builtin authentication.
 
 #### Setup and Bind
 
-Two routes set the binding. The desktop service serves them on the socket
-only, under builtin authentication. Elsewhere they answer `404`.
+Two routes set the binding, and a third names the admins that bind
+accepts. The desktop service serves them on the socket only, under builtin
+authentication. Elsewhere they answer `404`.
 
 | Route | Body | Effect |
 | --- | --- | --- |
 | `POST <api>/desktop/setup` | `{"username": "...", "password": "..."}` | Creates an admin with that password when the users folder holds no user, and binds it |
 | `POST <api>/desktop/bind` | `{"username": "...", "password": "..."}` | Binds the enabled admin with that username and password |
+| `GET <api>/desktop/administrators` | None | Lists the usernames of the enabled admins who sign in with a password |
 
-Both answer `200` with:
+Setup and bind answer `200` with:
 
 ```json
 {"storeId": "c0b7e5d2f81a4e39", "userId": "7f3a91e0", "username": "alice"}
@@ -547,6 +574,8 @@ Rules:
   with `<username> is not an enabled administrator` for another user.
 - A setup that created the user but whose response was lost can be
   completed with a bind of the same username and password.
+- The listing answers `200` with `{"usernames": ["alice"]}`, sorted, and
+  `{"usernames": []}` when no admin signs in with a password.
 - In the desktop service, `POST <api>/auth/setup` answers `403` with
   `Set up Dagu in Dagu Desktop`, on TCP and on the socket.
 - Setup never runs over TCP. While the users folder holds no user and the
@@ -566,7 +595,10 @@ login shell on first start and records what it needs.
   flags and environment.
 - It only reads: it creates no folder or file, generates no key, migrates
   nothing, and opens no listener.
-- It prints no value of a credential.
+- It prints no value of a credential. When a path it would print, in the
+  report or in an error, shows the password of a URL that a `DAGU_*`
+  variable holds, it exits with code 1 and the message of
+  [Messages](#messages), and prints no report.
 - A configuration error exits with code 1 and the error, as other commands
   do.
 
@@ -585,6 +617,7 @@ login shell on first start and records what it needs.
   "credentials": ["DAGU_AUTH_TOKEN_SECRET"],
   "unsupported": ["DAGU_EXPERIMENT"],
   "storeKeyFingerprint": "<fingerprint>",
+  "legacySuspendFlagsDir": null,
   "eligibility": {"verdict": "window", "reason": "password-admin", "message": ""}
 }
 ```
@@ -593,19 +626,20 @@ login shell on first start and records what it needs.
 | --- | --- |
 | `profileId` | The [profile ID](#profile-id) |
 | `configFile` | The absolute config file |
-| `paths` | Every `paths.*` setting except `paths.executable`, with the absolute value it resolves to |
+| `paths` | Every `paths.*` setting that has a value, with the absolute value it resolves to, except `paths.executable`, the deprecated `paths.docs_dir`, and those of `paths.dag_runs_dir`, `paths.dag_run_work_dir`, `paths.queue_dir`, `paths.suspend_flags_dir`, and `paths.proc_dir` that the configuration leaves to follow `paths.data_dir`. Setting one of those changes how Dagu reads it: where projects keep their runs, or, for `paths.suspend_flags_dir`, whether legacy suspend flags are read |
 | `basePath` | `base_path` as the server resolves it |
 | `apiPath` | `<api>` as the server resolves it, from `base_path` and `api_base_path` |
-| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute. |
+| `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute, except a `browser.slots_dir` that holds a `$`, which stays unexpanded since the variable it names may hold a credential. The configuration reads the variables of the settings that `dagu config --values` lists, `DAGU_HOME`, and the deprecated path variables. |
 | `credentials` | The names of the `DAGU_*` variables set that are credentials |
 | `unsupported` | The names of the other `DAGU_*` variables set |
 | `storeKeyFingerprint` | The fingerprint of the [store key](#store-key), or `null` when there is no key. Dagu Desktop records a fingerprint in `storeKeys` before the first start, so a key file left behind cannot stand in for the key of the environment |
+| `legacySuspendFlagsDir` | The legacy folder of suspend flags that the profile also reads, such as `<DAGU_HOME>/suspend`, when it holds a flag that the folder of `paths.suspend_flags_dir` lacks; else `null`. A desktop profile looks for legacy flags only under its own default folders, so Dagu Desktop copies those flags into the folder of `paths.suspend_flags_dir` before the first start |
 | `eligibility` | The verdict of [Eligibility](#eligibility) |
 
 A credential is a variable whose setting `dagu config --values` masks,
-`DAGU_ENCRYPTION_KEY`, and any variable whose value holds a URL with a
-password in its user information, such as
-`https://user:token@example.com/repo.git`.
+`DAGU_ENCRYPTION_KEY`, `DAGU_LICENSE`, `DAGU_XLSX_PASSWORD`, and any
+variable whose value holds a URL with a password in its user information,
+such as `https://user:token@example.com/repo.git`.
 
 ### Eligibility
 
@@ -615,6 +649,7 @@ The verdict comes from the first row that matches. `message` is empty for
 | Condition | `verdict` | `reason` | `message` |
 | --- | --- | --- | --- |
 | The runtime folder or the Desktop folder exists and breaks a rule of [Runtime Folder](#runtime-folder); the nearest existing folder at or above the runtime folder is not on a local file system; or the socket path is longer than the OS allows | `none` | `runtime-folder` | `Dagu Desktop needs a private folder on a local disk with a short path: <path>` |
+| The configuration merges a legacy `admin.yaml`, which a desktop profile does not read | `none` | `admin-yaml` | `This profile also reads the legacy <admin.yaml>: move its settings into <config file>` |
 | `headless: true` | `none` | `headless` | `This profile runs without the web UI (headless: true)` |
 | `default_execution_mode: distributed` | `none` | `distributed` | `This profile runs workflows on workers (default_execution_mode: distributed)` |
 | `public_url` is set | `none` | `fixed-address` | `This profile is served at a fixed address (public_url)` |
@@ -684,7 +719,9 @@ Rules:
 
 ### Health
 
-`GET <api>/health` of every server of this version adds these fields:
+On the [local socket](#local-socket), `GET <api>/health` of every server of
+this version adds these fields. Over TCP, which may face a network, health
+needs no credential, so it answers as before this spec.
 
 | Field | Value |
 | --- | --- |
@@ -751,8 +788,14 @@ Rules:
 - A server writes its records once per start, with no heartbeat, and
   removes them when it exits. It writes and removes them under the
   [start lock](#start-lock).
+- A server whose state waits for a [migration](#migration-wait) writes
+  them also while its migration gate listens, without `coordinator`, and
+  removes them when the gate closes.
 - When it starts, a server removes the records in both folders that name
-  its host and a process that no longer runs.
+  its host and a process that no longer runs, and the shared records of
+  other hosts whose process started more than 24 hours ago or that lack
+  `startedAt`. A server cannot check a process of another host, and that
+  host may never return, as with the pods of a shared volume.
 - A reader treats a record whose process no longer runs as absent.
 - The shared record is for information only. Other accounts or hosts may
   write its folder, so a reader never connects to a server because a shared
@@ -768,14 +811,20 @@ executable's content.
 
 - The process makes the copy once per build and reuses a complete copy. A
   copy appears whole or not at all, and is owner-only and executable:
-  `0700` on macOS and Linux.
+  `0700` on macOS and Linux. Its folder holds the `desktop-profile` marker
+  and the `install-owner` marker `managed-copy`
+  ([Install Ownership](#install-ownership)).
+- A process that cannot make or lease its copy exits with code 1 before
+  it launches a run. When `paths.executable` names another executable,
+  runs launch from it, as before this spec.
 - Sub-runs launch from the same copy.
 - Each run holds a lease on its copy until it exits, and passes it to its
   sub-runs: a shared lock on the file on macOS and Linux, an open handle on
-  Windows. The desktop service holds a lease on its own build's copy while
-  it runs.
-- When the desktop service starts, it removes each copy that no lease
-  holds, other than its own build's. A copy that a lease holds stays.
+  Windows, where a running copy also counts. A `start-all`, `server`, or
+  `scheduler` in desktop mode, the desktop service among them, holds a
+  lease on its own build's copy while it runs.
+- When such a process starts, it removes each copy that no lease holds,
+  other than its own build's. A copy that a lease holds stays.
 - `run-binaries` in the data folder, which the Windows service uses, keeps
   its behavior. Desktop mode does not use it.
 
@@ -790,7 +839,9 @@ executable's content.
 ### Install Ownership
 
 A file named `install-owner` in the folder of the executable names who
-installed it. Its content, without surrounding white space, is one of:
+installed it. For an executable in `Contents/MacOS` of a macOS app bundle,
+which holds only code, the file is in `Contents/Resources` of the bundle.
+Its content, without surrounding white space, is one of:
 
 | Value | Installed by | Instruction |
 | --- | --- | --- |
@@ -850,13 +901,17 @@ open it, such as the migration of [Spec 102](102-projects.md):
 
 While it waits, it answers `GET <api>/health` on TCP and on the socket
 with `200`, and every other request with `503`, as the migration gate does
-before this spec:
+before this spec. On the socket, the answer adds the fields of
+[Health](#health) that the gate knows; over TCP it holds only `status` and
+`migration`:
 
 ```json
 {
   "status": "migrating",
   "instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10",
   "profileId": "3c9e...a41f",
+  "admission": "closed",
+  "admissionReason": "Dagu is migrating state to projects; retry later",
   "migration": {
     "phase": "waiting-for-runs",
     "waitingFor": ["nightly-backup:0193f1c2", "etl:0193f1c9", "report:0193f1d0"],
@@ -870,10 +925,17 @@ Rules:
 
 - `waitingFor` names each running run as `<DAG name>:<run ID>`. Dagu
   Desktop shows `Update waiting for <n> runs`, where `<n>` is its length.
+- A running run is one whose process, or a sub-run's, renews its heartbeat
+  in the profile's folders, from any host. A run on a worker holds back no
+  migration.
 - The desktop CLI and runs in desktop mode never migrate. A command that
   would migrate exits with code 1 and
   `The data in <data folder> needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.`
-  It changes nothing.
+  It migrates nothing.
+- Where the [runtime-folder](#eligibility) verdict rules out every
+  profile, such as for a socket path longer than the OS allows, no desktop
+  service runs, so the desktop CLI and runs in desktop mode migrate as
+  other processes do.
 - Other processes migrate as before this spec.
 
 ### Web UI in a Desktop Session
@@ -891,10 +953,16 @@ A page that the Dagu Desktop window loads is in a desktop session.
   selection. Password changes and remote nodes are available in the
   browser.
 - On `401` with code `auth.desktop_session_changed`, the page shows
-  `Dagu restarted. Reload to continue.` with a Reload action, and keeps
-  what it shows until the user reloads.
+  `Dagu restarted. Reload to continue.` with a Reload action, and reloads
+  itself once, unless it holds unsaved edits; then it keeps what it shows
+  until the user reloads. A page whose server-sent event stream fails
+  sends `GET <api>/auth/me` with its pinned value, so an idle page learns
+  of a restart without waiting for its next request.
 - Server-sent events and the terminal go through the transport that the
   app gives the page, not `EventSource` or `WebSocket`.
+- Node test results also go through that transport, so each result shows
+  when its node finishes. A download asks where to save the file and
+  saves nothing when the user cancels.
 - Outside a desktop session, the web UI behaves as before this spec.
 
 ### MCP Bridge
@@ -941,8 +1009,9 @@ In the desktop service:
 
 - `coordinator.enabled` is `false` unless it is set.
 - A coordinator that runs listens on a loopback address, as
-  [Service Overrides](#service-overrides) states, serves built-in TLS
-  only, and requires the peer token: it acts as with
+  [Service Overrides](#service-overrides) states, and advertises it
+  whatever `coordinator.advertise` says. It serves built-in TLS only and
+  requires the peer token: it acts as with
   `coordinator.require_tls: true` and `coordinator.require_token: true`
   ([Spec 108](108-peer-transport.md)).
 - With `peer.cert_file` or `peer.key_file` set, the service exits with
@@ -957,20 +1026,30 @@ In the desktop service:
   send the peer token. They need no registry entry to select it.
 - Its address is in the discovery records. Workers on the same machine
   join with that address, the published CA certificate, and the peer
-  token of [Spec 108](108-peer-transport.md).
+  token of [Spec 108](108-peer-transport.md). The published CA
+  certificate is `coordinator/peer-ca.crt` in the data folder. The peer
+  token is `peer.token`, or without it `coordinator/peer-token` there.
 
 ### Windows Run Isolation
 
 On Windows:
 
-- The desktop service launches runs outside every job object, so ending
-  the host's task or its job ends no run.
+- The desktop service launches runs outside every job object that keeps
+  the processes its members start, so ending the host's task or its job
+  ends no run.
 - When it starts, the desktop service checks whether it runs inside a job
-  object. If it does, it keeps every admission path closed, as
-  [Lifeline](#lifeline) states, with the message
+  object. A job that sets `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`, which
+  lets its processes start others outside it, does not count when it is
+  the innermost job of the service; some Windows sessions place every
+  process of the user in such a job. Windows shows a process only the
+  limits of its innermost job, so a job that holds that one and keeps the
+  processes its members start goes unseen. Inside any other job, the service
+  keeps every admission path closed, as [Lifeline](#lifeline) states,
+  with the message
   `Run isolation unavailable`, and logs
-  `Run isolation unavailable: Dagu runs inside a job object, so ending its task would end its runs`.
-  Health reports `admission: closed`. The web UI and the API keep working.
+  `Run isolation unavailable: Dagu runs inside a job object, so ending that job would end its runs`.
+  Health on the socket reports `admission: closed`. The web UI and the API
+  keep working.
 
 Other operating systems run no such check.
 
@@ -983,18 +1062,19 @@ Other operating systems run no such check.
 - A process reads the settings file once, when it starts.
 - A server writes its discovery records once per start and removes them
   at exit. Its start-up cleanup lists the two record folders once.
-- The desktop service hashes its executable once per start and copies it
-  once per build. Each run takes one lease.
+- A process that launches runs in desktop mode hashes its executable once
+  per start and copies it once per build. Each run takes one lease.
 - The health fields add no file read, except `activeScheduler` while
   `standby`.
-- `dagu desktop report` reads the users folder once.
+- `dagu desktop report` reads the users folder once, and the suspend flag
+  folders once when the profile has a legacy one.
 
 ## Versions
 
 - A binary without the marker, a `start-all` without `--lifeline`, and a
   server without `server.local_socket` behave as before this spec, except
-  that every server of this version adds the [Health](#health) fields and
-  writes [Discovery Records](#discovery-records).
+  that every server of this version writes
+  [Discovery Records](#discovery-records).
 - Older versions ignore the markers, the settings file, the runtime
   folder, `web-servers/` in the data folder, and `store-id` in the users
   folder.
@@ -1009,6 +1089,7 @@ Other operating systems run no such check.
 | Case | Message |
 | --- | --- |
 | The settings file cannot be read | `Cannot read Dagu Desktop settings <path>: <error>` |
+| `dagu desktop report` would show the password of a URL in a variable | `<NAME> holds a URL with a password, which the profile would show: remove it from the environment` |
 | An ambient path variable is ignored | `<NAME> is ignored: this dagu uses the Dagu Desktop profile. Pass --dagu-home or --config to use another profile.` |
 | The runtime folder is not private | `Runtime folder <path> must be private to this account` |
 | The runtime folder is not on a local file system | `Runtime folder <path> is on a network file system; Dagu Desktop needs a local disk` |
@@ -1029,8 +1110,9 @@ Other operating systems run no such check.
 | `dagu mcp` finds no server | `Dagu is not running` |
 | `dagu mcp` finds a server of another account | `The local socket <path> belongs to another account` |
 | `dagu mcp` finds a server of another profile | `The local socket <path> belongs to another profile` |
+| The server refuses a request of `dagu mcp` without a JSON-RPC reply, as for an invalid key | `Dagu answered <status>`, then `: <reason>` when the server gives one |
 | A coordinator with own certificates in the desktop service | `Dagu Desktop runs the coordinator with built-in TLS only: remove peer.cert_file and peer.key_file` |
-| Windows, inside a job object | `Run isolation unavailable` |
+| Windows, inside a job object that keeps the processes its members start | `Run isolation unavailable` |
 | `dagu upgrade`, `desktop` | `Installed with Dagu Desktop. Update from Dagu Desktop.` |
 | `dagu upgrade`, `apt` | `Installed with apt. Update with apt.` |
 | `dagu upgrade`, `dnf` | `Installed with dnf. Update with dnf.` |
@@ -1050,6 +1132,7 @@ Other operating systems run no such check.
 | `--launch-id` or `--report-pipe` without `--lifeline=stdin` | Exits with code 1 at start |
 | `--report-pipe` that names no open pipe | Exits with code 1 at start |
 | A TCP port in use, in the desktop service | Serves on the socket alone, reports `url: null` |
+| A run binary that cannot be made or leased | Exits with code 1 at start |
 | A request that would admit a run after the lifeline closed, or while run isolation is unavailable | `503`, code `admission_closed` |
 | An ineligible profile in the desktop service | Exits with code 1 at start |
 | A listener that is not on loopback, or `tunnel.enabled: true`, in the desktop service | Exits with code 1 before it opens any listener |
@@ -1061,11 +1144,11 @@ Other operating systems run no such check.
 | `POST <api>/auth/setup` in the desktop service | `403` |
 | A missing or different store key, with a recorded fingerprint; or a missing key while a store holds encrypted values | Exits with code 1 before it opens any store |
 | State that needs a migration, in the desktop service | Admission stays closed until no run runs; then it migrates |
-| State that needs a migration, in the desktop CLI | Exits with code 1, changing nothing |
+| State that needs a migration, in the desktop CLI | Exits with code 1, migrating nothing; migrates when the runtime folder rules out every profile |
 | `dagu mcp` without `DAGU_MCP_API_KEY` | Exits with code 1 before it reads input |
 | A request that `dagu mcp` cannot deliver | A JSON-RPC error with code `-32000`; the bridge keeps running |
 | `peer.cert_file` or `peer.key_file` with the coordinator on, in the desktop service | Exits with code 1 at start |
-| The desktop service inside a job object on Windows | Admission stays closed; health reports why |
+| The desktop service inside a job object on Windows that keeps the processes its members start | Admission stays closed; health on the socket reports why |
 | `dagu upgrade` with an `install-owner` marker | Exits with code 1, changing nothing |
 
 ## Examples

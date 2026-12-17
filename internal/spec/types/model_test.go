@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package types_test
@@ -101,6 +101,27 @@ func TestModelValue_UnmarshalYAML(t *testing.T) {
 `,
 			wantErr:     true,
 			errContains: "name: required",
+		},
+		{
+			name: "ConnectionEntry",
+			input: `
+- connection: anthropic-main
+  name: claude-sonnet-4-6
+`,
+			wantIsArray: true,
+			wantLen:     1,
+		},
+		{
+			// A provider that is not a string fails also beside a
+			// connection.
+			name: "NonStringProviderBesideConnection",
+			input: `
+- connection: anthropic-main
+  provider: 123
+  name: m
+`,
+			wantErr:     true,
+			errContains: "model[0].provider: must be a string",
 		},
 		{
 			name: "InvalidEntryType",

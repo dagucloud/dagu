@@ -1,0 +1,62 @@
+name: Prepare macOS signing
+description: >-
+  Imports the Developer ID certificate into a keychain of the job's own and
+  writes the notary key. Tauri imports a certificate only after the hook
+  that signs the code inside the app (service-bundle.sh), so the job imports
+  it first and names it to both. It exports APPLE_SIGNING_IDENTITY and
+  APPLE_API_KEY_PATH. Callers remove the keychain and the key when the job
+  ends, see the "Remove the signing keychain" steps.
+
+inputs:
+  certificate:
+    description: The Developer ID Application certificate and key, as a base64 PKCS#12.
+    required: true
+  certificate-password:
+    description: The password of the PKCS#12.
+    required: true
+  notary-key:
+    description: The App Store Connect API key for notarization, as base64.
+    required: true
+  team-id:
+    description: The team of the Developer ID certificate.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Import the signing certificate
+      shell: bash
+      env:
+        MACOS_SIGN_P12: ${{ inputs.certificate }}
+        MACOS_SIGN_PASSWORD: ${{ inputs.certificate-password }}
+        TEAM_ID: ${{ inputs.team-id }}
+      run: |
+        keychain="$RUNNER_TEMP/signing.keychain-db"
+        password=$(openssl rand -hex 16)
+        echo "::add-mask::$password"
+        security create-keychain -p "$password" "$keychain"
+        security set-keychain-settings -lut 3600 "$keychain"
+        security unlock-keychain -p "$password" "$keychain"
+        printf '%s' "$MACOS_SIGN_P12" | base64 --decode >"$RUNNER_TEMP/signing.p12"
+        security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -f pkcs12 -t agg -P "$MACOS_SIGN_PASSWORD" -T /usr/bin/codesign
+        rm "$RUNNER_TEMP/signing.p12"
+        security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+        # shellcheck disable=SC2046 # one argument per keychain
+        security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+        identity=$(security find-identity -v -p codesigning "$keychain" |
+          awk -v team="($TEAM_ID)\"" 'index($0, "\"Developer ID Application: ") && index($0, team) { print $2; exit }')
+        if [ -z "$identity" ]; then
+          security find-identity -p codesigning "$keychain"
+          echo "No valid Developer ID Application identity of team $TEAM_ID"
+          exit 1
+        fi
+        echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+    - name: Write the notary key
+      shell: bash
+      env:
+        MACOS_NOTARY_KEY: ${{ inputs.notary-key }}
+      run: |
+        mkdir -m 700 "$RUNNER_TEMP/notary"
+        (umask 077 && printf '%s' "$MACOS_NOTARY_KEY" | base64 --decode >"$RUNNER_TEMP/notary/AuthKey.p8")
+        echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary/AuthKey.p8" >> "$GITHUB_ENV"

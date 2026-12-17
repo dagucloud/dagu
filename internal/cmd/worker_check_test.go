@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -32,7 +33,7 @@ func TestWorkerCheck(t *testing.T) {
 	t.Parallel()
 
 	reachable := startCheckCoordinator(t)
-	unreachable := unusedAddress(t)
+	unreachable := nettest.RefusedAddr
 	for _, tc := range []struct {
 		name         string
 		coordinators string
@@ -98,7 +99,7 @@ func TestWorkerCheckWithoutCoordinators(t *testing.T) {
 		t.Parallel()
 
 		home := checkHome(t)
-		addr := unusedAddress(t)
+		addr := nettest.RefusedAddr
 		registerCoordinator(t, home, addr)
 
 		out, err := runWorkerCheckIn(t, home)
@@ -197,13 +198,4 @@ func startCheckCoordinator(t *testing.T) string {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	return listener.Addr().String()
-}
-
-func unusedAddress(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-	return addr
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -35,6 +35,9 @@ import type { RegisteredPaletteGroup } from './CommandPaletteProvider';
 
 const WORKFLOW_RESULT_LIMIT = 8;
 const SEARCH_DEBOUNCE_MS = 150;
+// The workflows found for the text before stay listed while the server
+// searches the new text, so the list does not empty and refill.
+const WORKFLOW_QUERY_OPTIONS = { keepPreviousData: true } as const;
 
 type CommandGroup = 'workflow' | 'workflows' | 'pages' | 'actions';
 
@@ -52,6 +55,18 @@ type CommandItem = {
 };
 
 const NO_GROUPS: RegisteredPaletteGroup[] = [];
+
+/** Matches a workflow as the server's name search does. */
+function matchesWorkflow(
+  dag: { fileName: string; dag: { name: string } },
+  query: string
+) {
+  const needle = query.toLowerCase();
+  return (
+    dag.dag.name.toLowerCase().includes(needle) ||
+    dag.fileName.toLowerCase().includes(needle)
+  );
+}
 
 function matches(
   item: { label: string; hint?: string; keywords?: string[] },
@@ -109,7 +124,8 @@ export default function CommandPaletteDialog({
           ...workspaceQuery,
         },
       },
-    })
+    }),
+    WORKFLOW_QUERY_OPTIONS
   );
 
   const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
@@ -146,21 +162,34 @@ export default function CommandPaletteDialog({
         )
       : [];
 
-    const workflows: CommandItem[] = (workflowData?.dags ?? []).map((dag) => ({
-      id: `workflow:${dag.fileName}`,
-      group: 'workflows',
-      label: dag.dag.name,
-      hint: dag.dag.description || undefined,
-      icon: <Network className="size-4" />,
-      run: go(buildDAGPageURL({ fileName: dag.fileName, remoteNode })),
-    }));
+    // Results found for earlier text are narrowed to the text typed.
+    const workflows: CommandItem[] = (workflowData?.dags ?? [])
+      .filter((dag) => matchesWorkflow(dag, trimmedQuery))
+      .map((dag) => ({
+        id: `workflow:${dag.fileName}`,
+        group: 'workflows',
+        label: dag.dag.name,
+        hint: dag.dag.description || undefined,
+        icon: <Network className="size-4" />,
+        run: go(buildDAGPageURL({ fileName: dag.fileName, remoteNode })),
+      }));
 
     const pages: CommandItem[] = [
       ...navigation.mainItems.map((link) => ({ link, section: '' })),
       ...navigation.sections.flatMap((section) =>
         section.items.map((link) => ({ link, section: section.label }))
       ),
+      ...(navigation.administration
+        ? [{ link: navigation.administration, section: '' }]
+        : []),
     ]
+      .flatMap(({ link, section }) => [
+        { link, section },
+        ...(link.subpages ?? []).map((subpage) => ({
+          link: subpage,
+          section: link.text,
+        })),
+      ])
       .map(({ link, section }) => ({
         id: `page:${link.to}`,
         group: 'pages' as const,

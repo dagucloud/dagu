@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor_test
@@ -610,4 +610,35 @@ func TestTaskOption_Functions(t *testing.T) {
 		assert.Equal(t, "/dags/test-dag.yaml", task.SourceFile)
 	})
 
+}
+
+func TestPrepareLocalDAGWorkspaceWithPromptFilesOutsideWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	sourceDir := t.TempDir()
+	workDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "input.txt"), []byte("dependency"), 0o600))
+	dag := &ir.DAG{
+		Name:               "prompt",
+		SourceFile:         filepath.Join(sourceDir, "dag.yaml"),
+		WorkingDir:         workDir,
+		WorkingDirExplicit: true,
+		YamlData:           []byte("name: prompt\nsteps:\n  - action: harness.run\n"),
+		Steps: []ir.Step{{
+			Dependencies:       []string{"input.txt"},
+			HarnessPromptFiles: []string{"task.md"},
+		}},
+	}
+	seed, err := executor.PrepareLocalDAGWorkspace(context.Background(), dag)
+	require.NoError(t, err)
+	require.NotNil(t, seed)
+	dest := filepath.Join(t.TempDir(), "workspace")
+	require.NoError(t, workspacebundle.Extract(seed.Archive, dest, seed.Descriptor, workspacebundle.DefaultLimits()))
+	data, err := os.ReadFile(filepath.Join(dest, "input.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "dependency", string(data))
+
+	_, err = executor.PrepareDAGWorkspace(context.Background(), dag)
+	require.ErrorContains(t, err, "authored DAG must be inside")
+	_, _, err = executor.PrepareDAGWorkspaceFile(context.Background(), dag, t.TempDir())
+	require.ErrorContains(t, err, "authored DAG must be inside")
 }

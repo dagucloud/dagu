@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { NodeStatus } from '@/api/v1/schema';
@@ -675,13 +675,6 @@ describe('download', () => {
     expect(blob.type).toContain('image/svg+xml');
     expect(clicked).toEqual([{ download: 'flow.svg', href: 'blob:fake' }]);
     expect(document.querySelector('a[download]')).toBeNull();
-  });
-
-  it('downloadSvg revokes the object URL later', async () => {
-    downloadSvg('<svg/>', 'flow');
-    await vi.waitFor(() =>
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:fake')
-    );
   });
 
   function mockImage(fail = false) {

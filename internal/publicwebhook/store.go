@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package publicwebhook gives per-DAG webhooks public URLs through the Dagu
@@ -66,8 +66,9 @@ type Status struct {
 	// MaxHooks is the most public URLs the plan allows, from the latest
 	// ticket.
 	MaxHooks int `json:"maxHooks,omitempty"`
-	// LeftOut names the DAGs whose public URLs exceed MaxHooks and are not
-	// held at the relay.
+	// LeftOut holds the IDs of the webhooks whose public URLs exceed
+	// MaxHooks and are not held at the relay. IDs, not DAG names, since
+	// two projects may each have a webhook for a DAG of the same name.
 	LeftOut []string `json:"leftOut,omitempty"`
 	// Holding is set while the relay holds URLs this server sent, so a URL
 	// turned off while the server was away is dropped when it returns.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill
@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +92,14 @@ func (d *Dispatcher) HasOpen(dagName string) bool {
 	defer d.openMu.Unlock()
 	_, ok := d.openDAGs[dagName]
 	return ok
+}
+
+// OpenDAGs returns, sorted, the DAGs that had an open backfill when a tick
+// last read the backfills.
+func (d *Dispatcher) OpenDAGs() []string {
+	d.openMu.Lock()
+	defer d.openMu.Unlock()
+	return slices.Sorted(maps.Keys(d.openDAGs))
 }
 
 // Tick advances every open backfill: it queues the next slots while fewer
@@ -377,7 +387,7 @@ const retryStartGrace = time.Minute
 // run: it has retries left, and the scheduler still scans it. The DAG's
 // retry policy applies to a backfill run before the backfill counts it.
 func awaitsAutoRetry(status *ir.DAGRunStatus, now time.Time, window time.Duration) bool {
-	if window <= 0 || status.Status != ir.Failed || status.AutoRetryCount >= status.AutoRetryLimit {
+	if window <= 0 || !status.AwaitsAutoRetry() {
 		return false
 	}
 	return status.CreatedAt > 0 && now.Sub(time.UnixMilli(status.CreatedAt)) < window

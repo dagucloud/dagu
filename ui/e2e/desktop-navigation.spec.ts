@@ -1,0 +1,223 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { expect, test, type Page } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const origin = 'https://dagu.localhost';
+const keys = fs.readFileSync(
+  path.join(__dirname, '../../desktop/splash/keys.js'),
+  'utf8'
+);
+// The app fills in the language of its text, and whether it sets up MCP
+// clients, as it fills in the origin.
+const bridge = fs
+  .readFileSync(
+    path.join(__dirname, '../../desktop/src-tauri/src/window/bridge.js'),
+    'utf8'
+  )
+  .replace('/* desktop keys */', keys)
+  .replace('__LOCALE__', JSON.stringify('en'))
+  .replace('__MCP__', 'true');
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
+  );
+});
+
+test('desktop remaps take effect in the open window @webkit', async ({
+  page,
+}) => {
+  await page.addInitScript({
+    content: bridge.replace('__ORIGIN__', JSON.stringify(origin)),
+  });
+  await page.route(origin + '/*', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<input />' })
+  );
+  await page.goto(origin + '/dags');
+  await page.evaluate(() => {
+    history.pushState(null, '', '/dags/backup');
+    window.dispatchEvent(
+      new CustomEvent('dagu:shortcuts', {
+        detail: { back: 'Meta+Shift+B', palette: 'Meta+P' },
+      })
+    );
+  });
+  const shortcuts = await page.evaluate(() => {
+    const event = new KeyboardEvent('keydown', {
+      key: '[',
+      metaKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    return {
+      previousBackKey: event.defaultPrevented,
+      palette: window.daguDesktop?.paletteShortcut?.label,
+    };
+  });
+  expect(shortcuts).toEqual({ previousBackKey: false, palette: '⌘P' });
+  await page.locator('input').focus();
+  await page.keyboard.press('Meta+Shift+b');
+  await expect(page).toHaveURL(origin + '/dags/backup');
+  await page.locator('input').blur();
+  await page.keyboard.press('Meta+Shift+b');
+  await expect(page).toHaveURL(origin + '/dags');
+});
+
+test('desktop history shortcuts leave editors in control @webkit', async ({
+  page,
+}) => {
+  await page.addInitScript({
+    content: bridge.replace('__ORIGIN__', JSON.stringify(origin)),
+  });
+  await page.route(origin + '/*', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<input />' })
+  );
+  await page.goto(origin + '/dags');
+  await page.evaluate(() => history.pushState(null, '', '/dags/backup'));
+
+  // Dispatch directly so the browser running the test cannot navigate for us.
+  const key = (key: string, modifiers: KeyboardEventInit) =>
+    page.evaluate(
+      ({ key, modifiers }) => {
+        const event = new KeyboardEvent('keydown', {
+          key,
+          ...modifiers,
+          bubbles: true,
+          cancelable: true,
+        });
+        document.activeElement!.dispatchEvent(event);
+        return event.defaultPrevented;
+      },
+      { key, modifiers }
+    );
+
+  await page.locator('input').focus();
+  expect(await key('[', { metaKey: true })).toBe(false);
+  expect(await key('ArrowLeft', { altKey: true })).toBe(false);
+  await page.locator('input').blur();
+
+  expect(await key('[', { metaKey: true })).toBe(true);
+  await expect(page).toHaveURL(origin + '/dags');
+  expect(await key('ArrowRight', { altKey: true })).toBe(true);
+  await expect(page).toHaveURL(origin + '/dags/backup');
+});
+
+const english: Record<string, string> = JSON.parse(
+  fs.readFileSync(path.join(__dirname, '../../desktop/locales/en.json'), 'utf8')
+);
+// The app fills each {{key}} mark of the startup page with its text.
+const splash = fs
+  .readFileSync(path.join(__dirname, '../../desktop/splash/index.html'), 'utf8')
+  .replace(/\{\{([\w.]+)\}\}/g, (_, key: string) => english[key] ?? key)
+  .replace('<!-- stage -->', 'Connecting to the local service');
+
+function serveMascot(page: Page) {
+  return page.route(origin + '/.dagu-desktop/mascot.png', (route) =>
+    route.fulfill({
+      path: path.join(__dirname, '../../assets/images/mascot.png'),
+    })
+  );
+}
+
+test('desktop startup shows the mascot and respects reduced motion @webkit', async ({
+  page,
+}) => {
+  await page.route(origin + '/dags/backup', (route) =>
+    route.fulfill({ contentType: 'text/html', body: splash })
+  );
+  await serveMascot(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(origin + '/dags/backup');
+  const rocket = page.getByRole('button', { name: 'Boost the rocket' });
+  await expect(page.locator('img')).toHaveJSProperty('complete', true);
+  expect(
+    await page.locator('img').evaluate((img) => img.naturalWidth)
+  ).toBeGreaterThan(0);
+  await expect(rocket).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Connecting');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden();
+  await rocket.click();
+  await expect(page).toHaveURL(origin + '/dags/backup');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect
+    .poll(() => page.evaluate(() => document.getAnimations().length))
+    .toBe(0);
+  await expect(page.locator('img')).toBeVisible();
+});
+
+test('desktop keeps the same mascot through startup and retries @webkit', async ({
+  page,
+}) => {
+  const url = origin + '/dags/backup?remoteNode=local#logs';
+  let state: { error: string } | { stage: string } | { ready: true } = {
+    error: 'Dagu is not running.',
+  };
+  let pages = 0;
+  await page.clock.install();
+  await page.route(origin + '/**', (route) => {
+    if (route.request().isNavigationRequest()) pages++;
+    return route.fulfill({
+      contentType: 'text/html',
+      body: 'ready' in state ? 'Backup workflow' : splash,
+    });
+  });
+  await serveMascot(page);
+  await page.route(origin + '/.dagu-desktop/startup', (route) =>
+    route.fulfill({ json: state })
+  );
+  await page.goto(url);
+  const mascot = await page.locator('img').evaluateHandle((img) => img);
+  const status = page.getByRole('status');
+  await page.clock.fastForward(3000);
+  await expect(status).toContainText('Dagu is not running.');
+  state = { stage: 'Preparing your desktop session' };
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText(state.stage)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden();
+  expect(await mascot.evaluate((img) => img === document.images[0])).toBe(true);
+  await expect(page.locator('img')).toBeVisible();
+  expect(pages).toBe(1);
+
+  state = { ready: true };
+  await page.evaluate(() => window.dispatchEvent(new Event('dagu:startup')));
+  await expect(page.getByText('Backup workflow')).toBeVisible();
+  await expect(page).toHaveURL(url);
+  expect(pages).toBe(2);
+});
+
+for (const retry of ['Try again', 'Meta+r']) {
+  test(`desktop ${retry} keeps the full workflow URL @webkit`, async ({
+    page,
+  }) => {
+    await page.addInitScript({
+      content: bridge.replace('__ORIGIN__', JSON.stringify(origin)),
+    });
+    const url = origin + '/dagu/dags/backup?remoteNode=local#logs';
+    let available = false;
+    await page.route(origin + '/**', (route) =>
+      route.fulfill({
+        status: available ? 200 : 502,
+        contentType: 'text/html',
+        body: available
+          ? 'Backup workflow'
+          : splash.replace('<!-- reason -->', 'Dagu is not running.'),
+      })
+    );
+    await serveMascot(page);
+    await page.route(origin + '/.dagu-desktop/startup', (route) =>
+      route.fulfill({ json: { ready: available } })
+    );
+    await page.goto(url);
+    available = true;
+    if (retry === 'Try again') {
+      await page.getByRole('button', { name: retry }).click();
+    } else {
+      await page.keyboard.press(retry);
+    }
+    await expect(page.getByText('Backup workflow')).toBeVisible();
+    await expect(page).toHaveURL(url);
+  });
+}

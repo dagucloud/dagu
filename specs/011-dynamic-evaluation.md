@@ -55,6 +55,30 @@ Rules:
 - Backtick text and `$()` text in fields other than dynamic-evaluated fields are not dynamic evaluation.
 - Dagu leaves them unchanged during dynamic evaluation.
 
+## Inserted values
+
+A value that Dagu inserts from a reference, a variable, or command stdout is
+data. Only command substitutions written in the field itself run.
+
+Rules:
+
+- Dagu does not execute backtick text or `$()` text inside an inserted value.
+- Dagu does not expand variables inside an inserted value again.
+- Inside a command substitution, the shell receives an inserted value as
+  literal text in the quoting context where it appears.
+- An unquoted inserted value is one shell word. The shell does not split it
+  into separate arguments.
+- In PowerShell, an unquoted inserted value that is a decimal number stays a
+  number literal.
+- A command substitution fails when an inserted value would end the
+  here-document that contains it.
+- POSIX shells expand arithmetic text again. A command substitution fails
+  when an inserted value inside `$(( ))` or `(( ))` is not a plain decimal
+  number.
+- cmd.exe has no quoting that keeps every value literal. With cmd.exe, a
+  command substitution fails unless each inserted value is one word of ASCII
+  letters, digits, and `-`, `_`, `.`, `/`, `\`, `:`.
+
 ## Command Substitution Syntax
 
 Rules:

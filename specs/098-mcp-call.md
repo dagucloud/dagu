@@ -66,8 +66,8 @@ With `connection`, the call sends the connection's access token in place of
 an `Authorization` header, following Spec 107
 [Using a Connection](107-connections.md#using-a-connection).
 
-- The endpoint is `url` when set. Otherwise, a `google` or `microsoft`
-  connection calls the MCP server of the preset that `server` names, such
+- The endpoint is `url` when set. Otherwise, a `google` connection calls
+  the MCP server of the preset that `server` names, such
   as `https://gmailmcp.googleapis.com/mcp/v1` for `gmail`, and an `mcp`
   connection calls its own server, the connection's `resource`, which
   takes no `server`: a run that names one beside it fails before its first
@@ -169,7 +169,7 @@ stdout still carries the kind. Kinds:
 | `protocol` | A JSON-RPC error, a lost session, an invalid response, or an HTTP 3xx redirect. Redirects are not followed; configure the final URL. |
 | `transport` | A network failure, such as a refused connection or a connection lost mid-response, or HTTP 500, 502, 503, or 504. |
 | `rate_limited` | The server answered HTTP 429. The message carries the provider's message and any `Retry-After`. |
-| `confirmation_required` | Through a connection, the server asked to confirm the action. The message names the ways to let it through: approve it once with Try it on the connection's page or with `dagu connection call` (experimental, like connections: they need `experimental_connections: true`), which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret. |
+| `confirmation_required` | Through a connection, the server asked to confirm the action. The message names the ways to let it through: approve it once with Try it on the connection's page or with `dagu connection call`, which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret. |
 | `timeout` | The step or DAG timeout elapsed. |
 | `canceled` | The run was stopped. |
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -38,6 +38,7 @@ type projectLifecycle struct {
 	cfg      *config.Config
 	server   *persisfile.ServerStores
 	registry project.Registry
+	inPlace  project.InPlaceRecords
 	delete   persisfile.DeleteProjectOptions
 }
 
@@ -87,6 +88,7 @@ func newProjectLifecycle(
 		cfg:      cfg,
 		server:   server,
 		registry: registry,
+		inPlace:  projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir),
 		delete:   persisfile.DeleteProjectOptions{Users: users, APIKeys: keys},
 	}
 	if wikis != nil {
@@ -103,10 +105,15 @@ func (l *projectLifecycle) SetDisplayName(ctx context.Context, id, displayName s
 	return l.registry.SetDisplayName(ctx, id, displayName)
 }
 
-func (l *projectLifecycle) Delete(ctx context.Context, name string, grantsLock sync.Locker) (project.Project, error) {
+func (l *projectLifecycle) Delete(
+	ctx context.Context, name string, grantsLock sync.Locker,
+) (project.Project, []authmodel.ServiceAccount, error) {
 	opts := l.delete
 	opts.GrantsLock = grantsLock
-	return persisfile.DeleteProject(ctx, l.cfg, l.server, l.registry, name, opts)
+	var accounts []authmodel.ServiceAccount
+	opts.ServiceAccountDeleted = func(account authmodel.ServiceAccount) { accounts = append(accounts, account) }
+	deleted, err := persisfile.DeleteProject(ctx, l.cfg, l.server, l.registry, name, opts)
+	return deleted, accounts, err
 }
 
 func (l *projectLifecycle) State(ctx context.Context, p project.Project) (api.ProjectState, error) {
@@ -124,6 +131,18 @@ func (l *projectLifecycle) Unattached(ctx context.Context) ([]api.UnattachedStat
 		out = append(out, api.UnattachedStateDir{Path: dir.Path, Name: dir.Name})
 	}
 	return out, nil
+}
+
+func (l *projectLifecycle) RestoreUnattached(ctx context.Context, name string) (project.Project, error) {
+	return persisfile.RestoreProject(ctx, l.cfg, l.registry, name)
+}
+
+func (l *projectLifecycle) DeleteUnattached(ctx context.Context, name string) error {
+	return persisfile.DeleteUnattached(ctx, l.cfg, l.registry, name)
+}
+
+func (l *projectLifecycle) InPlaceFilesOf(ctx context.Context, names []string) (map[string][]string, error) {
+	return l.inPlace.InPlaceFilesOf(ctx, names)
 }
 
 var _ persisfile.ProjectWiki = (*projectWikis)(nil)

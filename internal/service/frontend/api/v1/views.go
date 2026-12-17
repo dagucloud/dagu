@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -14,6 +14,7 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/view"
 	"github.com/google/uuid"
 )
@@ -273,7 +274,11 @@ func (a *API) DeleteView(ctx context.Context, request api.DeleteViewRequestObjec
 // authenticated user; a workspace-scoped view is visible only to callers who
 // can access that workspace.
 func (a *API) canViewViewWorkspace(ctx context.Context, workspace string) bool {
-	return workspace == "" || a.canAccessWorkspace(ctx, workspace)
+	if workspace == "" {
+		return true
+	}
+	_, ok, err := a.viewRole(ctx, workspace)
+	return err == nil && ok
 }
 
 // requireViewWriteForWorkspace authorizes a write to a view scoped to the given
@@ -282,7 +287,7 @@ func (a *API) canViewViewWorkspace(ctx context.Context, workspace string) bool {
 // can manage views in workspaces they can write. All-workspace views (empty
 // workspace) are governed by the global role.
 func (a *API) requireViewWriteForWorkspace(ctx context.Context, workspace string) error {
-	role, ok, err := a.effectiveRoleForWorkspace(ctx, workspace)
+	role, ok, err := a.viewRole(ctx, workspace)
 	if err != nil {
 		return err
 	}
@@ -290,6 +295,23 @@ func (a *API) requireViewWriteForWorkspace(ctx context.Context, workspace string
 		return errInsufficientPermissions
 	}
 	return nil
+}
+
+// viewRole returns the caller's role for a view scoped to workspace, and
+// false when the caller may not see it. In a project, the role there
+// applies, except that a view scoped to a workspace in the default project,
+// where migration keeps such views, keeps the role that workspace gives.
+func (a *API) viewRole(ctx context.Context, workspace string) (auth.Role, bool, error) {
+	scope, scoped := projectScopeFrom(ctx)
+	if workspace == "" || !a.rolesApply(ctx) || (scoped && scope.Project.Name != project.DefaultName) {
+		return a.effectiveRoleForWorkspace(ctx, workspace)
+	}
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return auth.RoleNone, false, errAuthRequired
+	}
+	role, ok := auth.EffectiveRole(user.Role, user.WorkspaceAccess, canonicalWorkspaceForAuth(ctx, workspace))
+	return role, ok, nil
 }
 
 func viewFromSpec(spec api.ViewSpec) *view.View {

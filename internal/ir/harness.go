@@ -1,16 +1,40 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
+
+// NormalizeHarnessPromptFilePath validates a portable literal file path. Prompt
+// sources may not escape the authored DAG directory or use dependency globs.
+func NormalizeHarnessPromptFilePath(raw string) (string, error) {
+	if raw == "" || raw != strings.TrimSpace(raw) || path.IsAbs(raw) ||
+		strings.HasPrefix(raw, "~") || strings.ContainsAny(raw, "\\:$*?[]\x00\r\n\t") {
+		return "", errors.New("must be a literal relative file path")
+	}
+	for part := range strings.SplitSeq(raw, "/") {
+		if strings.TrimRight(part, " ") == ".." || strings.EqualFold(strings.TrimRight(part, ". "), ".git") {
+			return "", errors.New("parent traversal and .git paths are not allowed")
+		}
+	}
+	clean := path.Clean(raw)
+	if clean == "." {
+		return "", errors.New("must name a file")
+	}
+	if clean != strings.TrimSpace(clean) || strings.HasPrefix(clean, "~") {
+		return "", errors.New("must be a literal relative file path")
+	}
+	return clean, nil
+}
 
 type HarnessPromptMode string
 
@@ -129,49 +153,76 @@ func (d *HarnessDefinition) ValidateConnection() error {
 // Nil values are used internally during base-config merge to delete inherited entries.
 type HarnessDefinitions map[string]*HarnessDefinition
 
-var builtinHarnessCLIProviders = map[string]struct{}{
-	"aider":    {},
-	"amp":      {},
-	"claude":   {},
-	"cline":    {},
-	"codex":    {},
-	"copilot":  {},
-	"cursor":   {},
-	"deepseek": {},
-	"droid":    {},
-	"gemini":   {},
-	"goose":    {},
-	"kiro":     {},
-	"kilo":     {},
-	"opencode": {},
-	"pi":       {},
-	"qwen":     {},
+// HarnessConnectionKey is the key of a harness attempt that names a model
+// connection. A provider with an adapter reserves it; a custom harness
+// passes it to its CLI as a flag (Spec 093 "Keys").
+const HarnessConnectionKey = "connection"
+
+// HarnessMCPServersKey is the key of a harness.run step that names its MCP
+// servers (Spec 067 "MCP servers"). It never becomes a CLI flag.
+const HarnessMCPServersKey = "mcp_servers"
+
+// ErrHarnessMCPContainer refuses mcp_servers on a harness.run step that runs
+// in a container, its own or the DAG's.
+var ErrHarnessMCPContainer = errors.New("a harness.run step with mcp_servers cannot run in a container")
+
+// HarnessMCPOptionConflict is the option_conflict error of the option key of
+// an attempt in a harness.run step with mcp_servers.
+func HarnessMCPOptionConflict(key string) error {
+	return fmt.Errorf("option_conflict: option %q can change the MCP servers or the tool permissions of the CLI, which mcp_servers decides", key)
 }
 
-// IsBuiltinCLIHarnessProvider reports whether name selects a built-in CLI
-// harness provider.
-func IsBuiltinCLIHarnessProvider(name string) bool {
-	_, ok := builtinHarnessCLIProviders[name]
-	return ok
-}
-
-// IsEffectiveBuiltinCLIHarnessProvider reports whether name resolves to a
-// built-in provider after applying custom harness definitions.
-func IsEffectiveBuiltinCLIHarnessProvider(name string, defs HarnessDefinitions) bool {
-	if def, ok := defs[name]; ok && def != nil {
-		return false
+// HarnessMCPSwitchValues returns the sorted keys of attempt, an attempt in a
+// harness.run step with mcp_servers, with a string value, or a string in a
+// list, that starts with "-". The CLI would read such a value as an option
+// of its own when the option of the key takes no value.
+func HarnessMCPSwitchValues(attempt map[string]any) []string {
+	switchLike := func(value any) bool {
+		text, ok := value.(string)
+		return ok && strings.HasPrefix(text, "-")
 	}
-	return IsBuiltinCLIHarnessProvider(name)
+	var keys []string
+	for key, value := range attempt {
+		switch v := value.(type) {
+		case []any:
+			if slices.ContainsFunc(v, switchLike) {
+				keys = append(keys, key)
+			}
+		case []string:
+			if slices.ContainsFunc(v, func(text string) bool { return switchLike(text) }) {
+				keys = append(keys, key)
+			}
+		default:
+			if switchLike(v) {
+				keys = append(keys, key)
+			}
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }
 
-// BuiltinCLIHarnessProviderNames returns the built-in CLI harness provider names.
-func BuiltinCLIHarnessProviderNames() []string {
-	names := make([]string, 0, len(builtinHarnessCLIProviders))
-	for name := range builtinHarnessCLIProviders {
-		names = append(names, name)
+// HarnessMCPSwitchValue is the option_conflict error of the option key of an
+// attempt in a harness.run step with mcp_servers whose value starts with
+// "-".
+func HarnessMCPSwitchValue(key string) error {
+	return fmt.Errorf("option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that changes the MCP servers or the tool permissions, which mcp_servers decides", key)
+}
+
+// HarnessAttempts returns the provider attempts of a harness step config: the
+// config itself, then each entry of its fallback.
+func HarnessAttempts(config map[string]any) []map[string]any {
+	attempts := []map[string]any{config}
+	switch fallback := config["fallback"].(type) {
+	case []map[string]any:
+		attempts = append(attempts, fallback...)
+	case []any:
+		for _, item := range fallback {
+			attempt, _ := item.(map[string]any)
+			attempts = append(attempts, attempt)
+		}
 	}
-	sort.Strings(names)
-	return names
+	return attempts
 }
 
 // NormalizeBuiltinHarnessFlagKeys clones cfg and canonicalizes builtin harness
@@ -209,9 +260,11 @@ func canonicalBuiltinHarnessFlagKey(key string) string {
 	return strings.ReplaceAll(key, "_", "-")
 }
 
+// isBuiltinHarnessReservedKey reports keys that Dagu reads itself, so their
+// spelling is kept: mcp_servers stays distinct from a raw mcp-servers flag.
 func isBuiltinHarnessReservedKey(key string) bool {
 	switch key {
-	case "provider", "fallback", "acp_permission":
+	case "provider", "fallback", "acp_permission", "mcp_servers":
 		return true
 	default:
 		return false

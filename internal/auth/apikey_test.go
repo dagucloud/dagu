@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -401,4 +401,12 @@ func TestNewAPIKey_GeneratesUniqueIDs(t *testing.T) {
 		assert.False(t, ids[key.ID], "ID should be unique")
 		ids[key.ID] = true
 	}
+}
+
+func TestAPIKeySurfaceA2A_IsOptInOnly(t *testing.T) {
+	assert.True(t, ValidAPIKeySurface(APIKeySurfaceA2A))
+	assert.False(t, HasAPIKeySurface(nil, APIKeySurfaceA2A))
+	assert.False(t, HasAPIKeySurface(DefaultAPIKeySurfaces(), APIKeySurfaceA2A))
+	assert.True(t, HasAPIKeySurface([]APIKeySurface{APIKeySurfaceA2A}, APIKeySurfaceA2A))
+	assert.False(t, HasAPIKeySurface([]APIKeySurface{APIKeySurfaceA2A}, APIKeySurfaceREST))
 }

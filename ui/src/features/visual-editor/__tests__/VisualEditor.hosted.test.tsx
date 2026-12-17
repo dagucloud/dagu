@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -18,6 +18,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus } from '@/api/v1/schema';
 import {
@@ -26,11 +27,13 @@ import {
   type RightPanelId,
 } from '@/contexts/RightPanelContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
+import userEvent from '@/test/userEvent';
 import type {
   ApiDAGDetails,
   ApiDAGRunDetails,
   CanvasViewHandle,
   EditResult,
+  EditorConnections,
   EditorNotice,
   StepCommand,
   VisualCanvasProps,
@@ -53,6 +56,10 @@ import { parseDagDoc } from '../doc';
 import { useRunOverlay } from '../run/useRunOverlay';
 import { realSchema } from '../inspector/__tests__/realSchema';
 import {
+  InspectorViewProvider,
+  useInspectorViewState,
+} from '../inspector/InspectorViewContext';
+import {
   scopeHttpJq,
   yamlArraySteps,
   yamlUnreadable,
@@ -62,6 +69,11 @@ import {
 } from '../testing/fixtures';
 import { VisualEditor, type VisualEditorProps } from '../VisualEditor';
 
+// The built-in CLIs are those of the test fixture.
+vi.mock('@/hooks/useCliProviders', async () => {
+  const { CLI_PROVIDERS } = await import('@/test/cliProviders');
+  return { useCliProviders: () => CLI_PROVIDERS };
+});
 vi.mock(
   '@monaco-editor/react',
   async () => (await import('../inspector/__tests__/monacoMock')).monacoModule
@@ -71,11 +83,17 @@ vi.mock('../inspector/monacoSetup', () => ({ monacoTheme: () => 'light' }));
 const api = vi.hoisted(() => ({
   queries: [] as { path: string; init: unknown }[],
   post: (() => undefined) as (...args: unknown[]) => unknown,
+  // The answer of a read by path; none while it loads.
+  data: {} as Record<string, unknown>,
 }));
 vi.mock('@/hooks/api', () => ({
   useQuery: (path: string, init: unknown) => {
     api.queries.push({ path, init });
-    return { data: undefined, isLoading: false, mutate: () => undefined };
+    return {
+      data: init ? api.data[path] : undefined,
+      isLoading: false,
+      mutate: () => undefined,
+    };
   },
   useClient: () => ({ POST: (...args: unknown[]) => api.post(...args) }),
 }));
@@ -89,6 +107,10 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanExecuteForWorkspace: () => true,
+}));
+vi.mock('@/pages/connections/shared', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAccess: () => ({ canTest: false, canManage: false }),
 }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
@@ -219,7 +241,11 @@ function clickForm() {
 }
 
 function wrap(node: ReactNode) {
-  return <UserPreferencesProvider>{node}</UserPreferencesProvider>;
+  return (
+    <MemoryRouter>
+      <UserPreferencesProvider>{node}</UserPreferencesProvider>
+    </MemoryRouter>
+  );
 }
 
 function renderEditor(props: HarnessProps) {
@@ -279,6 +305,7 @@ afterEach(() => {
   localStorage.clear();
   api.queries = [];
   api.post = () => undefined;
+  api.data = {};
   view.revealStep.mockClear();
   view.highlightStep.mockClear();
   view.fitView.mockClear();
@@ -2062,5 +2089,155 @@ describe.skipIf(realSchema === null)('VisualEditor seams of the NDV', () => {
     } finally {
       roots.remove();
     }
+  });
+});
+
+describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
+  function Split({ children }: { children: ReactNode }) {
+    return (
+      <InspectorViewProvider value={useInspectorViewState()}>
+        {children}
+      </InspectorViewProvider>
+    );
+  }
+
+  const initial = [
+    'steps:',
+    '  - name: ask',
+    '    action: agent.run',
+    '    with:',
+    '      provider: tooled',
+    '      connection: main',
+    '      model: opus',
+    '      prompt: hi',
+    '',
+  ].join('\n');
+
+  const connections = (revision: number): EditorConnections => ({
+    state: 'ready',
+    workspace: 'ops',
+    dag: 'example',
+    choicesRevision: revision,
+    list: [],
+    refresh: async () => undefined,
+    readTools: () => undefined,
+  });
+
+  const choices = {
+    efforts: [],
+    aliases: [],
+    connections: [
+      {
+        name: 'main',
+        preset: 'anthropic',
+        allowedModels: [],
+        efforts: [],
+        models: [{ id: 'opus', displayName: 'Opus', efforts: [] }],
+        truncated: false,
+      },
+    ],
+  };
+
+  /** The control of a field of the form. */
+  function control(field: string, role: string, name: RegExp): HTMLElement {
+    const box = screen
+      .getByTestId('ve-inspector')
+      .querySelector<HTMLElement>(`[data-field-path="${field}"]`)!;
+    return within(box).getByRole(role, { name });
+  }
+
+  // A sub-node of the canvas opens the form on the control of its slot. The
+  // model picker takes the focus once its choices load.
+  it.each([
+    ['split', true],
+    ['plain', false],
+  ])('focuses the control of each slot in a %s form', async (_, split) => {
+    api.data = {};
+    state.text = initial;
+    const editor = (revision: number) =>
+      wrap(
+        split ? (
+          <Split>
+            <Harness
+              initial={initial}
+              bar
+              connections={connections(revision)}
+            />
+          </Split>
+        ) : (
+          <Harness initial={initial} connections={connections(revision)} />
+        )
+      );
+    const { rerender } = render(editor(0));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Model: opus, main' }));
+    api.data['/model-choices'] = choices;
+    rerender(editor(1));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        control('with.model', 'button', /^Model/)
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add a tool to ask' }));
+    expect(document.activeElement).toBe(
+      control('with.dags', 'button', /^Add a DAG$/)
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add a skill to ask' }));
+    expect(document.activeElement).toBe(
+      control('with.skills', 'button', /^Add a skill$/)
+    );
+  });
+
+  // A row of a card opens the form at its entry.
+  // A row of a card opens the form at its entry. The entry itself takes
+  // the focus, so that Enter removes nothing.
+  it('focuses the entry of a row of a card', async () => {
+    const text = initial.replace(
+      '      prompt: hi\n',
+      '      prompt: hi\n      dags: [{ name: lookup }]\n      skills: [review]\n'
+    );
+    state.text = text;
+    render(wrap(<Harness initial={text} connections={connections(0)} />));
+    const user = userEvent.setup();
+    const entry = (field: string) =>
+      screen
+        .getByTestId('ve-inspector')
+        .querySelector<HTMLElement>(`[data-field-path="${field}"]`);
+
+    for (const [row, field] of [
+      ['lookup', 'with.dags[0]'],
+      ['review', 'with.skills[0]'],
+    ] as const) {
+      fireEvent.click(screen.getByRole('button', { name: row }));
+      expect(document.activeElement).toBe(entry(field));
+      await user.keyboard('{Enter}');
+      expect(state.text).toBe(text);
+    }
+  });
+
+  // The provider that a merge key gives opens the MCP servers in the form,
+  // as the canvas shows them.
+  it('focuses an MCP server of a step whose provider a merge gives', () => {
+    const text = [
+      'x-agent: &agent { provider: tooled }',
+      'steps:',
+      '  - name: ask',
+      '    action: agent.run',
+      '    with:',
+      '      <<: *agent',
+      '      prompt: hi',
+      '      mcp_servers: [github]',
+      '',
+    ].join('\n');
+    state.text = text;
+    render(wrap(<Harness initial={text} connections={connections(0)} />));
+
+    fireEvent.click(screen.getByRole('button', { name: 'github' }));
+    expect(document.activeElement).toBe(
+      screen
+        .getByTestId('ve-inspector')
+        .querySelector('[data-field-path="with.mcp_servers[0]"]')
+    );
   });
 });

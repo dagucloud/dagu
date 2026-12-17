@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -565,6 +565,7 @@ func (a *API) specValueReferenceNotices(ctx context.Context, name, source string
 	if a.config.Paths.BaseConfig != "" {
 		opts = append(opts, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 	}
+	opts = append(opts, spec.WithBaseConfigFallback(a.baseConfigFallback...))
 	result, err := spec.LoadYAMLWithResult(ctx, []byte(source), opts...)
 	if err != nil || result == nil {
 		return nil

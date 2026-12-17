@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
 
 import (
+	"cmp"
 	"net"
 	"net/netip"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 
 // Default ports, which a bound host without a port matches.
 const (
+	httpPort  = "80"
 	httpsPort = "443"
 	imapsPort = "993"
 )
@@ -35,6 +37,45 @@ func (c *Connection) BindsURL(u *url.URL) bool {
 		port = httpsPort
 	}
 	return c.bindsHost(u.Hostname(), port, []string{httpsPort})
+}
+
+// BindsModelURL reports whether a model connection c may send its key to
+// u, its base URL of protocol: u is HTTPS, or HTTP where c's preset
+// accepts it, and its host matches one of c's bound hosts as BindsURL
+// states. A bound host without a port matches only the default port of u's
+// scheme.
+func (c *Connection) BindsModelURL(protocol Protocol, u *url.URL) bool {
+	if c.Model == nil || u == nil || u.Hostname() == "" {
+		return false
+	}
+	row, ok := lookupModelPreset(c.Model.Preset, protocol)
+	if !ok {
+		return false
+	}
+	defaultPort := httpsPort
+	switch {
+	case strings.EqualFold(u.Scheme, "https"):
+	case strings.EqualFold(u.Scheme, "http") && row.allowsHTTP():
+		defaultPort = httpPort
+	default:
+		return false
+	}
+	return c.bindsHost(u.Hostname(), cmp.Or(u.Port(), defaultPort), []string{defaultPort})
+}
+
+// BindsModelsURL reports whether a read of the models of c, a model
+// connection, may send its key to u, its models URL of protocol. A custom
+// models URL must be on c's bound hosts, as BindsModelURL states. A
+// preset's models URL shares the origin of a base URL, which the key
+// lookup checks, so it always may.
+func (c *Connection) BindsModelsURL(protocol Protocol, u *url.URL) bool {
+	if c.Model == nil {
+		return false
+	}
+	if c.Model.Preset != presetCustom {
+		return true
+	}
+	return c.BindsModelURL(protocol, u)
 }
 
 // BindsIMAP reports whether c's access tokens may be sent to the IMAP

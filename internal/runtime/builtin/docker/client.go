@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package docker
@@ -358,8 +358,9 @@ func (c *Client) Close(ctx context.Context) {
 	c.cli = nil
 }
 
-// Exec executes the command in the running container
-func (c *Client) Exec(ctx context.Context, cmd []string, stdout, stderr io.Writer, opts ExecOptions) (int, error) {
+// Exec executes the command in the running container. A non-nil stdin is the
+// whole standard input of the command.
+func (c *Client) Exec(ctx context.Context, cmd []string, stdin []byte, stdout, stderr io.Writer, opts ExecOptions) (int, error) {
 	c.mu.Lock()
 	if c.containerID == "" {
 		c.mu.Unlock()
@@ -368,7 +369,7 @@ func (c *Client) Exec(ctx context.Context, cmd []string, stdout, stderr io.Write
 	cli := c.cli
 	c.mu.Unlock()
 
-	return c.execInContainer(ctx, cli, cmd, stdout, stderr, opts)
+	return c.execInContainer(ctx, cli, cmd, stdin, stdout, stderr, opts)
 }
 
 // CreateContainerKeepAlive creates the container that lives while the DAG running
@@ -434,7 +435,7 @@ func (c *Client) CreateContainerKeepAlive(ctx context.Context) error {
 	c.cancel = cancel
 	c.cancelMu.Unlock()
 
-	ctID, err := c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, true, installHelper)
+	ctID, err := c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, true, false, installHelper)
 	if err != nil && helpMode != cancelHelperNone {
 		// Installing the helper can fail for reasons the run itself does not depend
 		// on: a read-only rootfs rejects the copy, and a bind source resolved on this
@@ -445,7 +446,7 @@ func (c *Client) CreateContainerKeepAlive(ctx context.Context) error {
 		helpMode = cancelHelperNone
 		c.cancelHelper = helpMode
 		cmd = c.keepAliveFallbackCmd(mode, cmd)
-		ctID, err = c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, true, nil)
+		ctID, err = c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, true, false, nil)
 	}
 	if err != nil {
 		c.cancelHelper = cancelHelperNone
@@ -600,8 +601,9 @@ func (c *Client) StopContainerKeepAlive(ctx context.Context) {
 	c.removeKeepAliveTmp(ctx)
 }
 
-// Run executes the command in the container and returns exit code
-func (c *Client) Run(ctx context.Context, cmd []string, stdout, stderr io.Writer) (int, error) {
+// Run executes the command in the container and returns exit code. A non-nil
+// stdin is the whole standard input of the command.
+func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, stderr io.Writer) (int, error) {
 	logger.Debug(ctx, "Docker: Run started",
 		slog.Any("cmd", cmd),
 		slog.String("containerID", c.containerID),
@@ -619,7 +621,7 @@ func (c *Client) Run(ctx context.Context, cmd []string, stdout, stderr io.Writer
 		}
 		// Container exists and is running; exec in it
 		if err == nil && info.State != nil && info.State.Running {
-			return c.execInContainer(ctx, c.cli, cmd, stdout, stderr, nativeExecOptions())
+			return c.execInContainer(ctx, c.cli, cmd, stdin, stdout, stderr, nativeExecOptions())
 		}
 		// If shouldStart is false, return error
 		if !c.cfg.ShouldStart {
@@ -642,8 +644,25 @@ func (c *Client) Run(ctx context.Context, cmd []string, stdout, stderr io.Writer
 		slog.String("containerName", c.cfg.ContainerName),
 		slog.Any("cmd", cmd),
 	)
-	ctID, err := c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, false, nil)
+	// Stdin is attached before start, since a container that has already
+	// exited cannot be attached.
+	var stdinStream *client.HijackedResponse
+	var attachStdin func(context.Context, string) error
+	if stdin != nil {
+		attachStdin = func(ctx context.Context, containerID string) error {
+			attached, err := c.cli.ContainerAttach(ctx, containerID, client.ContainerAttachOptions{Stream: true, Stdin: true})
+			if err != nil {
+				return fmt.Errorf("failed to attach stdin: %w", err)
+			}
+			stdinStream = &attached.HijackedResponse
+			return nil
+		}
+	}
+	ctID, err := c.startNewContainer(ctx, c.cfg.ContainerName, c.cli, cmd, false, stdin != nil, attachStdin)
 	if err != nil {
+		if stdinStream != nil {
+			stdinStream.Close()
+		}
 		logger.Error(ctx, "Docker: Run failed to start new container", tag.Error(err))
 		return errorExitCode, fmt.Errorf("failed to start a new container: %w", err)
 	}
@@ -658,6 +677,11 @@ func (c *Client) Run(ctx context.Context, cmd []string, stdout, stderr io.Writer
 			c.clearContainerState(ctID)
 		}
 	}()
+
+	if stdinStream != nil {
+		stopStdin := sendStdin(ctx, stdinStream, stdin)
+		defer stopStdin()
+	}
 
 	logger.Debug(ctx, "Docker: Run calling attachAndWait", slog.String("containerID", ctID))
 	exitCode, err := c.attachAndWait(ctx, c.cli, ctID, stdout, stderr)
@@ -762,12 +786,14 @@ func (c *Client) startNewContainer(
 	cli *client.Client,
 	cmd []string,
 	clearEntrypoint bool,
+	openStdin bool,
 	beforeStart func(context.Context, string) error,
 ) (string, error) {
 	logger.Debug(ctx, "Docker: startNewContainer started",
 		slog.String("name", name),
 		slog.Any("cmd", cmd),
 		slog.Bool("clearEntrypoint", clearEntrypoint),
+		slog.Bool("openStdin", openStdin),
 	)
 
 	pull, err := c.shouldPullImage(ctx, cli, &c.platform)
@@ -851,6 +877,13 @@ func (c *Client) startNewContainer(
 		// Use StartCmd for startup: command mode
 		ctCfg.Cmd = c.cfg.StartCmd
 	}
+	if openStdin {
+		// StdinOnce closes the process's stdin when the attached client closes
+		// its side, so the command sees the end of its input.
+		ctCfg.OpenStdin = true
+		ctCfg.StdinOnce = true
+		ctCfg.AttachStdin = true
+	}
 
 	logger.Debug(ctx, "Docker: startNewContainer calling ContainerCreate",
 		slog.String("image", ctCfg.Image),
@@ -882,7 +915,7 @@ func (c *Client) startNewContainer(
 	c.started.Store(true)
 	if beforeStart != nil {
 		if err := beforeStart(ctx, resp.ID); err != nil {
-			return "", c.cleanupFailedHelperInstall(ctx, cli, resp.ID, err)
+			return "", c.cleanupFailedBeforeStart(ctx, cli, resp.ID, err)
 		}
 	}
 
@@ -897,20 +930,20 @@ func (c *Client) startNewContainer(
 	return resp.ID, err
 }
 
-func (c *Client) cleanupFailedHelperInstall(
+func (c *Client) cleanupFailedBeforeStart(
 	ctx context.Context,
 	cli *client.Client,
 	containerID string,
-	installErr error,
+	beforeStartErr error,
 ) error {
 	removeErr := removeContainerForCleanupError(cli, containerID, client.ContainerRemoveOptions{Force: true}, defaultCancelStopWait)
 	if removeErr != nil {
 		c.cleanupPending.Store(true)
-		logger.Error(ctx, "Docker executor: remove container after helper install failure", tag.Error(removeErr))
-		return errors.Join(installErr, fmt.Errorf("remove container after helper install failure: %w", removeErr))
+		logger.Error(ctx, "Docker executor: remove container after failed pre-start setup", tag.Error(removeErr))
+		return errors.Join(beforeStartErr, fmt.Errorf("remove container after failed pre-start setup: %w", removeErr))
 	}
 	c.clearContainerState(containerID)
-	return installErr
+	return beforeStartErr
 }
 
 // ensureCommandFlag adds the appropriate command flag (-c, -Command, /c)
@@ -962,7 +995,7 @@ func wrapCommandWithShell(shell, cmd []string) []string {
 	return append(shellWithFlag, cmdString)
 }
 
-func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []string, stdout, stderr io.Writer, opts ExecOptions) (int, error) {
+func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []string, stdin []byte, stdout, stderr io.Writer, opts ExecOptions) (int, error) {
 	// Get container ID from context
 	c.mu.Lock()
 	containerID := c.containerID
@@ -1008,7 +1041,7 @@ func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []
 		User:         cfgExec.User,
 		Privileged:   cfgExec.Privileged,
 		TTY:          cfgExec.TTY,
-		AttachStdin:  false,
+		AttachStdin:  stdin != nil,
 		AttachStdout: true,
 		AttachStderr: true,
 		Cmd:          cmd,
@@ -1038,6 +1071,11 @@ func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []
 			return 1, canceledExecError(ctx, cli, execCreateResp.ID, execCancelToken, signalOpts)
 		}
 		return 1, fmt.Errorf("failed to start exec: %w", err)
+	}
+
+	if stdin != nil {
+		stopStdin := sendStdin(ctx, &resp.HijackedResponse, stdin)
+		defer stopStdin()
 	}
 
 	// Copy output
@@ -1107,6 +1145,27 @@ func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []
 			resp.Close()
 			return 1, ctx.Err()
 		}
+	}
+}
+
+// sendStdin writes stdin to an attached stream in the background, then closes
+// the write side of the stream, which the daemon passes on to the process as
+// the end of its input. The returned func closes the stream, which ends a
+// write that the process does not read, and waits for the write to end.
+func sendStdin(ctx context.Context, stream *client.HijackedResponse, stdin []byte) func() {
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		_, err := stream.Conn.Write(stdin)
+		if closeErr := stream.CloseWrite(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			logger.Warn(ctx, "Docker executor: send stdin", tag.Error(err))
+		}
+	})
+	return func() {
+		stream.Close()
+		wg.Wait()
 	}
 }
 

@@ -23,7 +23,7 @@ connection with `holder: cloud`. Steps use it through `with.connection`, as
 they use any other. Only a server admin can add one, to one project at a
 time.
 
-This is the third layer that [RFC 025](025-connections.md#dagu-cloud)
+This is the cloud-held layer that [RFC 025](025-connections.md#dagu-cloud)
 reserved. It amends RFC 002: a step that uses a cloud-held connection needs
 Dagu Cloud when its cached access token is about to expire. Nothing else
 does.
@@ -72,8 +72,8 @@ account. A connection Dagu Cloud keeps is consented and reconnected once.
   for Dagu Cloud's app. A later change can add a `gmail` preset once Google
   has approved it.
 - **Microsoft and other providers.** Dagu Cloud has a Google app only.
-- **Mail and SMTP.** They need the `mailbox` or `gmail` scopes, which Dagu
-  Cloud's app does not have.
+- **Mail and SMTP.** They need Gmail scopes, which Dagu Cloud's app does
+  not have.
 - **Granting through project bindings.** RFC 002 lets a server bind a
   project to a Dagu Cloud project. Dagu Cloud has no projects for servers
   yet, so a server admin adds each connection by hand. See [Future
@@ -118,7 +118,7 @@ A cloud connection uses RFC 025's two records.
 | `holder` | `cloud` |
 | `cloud_account` | New. The Google account's `sub`, which Dagu Cloud keys the workspace's connection by. Required for `holder: cloud`, refused otherwise |
 | `services` | A subset of the services the account's granted scopes serve (see [Services](#services)) |
-| `app`, `grant`, `subject`, `scopes`, `bound_hosts`, `resource` | Empty. Dagu Cloud owns the client, the grant is its own, and the presets give the hosts |
+| `app`, `grant`, `scopes`, `bound_hosts`, `resource` | Empty. Dagu Cloud owns the client, the grant is its own, and the presets give the hosts |
 | `allow_token_export` | As for any connection. Off by default |
 
 **Token state** (`<data_dir>/connection-tokens/`), written only by the
@@ -155,9 +155,9 @@ offers each account through both.
 
 ### Adding a connection
 
-Only a server admin adds a cloud connection, in any project, as RFC 025
-lets only admins add service accounts: the account belongs to the workspace
-owner, and the admin decides which project's DAGs may act as it.
+Only a server admin adds a cloud connection, in any project: the account
+belongs to the workspace owner, and the admin decides which project's DAGs
+may act as it.
 
 1. The Connections page shows **Add from Dagu Cloud** when the server has an
    online license. The CLI has the same flow:

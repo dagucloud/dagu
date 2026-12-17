@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir_test
@@ -679,6 +679,31 @@ func TestDAGRunStatusConnectionCause(t *testing.T) {
 			},
 		},
 		{
+			// A step that failed at its start on a connection of its
+			// mcp_servers that needs attention names it beside its own.
+			name:   "MCPConnectionCause",
+			status: ir.Failed,
+			nodes: []*ir.Node{{
+				Step:       ir.Step{Name: "triage"},
+				Status:     ir.NodeFailed,
+				Connection: &ir.NodeConnection{Name: "openai"},
+				MCPConnections: []ir.NodeMCPConnection{
+					{Name: "docs"},
+					{Name: "tracker", Failure: ir.ConnectionNeedsAttention},
+				},
+			}},
+			want: []string{"tracker"},
+		},
+		{
+			name:   "PendingMCPConnection",
+			status: ir.Failed,
+			nodes: []*ir.Node{{
+				Step:           ir.Step{Name: "triage"},
+				Status:         ir.NodeFailed,
+				MCPConnections: []ir.NodeMCPConnection{{Name: "tracker", Failure: ir.ConnectionReconnectRequired}},
+			}},
+		},
+		{
 			// A pending connection sends no connection.needs_attention.
 			name:   "PendingConnection",
 			status: ir.Failed,
@@ -702,6 +727,58 @@ func TestDAGRunStatusConnectionCause(t *testing.T) {
 			assert.Equal(t, tt.want, st.ConnectionCause())
 		})
 	}
+}
+
+// A node record that an older release wrote, without the MCP fields, reads
+// as it is and writes back the same, and a record with them round-trips
+// (Spec 107 §Run Records).
+func TestNodeMCPRecordJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OlderRecord", func(t *testing.T) {
+		t.Parallel()
+		old := `{"step":{"name":"triage"},"stdout":"","stderr":"","startedAt":"","finishedAt":"",` +
+			`"status":2,"retriedAt":"","doneCount":0,"connection":{"name":"openai","account":"ops@example.com"}}`
+		var node ir.Node
+		require.NoError(t, json.Unmarshal([]byte(old), &node))
+		assert.Nil(t, node.MCPConnections)
+		assert.Zero(t, node.MCPCalls)
+		assert.Zero(t, node.MCPRefused)
+
+		data, err := json.Marshal(&node)
+		require.NoError(t, err)
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal(data, &fields))
+		for _, key := range []string{"mcpConnections", "mcpCalls", "mcpRefused"} {
+			assert.NotContains(t, fields, key)
+		}
+		assert.Equal(t, map[string]any{"name": "openai", "account": "ops@example.com"}, fields["connection"])
+	})
+
+	t.Run("RoundTrip", func(t *testing.T) {
+		t.Parallel()
+		node := &ir.Node{
+			Step:       ir.Step{Name: "triage"},
+			Status:     ir.NodeFailed,
+			Connection: &ir.NodeConnection{Name: "openai"},
+			MCPConnections: []ir.NodeMCPConnection{
+				{Name: "docs", Account: "ops@example.com", LastOutcome: "approval_required"},
+				{Name: "tracker", Failure: ir.ConnectionNeedsAttention},
+			},
+			MCPCalls:   3,
+			MCPRefused: 1,
+		}
+		data, err := json.Marshal(node)
+		require.NoError(t, err)
+		assert.Contains(t, string(data), `"mcpConnections":[{"name":"docs","account":"ops@example.com","lastOutcome":"approval_required"},{"name":"tracker","failure":"needs_attention"}],"mcpCalls":3,"mcpRefused":1`)
+
+		var decoded ir.Node
+		require.NoError(t, json.Unmarshal(data, &decoded))
+		assert.Equal(t, node.MCPConnections, decoded.MCPConnections)
+		assert.Equal(t, 3, decoded.MCPCalls)
+		assert.Equal(t, 1, decoded.MCPRefused)
+		assert.Equal(t, node.Connection, decoded.Connection)
+	})
 }
 
 // The status stores the run times as strings with millisecond precision. A
@@ -756,24 +833,114 @@ func TestRunOwnershipJSON(t *testing.T) {
 	status := ir.DAGRunStatus{
 		TriggerSubject: &ir.TriggerSubject{Type: "a2a-task", ID: "t1"},
 		RetryDisabled:  true,
+		A2AContextID:   "ctx-1",
+		A2AContextKey:  "context-key",
 	}
 	data, err := json.Marshal(status)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"triggerSubject":{"type":"a2a-task","id":"t1"}`)
 	assert.Contains(t, string(data), `"retryDisabled":true`)
+	assert.Contains(t, string(data), `"a2aContextId":"ctx-1"`)
 
 	var decoded ir.DAGRunStatus
 	require.NoError(t, json.Unmarshal(data, &decoded))
 	assert.Equal(t, status.TriggerSubject, decoded.TriggerSubject)
 	assert.True(t, decoded.RetryDisabled)
+	assert.Equal(t, "ctx-1", decoded.A2AContextID)
+	assert.Equal(t, "context-key", decoded.A2AContextKey)
 
 	plain, err := json.Marshal(ir.DAGRunStatus{})
 	require.NoError(t, err)
 	assert.NotContains(t, string(plain), "triggerSubject")
 	assert.NotContains(t, string(plain), "retryDisabled")
+	assert.NotContains(t, string(plain), "a2aContextId")
+	assert.NotContains(t, string(plain), "a2aContextKey")
 
 	var old ir.DAGRunStatus
 	require.NoError(t, json.Unmarshal([]byte(`{"name":"d","status":4}`), &old))
 	assert.Nil(t, old.TriggerSubject)
 	assert.False(t, old.RetryDisabled)
+}
+
+func TestNodeUnsettledJSON(t *testing.T) {
+	status := ir.DAGRunStatus{
+		Status: ir.Failed,
+		Nodes: []*ir.Node{
+			{
+				Step:      ir.Step{Name: "click"},
+				Status:    ir.NodeFailed,
+				Error:     "unconfirmed click",
+				Unsettled: true,
+			},
+			{
+				Step:   ir.Step{Name: "plain"},
+				Status: ir.NodeSucceeded,
+			},
+		},
+	}
+
+	data, err := json.Marshal(status)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"unsettled":true`)
+
+	var decoded ir.DAGRunStatus
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	require.Len(t, decoded.Nodes, 2)
+	assert.True(t, decoded.Nodes[0].Unsettled)
+	assert.False(t, decoded.Nodes[1].Unsettled)
+	assert.True(t, decoded.HasUnsettledFailure())
+
+	plain, err := json.Marshal(ir.Node{Step: ir.Step{Name: "plain"}, Status: ir.NodeFailed})
+	require.NoError(t, err)
+	assert.NotContains(t, string(plain), "unsettled")
+
+	var old ir.Node
+	require.NoError(t, json.Unmarshal([]byte(`{"status":2,"error":"boom"}`), &old))
+	assert.False(t, old.Unsettled)
+
+	var nilStatus *ir.DAGRunStatus
+	assert.False(t, nilStatus.HasUnsettledFailure())
+	assert.False(t, (&ir.DAGRunStatus{
+		Status: ir.Failed,
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "ok"}, Status: ir.NodeSucceeded, Unsettled: true},
+			{Step: ir.Step{Name: "pending"}, Status: ir.NodeNotStarted, Unsettled: true},
+			{Step: ir.Step{Name: "fail"}, Status: ir.NodeFailed, Unsettled: false},
+		},
+	}).HasUnsettledFailure())
+	assert.True(t, (&ir.DAGRunStatus{
+		Status: ir.Failed,
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "timed-out"}, Status: ir.NodeAborted, Unsettled: true},
+		},
+	}).HasUnsettledFailure())
+	assert.True(t, (&ir.DAGRunStatus{
+		Status: ir.Failed,
+		OnInit: &ir.Node{Step: ir.Step{Name: "onInit"}, Status: ir.NodeFailed, Unsettled: true},
+	}).HasUnsettledFailure())
+	assert.True(t, (&ir.DAGRunStatus{
+		Status: ir.Failed,
+		OnExit: &ir.Node{Step: ir.Step{Name: "onExit"}, Status: ir.NodeAborted, Unsettled: true},
+	}).HasUnsettledFailure())
+}
+
+func TestAwaitsAutoRetry(t *testing.T) {
+	unsettled := []*ir.Node{{Step: ir.Step{Name: "act"}, Status: ir.NodeFailed, Unsettled: true}}
+	for name, tc := range map[string]struct {
+		status ir.DAGRunStatus
+		want   bool
+	}{
+		"retries left":      {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryCount: 1, AutoRetryLimit: 2}, want: true},
+		"retries spent":     {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryCount: 2, AutoRetryLimit: 2}},
+		"no retry policy":   {status: ir.DAGRunStatus{Status: ir.Failed}},
+		"not failed":        {status: ir.DAGRunStatus{Status: ir.Succeeded, AutoRetryLimit: 2}},
+		"unsettled failure": {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryLimit: 2, Nodes: unsettled}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.status.AwaitsAutoRetry())
+		})
+	}
+
+	var missing *ir.DAGRunStatus
+	assert.False(t, missing.AwaitsAutoRetry())
 }

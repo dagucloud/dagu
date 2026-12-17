@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -118,6 +118,17 @@ describe('dagRunUrls', () => {
     ).toBe(
       '/dags/root?remoteNode=local&workspace=ops&run=r1&subRun=child&step=load'
     );
+  });
+
+  it('keeps the project of a link to the old run page', () => {
+    expect(
+      legacyRunPageRedirectURL(
+        'daily',
+        'r1',
+        new URLSearchParams('project=ops+team'),
+        'local'
+      )
+    ).toBe('/dags/daily?remoteNode=local&run=r1&project=ops+team');
   });
 
   // A child task opens on the sub-run stack of its root run.

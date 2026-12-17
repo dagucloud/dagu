@@ -29,16 +29,16 @@ Workflow authors can make an HTTP request and consume its result.
   string. With `with.silent: true`, a successful response omits `status_code`
   and `headers`; a non-success response keeps them. An empty body on any other
   successful status is still invalid JSON.
-- An explicit `with.skip_tls_verify: false` rejects an untrusted server
-  certificate. Setting it to `true` permits that certificate.
+- An explicit `with.skip_tls_verify: false` rejects a server
+  certificate that the system does not verify. Setting it to `true` permits that certificate.
 - `with.status_exit_codes` maps a non-2xx status code (`"404"`) or class
   (`"5xx"`) to the step exit code (0–255). An exact code wins over a class. A
   status mapped to `0` is a success, and its response is written like a 2xx
   response. Any other mapped status fails the step with the mapped code, which
   `retry_policy.exit_code` and `continue_on.exit_code` match. A non-2xx status
   not in the map exits `1`. Keys must be in `300`–`599` or `3xx`–`5xx`.
-- `with.connection` is experimental: it needs `experimental_connections:
-  true` in the Dagu configuration, and while that is off a run that names a
+- `with.connection` needs connections on, as they are by default; while
+  `experimental_connections: false` turns them off, a run that names a
   connection fails before its first step. It names a connection (Spec 107)
   whose access token the request carries as `Authorization: Bearer <token>`.
   The name is a literal. The token is sent only over HTTPS to one of the

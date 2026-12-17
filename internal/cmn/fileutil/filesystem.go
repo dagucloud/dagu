@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package fileutil
@@ -39,6 +39,17 @@ func FreeSpace(path string) (uint64, error) {
 		return 0, err
 	}
 	return usage.Free, nil
+}
+
+// OnNetworkFileSystem reports whether path is on a file system that the
+// operating system reports as remote, such as NFS or SMB. A path that does
+// not exist yet is judged by its nearest existing ancestor.
+func OnNetworkFileSystem(path string) (bool, error) {
+	existing, err := existingAncestor(path)
+	if err != nil {
+		return false, err
+	}
+	return onNetworkFileSystem(existing)
 }
 
 func existingAncestor(path string) (string, error) {

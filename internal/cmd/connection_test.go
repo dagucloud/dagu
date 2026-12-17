@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -26,6 +26,8 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // The authorization code and state that the fake provider redirects with.
@@ -37,7 +39,8 @@ const (
 
 // fakeConnectionAPI serves the connections REST API from canned replies
 // and records each request it gets. A reply that is an int is that error
-// status, and a rawReply is sent as it is.
+// status, a rawReply is sent as it is, and an http.HandlerFunc answers the
+// request itself.
 type fakeConnectionAPI struct {
 	mu       sync.Mutex
 	requests []string
@@ -78,6 +81,8 @@ func (f *fakeConnectionAPI) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"code": "error", "message": http.StatusText(reply)})
 	case rawReply:
 		_, _ = w.Write(reply)
+	case http.HandlerFunc:
+		reply(w, r)
 	default:
 		_ = json.NewEncoder(w).Encode(reply)
 	}
@@ -128,13 +133,13 @@ func testConnectionCLI(client *remoteClient, input io.Reader, browser func(strin
 	out := &syncBuffer{}
 	t := &connectionTerm{in: bufio.NewReader(input), out: out, openBrowser: browser}
 	t.readSecret = t.readAnswer
-	return &connectionCLI{client: client, workspace: "ops", term: t, sessionLifetime: sessionLifetime}, out
+	return &connectionCLI{client: client, owner: connectionOwner{workspace: "ops"}, term: t, sessionLifetime: sessionLifetime}, out
 }
 
 func testApp(clientType api.OAuthClientType) api.OAuthApp {
 	return api.OAuthApp{
 		Id: "app-1", Name: "google-agent", Provider: api.ConnectionProviderNameGoogle,
-		ClientId: "123-abc.apps.googleusercontent.com", ClientType: clientType, Agent: true, Status: api.OAuthAppStatusOk,
+		ClientId: new("123-abc.apps.googleusercontent.com"), ClientType: &clientType, Agent: true, Status: api.OAuthAppStatusOk,
 	}
 }
 
@@ -226,6 +231,30 @@ func TestConnectionAddPaste(t *testing.T) {
 	assert.Contains(t, printed, "Connection work is ready. Try: dagu connection tools work --workspace ops")
 	assert.NotContains(t, printed, fakeCode)
 	assert.NotContains(t, printed, fakeState)
+}
+
+// In a project, the API reports a connection under the workspace global,
+// so the duplicate warning names the project instead.
+func TestConnectionAddPasteInProject(t *testing.T) {
+	t.Parallel()
+	pasted := "http://127.0.0.1:1/oauth/callback?code=" + url.QueryEscape(fakeCode) + "&state=" + fakeState
+	replies := pasteReplies()
+	for _, key := range []string{"POST /connections", "POST /connections/work/authorization/confirm"} {
+		conn := replies[key].(api.Connection)
+		conn.Workspace = "global"
+		replies[key] = conn
+	}
+	fake, client := newFakeConnectionAPI(t, replies)
+	c, out := testConnectionCLI(client, strings.NewReader("\n"+pasted+"\ny\n"), nil)
+	c.owner = connectionOwner{project: "ops"}
+
+	err := c.addGoogle(context.Background(), googleAddRequest{
+		name: "work", services: testServices, agent: true, appRef: "google-agent", noBrowser: true,
+	})
+
+	require.NoError(t, err, out.String())
+	assert.Contains(t, fake.sent(), "POST /connections?project=ops")
+	assert.Contains(t, out.String(), "Warning: work-google in ops already holds ops@example.com on this client.")
 }
 
 // Declining the account cancels the session, and the new connection stays
@@ -554,26 +583,21 @@ func TestConnectionRemoveNeedsYes(t *testing.T) {
 	assert.Contains(t, fake.sent(), "DELETE /connections/work?workspace=ops")
 }
 
-// The command group stays out of the root help while connections are
-// experimental, and its own help still answers.
-func TestConnectionHidden(t *testing.T) {
+// remove says that a model connection's key is deleted here and stays
+// valid at the provider, with no refresh token warning.
+func TestConnectionRemoveModel(t *testing.T) {
 	t.Parallel()
-	help := func(args ...string) string {
-		t.Helper()
-		root := &cobra.Command{Use: "dagu"}
-		root.AddCommand(Connection(), &cobra.Command{Use: "status", Short: "Show status", Run: func(*cobra.Command, []string) {}})
-		var out bytes.Buffer
-		root.SetOut(&out)
-		root.SetErr(&out)
-		root.SetArgs(args)
-		require.NoError(t, root.Execute())
-		return out.String()
-	}
+	fake, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /connections/anthropic-main":    testModelConnection(),
+		"DELETE /connections/anthropic-main": nil,
+	})
+	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 
-	rootHelp := help("--help")
-	assert.Contains(t, rootHelp, "status")
-	assert.NotContains(t, rootHelp, "connection")
-	assert.Contains(t, help("connection", "--help"), "Work with connections")
+	require.NoError(t, c.remove(context.Background(), "anthropic-main", true))
+
+	assert.Contains(t, fake.sent(), "DELETE /connections/anthropic-main?workspace=ops")
+	assert.Contains(t, out.String(), "Removing anthropic-main deletes its key from this server. The key stays valid at the provider.\n")
+	assert.NotContains(t, out.String(), "refresh token")
 }
 
 // A server with connections off, or one that predates them, answers every
@@ -621,14 +645,19 @@ func TestLocalServerClient(t *testing.T) {
 	cfg.Server.Auth.Mode = config.AuthModeBasic
 	cfg.Server.Auth.Basic = config.AuthBasic{Username: "admin", Password: "pw"}
 
-	client, base, err := localServerClient(context.Background(), cfg)
+	client, _, err := localServerClient(context.Background(), cfg)
 	require.NoError(t, err)
 	_, err = client.oauthApps(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, "/dagu/api/v1/oauth-apps", gotPath)
 	assert.Equal(t, "admin", gotUser)
 
-	server.Close()
+	cfg.Server.Host, port, err = net.SplitHostPort(nettest.RefusedAddr)
+	require.NoError(t, err)
+	cfg.Server.Port, err = strconv.Atoi(port)
+	require.NoError(t, err)
+	client, base, err := localServerClient(context.Background(), cfg)
+	require.NoError(t, err)
 	c := &connectionCLI{client: client, localServer: base}
 	_, err = client.oauthApps(context.Background())
 	assert.ErrorContains(t, c.explain(err), "No Dagu server answers at http://"+cfg.Server.Host+":"+port+"/dagu/api/v1")
@@ -647,4 +676,44 @@ func TestLocalServerClientEveryAddress(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "http://localhost:8080/api/v1", base, host)
 	}
+}
+
+// While projects are on, a command in the local context acts on the
+// connections of the project it addresses, names that project, and
+// refuses --workspace.
+func TestConnectionCLIInProject(t *testing.T) {
+	t.Parallel()
+	conn := testModelConnection()
+	conn.Workspace = "global"
+	fake, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /api/v1/connections":                api.ConnectionListResponse{Connections: []api.Connection{}},
+		"GET /api/v1/connections/anthropic-main": conn,
+	})
+	served, err := url.Parse(client.baseURL)
+	require.NoError(t, err)
+	cfg := &config.Config{ProjectsEnabled: true}
+	cfg.Server.Host = served.Hostname()
+	cfg.Server.Port, err = strconv.Atoi(served.Port())
+	require.NoError(t, err)
+	command := &cobra.Command{}
+	command.Flags().String(connectionWorkspaceFlag.name, "", "")
+	ctx := &Context{Context: context.Background(), Command: command, Config: cfg, project: project.Project{Name: "ops"}}
+
+	c, err := newConnectionCLI(ctx)
+	require.NoError(t, err)
+	out := &syncBuffer{}
+	c.term = &connectionTerm{out: out}
+	require.NoError(t, c.list(ctx))
+	assert.Equal(t, []string{"GET /api/v1/connections?project=ops"}, fake.sent())
+	assert.Equal(t, "No connections in project ops. Add one with 'dagu connection add google --project ops'.\n", out.String())
+
+	out = &syncBuffer{}
+	c.term = &connectionTerm{out: out}
+	require.NoError(t, c.show(ctx, "anthropic-main"))
+	assert.Regexp(t, `Project:\s+ops\n`, out.String())
+	assert.NotContains(t, out.String(), "Workspace:")
+
+	require.NoError(t, command.Flags().Set(connectionWorkspaceFlag.name, "ops"))
+	_, err = newConnectionCLI(ctx)
+	assert.ErrorIs(t, err, errConnectionWorkspaceInProjects)
 }

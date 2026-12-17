@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -30,7 +30,7 @@ func TestOpenapiJSON_Connections(t *testing.T) {
 			Paths map[string]json.RawMessage `json:"paths"`
 		}
 		require.NoError(t, json.Unmarshal(body, &doc))
-		for _, path := range []string{"/oauth-apps", "/connections", "/connections/{name}", "/connection-attention", "/connection-providers", "/connections/{name}/token"} {
+		for _, path := range []string{"/oauth-apps", "/connections", "/connections/{name}", "/connection-attention", "/connection-providers", "/connections/{name}/token", "/model-choices"} {
 			_, listed := doc.Paths[path]
 			require.Equal(t, connectionsOn, listed, path)
 		}

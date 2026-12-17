@@ -1,15 +1,22 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"slices"
+	"strings"
 	"text/tabwriter"
 
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
@@ -53,8 +60,14 @@ var exitProjectHelp = os.Exit
 // unknownProjectCommand prints and returns the error of a command that does
 // not exist.
 func unknownProjectCommand(cmd *cobra.Command) error {
+	return unknownCommand(cmd, projectCommandName)
+}
+
+// unknownCommand prints and returns the error of the command group name,
+// which does not exist while projects are off.
+func unknownCommand(cmd *cobra.Command, name string) error {
 	root := cmd.Root()
-	err := fmt.Errorf("unknown command %q for %q", projectCommandName, root.Name())
+	err := fmt.Errorf("unknown command %q for %q", name, root.Name())
 	cmd.SilenceErrors = true
 	cmd.PrintErrln(cmd.ErrPrefix(), err.Error())
 	cmd.PrintErrf("Run '%v --help' for usage.\n", root.CommandPath())
@@ -98,8 +111,17 @@ the project without a restart.`,
 	})
 }
 
+// projectDeleteYesFlag skips the question that dagu project delete asks
+// before it removes anything.
+var projectDeleteYesFlag = commandLineFlag{
+	name:      "yes",
+	shorthand: "y",
+	usage:     "Delete without asking",
+	isBool:    true,
+}
+
 func projectDeleteCommand() *cobra.Command {
-	return newProjectCommand(&cobra.Command{
+	cmd := newProjectCommand(&cobra.Command{
 		Use:   "delete <name>",
 		Short: "Delete a project",
 		Long: `Delete a project once every server, scheduler, and coordinator has released
@@ -108,19 +130,104 @@ no role are removed. The delete is refused, and changes nothing, while the
 project has a run that is queued, running, or waiting, while a git
 checkout tracks files in its DAG directory, while a file runs in place as the
 project's, while its in-place wiki folder holds pages, and for the default
-project.`,
+project.
+
+It asks before it removes anything. --yes deletes without asking, and is
+needed without a terminal.`,
 	}, cobra.ExactArgs(1), func(ctx *Context, args []string) error {
+		if confirmed, err := confirmProjectDelete(ctx, args[0]); err != nil || !confirmed {
+			return err
+		}
 		lifecycle, err := frontendfile.NewProjectLifecycle(ctx.Config, ctx.serverStores)
 		if err != nil {
 			return err
 		}
-		deleted, err := lifecycle.Delete(ctx, args[0], nil)
+		deleted, accounts, err := lifecycle.Delete(ctx, args[0], nil)
+		// An account stays deleted when a later step of the delete fails.
+		auditErr := auditServiceAccountDeletes(ctx, accounts)
+		if auditErr != nil {
+			auditErr = fmt.Errorf("record the deleted service accounts in the audit log: %w", auditErr)
+		}
 		if err != nil {
-			return fmt.Errorf("delete project %s: %w", args[0], err)
+			return errors.Join(fmt.Errorf("delete project %s: %w", args[0], err), auditErr)
+		}
+		if auditErr != nil {
+			return fmt.Errorf("deleted project %s, but %w", deleted.Name, auditErr)
 		}
 		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Deleted project %s.\n", deleted.Name)
 		return err
 	})
+	registerFlag(cmd, projectDeleteYesFlag)
+	return cmd
+}
+
+// serviceAccountDeleteAuditAction is the audit action for an account that a
+// project delete deletes, as the API records it.
+const serviceAccountDeleteAuditAction = "service_account_delete"
+
+// auditServiceAccountDeletes records each account deletion under the OS
+// user who ran the command. It records nothing when audit logging is
+// disabled.
+func auditServiceAccountDeletes(ctx *Context, accounts []auth.ServiceAccount) error {
+	if len(accounts) == 0 || !ctx.Config.Server.Audit.Enabled {
+		return nil
+	}
+	auditStore, err := ctx.serverStores.AuditStore(0, fileaudit.WithMasker(audit.NewMasker(ctx.settings.SecretStore(ctx))))
+	if err != nil {
+		return err
+	}
+	username, userID := localOSSubject(user.Current)
+	var errs []error
+	for _, account := range accounts {
+		details, err := json.Marshal(map[string]string{
+			"service_account_id":   account.ID,
+			"service_account_name": account.Name,
+		})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		entry := audit.NewEntry(audit.CategoryAPIKey, serviceAccountDeleteAuditAction, userID, username).
+			WithDetails(string(details))
+		entry.Source = "cli"
+		errs = append(errs, auditStore.Append(ctx, entry))
+	}
+	return errors.Join(errs...)
+}
+
+// confirmProjectDelete asks whether to delete the project called name, and
+// names what the delete removes. It asks nothing, and confirms, with --yes
+// or for the default project, so the delete's own error answers. It fails
+// for a project that does not exist, and without a terminal and --yes.
+func confirmProjectDelete(ctx *Context, name string) (bool, error) {
+	yes, err := ctx.Command.Flags().GetBool(projectDeleteYesFlag.name)
+	if err != nil {
+		return false, err
+	}
+	if yes || strings.EqualFold(name, project.DefaultName) {
+		return true, nil
+	}
+	target, err := projectregistry.New(ctx.Config.Paths.DataDir).Get(ctx, name)
+	if err != nil {
+		return false, fmt.Errorf("delete project %s: %w", name, err)
+	}
+	if !isTerminal(os.Stdin) {
+		return false, fmt.Errorf("no terminal to confirm the delete of project %s on; pass --yes to delete it", target.Name)
+	}
+	paths, err := ctx.Config.ProjectPaths(target.Name)
+	if err != nil {
+		return false, err
+	}
+	if _, err := fmt.Fprintf(ctx.Command.OutOrStdout(),
+		"This will delete project %s: its DAG directory %s with every file in it, its runs, logs, and artifacts, its secrets, profiles, and other settings, its role grants, and each API key and service account left with no role.\n",
+		target.Name, paths.DAGsDir); err != nil {
+		return false, err
+	}
+	if !confirmAction("Continue?") {
+		_, err := fmt.Fprintln(ctx.Command.OutOrStdout(), "Cancelled.")
+		return false, err
+	}
+	return true, nil
 }
 
 func projectListCommand() *cobra.Command {

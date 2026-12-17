@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -399,7 +400,8 @@ type ssh struct {
 	Host string `yaml:"host,omitempty"`
 	// Port is the SSH port (can be string or number).
 	Port types.PortValue `yaml:"port,omitempty"`
-	// Key is a private key path, {file: <path>}, or {secret: <ref>}.
+	// Key is a key path, {file: <path>}, or {secret: <ref>}: a private key, or
+	// the public key of a key that ssh-agent holds.
 	Key any `yaml:"key,omitempty"`
 	// Password is a string or {secret: <ref>}.
 	Password any `yaml:"password,omitempty"`
@@ -427,7 +429,8 @@ type bastion struct {
 	Port types.PortValue `yaml:"port,omitempty"`
 	// User is the bastion SSH user.
 	User string `yaml:"user,omitempty"`
-	// Key is a private key path, {file: <path>}, or {secret: <ref>}.
+	// Key is a key path, {file: <path>}, or {secret: <ref>}: a private key, or
+	// the public key of a key that ssh-agent holds.
 	Key any `yaml:"key,omitempty"`
 	// Password is a string or {secret: <ref>}.
 	Password any `yaml:"password,omitempty"`
@@ -607,12 +610,20 @@ var metadataExecutionPlacementStage = transformStage{
 	dagField("overlap_policy", buildOverlapPolicy, func(out *ir.DAG, v ir.OverlapPolicy) { out.OverlapPolicy = v }),
 }
 
+// metadataRetentionStage carries how long a DAG keeps its runs, which the
+// scheduler reads to remove the runs past retention.
+var metadataRetentionStage = transformStage{
+	dagField("hist_retention_days", buildHistRetentionDays, func(out *ir.DAG, v int) { out.HistRetentionDays = v }),
+	dagField("hist_retention_runs", buildHistRetentionRuns, func(out *ir.DAG, v int) { out.HistRetentionRuns = v }),
+}
+
 var metadataTransformStages = []transformStage{
 	metadataIdentityStage,
 	metadataConstsStage,
 	metadataParamsEnvStage,
 	metadataScheduleStage,
 	metadataExecutionPlacementStage,
+	metadataRetentionStage,
 }
 
 // Full stages are only run when building the full DAG (not metadata-only).
@@ -631,8 +642,6 @@ var fullInteractionStage = transformStage{
 }
 
 var fullRetentionStage = transformStage{
-	dagField("hist_retention_days", buildHistRetentionDays, func(out *ir.DAG, v int) { out.HistRetentionDays = v }),
-	dagField("hist_retention_runs", buildHistRetentionRuns, func(out *ir.DAG, v int) { out.HistRetentionRuns = v }),
 	dagField("slot_retention_days", buildSlotRetentionDays, func(out *ir.DAG, v int) { out.SlotRetentionDays = v }),
 	dagField("max_clean_up_time_sec", buildMaxCleanUpTime, func(out *ir.DAG, v time.Duration) { out.MaxCleanUpTime = v }),
 }
@@ -855,6 +864,9 @@ func (s *dagBuildState) validateScheduleParams() {
 	if err != nil {
 		return // The params transformer reports an invalid declaration.
 	}
+	if plan.kind == dagParamKindExternalSchema && plan.schema == nil {
+		return // A schema the load did not read checks nothing; admission does.
+	}
 	plan.inheritedNames = inheritedParamNames(s.ctx.baseDAG, plan)
 	opts := s.ctx.opts
 	opts.Flags |= buildFlagNoEval
@@ -867,7 +879,7 @@ func (s *dagBuildState) validateScheduleParams() {
 		switch plan.kind {
 		case dagParamKindLegacy:
 			if plan.schema == nil {
-				_, err = resolveLegacyRuntimePairs(plan.entries, plan.inheritedNames, input, nil)
+				_, err = resolveLegacyRuntimePairs(plan, input, nil)
 			} else {
 				_, err = resolveLegacyEntries(ctx, plan, input, nil, true)
 			}
@@ -922,13 +934,7 @@ func BindScheduleCalendars(schedules []ir.Schedule, source *CalendarSource) {
 	}
 }
 
-func (s *dagBuildState) resolveWorkerSelector() {
-	if s.ctx.opts.Has(buildFlagNoEval) ||
-		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
-		len(s.result.WorkerSelector) == 0 {
-		return
-	}
-
+func (s *dagBuildState) newPlacementResolver() (cmnvalue.Resolver, context.Context) {
 	scope := cmnvalue.NewEnvScope(nil, true)
 	if len(s.ctx.opts.BuildEnv) > 0 {
 		scope = scope.WithEntries(s.ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
@@ -962,6 +968,17 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	if evalCtx == nil {
 		evalCtx = context.Background()
 	}
+	return resolver, evalCtx
+}
+
+func (s *dagBuildState) resolveWorkerSelector() {
+	if s.ctx.opts.Has(buildFlagNoEval) ||
+		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
+		len(s.result.WorkerSelector) == 0 {
+		return
+	}
+
+	resolver, evalCtx := s.newPlacementResolver()
 	field := cmnvalue.WorkflowField("worker_selector")
 	resolved := make(map[string]string, len(s.result.WorkerSelector))
 	for k, v := range s.result.WorkerSelector {
@@ -989,6 +1006,80 @@ func (s *dagBuildState) resolveWorkerSelector() {
 		resolved[key] = strings.TrimSpace(resolvedVal)
 	}
 	s.result.WorkerSelector = resolved
+}
+
+// resolveQueue sets the queue the run is admitted to. An explicit override
+// replaces the field, a literal name stays as written, and a name that reads
+// values resolves like the worker selector unless the load defers it.
+func (s *dagBuildState) resolveQueue() {
+	if override := s.ctx.opts.QueueOverride; override != "" {
+		s.setQueue(override, override)
+		return
+	}
+	raw := s.result.Queue
+	if !cmnvalue.HasAnyReference(raw) {
+		s.setQueue(raw, raw)
+		return
+	}
+	if s.ctx.opts.Has(buildFlagDeferQueue) {
+		return
+	}
+	// A name no run can pass leaves every run's queue unresolved, so the
+	// DAG is invalid also when the load resolves no value.
+	if name, ok := s.undeclaredQueueParam(raw); ok {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, fmt.Errorf("%w: params.%s", ir.ErrQueueNameUndeclaredParam, name)))
+		return
+	}
+	if s.ctx.opts.Has(buildFlagNoEval) {
+		return
+	}
+
+	resolver, evalCtx := s.newPlacementResolver()
+	resolved, err := resolver.String(evalCtx, raw, cmnvalue.WorkflowField("queue"))
+	if err != nil {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	resolved = strings.TrimSpace(resolved)
+	if resolved == "" {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, errors.New("queue resolved to an empty value")))
+		return
+	}
+	s.setQueue(raw, resolved)
+}
+
+// undeclaredQueueParam returns a param that the queue raw reads and that no
+// run of the DAG can pass.
+func (s *dagBuildState) undeclaredQueueParam(raw string) (string, bool) {
+	names := cmnvalue.ParamReferenceNames(raw)
+	if len(names) == 0 {
+		return "", false
+	}
+	// An external schema decides which params a run takes as the run starts.
+	if _, ok := extractParamsSchemaDeclaration(s.spec.Params); ok {
+		return "", false
+	}
+	plan, err := buildDAGParamPlan(s.ctx, s.spec)
+	if err != nil {
+		return "", false // The params transformer reports an invalid declaration.
+	}
+	plan.inheritedNames = inheritedParamNames(s.ctx.baseDAG, plan)
+	for _, name := range names {
+		if !plan.acceptsParam(name) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// setQueue makes name, which the queue field raw gave, the DAG's queue once
+// it is a valid queue name.
+func (s *dagBuildState) setQueue(raw, name string) {
+	if err := ir.ValidateQueueName(name); err != nil {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	s.result.Queue = name
 }
 
 // collectWarnings sets the DAG's build warnings: deprecated settings,
@@ -1055,31 +1146,65 @@ func harnessWorkingDirWarnings(dag *ir.DAG) []string {
 	return warnings
 }
 
+// validateHarnessMCPServers checks mcp_servers in each harness.run step or
+// handler that the DAG keeps, with the harness defaults merged in (Spec 067
+// "MCP servers"). Only the step itself holds the key, never a fallback entry
+// or the defaults. Each attempt of a step with the key runs a CLI that
+// reaches the MCP gateway, outside a container, with no option that can set
+// the CLI's MCP servers or tool permissions, by its name or by a value that
+// the CLI would read as an option. A provider that is a reference is
+// checked when the step starts, and a missing one fails elsewhere. The errors carry no value.
+func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	walkSteps(dag, func(step ir.Step, path string) {
+		if step.ExecutorConfig.Type != "harness" || step.AgentRun != nil {
+			return
+		}
+		add := func(field string, err error) {
+			errs = append(errs, ir.NewValidationError(path+"."+field, nil, err))
+		}
+		for i, attempt := range ir.HarnessAttempts(step.ExecutorConfig.Config) {
+			prefix := harnessAttemptField(i)
+			// The step's own key is in HarnessMCPServers, so this one is
+			// inherited or in a fallback entry.
+			if _, exists := attempt[ir.HarnessMCPServersKey]; exists {
+				add(prefix+ir.HarnessMCPServersKey, errors.New("declare mcp_servers on the harness.run step itself, not in harness defaults or a fallback entry"))
+			}
+			if step.HarnessMCPServers == nil {
+				continue
+			}
+			provider := harnessProviderName(attempt)
+			if provider == "" || strings.Contains(provider, "${") {
+				continue
+			}
+			harness, err := agentcli.Resolve(provider, dag.Harnesses).HarnessMCP()
+			if err != nil {
+				add(prefix+"provider", err)
+				continue
+			}
+			for _, key := range harness.RefusedOptions(attempt) {
+				add(prefix+key, ir.HarnessMCPOptionConflict(key))
+			}
+			for _, key := range ir.HarnessMCPSwitchValues(attempt) {
+				add(prefix+key, ir.HarnessMCPSwitchValue(key))
+			}
+		}
+		if step.HarnessMCPServers != nil && (step.Container != nil || dag.Container != nil) {
+			add("container", ir.ErrHarnessMCPContainer)
+		}
+	})
+	return errs
+}
+
 // harnessRunsRemotely reports whether every provider attempt of a harness step
 // connects to a remote ACP agent, which has no local workspace.
 func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool {
-	for _, attempt := range harnessAttempts(config) {
+	for _, attempt := range ir.HarnessAttempts(config) {
 		if def := defs[harnessProviderName(attempt)]; def == nil || !def.IsRemote() {
 			return false
 		}
 	}
 	return true
-}
-
-// harnessAttempts returns the provider attempts of a harness step config: the
-// config itself, then each entry of its fallback.
-func harnessAttempts(config map[string]any) []map[string]any {
-	attempts := []map[string]any{config}
-	switch fallback := config["fallback"].(type) {
-	case []map[string]any:
-		attempts = append(attempts, fallback...)
-	case []any:
-		for _, item := range fallback {
-			attempt, _ := item.(map[string]any)
-			attempts = append(attempts, attempt)
-		}
-	}
-	return attempts
 }
 
 // executorConfigWarnings returns the warnings each step's executor reports
@@ -1248,6 +1373,15 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 
 func (s *dagBuildState) validateResult() {
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
+		// Base handlers can be removed or replaced when composing a concrete
+		// DAG. Infer dependencies only from the effective action graph.
+		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
+			if err := inferHarnessSkillTools(s.result); err != nil {
+				s.errs = append(s.errs, err)
+			}
+			s.errs = append(s.errs, validateHarnessMCPServers(s.result)...)
+			s.errs = append(s.errs, validateAgentRunConnections(s.result)...)
+		}
 		if err := ValidateSteps(s.result); err != nil {
 			s.errs = append(s.errs, err)
 		}
@@ -1269,6 +1403,7 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
+		s.errs = append(s.errs, validateCLIMCPSecrets(s.result)...)
 		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
 	}
 
@@ -1285,6 +1420,8 @@ func (s *dagBuildState) validateResult() {
 			s.errs = append(s.errs, ir.NewValidationError("name", s.result.Name, err))
 		}
 	}
+
+	s.errs = append(s.errs, validateAgentRunSteps(s.result)...)
 }
 
 func (s *dagBuildState) capturePresolvedBuildEnv() {
@@ -1332,6 +1469,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.validateScheduleParams()
 	state.validateDates()
 	state.resolveWorkerSelector()
+	state.resolveQueue()
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()
@@ -1351,6 +1489,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	if !currentSpec.SMTP.IsZero() && (smtpSignsInWithToken(base.SMTP) || smtpSignsInWithToken(current.SMTP)) {
 		effective.SMTP = nil
 	}
+	separateInheritedLLM(effective, current.LLM)
 	if err := merge(effective, current); err != nil {
 		return nil, err
 	}
@@ -3224,6 +3363,14 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
 	}
+	// The connection is the default of chat.completion steps and of agent.run
+	// steps, beside the provider that other steps and the agent loop use
+	// (Spec 093 "Keys").
+	if cfg.Connection != "" {
+		if err := validateLiteralName(cfg.Connection); err != nil {
+			return nil, ir.NewValidationError("llm.connection", cfg.Connection, err)
+		}
+	}
 
 	// Get model string or entries (optional at DAG level)
 	var modelString string
@@ -3284,6 +3431,9 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 		return nil, ir.NewValidationError("llm.max_file_chars", *cfg.MaxFileChars,
 			fmt.Errorf("max_file_chars is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
 	}
+	if cfg.MCPServers != nil {
+		return nil, ir.NewValidationError("llm.mcp_servers", nil, errMCPServersChatOnly)
+	}
 
 	thinking, err := buildThinkingConfig(cfg.Thinking)
 	if err != nil {
@@ -3310,6 +3460,7 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 		Provider:    cfg.Provider,
 		Model:       modelString,
 		Models:      models,
+		Connection:  cfg.Connection,
 		System:      cfg.System,
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,
@@ -3641,6 +3792,13 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	}
 
 	config := cloneMap(d.Harness)
+	if _, ok := config["skills"]; ok {
+		return nil, ir.NewValidationError("harness.skills", nil, fmt.Errorf("declare skills on each harness.run step with with.skills"))
+	}
+	// ACP config option IDs belong to one agent, so no DAG-wide value fits every step.
+	if _, ok := config["session_config"]; ok {
+		return nil, ir.NewValidationError("harness.session_config", nil, fmt.Errorf("declare session_config on each harness.run step with with.session_config"))
+	}
 	fallbacks, err := extractHarnessFallback(config)
 	if err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)
@@ -3827,13 +3985,14 @@ func buildToolPackage(pkg toolPackage, seenCommands map[string]struct{}) (ir.Too
 	if err != nil {
 		return ir.ToolPackage{}, err
 	}
-	pkg.Name = name
-	pkg.Package = packageName
-	pkg.Version = version
-	pkg.Commands = commands
-	pkg.Registry = registry
-	pkg.Digest = digest
-	return ir.ToolPackage(pkg), nil
+	return ir.ToolPackage{
+		Name:     name,
+		Package:  packageName,
+		Version:  version,
+		Commands: commands,
+		Registry: registry,
+		Digest:   digest,
+	}, nil
 }
 
 func normalizeToolDigest(digest string) (string, error) {
@@ -3933,7 +4092,7 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 			return nil
 		}
 	}
-	if ir.IsBuiltinCLIHarnessProvider(providerName) {
+	if _, ok := agentcli.Lookup(providerName); ok {
 		return nil
 	}
 	return fmt.Errorf("harness: unknown provider %q", providerName)
@@ -3962,6 +4121,45 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 	}
 	if err := merge(dest, src); err != nil {
 		return inherited, err
+	}
+	// Unlike an omitted key, an explicitly empty skills or mcp_servers list
+	// clears the inherited one. Preserve this distinction across zero-value
+	// merges.
+	for _, pair := range [][2]*ir.Step{
+		{current.Init, dest.HandlerOn.Init},
+		{current.Failure, dest.HandlerOn.Failure},
+		{current.Success, dest.HandlerOn.Success},
+		{current.Abort, dest.HandlerOn.Abort},
+		{current.Exit, dest.HandlerOn.Exit},
+		{current.Wait, dest.HandlerOn.Wait},
+	} {
+		authored, effective := pair[0], pair[1]
+		if authored == nil || effective == nil {
+			continue
+		}
+		// A handler of another action, agent.run included, which compiles
+		// to harness, names none of the skills of an inherited harness.run
+		// handler.
+		if authored.ExecutorConfig.Type != "harness" || authored.AgentRun != nil {
+			if authored.ExecutorConfig.Type != "" {
+				effective.HarnessSkills = nil
+			}
+			continue
+		}
+		if authored.HarnessMCPServers != nil && len(authored.HarnessMCPServers) == 0 {
+			effective.HarnessMCPServers = authored.HarnessMCPServers
+		}
+		raw, ok := authored.ExecutorConfig.Config["skills"]
+		if !ok {
+			continue
+		}
+		// The list replaces the inherited one, skill names included.
+		effective.HarnessSkills = authored.HarnessSkills
+		skills, err := ir.ParseHarnessSkills(raw)
+		if err == nil && len(skills) == 0 {
+			effective.ExecutorConfig.Config = cloneMap(effective.ExecutorConfig.Config)
+			effective.ExecutorConfig.Config["skills"] = raw
+		}
 	}
 	return dest.HandlerOn, nil
 }

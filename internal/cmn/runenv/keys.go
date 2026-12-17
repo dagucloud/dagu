@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package runenv defines environment variable keys shared across DAG run layers.
@@ -13,6 +13,10 @@ const (
 
 	// EnvKeyDAGRunID holds the unique identifier for the current DAG run.
 	EnvKeyDAGRunID = "DAG_RUN_ID"
+
+	// EnvKeyA2AContextID holds the contextId of an A2A run's task: the one the
+	// A2A client sent, else the run ID. Other runs do not have it.
+	EnvKeyA2AContextID = "DAGU_A2A_CONTEXT_ID"
 
 	// EnvKeyDAGRunLogFile holds the path to the main log file for the DAG run.
 	EnvKeyDAGRunLogFile = "DAG_RUN_LOG_FILE"
@@ -46,6 +50,10 @@ const (
 	// EnvKeyDAGParamsJSONCompat exposes the resolved parameters encoded as JSON.
 	EnvKeyDAGParamsJSONCompat = "DAGU_PARAMS_JSON"
 
+	// EnvKeyWebhookPayloadFile holds the path to the file with the request
+	// body of a webhook run.
+	EnvKeyWebhookPayloadFile = "WEBHOOK_PAYLOAD_FILE"
+
 	// EnvKeyDAGWikiDir holds the per-DAG Wiki directory path.
 	EnvKeyDAGWikiDir = "DAG_WIKI_DIR"
 
@@ -73,7 +81,8 @@ const (
 	EnvKeyExternalStepRetry = "DAGU_EXTERNAL_STEP_RETRY"
 
 	// EnvKeyQueueDispatchRetry marks an internal retry invocation that is consuming
-	// an already-queued run from the scheduler/worker queue dispatch path.
+	// an already-queued run from the scheduler/worker queue dispatch path. The
+	// launched command removes it from its environment as it starts.
 	EnvKeyQueueDispatchRetry = "DAGU_QUEUE_DISPATCH_RETRY"
 
 	// EnvKeyRunPlaced marks a start or retry that a Dagu process launched for
@@ -81,7 +90,10 @@ const (
 	// its environment as it starts, so the run's steps do not inherit it.
 	EnvKeyRunPlaced = "DAGU_RUN_PLACED"
 
-	// EnvKeyDAGDefinitionID carries the stable persistence identity into subprocesses.
+	// EnvKeyDAGDefinitionID carries the stable persistence identity into the
+	// command a Dagu process launches for a run. The launched command removes
+	// it from its environment as it starts, so the run's steps do not inherit
+	// it.
 	EnvKeyDAGDefinitionID = "DAGU_DAG_DEFINITION_ID"
 
 	// EnvKeyParallelItem carries parallel child-run identity into subprocesses.
@@ -110,6 +122,7 @@ const (
 var reservedRunEnvNames = []string{
 	EnvKeyDAGName,
 	EnvKeyDAGRunID,
+	EnvKeyA2AContextID,
 	EnvKeyDAGRunLogFile,
 	EnvKeyDAGRunStepName,
 	EnvKeyDAGRunStepStdoutFile,

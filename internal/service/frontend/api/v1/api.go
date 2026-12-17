@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -12,15 +12,20 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -29,6 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -36,6 +42,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
@@ -57,6 +64,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
@@ -69,6 +77,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	oapimiddleware "github.com/oapi-codegen/nethttp-middleware"
@@ -85,6 +94,7 @@ type API struct {
 	artifactRepository   *persis.ArtifactRepository
 	dagRunMgr            runtime.Manager
 	queueStore           queue.QueueStore
+	sharedQueues         queue.SharedQueues // Queues defined in config.yaml, while projects are on
 	procRepository       processRepository
 	dagRunLeaseStore     dispatch.DAGRunLeaseStore
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
@@ -98,6 +108,7 @@ type API struct {
 	subCmdBuilder        *launcher.SubCmdBuilder
 	resourceService      resourceMonitor
 	authService          AuthService
+	externalAuthz        *extauthz.Authorizer
 	auditService         *audit.Service
 	eventService         *eventstore.Service
 	incidentService      IncidentService
@@ -105,7 +116,7 @@ type API struct {
 	syncService          SyncService
 	tunnelService        *tunnel.Service
 	defaultExecMode      config.ExecutionMode
-	dagWritesDisabled    bool // True when git sync read-only mode is active
+	dagWritesDisabled    atomic.Bool // True when git sync read-only mode is active
 	baseConfigStore      dagsettings.BaseConfigStore
 	// samplesReader opens a samples store; nil means samples.OpenReader.
 	samplesReader        func(dir string) samples.Reader
@@ -116,9 +127,12 @@ type API struct {
 	workspaceWikiMu      sync.RWMutex
 	secretStore          secretpkg.Store
 	connectionStore      connection.Store
+	cloud                *cloudconn.Client
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
+	staticMCP            *toolcatalog.StaticMCPLister // opens Try it calls of static mcp connections
+	modelCatalog         *modelcatalog.Reader
 	toolCalls            toolCalls // Try it calls in flight
 	connectionStatus     func(context.Context, broker.StatusChange)
 	attention            attentionCounts
@@ -139,11 +153,16 @@ type API struct {
 	projectLifecycle     ProjectLifecycle
 	runLogDir            string                 // Logs of the runs that the API queues
 	runArtifactDir       string                 // Artifacts of the runs that the API queues
+	baseConfigFallback   []string               // The base config while paths.base_config does not exist
 	projectRequests      *projectaccess.Checker // Decides the projects a request may name
 	projectAPIs          func(project.Project) (*API, bool)
+	libraryAPIs          func(project.Project) (*API, bool)
 	projectDAGs          func(project.Project) (*persis.DAGRepository, bool)
 	routesOnce           sync.Once // Builds routes, which serve the API while projects are on
 	routes               http.Handler
+	a2aOnce              sync.Once        // Builds a2aAgents on first use
+	a2aAgents            *a2apub.Registry // The A2A publishing files of the API's project
+	a2aErr               error            // Why a2aAgents could not be built
 	leaseStaleThreshold  time.Duration
 	runSortDAGLimit      int
 	activityPageLimit    int       // Runs on an activity page; zero is activityPageSize
@@ -157,18 +176,27 @@ type API struct {
 	selfUpgrader         SelfUpgrader
 	dagMutationNotifier  func(fileName string)
 	wikiMutationNotifier func()
-	connectionChanged    func()
 	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
+	// admission refuses the requests that would admit a run while it is
+	// closed; nil admits them.
+	admission            *intake.Gate
 	workspaceDeprecation deprecation.Sources
 	serviceDAGFailures   failureStreaks
 	serviceDAGReads      serviceDAGDirectoryReads
 	activities           activityCache
 	activityReads        singleflight.Group
 	runChanges           runChanges
+	runNotices           runNotices
 	restartBackoffStore  schedulerstate.RestartBackoffStore
 	periodStore          schedulerstate.PeriodStore
+	process              serverProcess // What health reports of the server process
+	// socketUser gives the user that a request on the local socket without
+	// a credential acts as, or is nil.
+	socketUser frontendauth.SocketUser
+	// desktopUser is the desktop user of the desktop service, or nil.
+	desktopUser DesktopUser
 }
 
 type processRepository interface {
@@ -258,6 +286,14 @@ type AuthService interface {
 	DeleteAPIKey(ctx context.Context, id string) error
 	ValidateAPIKey(ctx context.Context, keySecret string) (*auth.APIKey, error)
 	HasAPIKeyStore() bool
+	// Service account management
+	ListServiceAccounts(ctx context.Context) ([]*authservice.ServiceAccountWithKeys, error)
+	GetServiceAccount(ctx context.Context, id string) (*auth.ServiceAccount, error)
+	ServiceAccountKeys(ctx context.Context, account *auth.ServiceAccount) (*authservice.ServiceAccountWithKeys, error)
+	CreateServiceAccount(ctx context.Context, input authservice.CreateServiceAccountInput, creatorID string) (*auth.ServiceAccount, error)
+	UpdateServiceAccount(ctx context.Context, id string, input authservice.UpdateServiceAccountInput) (*auth.ServiceAccount, error)
+	DeleteServiceAccount(ctx context.Context, id string) error
+	CreateServiceAccountKey(ctx context.Context, accountID string, input authservice.CreateServiceAccountKeyInput, creatorID string) (*authservice.CreateAPIKeyResult, error)
 	// Webhook management
 	CreateWebhook(ctx context.Context, dagName, creatorID string) (*authservice.CreateWebhookResult, error)
 	GetWebhookByDAGName(ctx context.Context, dagName string) (*auth.Webhook, error)
@@ -292,6 +328,14 @@ type APIOption func(*API)
 func WithAuthService(as AuthService) APIOption {
 	return func(a *API) {
 		a.authService = as
+	}
+}
+
+// WithSocketUser makes a request on the local socket without a credential act
+// as the user that socketUser gives, under builtin authentication.
+func WithSocketUser(socketUser frontendauth.SocketUser) APIOption {
+	return func(a *API) {
+		a.socketUser = socketUser
 	}
 }
 
@@ -364,13 +408,23 @@ func WithSecretStore(store secretpkg.Store) APIOption {
 }
 
 // WithConnections returns an APIOption that sets the store of OAuth apps
-// and connections, the engine that connects and removes them, and the
-// reader of their tool catalogs.
-func WithConnections(store connection.Store, engine *connect.Engine, catalog *toolcatalog.Reader) APIOption {
+// and connections, the engine that connects and removes them, the reader
+// of their tool catalogs, and the opener of Try it calls through static
+// mcp connections.
+func WithConnections(store connection.Store, engine *connect.Engine, catalog *toolcatalog.Reader, static *toolcatalog.StaticMCPLister) APIOption {
 	return func(a *API) {
 		a.connectionStore = store
 		a.connectEngine = engine
 		a.toolCatalog = catalog
+		a.staticMCP = static
+	}
+}
+
+// WithModelCatalog returns an APIOption that sets the reader of the model
+// catalogs of model connections.
+func WithModelCatalog(catalog *modelcatalog.Reader) APIOption {
+	return func(a *API) {
+		a.modelCatalog = catalog
 	}
 }
 
@@ -523,6 +577,14 @@ func WithWorkspaceDeprecation(src deprecation.Sources) APIOption {
 	}
 }
 
+// WithBaseConfigFallback sets the base config files that apply while the
+// file at paths.base_config does not exist; see spec.WithBaseConfigFallback.
+func WithBaseConfigFallback(files ...string) APIOption {
+	return func(a *API) {
+		a.baseConfigFallback = files
+	}
+}
+
 // WithRunDirs sets the directories of the logs and artifacts of the runs
 // that the API queues, which are the default project's. Without it, they
 // are paths.log_dir and paths.artifact_dir.
@@ -592,15 +654,6 @@ func WithDAGMutationNotifier(fn func(fileName string)) APIOption {
 	}
 }
 
-// WithConnectionChangedNotifier returns an APIOption that is called after a
-// connection is removed or its new tokens go live, which change what needs
-// attention without a connection event.
-func WithConnectionChangedNotifier(fn func()) APIOption {
-	return func(a *API) {
-		a.connectionChanged = fn
-	}
-}
-
 // WithWikiMutationNotifier returns an APIOption that is called after successful
 // Wiki page mutations that should invalidate live Wiki views.
 func WithWikiMutationNotifier(fn func()) APIOption {
@@ -613,6 +666,15 @@ func WithWikiMutationNotifier(fn func()) APIOption {
 func WithDAGRunLeaseStore(store dispatch.DAGRunLeaseStore) APIOption {
 	return func(a *API) {
 		a.dagRunLeaseStore = store
+	}
+}
+
+// WithSharedQueues sets the store of the queues defined in config.yaml,
+// which every project shares while projects are on. The queue paths read
+// those queues' runs of every project the caller can see from it.
+func WithSharedQueues(store queue.SharedQueues) APIOption {
+	return func(a *API) {
+		a.sharedQueues = store
 	}
 }
 
@@ -686,11 +748,15 @@ func New(
 	}
 	a.requireValidBaseConfigWiring()
 
-	// Set read-only mode flag based on git sync config
-	// When enabled with push disabled, DAG write operations are blocked
-	a.dagWritesDisabled = cfg.GitSync.Enabled && !cfg.GitSync.PushEnabled
+	a.SetGitSyncMode(cfg.GitSync.Enabled, cfg.GitSync.PushEnabled)
 
 	return a
+}
+
+// SetGitSyncMode sets the mode that git sync gives the DAGs the API
+// serves: their files are read-only while git sync is on with push off.
+func (a *API) SetGitSyncMode(enabled, pushEnabled bool) {
+	a.dagWritesDisabled.Store(enabled && !pushEnabled)
 }
 
 func (a *API) requireValidBaseConfigWiring() {
@@ -756,8 +822,10 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(frontendauth.LoginRateLimitMiddleware(loginPath))
 		r.Use(stepLogDownloadFormAuth(mountedAPIPath))
 		r.Use(frontendauth.Middleware(authOptions))
+		r.Use(a.externalIdentityMiddleware(frontendauth.PublicPathMatcher(authOptions)))
 		r.Use(a.restAuditSubjectMiddleware())
 		r.Use(a.projectsOffMiddleware(mountedAPIPath))
+		r.Use(a.hideDesktopRoutes(mountedAPIPath))
 		r.Use(remoteNodeAuthorization)
 		r.Use(workerAccessAuthorization)
 		if !a.config.ConnectionsEnabled {
@@ -771,15 +839,22 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			r.Use(a.createValidatorMiddleware(swagger))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
-		r.Use(WithRemoteNode(a.remoteNodeResolver, mountedAPIPath))
+		if a.projectAPIs != nil {
+			r.Use(refuseRemoteLibrary)
+		}
+		r.Use(withRemoteNode(a.remoteNodeResolver, mountedAPIPath, a.redactRemoteResponse))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))
 
+		// The last middleware runs first, so the external check runs before
+		// name validation and the handler, and after the project scope that
+		// dispatchProjects adds, so it sees the request's project.
 		middlewares := []api.StrictMiddlewareFunc{
 			validateDAGFileNameMiddleware,
 			resetSyncWriteDeadline(writeTimeout),
 			localhostOrigin(a.evaluateBasePath(ctx)),
+			a.externalAuthorizationMiddleware(newProjectOperations(swagger).takes, derivedExternalChecks(swagger)),
 		}
 		options := api.StrictHTTPServerOptions{
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, _ error) {
@@ -798,16 +873,27 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 	return nil
 }
 
-// TODO: Remove this workaround with the deprecated ExecuteDAGSync API.
+// syncOperations wait for work that can pass the server's write deadline:
+// ExecuteDAGSync, and the reads of a model catalog, which
+// ai.models_timeout_sec may let run up to 300 seconds.
+// TODO: Remove ExecuteDAGSync with the deprecated API.
+var syncOperations = []string{"ExecuteDAGSync", "ReloadConnectionModels", "TestConnection"}
+
+// resetSyncWriteDeadline lifts the write deadline of each operation of
+// syncOperations while its handler runs, since over HTTP/2 a passed deadline
+// resets the stream, and gives its answer a deadline that starts when the
+// handler returns.
 func resetSyncWriteDeadline(timeout time.Duration) api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
-		if operationID != "ExecuteDAGSync" {
+		if !slices.Contains(syncOperations, operationID) {
 			return next
 		}
 
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+			rc := http.NewResponseController(w)
+			_ = rc.SetWriteDeadline(time.Time{})
 			response, err := next(ctx, w, r, request)
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
+			_ = rc.SetWriteDeadline(time.Now().Add(timeout))
 			return response, err
 		}
 	}
@@ -992,6 +1078,116 @@ func (a *API) loadOpenAPISpec(ctx context.Context) (*openapi3.T, error) {
 	return &swagger, nil
 }
 
+// credentialWriteOperations are the operations whose body can hold a
+// connection's credential. The loaded document spells an operation ID
+// with its first letter in upper case, so they are compared without case.
+var credentialWriteOperations = []string{"createConnection", "updateConnection"}
+
+func isCredentialWrite(op *openapi3.Operation) bool {
+	return slices.ContainsFunc(credentialWriteOperations, func(id string) bool { return strings.EqualFold(id, op.OperationID) })
+}
+
+// writeValidationError answers a request that strict validation refused,
+// from the one route match the validator made. For an operation whose body
+// can hold a credential, the answer holds no substring of the request body
+// or of a path parameter, as valueFreeValidationMessage builds it. Every
+// other request gets the status and text that the validator writes without
+// an error handler.
+func writeValidationError(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts oapimiddleware.ErrorHandlerOpts) {
+	if opts.MatchedRoute != nil && isCredentialWrite(opts.MatchedRoute.Route.Operation) {
+		http.Error(w, valueFreeValidationMessage(err, opts.MatchedRoute.Route.Operation), opts.StatusCode)
+		return
+	}
+	status, message := stockValidationAnswer(err, opts)
+	http.Error(w, message, status)
+}
+
+// stockValidationAnswer returns the status and text that the validator
+// writes for err without an error handler, which the handler's options
+// map differently: a missing method gets 405, a request error its first
+// line, and a list of errors 400.
+func stockValidationAnswer(err error, opts oapimiddleware.ErrorHandlerOpts) (int, string) {
+	if opts.MatchedRoute == nil {
+		if errors.Is(err, routers.ErrMethodNotAllowed) {
+			return http.StatusMethodNotAllowed, err.Error()
+		}
+		return http.StatusNotFound, err.Error()
+	}
+	if multi, ok := errors.AsType[openapi3.MultiError](err); ok {
+		return http.StatusBadRequest, multi.Error()
+	}
+	switch e := err.(type) {
+	case *openapi3filter.RequestError:
+		// The validator formats the first line as a format string with no
+		// argument; an empty argument list keeps its text byte for byte.
+		first, _, _ := strings.Cut(e.Error(), "\n")
+		return http.StatusBadRequest, fmt.Errorf(first, []any{}...).Error()
+	case *openapi3filter.SecurityRequirementsError:
+		return http.StatusUnauthorized, e.Error()
+	}
+	// The handler's options already wrap this error as the validator does.
+	return http.StatusInternalServerError, err.Error()
+}
+
+// valueFreeValidationMessage describes a failed validation of a request to
+// op by a field that op's request schema declares and the schema keyword
+// it broke. The validator's own text can quote a value, and its JSON
+// pointer can name a key that the caller chose, so neither is used.
+func valueFreeValidationMessage(err error, op *openapi3.Operation) string {
+	if schemaErr, ok := errors.AsType[*openapi3.SchemaError](err); ok {
+		field := declaredField(requestSchema(op), schemaErr.JSONPointer())
+		rule := schemaErr.SchemaField
+		if !schemaKeyword.MatchString(rule) {
+			rule = "schema"
+		}
+		// The validator reports a property that the schema does not allow
+		// under either keyword, and its text names the property.
+		if rule == "additionalProperties" || rule == "properties" {
+			return fmt.Sprintf("request body has an error: an unknown field was sent in %q", field)
+		}
+		return fmt.Sprintf("request body has an error: field %q breaks the schema rule %q", field, rule)
+	}
+	if reqErr, ok := errors.AsType[*openapi3filter.RequestError](err); ok && reqErr.Parameter != nil {
+		return fmt.Sprintf("parameter %q is invalid", reqErr.Parameter.Name)
+	}
+	return "the request does not match the schema of the operation"
+}
+
+// schemaKeyword is the form of a JSON Schema keyword.
+var schemaKeyword = regexp.MustCompile(`^[A-Za-z]+$`)
+
+// requestSchema returns the JSON request body schema of op, or nil.
+func requestSchema(op *openapi3.Operation) *openapi3.Schema {
+	if op == nil || op.RequestBody == nil || op.RequestBody.Value == nil {
+		return nil
+	}
+	media := op.RequestBody.Value.Content.Get("application/json")
+	if media == nil || media.Schema == nil {
+		return nil
+	}
+	return media.Schema.Value
+}
+
+// declaredField returns the longest prefix of pointer whose segments are
+// properties that schema declares, as a JSON pointer. It stops at the first
+// segment that is not, such as a key of a map or an index of an array,
+// which the caller chose, so the result names the field that holds it.
+func declaredField(schema *openapi3.Schema, pointer []string) string {
+	var declared []string
+	for _, segment := range pointer {
+		if schema == nil {
+			break
+		}
+		prop, ok := schema.Properties[segment]
+		if !ok || prop == nil {
+			break
+		}
+		declared = append(declared, segment)
+		schema = prop.Value
+	}
+	return "/" + strings.Join(declared, "/")
+}
+
 func (a *API) createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) http.Handler {
 	return oapimiddleware.OapiRequestValidatorWithOptions(
 		swagger, &oapimiddleware.Options{
@@ -1001,6 +1197,7 @@ func (a *API) createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) 
 					return nil
 				},
 			},
+			ErrorHandlerWithOpts: writeValidationError,
 		},
 	)
 }
@@ -1014,6 +1211,11 @@ func (a *API) buildAuthOptions(mountedAPIPath string) (frontendauth.Options, err
 		pathutil.BuildPublicEndpointPath(mountedAPIPath, "health"),
 		pathutil.BuildPublicEndpointPath(mountedAPIPath, "auth/login"),
 		pathutil.BuildPublicEndpointPath(mountedAPIPath, "auth/setup"),
+		// Served on the local socket of the desktop service only, whatever
+		// the state of the desktop user.
+		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/setup"),
+		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/bind"),
+		pathutil.BuildPublicEndpointPath(mountedAPIPath, "desktop/administrators"),
 	}
 	if a.config.Server.Metrics == config.MetricsAccessPublic {
 		publicPaths = append(publicPaths, pathutil.BuildPublicEndpointPath(mountedAPIPath, "metrics"))
@@ -1067,6 +1269,7 @@ func (a *API) configureBuiltinAuth(authConfig config.Auth, opts *frontendauth.Op
 	if a.authService.HasAPIKeyStore() {
 		opts.APIKeyValidator = a.authService
 	}
+	opts.SocketUser = a.socketUser
 	return nil
 }
 
@@ -1257,7 +1460,7 @@ func (a *API) requireDAGWrite(ctx context.Context) error {
 			return errInsufficientPermissions
 		}
 	}
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return errDAGWritesDisabled
 	}
 	return nil
@@ -1421,7 +1624,11 @@ func mergeAuditSourceDetails(details map[string]any, source *audit.SourceContext
 	put("credential_type", source.CredentialType)
 	put("attribution_class", source.AttributionClass)
 	put("credential_owner_id", source.CredentialOwnerID)
-	put("service_account_id", source.ServiceAccountID)
+	// An entry about a service account names it; the caller's account stays
+	// in subject_id.
+	if _, named := details["service_account_id"]; !named {
+		put("service_account_id", source.ServiceAccountID)
+	}
 	put("requested_workspace", source.RequestedWorkspace)
 	put("resolved_workspace", source.ResolvedWorkspace)
 	put("subject_type", source.SubjectType)

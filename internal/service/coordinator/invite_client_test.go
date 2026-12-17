@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -22,6 +22,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -67,12 +68,13 @@ func (s *inviteServer) RemoveWorker(_ context.Context, req *coordinatorv1.Remove
 }
 
 // memberKind starts a coordinator, or a stand-in for one, on a listener and
-// returns its registry entry.
-type memberKind func(t *testing.T, listener net.Listener) serviceregistry.HostInfo
+// returns its registry entry. last reports that the client tries it after
+// every other member.
+type memberKind func(t *testing.T, listener net.Listener, last bool) serviceregistry.HostInfo
 
 // serving serves service.
 func serving(service coordinatorv1.CoordinatorServiceServer) memberKind {
-	return func(t *testing.T, listener net.Listener) serviceregistry.HostInfo {
+	return func(t *testing.T, listener net.Listener, _ bool) serviceregistry.HostInfo {
 		server := grpc.NewServer()
 		coordinatorv1.RegisterCoordinatorServiceServer(server, service)
 		go func() { _ = server.Serve(listener) }()
@@ -81,15 +83,23 @@ func serving(service coordinatorv1.CoordinatorServiceServer) memberKind {
 	}
 }
 
-// closed listens nowhere, so a call cannot reach it.
-func closed(t *testing.T, listener net.Listener) serviceregistry.HostInfo {
+// closed stands for a coordinator that a call cannot reach. In place of its
+// listener, which it closes unused, it lists an address nothing answers that
+// the client tries before every listener, or after them when last, so it is
+// listed first or last.
+func closed(t *testing.T, listener net.Listener, last bool) serviceregistry.HostInfo {
 	require.NoError(t, listener.Close())
-	return listenerMember(listener)
+	addr := nettest.RefusedAddr
+	if last {
+		addr = nettest.RefusedAddrIPv6
+	}
+	host, port := parseHostPort(addr)
+	return serviceregistry.HostInfo{ID: addr, Host: host, Port: port}
 }
 
 // stalled accepts connections and never answers, so a call waits for a
 // connection that never becomes ready.
-func stalled(t *testing.T, listener net.Listener) serviceregistry.HostInfo {
+func stalled(t *testing.T, listener net.Listener, _ bool) serviceregistry.HostInfo {
 	t.Cleanup(func() { _ = listener.Close() })
 	go func() {
 		for {
@@ -122,7 +132,7 @@ func inviteClientOf(t *testing.T, kinds ...memberKind) coordinator.InviteClient 
 	sort.Slice(listeners, func(i, j int) bool { return listeners[i].Addr().String() < listeners[j].Addr().String() })
 	members := make([]serviceregistry.HostInfo, len(kinds))
 	for i, kind := range kinds {
-		members[i] = kind(t, listeners[i])
+		members[i] = kind(t, listeners[i], i == len(kinds)-1)
 	}
 	cli := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 	t.Cleanup(func() { _ = cli.Cleanup(context.Background()) })

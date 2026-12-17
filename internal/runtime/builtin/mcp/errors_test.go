@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -17,6 +17,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,8 +49,7 @@ func TestProtocolError(t *testing.T) {
 func TestTransportError(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	cfg := f.cfg("echo", nil)
-	f.srv.Close()
+	cfg := f.cfg("echo", map[string]any{"url": "http://" + nettest.RefusedAddr})
 
 	_, err := run(t.Context(), t, cfg)
 	require.Error(t, err)
@@ -476,8 +476,7 @@ func TestPlainValuesLeaveOutputIntact(t *testing.T) {
 func TestEncodedQuerySecretNotInError(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	cfg := f.cfg("echo", map[string]any{"url": f.srv.URL + "/mcp?api_key=q1w2%2Be3r4%3D&token=x9y8+z7w6"})
-	f.srv.Close()
+	cfg := f.cfg("echo", map[string]any{"url": "http://" + nettest.RefusedAddr + "/mcp?api_key=q1w2%2Be3r4%3D&token=x9y8+z7w6"})
 
 	out, err := run(t.Context(), t, cfg)
 	require.Error(t, err)

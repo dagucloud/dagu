@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 var errOAuthAppNotFound = &Error{
@@ -52,6 +53,12 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 		return nil, badConnectionRequest("Request body is required")
 	}
 	provider := connection.Provider(body.Provider)
+	if provider.HoldsModelKey() {
+		return a.createSharedKey(ctx, body)
+	}
+	if body.Preset != nil || body.Protocols != nil || body.ModelsUrl != nil || body.Key != nil {
+		return nil, badConnectionRequest("preset, protocols, modelsUrl, and key are taken only with provider model")
+	}
 	app := &connection.App{
 		Provider:     provider,
 		Kind:         connection.AppKindBYO,
@@ -74,10 +81,13 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 	app.Name = body.Name
 	app.CallbackURI = a.localCallback(ctx, app.ClientType)
 	app.Agent = valueOf(body.Agent)
-	app.Tenant = valueOf(body.Tenant)
 	app.Endpoints = mergeEndpoints(nil, body.Endpoints)
 	app.DisablePKCE = body.Pkce != nil && !*body.Pkce
 	app.TokenAuth = connection.TokenAuth(valueOf(body.TokenAuth))
+	app.AuthorizationParams = valueOf(body.AuthorizationParams)
+	if err := app.CheckAuthorizeQuery(); err != nil {
+		return nil, badConnectionRequest(err.Error())
+	}
 	created, err := a.connectionStore.CreateApp(ctx, app)
 	if err != nil {
 		return nil, connectionWriteError("create OAuth app", err)
@@ -112,6 +122,20 @@ func (a *API) UpdateOAuthApp(ctx context.Context, request api.UpdateOAuthAppRequ
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
 	}
+	current, err := a.connectionStore.GetApp(ctx, request.AppId)
+	if errors.Is(err, connection.ErrAppNotFound) {
+		return nil, errOAuthAppNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read OAuth app: %w", err)
+	}
+	// A shared key never becomes a client, nor a client a shared key.
+	if current.Provider.HoldsModelKey() {
+		return a.updateSharedKey(ctx, current, body)
+	}
+	if body.Protocols != nil || body.ModelsUrl != nil || body.Key != nil {
+		return nil, badConnectionRequest("protocols, modelsUrl, and key are taken only by a shared key")
+	}
 	var (
 		secretChanged bool
 		wasInvalid    bool
@@ -143,15 +167,21 @@ func (a *API) UpdateOAuthApp(ctx context.Context, request api.UpdateOAuthAppRequ
 		if body.Agent != nil {
 			app.Agent = *body.Agent
 		}
-		if body.Tenant != nil {
-			app.Tenant = *body.Tenant
-		}
+		before := app.Endpoints
 		app.Endpoints = mergeEndpoints(app.Endpoints, body.Endpoints)
+		if authorizeURL(before) != authorizeURL(app.Endpoints) {
+			if err := app.CheckAuthorizeQuery(); err != nil {
+				return err
+			}
+		}
 		if body.Pkce != nil {
 			app.DisablePKCE = !*body.Pkce
 		}
 		if body.TokenAuth != nil {
 			app.TokenAuth = connection.TokenAuth(*body.TokenAuth)
+		}
+		if body.AuthorizationParams != nil {
+			app.AuthorizationParams = *body.AuthorizationParams
 		}
 		return nil
 	})
@@ -191,10 +221,25 @@ func (a *API) DeleteOAuthApp(ctx context.Context, request api.DeleteOAuthAppRequ
 	if errors.Is(err, connection.ErrAppNotFound) {
 		return nil, errOAuthAppNotFound
 	}
+	// A connection created after the check above, which the error names
+	// when it is still there.
+	if errors.Is(err, connection.ErrAppInUse) {
+		if usedErr := a.requireAppUnused(ctx, app, "delete it"); usedErr != nil {
+			return nil, usedErr
+		}
+		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: fmt.Sprintf("Shared key %q is in use. Try again", app.Name)}
+	}
+	if errors.Is(err, project.ErrLifecycleBusy) {
+		return nil, projectError(err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to delete OAuth app: %w", err)
 	}
-	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_delete", oauthAppAuditDetails(app, false))
+	details := oauthAppAuditDetails(app, false)
+	if app.Provider.HoldsModelKey() {
+		details = sharedKeyAuditDetails(app)
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_delete", details)
 	return api.DeleteOAuthApp204Response{}, nil
 }
 
@@ -215,16 +260,20 @@ func (a *API) requireAppUnused(ctx context.Context, app *connection.App, action 
 	if len(users) == 0 {
 		return nil
 	}
+	noun := "OAuth app"
+	if app.Provider.HoldsModelKey() {
+		noun = "Shared key"
+	}
 	return &Error{
 		HTTPStatus: http.StatusConflict,
 		Code:       api.ErrorCodeConflict,
-		Message:    fmt.Sprintf("OAuth app %q is used by connections %s. Remove them first to %s", app.Name, strings.Join(users, ", "), action),
+		Message:    fmt.Sprintf("%s %q is used by connections %s. Remove them first to %s", noun, app.Name, strings.Join(users, ", "), action),
 	}
 }
 
 // requireOAuthAppRead allows those who may change the notification
 // settings, developer or above, and those who manage connections in some
-// workspace.
+// workspace, or, while projects are on, in some project.
 func (a *API) requireOAuthAppRead(ctx context.Context) error {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return errConnectionsUnavailable
@@ -233,6 +282,14 @@ func (a *API) requireOAuthAppRead(ctx context.Context) error {
 		return err
 	}
 	user, _ := auth.UserFromContext(ctx)
+	if a.config != nil && a.config.ProjectsEnabled {
+		for _, grant := range user.ProjectGrants {
+			if grant.Role.CanManageAudit() {
+				return nil
+			}
+		}
+		return errInsufficientPermissions
+	}
 	for _, grant := range auth.NormalizeWorkspaceAccess(user.WorkspaceAccess).Grants {
 		if grant.Role.CanManageAudit() {
 			return nil
@@ -249,25 +306,27 @@ func (a *API) requireOAuthAppWrite(ctx context.Context) error {
 }
 
 func toOAuthAppResponse(app *connection.App) api.OAuthApp {
-	return api.OAuthApp{
+	resp := api.OAuthApp{
 		Id:                     app.ID,
 		Name:                   app.Name,
 		Provider:               api.ConnectionProviderName(app.Provider),
-		Kind:                   api.OAuthAppKind(app.Kind),
-		ClientId:               app.ClientID,
-		ClientType:             api.OAuthClientType(app.ClientType),
+		Kind:                   ptrOf(api.OAuthAppKind(app.Kind)),
+		ClientId:               ptrOf(app.ClientID),
+		ClientType:             ptrOf(api.OAuthClientType(app.ClientType)),
 		CallbackUri:            ptrOf(app.CallbackURI),
 		Agent:                  app.Agent,
-		Tenant:                 ptrOf(app.Tenant),
 		Endpoints:              toAppEndpoints(app.Endpoints),
 		Pkce:                   !app.DisablePKCE,
 		TokenAuth:              toTokenAuth(app),
+		AuthorizationParams:    toAuthorizationParams(app.AuthorizationParams),
 		Status:                 api.OAuthAppStatus(app.Status),
 		StatusReason:           ptrOf(app.StatusReason),
 		ClientSecretConfigured: app.ClientSecret != "",
 		CreatedAt:              app.CreatedAt,
 		UpdatedAt:              app.UpdatedAt,
 	}
+	setSharedKeyFields(&resp, app)
+	return resp
 }
 
 // mergeEndpoints returns stored with each URL that e gives in place of
@@ -304,6 +363,22 @@ func toTokenAuth(app *connection.App) *api.OAuthTokenAuth {
 	return &auth
 }
 
+// authorizeURL returns the authorize URL of e, or "".
+func authorizeURL(e *connection.Endpoints) string {
+	if e == nil {
+		return ""
+	}
+	return e.Authorize
+}
+
+func toAuthorizationParams(params map[string]string) *api.OAuthAuthorizationParams {
+	if len(params) == 0 {
+		return nil
+	}
+	out := api.OAuthAuthorizationParams(params)
+	return &out
+}
+
 func toAppEndpoints(e *connection.Endpoints) *api.OAuthAppEndpoints {
 	if e == nil {
 		return nil
@@ -336,6 +411,9 @@ func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]an
 		"pkce":                  !app.DisablePKCE,
 		"token_auth":            string(app.TokenAuth),
 		"client_secret_changed": secretChanged,
+	}
+	if len(app.AuthorizationParams) > 0 {
+		details["authorization_params"] = app.AuthorizationParams
 	}
 	if e := app.Endpoints; e != nil {
 		details["endpoints"] = map[string]string{"authorize": e.Authorize, "token": e.Token, "revoke": e.Revoke, "device": e.Device, "issuer": e.Issuer}

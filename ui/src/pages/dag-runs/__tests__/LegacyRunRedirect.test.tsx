@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { cleanup, render, screen } from '@testing-library/react';
@@ -84,6 +84,24 @@ describe('LegacyRunRedirect', () => {
     ]);
     expect(screen.getByTestId('location')).toHaveTextContent(
       '/dags/nightly?remoteNode=local&run=run-9'
+    );
+  });
+
+  // A notification or incident link names the run's project.
+  it('reads and keeps the project of the link', () => {
+    h.latest = { data: { dagRunDetails: { dagRunId: 'run-9' } } };
+    renderAt('/dag-runs/nightly/latest?project=ops');
+
+    expect(h.calls).toEqual([
+      {
+        params: {
+          path: { name: 'nightly', dagRunId: 'latest' },
+          query: { remoteNode: 'local', project: 'ops' },
+        },
+      },
+    ]);
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      '/dags/nightly?remoteNode=local&run=run-9&project=ops'
     );
   });
 

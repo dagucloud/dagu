@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aqua
@@ -250,5 +250,33 @@ func TestRenderLocalRegistryPaths(t *testing.T) {
 				require.ErrorContains(t, err, "absolute path")
 			}
 		})
+	}
+}
+
+func TestRenderConfigInferredNodeWithCustomRegistry(t *testing.T) {
+	t.Parallel()
+	for _, registry := range []*ir.ToolRegistry{
+		{Type: "local", Path: "/etc/dagu/aqua-registry.yaml"},
+		{Type: "github_content", RepoOwner: "example", RepoName: "registry", Ref: "v1", Path: "registry.yaml"},
+	} {
+		alias := ir.HarnessSkillRegistry(registry)
+		cfg := &ir.ToolConfig{
+			Registry: registry,
+			Packages: []ir.ToolPackage{
+				{Package: "example/tool", Version: "v1.0.0"},
+				{Package: "nodejs/node", Version: ir.HarnessSkillNodeVersion, Registry: alias},
+			},
+		}
+		data, err := RenderConfig(cfg)
+		require.NoError(t, err)
+		var parsed aquaconfig.Config
+		require.NoError(t, yaml.Unmarshal(data, &parsed))
+		require.Len(t, parsed.Registries, 2)
+		require.Contains(t, parsed.Registries, alias)
+		assert.Equal(t, ir.DefaultAquaStandardRegistryRef, parsed.Registries[alias].Ref)
+		assert.Equal(t, "aquaproj", parsed.Registries[alias].RepoOwner)
+		assert.NotEqual(t, alias, parsed.Packages[0].Registry)
+		assert.Equal(t, alias, parsed.Packages[1].Registry)
+		assert.Empty(t, cfg.Packages[0].Registry)
 	}
 }

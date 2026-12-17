@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -22,6 +22,7 @@ import (
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -236,7 +237,7 @@ func TestDAGChangeInputValidation(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			input, changeErr := parseChangeToolInput(json.RawMessage(test.input))
+			input, changeErr := parseChangeToolInput(json.RawMessage(test.input), false)
 			if test.wantField == "" {
 				require.Nil(t, changeErr)
 				require.Equal(t, changeModePreview, input.Mode)
@@ -391,7 +392,9 @@ func TestProfileScopedScheduleWarning(t *testing.T) {
 
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
-	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil)
+	cfg := &config.Config{}
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
+	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
 	session := connectTestClient(t, ctx, NewServer(api))
 
 	result := callTool(t, ctx, session, toolChange, changeInput{
@@ -432,14 +435,14 @@ func TestRetryRequiresStepNameForIncludeDownstream(t *testing.T) {
 
 	_, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"retry","name":"example","dagRunId":"run-1","includeDownstream":true}`,
-	))
+	), false)
 	require.NotNil(t, executeErr)
 	require.Equal(t, executeErrorInvalidToolInput, executeErr.Code)
 	require.Equal(t, executeFieldStepName, executeErr.Field)
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"retry","name":"example","dagRunId":"run-1","stepName":"build","includeDownstream":true}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.True(t, input.IncludeDownstream)
 
@@ -497,7 +500,7 @@ func TestExecuteInputValidation(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, executeErr := parseExecuteToolInput(json.RawMessage(test.input))
+			_, executeErr := parseExecuteToolInput(json.RawMessage(test.input), false)
 			require.NotNil(t, executeErr)
 			require.Equal(t, executeErrorInvalidToolInput, executeErr.Code)
 			require.Equal(t, test.wantField, executeErr.Field)
@@ -510,32 +513,32 @@ func TestExecuteInputDefaultsAndParams(t *testing.T) {
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"start","name":"etl","params":{"TARGET":"orders","LIMIT":10}}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, executeTargetTypeDAG, input.TargetType)
 	require.JSONEq(t, `{"TARGET":"orders","LIMIT":10}`, input.Params)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"start","name":"etl","params":"  KEY=value  "}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, "KEY=value", input.Params)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"retry","name":"etl","dagRunId":"run-1","params":"  "}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Empty(t, input.Params)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"enqueue","name":"inline","spec":"steps: []"}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, executeTargetTypeInlineSpec, input.TargetType)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"stop","name":"etl","dagRunId":"run-1"}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, executeTargetTypeRun, input.TargetType)
 }
@@ -577,7 +580,7 @@ func TestExecuteToolSupportsProfile(t *testing.T) {
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"enqueue","name":"etl","profile":"  parent-example  "}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, "parent-example", input.Profile)
 
@@ -634,6 +637,49 @@ func TestExecuteLaunchHandlersForwardProfile(t *testing.T) {
 			require.Equal(t, executeErrorResourceNotFound, output["code"], "%s %s", action, target["targetType"])
 			require.Equal(t, "runtime profile missing not found", output["message"], "%s %s", action, target["targetType"])
 		}
+	}
+}
+
+// While the service admits no run, a start, an enqueue, or a retry returns
+// the message that the API refuses it with, for stored DAGs and inline specs
+// alike.
+func TestExecuteRefusedWhileAdmissionClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	require.NoError(t, dagStore.Create(ctx, "held", []byte("name: held\nsteps:\n  - run: echo hello\n")))
+	cfg := &config.Config{}
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true, config.PermissionWriteDAGs: true}
+	gate := new(intake.Gate)
+	gate.Close("Dagu is stopping and admits no new runs")
+	api := frontendapi.New(
+		dagStore,
+		testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{}),
+		nil,
+		nil,
+		runtime.Manager{},
+		cfg,
+		nil,
+		nil,
+		prometheus.NewRegistry(),
+		nil,
+		frontendapi.WithAdmission(gate),
+	)
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	for _, arguments := range []map[string]any{
+		{"action": executeActionStart, "targetType": executeTargetTypeDAG, "name": "held"},
+		{"action": executeActionEnqueue, "targetType": executeTargetTypeDAG, "name": "held"},
+		{"action": executeActionStart, "targetType": executeTargetTypeInlineSpec, "name": "inline", "spec": "steps:\n  - run: echo hello\n"},
+		{"action": executeActionEnqueue, "targetType": executeTargetTypeInlineSpec, "name": "inline", "spec": "steps:\n  - run: echo hello\n"},
+		{"action": executeActionRetry, "name": "held", "dagRunId": "run-1"},
+	} {
+		result := callTool(t, ctx, session, toolExecute, arguments)
+		require.True(t, result.IsError, "%v", arguments)
+		output := structuredMap(t, result)
+		require.Equal(t, executeErrorResourceUnavailable, output["code"], "%v", arguments)
+		require.Equal(t, "Dagu is stopping and admits no new runs", output["message"], "%v", arguments)
 	}
 }
 
@@ -737,7 +783,7 @@ func TestServerExposesStepLogResource(t *testing.T) {
 
 	const expectedURI = "dagu://runs/demo%20dag/run%2F1/steps/build%2Foutput/logs"
 	require.Equal(t, expectedURI, stepLogURI("demo dag", "run/1", "build/output"))
-	input, readErr := parseReadResourceURI(expectedURI)
+	input, readErr := parseReadResourceURI(expectedURI, false)
 	require.Nil(t, readErr)
 	require.Equal(t, readTargetStepLog, input.Target)
 	require.Equal(t, "demo dag", input.Name)
@@ -749,7 +795,7 @@ func TestServerExposesStepLogResource(t *testing.T) {
 		"name":"demo dag",
 		"dagRunId":"run/1",
 		"stepName":"build/output"
-	}`))
+	}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, expectedURI, input.URI)
 }
@@ -759,7 +805,7 @@ func TestStepLogQueryValidation(t *testing.T) {
 
 	valid := []string{"tail=10000", "head=10000", "offset=10001&limit=10000", "limit=10", "stream=stderr", "tail=5&stream=stdout"}
 	for _, query := range valid {
-		input, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?" + query)
+		input, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?"+query, false)
 		require.Nil(t, readErr, query)
 		require.Equal(t, readTargetStepLog, input.Target)
 		require.Equal(t, query, input.Query)
@@ -778,7 +824,7 @@ func TestStepLogQueryValidation(t *testing.T) {
 		"unknown=1",
 	}
 	for _, query := range invalid {
-		_, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?" + query)
+		_, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?"+query, false)
 		require.NotNil(t, readErr, query)
 		require.Equal(t, readErrorInvalidResourceURI, readErr.Code, query)
 	}
@@ -789,7 +835,7 @@ func TestStepLogQueryValidation(t *testing.T) {
 		"dagRunId":"run-1",
 		"stepName":"main",
 		"query":"tail=25&stream=stderr"
-	}`))
+	}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, "dagu://runs/demo/run-1/steps/main/logs?tail=25&stream=stderr", input.URI)
 
@@ -818,7 +864,7 @@ func TestReadToolValidatesDAGQuery(t *testing.T) {
 			payload, err := json.Marshal(readInput{Target: readTargetDAGs, Query: test.query})
 			require.NoError(t, err)
 
-			input, readErr := parseReadToolInput(payload)
+			input, readErr := parseReadToolInput(payload, false)
 			if test.wantError {
 				require.NotNil(t, readErr)
 				require.Equal(t, readErrorInvalidToolInput, readErr.Code)
@@ -905,7 +951,7 @@ func TestHTTPHandlerEndsASessionlessCallWithItsRequest(t *testing.T) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		newHTTPHandler(server, sseHeartbeatInterval).ServeHTTP(httptest.NewRecorder(), req)
+		newHTTPHandler(server, sseHeartbeatInterval, sessionIdleTimeout).ServeHTTP(httptest.NewRecorder(), req)
 	}()
 
 	select {
@@ -1374,26 +1420,89 @@ func TestReadToolNotFoundSuggestsCloseDAGNames(t *testing.T) {
 	require.Equal(t, []any{"nightly-report"}, details["didYouMean"])
 }
 
+// A run that is stored but holds no status yet exists, so reading it or
+// acting on it is unavailable. Only a run that is not stored is not found.
+func TestRunWithoutStatusIsUnavailable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	cfg.Paths.DAGRunsDir = filepath.Join(dataDir, "dag-runs")
+	cfg.Paths.ProcDir = filepath.Join(dataDir, "proc")
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	runs := persisfile.NewDAGRunRepository(cfg)
+	procs := persisfile.NewProcRepository(cfg)
+	dags := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	api := frontendapi.New(dags, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	create := func(name, runID string, root ir.DAGRunRef, write bool) {
+		dag := &ir.DAG{Name: name}
+		attempt, err := runs.CreateAttempt(ctx, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		if write {
+			status := ir.InitialStatus(dag)
+			status.DAGRunID = runID
+			status.AttemptID = attempt.ID()
+			status.Status = ir.Succeeded
+			require.NoError(t, attempt.Write(ctx, status))
+		}
+		require.NoError(t, attempt.Close(ctx))
+	}
+	create("parent_dag", "parent", ir.DAGRunRef{}, true)
+	create("parent_dag", "sub", ir.NewDAGRunRef("parent_dag", "parent"), false)
+	create("statusless_dag", "only", ir.DAGRunRef{}, false)
+
+	for _, tc := range []struct {
+		input readInput
+		want  string
+	}{
+		{readInput{Target: readTargetRun, Name: "statusless_dag", DAGRunID: "only"}, readErrorResourceUnavailable},
+		{readInput{Target: readTargetRun, Name: "statusless_dag", DAGRunID: "latest"}, readErrorResourceUnavailable},
+		{readInput{Target: readTargetRun, Name: "parent_dag", DAGRunID: "parent", SubRunID: "sub"}, readErrorResourceUnavailable},
+		{readInput{Target: readTargetRun, Name: "parent_dag", DAGRunID: "absent"}, readErrorResourceNotFound},
+		{readInput{Target: readTargetRun, Name: "never_ran", DAGRunID: "latest"}, readErrorResourceNotFound},
+		{readInput{Target: readTargetRun, Name: "parent_dag", DAGRunID: "parent", SubRunID: "absent"}, readErrorResourceNotFound},
+	} {
+		result := callTool(t, ctx, session, toolRead, tc.input)
+		require.True(t, result.IsError, tc.input)
+		output := structuredMap(t, result)
+		require.Equal(t, tc.want, output["code"], tc.input)
+		if tc.want == readErrorResourceUnavailable {
+			require.NotContains(t, output["message"], "not found", tc.input)
+		}
+	}
+
+	result := callTool(t, ctx, session, toolExecute, map[string]any{
+		"action": executeActionRetry, "targetType": executeTargetTypeRun, "name": "statusless_dag", "dagRunId": "only",
+	})
+	require.True(t, result.IsError)
+	require.Equal(t, executeErrorResourceUnavailable, structuredMap(t, result)["code"])
+}
+
 func TestDAGSearchInputValidation(t *testing.T) {
 	t.Parallel()
 
-	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"postgres","limit":10}`))
+	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"postgres","limit":10}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, readTargetDAGSearch, input.Target)
 	require.Equal(t, "postgres", input.Search)
 	require.Equal(t, "all", input.Workspace)
 	require.Equal(t, 10, input.Limit)
 
-	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search"}`))
+	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search"}`), false)
 	require.NotNil(t, readErr)
 	require.Equal(t, readErrorInvalidToolInput, readErr.Code)
 	require.Equal(t, readFieldSearch, readErr.Field)
 
-	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","prefix":"guides"}`))
+	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","prefix":"guides"}`), false)
 	require.NotNil(t, readErr)
 	require.Equal(t, readFieldPrefix, readErr.Field)
 
-	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","query":"page=1"}`))
+	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","query":"page=1"}`), false)
 	require.NotNil(t, readErr)
 	require.Equal(t, readFieldQuery, readErr.Field)
 }
@@ -2006,7 +2115,7 @@ func TestForeachResourceURIs(t *testing.T) {
 		{uri: addr.subRunAddress("child").foreachItemsURI("each"), target: readTargetForeachItems, subRunID: "child", linkName: "sub_dag_run_foreach_items", queryAllow: true},
 		{uri: addr.subRunAddress("child").foreachStepLogURI("each", "0", "body"), target: readTargetStepLog, subRunID: "child", item: "0", bodyStep: "body", linkName: "sub_dag_run_foreach_step_log", queryAllow: true},
 	} {
-		input, readErr := parseReadResourceURI(tc.uri)
+		input, readErr := parseReadResourceURI(tc.uri, false)
 		require.Nil(t, readErr, tc.uri)
 		require.Equal(t, tc.target, input.Target, tc.uri)
 		require.Equal(t, "demo dag", input.Name)
@@ -2021,19 +2130,19 @@ func TestForeachResourceURIs(t *testing.T) {
 		require.Len(t, links, 1)
 		require.Equal(t, tc.linkName, links[0].name)
 
-		_, readErr = parseReadResourceURI(tc.uri + "?page=2")
+		_, readErr = parseReadResourceURI(tc.uri+"?page=2", false)
 		require.Equal(t, tc.queryAllow && tc.target == readTargetForeachItems, readErr == nil, tc.uri)
 	}
 
 	// Target mode builds the same URIs and insists on item and bodyStepName together.
-	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"foreach_items","name":"demo dag","dagRunId":"run/1","stepName":"each","query":"status=failed&perPage=10"}`))
+	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"foreach_items","name":"demo dag","dagRunId":"run/1","stepName":"each","query":"status=failed&perPage=10"}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, addr.foreachItemsURI("each")+"?status=failed&perPage=10", input.URI)
 	query := foreachItemsQuery(input.Query)
 	require.Equal(t, "failed", query.Status)
 	require.Equal(t, 10, query.PerPage)
 
-	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"step_log","name":"demo dag","dagRunId":"run/1","stepName":"each","item":"0","bodyStepName":"body step"}`))
+	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"step_log","name":"demo dag","dagRunId":"run/1","stepName":"each","item":"0","bodyStepName":"body step"}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, addr.foreachStepLogURI("each", "0", "body step"), input.URI)
 
@@ -2046,7 +2155,7 @@ func TestForeachResourceURIs(t *testing.T) {
 		`{"target":"foreach_items","name":"demo","dagRunId":"run-1","stepName":"each","query":"perPage=501"}`,
 		`{"target":"run","name":"demo","dagRunId":"run-1","item":"0"}`,
 	} {
-		_, readErr := parseReadToolInput(json.RawMessage(raw))
+		_, readErr := parseReadToolInput(json.RawMessage(raw), false)
 		require.NotNil(t, readErr, raw)
 		require.Equal(t, readErrorInvalidToolInput, readErr.Code, raw)
 	}

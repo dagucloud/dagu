@@ -11,27 +11,28 @@ COPY ui/package.json ui/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY ui/ ./
 RUN pnpm build
+# The third-party notices of dagu take their web UI part from the UI's
+# dependencies.
+COPY scripts/notices/ /notices/
+RUN apk add --no-cache jq && sh /notices/generate.sh ui . /notices/web-ui.txt
 
 # Stage 2: Go Builder
-FROM --platform=$TARGETPLATFORM golang:1.27.4 AS go-builder
+FROM --platform=$TARGETPLATFORM golang:1.27.5 AS go-builder
 ARG LDFLAGS
 ARG TARGETOS
 ARG TARGETARCH
-RUN if ! command -v g++ >/dev/null; then \
-      apt-get update && \
-      apt-get install -y --no-install-recommends g++ && \
-      rm -rf /var/lib/apt/lists/*; \
-    fi
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=ui-builder /app/dist/ ./internal/service/frontend/assets/
-RUN CGO_ENABLED=1 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -tags netgo,osusergo -ldflags="${LDFLAGS} -linkmode=external -extldflags=-static" -o ./bin/dagu ./cmd
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -ldflags="${LDFLAGS}" -o ./bin/dagu ./cmd
+COPY --from=ui-builder /notices/web-ui.txt /tmp/web-ui-notices.txt
+RUN sh scripts/notices/generate.sh dagu ./bin/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
 
 # Stage 3: Final Image
-FROM --platform=$TARGETPLATFORM ubuntu:24.04
+FROM --platform=$TARGETPLATFORM ubuntu:26.04
 
 ARG USER="dagu"
 ARG USER_UID=1000
@@ -90,6 +91,7 @@ RUN set -eux; \
     ln -sf /usr/bin/tini /usr/local/bin/tini
 
 COPY --from=go-builder /app/bin/dagu /usr/local/bin/
+COPY --from=go-builder /app/bin/THIRD-PARTY-NOTICES.txt /usr/share/doc/dagu/
 COPY ./entrypoint.sh /entrypoint.sh
 
 RUN set -eux; \
@@ -107,12 +109,11 @@ RUN set -eux; \
                "${USER}") && \
     chmod +x /entrypoint.sh
 
-# Create user and set permissions
+# Create user and set permissions. The original sudo replaces sudo-rs,
+# which ignores the -E that entrypoint.sh relies on to keep DAGU_* settings.
 RUN set -eux; \
-    { \
-        echo 'dagu ALL=(ALL) NOPASSWD:ALL'; \
-        echo 'Defaults:dagu !requiretty'; \
-    } > /etc/sudoers.d/99-dagu && \
+    update-alternatives --set sudo /usr/bin/sudo.ws && \
+    echo 'dagu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/99-dagu && \
     chmod 0440 /etc/sudoers.d/99-dagu && \
     visudo -cf /etc/sudoers.d/99-dagu
 
@@ -121,7 +122,7 @@ RUN userdel -f ubuntu || true
 
 # Create the DAGU_HOME directory and set permissions
 RUN mkdir -p "${DAGU_HOME}" && \
-    chown -R "${USER_UID}:${USER_GID}" "${DAGU_HOME}" && \
+    chown "${USER_UID}:${USER_GID}" "${DAGU_HOME}" && \
     chmod 755 "${DAGU_HOME}"
 
 WORKDIR /home/${USER}

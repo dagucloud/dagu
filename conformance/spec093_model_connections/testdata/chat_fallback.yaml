@@ -1,0 +1,17 @@
+working_dir: .
+labels: [workspace=ops]
+env:
+  - LLM_BASE_URL: ${LLM_BASE_URL}
+steps:
+  - name: first
+    run: echo executed > executed.txt
+  - name: summarize
+    action: chat.completion
+    with:
+      prompt: Summarize the release notes.
+      model:
+        - connection: anthropic-main
+          name: claude-sonnet-4-6
+        - provider: local
+          name: test-model
+          base_url: $LLM_BASE_URL

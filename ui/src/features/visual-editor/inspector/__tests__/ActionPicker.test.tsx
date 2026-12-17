@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -50,19 +50,23 @@ describe('ActionPicker', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
-  it('moves with the arrow keys and picks with Enter', () => {
+  it('opens on the current entry, moves with the arrow keys and picks with Enter', () => {
     const onPick = setup();
     open();
     const search = screen.getByRole('combobox');
-    fireEvent.keyDown(search, { key: 'ArrowDown' });
-    fireEvent.keyDown(search, { key: 'ArrowDown' });
-    fireEvent.keyDown(search, { key: 'ArrowUp' });
     expect(screen.getAllByRole('option')[1]).toHaveAttribute(
       'aria-selected',
       'true'
     );
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'ArrowUp' });
+    expect(screen.getAllByRole('option')[2]).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
     fireEvent.keyDown(search, { key: 'Enter' });
-    expect(onPick).toHaveBeenCalledWith(catalogSample[1]);
+    expect(onPick).toHaveBeenCalledWith(catalogSample[2]);
   });
 
   // The keys of an input method confirm or cancel its text.
@@ -74,12 +78,12 @@ describe('ActionPicker', () => {
     fireEvent.keyDown(search, { key: 'Enter', isComposing: true });
     fireEvent.keyDown(search, { key: 'Escape', isComposing: true });
     expect(onPick).not.toHaveBeenCalled();
-    expect(screen.getAllByRole('option')[0]).toHaveAttribute(
+    expect(screen.getAllByRole('option')[1]).toHaveAttribute(
       'aria-selected',
       'true'
     );
     fireEvent.keyDown(search, { key: 'Enter' });
-    expect(onPick).toHaveBeenCalledWith(catalogSample[0]);
+    expect(onPick).toHaveBeenCalledWith(catalogSample[1]);
   });
 
   it('closes with Escape without a pick', () => {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -376,7 +376,7 @@ func (a *API) requireDAGWriteForWorkspace(ctx context.Context, workspaceName str
 	if err := a.requireWorkspaceWrite(ctx, workspaceName); err != nil {
 		return err
 	}
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return errDAGWritesDisabled
 	}
 	return nil

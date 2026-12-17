@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec107_connections_test
@@ -6,7 +6,10 @@ package spec107_connections_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +115,81 @@ func TestConnectionCLI(t *testing.T) {
 	removeApp := dagu.RunWithEnv(env, "connection", "apps", "remove", "work")
 	removeApp.ExpectExitCode(0)
 	require.Contains(t, removeApp.Stdout(), "OAuth app work (")
+}
+
+// add model reads a model connection's key from stdin, show and list
+// print its preset, origin, and when the key was set, and rotate replaces
+// the key, read from stdin again (Spec 107 §CLI, Spec 093 §Credentials).
+// test reads the connection's models from its provider with the key
+// (Spec 093 §Models List). No output holds either key.
+func TestModelConnectionCLI(t *testing.T) {
+	t.Parallel()
+	const (
+		firstKey   = "sk-conformance-first"
+		rotatedKey = "sk-conformance-rotated"
+	)
+	// The provider lists one model to the first key only, so test passes
+	// only when its read sent that key.
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer "+firstKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"llama-4"}]}`)
+	}))
+	defer provider.Close()
+
+	_, home, store := newHome(t)
+	dagu := harness.NewRunner(t)
+	port := harness.FreePort(t)
+	env := append(home, "DAGU_AUTH_MODE=none", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port))
+	server := dagu.StartWithEnv(env, "server")
+	defer server.Stop()
+	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
+
+	noKey := func(result *harness.Result) {
+		t.Helper()
+		result.ExpectStdoutNotContains(firstKey, rotatedKey)
+		result.ExpectStderrNotContains(firstKey, rotatedKey)
+	}
+	add := dagu.RunWithStdin(env, strings.NewReader(firstKey+"\n"), "connection", "add", "model", "local-llm",
+		"--preset", "vllm", "--base-url", "openai-chat="+provider.URL+"/v1", "--key-stdin")
+	add.ExpectExitCode(0)
+	noKey(add)
+	require.Contains(t, add.Stdout(), "Added model connection local-llm.")
+
+	for _, read := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"connection", "show", "local-llm"}, []string{"Preset:", "vllm", provider.URL + " (bearer)", "Key:", "set at"}},
+		{[]string{"connection", "list"}, []string{"local-llm", "openai-chat=" + provider.URL, "every model"}},
+	} {
+		result := dagu.RunWithEnv(env, read.args...)
+		result.ExpectExitCode(0)
+		noKey(result)
+		for _, want := range read.want {
+			require.Contains(t, result.Stdout(), want, read.args)
+		}
+	}
+
+	test := dagu.RunWithEnv(env, "connection", "test", "local-llm")
+	test.ExpectExitCode(0)
+	noKey(test)
+	require.Contains(t, test.Stdout(), "ok")
+
+	rotate := dagu.RunWithStdin(env, strings.NewReader(rotatedKey+"\n"), "connection", "rotate", "local-llm", "--key-stdin")
+	rotate.ExpectExitCode(0)
+	noKey(rotate)
+	require.Contains(t, rotate.Stdout(), "Replaced the key of connection local-llm.")
+
+	ctx := context.Background()
+	conn, err := store.Get(ctx, connection.Key{Workspace: secret.GlobalWorkspace, Name: "local-llm"})
+	require.NoError(t, err)
+	state, err := store.TokenState(ctx, conn)
+	require.NoError(t, err)
+	require.NotNil(t, state.ModelCredential)
+	require.Equal(t, rotatedKey, state.ModelCredential.Key)
 }
 
 func waitForListener(t *testing.T, process *harness.Process, address string) {

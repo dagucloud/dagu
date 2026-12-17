@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
@@ -221,6 +221,13 @@ func NewWorker(
 	return w
 }
 
+// projectsEnabled reports whether the worker has projects on. Such a worker
+// runs the tasks of every project, and takes tasks only from coordinators
+// that serve every project.
+func (w *Worker) projectsEnabled() bool {
+	return w.cfg != nil && w.cfg.ProjectsEnabled
+}
+
 // Start begins the worker's operation, launching multiple polling goroutines.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
@@ -238,6 +245,11 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	// This context is cancelled when either the parent context is done OR Stop() is called
 	internalCtx, cancel := context.WithCancel(ctx)
 	internalCtx = opencodehost.WithHost(internalCtx, w.openCodeHost)
+	if w.cfg != nil {
+		// Each run executes with the configuration of the worker, also when
+		// the caller's context carries none, as an embedded worker's.
+		internalCtx = config.WithConfig(internalCtx, w.cfg)
+	}
 	w.stopCancel = cancel
 	w.stopDone = make(chan struct{})
 	// Stop() ends polling first so that running tasks can finish before
@@ -311,6 +323,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			}
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
+			poller.projects = w.projectsEnabled()
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -1085,6 +1098,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		ConnectionTokens:    true,
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 		Environment:         coordinator.ProcessEnvironment(),
+		Projects:            w.projectsEnabled(),
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

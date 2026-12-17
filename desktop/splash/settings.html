@@ -1,0 +1,260 @@
+<!doctype html>
+<!--
+Copyright The Dagu Authors
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-i18n="settings.title">Dagu Desktop Settings</title>
+    <link rel="stylesheet" href="settings.css" />
+    <script src="i18n.js" defer></script>
+    <script src="panel.js" defer></script>
+    <script src="settings.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header class="row">
+        <h1 data-i18n="settings.heading">Desktop settings</h1>
+        <span id="availability" hidden></span>
+      </header>
+      <fieldset id="controls" disabled>
+        <section>
+          <h2 data-i18n="settings.language">Language</h2>
+          <div class="group">
+            <div class="row">
+              <label for="language"><span data-i18n="settings.displayLanguage">Display language</span><span class="hint" data-i18n="settings.languageHint">The language of Dagu Desktop and of its window.</span></label>
+              <select id="language">
+                <option value="en" lang="en">English</option>
+                <option value="ja" lang="ja">日本語</option>
+                <option value="zh-CN" lang="zh-CN">简体中文</option>
+                <option value="de" lang="de">Deutsch</option>
+                <option value="fr" lang="fr">Français</option>
+              </select>
+            </div>
+          </div>
+        </section>
+        <section id="profile-section" hidden>
+          <h2 data-i18n="settings.profile">Profile</h2>
+          <div class="group">
+            <div>
+              <div class="row">
+                <div>
+                  <h3 id="profile-name"></h3>
+                  <p class="hint" id="profile-hint"></p>
+                </div>
+                <button type="button" id="switch-profile"></button>
+              </div>
+              <dl id="profile-folders">
+                <dt data-i18n="settings.configFile">Config file</dt>
+                <dd class="value">
+                  <code id="config-file"></code>
+                  <button type="button" class="copy" title="Copy path" data-i18n-title="settings.copyPath" hidden></button>
+                  <button type="button" class="reveal" data-reveal="configFile" hidden></button>
+                </dd>
+                <dt data-i18n="settings.workflowFolder">Workflow folder</dt>
+                <dd class="value">
+                  <code id="dags-dir"></code>
+                  <button type="button" class="copy" title="Copy path" data-i18n-title="settings.copyPath" hidden></button>
+                  <button type="button" class="reveal" data-reveal="dagsDir" hidden></button>
+                </dd>
+                <dt data-i18n="welcome.dataFolder">Data folder</dt>
+                <dd class="value">
+                  <code id="data-dir"></code>
+                  <button type="button" class="copy" title="Copy path" data-i18n-title="settings.copyPath" hidden></button>
+                  <button type="button" class="reveal" data-reveal="dataDir" hidden></button>
+                </dd>
+              </dl>
+            </div>
+          </div>
+          <p class="hint" data-i18n="settings.profileHint">Switching restarts Dagu. Active runs continue.</p>
+        </section>
+
+        <section>
+          <h2 data-i18n="settings.startup">Startup</h2>
+          <div class="group" id="startup">
+            <label class="row">
+              <span><span data-i18n="settings.launchAtLogin">Launch at login</span><span class="hint" data-i18n="settings.launchAtLoginHint">Open Dagu Desktop when you sign in.</span></span>
+              <input type="checkbox" class="switch" id="launch-at-login" />
+            </label>
+            <label class="row">
+              <span><span data-i18n="settings.startMinimized">Start minimized</span><span class="hint" id="minimized-hint"></span></span>
+              <input type="checkbox" class="switch" id="start-minimized" />
+            </label>
+          </div>
+        </section>
+
+        <section id="notifications-section" hidden>
+          <h2 data-i18n="notifications.heading">Notifications</h2>
+          <div class="group" id="notified">
+            <div class="row">
+              <div>
+                <h3 data-i18n="notifications.desktop">Desktop notifications</h3>
+                <p class="hint" id="notifications-hint"></p>
+              </div>
+              <button type="button" id="notifications" aria-describedby="notifications-hint" hidden></button>
+            </div>
+            <label class="row">
+              <span><span data-i18n="notifications.failed">Failed</span><span class="hint" data-i18n="notifications.failedHint">A run fails.</span></span>
+              <input type="checkbox" class="switch" data-status="failed" />
+            </label>
+            <label class="row">
+              <span><span data-i18n="notifications.waiting">Waiting for approval</span><span class="hint" data-i18n="notifications.waitingHint">A run waits for your approval.</span></span>
+              <input type="checkbox" class="switch" data-status="waiting" />
+            </label>
+            <label class="row">
+              <span><span data-i18n="notifications.rejected">Rejected</span><span class="hint" data-i18n="notifications.rejectedHint">An approval is rejected, which ends the run.</span></span>
+              <input type="checkbox" class="switch" data-status="rejected" />
+            </label>
+            <label class="row">
+              <span><span data-i18n="notifications.aborted">Aborted</span><span class="hint" data-i18n="notifications.abortedHint">A run is stopped before it ends.</span></span>
+              <input type="checkbox" class="switch" data-status="aborted" />
+            </label>
+            <label class="row">
+              <span><span data-i18n="notifications.partiallySucceeded">Partially succeeded</span><span class="hint" data-i18n="notifications.partiallySucceededHint">Some steps of a run fail, and the rest succeed.</span></span>
+              <input type="checkbox" class="switch" data-status="partiallySucceeded" />
+            </label>
+            <label class="row">
+              <span><span data-i18n="notifications.succeeded">Succeeded</span><span class="hint" data-i18n="notifications.succeededHint">A run succeeds.</span></span>
+              <input type="checkbox" class="switch" data-status="succeeded" />
+            </label>
+            <div id="muted">
+              <h3 data-i18n="notifications.muted" tabindex="-1">Muted</h3>
+              <p class="hint" id="muted-hint"></p>
+            </div>
+            <!-- A row for each muted workflow and workspace follows. -->
+          </div>
+        </section>
+
+        <section>
+          <h2 data-i18n="settings.keyboard">Keyboard</h2>
+          <div class="group">
+            <div class="row">
+              <div>
+                <h3 data-i18n="settings.shortcuts">Keyboard shortcuts</h3>
+                <p class="hint" data-i18n="settings.shortcutsHint">Change the shortcuts of the Dagu window.</p>
+              </div>
+              <button type="button" id="show-shortcuts" data-i18n="settings.customize">Customize…</button>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <h2 data-i18n="settings.localService">Local service</h2>
+          <div class="group">
+            <div class="row">
+              <div>
+                <h3 data-i18n="settings.scheduledRuns">Scheduled runs</h3>
+                <p class="hint" id="schedule-hint"></p>
+              </div>
+              <button type="button" id="schedules" aria-describedby="schedule-hint" disabled>Pause Schedules</button>
+            </div>
+
+            <form id="port-form">
+              <div class="row">
+                <div>
+                  <label for="port" data-i18n="settings.webPort">Web port</label>
+                  <div class="value">
+                    <code id="url"></code>
+                    <button type="button" class="copy" title="Copy web address" data-i18n-title="settings.copyWebAddress" hidden></button>
+                  </div>
+                </div>
+                <div class="actions">
+                  <input id="port" type="number" min="1" max="65535" required aria-describedby="port-hint" />
+                  <button type="submit" class="primary" id="save-port" disabled data-i18n="settings.save">Save</button>
+                </div>
+              </div>
+              <p class="hint" id="port-hint" hidden></p>
+            </form>
+
+            <div class="row" id="sign-in-section" hidden>
+              <div>
+                <h3 data-i18n="settings.browserSignIn">Browser sign-in</h3>
+                <p class="hint" id="sign-in"></p>
+              </div>
+              <div class="actions">
+                <button type="button" id="show-browser-password" hidden data-i18n="settings.showPassword">Show password…</button>
+                <button type="button" id="change-browser-password" hidden data-i18n="settings.setNewPasswordButton">Set new password…</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="row">
+                <label for="coordinator"><span data-i18n="settings.coordinator">Coordinator</span><span class="hint" data-i18n="settings.coordinatorHint">Connect workers on this computer.</span></label>
+                <div class="actions">
+                  <button type="button" id="show-peer-token" data-i18n="settings.showPeerToken">Show peer token…</button>
+                  <input type="checkbox" class="switch" id="coordinator" />
+                </div>
+              </div>
+              <div id="worker-details" hidden>
+                <dl>
+                  <dt data-i18n="settings.address">Address</dt>
+                  <dd class="value">
+                    <code id="coordinator-address"></code>
+                    <button type="button" class="copy" title="Copy coordinator address" data-i18n-title="settings.copyCoordinatorAddress" hidden></button>
+                  </dd>
+                  <dt data-i18n="settings.caCertificate">CA certificate</dt>
+                  <dd class="value">
+                    <code id="ca-file"></code>
+                    <button type="button" class="copy" title="Copy certificate path" data-i18n-title="settings.copyCertificatePath" hidden></button>
+                  </dd>
+                </dl>
+              </div>
+            </div>
+          </div>
+          <p class="hint" data-i18n="settings.restartHint">Port and coordinator changes restart Dagu. Active runs continue.</p>
+        </section>
+
+        <section id="tools" hidden>
+          <h2 data-i18n="settings.developerTools">Developer tools</h2>
+          <div class="group">
+            <div class="row" id="cli-section" hidden>
+              <div>
+                <h3 data-i18n="panel.commandLine">Command line</h3>
+                <p class="hint" data-i18n-html="panel.commandLineHint">Use <code>dagu</code> in a terminal with this profile.</p>
+              </div>
+              <button type="button" id="install-cli" data-i18n="panel.installCli">Install CLI…</button>
+            </div>
+
+            <form id="mcp-form" hidden>
+              <div class="row">
+                <h3><span data-i18n="settings.mcpClient">MCP client</span><span class="hint" id="client-count"></span></h3>
+                <div class="actions">
+                  <select id="mcp-client" aria-label="Client" data-i18n-aria-label="settings.client"></select>
+                  <select id="mcp-role" aria-label="Role" data-i18n-aria-label="settings.role">
+                    <option value="viewer" data-i18n="settings.roleViewer">Viewer</option>
+                    <option value="operator" data-i18n="settings.roleOperator">Operator</option>
+                    <option value="developer" selected data-i18n="settings.roleDeveloper">Developer</option>
+                    <option value="manager" data-i18n="settings.roleManager">Manager</option>
+                    <option value="admin" data-i18n="settings.roleAdmin">Admin</option>
+                  </select>
+                  <button type="submit" id="set-up-mcp" data-i18n="settings.setUp">Set up</button>
+                </div>
+              </div>
+              <p class="hint" data-i18n="settings.mcpHint">Writes a new API key with this role to the client’s settings. Running setup again replaces its key.</p>
+            </form>
+          </div>
+        </section>
+
+        <section id="maintenance" hidden>
+          <h2 data-i18n="settings.maintenance">Maintenance</h2>
+          <div class="group">
+            <div class="row" id="notices-section" hidden>
+              <h3 data-i18n="settings.licenses">Licenses</h3>
+              <button type="button" id="show-notices" data-i18n="settings.thirdPartyNotices">Third-party notices</button>
+            </div>
+            <div class="row" id="remove" hidden>
+              <p class="hint" data-i18n="settings.removeHint">Stops scheduling, removes the service and quits Dagu Desktop. Active runs continue. Your data stays.</p>
+              <button type="button" id="remove-app" class="danger" data-i18n="settings.removeApp">Remove Dagu Desktop…</button>
+            </div>
+          </div>
+        </section>
+      </fieldset>
+    </main>
+    <footer>
+      <p id="status" role="status"></p>
+      <button type="button" id="retry" hidden data-i18n="tray.retry">Retry</button>
+    </footer>
+  </body>
+</html>

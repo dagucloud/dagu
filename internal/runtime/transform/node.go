@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package transform
@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // ToNode converts a persistence Node back to a runtime Node
@@ -35,6 +36,9 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 	var err error
 	if n.Error != "" {
 		err = errors.New(n.Error)
+		if n.Unsettled {
+			err = executor.Unsettled(err)
+		}
 	}
 	return runtime.NewNode(step, runtime.NodeState{
 		Status:                 n.Status,
@@ -52,6 +56,7 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		SkippedByNodeList:      n.SkippedByNodeList,
 		RetryNodeRunsDir:       n.RetryNodeRunsDir,
 		Error:                  err,
+		Unsettled:              n.Unsettled,
 		PreconditionResults:    slices.Clone(n.PreconditionResults),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), n.StatusDetails...),
 		Build:                  n.Build,
@@ -73,6 +78,9 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		ModelUsage:             ir.CloneStepModelUsage(n.ModelUsage),
 		Connection:             n.Connection.Clone(),
 		ConnectionCause:        slices.Clone(n.ConnectionCause),
+		MCPConnections:         slices.Clone(n.MCPConnections),
+		MCPCalls:               n.MCPCalls,
+		MCPRefused:             n.MCPRefused,
 		ApprovalInputs:         n.ApprovalInputs,
 		ApprovedAt:             n.ApprovedAt,
 		ApprovedBy:             n.ApprovedBy,
@@ -122,6 +130,7 @@ func newNode(node runtime.NodeData) *ir.Node {
 		SkippedByNodeList:      node.State.SkippedByNodeList,
 		RetryNodeRunsDir:       node.State.RetryNodeRunsDir,
 		Error:                  errText,
+		Unsettled:              node.State.Unsettled || executor.IsUnsettled(node.State.Error),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), node.State.StatusDetails...),
 		Build:                  node.State.Build,
 		SubRuns:                children,
@@ -142,6 +151,9 @@ func newNode(node runtime.NodeData) *ir.Node {
 		ModelUsage:             ir.CloneStepModelUsage(node.State.ModelUsage),
 		Connection:             node.State.Connection.Clone(),
 		ConnectionCause:        slices.Clone(node.State.ConnectionCause),
+		MCPConnections:         slices.Clone(node.State.MCPConnections),
+		MCPCalls:               node.State.MCPCalls,
+		MCPRefused:             node.State.MCPRefused,
 		ApprovalInputs:         node.State.ApprovalInputs,
 		ApprovedAt:             node.State.ApprovedAt,
 		ApprovedBy:             node.State.ApprovedBy,

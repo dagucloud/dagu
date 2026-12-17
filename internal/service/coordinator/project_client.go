@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -22,7 +22,7 @@ var errClientWithoutProjects = errors.New("the coordinator client cannot address
 // projectCaller addresses a project in the calls of a Client whose arguments
 // name none.
 type projectCaller interface {
-	getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error)
+	getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error)
 	requestCancel(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) error
 	getDAG(ctx context.Context, scope dispatch.ProjectScope, caller *coordinatorv1.CallerAttempt, name string) (string, error)
 }
@@ -79,7 +79,7 @@ func (c *projectClient) GetDAGRunStatus(ctx context.Context, dagName, dagRunID s
 	if !ok {
 		return nil, errClientWithoutProjects
 	}
-	return caller.getDAGRunStatus(ctx, c.scope, dagName, dagRunID, rootRef)
+	return caller.getDAGRunStatus(ctx, c.scope, c.caller, dagName, dagRunID, rootRef)
 }
 
 func (c *projectClient) RequestCancel(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {

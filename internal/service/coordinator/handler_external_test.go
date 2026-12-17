@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	coord "github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -251,6 +252,83 @@ func TestHandlerPollDistributedWakeDoesNotBlockManyPollers(t *testing.T) {
 	}
 }
 
+// While admission is closed, a poller claims no task, however often a
+// dispatch wakes it, and waits as when none is pending.
+func TestHandlerPollHandsOutNoTaskWhileAdmissionClosed(t *testing.T) {
+	t.Parallel()
+
+	store := &pollingDispatchStore{}
+	store.SetClaimed(&dispatch.ClaimedDispatchTask{
+		Task: &dispatch.DispatchTask{
+			DAGRunID:   "run-held",
+			Target:     "dag-held",
+			Definition: "name: dag-held\nsteps:\n  - name: step\n    run: echo held",
+		},
+		ClaimToken: "claim-held",
+	})
+	handler := coord.NewHandler(coord.HandlerConfig{DispatchTaskStore: store})
+	coord.SetDispatchPollWaitForTest(t, handler, time.Millisecond, 2*time.Millisecond)
+	gate := new(intake.Gate)
+	gate.Close("Dagu is stopping and admits no new runs")
+	handler.SetAdmission(gate)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	coord.NotifyDispatchAvailableForTest(handler)
+	resp, err := handler.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-held",
+		PollerId: "poller-held",
+	})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Nil(t, resp)
+	assert.Zero(t, store.ClaimCalls())
+}
+
+// Admission that closes while a poller claims a task takes the task back
+// before the worker sees it.
+func TestHandlerPollReleasesClaimWhenAdmissionCloses(t *testing.T) {
+	t.Parallel()
+
+	gate := new(intake.Gate)
+	store := &admissionClosingStore{gate: gate, claimReleaseStore: &claimReleaseStore{
+		claimed: &dispatch.ClaimedDispatchTask{
+			Task: &dispatch.DispatchTask{
+				DAGRunID:   "run-late",
+				Target:     "dag-late",
+				Definition: "name: dag-late\nsteps:\n  - name: step\n    run: echo late",
+			},
+			ClaimToken: "claim-late",
+		},
+	}}
+	handler := coord.NewHandler(coord.HandlerConfig{DispatchTaskStore: store})
+	coord.SetDispatchPollWaitForTest(t, handler, time.Millisecond, 2*time.Millisecond)
+	handler.SetAdmission(gate)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	resp, err := handler.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-late",
+		PollerId: "poller-late",
+	})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Nil(t, resp)
+	assert.Equal(t, "claim-late", store.releasedToken)
+}
+
+// admissionClosingStore closes gate while it claims a task, as when the
+// service stops during the claim.
+type admissionClosingStore struct {
+	*claimReleaseStore
+	gate *intake.Gate
+}
+
+func (s *admissionClosingStore) ClaimNext(ctx context.Context, claim dispatch.DispatchTaskClaim) (*dispatch.ClaimedDispatchTask, error) {
+	s.gate.Close("Dagu is stopping and admits no new runs")
+	return s.claimReleaseStore.ClaimNext(ctx, claim)
+}
+
 type claimReleaseStore struct {
 	claimed       *dispatch.ClaimedDispatchTask
 	releasedToken string
@@ -299,9 +377,11 @@ func (s *claimReleaseStore) HasOutstandingAttemptUncached(context.Context, strin
 	return false, nil
 }
 
-func (*claimReleaseStore) HasProjectTask(context.Context, string) (bool, error) {
-	return false, nil
+func (*claimReleaseStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+	return nil, nil
 }
+
+func (*claimReleaseStore) NotifyLeaseRelease() {}
 
 func (s *claimReleaseStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
@@ -369,9 +449,11 @@ func (s *pollingDispatchStore) HasOutstandingAttemptUncached(context.Context, st
 	return false, nil
 }
 
-func (*pollingDispatchStore) HasProjectTask(context.Context, string) (bool, error) {
-	return false, nil
+func (*pollingDispatchStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+	return nil, nil
 }
+
+func (*pollingDispatchStore) NotifyLeaseRelease() {}
 
 func (s *pollingDispatchStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil

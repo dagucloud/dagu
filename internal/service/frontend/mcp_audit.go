@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -114,12 +114,10 @@ func credentialTypeFromRequest(r *http.Request) string {
 	if _, _, ok := r.BasicAuth(); ok {
 		return "basic"
 	}
-	authHeader := r.Header.Get("Authorization")
-	const prefix = "Bearer "
-	if !strings.HasPrefix(authHeader, prefix) {
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") {
 		return "none"
 	}
-	token := strings.TrimPrefix(authHeader, prefix)
 	if strings.HasPrefix(token, "dagu_") {
 		return "api_key"
 	}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -59,7 +59,8 @@ func (c *Context) runtimeStores() executionStores {
 		stores.Connections = agent.NewDisabledConnectionChecker()
 	case c.serverStores != nil:
 		recorder := c.connectionStatusRecorder(eventstore.SourceServiceCLI)
-		stores.Connections = agent.NewStoreConnectionChecker(c.serverStores.ConnectionStore, c.serverStores.ConnectionLocks(), recorder.Record)
+		stores.Connections = agent.NewStoreConnectionChecker(c.serverStores.ConnectionStore, c.serverStores.ConnectionLocks(),
+			c.serverStores.ConnectionCatalogLocks(), recorder.Record)
 	}
 	if c.Config.ProjectsEnabled {
 		if stores.SecretStore != nil {
@@ -78,7 +79,7 @@ func (c *Context) runtimeStores() executionStores {
 func (c *Context) connectionStatusRecorder(service string) *statusevent.Recorder {
 	cfg := statusevent.Config{
 		Store:  c.serverStores.ConnectionStore,
-		Events: c.event,
+		Events: c.connectionEventsOf,
 		Source: eventstore.Source{Service: service, Instance: c.EventSourceInstance},
 	}
 	if c.Config.Server.Audit.Enabled {

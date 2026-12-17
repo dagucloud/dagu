@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler_test
@@ -414,5 +414,5 @@ steps:
 	require.NoError(t, err)
 	require.Len(t, persisted.Steps, 1)
 	require.Len(t, persisted.Steps[0].LLM.Skills, 1)
-	assert.Equal(t, "Be kind.\n", persisted.Steps[0].LLM.Skills[0].Body)
+	assert.Equal(t, "Rules of the voice", persisted.Steps[0].LLM.Skills[0].Description)
 }

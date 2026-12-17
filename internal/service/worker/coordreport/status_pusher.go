@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordreport
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -24,7 +25,10 @@ import (
 const (
 	finalDeliveryRetryInitialInterval = 100 * time.Millisecond
 	finalDeliveryRetryMaxInterval     = 2 * time.Second
-	finalDeliveryRetryTimeout         = 3 * time.Minute
+	// finalDeliveryRetryTimeout is how long the final status and log of a
+	// run are retried. A run outlives an outage of its coordinator that is
+	// shorter than the stale lease threshold, so its outcome waits as long.
+	finalDeliveryRetryTimeout = dagrun.DefaultStaleLeaseThreshold
 )
 
 func finalDeliveryRetryPolicy() backoff.RetryPolicy {
@@ -93,12 +97,20 @@ func NewStatusPusher(client coordinator.Client, workerID, claimKey string, owner
 
 // Push sends a status update to the coordinator
 func (p *StatusPusher) Push(ctx context.Context, status ir.DAGRunStatus) error {
+	_, err := p.PushAcknowledged(ctx, status)
+	return err
+}
+
+// PushAcknowledged sends a status update to the coordinator and returns the
+// attempt ID of the status the coordinator saved, or "" from a coordinator
+// that does not name it.
+func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunStatus) (string, error) {
 	if p.claimKey != "" {
 		status.ClaimKey = p.claimKey
 	}
 	protoStatus, err := convert.DAGRunStatusToProto(&status)
 	if err != nil {
-		return fmt.Errorf("failed to convert status to proto: %w", err)
+		return "", fmt.Errorf("failed to convert status to proto: %w", err)
 	}
 	req := &coordinatorv1.ReportStatusRequest{
 		WorkerId:           p.workerID,
@@ -125,18 +137,18 @@ func (p *StatusPusher) Push(ctx context.Context, status ir.DAGRunStatus) error {
 		err = report(ctx)
 	}
 	if err != nil {
-		return fmt.Errorf("failed to report status: %w", err)
+		return "", fmt.Errorf("failed to report status: %w", err)
 	}
 
 	if resp == nil {
-		return fmt.Errorf("received nil response from coordinator")
+		return "", fmt.Errorf("received nil response from coordinator")
 	}
 
 	if !resp.Accepted {
-		return &AttemptRejectedError{Reason: resp.Error}
+		return "", &AttemptRejectedError{Reason: resp.Error}
 	}
 
-	return nil
+	return resp.SavedAttemptId, nil
 }
 
 func isRetryableRPCError(err error) bool {

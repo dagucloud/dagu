@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -72,6 +72,15 @@ func (a *API) skillsDir() string {
 
 func (a *API) skillStore() *skill.Store { return skill.NewStore(a.skillsDir()) }
 
+// requireSkillWrite allows skill changes to whoever may change the DAGs of
+// the project a request addresses, and otherwise as a DAG write does.
+func (a *API) requireSkillWrite(ctx context.Context) error {
+	if _, ok := projectScopeFrom(ctx); ok {
+		return a.requireDAGWriteForWorkspace(ctx, "")
+	}
+	return a.requireDAGWrite(ctx)
+}
+
 // ListSkills lists the skill folders of the DAGs directory, sorted by name. The
 // list holds the skills that break the format too, with their errors.
 func (a *API) ListSkills(ctx context.Context, _ api.ListSkillsRequestObject) (api.ListSkillsResponseObject, error) {
@@ -142,7 +151,7 @@ func (a *API) GetSkill(ctx context.Context, request api.GetSkillRequestObject) (
 
 // UpdateSkill validates and saves SKILL.md. Requires developer role or above.
 func (a *API) UpdateSkill(ctx context.Context, request api.UpdateSkillRequestObject) (api.UpdateSkillResponseObject, error) {
-	if err := a.requireDAGWrite(ctx); err != nil {
+	if err := a.requireSkillWrite(ctx); err != nil {
 		return nil, err
 	}
 	if !skill.IsSafeFolderName(request.Name) {
@@ -174,10 +183,51 @@ func (a *API) UpdateSkill(ctx context.Context, request api.UpdateSkillRequestObj
 	return api.UpdateSkill200JSONResponse(toSkillWriteResult(sk)), nil
 }
 
+// ImportSkill validates or publishes a complete skill for the selected project.
+func (a *API) ImportSkill(ctx context.Context, request api.ImportSkillRequestObject) (api.ImportSkillResponseObject, error) {
+	if err := a.requireSkillWrite(ctx); err != nil {
+		return nil, err
+	}
+	if !skill.IsSafeFolderName(request.Name) {
+		return nil, errInvalidSkillName
+	}
+	if request.Body == nil {
+		return nil, ErrInvalidRequestBody
+	}
+	pre, err := skillPrecondition(request.Params.IfMatch, request.Params.IfNoneMatch, true)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]skill.ImportFile, len(request.Body.Files))
+	for i, f := range request.Body.Files {
+		files[i] = skill.ImportFile{Path: f.Path, Content: f.Content}
+	}
+	dryRun := request.Params.DryRun != nil && *request.Params.DryRun
+	sk, err := a.skillStore().Import(ctx, request.Name, files, pre, dryRun)
+	if err != nil {
+		failure := a.classifySkillWrite(ctx, request.Name, err)
+		switch failure.status {
+		case http.StatusBadRequest:
+			return api.ImportSkill400JSONResponse(failure.body), nil
+		case http.StatusConflict:
+			return api.ImportSkill409JSONResponse(failure.body), nil
+		}
+		return nil, failure.err
+	}
+	if !dryRun {
+		a.logAudit(ctx, audit.CategorySystem, "skill_import", map[string]any{
+			"resource_type": "skill",
+			"resource_id":   request.Name,
+			"hash":          sk.Hash,
+		})
+	}
+	return api.ImportSkill200JSONResponse(toSkillWriteResult(sk)), nil
+}
+
 // DeleteSkill deletes the folder of a skill with every file. Requires developer
 // role or above.
 func (a *API) DeleteSkill(ctx context.Context, request api.DeleteSkillRequestObject) (api.DeleteSkillResponseObject, error) {
-	if err := a.requireDAGWrite(ctx); err != nil {
+	if err := a.requireSkillWrite(ctx); err != nil {
 		return nil, err
 	}
 	if !skill.IsSafeFolderName(request.Name) {
@@ -242,13 +292,54 @@ func (a *API) GetSkillFile(ctx context.Context, request api.GetSkillFileRequestO
 		body:     body,
 		size:     file.Size,
 		filename: sanitizeFilename(path.Base(rel)),
-		etag:     `"` + sk.Hash + `"`,
+		hash:     sk.Hash,
 	}, nil
+}
+
+// GetSkillFileData returns the content of one file of a skill and the hash of
+// the skill, as GetSkillFile reads them.
+func (a *API) GetSkillFileData(ctx context.Context, name, filePath string) ([]byte, string, error) {
+	resp, err := a.GetSkillFile(ctx, api.GetSkillFileRequestObject{Name: name, Params: api.GetSkillFileParams{Path: filePath}})
+	if err != nil {
+		return nil, "", err
+	}
+	file, ok := resp.(*skillFileResponse)
+	if !ok {
+		return nil, "", fmt.Errorf("unexpected skill file response %T", resp)
+	}
+	defer func() { _ = file.body.Close() }()
+	data := make([]byte, file.size)
+	if _, err := io.ReadFull(file.body, data); err != nil {
+		if errors.Is(err, skill.ErrFileChanged) {
+			return nil, "", errSkillChanged
+		}
+		logger.Error(ctx, "Failed to read skill file", tag.Name(name), tag.Error(err))
+		return nil, "", errFailedToReadSkill
+	}
+	return data, file.hash, nil
+}
+
+// CheckSkillFileDelete returns the error that DeleteSkillFile returns for the
+// entry filePath of the skill name as it is now, apart from the role and the
+// precondition, and deletes nothing.
+func (a *API) CheckSkillFileDelete(ctx context.Context, name, filePath string) error {
+	if !skill.IsSafeFolderName(name) {
+		return errInvalidSkillName
+	}
+	err := a.skillStore().CheckDeleteFile(name, filePath)
+	if err == nil {
+		return nil
+	}
+	failure := a.classifySkillWrite(ctx, name, err)
+	if failure.err != nil {
+		return failure.err
+	}
+	return &Error{Code: failure.body.Code, Message: failure.body.Message, HTTPStatus: failure.status}
 }
 
 // PutSkillFile writes one file of references/, assets/ or scripts/.
 func (a *API) PutSkillFile(ctx context.Context, request api.PutSkillFileRequestObject) (api.PutSkillFileResponseObject, error) {
-	if err := a.requireDAGWrite(ctx); err != nil {
+	if err := a.requireSkillWrite(ctx); err != nil {
 		return nil, err
 	}
 	if !skill.IsSafeFolderName(request.Name) {
@@ -294,7 +385,7 @@ func (a *API) PutSkillFile(ctx context.Context, request api.PutSkillFileRequestO
 
 // DeleteSkillFile deletes one file of a skill.
 func (a *API) DeleteSkillFile(ctx context.Context, request api.DeleteSkillFileRequestObject) (api.DeleteSkillFileResponseObject, error) {
-	if err := a.requireDAGWrite(ctx); err != nil {
+	if err := a.requireSkillWrite(ctx); err != nil {
 		return nil, err
 	}
 	if !skill.IsSafeFolderName(request.Name) {
@@ -481,7 +572,7 @@ type skillFileResponse struct {
 	body     io.ReadCloser
 	size     int64
 	filename string
-	etag     string
+	hash     string
 }
 
 func (r *skillFileResponse) VisitGetSkillFileResponse(w http.ResponseWriter) error {
@@ -489,7 +580,7 @@ func (r *skillFileResponse) VisitGetSkillFileResponse(w http.ResponseWriter) err
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(r.size, 10))
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", r.filename))
-	w.Header().Set("ETag", r.etag)
+	w.Header().Set("ETag", `"`+r.hash+`"`)
 	w.WriteHeader(http.StatusOK)
 	if _, err := io.Copy(w, r.body); err != nil {
 		logger.Warn(r.ctx, "Skill file stream ended early", tag.Error(err))

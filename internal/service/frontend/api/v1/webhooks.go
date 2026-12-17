@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -697,6 +697,9 @@ func (a *API) triggerWebhook(
 	target *WebhookProject,
 	request api.TriggerWebhookRequestObject,
 ) (api.TriggerWebhookResponseObject, error) {
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
 	token := extractWebhookToken(valueOf(request.Params.Authorization))
 	signature := valueOf(request.Params.XDaguSignature)
 	requestedProfile, profileErr := requestedWebhookProfile(ctx, request.Params.XDaguProfile)

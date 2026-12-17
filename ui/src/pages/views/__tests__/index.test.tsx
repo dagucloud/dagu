@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -14,6 +14,7 @@ vi.mock('@/hooks/useViews', () => ({ useViews: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => true,
   useCanWriteForWorkspace: () => true,
+  useCanManageViews: () => true,
 }));
 
 vi.mock('@/features/views/ViewEditorDialog', () => ({

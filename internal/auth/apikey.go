@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -19,6 +19,9 @@ const (
 	APIKeySurfaceREST APIKeySurface = "rest_api"
 	// APIKeySurfaceMCP allows use against the MCP endpoint.
 	APIKeySurfaceMCP APIKeySurface = "mcp"
+	// APIKeySurfaceA2A allows use against published A2A agent endpoints.
+	// It is never part of the legacy default allowlist.
+	APIKeySurfaceA2A APIKeySurface = "a2a"
 )
 
 // APIKeyAttributionClass describes the identity quality of an API key.
@@ -81,6 +84,13 @@ type APIKey struct {
 	CreatedBy string `json:"created_by"`
 	// LastUsedAt is the timestamp when the API key was last used for authentication.
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	// ExpiresAt is the time from which the key fails. Nil means it never
+	// expires.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// EffectiveAccess is, on a user's key whose owner exists and is
+	// enabled, the key's access under its owner's (see OwnerCappedAccess).
+	// Reads of keys fill it in; it is never stored.
+	EffectiveAccess *APIKeyAccess `json:"-"`
 }
 
 // NewAPIKey creates an APIKey with a new UUID and sets CreatedAt and UpdatedAt to the current UTC time.
@@ -136,6 +146,7 @@ type APIKeyForStorage struct {
 	UpdatedAt                time.Time              `json:"updated_at"`
 	CreatedBy                string                 `json:"created_by"`
 	LastUsedAt               *time.Time             `json:"last_used_at,omitempty"`
+	ExpiresAt                *time.Time             `json:"expires_at,omitempty"`
 }
 
 // ToStorage converts an APIKey to APIKeyForStorage for persistence.
@@ -164,6 +175,7 @@ func (k *APIKey) ToStorage() *APIKeyForStorage {
 		UpdatedAt:                normalized.UpdatedAt,
 		CreatedBy:                normalized.CreatedBy,
 		LastUsedAt:               normalized.LastUsedAt,
+		ExpiresAt:                normalized.ExpiresAt,
 	}
 }
 
@@ -192,7 +204,14 @@ func (s *APIKeyForStorage) ToAPIKey() *APIKey {
 		UpdatedAt:                s.UpdatedAt,
 		CreatedBy:                s.CreatedBy,
 		LastUsedAt:               s.LastUsedAt,
+		ExpiresAt:                s.ExpiresAt,
 	})
+}
+
+// Expired reports whether the key has expired at now. A key expires at its
+// ExpiresAt, not after it.
+func (k *APIKey) Expired(now time.Time) bool {
+	return k.ExpiresAt != nil && !now.Before(*k.ExpiresAt)
 }
 
 // DefaultAPIKeySurfaces returns the legacy-compatible surface allowlist.
@@ -227,7 +246,7 @@ func NormalizeAPIKeySurfaces(surfaces []APIKeySurface) []APIKeySurface {
 // ValidAPIKeySurface reports whether surface is a known API-key surface.
 func ValidAPIKeySurface(surface APIKeySurface) bool {
 	switch surface {
-	case APIKeySurfaceREST, APIKeySurfaceMCP:
+	case APIKeySurfaceREST, APIKeySurfaceMCP, APIKeySurfaceA2A:
 		return true
 	default:
 		return false

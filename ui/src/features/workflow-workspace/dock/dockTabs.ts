@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Status } from '@/api/v1/schema';
@@ -38,7 +38,8 @@ export function dockFacts(
   return {
     ...runViewFacts(details, opts),
     approvalResumePending:
-      details.status === Status.Waiting && !!details.approvalResumePending,
+      (details.status === Status.Waiting || details.status === Status.Queued) &&
+      !!details.approvalResumePending,
     humanTaskResumePending:
       details.status === Status.Waiting && !!details.humanTaskResumePending,
     isAgentRun:

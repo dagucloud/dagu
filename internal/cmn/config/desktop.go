@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -17,12 +17,17 @@ import (
 )
 
 // desktopSettings returns the Dagu Desktop settings when the running
-// executable is a desktop binary, and nil for any other binary. A process
-// reads them once; tests replace it.
-var desktopSettings = sync.OnceValues(func() (*desktop.Settings, error) {
-	if !desktop.IsDesktopBinary() {
+// executable is a desktop binary, or when service is set for the desktop
+// service, and nil otherwise. Tests replace it.
+var desktopSettings = func(service bool) (*desktop.Settings, error) {
+	if !service && !desktop.IsDesktopBinary() {
 		return nil, nil
 	}
+	return readDesktopSettings()
+}
+
+// readDesktopSettings reads the settings file once per process.
+var readDesktopSettings = sync.OnceValues(func() (*desktop.Settings, error) {
 	settings, err := desktop.ReadSettings()
 	if err != nil {
 		return nil, err
@@ -33,13 +38,29 @@ var desktopSettings = sync.OnceValues(func() (*desktop.Settings, error) {
 // DesktopMode holds what a process in desktop mode reads from the Dagu
 // Desktop settings for its configuration.
 type DesktopMode struct {
+	// Service is set in the desktop service, start-all with
+	// --lifeline=stdin, which is in desktop mode on any binary.
+	Service bool
 	// StoreKeyFingerprint is the fingerprint of the store key that Dagu
 	// Desktop records for Paths.DataDir, or empty when it records none.
 	StoreKeyFingerprint string
+	// User is the binding of the desktop user that Dagu Desktop records,
+	// read in the desktop service only; nil when it records none.
+	User *desktop.UserBinding
+}
+
+// WithoutDesktopProfile makes Load resolve as for a binary without the
+// desktop-profile marker, whatever binary runs it: it reads no Dagu Desktop
+// settings.
+func WithoutDesktopProfile() ConfigLoaderOption {
+	return func(l *ConfigLoader) {
+		l.withoutDesktop = true
+	}
 }
 
 // desktopProfile is the profile that Dagu Desktop records, as Load applies
-// it to a desktop binary run without --dagu-home or --config.
+// it to a desktop binary or the desktop service run without --dagu-home or
+// --config.
 type desktopProfile struct {
 	// settingsFile is the settings file that records the profile.
 	settingsFile string
@@ -111,6 +132,7 @@ func pathSettingValues(paths PathsConfig) map[string]string {
 		"paths.event_store_dir":      paths.EventStoreDir,
 		"paths.base_config":          paths.BaseConfig,
 		"paths.calendars_dir":        paths.CalendarsDir,
+		"paths.a2a_dir":              paths.A2ADir,
 		"paths.dag_runs_dir":         paths.DAGRunsDir,
 		"paths.dag_run_work_dir":     paths.DAGRunWorkDir,
 		"paths.queue_dir":            paths.QueueDir,
@@ -124,6 +146,30 @@ func pathSettingValues(paths PathsConfig) map[string]string {
 		"paths.workspaces_dir":       paths.WorkspacesDir,
 		"paths.views_dir":            paths.ViewsDir,
 	}
+}
+
+// ProfilePaths returns, by setting, the value of each paths.* setting of
+// paths that a desktop profile records: every one that has a value, except
+// paths.executable, the deprecated paths.docs_dir, and the folders that
+// follow paths.data_dir unless the configuration sets them. Setting one of
+// those changes how Dagu reads it, such as where projects keep their runs.
+func ProfilePaths(paths PathsConfig) map[string]string {
+	values := pathSettingValues(paths)
+	delete(values, "paths.executable")
+	delete(values, "paths.docs_dir")
+	for setting, explicit := range map[string]bool{
+		"paths.dag_runs_dir":      paths.Explicit.DAGRunsDir,
+		"paths.dag_run_work_dir":  paths.Explicit.DAGRunWorkDir,
+		"paths.queue_dir":         paths.Explicit.QueueDir,
+		"paths.suspend_flags_dir": paths.Explicit.SuspendFlagsDir,
+		"paths.proc_dir":          paths.Explicit.ProcDir,
+	} {
+		if !explicit {
+			delete(values, setting)
+		}
+	}
+	maps.DeleteFunc(values, func(_, value string) bool { return value == "" })
+	return values
 }
 
 // defaultPathSettings returns the paths.* settings that default from the
@@ -143,16 +189,16 @@ func defaultPathSettings(paths Paths) map[string]string {
 	}
 }
 
-// useDesktopProfile selects the desktop profile for a desktop binary run
-// without --dagu-home or --config whose settings file records one. It
-// removes DAGU_HOME and the path variables from the process environment, so
-// neither this process nor what it starts reads them, and records the ones
-// that were set.
+// useDesktopProfile selects the desktop profile for a desktop binary, or the
+// desktop service on any binary, run without a run profile, --dagu-home, or
+// --config whose settings file records one. It removes DAGU_HOME and the
+// path variables from the process environment, so neither this process nor
+// what it starts reads them, and records the ones that were set.
 func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
-	if l.appHomeDir != "" || l.configFile != "" {
+	if l.run != nil || l.appHomeDir != "" || l.configFile != "" || l.withoutDesktop {
 		return nil
 	}
-	settings, err := desktopSettings()
+	settings, err := desktopSettings(l.desktopService)
 	if err != nil {
 		return err
 	}
@@ -196,14 +242,23 @@ func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
 	return nil
 }
 
-// desktopMode returns, for a desktop binary, what it reads from the Dagu
-// Desktop settings for cfg, and nil for any other binary.
-func desktopMode(cfg *Config) (*DesktopMode, error) {
-	settings, err := desktopSettings()
+// desktopMode returns, for a process in desktop mode, what it reads from
+// the Dagu Desktop settings for cfg, and nil for any other process.
+func (l *ConfigLoader) desktopMode(cfg *Config) (*DesktopMode, error) {
+	settings, err := desktopSettings(l.desktopService)
 	if err != nil || settings == nil {
 		return nil, err
 	}
-	return &DesktopMode{StoreKeyFingerprint: settings.StoreKeyFingerprint(cfg.Paths.DataDir)}, nil
+	mode := &DesktopMode{
+		Service:             l.desktopService,
+		StoreKeyFingerprint: settings.StoreKeyFingerprint(cfg.Paths.DataDir),
+	}
+	if mode.Service {
+		if mode.User, err = settings.DesktopUser(); err != nil {
+			return nil, err
+		}
+	}
+	return mode, nil
 }
 
 // applyDesktopPaths gives each paths.* setting of the desktop profile its

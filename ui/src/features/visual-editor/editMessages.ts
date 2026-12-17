@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { StaticTranslationValues } from '@/i18n/translateStatic';
@@ -23,6 +23,7 @@ const MESSAGES: Record<Exclude<EditErrorCode, 'noop'>, string> = {
   restartConflict:
     'A service DAG cannot have a schedule or a retry_policy. Remove it first.',
   invalidValue: 'The value must be a positive integer.',
+  anchoredKey: 'This key has an anchor. Rename it in the YAML.',
 };
 
 /**

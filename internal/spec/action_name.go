@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -26,6 +26,9 @@ func ActionName(step *ir.Step) string {
 	}
 	if step.HumanTask != nil {
 		return humanTaskAction
+	}
+	if step.AgentRun != nil {
+		return agentRunAction
 	}
 	executorType := cfg.Type
 	switch executorType {

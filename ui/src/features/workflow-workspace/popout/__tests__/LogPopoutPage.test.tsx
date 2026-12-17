@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -30,6 +30,10 @@ vi.mock('@/features/dag-runs/components/common/RunMetaLine', () => ({
 
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { runDags: h.runDags }, basePath: '' }),
+}));
+vi.mock('@/contexts/AuthContext', () => ({
+  // It checks runDags as the app's hook does.
+  useCanExecuteForWorkspace: () => h.runDags,
 }));
 
 vi.mock('@/hooks/api', () => ({ useClient: () => ({}) }));

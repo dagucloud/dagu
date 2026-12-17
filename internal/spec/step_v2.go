@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -69,6 +69,7 @@ var builtinActions = map[string]builtinAction{
 	"archive.list":        operationAction("archive", "list"),
 	"browser.extract":     {normalize: normalizeBrowserExtractAction},
 	"browser.run":         {executorType: ir.ExecutorTypeBrowser, normalize: normalizeBrowserRunAction},
+	"agent.run":           {normalize: normalizeAgentRunAction},
 	"chat.completion":     {executorType: "chat", normalize: normalizeChatAction},
 	"clickhouse.query":    {executorType: "clickhouse", normalize: normalizeClickHouseQueryAction},
 	"computer.extract":    {normalize: normalizeComputerExtractAction},
@@ -391,7 +392,7 @@ func actionWith(raw map[string]any) (map[string]any, error) {
 	}
 	with, ok := withRaw.(map[string]any)
 	if !ok {
-		return nil, ir.NewValidationError("with", withRaw, fmt.Errorf("with must be an object"))
+		return nil, ir.NewValidationError("with", nil, fmt.Errorf("with must be an object"))
 	}
 	return cloneMap(with), nil
 }
@@ -666,8 +667,27 @@ func optionalCommandAction(executorType, field string) builtinAction {
 }
 
 func normalizeHarnessRunAction(normalized map[string]any, with map[string]any) error {
-	if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {
-		return err
+	if raw, ok := with["skills"]; ok {
+		// An explicit empty list must survive normalization so a child
+		// handler can clear inherited skills.
+		if _, err := ir.ParseHarnessSkills(raw); err != nil {
+			return ir.NewValidationError("with.skills", nil, err)
+		}
+	}
+	if files, ok := with["prompt_files"]; ok {
+		if _, hasPrompt := with["prompt"]; hasPrompt {
+			return ir.NewValidationError("with.prompt_files", files, fmt.Errorf("with.prompt and with.prompt_files are mutually exclusive"))
+		}
+		if err := finishAction(normalized, "harness", with); err != nil {
+			return err
+		}
+	} else {
+		if _, ok := with["prompt"]; !ok {
+			return ir.NewValidationError("with", with, fmt.Errorf("with.prompt is required when with.prompt_files is not supplied"))
+		}
+		if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {
+			return err
+		}
 	}
 	cfg, _ := normalized["with"].(map[string]any)
 	if stdin, ok := cfg["stdin"]; ok {
@@ -936,12 +956,11 @@ func normalizeRouterAction(normalized map[string]any, with map[string]any) error
 	if err != nil {
 		return err
 	}
+	delete(with, "value")
+	delete(with, "routes")
 	normalized["value"] = value
 	normalized["routes"] = cloneAny(routes)
-	delete(normalized, "with")
-	normalized["type"] = "router"
-	delete(normalized, "action")
-	return nil
+	return finishAction(normalized, ir.ExecutorTypeRouter, with)
 }
 
 func normalizeChatAction(normalized map[string]any, with map[string]any) error {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agentstep_test
@@ -26,7 +26,90 @@ func TestStructuredAnswer(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"ok":true}`, string(answer))
 
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "```JSON\n{\"ok\":true}\n```"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	_, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "```JSON5\n```"})
+	assert.Error(t, err)
+
 	_, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "I cannot help"})
+	assert.Error(t, err)
+}
+
+// A reasoning model can leave the JSON after a think block. A draft object
+// inside the block is not the answer. Text that is already JSON stays as
+// written, even when a string quotes the tag or a whole think block after
+// another block. A character whose lowercase form changes length, before a
+// lone closing tag, does not hide the JSON. An unclosed block is still
+// not an answer.
+func TestStructuredAnswerAfterThinkBlock(t *testing.T) {
+	t.Parallel()
+
+	answer, err := agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "<think>draft {\"no\":1}</think>\n{\"ok\":true}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "<think>reason</think>\n```json\n{\"ok\":true}\n```",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "```json\n<think>reason</think>\n{\"ok\":true}\n```",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "The total is {\"draft\":1}.\n</think>\n{\"ok\":true}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "reason\n</think>\n{\"note\":\"</think>\"}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"note":"</think>"}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "<THINK>reason</THINK>\n{\"ok\":true}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "{\"note\":\"<think>keep</think>\"}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"note":"<think>keep</think>"}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "<think>plan</think>\n{\"quote\":\"<think>keep</think>\"}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"quote":"<think>keep</think>"}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "<think>plan</think>\n{\"note\":\"see <think>this</think> please\"}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"note":"see <think>this</think> please"}`, string(answer))
+
+	// İ (U+0130) is two bytes and its simple lowercase is one byte.
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "\u0130</think>{\"ok\":true}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	_, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "<think>still going {\"ok\":true}",
+	})
 	assert.Error(t, err)
 }
 

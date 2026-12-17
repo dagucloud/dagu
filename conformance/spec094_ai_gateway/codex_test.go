@@ -1,0 +1,101 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec094_ai_gateway_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+)
+
+var fakeCodex = fakeCLI("codex")
+
+// codexHome is gatewayHome for the model connection openai-team, which
+// serves openai-responses with a bearer key.
+func codexHome(t *testing.T, baseURL string, allowedModels ...string) []string {
+	t.Helper()
+	env, _, _ := modelHome(t, "openai-team", map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolOpenAIResponses: {BaseURL: baseURL, Auth: connection.AuthBearer},
+	}, allowedModels)
+	return env
+}
+
+// codexEnv puts the fake codex first in the PATH of dagu, beside a provider
+// key, a route, and a home of the environment.
+func codexEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
+	t.Helper()
+	return append(installCLI(t, dagu, env, "codex", fakeCodex),
+		"OPENAI_API_KEY="+environmentKey, "CODEX_API_KEY="+environmentKey,
+		"OPENAI_BASE_URL=http://127.0.0.1:9", "CODEX_HOME="+dagu.ProjectPath("user-codex-home"))
+}
+
+// expectCodexCLI checks what the fake codex saw: the relay as the base URL
+// of the provider dagu, which retries no request, the relay secret as its
+// only key, a CODEX_HOME of the attempt that holds only its config and is
+// gone once it ends, and no route or key of the environment. It returns the
+// relay secret.
+func expectCodexCLI(t *testing.T, dagu *harness.Runner) string {
+	t.Helper()
+	cli := cliValues(t, dagu)
+	secret := cli["secret"]
+	require.True(t, strings.HasPrefix(cli["base_url"], "http://127.0.0.1:"), cli["base_url"])
+	require.Len(t, secret, 43, "the relay secret, not a key of the environment")
+	for _, name := range []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY"} {
+		require.Empty(t, cli[name], name)
+	}
+	require.NotEqual(t, dagu.ProjectPath("user-codex-home"), cli["CODEX_HOME"])
+	require.Contains(t, []string{"config.toml", "config.toml,dagu.config.toml"}, cli["config_entries"],
+		"CODEX_HOME holds no login and only the config of the attempt")
+	require.NoDirExists(t, cli["CODEX_HOME"], "CODEX_HOME ends with the attempt")
+	require.True(t, strings.HasPrefix(cli["config"], `model_reasoning_effort="high" model_provider="dagu" model_providers.dagu=`), cli["config"])
+	require.True(t, strings.HasSuffix(cli["config"], `,request_max_retries=0,stream_max_retries=0}`), cli["config"])
+	require.NotContains(t, cli["args"], "--config")
+	require.Contains(t, cli["args"], `--model gpt-5`)
+	require.NotContains(t, cli["args"], secret)
+	return secret
+}
+
+// A harness.run step of codex on its model connection runs in a local run:
+// the CLI sends its Responses request to the relay of its attempt with the
+// relay secret, the provider gets the key, the answer reaches the step with
+// the key masked, and neither the key nor the relay secret is in the logs or
+// the files of the run (Spec 094 §The Relay, Spec 093 §Adapters).
+func TestLocalCodex(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env := codexHome(t, fake.start(t))
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(codexEnv(t, dagu, env), "start", "codex.yaml")
+	result.ExpectExitCode(0)
+
+	require.Equal(t, []string{"POST /responses " + modelKey}, fake.requests())
+	dagu.ExpectFileContains("answer.txt", `"text":"done `+strings.Repeat("*", len(modelKey))+`"`)
+	secret := expectCodexCLI(t, dagu)
+
+	home := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	require.NotContains(t, result.Stdout()+result.Stderr(), secret)
+	eachFile(t, home, func(path, text string) {
+		require.NotContains(t, text, secret, path)
+	})
+	expectNoKey(t, dagu.ProjectPath("."), home)
+}
+
+// A Responses request of codex whose model is not in allowed_models fails
+// the step with model_not_allowed, naming the connection, and the provider
+// gets no request (Spec 094 §Allowed Requests).
+func TestLocalCodexAllowedModels(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env := codexHome(t, fake.start(t), "gpt-5-mini")
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(codexEnv(t, dagu, env), "start", "codex.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(),
+		`connection "openai-team": model_not_allowed: model "gpt-5" is not in allowed_models of connection "openai-team"`)
+	require.Empty(t, fake.requests())
+}

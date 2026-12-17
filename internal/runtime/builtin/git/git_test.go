@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package git
@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	gogit "github.com/go-git/go-git/v5"
@@ -162,11 +163,46 @@ func TestGitCheckoutSSHUser(t *testing.T) {
 				"ssh_key_path": keyPath,
 			}))
 			require.NoError(t, err)
-			auth, err := exec.(*executorImpl).auth()
+			auth, err := exec.(*executorImpl).auth(t.Context())
 			require.NoError(t, err)
 			keys, ok := auth.(*gitssh.PublicKeys)
 			require.True(t, ok)
 			assert.Equal(t, tc.want, keys.User)
+		})
+	}
+}
+
+// An ssh_key_path that holds a public key, or an encrypted key without
+// ssh_passphrase, signs through the ssh-agent that holds its private key.
+func TestGitCheckoutSSHKeyInAgent(t *testing.T) {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	public, err := cryptossh.NewPublicKey(pub)
+	require.NoError(t, err)
+	encrypted, err := cryptossh.MarshalPrivateKeyWithPassphrase(key, "", []byte("secret"))
+	require.NoError(t, err)
+	dir := t.TempDir()
+	pubPath, encryptedPath := filepath.Join(dir, "deploy.pub"), filepath.Join(dir, "deploy")
+	require.NoError(t, os.WriteFile(pubPath, cryptossh.MarshalAuthorizedKey(public), 0o600))
+	require.NoError(t, os.WriteFile(encryptedPath, pem.EncodeToMemory(encrypted), 0o600))
+	harness.StartSSHAgent(t, key)
+
+	for name, keyPath := range map[string]string{"PublicKey": pubPath, "EncryptedKey": encryptedPath} {
+		t.Run(name, func(t *testing.T) {
+			exec, err := newExecutor(testContext(t.TempDir()), checkoutStep(map[string]any{
+				"repository":   "ssh://git.example.com/repo.git",
+				"path":         "repo",
+				"ssh_key_path": keyPath,
+			}))
+			require.NoError(t, err)
+			auth, err := exec.(*executorImpl).auth(t.Context())
+			require.NoError(t, err)
+			keys, ok := auth.(*gitssh.PublicKeys)
+			require.True(t, ok)
+			data := []byte("session")
+			sig, err := keys.Signer.Sign(rand.Reader, data)
+			require.NoError(t, err)
+			require.NoError(t, public.Verify(data, sig))
 		})
 	}
 }

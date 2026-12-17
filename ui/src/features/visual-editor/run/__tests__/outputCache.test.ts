@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -157,6 +157,22 @@ describe('createOutputCache', () => {
     expect(Object.keys(cache.entries(scope))).toEqual(['a']);
     expect(cache.entries({ ...scope, remoteNode: 'edge' })).toEqual({});
     expect(cache.entries({ ...scope, fileName: 'other' })).toEqual({});
+  });
+
+  // Two projects may each have a workflow of the same file name.
+  it('keeps the entries of a workflow per project, also after a reload', () => {
+    const storage = memoryStorage();
+    createOutputCache(() => storage).put(
+      { ...scope, project: 'ops' },
+      'a',
+      entry()
+    );
+    const again = createOutputCache(() => storage);
+    expect(Object.keys(again.entries({ ...scope, project: 'ops' }))).toEqual([
+      'a',
+    ]);
+    expect(again.entries({ ...scope, project: 'infra' })).toEqual({});
+    expect(again.entries(scope)).toEqual({});
   });
 
   it('writes to the storage and reads it back in a new cache', () => {

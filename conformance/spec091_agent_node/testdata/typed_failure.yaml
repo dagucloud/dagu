@@ -1,0 +1,19 @@
+working_dir: .
+labels: [workspace=ops]
+params: [SCENARIO]
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    stderr: review.err
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        verdict: { type: string, enum: [accept, reject] }
+      required: [verdict]
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: ${SCENARIO}

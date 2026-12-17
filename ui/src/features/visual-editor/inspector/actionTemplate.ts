@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { JSONSchema, NewStep } from '../contracts';
@@ -61,6 +61,8 @@ export function requiredWithValues(
 // A placeholder for the user to replace: a fixed model ID goes stale once
 // the provider retires it.
 const LLM = { provider: 'anthropic', model: 'TODO' };
+// The agent CLI of a new agent step, which both agent actions run.
+const AGENT = { prompt: 'TODO', provider: 'claude' };
 const XLSX = 'file.xlsx';
 
 /**
@@ -70,6 +72,7 @@ const XLSX = 'file.xlsx';
  * fields that the schema marks as required.
  */
 const STARTER: Record<string, Record<string, unknown>> = {
+  'agent.run': AGENT,
   'artifact.read': { path: 'file.txt' },
   'artifact.write': { path: 'file.txt', content: 'TODO' },
   'browser.extract': {
@@ -118,7 +121,7 @@ const STARTER: Record<string, Record<string, unknown>> = {
   'file.write': { path: 'file.txt', content: 'TODO' },
   'git.checkout': { repository: 'https://example.com/repo.git', path: 'repo' },
   'git.worktree.remove': { path: 'tree' },
-  'harness.run': { prompt: 'TODO', provider: 'claude' },
+  'harness.run': AGENT,
   'http.request': { method: 'GET', url: 'https://example.com' },
   'human.task': { prompt: 'TODO' },
   'jq.filter': { filter: '.' },

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -88,7 +88,7 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 			return OIDCPolicy{}, err
 		}
 	} else {
-		roleMapping.ProjectMappings, roleMapping.DefaultProjectAccess = nil, ""
+		roleMapping.ProjectMappings, roleMapping.DefaultProjectAccess, roleMapping.DefaultAccessFromWorkspaceKey = nil, "", false
 	}
 
 	policy := cfg.Server.Auth.OIDC.Policy()

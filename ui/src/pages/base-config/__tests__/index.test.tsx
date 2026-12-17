@@ -1,10 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import type { LeaveGuard } from '@/contexts/LeaveGuardHostContext';
+import { ProjectProvider, usePageLeaveGuard } from '@/contexts/ProjectContext';
 import { useQuery } from '@/hooks/api';
+import { hasUnsavedEdits } from '@/lib/unsavedEdits';
+import { projectsOn, WithProjectsOn } from '@/test/projects';
 import BaseConfigPage from '..';
 
 vi.mock('@/hooks/api', () => ({
@@ -29,14 +34,32 @@ vi.mock('@/components/ui/simple-toast', () => ({
 }));
 
 vi.mock('@/features/dags/components/dag-editor/DAGEditorWithDocs', () => ({
-  default: ({ value }: { value: string }) => (
-    <div data-testid="base-config-editor">{value}</div>
+  default: ({
+    value,
+    onChange,
+    headerActions,
+  }: {
+    value: string;
+    onChange?: (value?: string) => void;
+    headerActions?: ReactNode;
+  }) => (
+    <>
+      <div data-testid="base-config-editor">{value}</div>
+      <textarea
+        aria-label="Base config"
+        value={value}
+        onChange={(event) => onChange?.(event.target.value)}
+      />
+      {headerActions}
+    </>
   ),
 }));
 
 const useQueryMock = useQuery as unknown as ReturnType<typeof vi.fn>;
 
-function renderPage() {
+function renderPage(
+  wrapper?: React.JSXElementConstructor<{ children: ReactNode }>
+) {
   render(
     <AppBarContext.Provider
       value={
@@ -48,7 +71,8 @@ function renderPage() {
       }
     >
       <BaseConfigPage />
-    </AppBarContext.Provider>
+    </AppBarContext.Provider>,
+    { wrapper }
   );
 }
 
@@ -70,6 +94,22 @@ describe('BaseConfigPage', () => {
 
     expect(screen.getByRole('status')).toBeInTheDocument();
     expect(screen.queryByTestId('base-config-editor')).toBeNull();
+  });
+
+  // While projects are on, the page edits the selected project's base
+  // config.
+  it('names the selected project while projects are on', () => {
+    useQueryMock.mockReturnValue({
+      data: { spec: '' },
+      error: undefined,
+      mutate: vi.fn(),
+    } as never);
+
+    renderPage(WithProjectsOn);
+
+    expect(
+      screen.getByText('Payments project defaults inherited by its workflows')
+    ).toBeVisible();
   });
 
   it('opens the editor with the loaded config', () => {
@@ -97,5 +137,61 @@ describe('BaseConfigPage', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('permission denied');
     expect(screen.queryByTestId('base-config-editor')).toBeNull();
+  });
+
+  // A desktop session does not reload by itself while an edit is unsaved.
+  it('holds an unsaved edit until it is reverted', () => {
+    useQueryMock.mockReturnValue({
+      data: { spec: 'env: []\n' },
+      error: undefined,
+      mutate: vi.fn(),
+    } as never);
+    renderPage();
+    expect(hasUnsavedEdits()).toBe(false);
+
+    fireEvent.change(screen.getByLabelText('Base config'), {
+      target: { value: 'env:\n  - TZ: UTC\n' },
+    });
+    expect(hasUnsavedEdits()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+    expect(hasUnsavedEdits()).toBe(false);
+  });
+
+  // A project switch shows another project's base config, so it asks before
+  // it drops an unsaved edit.
+  it('asks before a project switch drops an unsaved edit', () => {
+    useQueryMock.mockReturnValue({
+      data: { spec: 'env: []\n' },
+      error: undefined,
+      mutate: vi.fn(),
+    } as never);
+    let guardLeave: LeaveGuard = () => undefined;
+    function Switcher(): null {
+      guardLeave = usePageLeaveGuard();
+      return null;
+    }
+    renderPage(({ children }) => (
+      <ProjectProvider value={projectsOn}>
+        {children}
+        <Switcher />
+      </ProjectProvider>
+    ));
+    const leave = vi.fn();
+
+    act(() => guardLeave(leave));
+    expect(leave).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText('Base config'), {
+      target: { value: 'env:\n  - TZ: UTC\n' },
+    });
+    act(() => guardLeave(leave));
+    expect(leave).toHaveBeenCalledTimes(1);
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Leave without saving?',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Leave' }));
+    expect(leave).toHaveBeenCalledTimes(2);
   });
 });

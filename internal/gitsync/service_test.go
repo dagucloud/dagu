@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package gitsync
@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"testing/iotest"
@@ -37,6 +39,75 @@ func newTestService(t *testing.T, cfg *Config) (*serviceImpl, string) {
 	require.NoError(t, os.MkdirAll(dataDir, 0755))
 	svc := NewService(cfg, dagsDir, filepath.Join(dagsDir, wikiDir), "", dataDir)
 	return svc.(*serviceImpl), dagsDir
+}
+
+// An auto-sync interval too long for a duration, as a setting saved before
+// the API bounded it may hold, must not crash the server when the sync
+// starts: Start creates the ticker in the loop that Stop waits for.
+func TestService_StartWithOverlongInterval(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{Enabled: true, Repository: "r", Branch: "main",
+		AutoSync: AutoSyncConfig{Enabled: true, Interval: math.MaxInt}}
+	impl, _ := newTestService(t, cfg)
+
+	require.NoError(t, impl.Start(t.Context()))
+	require.NoError(t, impl.Stop())
+}
+
+// UpdateConfig ends the auto sync of the settings it replaces, also one
+// that a start in flight began after the caller's Stop, so the next Start
+// runs the new settings instead of finding the old loop running.
+func TestService_UpdateConfigEndsAutoSync(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{Enabled: true, Repository: "r", Branch: "main",
+		AutoSync: AutoSyncConfig{Enabled: true, Interval: 3600}}
+	impl, _ := newTestService(t, cfg)
+	require.NoError(t, impl.Start(t.Context()))
+
+	next := *cfg
+	next.AutoSync.Interval = 60
+	require.NoError(t, impl.UpdateConfig(t.Context(), &next))
+	ended := make(chan struct{})
+	go func() {
+		impl.loops.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the auto sync of the replaced settings still runs")
+	}
+	require.NoError(t, impl.Start(t.Context()))
+	require.NoError(t, impl.Stop())
+}
+
+// A change of repository replaces the clone whole: a clone that cannot be
+// moved aside stays as it is, and the change is refused.
+func TestService_UpdateConfigKeepsCloneOnFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the process cannot write")
+	}
+	t.Parallel()
+	impl, _ := newTestService(t, testCfgReadOnly)
+	clone := impl.gitClient.repoPath
+	head := filepath.Join(clone, ".git", "HEAD")
+	require.NoError(t, os.MkdirAll(filepath.Dir(head), 0o750))
+	require.NoError(t, os.WriteFile(head, []byte("ref: refs/heads/main\n"), 0o600))
+	require.NoError(t, os.Chmod(filepath.Dir(clone), 0o500))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(clone), 0o750) })
+
+	next := *testCfgReadOnly
+	next.Repository = "other"
+	require.Error(t, impl.UpdateConfig(t.Context(), &next))
+	assert.FileExists(t, head)
+	current, err := impl.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "r", current.Repository)
+
+	require.NoError(t, os.Chmod(filepath.Dir(clone), 0o750))
+	require.NoError(t, impl.UpdateConfig(t.Context(), &next))
+	assert.NoDirExists(t, clone)
+	assert.NoDirExists(t, clone+".previous")
 }
 
 func TestSelectRepoWikiDirCompatibility(t *testing.T) {
@@ -561,7 +632,7 @@ func TestReconcile_SyncedFileDeleted(t *testing.T) {
 	}}
 
 	// File does NOT exist on disk — should transition to missing
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -588,7 +659,7 @@ func TestReconcile_ModifiedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -615,7 +686,7 @@ func TestReconcile_ConflictFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -648,7 +719,7 @@ func TestReconcile_MissingFileReappears_Synced(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -681,7 +752,7 @@ func TestReconcile_MissingFileReappears_Modified(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -708,7 +779,7 @@ func TestReconcile_UntrackedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	// Entry should be removed entirely
@@ -736,7 +807,7 @@ func TestReconcile_SyncedFileStillExists(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.False(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -1622,4 +1693,42 @@ func TestMove_InvalidDAGID_Rejected(t *testing.T) {
 	err = impl.Move(context.Background(), "old-dag", "../etc/shadow", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrInvalidDAGID)
+}
+
+func TestSyncItemKindForIDA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, SyncItemKindA2APublishing, SyncItemKindForID("a2a/incident-diagnostics"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a/nested/x"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a/not.valid"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a"))
+}
+
+func TestScanLocalA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	a2aPath := filepath.Join(tempDir, "agents")
+	require.NoError(t, os.MkdirAll(filepath.Join(a2aPath, "nested"), 0755))
+	for _, name := range []string{"ops.yaml", "ops.yml", "bad.id.yaml", filepath.Join("nested", "x.yaml")} {
+		require.NoError(t, os.WriteFile(filepath.Join(a2aPath, name), []byte("dag: ops\n"), 0600))
+	}
+
+	s := &serviceImpl{
+		dagsDir:      tempDir,
+		wikiDir:      filepath.Join(tempDir, "wiki"),
+		repoWikiDir:  wikiDir,
+		calendarsDir: filepath.Join(tempDir, "calendars"),
+		a2aDir:       a2aPath,
+		cfg:          &Config{},
+	}
+	state := &State{Items: make(map[string]*SyncItemState)}
+	require.NoError(t, s.scanLocalItems(state))
+
+	require.Len(t, state.Items, 1)
+	item := state.Items["a2a/ops"]
+	require.NotNil(t, item)
+	assert.Equal(t, SyncItemKindA2APublishing, item.Kind)
+	assert.Equal(t, StatusUntracked, item.Status)
+	assert.Equal(t, ".yaml", item.FileExtension)
 }

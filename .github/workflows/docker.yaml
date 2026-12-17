@@ -174,3 +174,126 @@ jobs:
           fi
 
           docker buildx imagetools create "${tags[@]}" "${images[@]}"
+
+  # Attests each published image: build provenance for the image, and an SBOM
+  # for its linux/amd64 platform, signed with this workflow's identity and
+  # stored in the registry next to the image. No job needs it, so it can
+  # neither hold up nor fail the publication above.
+  docker-attest:
+    name: docker-${{ matrix.image.name }} attestations
+    needs: docker-manifest
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    # A job that reaches its own limit cancels the whole run, so each step
+    # has a limit, and together they stay under this one. A step that reaches
+    # its limit only fails this job.
+    timeout-minutes: 60
+    # id-token, attestations, and artifact-metadata let the attest steps sign
+    # with this workflow's identity and record what they signed.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - name: latest
+            tag_suffix: ""
+          - name: dev
+            tag_suffix: "-dev"
+          - name: alpine
+            tag_suffix: "-alpine"
+    steps:
+      - name: Check out code
+        timeout-minutes: 5
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Download digests
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digests-${{ matrix.image.name }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        timeout-minutes: 5
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
+
+      - name: Login to GitHub Container Registry
+        timeout-minutes: 5
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.DAGU_GITHUB_TOKEN }}
+
+      # The version tag can be published again by hand, so the index under it
+      # is read once, and attested only when it lists exactly what this run
+      # built. Every digest below comes from that one read.
+      - name: Resolve image digests
+        timeout-minutes: 5
+        id: image
+        run: |
+          set -euo pipefail
+          ref="${IMAGE_NAME}:${GITHUB_REF_NAME#v}${{ matrix.image.tag_suffix }}"
+
+          images=()
+          while IFS= read -r digest_file; do
+            images+=("${IMAGE_NAME}@sha256:$(basename "$digest_file")")
+          done < <(find "${RUNNER_TEMP}/digests" -type f | sort)
+
+          docker buildx imagetools inspect "$ref" --raw > "${RUNNER_TEMP}/index.json"
+          manifests='.manifests | sort_by(.digest)'
+          built="$(docker buildx imagetools create --dry-run -t "$ref" "${images[@]}" \
+            | jq -S -c "$manifests")"
+          published="$(jq -S -c "$manifests" "${RUNNER_TEMP}/index.json")"
+          if [ -z "$built" ] || [ "$built" != "$published" ]; then
+            echo "::error::${ref} does not hold the images this run built"
+            exit 1
+          fi
+
+          # The raw index is the bytes the registry stores under its digest.
+          index="sha256:$(sha256sum < "${RUNNER_TEMP}/index.json" | cut -d' ' -f1)"
+          amd64="$(jq -r '.manifests[]
+            | select(.platform.os == "linux" and .platform.architecture == "amd64")
+            | .digest' "${RUNNER_TEMP}/index.json")"
+          if [[ ! "$amd64" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::${ref} has no single linux/amd64 image"
+            exit 1
+          fi
+          echo "index=$index" >> "$GITHUB_OUTPUT"
+          echo "amd64=$amd64" >> "$GITHUB_OUTPUT"
+
+      # A failure here still leaves the SBOM below to be attested.
+      - name: Attest image provenance
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.image.outputs.index }}
+          push-to-registry: true
+
+      - name: Install Trivy
+        timeout-minutes: 5
+        run: scripts/ci/install-trivy.sh
+
+      - name: Generate SBOM
+        timeout-minutes: 10
+        run: |
+          trivy image --quiet --format spdx-json \
+            --output "${RUNNER_TEMP}/image.spdx.json" \
+            "${IMAGE_NAME}@${{ steps.image.outputs.amd64 }}"
+
+      - name: Attest SBOM
+        timeout-minutes: 5
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.image.outputs.amd64 }}
+          sbom-path: ${{ runner.temp }}/image.spdx.json
+          push-to-registry: true

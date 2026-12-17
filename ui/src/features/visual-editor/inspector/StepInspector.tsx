@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { FileCode, X } from 'lucide-react';
@@ -23,6 +23,15 @@ import { NoticeLine } from '@/features/dags/components/dag-editor/NoticeLine';
 import { issuesUnder, stepIssues } from './issues';
 import { Section } from './Section';
 import { ActionSection, isRunStep } from './sections/Action';
+import { AiSections } from './sections/ai/AiSections';
+import {
+  aiActionOf,
+  aiSectionOfPath,
+  aiSections,
+  OUTPUT_SCHEMA_KEY,
+  type AiAction,
+  type AiSectionId,
+} from './sections/ai/sections';
 import { FlowSection } from './sections/Flow';
 import { GeneralSection } from './sections/General';
 import { ParametersSection } from './sections/Parameters';
@@ -40,13 +49,22 @@ const FLOW_FIELDS = [
   'outputs',
 ];
 
-type SectionId = 'general' | 'action' | 'parameters' | 'flow';
+type SectionId = 'general' | 'action' | 'parameters' | 'flow' | AiSectionId;
 
-/** The section that shows a field path relative to the step, or null. */
-export function sectionOfPath(path: string): SectionId | null {
+/**
+ * The section that shows a field path relative to the step, or null. A
+ * step of an AI action, ai, has the sections of its action in place of
+ * Parameters, which keeps the keys of `with` that no section shows.
+ */
+export function sectionOfPath(
+  path: string,
+  ai: AiAction | null = null
+): SectionId | null {
   const head = path.split(/[.[]/)[0] ?? '';
   if (GENERAL_FIELDS.includes(head)) return 'general';
   if (ACTION_FIELDS.includes(head)) return 'action';
+  const section = ai ? aiSectionOfPath(ai, path) : null;
+  if (section) return section;
   if (head === 'with') return 'parameters';
   if (FLOW_FIELDS.includes(head)) return 'flow';
   return null;
@@ -93,6 +111,9 @@ function fieldBox(root: HTMLElement, path: string): HTMLElement | null {
 
 const PARAMETER_BOX = '[data-field-path^="with."]';
 
+/** The `data-field-entry` mark of the box of an entry of a list. */
+const ENTRY_ATTRIBUTE = 'fieldEntry';
+
 /** True when the parameter and every object that holds it are required. */
 function requiredToTop(box: HTMLElement): boolean {
   for (
@@ -119,15 +140,37 @@ function newStepBox(
   );
 }
 
-/** Focuses the first control in the box, or the box itself when it has none. */
-function focusBox(box: HTMLElement): void {
+/**
+ * Focuses the first control in the box, or the box itself when it has none
+ * or `whole` is set.
+ */
+function focusBox(box: HTMLElement, whole = false): () => void {
   for (let parent = box.parentElement; parent; parent = parent.parentElement) {
     if (parent instanceof HTMLDetailsElement) parent.open = true;
   }
-  const target = box.querySelector<HTMLElement>(FOCUSABLE) ?? box;
+  const target = whole
+    ? box
+    : (box.querySelector<HTMLElement>(FOCUSABLE) ?? box);
   if (target === box && !box.hasAttribute('tabindex')) box.tabIndex = -1;
   target.focus();
   target.scrollIntoView?.({ block: 'nearest' });
+  if (target !== box || whole) return () => {};
+  // A control that loads, such as the model picker, is disabled at first:
+  // the box keeps the focus until the control can take it.
+  const observer = new MutationObserver(() => {
+    const control = box.querySelector<HTMLElement>(FOCUSABLE);
+    if (document.activeElement !== box) observer.disconnect();
+    else if (control) {
+      observer.disconnect();
+      control.focus();
+    }
+  });
+  observer.observe(box, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ['disabled'],
+  });
+  return () => observer.disconnect();
 }
 
 /** What identifies a step across edits that move its key. */
@@ -174,8 +217,9 @@ function countUnder(
  *
  * In a split view (`InspectorViewContext`) the sections are in two
  * segments, Parameters and Settings, and the YAML section is left out.
- * Both segments stay mounted. A focus path shows and focuses its field;
- * a step that was not in the last model starts with focus in its form.
+ * Both segments stay mounted, and a step that was not in the last model
+ * starts with focus in its form. In any view, a focus path shows and
+ * focuses its field.
  */
 export function StepInspector(props: StepInspectorProps): ReactElement {
   const { ts } = useI18n();
@@ -183,6 +227,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
   const memory = useStepMemory();
   const step = findStep(props);
   const stepKey = step?.key ?? null;
+  const ai = step && !isRunStep(step) ? aiActionOf(step) : null;
   const split = view.split;
   const grouped = useMemo(
     () =>
@@ -195,9 +240,9 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
 
   // A field to show, from the host.
   useEffect(() => {
-    if (!split || stepKey === null || view.focusPath === null) return;
+    if (stepKey === null || view.focusPath === null) return;
     const path = view.focusPath;
-    const section = sectionOfPath(path);
+    const section = sectionOfPath(path, ai);
     view.clearFocus();
     if (section) view.setSegment(segmentOfSection(section));
     setReveal((last) => ({
@@ -205,7 +250,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       path,
       seq: (last?.seq ?? 0) + 1,
     }));
-  }, [split, stepKey, view]);
+  }, [stepKey, view, ai]);
 
   // A step that the last model did not have was just inserted. A plain
   // selection of an existing step leaves the focus alone.
@@ -219,7 +264,11 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
     if (view.focusPath !== null) return;
     view.setSegment('parameters');
     setReveal((last) => ({
-      sections: ['general', 'parameters'],
+      sections: [
+        'general',
+        'parameters',
+        ...(ai ? aiSections(ai).map((section) => section.id) : []),
+      ],
       path: null,
       seq: (last?.seq ?? 0) + 1,
       naming:
@@ -227,7 +276,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
           ? 'id'
           : 'name',
     }));
-  }, [memory, props.model, step, split, view]);
+  }, [memory, props.model, step, split, view, ai]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -236,7 +285,12 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       reveal.path === null
         ? newStepBox(root, reveal.naming ?? 'name')
         : fieldBox(root, reveal.path);
-    if (box) focusBox(box);
+    if (!box) return undefined;
+    // The box of an entry of a list takes the focus itself: its first
+    // control, such as Remove, must not be one key away.
+    const entry =
+      box.dataset.fieldPath === reveal.path && ENTRY_ATTRIBUTE in box.dataset;
+    return focusBox(box, entry);
   }, [reveal]);
   const revealKey = (section: SectionId) =>
     reveal?.sections.includes(section) ? reveal.seq : undefined;
@@ -290,7 +344,9 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
   const counts = {
     general: countUnder(fieldIssues, GENERAL_FIELDS),
     action: countUnder(fieldIssues, ACTION_FIELDS),
-    parameters: hasAction ? countUnder(fieldIssues, ['with']) : 0,
+    parameters: hasAction
+      ? countUnder(fieldIssues, ai ? ['with', OUTPUT_SCHEMA_KEY] : ['with'])
+      : 0,
     flow: countUnder(fieldIssues, FLOW_FIELDS),
   };
 
@@ -312,19 +368,27 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       <ActionSection {...common} catalog={props.catalog} />
     </Section>
   );
-  const parametersSection = hasAction && (
-    <Section
-      title={<I18nText text="Parameters" />}
-      count={counts.parameters}
-      revealKey={revealKey('parameters')}
-    >
-      <ParametersSection
-        {...common}
-        schema={props.schema}
-        customActions={props.customActions}
-      />
-    </Section>
-  );
+  const parametersProps = {
+    ...common,
+    schema: props.schema,
+    customActions: props.customActions,
+    connections: props.connections,
+    modelDefaults: props.model.modelDefaults,
+    docText: props.model.text,
+  };
+  const parametersSection =
+    hasAction &&
+    (ai ? (
+      <AiSections {...parametersProps} action={ai} revealKey={revealKey} />
+    ) : (
+      <Section
+        title={<I18nText text="Parameters" />}
+        count={counts.parameters}
+        revealKey={revealKey('parameters')}
+      >
+        <ParametersSection {...parametersProps} />
+      </Section>
+    ));
   const flowSection = (
     <Section
       title={<I18nText text="Flow" />}

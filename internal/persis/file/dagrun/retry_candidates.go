@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -396,6 +396,7 @@ func retryCandidateRunExists(dayPath string, candidate *retryCandidateFile) (boo
 func isRetryCandidateStatus(status ir.DAGRunStatus) bool {
 	return status.Status == ir.Failed &&
 		!status.RetryDisabled &&
+		!status.HasUnsettledFailure() &&
 		status.Parent.Zero() &&
 		status.AutoRetryLimit > 0 &&
 		status.ProcGroup != ""

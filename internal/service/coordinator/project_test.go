@@ -1,11 +1,14 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
 
 import (
 	"context"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -48,7 +51,7 @@ func TestHandlerKeepsProjectRunsApart(t *testing.T) {
 	leaseStore := newTestDAGRunLeaseStore(baseDir)
 	heartbeatStore := newTestWorkerHeartbeatStore(baseDir)
 	require.NoError(t, heartbeatStore.Upsert(ctx, dispatch.WorkerHeartbeatRecord{
-		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UnixMilli(),
+		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UnixMilli(), Projects: true,
 	}))
 	defaults, weatherRuns := newMockDAGRunStore(), newMockDAGRunStore()
 	weather := dispatch.ProjectScope{ID: "weather-id"}
@@ -75,7 +78,7 @@ func TestHandlerKeepsProjectRunsApart(t *testing.T) {
 			Project:    convert.ProjectScopeToProto(scope),
 		}})
 		require.NoError(t, err)
-		polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
+		polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1", Projects: true})
 		require.NoError(t, err)
 		require.Equal(t, scope, convert.ProtoToProjectScope(polled.Task.GetProject()))
 		ack, err := h.AckTaskClaim(ctx, &coordinatorv1.AckTaskClaimRequest{
@@ -251,6 +254,68 @@ func TestHandlerRefusesUnservedProject(t *testing.T) {
 	h := NewHandler(HandlerConfig{Projects: stubProjects{scope: dispatch.ProjectScope{ID: "weather-id"}}})
 	_, err = h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{DagName: "forecast", DagRunId: "run-1", Project: unknown})
 	assert.Equal(t, codes.Unavailable, status.Code(err), err)
+}
+
+// A worker's read of another project's run status names an attempt that it
+// holds there, with the worker certificate that accepted it when the call
+// carries one. A call on the peer token that names no attempt, as the
+// scheduler's and the CLI's, reads any run.
+func TestGetDAGRunStatusAuthorizesWorker(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	weather := dispatch.ProjectScope{ID: "weather-id"}
+	runs := newMockDAGRunStore()
+	runs.addAttempt(ir.NewDAGRunRef("forecast", "run-1"), &ir.DAGRunStatus{Name: "forecast", DAGRunID: "run-1", Status: ir.Running})
+	leases := newTestDAGRunLeaseStore(t.TempDir())
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: "key-1", AttemptID: "attempt-1", WorkerID: "worker-1", CertificateID: "cert-a",
+		DAGRun: ir.NewDAGRunRef("caller", "run-0"), Project: weather, LastHeartbeatAt: time.Now().UnixMilli(),
+	}))
+	// The worker also holds an attempt of the default project.
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: "key-2", AttemptID: "attempt-2", WorkerID: "worker-1", CertificateID: "cert-a",
+		DAGRun: ir.NewDAGRunRef("caller", "run-2"), LastHeartbeatAt: time.Now().UnixMilli(),
+	}))
+	ca, err := LoadOrCreatePeerCA(filepath.Join(t.TempDir(), "peer", "ca.pem"))
+	require.NoError(t, err)
+	h := NewHandler(HandlerConfig{
+		DAGRunLeaseStore:    leases,
+		StaleLeaseThreshold: time.Minute,
+		PeerCA:              ca,
+		Projects:            stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: runs.repository}},
+	})
+	withCertificate := func(id string) context.Context {
+		return workerCertificateContext(&x509.Certificate{Subject: pkix.Name{CommonName: id}, NotAfter: time.Now().Add(time.Hour)}, ca)
+	}
+	held := &coordinatorv1.CallerAttempt{WorkerId: "worker-1", AttemptKey: "key-1", AttemptId: "attempt-1"}
+
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		caller  *coordinatorv1.CallerAttempt
+		refused bool
+	}{
+		{name: "PeerTokenWithoutCaller", ctx: ctx},
+		{name: "PeerTokenHeldCaller", ctx: ctx, caller: held},
+		{name: "PeerTokenOtherWorker", ctx: ctx, caller: &coordinatorv1.CallerAttempt{WorkerId: "worker-2", AttemptKey: "key-1", AttemptId: "attempt-1"}, refused: true},
+		{name: "CertificateWithoutCaller", ctx: withCertificate("cert-a"), refused: true},
+		{name: "AcceptingCertificate", ctx: withCertificate("cert-a"), caller: held},
+		{name: "OtherCertificate", ctx: withCertificate("cert-b"), caller: held, refused: true},
+		{name: "OtherProjectLease", ctx: withCertificate("cert-a"), caller: &coordinatorv1.CallerAttempt{WorkerId: "worker-1", AttemptKey: "key-2", AttemptId: "attempt-2"}, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := h.GetDAGRunStatus(tc.ctx, &coordinatorv1.GetDAGRunStatusRequest{
+				DagName: "forecast", DagRunId: "run-1", Project: convert.ProjectScopeToProto(weather), Caller: tc.caller,
+			})
+			if tc.refused {
+				assert.Equal(t, codes.PermissionDenied, status.Code(err), err)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, resp.GetFound())
+		})
+	}
 }
 
 // A project whose event store is not open records no run events, rather

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -91,7 +91,7 @@ func (r *DAGRepository) list(ctx context.Context, opts DAGListOptions, includeSe
 // savedServiceDAGCatalog is the catalog of the service DAGs that the store
 // saved last, or the whole catalog when it saved none.
 func (r *DAGRepository) savedServiceDAGCatalog(ctx context.Context) (DAGCatalog, error) {
-	if items, ok := r.store.SavedServiceDAGs(); ok {
+	if items, ok := r.store.SavedServiceDAGs(ctx); ok {
 		return DAGCatalog{Items: items}, nil
 	}
 	return r.store.Catalog(ctx)

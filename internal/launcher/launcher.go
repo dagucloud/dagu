@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package launcher
@@ -654,6 +654,7 @@ func newCommand(ctx context.Context, spec CmdSpec, withContext bool) (*exec.Cmd,
 
 	cmdutil.SetupCommand(cmd)
 	launchOutsideService(cmd)
+	launchOutsideJobs(cmd)
 	if spec.Params != "" {
 		cmd.Stdin = strings.NewReader(spec.Params)
 	}
@@ -673,7 +674,8 @@ func newCommand(ctx context.Context, spec CmdSpec, withContext bool) (*exec.Cmd,
 			env = append(env, buildenv.StandInParentEnv(parent))
 		}
 	}
-	cmd.Env = env
+	cmd.Env = withCoordinator(withRunProfile(env))
+	passRunBinaryLease(cmd)
 	stdout, stderr := defaultOutput()
 	cmd.Stdout = fileOrDefault(spec.Stdout, stdout)
 	cmd.Stderr = fileOrDefault(spec.Stderr, stderr)

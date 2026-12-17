@@ -1,8 +1,17 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { SyncItemKind, SyncStatus, SyncSummary } from '@/api/v1/schema';
+import {
+  SyncConfigResponseSource,
+  SyncItemKind,
+  SyncStatus,
+  SyncSummary,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
@@ -10,15 +19,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   isAdmin: false,
+  mutateConfig: vi.fn(),
   mutateStatus: vi.fn(),
   post: vi.fn(),
+  put: vi.fn(),
   showError: vi.fn(),
   showToast: vi.fn(),
   useQuery: vi.fn(),
 }));
 
 vi.mock('@/hooks/api', () => ({
-  useClient: () => ({ GET: vi.fn(), POST: mocks.post }),
+  useClient: () => ({ GET: vi.fn(), POST: mocks.post, PUT: mocks.put }),
   useQuery: mocks.useQuery,
 }));
 
@@ -41,23 +52,70 @@ vi.mock('@/components/ui/simple-toast', () => ({
 }));
 
 import GitSyncPage from '..';
+import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 const itemID = 'scripts/a,b.sh';
 
-function renderPage(search = '?type=file') {
+const PROJECTS_OFF: ProjectContextValue = {
+  enabled: false,
+  projects: [],
+  loaded: true,
+  error: null,
+  project: '',
+  selectProject: vi.fn(),
+  refresh: vi.fn(),
+};
+
+const WEATHER: ProjectContextValue = {
+  ...PROJECTS_OFF,
+  enabled: true,
+  projects: [
+    { name: 'default', displayName: 'Default' },
+    { name: 'weather', displayName: 'Weather' },
+  ] as ProjectContextValue['projects'],
+  project: 'weather',
+};
+
+function renderPage(search = '?type=file', projects = PROJECTS_OFF) {
   render(
     <MemoryRouter initialEntries={[`/${search}`]}>
-      <AppBarContext.Provider
-        value={{ selectedRemoteNode: 'local', setTitle: vi.fn() } as never}
-      >
-        <GitSyncPage />
-      </AppBarContext.Provider>
+      <ProjectContext.Provider value={projects}>
+        <AppBarContext.Provider
+          value={{ selectedRemoteNode: 'local', setTitle: vi.fn() } as never}
+        >
+          <GitSyncPage />
+        </AppBarContext.Provider>
+      </ProjectContext.Provider>
     </MemoryRouter>
+  );
+}
+
+// The settings of a project that never saved any, as the server returns
+// them: the auth type is empty. With source config, git_sync in
+// config.yaml sets them and turns the sync off.
+// withoutSync serves git sync turned off, with settings from source, or
+// with none named, as a remote node older than source answers, when null.
+function withoutSync(
+  source: SyncConfigResponseSource | null = SyncConfigResponseSource.settings
+) {
+  mocks.useQuery.mockImplementation((path: string) =>
+    path === '/sync/status'
+      ? { data: { enabled: false }, mutate: mocks.mutateStatus }
+      : {
+          data: {
+            enabled: false,
+            branch: '',
+            auth: { type: '' },
+            ...(source && { source }),
+          },
+          mutate: mocks.mutateConfig,
+        }
   );
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.isAdmin = false;
   mocks.post.mockResolvedValue({ data: { synced: [itemID] } });
   const statusQuery = {
     data: {
@@ -94,8 +152,11 @@ beforeEach(() => {
   const configQuery = {
     data: {
       enabled: true,
+      repository: 'repo',
+      branch: 'main',
       pushEnabled: true,
     },
+    mutate: mocks.mutateConfig,
   };
   mocks.useQuery.mockImplementation((path: string) =>
     path === '/sync/status' ? statusQuery : configQuery
@@ -103,24 +164,70 @@ beforeEach(() => {
 });
 
 describe('GitSyncPage', () => {
-  it('hides connection testing from non-admin users', async () => {
+  it('opens the settings from the header', async () => {
+    mocks.isAdmin = true;
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(screen.getByTitle('Configuration'));
+    await user.click(screen.getByRole('button', { name: 'Git sync settings' }));
 
     expect(
-      screen.queryByRole('button', { name: 'Test connection' })
+      screen.getByRole('dialog', { name: 'Git sync settings' })
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Test connection' })
+    ).toBeEnabled();
+  });
+
+  it('keeps the settings from users who are not admins', () => {
+    renderPage();
+
+    expect(
+      screen.queryByRole('button', { name: 'Git sync settings' })
     ).not.toBeInTheDocument();
   });
 
   it('lists calendars under their own filter', () => {
     renderPage('?type=calendar');
 
-    expect(screen.getByText('calendars/jp.yaml')).toBeInTheDocument();
-    expect(screen.getByText('calendar')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Calendars (1)' })).toBeVisible();
-    expect(screen.queryByText(itemID)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('combobox', { name: 'File type' })
+    ).toHaveTextContent('Calendars');
+    expect(
+      screen.getByRole('checkbox', { name: 'Select calendars/jp' })
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('checkbox', { name: `Select ${itemID}` })
+    ).not.toBeInTheDocument();
+  });
+
+  // Without matchMedia the page lays out for a narrow window, where the
+  // file a link names opens in a dialog.
+  it('opens the file a link names', () => {
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    expect(screen.getByRole('dialog', { name: itemID })).toBeVisible();
+  });
+
+  // Replacing the repository's version is agreed to when the dialog opens,
+  // not read from a status that a refresh changes while it is open.
+  it('never forces a publish whose conflict appears later', async () => {
+    const user = userEvent.setup();
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
+    mocks.useQuery('/sync/status').data.items[0].status = SyncStatus.conflict;
+    await user.type(
+      screen.getByRole('textbox', { name: 'Commit message' }),
+      'Tweak{Enter}'
+    );
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith('/sync/items/{itemId}/publish', {
+        params: { path: { itemId: itemID }, query: { remoteNode: 'local' } },
+        body: { message: 'Tweak', force: false },
+      })
+    );
   });
 
   it('batch publishes comma-containing item IDs unchanged', async () => {
@@ -132,14 +239,168 @@ describe('GitSyncPage', () => {
     });
     await waitFor(() => expect(checkbox).toBeChecked());
 
-    await user.click(screen.getByTitle('Publish 1 selected'));
-    await user.click(screen.getByRole('button', { name: 'Publish' }));
+    await user.click(
+      screen.getByRole('button', { name: /^Publish 1 file to main/ })
+    );
 
     await waitFor(() =>
       expect(mocks.post).toHaveBeenCalledWith('/sync/publish-all', {
         params: { query: { remoteNode: 'local' } },
-        body: { message: 'Batch update', itemIds: [itemID] },
+        body: { message: `Update ${itemID}`, itemIds: [itemID] },
       })
     );
+  });
+
+  it('lets admins set up the git sync of a project without one', async () => {
+    mocks.isAdmin = true;
+    withoutSync();
+    const user = userEvent.setup();
+    renderPage('', WEATHER);
+
+    expect(
+      screen.getByRole('heading', { name: 'Git sync is off for Weather' })
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
+
+    expect(
+      screen.getByRole('dialog', { name: 'Set up Git sync' })
+    ).toBeVisible();
+    expect(screen.getByLabelText('Repository URL')).toHaveValue('');
+
+    await user.type(
+      screen.getByLabelText('Repository URL'),
+      'https://github.com/acme/dags.git'
+    );
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(screen.getByText('Enter a token to sync.')).toBeVisible();
+
+    const saved = {
+      enabled: true,
+      repository: 'https://github.com/acme/dags.git',
+    };
+    mocks.put.mockResolvedValue({ data: saved });
+    await user.type(screen.getByLabelText('Token'), 'ghp_new');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith('Git sync settings saved')
+    );
+    expect(mocks.put.mock.calls[0]![1].body.auth).toEqual({
+      type: 'token',
+      token: 'ghp_new',
+    });
+    // A dialog opened at once starts from the saved settings.
+    expect(mocks.mutateConfig).toHaveBeenCalledWith(saved);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('tells other users that an admin sets up the git sync', () => {
+    mocks.isAdmin = false;
+    withoutSync();
+    renderPage('', WEATHER);
+
+    expect(
+      screen.getByText(/An admin can sync DAGs and Wiki pages/)
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Set up Git sync' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('lets admins set up the git sync of the default project', () => {
+    mocks.isAdmin = true;
+    withoutSync();
+    renderPage('', { ...WEATHER, project: 'default' });
+
+    expect(
+      screen.getByRole('heading', { name: 'Git sync is off for Default' })
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Set up Git sync' })
+    ).toBeVisible();
+  });
+
+  it('lets admins set up git sync while projects are off', async () => {
+    mocks.isAdmin = true;
+    withoutSync();
+    const user = userEvent.setup();
+    renderPage('');
+
+    expect(
+      screen.getByRole('heading', { name: 'Git sync is off' })
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
+
+    expect(
+      screen.getByText(
+        'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
+      )
+    ).toBeVisible();
+  });
+
+  it('names config.yaml when it turns the default project’s sync off', () => {
+    mocks.isAdmin = true;
+    withoutSync(SyncConfigResponseSource.config);
+    renderPage('', { ...WEATHER, project: 'default' });
+
+    expect(screen.getByText(/turn Git sync off/)).toHaveTextContent(
+      'git_sync in the server’s config.yaml or the DAGU_GITSYNC_* environment variables turn Git sync off. Turn it on there, or remove them to set it up here.'
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Set up Git sync' })
+    ).not.toBeInTheDocument();
+  });
+
+  // A remote node older than source keeps a change of the default
+  // project's settings only until it restarts; another project's it keeps.
+  it.each([
+    ['default', false],
+    ['weather', true],
+  ])(
+    'offers setup of %s on a remote node without source: %s',
+    (project, offered) => {
+      mocks.isAdmin = true;
+      withoutSync(null);
+      renderPage('', { ...WEATHER, project });
+
+      expect(
+        screen.queryByRole('button', { name: 'Set up Git sync' }) !== null
+      ).toBe(offered);
+    }
+  );
+
+  it('shows settings that config.yaml sets without letting them change', () => {
+    render(
+      <SyncSettingsDialog
+        open
+        config={{
+          enabled: true,
+          repository: 'https://github.com/acme/dags.git',
+          branch: 'main',
+          source: SyncConfigResponseSource.config,
+        }}
+        configError={null}
+        onRetry={vi.fn()}
+        remoteNode="local"
+        projectName="Default"
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'git_sync in the server’s config.yaml or the DAGU_GITSYNC_* environment variables set these settings.'
+    );
+    expect(screen.getByLabelText('Repository URL')).toHaveValue(
+      'https://github.com/acme/dags.git'
+    );
+    expect(screen.getByLabelText('Repository URL')).toBeDisabled();
+    expect(
+      screen.queryByRole('button', { name: 'Save' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Test connection' })
+    ).toBeEnabled();
   });
 });

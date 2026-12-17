@@ -15,6 +15,7 @@ on:
       - go.sum
       - .github/workflows/image-security.yaml
       - .github/workflows/docker.yaml
+      - scripts/ci/install-trivy.sh
   push:
     branches:
       - main
@@ -25,6 +26,7 @@ on:
       - go.sum
       - .github/workflows/image-security.yaml
       - .github/workflows/docker.yaml
+      - scripts/ci/install-trivy.sh
   workflow_dispatch:
   schedule:
     - cron: "17 3 * * 1"
@@ -70,23 +72,9 @@ jobs:
 
       # The action's installer downloads Trivy once without retrying, and its
       # binary cache rarely survives eviction from the repository's cache, so
-      # install Trivy here with retries. Release assets can be replaced, so
-      # pin the bytes. Bump TRIVY_VERSION and TRIVY_SHA256 together.
+      # install a pinned Trivy here with retries.
       - name: Install Trivy
-        env:
-          TRIVY_VERSION: 0.69.3
-          TRIVY_SHA256: 1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75
-        run: |
-          dir="${RUNNER_TEMP}/trivy"
-          archive="${dir}/trivy.tar.gz"
-          mkdir -p "$dir"
-          curl --fail --silent --show-error --location \
-            --retry 5 --retry-all-errors \
-            --output "$archive" \
-            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          echo "${TRIVY_SHA256}  ${archive}" | sha256sum --check -
-          tar -xzf "$archive" -C "$dir" trivy
-          echo "$dir" >> "$GITHUB_PATH"
+        run: scripts/ci/install-trivy.sh
 
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0

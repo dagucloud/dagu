@@ -1,6 +1,6 @@
 # RFC 036: Service Accounts
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Date:** 2026-12-05
 - **Issue:** https://github.com/dagucloud/dagu/issues/4048
 - **Affected areas:** `auth` (service accounts, key expiry, owner limits),
@@ -149,9 +149,17 @@ bearer key
 - The account is read by ID on each request, as the key record is today, so
   a change to the account applies to the next request. The owner user is
   already read on every request (`validateAPIKeyOwner`).
-- Attribution is unchanged in shape. A service-account key reports subject
-  type `service_account` with the account's ID and name. Audit entries keep
-  recording the key as the credential.
+- **The request runs as the subject.** REST and MCP already replace the key
+  with its subject before any handler runs (`restAuditSubjectMiddleware`,
+  `mcpAuditSubjectMiddleware`): the owner user for a user's key, and the
+  account for a service-account key, with type `service_account`, its ID,
+  and its name. Permission checks, the run's trigger actor, and audit
+  entries all see that subject. A2A uses the same one.
+- **Only the subject's access changes.** Today the subject carries the key's
+  role and grants. It carries the account's for a service-account key, and
+  the key's limited by its owner for a user's key.
+- Audit entries keep recording the key as the credential, so a request is
+  traced to one key.
 
 ### A user's key follows its owner
 
@@ -261,11 +269,13 @@ each account once. The migration reads only the key collection.
 
 - **Subjects.** Every existing service-account key keeps its subject ID.
   Runs, audit entries, and A2A tasks recorded under it still match.
-- **Users' keys.** A key whose role or grants exceed its owner's current
-  ones works with the owner's access after the upgrade. The release notes
-  say so, and the UI marks such keys.
-- **API.** `/api-keys` keeps its shape and gains fields. The one new refusal
-  is a change of access on a key whose account has other keys.
+- **Users' keys.** After the upgrade, a key whose role or grants exceed
+  its owner's current ones is limited, in each scope, to the lower of its
+  own role and its owner's. The release notes say so, and the UI marks
+  such keys.
+- **API.** `/api-keys` keeps its shape and gains fields. The new refusals
+  are a change of access on a key whose account has other keys, and a
+  change of a key's `attributionClass`.
 - **Older binaries.** An older binary reads keys with their copied access and
   their subject ID, so they keep working. It ignores `disabled` and
   `expires_at`, so a downgrade revives keys of a disabled account and
@@ -299,7 +309,8 @@ The behavior goes into a new spec for API keys and service accounts. Spec
 ## Verification and acceptance criteria
 
 - Two keys of one account authenticate with the same subject ID. Audit
-  entries of both name the account, and each names its own key.
+  entries of both name the account, and each names its own key. Runs started
+  with either key show the account as their trigger actor.
 - Changing an account's role changes what each of its keys may do on the
   next request.
 - Disabling an account fails every key of it with 401, and enabling it

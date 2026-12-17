@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package testutil provides test helpers for the persistence layer.
@@ -102,7 +102,7 @@ func (c *MemoryCollection) Put(_ context.Context, rec *persis.Record) error {
 
 // Create atomically inserts rec. Returns [persis.ErrConflict] when a
 // record with rec.ID already exists.
-func (c *MemoryCollection) Create(_ context.Context, rec *persis.Record) error {
+func (c *MemoryCollection) Create(ctx context.Context, rec *persis.Record) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if rec == nil {
@@ -110,6 +110,9 @@ func (c *MemoryCollection) Create(_ context.Context, rec *persis.Record) error {
 	}
 	if _, ok := c.records[rec.ID]; ok {
 		return persis.ErrConflict
+	}
+	if err := persis.CheckWriteGuard(ctx); err != nil {
+		return err
 	}
 	c.records[rec.ID] = copyRecord(rec)
 	return nil
@@ -204,7 +207,7 @@ func (c *MemoryCollection) List(_ context.Context, q persis.ListQuery) (*persis.
 	return &persis.Page{Records: recs, NextCursor: nextCursor}, nil
 }
 
-func (c *MemoryCollection) CompareAndSwap(_ context.Context, id string, expected, next []byte) error {
+func (c *MemoryCollection) CompareAndSwap(ctx context.Context, id string, expected, next []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -214,6 +217,9 @@ func (c *MemoryCollection) CompareAndSwap(_ context.Context, id string, expected
 	}
 	if !bytes.Equal(r.Data, expected) {
 		return persis.ErrConflict
+	}
+	if err := persis.CheckWriteGuard(ctx); err != nil {
+		return err
 	}
 	updated := copyRecord(r)
 	updated.Data = make([]byte, len(next))

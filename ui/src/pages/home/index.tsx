@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Title from '@/components/ui/title';
@@ -8,6 +8,7 @@ import {
   useCanManageWebhooks,
   useCanViewAuditLogs,
   useCanViewEventLogs,
+  useCanWriteGitSync,
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
@@ -75,6 +76,7 @@ export default function HomePage(): React.ReactElement {
   const canManageWebhooks = useCanManageWebhooks();
   const canViewEventLogs = useCanViewEventLogs();
   const canViewAuditLogs = useCanViewAuditLogs();
+  const canWriteGitSync = useCanWriteGitSync();
 
   React.useEffect(() => {
     setTitle(t('navigation.home'));
@@ -128,7 +130,7 @@ export default function HomePage(): React.ReactElement {
               },
             ]
           : []),
-        ...(canWrite && config.gitSyncEnabled
+        ...(canWriteGitSync
           ? [
               {
                 to: '/git-sync',

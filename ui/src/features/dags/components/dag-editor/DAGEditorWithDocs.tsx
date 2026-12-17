@@ -189,7 +189,9 @@ function DAGEditorWithDocs({
   return (
     <div
       className={cn(
-        'flex flex-col bg-surface border border-border rounded-lg overflow-hidden min-h-[300px] h-[70vh]',
+        // The container of the queries below: a query cannot style the
+        // element that it measures.
+        '@container flex flex-col bg-surface border border-border rounded-lg overflow-hidden min-h-[300px] h-[70vh]',
         className
       )}
     >
@@ -219,7 +221,7 @@ function DAGEditorWithDocs({
 
       {/* Editor and Sidebar */}
       {/* In a narrow container the docs go under the editor, not beside it. */}
-      <div className="@container flex-1 flex min-h-0 flex-col @[40rem]:flex-row">
+      <div className="flex-1 flex min-h-0 flex-col @[40rem]:flex-row">
         <div className="flex-1 min-w-0 min-h-0">
           <React.Suspense fallback={skeleton}>
             {everShown.current ? (

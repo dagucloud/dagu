@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag_test
@@ -37,7 +37,7 @@ func TestEnqueueExecutorPersistsInheritedProfile(t *testing.T) {
 		LocalDAGs: map[string]*ir.DAG{
 			"child": {
 				Name:     "child",
-				YamlData: []byte("name: child\nsteps:\n  - name: step\n    run: echo child\n"),
+				YamlData: []byte("name: child\nparams:\n  - FOO\nsteps:\n  - name: step\n    run: echo child\n"),
 				Steps: []ir.Step{
 					{Name: "step", ExecutorConfig: ir.ExecutorConfig{Type: "noop"}},
 				},
@@ -98,7 +98,7 @@ func TestEnqueueWorkerSelector(t *testing.T) {
 		LocalDAGs: map[string]*ir.DAG{
 			"child": {
 				Name:     "child",
-				YamlData: []byte("name: child\nsteps:\n  - name: step\n    run: echo child\n"),
+				YamlData: []byte("name: child\nparams:\n  - FACILITY\nsteps:\n  - name: step\n    run: echo child\n"),
 				Steps: []ir.Step{
 					{Name: "step", ExecutorConfig: ir.ExecutorConfig{Type: "noop"}},
 				},
@@ -281,7 +281,7 @@ func TestEnqueueExecutorParallelHonorsMaxConcurrent(t *testing.T) {
 		LocalDAGs: map[string]*ir.DAG{
 			"child": {
 				Name:     "child",
-				YamlData: []byte("name: child\nsteps:\n  - name: step\n    run: echo child\n"),
+				YamlData: []byte("name: child\nparams:\n  - VALUE\nsteps:\n  - name: step\n    run: echo child\n"),
 				Steps: []ir.Step{
 					{Name: "step", ExecutorConfig: ir.ExecutorConfig{Type: "noop"}},
 				},

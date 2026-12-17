@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SSEConnectionState } from '../SSEManager';
 import { endpointToTopic, SSEManager } from '../SSEManager';
 import { setAuthSession } from '../../lib/authSession';
+import { startDesktopSession } from '../../lib/desktopSession';
 
 class MockEventSource {
   static instances: MockEventSource[] = [];
@@ -152,6 +153,52 @@ describe('SSEManager', () => {
     ]);
 
     unsubscribe();
+  });
+
+  // A stream reads the topics of one project: every subscriber of a project
+  // shares its stream, another project opens its own, and a stream closes
+  // once unused.
+  it('opens one stream per project', () => {
+    const manager = new SSEManager();
+    const callbacks = {
+      onData: () => undefined,
+      onStateChange: () => undefined,
+    };
+    const leaveOps = manager.subscribe(
+      '/events/dags',
+      'local',
+      '/api/v1',
+      callbacks,
+      'ops'
+    );
+    const leaveInfra = manager.subscribe(
+      '/events/dags',
+      'local',
+      '/api/v1',
+      callbacks,
+      'infra'
+    );
+    const leaveOpsRun = manager.subscribe(
+      '/events/dag-runs/etl/r1',
+      'local',
+      '/api/v1',
+      callbacks,
+      'ops'
+    );
+
+    expect(
+      MockEventSource.instances.map((source) =>
+        new URL(source.url).searchParams.get('project')
+      )
+    ).toEqual(['ops', 'infra']);
+
+    leaveOps();
+    leaveOpsRun();
+    // The grace period of an unused stream.
+    vi.advanceTimersByTime(2000);
+    expect(MockEventSource.instances[0]!.close).toHaveBeenCalled();
+    expect(MockEventSource.instances[1]!.close).not.toHaveBeenCalled();
+    leaveInfra();
   });
 
   it('keeps a fresh topic pending until the server acknowledges the subscription', async () => {
@@ -876,6 +923,37 @@ describe('SSEManager', () => {
 
     expect(MockEventSource.instances).toHaveLength(1);
     expect(lastEventSource()?.url).toContain('token=fresh-token');
+
+    unsubscribe();
+  });
+
+  it('opens a desktop session stream through the bridge without a token', async () => {
+    vi.stubGlobal('getConfig', () => ({ authMode: 'builtin' }));
+    const bridgeHeaders: Array<Record<string, string>> = [];
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: (url: string, headers: Record<string, string>) => {
+        bridgeHeaders.push(headers);
+        return new MockEventSource(url);
+      },
+      openWebSocket: vi.fn(),
+    });
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response('{}', { headers: { 'Dagu-Desktop-Generation': 'g1' } })
+    );
+    await startDesktopSession('/api/v1');
+
+    const manager = new SSEManager();
+    const unsubscribe = manager.subscribeTopic(
+      'dag:test.yaml',
+      'local',
+      '/api/v1',
+      { onData: () => undefined, onStateChange: () => undefined }
+    );
+
+    expect(bridgeHeaders).toEqual([{ 'Dagu-Desktop-Generation': 'g1' }]);
+    const streamURL = new URL(lastEventSource()!.url);
+    expect(streamURL.searchParams.has('token')).toBe(false);
+    expect(streamURL.searchParams.getAll('topic')).toEqual(['dag:test.yaml']);
 
     unsubscribe();
   });

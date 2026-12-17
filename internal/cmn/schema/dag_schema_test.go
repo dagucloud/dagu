@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package schema
@@ -13,7 +13,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	// Registers the built-in actions the parser checks steps against.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -343,101 +342,6 @@ steps:
 			}
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tt.wantErr)
-		})
-	}
-}
-
-// The schema and the loader agree on where the step key untrusted is valid,
-// where the schema can tell (Spec 103, "The key").
-func TestDAGSchemaUntrusted(t *testing.T) {
-	t.Parallel()
-
-	resolved := mustResolveDAGSchema(t)
-
-	tests := []struct {
-		name  string
-		spec  string
-		valid bool
-	}{
-		{
-			name: "RunStep",
-			spec: `
-steps:
-  - id: verify
-    untrusted: true
-    run: ./test.sh
-`,
-			valid: true,
-		},
-		{
-			name: "HandlerStep",
-			spec: `
-steps:
-  - run: ./build.sh
-handler_on:
-  exit:
-    untrusted: true
-    run: ./cleanup.sh
-`,
-			valid: true,
-		},
-		{
-			name: "RejectNotBoolean",
-			spec: `
-steps:
-  - id: verify
-    untrusted: "yes"
-    run: ./test.sh
-`,
-		},
-		{
-			name: "RejectInDefaults",
-			spec: `
-defaults:
-  untrusted: true
-steps:
-  - run: ./test.sh
-`,
-		},
-		{
-			name: "RejectOnForeachBodyStep",
-			spec: `
-steps:
-  - id: each
-    foreach:
-      items: [a, b]
-      steps:
-        - id: body
-          untrusted: true
-          run: ./test.sh
-`,
-		},
-		{
-			name: "RejectOnHumanTask",
-			spec: `
-steps:
-  - id: review
-    untrusted: false
-    action: human.task
-    with:
-      prompt: Review the change
-`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			schemaErr := resolved.Validate(mustParseYAMLDocument(t, tt.spec))
-			_, loadErr := spec.LoadYAML(t.Context(), []byte(tt.spec))
-			if tt.valid {
-				require.NoError(t, schemaErr)
-				require.NoError(t, loadErr)
-				return
-			}
-			require.Error(t, schemaErr)
-			require.Error(t, loadErr)
 		})
 	}
 }
@@ -2936,6 +2840,109 @@ steps:
         - provider: team-agent
 `,
 		},
+		{
+			name: "AcceptStepSkills",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      skills:
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
+          name: test-driven-development
+        - refund-policy
+`,
+		},
+		{
+			name: "RejectSkillNameWithUpperCase",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Draft the reply
+      provider: claude
+      skills: [Refund-Policy]
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "RejectSkillsInHarnessDefaults",
+			spec: `
+harness:
+  provider: claude
+  skills:
+    - source: obra/superpowers
+      name: test-driven-development
+
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+`,
+			wantErr: "harness",
+		},
+		{
+			name: "AcceptMCPServersOnStep",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      mcp_servers: [github, {connection: tracker, tools: [search], unattended: [search]}]
+`,
+		},
+		{
+			name: "RejectMCPServersInStepFallback",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      fallback:
+        - provider: codex
+          mcp_servers: [github]
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "RejectMCPServersInTemplateFallback",
+			spec: `
+actions:
+  review:
+    input_schema: {type: object}
+    template:
+      action: harness.run
+      with:
+        provider: claude
+        prompt: Review
+        fallback:
+          - provider: claude
+            mcp_servers: [github]
+steps:
+  - action: review
+`,
+			wantErr: "actions",
+		},
+		{
+			// Defaults reach only the harness steps that run them, which
+			// dagu validate checks; mcp-servers is a raw CLI flag.
+			name: "AcceptMCPServersInDefaultsAndRawFlag",
+			spec: `
+harness:
+  provider: claude
+  mcp_servers: [github]
+
+steps:
+  - run: echo hello
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      mcp-servers: [github]
+`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -2952,25 +2959,6 @@ steps:
 			require.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
-}
-
-// The editors suggest the built-in providers from the schema, so its list
-// must name the providers that the runtime knows.
-func TestDAGSchemaHarnessProvidersMatchRuntime(t *testing.T) {
-	t.Parallel()
-
-	var doc struct {
-		Definitions struct {
-			HarnessProvider struct {
-				AnyOf []struct {
-					Enum []string `json:"enum"`
-				} `json:"anyOf"`
-			} `json:"harnessProvider"`
-		} `json:"definitions"`
-	}
-	require.NoError(t, json.Unmarshal(DAGSchemaJSON, &doc))
-	require.NotEmpty(t, doc.Definitions.HarnessProvider.AnyOf)
-	require.Equal(t, ir.BuiltinCLIHarnessProviderNames(), doc.Definitions.HarnessProvider.AnyOf[0].Enum)
 }
 
 func TestDAGSchemaRepoCopyMatchesEmbeddedSchema(t *testing.T) {
@@ -3328,6 +3316,196 @@ steps:
 	}
 }
 
+// A chat.completion step names a model connection under with, in a model
+// entry, or through the DAG-level llm block, never beside provider,
+// base_url, api_key_name, or a model list. Another action takes no
+// connection, in its llm block or in a model entry.
+func TestDAGSchemaChatConnection(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	for name, tc := range map[string]struct {
+		doc   string
+		valid bool
+	}{
+		"step": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
+`, valid: true},
+		"entry": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model:
+        - {provider: openai, name: gpt-4o}
+        - {connection: anthropic-main, name: claude-sonnet-4-6}
+`, valid: true},
+		"dag default": {doc: `
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - action: chat.completion
+    with: {prompt: Hi.}
+`, valid: true},
+		"step provider": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, provider: anthropic, model: m, prompt: Hi.}
+`},
+		"entry base url": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model: [{connection: anthropic-main, base_url: "https://api.example.com", name: m}]
+`},
+		"entry without provider": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model: [{name: m}]
+`},
+		"reference": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: "${CONN}", model: m, prompt: Hi.}
+`},
+		"other action": {doc: `
+steps:
+  - action: browser.run
+    with:
+      llm: {connection: anthropic-main, model: m}
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`},
+		"other action entry": {doc: `
+steps:
+  - action: browser.run
+    with:
+      llm: {model: [{connection: anthropic-main, name: m}]}
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`},
+		"step model list": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      connection: anthropic-main
+      prompt: Hi.
+      model: [{connection: openai-team, name: gpt-4o}]
+`},
+		"step provider list": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, model: [{provider: openai, name: m}], prompt: Hi.}
+`},
+		"legacy step model list": {doc: `
+steps:
+  - type: chat
+    llm:
+      connection: anthropic-main
+      model: [{connection: openai-team, name: gpt-4o}]
+    messages: [{role: user, content: Hi.}]
+`},
+		"legacy step": {doc: `
+steps:
+  - type: chat
+    llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+    messages: [{role: user, content: Hi.}]
+`, valid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := resolved.Validate(mustParseYAMLDocument(t, tc.doc))
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
+// A harness.run attempt takes connection, model, and effort. The schema
+// rejects only a connection beside a provider that is a reference: whether
+// a provider is a built-in CLI depends on the harnesses entries, which can
+// replace one, so the loader makes the checks that depend on it, and the
+// schema accepts each form that the loader may accept.
+func TestDAGSchemaHarnessConnection(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	for name, tc := range map[string]struct {
+		doc   string
+		valid bool
+	}{
+		"step": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: "${MODEL}", effort: high, prompt: Review.}
+`, valid: true},
+		"fallback": {doc: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: pi, connection: openai-team, model: gpt-5, effort: xhigh}]
+`, valid: true},
+		"custom harness": {doc: `
+harnesses:
+  my-cli: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {provider: my-cli, connection: "${PROFILE}", prompt: Review.}
+`, valid: true},
+		"custom harness named like a built-in": {doc: `
+harnesses:
+  claude: {binary: my-agent}
+  gemini: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: "${PROFILE}", effort: extreme, settings: ./s.json, prompt: Review.}
+  - action: harness.run
+    with: {provider: gemini, connection: "${PROFILE}", prompt: Review.}
+`, valid: true},
+		"option set to false": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, model: sonnet, settings: false, prompt: Review.}
+  - action: harness.run
+    with: {provider: opencode, connection: openai-team, model: m, managed: false, attach: false, prompt: Review.}
+`, valid: true},
+		"provider reference": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: "${CLI}", connection: openai-team, model: m, prompt: Review.}
+`},
+		"fallback provider reference": {doc: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: "${CLI}", connection: openai-team, model: m}]
+`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := resolved.Validate(mustParseYAMLDocument(t, tc.doc))
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestDAGSchemaLocalRegistry(t *testing.T) {
 	resolved := mustResolveDAGSchema(t)
 	for _, tc := range []struct {
@@ -3510,6 +3688,44 @@ steps:
 steps:
   - action: chat.completion
     with: {provider: openai, model: gpt-5, prompt: hi, files: logs/*.log, max_file_chars: 0}
+`, false},
+		{"chat mcp_servers", `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: hi
+      mcp_servers: [docs, {connection: tracker, tools: [search], unattended: [search]}]
+`, true},
+		{"chat mcp_servers name not a connection name", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [Docs]}
+`, false},
+		{"chat mcp_servers blank tool", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{connection: docs, tools: [" "]}]}
+`, false},
+		{"chat mcp_servers inline entry", `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: hi
+      mcp_servers: [{name: docs, url: "https://docs.example.com/mcp", headers: {x-api-key: "${DOCS_KEY}"}, unattended: [search]}]
+`, true},
+		{"chat mcp_servers inline entry named dagu", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{name: dagu, url: "https://docs.example.com/mcp"}]}
+`, false},
+		{"chat mcp_servers entry without connection", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{tools: [search]}]}
 `, false},
 		{"chat unknown provider", `
 steps:

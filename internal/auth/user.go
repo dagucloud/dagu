@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -149,4 +149,10 @@ func (u *User) IsOIDCUser() bool {
 // CanUsePassword reports whether password authentication is available to the user.
 func (u *User) CanUsePassword() bool {
 	return u.AuthProvider == "" || u.AuthProvider == AuthProviderBuiltin
+}
+
+// IsPasswordAdmin reports whether the user is an enabled administrator who
+// signs in with a password.
+func (u *User) IsPasswordAdmin() bool {
+	return u.Role.IsAdmin() && !u.IsDisabled && u.CanUsePassword() && u.PasswordHash != ""
 }

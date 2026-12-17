@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -47,11 +47,9 @@ var (
 
 // HumanTask returns the command for managing human tasks.
 func HumanTask() *cobra.Command {
-	command := NewCommand(&cobra.Command{
+	command := newCommandGroup(&cobra.Command{
 		Use:   "human-task",
 		Short: "Manage human tasks",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	command.AddCommand(humanTaskCompleteCommand())
 	command.AddCommand(humanTaskPushBackCommand())

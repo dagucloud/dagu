@@ -1,17 +1,20 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -39,7 +42,7 @@ func connectionProvidersCommand() *cobra.Command {
 		Use:   "providers",
 		Short: "List the providers, their services, and the redirect modes the server offers",
 		Long: `List the providers that the server connects, with their services and
-setup pages, and the redirect modes the server offers, each with the
+setup pages or their presets, and the redirect modes the server offers, each with the
 client type it needs and the redirect URI to register in the client.`,
 		Args: cobra.NoArgs,
 	}, nil, func(ctx *Context, c *connectionCLI, _ []string) error {
@@ -70,7 +73,16 @@ func (c *connectionCLI) providers(ctx context.Context) error {
 	}
 	_ = w.Flush()
 	for _, p := range resp.Providers {
+		// An older server sends no available flag and lists only the
+		// providers it connects.
+		if p.Available != nil && !*p.Available {
+			continue
+		}
 		_, _ = fmt.Fprintf(out, "\nProvider %s\n", p.Name)
+		if p.ModelPresets != nil {
+			printModelPresets(out, *p.ModelPresets)
+			continue
+		}
 		w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 		_, _ = fmt.Fprintln(w, "  SERVICE\tMCP\tAPIS")
 		for _, s := range p.Services {
@@ -95,6 +107,27 @@ func (c *connectionCLI) providers(ctx context.Context) error {
 	return nil
 }
 
+// printModelPresets prints each protocol of each model preset with its
+// defaults, "-" where a person sets the value, and whether a read of the
+// preset's models uses it.
+func printModelPresets(out io.Writer, presets []api.ModelPreset) {
+	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "  PRESET\tPROTOCOL\tBASE URL\tAUTH\tMODELS")
+	for _, p := range presets {
+		for _, row := range p.Protocols {
+			baseURL, auth, models := cmp.Or(derefString(row.BaseUrl), "-"), "-", "no"
+			if row.Auth != nil {
+				auth = string(*row.Auth)
+			}
+			if row.HasModelsUrl {
+				models = "yes"
+			}
+			_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", p.Name, row.Protocol, baseURL, auth, models)
+		}
+	}
+	_ = w.Flush()
+}
+
 func connectionListCommand() *cobra.Command {
 	return connectionCommand(&cobra.Command{
 		Use:   "list",
@@ -105,23 +138,83 @@ func connectionListCommand() *cobra.Command {
 	})
 }
 
-// list prints the workspace's connections.
+// list prints the connections of this CLI's owner.
 func (c *connectionCLI) list(ctx context.Context) error {
-	conns, err := c.client.connections(ctx, c.workspace)
+	conns, err := c.client.connections(ctx, c.owner)
 	if err != nil {
 		return err
 	}
 	if len(conns) == 0 {
-		c.term.printf("No connections in workspace %s. Add one with '%s'.\n", orGlobal(c.workspace), c.command("add", "google"))
+		c.term.printf("No connections in %s. Add one with '%s'.\n", c.owner.label(), c.command("add", "google"))
 		return nil
 	}
+	// Model connections have no account or services, so they get a table
+	// of their own after the others.
+	signIns, models := partitionModels(conns)
+	if len(signIns) > 0 {
+		w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
+		_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tACCOUNT\tSTATUS\tSERVICES")
+		for _, conn := range signIns {
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", conn.Name, conn.Provider, orDash(printable(derefString(conn.Account))),
+				conn.Status, orDash(serviceList(conn.Services)))
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+	}
+	if len(models) == 0 {
+		return nil
+	}
+	if len(signIns) > 0 {
+		c.term.printf("\n")
+	}
 	w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NAME\tPROVIDER\tACCOUNT\tSTATUS\tSERVICES")
-	for _, conn := range conns {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", conn.Name, conn.Provider, orDash(printable(derefString(conn.Account))),
-			conn.Status, orDash(serviceList(conn.Services)))
+	_, _ = fmt.Fprintln(w, "NAME\tPRESET\tSTATUS\tPROTOCOLS\tALLOWED MODELS\tKEY")
+	for _, conn := range models {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", conn.Name, derefString(conn.Preset), conn.Status,
+			printable(protocolList(conn)), printable(allowedModelsBrief(&conn)), modelKeyState(&conn))
 	}
 	return w.Flush()
+}
+
+// partitionModels splits conns into the sign-in connections and the model
+// connections, each in its order.
+func partitionModels(conns []api.Connection) (signIns, models []api.Connection) {
+	for _, conn := range conns {
+		if conn.Provider == api.ConnectionProviderNameModel {
+			models = append(models, conn)
+		} else {
+			signIns = append(signIns, conn)
+		}
+	}
+	return signIns, models
+}
+
+// listedModels is how many allowed model IDs a list row names before it
+// counts the rest.
+const listedModels = 3
+
+// allowedModelsBrief lists the first allowed model IDs of conn and counts
+// the rest, which can number a thousand.
+func allowedModelsBrief(conn *api.Connection) string {
+	if conn.AllowedModels == nil || len(*conn.AllowedModels) <= listedModels {
+		return allowedModels(conn)
+	}
+	ids := *conn.AllowedModels
+	return fmt.Sprintf("%s +%d more", strings.Join(ids[:listedModels], ", "), len(ids)-listedModels)
+}
+
+// protocolList lists a model connection's protocols as PROTOCOL=ORIGIN,
+// sorted.
+func protocolList(conn api.Connection) string {
+	if conn.Protocols == nil {
+		return ""
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(*conn.Protocols)) {
+		out = append(out, name+"="+(*conn.Protocols)[name].Origin)
+	}
+	return strings.Join(out, ",")
 }
 
 func connectionShowCommand() *cobra.Command {
@@ -137,9 +230,17 @@ func connectionShowCommand() *cobra.Command {
 // show prints one connection, and how to grant the scopes its services
 // lack.
 func (c *connectionCLI) show(ctx context.Context, name string) error {
-	conn, err := c.client.connection(ctx, c.workspace, name)
+	conn, err := c.client.connection(ctx, c.owner, name)
 	if err != nil {
 		return err
+	}
+	status := string(conn.Status)
+	if reason := derefString(conn.StatusReason); reason != "" {
+		status += ": " + reason
+	}
+	if conn.Provider == api.ConnectionProviderNameModel {
+		c.showModel(conn, status)
+		return nil
 	}
 	// A viewer may read a connection but not the apps, so the app's ID
 	// stands in for its name. Any other failure is shown beside the ID.
@@ -151,13 +252,9 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	case !isRemoteStatus(err, http.StatusForbidden):
 		app = fmt.Sprintf("%s (not read: %v)", conn.App, err)
 	}
-	status := string(conn.Status)
-	if reason := derefString(conn.StatusReason); reason != "" {
-		status += ": " + reason
-	}
 	printLabeled(c.term.out, "", []labeledValue{
 		{"Name", conn.Name},
-		{"Workspace", conn.Workspace},
+		c.ownerRow(conn),
 		{"Provider", string(conn.Provider)},
 		{"App", app},
 		{"Status", status},
@@ -177,6 +274,29 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 		}
 	}
 	return nil
+}
+
+// ownerRow labels the owner of conn: the project this CLI acts in, or the
+// workspace that holds conn.
+func (c *connectionCLI) ownerRow(conn *api.Connection) labeledValue {
+	if c.owner.project != "" {
+		return labeledValue{"Project", c.owner.project}
+	}
+	return labeledValue{"Workspace", conn.Workspace}
+}
+
+// showModel prints a model connection, which has no app, account, or
+// scopes, and says how to replace a rejected key.
+func (c *connectionCLI) showModel(conn *api.Connection, status string) {
+	printLabeled(c.term.out, "", append([]labeledValue{
+		{"Name", conn.Name},
+		c.ownerRow(conn),
+		{"Provider", string(conn.Provider)},
+		{"Status", status},
+	}, modelRows(conn)...))
+	if conn.Status == api.ConnectionStatusNeedsReconnect {
+		c.term.printf("The provider rejected the key. Run '%s' to replace it.\n", c.command("rotate", conn.Name))
+	}
 }
 
 func connectionToolsCommand() *cobra.Command {
@@ -203,7 +323,7 @@ again. Fails when a service's tools could not be listed.`,
 // tools prints the MCP tools of the connection's services, or of server
 // alone when it is set, as a table or as JSON.
 func (c *connectionCLI) tools(ctx context.Context, name, server string, asJSON bool) error {
-	resp, raw, err := c.client.connectionTools(ctx, c.workspace, name, server)
+	resp, raw, err := c.client.connectionTools(ctx, c.owner, name, server)
 	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
 		// The server goes on listing a stale catalog after the request
 		// ends, so a later request reads the new listing.
@@ -263,11 +383,9 @@ func toolErrors(resp *api.ConnectionToolsResponse) error {
 }
 
 func connectionAppsCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "apps",
 		Short: "List and remove the OAuth apps that connections use",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(connectionCommand(&cobra.Command{
 		Use:   "list",
@@ -300,7 +418,7 @@ func (c *connectionCLI) listApps(ctx context.Context) error {
 	w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "ID\tNAME\tPROVIDER\tCLIENT TYPE\tAGENT\tSTATUS\tCLIENT ID")
 	for _, app := range apps {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", app.Id, app.Name, app.Provider, app.ClientType, app.Agent, app.Status, app.ClientId)
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", app.Id, app.Name, app.Provider, cmp.Or(string(clientTypeOf(&app)), "-"), app.Agent, app.Status, cmp.Or(derefString(app.ClientId), "-"))
 	}
 	return w.Flush()
 }
@@ -348,12 +466,17 @@ func printable(s string) string {
 	}, s)
 }
 
-// orGlobal names the workspace that an empty --workspace selects.
-func orGlobal(workspace string) string {
-	if workspace == "" {
-		return "global"
+// label names o in a message: its project, else its workspace, global
+// when --workspace names none.
+func (o connectionOwner) label() string {
+	switch {
+	case o.project != "":
+		return "project " + o.project
+	case o.workspace == "":
+		return "workspace global"
+	default:
+		return "workspace " + o.workspace
 	}
-	return workspace
 }
 
 // serviceList prints services as --services takes them.

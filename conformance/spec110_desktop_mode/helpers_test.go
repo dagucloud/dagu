@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec110_desktop_mode tests Spec 110 against a copy of DAGU_BIN in a
@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -129,10 +130,14 @@ func requireTestTag(binary string) error {
 	return errors.New("DAGU_BIN was built without -tags " + testTag + ", so it would read your own Desktop folder")
 }
 
-// newInstall returns an install that runs binary with a new Desktop folder.
+// newInstall returns an install that runs binary with a new Desktop folder,
+// private to the user as Dagu Desktop creates it, with a path short enough
+// for the local socket. A temporary folder itself may let other accounts
+// write it, as on the Windows runners of GitHub.
 func newInstall(t *testing.T, binary string) *desktopInstall {
 	t.Helper()
-	folder := t.TempDir()
+	folder := filepath.Join(shortTempDir(t), "Dagu Desktop")
+	require.NoError(t, fileutil.MkdirPrivate(folder))
 	return &desktopInstall{
 		binary: binary,
 		dagu:   harness.NewRunner(t).WithBinary(binary),

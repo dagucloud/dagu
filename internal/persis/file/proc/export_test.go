@@ -1,11 +1,13 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package proc
 
-import "os"
+import (
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+)
 
 // WriteProcFileAtomicWithCreateTempForTest exposes the proc writer retry path to external tests.
-func WriteProcFileAtomicWithCreateTempForTest(path string, data []byte, createTemp func(string, string) (*os.File, error)) error {
+func WriteProcFileAtomicWithCreateTempForTest(path string, data []byte, createTemp fileutil.CreateTempFunc) error {
 	return writeProcFileAtomicWithCreateTemp(path, data, createTemp)
 }

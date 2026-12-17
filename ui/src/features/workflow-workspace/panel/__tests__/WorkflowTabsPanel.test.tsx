@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -47,6 +47,7 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   useCanExecuteForWorkspace: () => true,
   useCanManageCommandChannels: () => true,
   useCommandChannelsEnabled: () => true,
+  useCanChangeNotificationChannels: () => true,
 }));
 
 // The control of the default profile is tested with its own file: here a

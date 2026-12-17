@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"unicode"
 
 	"github.com/spf13/cobra"
@@ -90,7 +92,20 @@ Fails when the call or the tool reports an error.`,
 
 // call calls tool on server through the connection named name, asking
 // first unless the tool is marked read-only or yes, and prints its output.
+// An interrupt ends the call rather than the process, and cancels a form
+// the server holds (Spec 107). A second interrupt ends the process.
 func (c *connectionCLI) call(ctx context.Context, name, server, tool, rawArgs string, yes bool) error {
+	sigCtx, stop := notifyShutdownContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	err := c.callTool(sigCtx, name, server, tool, rawArgs, yes)
+	if err != nil && sigCtx.Err() != nil && ctx.Err() == nil {
+		return errors.New("call interrupted")
+	}
+	return err
+}
+
+// callTool is call, ending when ctx does.
+func (c *connectionCLI) callTool(ctx context.Context, name, server, tool, rawArgs string, yes bool) error {
 	arguments, err := toolArguments(rawArgs)
 	if err != nil {
 		return err
@@ -111,7 +126,7 @@ func (c *connectionCLI) call(ctx context.Context, name, server, tool, rawArgs st
 	if server != "" {
 		body.Server = &server
 	}
-	resp, err := c.client.callConnectionTool(ctx, c.workspace, name, tool, body)
+	resp, err := c.client.callConnectionTool(ctx, c.owner, name, tool, body)
 	asked := ""
 	for err == nil && resp.Status == api.ConnectionToolCallResponseStatusConfirm {
 		asked = printable(valueOrEmpty(resp.Confirmation).Message)
@@ -129,7 +144,7 @@ func (c *connectionCLI) call(ctx context.Context, name, server, tool, rawArgs st
 // readOnly reports whether the tool catalog marks tool read-only. A tool
 // the catalog cannot tell about counts as not read-only.
 func (c *connectionCLI) readOnly(ctx context.Context, name, server, tool string) bool {
-	resp, _, err := c.client.connectionTools(ctx, c.workspace, name, server)
+	resp, _, err := c.client.connectionTools(ctx, c.owner, name, server)
 	if err != nil {
 		return false
 	}
@@ -159,12 +174,12 @@ func (c *connectionCLI) confirmCall(ctx context.Context, name string, resp *api.
 			// holding the form.
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
 			defer cancel()
-			_, _ = c.client.answerConnectionToolCall(cctx, c.workspace, name, call,
+			_, _ = c.client.answerConnectionToolCall(cctx, c.owner, name, call,
 				api.ConnectionToolCallAnswer{Action: api.ConnectionToolCallAnswerActionCancel})
 			return nil, err
 		}
 	}
-	return c.client.answerConnectionToolCall(ctx, c.workspace, name, call, answer)
+	return c.client.answerConnectionToolCall(ctx, c.owner, name, call, answer)
 }
 
 // askConfirmation shows the form and returns the person's answer.

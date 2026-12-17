@@ -1,0 +1,8 @@
+steps:
+  - name: review
+    action: harness.run
+    with:
+      provider: cursor
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review the change.

@@ -1,12 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runctx
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"maps"
+	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -24,7 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
 const runtimeProfileOrigin = "runtime_profile"
@@ -40,9 +43,17 @@ type Context struct {
 	WorkerID            string
 	// Project names the run's project while projects are on. It is empty
 	// for a run on a worker.
-	Project      string
+	Project string
+	// Library reports that the run is a run of a library DAG of Project.
+	Library      bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
+	// A2AContextID is the contextId of an A2A run's task, empty for other
+	// runs.
+	A2AContextID string
+	// A2AContextKey is the stored authenticated context key, empty when unavailable.
+	A2AContextKey string
+
 	RunStartedAt string
 	ScheduleTime string
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
@@ -53,11 +64,14 @@ type Context struct {
 	// ScheduleWindow is the same window, as child runs inherit it.
 	ScheduleWindow ir.ScheduleWindow
 	// Dates are the run's dates, as ${dates.NAME} inserts them.
-	Dates                cmnvalue.Values
-	DAG                  *ir.DAG
-	DAGLoader            DAGLoader
-	BaseEnv              *config.BaseEnv
-	EnvScope             *cmnvalue.EnvScope // Unified environment scope for runtime variables
+	Dates     cmnvalue.Values
+	DAG       *ir.DAG
+	DAGLoader DAGLoader
+	BaseEnv   *config.BaseEnv
+	EnvScope  *cmnvalue.EnvScope // Unified environment scope for runtime variables
+	// HarnessSkillToolEnvs is worker-local tooling, intentionally excluded
+	// from the shared DAG scope and inherited/remote run environments.
+	HarnessSkillToolEnvs map[string]string
 	CoordinatorCli       dispatch.Dispatcher
 	RunStateStore        runstate.Store
 	StateStore           dagrun.StateStore
@@ -75,6 +89,8 @@ type Context struct {
 	Nodes                NodeSelector        // Inventory nodes for steps with nodes (RFC 012)
 	HostKeys             TrustedHostKeys     // Host keys trusted for nodes (RFC 012)
 	Connections          Connections         // Connections the DAG declares (Spec 107)
+	ModelGateway         ModelGateway        // Gateway of the model connections, in a local run (Spec 094)
+	MCPGateway           MCPGateway          // Gateway of the MCP servers of mcp_servers, in a local run (Spec 095)
 	Node                 *cmnvalue.BoundNode // The node a bound run reads as ${node.*} (RFC 013)
 	RedirectRoot         RedirectRoot
 	// SecretValues, when non-nil, holds the secret values the run resolved
@@ -85,14 +101,20 @@ type Context struct {
 	RunSecrets *RunSecrets
 	// fetchedStep names the step whose fetched secrets the scope holds.
 	fetchedStep string
+	// SkillsDir is the skills directory of the run's project (Spec 096),
+	// from which a step reads its skills. It is empty when the run has none.
+	SkillsDir string
+	// SkillFiles gives the skills of a step in place of SkillsDir. A run on
+	// a worker gets them from the coordinator. It is nil when the run reads
+	// SkillsDir.
+	SkillFiles SkillFiles
+	// AgentRunOnWorker reports that the coordinator of a run on a worker
+	// runs agent.run there (Spec 091). Without it, an agent.run step of a
+	// run whose logs go to a coordinator fails before its CLI starts.
+	AgentRunOnWorker bool
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
-	// HasUntrustedStep reports whether a step of DAG is untrusted.
-	HasUntrustedStep bool
-	// StepGate lets an isolated untrusted step hold the run alone. It is nil
-	// in a run without an untrusted step.
-	StepGate *StepGate
 	// TargetNodes narrows the steps with nodes of the run and of its child
 	// runs to the nodes it names (RFC 013 §Narrowing a run).
 	TargetNodes []string
@@ -179,7 +201,25 @@ const (
 	StreamTypeStdout = 1
 	// StreamTypeStderr indicates stderr stream
 	StreamTypeStderr = 2
+	// StreamTypeAgentStream indicates the stream file of an agent.run step,
+	// which only an AgentStreamSaver writes.
+	StreamTypeAgentStream = 3
 )
+
+// AgentStreamSaver keeps the stream file of an agent.run step on the host
+// that keeps the logs of the run. A LogWriterFactory whose logs go to
+// another host implements it, or the step keeps no stream file there.
+type AgentStreamSaver interface {
+	// SaveAgentStream appends record, the masked stream of one execution of
+	// the step stepName, to the stream file of the step, after the records of
+	// its earlier executions, and returns once the host acknowledged it. The
+	// file is delivered and closed as the log streams of the step are: an
+	// error can come after the data reached the host, so the record can be in
+	// the file while the attempt fails with the reason stdout, and the file
+	// ends at its last record only once the step's logs close, so until then
+	// a record whose acknowledgment was lost can leave bytes after it.
+	SaveAgentStream(ctx context.Context, stepName string, record io.Reader) error
+}
 
 // UserEnvsMap returns only user-defined environment variables as a map,
 // excluding OS environment (BaseEnv). Use this for isolated execution environments.
@@ -260,7 +300,11 @@ type contextOptions struct {
 	profileSelected    []string
 	profileSelectedSec []string
 	workDir            string
+	webhookPayloadFile string
 	artifactDir        string
+	// wikiDir is the wiki directory of the run's project, or empty for the
+	// configured one.
+	wikiDir string
 }
 
 // ContextOption configures optional parameters for NewContext.
@@ -325,6 +369,22 @@ func WithProject(name string) ContextOption {
 	}
 }
 
+// WithLibrary records that the run is a run of a library DAG of its project.
+func WithLibrary(library bool) ContextOption {
+	return func(o *contextOptions) {
+		o.Library = library
+	}
+}
+
+// WithWikiDir sets the wiki directory of the run's project. Each step gets
+// its DAG's directory there as DAG_WIKI_DIR, in place of the one under the
+// configured wiki directory. An empty dir keeps the configured one.
+func WithWikiDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.wikiDir = dir
+	}
+}
+
 // WithTriggerType sets the DAG-run trigger type for value resolution.
 func WithTriggerType(triggerType ir.TriggerType) ContextOption {
 	return func(o *contextOptions) {
@@ -336,6 +396,21 @@ func WithTriggerType(triggerType ir.TriggerType) ContextOption {
 func WithTriggerActor(actor string) ContextOption {
 	return func(o *contextOptions) {
 		o.TriggerActor = actor
+	}
+}
+
+// WithA2AContextID sets the contextId of the run's A2A task. An A2A run
+// given none uses its run ID.
+func WithA2AContextID(contextID string) ContextOption {
+	return func(o *contextOptions) {
+		o.A2AContextID = contextID
+	}
+}
+
+// WithA2AContextKey sets the stored authenticated context key.
+func WithA2AContextKey(key string) ContextOption {
+	return func(o *contextOptions) {
+		o.A2AContextKey = key
 	}
 }
 
@@ -573,6 +648,176 @@ func WithConnections(conns Connections) ContextOption {
 	}
 }
 
+// ModelGateway sends the model requests of a run's steps to their model
+// connections and adds each connection's key, so no step holds a key (Spec
+// 094).
+type ModelGateway interface {
+	// Transport returns the transport of the requests that step sends to
+	// conn in protocol. A line for each refused request goes to stepLog.
+	Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) ModelTransport
+}
+
+// ModelTransport carries a step's model requests to the gateway.
+type ModelTransport interface {
+	http.RoundTripper
+	// Failure returns the reason that the gateway gave the latest request,
+	// or nil when it gave none.
+	Failure() error
+}
+
+// WithModelGateway sets the gateway of the run's model requests.
+func WithModelGateway(gateway ModelGateway) ContextOption {
+	return func(o *contextOptions) {
+		o.ModelGateway = gateway
+	}
+}
+
+// MCPGateway reaches the MCP servers that a run's steps name in
+// mcp_servers and holds their credentials, so no step holds one (Spec 095
+// "MCP Gateway").
+type MCPGateway interface {
+	// Admit reports whether a step of the run may use the gateway, before
+	// the step reads any catalog: it fails with an outcome of Spec 095
+	// Errors when the run cannot, such as connection_forbidden.
+	Admit(ctx context.Context) error
+	// Attempt starts the gateway's part of one attempt of the step named
+	// step. Each token that its listings and calls send stays removed from
+	// their answers until the attempt ends.
+	Attempt(step string) MCPAttempt
+}
+
+// MCPAttempt is the MCP gateway of one attempt of a step.
+type MCPAttempt interface {
+	// Tools returns the tool catalog of conn's MCP server that the attempt
+	// starts with. It fails with reconnect_required while conn is not
+	// connected or its app is invalid, and with an outcome of Spec 095
+	// Errors when a listing fails.
+	Tools(ctx context.Context, conn *connection.Connection) (*connection.Catalog, error)
+	// Account returns the account that conn acts as under the credential
+	// of generation, for the step's record, with every stored value of
+	// conn removed. It fails once conn or generation is no longer stored.
+	Account(ctx context.Context, conn *connection.Connection, generation int64) (string, error)
+	// Check reports whether conn can take a call with the credential of
+	// generation, the generation of the catalog the attempt starts with,
+	// without sending a request. It fails with an *MCPCallError of
+	// connection_changed once conn was rotated, reconnected, removed, or
+	// replaced since, and of reconnect_required while conn is not
+	// connected or its app is invalid.
+	Check(ctx context.Context, conn *connection.Connection, generation int64) error
+	// Call sends one tools/call of tool, with the JSON object args, to
+	// conn's server with the credential of generation, and returns the
+	// server's answer with every stored value removed. A call that gets no
+	// answer to hand to the agent fails with an *MCPCallError, whose
+	// Dispatched reports whether the server may have received the
+	// tools/call; any other error means that it was not sent.
+	Call(ctx context.Context, conn *connection.Connection, generation int64, tool string, args json.RawMessage) (*MCPResult, error)
+	// End ends the attempt, after its last call.
+	End()
+}
+
+// MCPAttendedTools is an MCPAttempt whose gateway lets fewer tools run
+// unattended than the step's unattended names, as on a worker, where the
+// steps of one name share the tools that each of them lets run unattended.
+type MCPAttendedTools interface {
+	// Attended reports whether the last catalog of conn that Tools
+	// returned needs an approval for tool.
+	Attended(conn *connection.Connection, tool string) bool
+}
+
+// MCPResult is an MCP server's answer to a tool call, with every stored
+// value of its connection removed (Spec 095 "Calls").
+type MCPResult struct {
+	// Text holds the text content, and a line that names the type of each
+	// other content item.
+	Text string
+	// Structured is the structuredContent of the answer, or nil.
+	Structured json.RawMessage
+	// IsError is set for a tool error: a result with isError, or an MCP
+	// error answer.
+	IsError bool
+}
+
+// MCPOutcome is an outcome of a call of the MCP gateway (Spec 095
+// "Errors").
+type MCPOutcome string
+
+// The outcomes of a call that the server side of the MCP gateway gives.
+const (
+	MCPConnectionChanged    MCPOutcome = "connection_changed"
+	MCPReconnectRequired    MCPOutcome = "reconnect_required"
+	MCPAuthRejected         MCPOutcome = "auth_rejected"
+	MCPInsufficientScope    MCPOutcome = "insufficient_scope"
+	MCPRateLimited          MCPOutcome = "rate_limited"
+	MCPUpstreamUnavailable  MCPOutcome = "upstream_unavailable"
+	MCPUpstreamError        MCPOutcome = "upstream_error"
+	MCPResultTooLarge       MCPOutcome = "result_too_large"
+	MCPConfirmationRequired MCPOutcome = "confirmation_required"
+	MCPConnectionForbidden  MCPOutcome = "connection_forbidden"
+	MCPGatewayUnavailable   MCPOutcome = "gateway_unavailable"
+	MCPToolNotOffered       MCPOutcome = "tool_not_offered"
+	MCPApprovalRequired     MCPOutcome = "approval_required"
+	MCPRequestTooLarge      MCPOutcome = "request_too_large"
+)
+
+// MCPCallError is a call of the MCP gateway that was refused or got no
+// answer to hand to the agent. Its text names no endpoint and holds no
+// stored value.
+type MCPCallError struct {
+	Outcome MCPOutcome
+	Text    string
+	// RetryAfter is the valid Retry-After of a rate_limited answer, with the
+	// stored values masked, as the agent may see it; empty otherwise.
+	RetryAfter string
+	// RetryAt is the time that the valid Retry-After names, which holds the
+	// server; zero otherwise. It reaches no agent.
+	RetryAt time.Time
+	// Dispatched reports that the gateway handed a tools/call request of
+	// the call to the server's transport, in any try, so the server may
+	// have received it. A call that stopped before, such as on a failed
+	// session open or a credential rotated after the policy's checks, has
+	// it unset.
+	Dispatched bool
+}
+
+func (e *MCPCallError) Error() string { return string(e.Outcome) + ": " + e.Text }
+
+// WithMCPGateway sets the gateway of the MCP servers of the run's steps.
+func WithMCPGateway(gateway MCPGateway) ContextOption {
+	return func(o *contextOptions) {
+		o.MCPGateway = gateway
+	}
+}
+
+// WithSkillsDir sets the skills directory of the run's project.
+func WithSkillsDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.SkillsDir = dir
+	}
+}
+
+// SkillFiles gives a step the files of a skill (Spec 091).
+type SkillFiles interface {
+	// SkillsDir returns a skills directory that holds the current version of
+	// the skill name, for the step stepName of the DAG dagName. The caller
+	// reads it as the skills directory of a local run.
+	SkillsDir(ctx context.Context, dagName, stepName, name string) (string, error)
+}
+
+// WithSkillFiles sets the source of the files of the run's skills.
+func WithSkillFiles(files SkillFiles) ContextOption {
+	return func(o *contextOptions) {
+		o.SkillFiles = files
+	}
+}
+
+// WithAgentRunOnWorker records whether the coordinator of a run on a worker
+// runs agent.run there.
+func WithAgentRunOnWorker(supported bool) ContextOption {
+	return func(o *contextOptions) {
+		o.AgentRunOnWorker = supported
+	}
+}
+
 // WithNoReuse records that manifest hits are disabled for the run.
 func WithNoReuse(disabled bool) ContextOption {
 	return func(o *contextOptions) {
@@ -616,6 +861,14 @@ func WithWorkDir(dir string) ContextOption {
 	}
 }
 
+// WithWebhookPayloadFile sets the file with the request body of a webhook
+// run, which the steps read through WEBHOOK_PAYLOAD_FILE.
+func WithWebhookPayloadFile(path string) ContextOption {
+	return func(o *contextOptions) {
+		o.webhookPayloadFile = path
+	}
+}
+
 // WithArtifactDir sets the per-DAG-run artifacts directory path.
 func WithArtifactDir(dir string) ContextOption {
 	return func(o *contextOptions) {
@@ -647,21 +900,45 @@ func NewContext(
 	for _, opt := range opts {
 		opt(options)
 	}
+	options.A2AContextID = effectiveA2AContextID(dagRunID, options)
 
 	defaultEnvs := stringutil.KeyValuesToMap(options.defaultEnvs)
 	defaultSecretEnvs := stringutil.KeyValuesToMap(options.defaultSecretEnvs)
 	params := stringutil.KeyValuesToMap(options.params)
 	managedEnvs := buildManagedDAGRunEnvs(ctx, dag, dagRunID, logFile, options)
 	selectedEnvs := stringutil.KeyValuesToMap(options.envs)
+	if options.webhookPayloadFile != "" {
+		selectedEnvs[runenv.EnvKeyWebhookPayloadFile] = options.webhookPayloadFile
+	}
+	// Mixed toolsets carry a separate complete environment for skill steps.
+	// Consume its transport keys here; they must never reach subprocesses.
+	for key, value := range selectedEnvs {
+		if name, ok := strings.CutPrefix(key, tools.HarnessSkillEnvPrefix); ok && tools.IsManagedEnvKey(name) {
+			if options.HarnessSkillToolEnvs == nil {
+				options.HarnessSkillToolEnvs = make(map[string]string)
+			}
+			options.HarnessSkillToolEnvs[name] = value
+			delete(selectedEnvs, key)
+		}
+	}
+	if dag.Tools.HasOnlyInferredHarnessSkills() && selectedEnvs[tools.EnvManifest] != "" {
+		options.HarnessSkillToolEnvs = make(map[string]string)
+		for key, value := range selectedEnvs {
+			if tools.IsManagedEnvKey(key) {
+				options.HarnessSkillToolEnvs[key] = value
+				delete(selectedEnvs, key)
+			}
+		}
+	}
 	profileDefaults := stringutil.KeyValuesToMap(options.profileDefaults)
 	profileDefaultSecrets := stringutil.KeyValuesToMap(options.profileDefaultSec)
 	profileSelected := stringutil.KeyValuesToMap(options.profileSelected)
 	profileSelectedSecrets := stringutil.KeyValuesToMap(options.profileSelectedSec)
 
 	// Run-scoped values exist only once the run is set up, so loading never saw them.
-	// The DAG env reaches every step, so in a DAG with step scope it reads no
-	// secret: a step gets only the secrets of its list (Spec 103).
-	dagEnvReadsSecrets := !dag.HasSecretStepScope()
+	// The DAG env reaches every step, so in a DAG with step scope or with an
+	// agent.run step it reads no secret (Spec 103).
+	dagEnvReadsSecrets := !dag.SharedValuesReadNoSecret()
 	runScoped := make(map[string]string)
 	maps.Copy(runScoped, profileDefaults)
 	if dagEnvReadsSecrets {
@@ -691,14 +968,18 @@ func NewContext(
 	// execution env > DAG env > params > defaults > inherited parent env >
 	// BaseEnv.
 	scope := cmnvalue.NewEnvScope(nil, false)
-	if baseEnv := config.GetBaseEnv(ctx); baseEnv != nil {
-		scope = scope.WithEntries(stringutil.KeyValuesToMap(baseEnv.WithoutCredentials()), cmnvalue.EnvSourceOS)
+	if host := hostEnv(ctx); host != nil {
+		scope = scope.WithEntries(host, cmnvalue.EnvSourceOS)
 	}
 	// An in-process child run observes the parent run scope as its ambient
 	// environment. The layer sits just above the process environment so the
 	// values the step passed as the child's own params, and everything else
-	// the child declares or resolves, win on conflict.
-	scope = scope.WithEnvEntries(options.inheritedEnvs)
+	// the child declares or resolves, win on conflict. The parent's run
+	// values describe the parent run, so the child keeps none of them.
+	inheritedEnvs := slices.DeleteFunc(options.inheritedEnvs, func(entry cmnvalue.EnvEntry) bool {
+		return runenv.IsNonTransferableRunEnvKey(entry.Key)
+	})
+	scope = scope.WithEnvEntries(inheritedEnvs)
 	scope = scope.WithEntriesOrigin(profileDefaults, cmnvalue.EnvSourceDAGEnv, runtimeProfileOrigin)
 	scope = scope.WithEntriesOrigin(profileDefaultSecrets, cmnvalue.EnvSourceSecret, runtimeProfileOrigin)
 	scope = scope.WithEntries(defaultEnvs, cmnvalue.EnvSourceDAGEnv)
@@ -715,12 +996,6 @@ func NewContext(
 	if len(secretEnvs) > 0 {
 		scope = scope.WithEntries(secretEnvs, cmnvalue.EnvSourceSecret)
 	}
-	// In a run with an untrusted step, git opens a bare repository only when
-	// the command names it (Spec 103, "Protections for later trusted steps").
-	hasUntrustedStep := dag.HasUntrustedStep()
-	if hasUntrustedStep {
-		scope = scope.WithEntries(untrusted.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
-	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)
 
 	// Fields the caller cannot set through an option, because they are derived
@@ -731,12 +1006,37 @@ func NewContext(
 	options.BaseEnv = config.GetBaseEnv(ctx)
 	options.EnvScope = scope
 	options.RunWorkDir = options.workDir
-	options.HasUntrustedStep = hasUntrustedStep
-	if hasUntrustedStep {
-		options.StepGate = NewStepGate()
-	}
 
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
+}
+
+// effectiveA2AContextID returns the contextId of the run's A2A task, as
+// GetTask reports it: the one the client sent, else the run ID of an A2A run.
+// Other runs have none.
+func effectiveA2AContextID(dagRunID string, options *contextOptions) string {
+	if options.A2AContextID != "" {
+		return options.A2AContextID
+	}
+	if options.TriggerType == ir.TriggerTypeA2A {
+		return dagRunID
+	}
+	return ""
+}
+
+// hostEnv returns the process environment a run admits: BaseEnv without
+// Dagu's credentials and without the values Dagu manages for a run. A step
+// that starts dagu passes the values of its own run on, which describe that
+// run and not the one being set up.
+func hostEnv(ctx context.Context) map[string]string {
+	baseEnv := config.GetBaseEnv(ctx)
+	if baseEnv == nil {
+		return nil
+	}
+	env := stringutil.KeyValuesToMap(baseEnv.WithoutCredentials())
+	maps.DeleteFunc(env, func(key, _ string) bool {
+		return runenv.IsNonTransferableRunEnvKey(key)
+	})
+	return env
 }
 
 func evaluateDAGEnvRuntime(
@@ -780,8 +1080,8 @@ func evaluateDAGEnvRuntime(
 	}
 	result := make(map[string]string, len(envList))
 	scope := cmnvalue.NewEnvScope(nil, false)
-	if baseEnv := config.GetBaseEnv(ctx); baseEnv != nil {
-		scope = scope.WithEntries(stringutil.KeyValuesToMap(baseEnv.WithoutCredentials()), cmnvalue.EnvSourceOS)
+	if host := hostEnv(ctx); host != nil {
+		scope = scope.WithEntries(host, cmnvalue.EnvSourceOS)
 	}
 	scope = scope.WithEntries(base, cmnvalue.EnvSourceDAGEnv)
 	completionScope := cmnvalue.NewEnvScope(nil, false).WithEntries(runScoped, cmnvalue.EnvSourceDAGEnv)
@@ -859,6 +1159,8 @@ func buildDAGRunBuiltinContext(
 	addDAGRunBuiltinValue(values, "context.attempt.id", options.AttemptID)
 	addDAGRunBuiltinValue(values, "context.trigger.type", options.TriggerType.String())
 	addDAGRunBuiltinValue(values, "context.trigger.actor", options.TriggerActor)
+	addDAGRunBuiltinValue(values, "context.a2a.context_id", options.A2AContextID)
+	addDAGRunBuiltinValue(values, "context.a2a.context_key", options.A2AContextKey)
 	addDAGRunBuiltinValue(values, "context.paths.log_file", managedEnvs[runenv.EnvKeyDAGRunLogFile])
 	addDAGRunBuiltinValue(values, "context.paths.work_dir", managedEnvs[runenv.EnvKeyDAGRunWorkDir])
 	addDAGRunBuiltinValue(values, "context.paths.artifacts_dir", managedEnvs[runenv.EnvKeyDAGRunArtifactsDir])

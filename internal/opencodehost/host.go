@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package opencodehost
@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -636,63 +637,29 @@ func SessionAvailable(ctx context.Context, hostConfig Config, directory, session
 	return true, nil
 }
 
-// ModeResult describes how an OpenCode harness config should run.
-type ModeResult struct {
-	Managed  bool
-	Required bool
-	Reason   string
-}
-
-// Mode reports whether an OpenCode harness config can use the managed service.
-func Mode(values map[string]any) (ModeResult, error) {
-	result := ModeResult{}
-	if value, ok := values["managed"]; ok {
-		flag, valid := value.(bool)
-		if !valid {
-			return result, errors.New("harness: config.managed must be a boolean")
-		}
-		if !flag {
-			result.Reason = "managed is false"
-			return result, nil
-		}
-		result.Required = true
-	}
-	allowed := map[string]bool{
-		"provider": true, "managed": true, "fallback": true,
-		"agent": true, "model": true, "variant": true, "session": true,
-		"fork": true, "title": true, "file": true, "command": true, "format": true,
-	}
-	for key := range values {
-		if allowed[key] {
-			continue
-		}
-		result.Reason = fmt.Sprintf("option %q requires the CLI integration", key)
-		if result.Required {
-			return result, fmt.Errorf("harness: managed OpenCode does not support option %q; set managed: false", key)
-		}
-		return result, nil
-	}
-	if format, _ := values["format"].(string); format != "" && format != "default" {
-		result.Reason = fmt.Sprintf("format %q requires the CLI integration", format)
-		if result.Required {
-			return result, errors.New("harness: managed OpenCode supports only format: default; set managed: false")
-		}
-		return result, nil
-	}
-	result.Managed = true
-	return result, nil
-}
-
 // DAGUsesManaged reports whether a DAG has a host-compatible managed OpenCode step.
+// A step that uses a model connection never runs the managed server (Spec 093
+// "CLIs").
 func DAGUsesManaged(dag *ir.DAG) bool {
 	if dag == nil {
 		return false
 	}
 	for _, step := range dag.Steps {
-		if step.ExecutorConfig.Type != "harness" || step.Container != nil || step.ExecutorConfig.Config["provider"] != "opencode" {
+		if step.ExecutorConfig.Type != "harness" || step.Container != nil {
 			continue
 		}
-		mode, err := Mode(step.ExecutorConfig.Config)
+		provider, _ := step.ExecutorConfig.Config["provider"].(string)
+		managed := agentcli.Resolve(provider, dag.Harnesses).Invocation().Managed
+		if managed == nil {
+			continue
+		}
+		// Whether a step takes llm.connection depends on the policy of the
+		// process that runs it, so only an own connection rules out the
+		// managed server here.
+		if len(agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, false)) > 0 {
+			continue
+		}
+		mode, err := managed(step.ExecutorConfig.Config)
 		if err == nil && mode.Managed {
 			return true
 		}

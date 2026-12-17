@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,47 +25,22 @@ import (
 )
 
 // A refused callback shows a fixed message, never the code or the state
-// it was given, and the page may run only its own script. It wakes no
-// attention reader, so a forged callback costs no read of the connections.
+// it was given, and the page may run only its own script.
 func TestOAuthCallbackRefusesUnknownState(t *testing.T) {
 	t.Parallel()
 	engine, _ := newCallbackEngine(t)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?code=secret-code&state=forged-state", nil)
-	completed := 0
-	oauthCallbackHandler(engine, func() { completed++ }).ServeHTTP(rec, req)
+	oauthCallbackHandler(engine).ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Zero(t, completed)
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 	assert.Contains(t, rec.Header().Get("Content-Security-Policy"), "default-src 'none'")
 	assert.Contains(t, rec.Body.String(), callbackRefusedMessage)
 	assert.Contains(t, rec.Body.String(), closePopupScript)
 	assert.NotContains(t, rec.Body.String(), "secret-code")
 	assert.NotContains(t, rec.Body.String(), "forged-state")
-}
-
-// A callback that completes its session runs completed once, which
-// refreshes the connection attention for a first sign-in.
-func TestOAuthCallbackRunsCompleted(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	engine, connections := newCallbackEngine(t)
-	conn := newCallbackConnection(t, connections, "")
-	auth, err := engine.Start(ctx, conn, connect.StartOptions{
-		User:     "alice",
-		Redirect: connect.RedirectOptions{PublicURL: "https://dagu.example.com"},
-	})
-	require.NoError(t, err)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?"+callbackQuery(t, auth), nil)
-	completed := 0
-	oauthCallbackHandler(engine, func() { completed++ }).ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, 1, completed)
 }
 
 // A session whose recorded callback the main listener does not take is
@@ -77,8 +51,7 @@ func TestOAuthCallbackRunsCompleted(t *testing.T) {
 func TestCallbackListenerServesRecordedCallback(t *testing.T) {
 	t.Parallel()
 	engine, connections := newCallbackEngine(t)
-	var completed atomic.Int32
-	listeners := newCallbackListeners(oauthCallbackHandler(engine, func() { completed.Add(1) }))
+	listeners := newCallbackListeners(oauthCallbackHandler(engine))
 	t.Cleanup(listeners.close)
 	engine.ServeCallbacks(listeners)
 	port := freeLoopbackPort(t)
@@ -102,7 +75,6 @@ func TestCallbackListenerServesRecordedCallback(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, get("dagu.example.com", connect.CallbackPath+"?"+query))
 	assert.Equal(t, http.StatusBadRequest, get(host, connect.CallbackPath+"?state=forged&code=code"))
 	assert.Equal(t, http.StatusOK, get(host, connect.CallbackPath+"?"+query))
-	assert.Equal(t, int32(1), completed.Load())
 	assert.Eventually(t, func() bool { return !listening("127.0.0.1:" + port) }, 5*time.Second, 20*time.Millisecond)
 }
 
@@ -315,7 +287,7 @@ func (callbackProvider) Endpoint(*connection.App) (oauth2.Endpoint, error) {
 	return oauth2.Endpoint{AuthURL: "https://provider.example/authorize", TokenURL: callbackTokenURL}, nil
 }
 
-func (callbackProvider) AuthorizationParams(*connection.Connection) []oauth2.AuthCodeOption {
+func (callbackProvider) AuthorizationParams(*connection.App, *connection.Connection) []oauth2.AuthCodeOption {
 	return nil
 }
 

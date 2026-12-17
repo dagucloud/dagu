@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -31,11 +31,9 @@ var secretWorkspaceFlag = commandLineFlag{
 
 // Secret returns the command group for the secret registry.
 func Secret() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "secret",
 		Short: "Read secrets from the secret registry",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(secretResolveCommand())

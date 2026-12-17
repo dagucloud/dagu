@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -52,6 +52,7 @@ vi.mock('@/contexts/SearchStateContext', () => ({
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => true,
+  useCanManageViews: () => true,
 }));
 
 vi.mock('@/hooks/useViews', () => ({

@@ -1,0 +1,9 @@
+steps:
+  - id: review
+    action: agent.run
+    container: { image: alpine }
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: hi

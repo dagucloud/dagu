@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -130,12 +131,12 @@ func TestCompleteConfirmsExpectedAccount(t *testing.T) {
 	assert.Contains(t, mustJSON(t, last), testAccount)
 }
 
-// A reconnect of a connected connection records no status change, so its
-// new tokens read the connections again and wake the attention topic: an
+// A reconnect of a connected connection keeps its status and records no
+// connection event, but its new tokens replace the refresh token expiry,
+// so they read the connections again and wake the attention topic: an
 // expiry that the old tokens had stops counting at once.
 func TestReconnectRefreshesAttention(t *testing.T) {
-	changed := 0
-	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { changed++ }))
+	f := newConnectionsFixture(t)
 	admin := f.admin()
 	f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
 	f.connect(t, "ops", "work")
@@ -164,7 +165,7 @@ func TestReconnectRefreshesAttention(t *testing.T) {
 	})
 	require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
 
-	assert.Equal(t, 1, changed)
+	assert.Equal(t, int32(1), f.changes.Load())
 	signedIn := []apigen.ConnectionWorkspaceCount{{Workspace: "ops", Count: 1}}
 	assert.Equal(t, apigen.ConnectionAttention{Workspaces: []string{}, SignedIn: &signedIn}, attention())
 }
@@ -182,8 +183,7 @@ func TestSignInWakesAttention(t *testing.T) {
 		{name: "Complete", expected: new(testAccount)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			woken := 0
-			f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { woken++ }))
+			f := newConnectionsFixture(t)
 			admin := f.admin()
 			f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
 			signedIn := func() []apigen.ConnectionWorkspaceCount {
@@ -204,7 +204,7 @@ func TestSignInWakesAttention(t *testing.T) {
 			})
 			require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
 			if tc.expected == nil {
-				assert.Zero(t, woken, "a session waiting to be confirmed holds no live tokens")
+				assert.Zero(t, f.changes.Load(), "a session waiting to be confirmed holds no live tokens")
 				_, err = f.api.ConfirmConnectionAuthorization(admin, apigen.ConfirmConnectionAuthorizationRequestObject{
 					Name:   "work",
 					Params: apigen.ConfirmConnectionAuthorizationParams{Workspace: new("ops")},
@@ -213,7 +213,7 @@ func TestSignInWakesAttention(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			assert.Equal(t, 1, woken)
+			assert.Equal(t, int32(1), f.changes.Load())
 			assert.Equal(t, []apigen.ConnectionWorkspaceCount{{Workspace: "ops", Count: 1}}, signedIn())
 		})
 	}
@@ -370,14 +370,23 @@ func TestListConnectionProviders(t *testing.T) {
 		loopback, paste,
 	}, public.Redirects)
 
-	// Providers come sorted. The mcp and oauth2 providers have no presets:
-	// an mcp connection names its MCP server, and an oauth2 app its
-	// endpoints and its connections their scopes.
-	require.Len(t, public.Providers, 3)
-	for i, name := range []apigen.ConnectionProviderName{apigen.ConnectionProviderNameMcp, apigen.ConnectionProviderNameOauth2} {
-		assert.Equal(t, name, public.Providers[i+1].Name)
-		assert.Empty(t, public.Providers[i+1].Services)
+	// Every provider comes in the order people are offered them, and each
+	// one the server connects is available. The mcp and oauth2 providers
+	// have no presets: an mcp connection names its MCP server, and an
+	// oauth2 app its endpoints and its connections their scopes.
+	var names []apigen.ConnectionProviderName
+	var available []bool
+	for _, p := range public.Providers {
+		names, available = append(names, p.Name), append(available, valueOf(p.Available))
 	}
+	assert.Equal(t, []apigen.ConnectionProviderName{
+		apigen.ConnectionProviderNameGoogle, apigen.ConnectionProviderNameMcp, apigen.ConnectionProviderNameOauth2,
+		apigen.ConnectionProviderNameModel,
+	}, names)
+	assert.Equal(t, []bool{true, true, true, true}, available)
+	assert.Empty(t, public.Providers[1].Services)
+	assert.Empty(t, public.Providers[2].Services)
+	assert.Nil(t, public.Providers[0].ModelPresets)
 	google := public.Providers[0]
 	assert.Equal(t, apigen.ConnectionProviderNameGoogle, google.Name)
 	assert.Equal(t, []string{"openid", "email"}, google.UserScopes)
@@ -387,7 +396,29 @@ func TestListConnectionProviders(t *testing.T) {
 	assert.Equal(t, "gmail", gmail.Name)
 	assert.Equal(t, "https://gmailmcp.googleapis.com/mcp/v1", valueOf(gmail.McpUrl))
 	assert.Equal(t, []string{"https://www.googleapis.com/auth/gmail.readonly"}, gmail.ReadScopes)
+	assert.Equal(t, []string{"gmail.googleapis.com", "gmailmcp.googleapis.com"}, gmail.Apis)
 	assert.Contains(t, valueOf(gmail.EnableApisUrl), "gmail.googleapis.com,gmailmcp.googleapis.com")
+
+	// The model provider lists its presets with each protocol's defaults
+	// and the protocol whose base URL a read of the models uses. custom
+	// comes last, with every protocol and no defaults.
+	model := public.Providers[3]
+	assert.Empty(t, model.Services)
+	require.NotNil(t, model.ModelPresets)
+	presets := *model.ModelPresets
+	assert.Equal(t, apigen.ModelPreset{Name: "openai", Protocols: []apigen.ModelPresetProtocol{
+		{Protocol: apigen.ModelProtocolNameOpenaiResponses, BaseUrl: new("https://api.openai.com/v1"), Auth: new(apigen.ModelAuthBearer), HasModelsUrl: true},
+		{Protocol: apigen.ModelProtocolNameOpenaiChat, BaseUrl: new("https://api.openai.com/v1"), Auth: new(apigen.ModelAuthBearer)},
+	}}, presets[1])
+	vllm := presets[slices.IndexFunc(presets, func(p apigen.ModelPreset) bool { return p.Name == "vllm" })]
+	assert.True(t, vllm.Local)
+	assert.Nil(t, vllm.Protocols[0].BaseUrl, "a person gives a vllm server's base URL")
+	assert.Equal(t, apigen.ModelPreset{Name: "custom", Protocols: []apigen.ModelPresetProtocol{
+		{Protocol: apigen.ModelProtocolNameAnthropicMessages},
+		{Protocol: apigen.ModelProtocolNameOpenaiChat},
+		{Protocol: apigen.ModelProtocolNameOpenaiResponses},
+		{Protocol: apigen.ModelProtocolNameGeminiGenerateContent},
+	}}, presets[len(presets)-1])
 }
 
 // A test probes each service with the connection's live token, and the

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -719,7 +719,7 @@ func TestRenderWebhookBodyTemplateEscapesValues(t *testing.T) {
 		},
 	}
 
-	body := renderWebhookBodyTemplate(`{"text": "{{run.error}}"}`, event, "", "")
+	body := renderWebhookBodyTemplate(`{"text": "{{run.error}}"}`, event, "", runLinks{})
 
 	require.True(t, json.Valid([]byte(body)), "rendered body must be valid JSON: %s", body)
 	var decoded struct {
@@ -828,7 +828,7 @@ func TestTeamsPayloadForEventsSummarizesBatch(t *testing.T) {
 	payload := teamsPayloadForEvents("", []chatbridge.NotificationEvent{
 		notificationEventForRun(t, "run-1"),
 		notificationEventForRun(t, "run-2"),
-	}, "")
+	}, runLinks{})
 
 	assert.Equal(t, "daily-report: 2 notifications", payload["summary"])
 	assert.Equal(t, "daily-report: 2 notifications", payload["title"])
@@ -860,53 +860,82 @@ func TestMarshalTeamsPayloadFitsLimit(t *testing.T) {
 	assert.True(t, strings.HasSuffix(decoded.Text, "…"))
 }
 
+// Run links name the run's project only while projects are on, so links
+// stay as they were while projects are off.
 func TestService_SendTestWebhookIncludesRunLinks(t *testing.T) {
 	t.Parallel()
 
-	var receivedBody atomic.Value
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-			http.Error(w, "failed to read request body", http.StatusInternalServerError)
-			return
-		}
-		receivedBody.Store(string(body))
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer server.Close()
+	tests := []struct {
+		name     string
+		opts     []Option
+		wantPath string
+	}{
+		{
+			name:     "ProjectsOff",
+			opts:     []Option{WithProject("ops team")},
+			wantPath: "/dag-runs/daily-report/notification-test",
+		},
+		{
+			name:     "ProjectsOnWithoutProject",
+			opts:     []Option{WithProjectsEnabled(true)},
+			wantPath: "/dag-runs/daily-report/notification-test",
+		},
+		{
+			name:     "ProjectsOn",
+			opts:     []Option{WithProjectsEnabled(true), WithProject("ops team")},
+			wantPath: "/dag-runs/daily-report/notification-test?project=ops+team",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	settings, err := notificationmodel.Normalize(&notificationmodel.Settings{
-		DAGName: "daily-report",
-		Enabled: true,
-		Events:  []eventstore.EventType{eventstore.TypeDAGRunFailed},
-		Targets: []notificationmodel.Target{{
-			ID:      "webhook-1",
-			Name:    "Ops Webhook",
-			Type:    notificationmodel.ProviderWebhook,
-			Enabled: true,
-			Webhook: &notificationmodel.WebhookTarget{
-				URL:                 server.URL,
-				AllowInsecureHTTP:   true,
-				AllowPrivateNetwork: true,
-			},
-		}},
-	}, "tester")
-	require.NoError(t, err)
-	svc := New(
-		newMemoryStore(settings),
-		nil,
-		WithPublicURL("https://dagu.example.com/workflows/"),
-	)
+			var receivedBody atomic.Value
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request body: %v", err)
+					http.Error(w, "failed to read request body", http.StatusInternalServerError)
+					return
+				}
+				receivedBody.Store(string(body))
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			defer server.Close()
 
-	results, err := svc.SendTest(context.Background(), "daily-report", "webhook-1", eventstore.TypeDAGRunFailed)
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.True(t, results[0].Delivered)
-	body, _ := receivedBody.Load().(string)
-	assert.Contains(t, body, `"runPath":"/dag-runs/daily-report/notification-test"`)
-	assert.Contains(t, body, `"runUrl":"https://dagu.example.com/workflows/dag-runs/daily-report/notification-test"`)
-	assert.Contains(t, body, `Run: https://dagu.example.com/workflows/dag-runs/daily-report/notification-test`)
+			settings, err := notificationmodel.Normalize(&notificationmodel.Settings{
+				DAGName: "daily-report",
+				Enabled: true,
+				Events:  []eventstore.EventType{eventstore.TypeDAGRunFailed},
+				Targets: []notificationmodel.Target{{
+					ID:      "webhook-1",
+					Name:    "Ops Webhook",
+					Type:    notificationmodel.ProviderWebhook,
+					Enabled: true,
+					Webhook: &notificationmodel.WebhookTarget{
+						URL:                 server.URL,
+						AllowInsecureHTTP:   true,
+						AllowPrivateNetwork: true,
+					},
+				}},
+			}, "tester")
+			require.NoError(t, err)
+			svc := New(
+				newMemoryStore(settings),
+				nil,
+				append([]Option{WithPublicURL("https://dagu.example.com/workflows/")}, tt.opts...)...,
+			)
+
+			results, err := svc.SendTest(context.Background(), "daily-report", "webhook-1", eventstore.TypeDAGRunFailed)
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			assert.True(t, results[0].Delivered)
+			body, _ := receivedBody.Load().(string)
+			assert.Contains(t, body, `"runPath":"`+tt.wantPath+`"`)
+			assert.Contains(t, body, `"runUrl":"https://dagu.example.com/workflows`+tt.wantPath+`"`)
+			assert.Contains(t, body, `Run: https://dagu.example.com/workflows`+tt.wantPath+`\n`)
+		})
+	}
 }
 
 func TestService_SendTestSlackUsesCustomMessageTemplate(t *testing.T) {
@@ -1040,7 +1069,7 @@ func TestNotificationTemplateRunPathSupportsSubDAGRun(t *testing.T) {
 	rendered := renderNotificationTemplate(
 		"{{run.path}}\n{{run.url}}\n{{run.link}}",
 		event,
-		"https://dagu.example.com/workflows/",
+		runLinks{publicURL: "https://dagu.example.com/workflows/"},
 	)
 
 	assert.Contains(t, rendered, "/dag-runs/root%20dag/root%20run?")
@@ -1049,6 +1078,10 @@ func TestNotificationTemplateRunPathSupportsSubDAGRun(t *testing.T) {
 	assert.Contains(t, rendered, "subDAGRunId=child+run")
 	assert.Contains(t, rendered, "https://dagu.example.com/workflows/dag-runs/root%20dag/root%20run?")
 	assert.Contains(t, rendered, "Run: https://dagu.example.com/workflows/dag-runs/root%20dag/root%20run?")
+	assert.NotContains(t, rendered, "project=")
+
+	rendered = renderNotificationTemplate("{{run.path}}", event, runLinks{project: "ops"})
+	assert.Equal(t, "/dag-runs/root%20dag/root%20run?dagRunId=root+run&dagRunName=root+dag&subDAGRunId=child+run&project=ops", rendered)
 }
 
 // A step failure leaves the run-level error empty; every error output must
@@ -1074,13 +1107,13 @@ func TestNotificationRunErrorFromFailedStep(t *testing.T) {
 	rendered := renderNotificationTemplate(
 		"Error: {{run.error}}\n{{error}}\nFailed steps: {{run.failed_steps}}",
 		event,
-		"",
+		runLinks{},
 	)
 	assert.Equal(t, "Error: "+wantError+"\n"+wantError+"\nFailed steps: fetch", rendered)
 
-	assert.Contains(t, bodyForEvents([]chatbridge.NotificationEvent{event}, ""), "Error: "+wantError+"\n")
+	assert.Contains(t, bodyForEvents([]chatbridge.NotificationEvent{event}, runLinks{}), "Error: "+wantError+"\n")
 
-	payload := webhookPayloadForEvents([]chatbridge.NotificationEvent{event}, "")
+	payload := webhookPayloadForEvents([]chatbridge.NotificationEvent{event}, runLinks{})
 	items, ok := payload["events"].([]map[string]any)
 	require.True(t, ok)
 	require.Len(t, items, 1)
@@ -1104,7 +1137,7 @@ func TestMarkupMessagesEscapeTokenValues(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		render   func(template string, events []chatbridge.NotificationEvent, publicURL string) string
+		render   func(template string, events []chatbridge.NotificationEvent, links runLinks) string
 		template string
 		want     string
 	}{
@@ -1117,7 +1150,7 @@ func TestMarkupMessagesEscapeTokenValues(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, tt.render(tt.template, events, ""), tt.want)
+			assert.Contains(t, tt.render(tt.template, events, runLinks{}), tt.want)
 		})
 	}
 }
@@ -1177,7 +1210,7 @@ func TestNotificationTemplateIncludesStepStatusLists(t *testing.T) {
 	rendered := renderNotificationTemplate(
 		"Failed: {{run.failed_steps}}\nPartial: {{run.partially_succeeded_steps}}\nAborted: {{run.aborted_steps}}\nSucceeded: {{run.succeeded_steps}}",
 		event,
-		"",
+		runLinks{},
 	)
 
 	assert.Equal(t, strings.Join([]string{
@@ -1190,7 +1223,7 @@ func TestNotificationTemplateIncludesStepStatusLists(t *testing.T) {
 	emptyEvent := chatbridge.NotificationEvent{Status: &ir.DAGRunStatus{
 		Nodes: []*ir.Node{{Step: ir.Step{Name: "fetch"}, Status: ir.NodeFailed}},
 	}}
-	assert.Empty(t, renderNotificationTemplate("{{run.succeeded_steps}}", emptyEvent, ""))
+	assert.Empty(t, renderNotificationTemplate("{{run.succeeded_steps}}", emptyEvent, runLinks{}))
 }
 
 func TestService_SendTestTelegramUsesCustomMessageTemplate(t *testing.T) {
@@ -2574,4 +2607,155 @@ func TestAttachmentsEventRoundTrip(t *testing.T) {
 		got := logAttachments([]chatbridge.NotificationEvent{{Status: restored}, {Status: restored}})
 		assert.Equal(t, want, got)
 	}
+}
+
+// While projects are on, a notification of a run in a project other than
+// the default one names the project by its display name: its title reads
+// "<display name> / <title>", its default text starts with a Project line,
+// and its webhook items name the project. Notifications of the default
+// project, and all notifications while projects are off, stay byte for
+// byte as they were, so filters on them keep matching.
+func TestNotificationsNameTheProject(t *testing.T) {
+	t.Parallel()
+
+	events := []chatbridge.NotificationEvent{{
+		Type:       eventstore.TypeDAGRunFailed,
+		ObservedAt: time.Date(2026, 12, 1, 9, 0, 3, 0, time.UTC),
+		Status: &ir.DAGRunStatus{
+			Name: "daily-report", DAGRunID: "run-1", Status: ir.Failed, Error: "boom",
+			StartedAt: "2026-12-01T09:00:00Z", FinishedAt: "2026-12-01T09:00:02Z",
+		},
+	}}
+	backfill := BackfillSummary{ID: "bf1", DAGName: "daily-report", Slots: 2, FailedSlots: 1, SucceededSlots: 1}
+	displayName := func(name string) Option { return WithProjectDisplayName(func() string { return name }) }
+	const body = "DAG: daily-report\nRun ID: run-1\nStatus: failed\nStarted: 2026-12-01T09:00:00Z\n" +
+		"Finished: 2026-12-01T09:00:02Z\nError: boom\nRun: https://dagu.example.com/dag-runs/daily-report/run-1"
+	const item = `"dagName":"daily-report","dagRunId":"run-1","error":"boom","eventType":"dag.run.failed",` +
+		`"observedAt":"2026-12-01T09:00:03Z"`
+	const backfillText = "Backfill bf1 of daily-report failed: 2 slots, 1 succeeded, 1 failed\n\n" +
+		"https://dagu.example.com/backfills/bf1"
+
+	for _, tc := range []struct {
+		name                            string
+		opts                            []Option
+		title, body, payload, bfTitle   string
+		bfText, tokenName, tokenDisplay string
+	}{{
+		name:    "ProjectsOff",
+		opts:    []Option{WithProject("ops"), displayName("Ops Team")},
+		title:   "daily-report failed",
+		body:    body + "\n",
+		payload: `{"events":[{` + item + `,"runPath":"/dag-runs/daily-report/run-1","runUrl":"https://dagu.example.com/dag-runs/daily-report/run-1","status":"failed"}],"version":"v1"}`,
+		bfTitle: "Backfill bf1 of daily-report failed",
+		bfText:  backfillText + "\n",
+	}, {
+		name:         "DefaultProject",
+		opts:         []Option{WithProjectsEnabled(true), WithProject("default"), displayName("Main")},
+		title:        "daily-report failed",
+		body:         body + "?project=default\n",
+		payload:      `{"events":[{` + item + `,"runPath":"/dag-runs/daily-report/run-1?project=default","runUrl":"https://dagu.example.com/dag-runs/daily-report/run-1?project=default","status":"failed"}],"version":"v1"}`,
+		bfTitle:      "Backfill bf1 of daily-report failed",
+		bfText:       backfillText + "?project=default\n",
+		tokenName:    "default",
+		tokenDisplay: "Main",
+	}, {
+		name:         "OtherProject",
+		opts:         []Option{WithProjectsEnabled(true), WithProject("ops"), displayName("Ops Team")},
+		title:        "Ops Team / daily-report failed",
+		body:         "Project: Ops Team\n" + body + "?project=ops\n",
+		payload:      `{"events":[{` + item + `,"project":"ops","runPath":"/dag-runs/daily-report/run-1?project=ops","runUrl":"https://dagu.example.com/dag-runs/daily-report/run-1?project=ops","status":"failed"}],"version":"v1"}`,
+		bfTitle:      "Ops Team / Backfill bf1 of daily-report failed",
+		bfText:       "Ops Team / " + backfillText + "?project=ops\n",
+		tokenName:    "ops",
+		tokenDisplay: "Ops Team",
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := New(newMemoryStore(), nil, append([]Option{WithPublicURL("https://dagu.example.com/")}, tc.opts...)...)
+			links := svc.runLinks()
+
+			assert.Equal(t, tc.title, titleForEvents(events, links))
+			assert.Equal(t, "[DAGU] "+tc.title, emailSubjectForEvents(nil, events, links))
+			assert.Equal(t, tc.body, bodyForEvents(events, links))
+			payload, err := json.Marshal(webhookPayloadForEvents(events, links))
+			require.NoError(t, err)
+			assert.Equal(t, tc.payload, string(payload))
+			bfTitle, bfText := backfillSummaryText(backfill, links)
+			assert.Equal(t, tc.bfTitle, bfTitle)
+			assert.Equal(t, tc.bfText, bfText)
+
+			values := notificationTemplateValues(events[0], links)
+			assert.Equal(t, tc.tokenName, values["project.name"])
+			assert.Equal(t, tc.tokenDisplay, values["project.displayName"])
+			// A command keeps the variables of the server's environment
+			// that no project replaces, as it did before projects.
+			base := []string{"PROJECT_NAME=build", "PROJECT_DISPLAY_NAME=Build"}
+			env := commandEnvironment(base, values, "")
+			if tc.tokenName == "" {
+				assert.Contains(t, env, "PROJECT_NAME=build")
+				assert.Contains(t, env, "PROJECT_DISPLAY_NAME=Build")
+			} else {
+				assert.Contains(t, env, "PROJECT_NAME="+tc.tokenName)
+				assert.Contains(t, env, "PROJECT_DISPLAY_NAME="+tc.tokenDisplay)
+				assert.NotContains(t, env, "PROJECT_NAME=build")
+			}
+		})
+	}
+}
+
+// The display name is read when a notification is rendered, so a project
+// renamed while the server runs is named by its new display name.
+func TestNotificationsReadTheDisplayNameWhenSent(t *testing.T) {
+	t.Parallel()
+
+	name := "Ops Team"
+	svc := New(newMemoryStore(), nil, WithProjectsEnabled(true), WithProject("ops"),
+		WithProjectDisplayName(func() string { return name }))
+	events := []chatbridge.NotificationEvent{{
+		Type:   eventstore.TypeDAGRunFailed,
+		Status: &ir.DAGRunStatus{Name: "daily-report", DAGRunID: "run-1", Status: ir.Failed},
+	}}
+	assert.Equal(t, "Ops Team / daily-report failed", titleForEvents(events, svc.runLinks()))
+	name = "Operations"
+	assert.Equal(t, "Operations / daily-report failed", titleForEvents(events, svc.runLinks()))
+}
+
+// A channel's own templates, as the UI saves them, name a project other
+// than the default one too, unless they place a project token themselves:
+// the subject is led by the display name, and each message by a Project
+// line. The templates of the default project, and all of them while
+// projects are off, render as written.
+func TestNotificationTemplatesNameTheProject(t *testing.T) {
+	t.Parallel()
+
+	events := []chatbridge.NotificationEvent{{
+		Type:   eventstore.TypeDAGRunFailed,
+		Status: &ir.DAGRunStatus{Name: "daily-report", DAGRunID: "run-1", Status: ir.Failed},
+	}}
+	email := &notificationmodel.EmailTarget{SubjectTemplate: "{{dag.name}} {{run.status}}"}
+	const message = "DAG {{dag.name}} {{run.status}}"
+	render := func(opts ...Option) runLinks {
+		return New(newMemoryStore(), nil, opts...).runLinks()
+	}
+
+	for name, links := range map[string]runLinks{
+		"ProjectsOff":    render(WithProject("ops"), WithProjectDisplayName(func() string { return "Ops Team" })),
+		"DefaultProject": render(WithProjectsEnabled(true), WithProject("default")),
+	} {
+		assert.Equal(t, "daily-report failed", emailSubjectForEvents(email, events, links), name)
+		assert.Equal(t, "DAG daily-report failed", messageForEvents(message, events, links, nil), name)
+	}
+
+	links := render(WithProjectsEnabled(true), WithProject("ops"), WithProjectDisplayName(func() string { return "<Ops> & Co" }))
+	assert.Equal(t, "<Ops> & Co / daily-report failed", emailSubjectForEvents(email, events, links))
+	assert.Equal(t, "Project: <Ops> & Co\nDAG daily-report failed", messageForEvents(message, events, links, nil))
+	assert.Equal(t, "Project: &lt;Ops&gt; &amp; Co\nDAG daily-report failed", slackTextForEvents(message, events, links))
+	placed := &notificationmodel.EmailTarget{SubjectTemplate: "[{{project.name}}] {{dag.name}}"}
+	assert.Equal(t, "[ops] daily-report", emailSubjectForEvents(placed, events, links))
+	assert.Equal(t, "daily-report in <Ops> & Co", messageForEvents("{{dag.name}} in {{ project.displayName }}", events, links, nil))
+	// A token the templates do not know names no project.
+	assert.Equal(t, "Project: <Ops> & Co\ndaily-report", messageForEvents("{{project.displayname}} {{dag.name}}", events, links, nil))
+	// An HTML email stays a document that starts with its doctype; its
+	// subject names the project.
+	assert.Equal(t, "<!DOCTYPE html><p>daily-report</p>", emailBodyForEvents("<!DOCTYPE html><p>{{dag.name}}</p>", events, links))
 }

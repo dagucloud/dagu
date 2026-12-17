@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -20,15 +20,15 @@ import (
 var ErrDisabled = errors.New("connections are not enabled; set experimental_connections: true to use them")
 
 // Admit checks that a run of a DAG in workspace may use the connection
-// named name, calling servers through it as MCP servers and sending its
-// token to origins, each a URL or its scheme and host. It fails with an
-// error that names the connection when the workspace has no such
+// named name from consumers, calling servers through it as MCP servers and
+// sending its token to origins, each a URL or its scheme and host. It fails
+// with an error that names the connection when the workspace has no such
 // connection, or when Connection.Admit fails.
 //
 // An empty workspace is that of DAGs without a workspace label, whose
 // connections are in secret.GlobalWorkspace. No other workspace falls back
 // to it.
-func Admit(ctx context.Context, store Store, workspace, name string, servers, origins []string) error {
+func Admit(ctx context.Context, store Store, workspace, name string, consumers []Consumer, servers, origins []string) error {
 	key := Key{Workspace: secret.NormalizeWorkspace(workspace), Name: name}
 	conn, err := store.Get(ctx, key)
 	if errors.Is(err, ErrNotFound) {
@@ -37,36 +37,64 @@ func Admit(ctx context.Context, store Store, workspace, name string, servers, or
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", name, err)
 	}
-	return conn.Admit(ctx, store, servers, origins)
+	return conn.Admit(ctx, store, consumers, servers, origins)
 }
 
-// Admit checks that a run may use c, calling servers through it as MCP
-// servers and sending its token to origins, each a URL or its scheme and
-// host. It fails with an error that names c when a server is not one of
-// its services or its preset has no MCP server, when an mcp connection is
-// given a server, when a Google MCP server on a connection that signs in a
-// user needs an app with Agent set, or when an origin is not HTTPS on one
-// of its bound hosts.
+// Admit checks that a run may use c from consumers, calling servers through
+// it as MCP servers and sending its token to origins, each a URL or its
+// scheme and host. It fails with an error that names c when a server is not
+// one of its services or its preset has no MCP server, when an mcp
+// connection is given a server, when a Google MCP server on a connection
+// that signs in a user needs an app with Agent set, or when an origin is
+// not HTTPS on one of its bound hosts.
+//
+// A model connection takes only model consumers: it fails with
+// ErrModelConnection for any other consumer, or none, and with
+// ErrProtocolMismatch for a model consumer that it serves no protocol of.
+// A connection of another provider fails with ErrNotModelConnection for a
+// model consumer. A static mcp connection takes only mcp_servers: it fails
+// with ErrStaticConnection for any other consumer, or none. mcp_servers
+// takes only an mcp connection. A connection that Dagu Cloud holds serves
+// git sync and no run.
 //
 // Admit reads c's app from store only for the agent check, and reads no
 // token: a connection that is pending, needs reconnecting, or uses an
 // invalid app passes, and fails when a step asks for its token.
-func (c *Connection) Admit(ctx context.Context, store Store, servers, origins []string) error {
+func (c *Connection) Admit(ctx context.Context, store Store, consumers []Consumer, servers, origins []string) error {
 	name := c.Name
+	// Dagu Cloud hands out such a connection's tokens to git sync alone.
+	if c.Provider.CloudHeld() {
+		return fmt.Errorf("connection %q: a %s connection serves only git sync", name, c.Provider)
+	}
+	if c.Grant == GrantStatic {
+		return c.admitStatic(consumers)
+	}
+	if err := c.admitConsumers(consumers); err != nil {
+		return err
+	}
+	if c.Provider != ProviderMCP && slices.ContainsFunc(consumers, isMCPServers) {
+		return fmt.Errorf("connection %q: mcp_servers takes only an %s connection, not one of the provider %s", name, ProviderMCP, c.Provider)
+	}
+	// Model consumers name no server and send to no URL of their own.
+	if c.Provider.HoldsModelKey() {
+		return nil
+	}
 	for _, raw := range origins {
 		if err := c.admitURL(raw); err != nil {
 			return fmt.Errorf("connection %q: %w", name, err)
 		}
 	}
-	if c.Provider == ProviderMCP && len(servers) > 0 {
-		return fmt.Errorf("connection %q: an %s connection calls its one MCP server and takes no server (%s)", name, ProviderMCP, strings.Join(servers, ", "))
+	if c.Provider.ResourceBound() && len(servers) > 0 {
+		return fmt.Errorf("connection %q: an %s connection calls its one MCP server and takes no server (%s)", name, c.Provider, strings.Join(servers, ", "))
 	}
 	var agentServer string
 	for _, server := range servers {
 		if !slices.ContainsFunc(c.Services, func(svc Service) bool { return svc.Name == server }) {
 			return fmt.Errorf("connection %q: server %q is not one of its services (%s)", name, server, serviceNames(c.Services))
 		}
-		if c.usesPresets() {
+		// A service of a provider with presets is called through mcp.call
+		// only when its preset names an MCP server.
+		if c.Provider.usesPresets() {
 			if p, ok := LookupPreset(c.Provider, server); !ok || p.MCPURL == "" {
 				return fmt.Errorf("connection %q: service %q has no MCP server", name, server)
 			}
@@ -104,18 +132,11 @@ func (c *Connection) admitURL(raw string) error {
 	return nil
 }
 
-// usesPresets reports whether c's services are presets compiled into the
-// binary, so a service without one, or without an MCP server, cannot be
-// called through mcp.call.
-func (c *Connection) usesPresets() bool {
-	return c.Provider == ProviderGoogle || c.Provider == ProviderMicrosoft
-}
-
 // needsAgent reports whether calling service as an MCP server through c
-// needs an app with Agent set: a Google preset with an MCP server, on a
-// connection that signs in a user. A service account needs no agent flag.
+// needs an app with Agent set: a preset with an MCP server, of a provider
+// that needs the agent flag, on a connection that signs in a user.
 func (c *Connection) needsAgent(service string) bool {
-	if c.Provider != ProviderGoogle || !c.Grant.signsInUser() {
+	if !c.Provider.needsAgentFlag() || !c.Grant.signsInUser() {
 		return false
 	}
 	p, ok := LookupPreset(c.Provider, service)

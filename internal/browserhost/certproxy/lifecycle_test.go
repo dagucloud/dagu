@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package certproxy
@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 const testPollInterval = 20 * time.Millisecond
@@ -59,10 +61,8 @@ func assertEnds(t *testing.T, done <-chan struct{}) {
 	}
 }
 
-// closedURL is a loopback URL whose connections always fail. Nothing can
-// listen on port 0, so a parallel test cannot take it over the way it can
-// reuse a freed port.
-const closedURL = "http://127.0.0.1:0"
+// closedURL is a loopback URL that refuses connections.
+const closedURL = "http://" + nettest.RefusedAddr
 
 func TestWatchBrowser(t *testing.T) {
 	t.Parallel()

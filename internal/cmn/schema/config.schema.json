@@ -20,7 +20,7 @@
     },
     "public_url": {
       "type": "string",
-      "description": "Public base URL used when generating links back to the Dagu web UI (e.g., 'https://dagu.example.com')."
+      "description": "Public URL of the Dagu web UI, base path included, used when generating links back to it (e.g., 'https://dagu.example.com')."
     },
     "api_base_path": {
       "type": "string",
@@ -37,6 +37,11 @@
     "check_updates": {
       "type": "boolean",
       "description": "Enable automatic update checks for web UI notifications. Manual 'dagu upgrade' checks are unaffected.",
+      "default": true
+    },
+    "experimental_connections": {
+      "type": "boolean",
+      "description": "Serve connections: named OAuth sign-ins, MCP servers, and model keys that DAGs use by name. Set false to turn them off; a run that declares a connection then fails before its first step.",
       "default": true
     },
     "allow_web_upgrade": {
@@ -59,6 +64,9 @@
     },
     "ip_access": {
       "$ref": "#/definitions/IPAccessDef"
+    },
+    "server": {
+      "$ref": "#/definitions/ServerDef"
     },
     "debug": {
       "type": "boolean",
@@ -213,38 +221,11 @@
     "browser": {
       "$ref": "#/definitions/BrowserDef"
     },
-    "untrusted": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "isolation": {
-          "type": "string",
-          "enum": ["on", "off"],
-          "default": "on",
-          "description": "With on, an untrusted step needs uid and gid and fails without them. With off, an untrusted step runs without isolation, as the process user; for development only."
-        },
-        "uid": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 4294967294,
-          "description": "User ID of the restricted user that runs untrusted steps. Not the user ID of the process."
-        },
-        "gid": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 4294967294,
-          "description": "Group ID of the restricted user. Not the group ID of the process."
-        }
-      },
-      "dependencies": { "uid": ["gid"], "gid": ["uid"] },
-      "not": {
-        "properties": { "isolation": { "const": "off" } },
-        "required": ["isolation", "uid"]
-      },
-      "description": "The restricted user of untrusted steps (Spec 103). Read from the configuration file only."
-    },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"
+    },
+    "ai": {
+      "$ref": "#/definitions/AIDef"
     },
     "proc": {
       "$ref": "#/definitions/ProcDef"
@@ -277,11 +258,17 @@
     "event_store": {
       "$ref": "#/definitions/EventStoreDef"
     },
+    "dag_runs": {
+      "$ref": "#/definitions/DAGRunsDef"
+    },
     "webhooks": {
       "$ref": "#/definitions/WebhooksDef"
     },
     "sse": {
       "$ref": "#/definitions/SSEDef"
+    },
+    "a2a": {
+      "$ref": "#/definitions/A2ADef"
     },
     "git_sync": {
       "$ref": "#/definitions/GitSyncDef"
@@ -306,6 +293,22 @@
     }
   },
   "definitions": {
+    "ServerDef": {
+      "type": "object",
+      "description": "Settings of the web server.",
+      "additionalProperties": false,
+      "properties": {
+        "local_socket": {
+          "type": "boolean",
+          "description": "Also serve the web UI, API, and MCP endpoint on the local socket of this profile in the Dagu Desktop runtime folder, which only this OS account can use. Takes the profile lock, so one server serves each profile.",
+          "default": false
+        },
+        "local_socket_user": {
+          "type": "string",
+          "description": "Username of the user that a request on the local socket without a credential acts as, under builtin authentication. Such a request gets 401 when no enabled user has that name. Has no effect without local_socket: true."
+        }
+      }
+    },
     "IPAccessDef": {
       "type": "object",
       "description": "Server-wide HTTP client IP filtering.",
@@ -371,6 +374,9 @@
         },
         "builtin": {
           "$ref": "#/definitions/AuthBuiltinDef"
+        },
+        "external": {
+          "$ref": "#/definitions/AuthExternalDef"
         }
       }
     },
@@ -754,6 +760,80 @@
         }
       }
     },
+    "AuthExternalDef": {
+      "type": "object",
+      "description": "External authorization hook. Verifies a signed identity token set by an access gateway and asks an OpenID AuthZEN 1.0 policy decision point for each action. Requires auth.mode 'none' and a license that enables SSO and RBAC; without one, every request is denied.",
+      "additionalProperties": false,
+      "if": {
+        "required": ["enabled"],
+        "properties": {
+          "enabled": {"const": true}
+        }
+      },
+      "then": {
+        "required": ["token", "authzen"],
+        "properties": {
+          "token": {"required": ["header", "issuer", "audience", "public_keys_file"]},
+          "authzen": {"required": ["base_url"]}
+        }
+      },
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable the external authorization hook. Defaults to false."
+        },
+        "token": {
+          "type": "object",
+          "description": "Verification of the identity token that the access gateway sets on each request. The exp, nbf, and iat claims are checked with 30s of clock-skew leeway; max_age is checked without leeway.",
+          "additionalProperties": false,
+          "properties": {
+            "header": {
+              "type": "string",
+              "description": "Request header that carries the compact JWT, for example X-Identity-Token."
+            },
+            "issuer": {
+              "type": "string",
+              "description": "Required value of the iss claim."
+            },
+            "audience": {
+              "type": "string",
+              "description": "Required value of the aud claim."
+            },
+            "max_age": {
+              "type": "string",
+              "description": "Maximum token age measured from the iat claim. Defaults to 60s."
+            },
+            "public_keys_file": {
+              "type": "string",
+              "description": "PEM file or JWKS document with the Ed25519 or P-256 public keys. Tokens must use EdDSA or ES256."
+            }
+          }
+        },
+        "authzen": {
+          "type": "object",
+          "description": "OpenID AuthZEN Authorization API 1.0 policy decision point.",
+          "additionalProperties": false,
+          "properties": {
+            "base_url": {
+              "type": "string",
+              "description": "PDP base URL. Dagu calls <base_url>/access/v1/evaluation."
+            },
+            "timeout": {
+              "type": "string",
+              "description": "Timeout of each PDP request. Defaults to 2s."
+            },
+            "cache_ttl": {
+              "type": "string",
+              "description": "Keep PDP decisions in memory for this duration. Defaults to 0 (no cache)."
+            },
+            "token_file": {
+              "type": "string",
+              "description": "Optional file that holds a bearer token for the PDP."
+            }
+          }
+        }
+      }
+    },
     "AuthBuiltinDef": {
       "type": "object",
       "description": "Builtin authentication with RBAC configuration.",
@@ -874,6 +954,10 @@
         "calendars_dir": {
           "type": "string",
           "description": "Directory of the business calendar files that schedules name."
+        },
+        "a2a_dir": {
+          "type": "string",
+          "description": "Directory of the A2A publishing files, one per published DAG. Default: <dags_dir>/a2a."
         },
         "dag_runs_dir": {
           "type": "string",
@@ -1290,6 +1374,31 @@
         }
       }
     },
+    "AIDef": {
+      "type": "object",
+      "description": "Model catalogs of model connections and the policy of model steps (Spec 093). A wrong type or a value out of range stops Dagu at start. An unknown key is logged as a warning and ignored. The file is the only source of these values.",
+      "properties": {
+        "models_refresh_hours": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 720,
+          "description": "Age in hours after which a reader of a model catalog starts a read of it in the background. 0 reads a catalog only on a create, a change, or a Reload.",
+          "default": 24
+        },
+        "models_timeout_sec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "description": "Time limit in seconds of one read of a model catalog, all its pages together. A value above 20 can make a Reload or a Test exceed the 30-second default timeout of the dagu CLI.",
+          "default": 20
+        },
+        "require_connections": {
+          "type": "boolean",
+          "description": "Fail a step at admission with connection_required when it would use a CLI's own sign-in, or when chat.completion would use its provider keys.",
+          "default": false
+        }
+      }
+    },
     "BrowserDef": {
       "type": "object",
       "description": "Browsers that browser steps start on this host.",
@@ -1629,6 +1738,23 @@
         }
       }
     },
+    "A2ADef": {
+      "type": "object",
+      "description": "Publishing workflows as A2A agents (RFC 023). Requires public_url when enabled.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Serves the published A2A agents (Spec 111). Requires public_url. Default: false.",
+          "default": false
+        },
+        "max_wait": {
+          "type": "string",
+          "description": "Longest wait of a blocking SendMessage, as a duration such as 30s. Default: 30s.",
+          "default": "30s"
+        }
+      }
+    },
     "TerminalDef": {
       "type": "object",
       "description": "Web-based terminal feature configuration.",
@@ -1673,6 +1799,18 @@
         "retention_days": {
           "type": "integer",
           "description": "Number of days to retain event logs. Default: 1.",
+          "minimum": 0
+        }
+      }
+    },
+    "DAGRunsDef": {
+      "type": "object",
+      "description": "Stored DAG run configuration.",
+      "additionalProperties": false,
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "description": "Least number of days a finished DAG run is kept. A DAG keeps its runs for its own hist_retention_days when that is longer, and a DAG that keeps a number of runs is not affected. When set, the scheduler removes the runs past retention of every DAG, whether or not it runs again or is still defined. 0 leaves each DAG its own retention, applied when it starts a run. Default: 0.",
           "minimum": 0
         }
       }
@@ -1783,11 +1921,11 @@
         },
         "ssh_key_path": {
           "type": "string",
-          "description": "Path to SSH private key file."
+          "description": "Path to SSH private key file, or to the public key (.pub) of a key that the server's ssh-agent holds."
         },
         "ssh_passphrase": {
           "type": "string",
-          "description": "Passphrase for the SSH key."
+          "description": "Passphrase for the SSH key. Without it, the server's ssh-agent signs an encrypted key in OpenSSH format that it holds; for an encrypted PEM key, set ssh_key_path to its .pub file."
         },
         "ssh_passphrase_file": {
           "type": "string",

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -34,6 +34,9 @@ func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 	if r.options.BaseConfigPath != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(r.options.BaseConfigPath))
 	}
+	if len(r.options.BaseConfigFallback) > 0 {
+		loadOpts = append(loadOpts, spec.WithBaseConfigFallback(r.options.BaseConfigFallback...))
+	}
 	if r.options.WorkspaceBaseConfigDir != "" {
 		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(r.options.WorkspaceBaseConfigDir))
 	}
@@ -47,10 +50,14 @@ func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 }
 
 func repositoryLoadOptions(opts DAGLoadOptions) []spec.LoadOption {
+	var loadOpts []spec.LoadOption
 	if opts.AllowBuildErrors {
-		return []spec.LoadOption{spec.WithAllowBuildErrors()}
+		loadOpts = append(loadOpts, spec.WithAllowBuildErrors())
 	}
-	return nil
+	if opts.WithoutSchemaFetch {
+		loadOpts = append(loadOpts, spec.WithoutSchemaFetch())
+	}
+	return loadOpts
 }
 
 func (r *DAGRepository) Create(ctx context.Context, id string, source []byte) error {
@@ -63,6 +70,12 @@ func (r *DAGRepository) Delete(ctx context.Context, id string) error {
 
 func (r *DAGRepository) Rename(ctx context.Context, oldID, newID string) error {
 	return r.store.Rename(ctx, oldID, newID)
+}
+
+// WithFileLocks runs fn while holding the write lock of each DAG file at
+// paths, as DAGDefinitionStore describes.
+func (r *DAGRepository) WithFileLocks(ctx context.Context, paths []string, fn func() error) error {
+	return r.store.WithFileLocks(ctx, paths, fn)
 }
 
 func (r *DAGRepository) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {
@@ -91,7 +104,28 @@ func (r *DAGRepository) GetDetails(ctx context.Context, id string, opts DAGLoadO
 	if err != nil {
 		return nil, fmt.Errorf("failed to locate DAG %s: %w", id, err)
 	}
+	return r.loadDetails(ctx, id, definition, opts)
+}
 
+// GetSavedDetails is GetDetails that finds the DAG as the store's GetSaved
+// does, so it never scans the DAG directories or writes their listing.
+func (r *DAGRepository) GetSavedDetails(ctx context.Context, id string, opts DAGLoadOptions) (*ir.DAG, error) {
+	definition, err := r.store.GetSaved(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("failed to locate DAG %s: %w", id, err)
+	}
+	return r.loadDetails(ctx, id, definition, opts)
+}
+
+// HasSaved reports whether the store's GetSaved finds the DAG called id.
+func (r *DAGRepository) HasSaved(ctx context.Context, id string) bool {
+	_, err := r.store.GetSaved(ctx, id)
+	return err == nil
+}
+
+// loadDetails builds the DAG of definition, the one called id.
+func (r *DAGRepository) loadDetails(ctx context.Context, id string, definition DAGDefinition, opts DAGLoadOptions) (*ir.DAG, error) {
+	var err error
 	loadOpts := r.loadOptions(repositoryLoadOptions(opts)...)
 	loadOpts = append(loadOpts, spec.WithoutEval())
 	var dag *ir.DAG
@@ -106,6 +140,16 @@ func (r *DAGRepository) GetDetails(ctx context.Context, id string, opts DAGLoadO
 		return nil, fmt.Errorf("failed to load DAG %s: %w", id, err)
 	}
 	return dag, nil
+}
+
+// Locate returns the path that a lookup of id finds, before links are
+// followed, or "" when the store keeps DAGs in no file.
+func (r *DAGRepository) Locate(ctx context.Context, id string) (string, error) {
+	definition, err := r.store.Get(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return definition.EntryPath, nil
 }
 
 func (r *DAGRepository) GetSpec(ctx context.Context, id string) (string, error) {

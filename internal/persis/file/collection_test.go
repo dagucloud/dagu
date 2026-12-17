@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file_test
@@ -79,6 +79,7 @@ func TestFileBackendPreservesCollectionLayout(t *testing.T) {
 		{persis.CollectionSchedulerProcess, filepath.Join(dataDir, "scheduler"), true},
 		{persis.CollectionSchedulerState, filepath.Join(dataDir, "scheduler"), true},
 		{persis.CollectionSecrets, filepath.Join(dataDir, "secrets"), true},
+		{persis.CollectionServiceAccounts, filepath.Join(dataDir, "service-accounts"), true},
 		{persis.CollectionUpgradeCheck, filepath.Join(dataDir, "upgrade"), true},
 		{persis.CollectionUsers, paths.UsersDir, true},
 		{persis.CollectionViews, paths.ViewsDir, true},
@@ -429,4 +430,30 @@ func TestFileCollectionListingIgnoresLockMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Records, 1)
 	assert.Equal(t, record.ID, page.Records[0].ID)
+}
+
+// Another process deletes the last record of a folder, and so the folder,
+// while a listing runs. The listing passes over the folder and still lists
+// the records after it.
+func TestFileCollectionListingSkipsRemovedFolder(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	col := file.NewCollection(root)
+	for _, id := range []string{"a/item", "b/item", "c/item"} {
+		require.NoError(t, col.Put(ctx, &persis.Record{ID: id, Data: []byte(`{}`)}))
+	}
+
+	// The listing has read the collection folder when it reaches a/item, so
+	// it visits the folder b after the delete has removed it.
+	other := file.NewCollection(root)
+	var ids []string
+	require.NoError(t, col.VisitRecordIDs("", func(id string) {
+		if id == "a/item" {
+			require.NoError(t, other.Delete(ctx, "b/item"))
+		}
+		ids = append(ids, id)
+	}))
+	assert.Equal(t, []string{"a/item", "c/item"}, ids)
 }

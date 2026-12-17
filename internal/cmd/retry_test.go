@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -350,6 +350,8 @@ steps:
 			ir.WithLogFilePath(logPath),
 			ir.WithTriggerSubject(subject),
 			ir.WithRetryDisabled(true),
+			ir.WithA2AContextID("ctx-1"),
+			ir.WithA2AContextKey("context-key"),
 		)
 		writeStatus(t, th.Context, attempt, status)
 
@@ -362,6 +364,8 @@ steps:
 		require.Equal(t, ir.Succeeded, got.Status)
 		require.True(t, got.RetryDisabled)
 		require.Equal(t, subject, got.TriggerSubject)
+		require.Equal(t, "ctx-1", got.A2AContextID)
+		require.Equal(t, "context-key", got.A2AContextKey)
 	})
 
 	t.Run("QueueDispatchRetryTriggerCreatesNewAttempt", func(t *testing.T) {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -25,7 +25,7 @@ const testClientSecret = "oauth2-client-secret"
 func testOAuth2App() api.OAuthApp {
 	return api.OAuthApp{
 		Id: "app-2", Name: "reports", Provider: api.ConnectionProviderNameOauth2,
-		ClientId: "dagu", ClientType: api.OAuthClientTypeWeb, Pkce: true, Status: api.OAuthAppStatusOk,
+		ClientId: new("dagu"), ClientType: new(api.OAuthClientTypeWeb), Pkce: true, Status: api.OAuthAppStatusOk,
 	}
 }
 
@@ -86,7 +86,7 @@ func TestConnectionAddOAuth2ClientCredentials(t *testing.T) {
 func TestConnectionAddOAuth2DeviceCode(t *testing.T) {
 	t.Parallel()
 	app := testOAuth2App()
-	app.ClientType = api.OAuthClientTypePublic
+	app.ClientType = new(api.OAuthClientTypePublic)
 	fake, client := newFakeConnectionAPI(t, map[string]any{
 		"POST /oauth-apps":  app,
 		"POST /connections": testOAuth2Connection("lab", api.ConnectionGrantDeviceCode, api.ConnectionStatusPending),
@@ -260,13 +260,16 @@ func TestConnectionAddOAuth2SecretStdinAsksTerminal(t *testing.T) {
 	fake, client := newFakeConnectionAPI(t, registerReplies())
 	c, out := testConnectionCLI(client, strings.NewReader(testClientSecret+"\n"), nil)
 	withTerminal(c, "http://127.0.0.1:1/oauth/callback?code=x&state=y\ny\n")
+	req := registerRequest()
+	req.authParams = map[string]string{"audience": "reports"}
 
-	err := c.addOAuth2(context.Background(), registerRequest())
+	err := c.addOAuth2(context.Background(), req)
 
 	require.NoError(t, err, out.String())
 	var app api.CreateOAuthAppRequest
 	fake.body(t, "POST /oauth-apps", &app)
 	assert.Equal(t, testClientSecret, *app.ClientSecret)
+	assert.Equal(t, &api.OAuthAuthorizationParams{"audience": "reports"}, app.AuthorizationParams)
 	assert.Contains(t, out.String(), "Signed in as ops@example.com. Is this the right account? [Y/n]")
 	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
 	assert.NotContains(t, out.String(), testClientSecret)
@@ -303,6 +306,44 @@ func TestConnectionAddOAuth2FailureNamesApp(t *testing.T) {
 	assert.ErrorContains(t, err, "Connection work stays pending.")
 	assert.ErrorContains(t, err, "OAuth app reports (app-2), which this command registered, stays for connection work. "+
 		"After 'dagu connection remove work --workspace ops', remove the app with 'dagu connection apps remove app-2'")
+}
+
+// --auth-param takes key=value, repeated, splitting at the first '=' so a
+// value may hold one, and refuses a pair without a key or a key given
+// twice.
+func TestConnectionAuthParamFlag(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		args    []string
+		want    map[string]string
+		wantErr string
+	}{
+		{
+			name: "Repeated",
+			args: []string{"--auth-param", "access_type=offline", "--auth-param", "audience=https://api.example.com/?a=b"},
+			want: map[string]string{"access_type": "offline", "audience": "https://api.example.com/?a=b"},
+		},
+		{name: "NoEquals", args: []string{"--auth-param", "offline"}, wantErr: `--auth-param "offline" must be key=value`},
+		{name: "NoKey", args: []string{"--auth-param", "=offline"}, wantErr: "must be key=value"},
+		{name: "Twice", args: []string{"--auth-param", "prompt=consent", "--auth-param", "prompt=login"}, wantErr: "--auth-param prompt is given more than once"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := connectionAddOAuth2Command()
+			require.NoError(t, cmd.ParseFlags(tt.args))
+
+			params, err := authParamsOf(cmd)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, params)
+		})
+	}
 }
 
 // Every command that takes --scopes splits it at commas and spaces, and

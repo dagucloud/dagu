@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec040_router_route holds black-box conformance tests for
@@ -155,6 +155,11 @@ func TestRouteValidation(t *testing.T) {
 			name:        "missing with.routes",
 			file:        "missing_routes.yaml",
 			stderrParts: []string{"with.routes is required"},
+		},
+		{
+			name:        "unknown with key",
+			file:        "unknown_with_key.yaml",
+			stderrParts: []string{"unexpected additional properties", `did you mean "routes"`},
 		},
 		{
 			name:        "empty routes",

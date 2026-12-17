@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -214,7 +214,10 @@ func plainTextTarget(target notificationmodel.Target) notificationmodel.Target {
 func connectionTitle(event chatbridge.NotificationEvent) string {
 	change := event.Connection
 	subject := "Connection " + connectionNames(change.Connections)
-	if change.AppID != "" {
+	switch {
+	case change.SharedKey:
+		subject = "Shared key " + change.AppName
+	case change.AppID != "":
 		subject = "OAuth app " + change.AppName
 	}
 	if event.Type == eventstore.TypeConnectionRestored {
@@ -224,17 +227,25 @@ func connectionTitle(event chatbridge.NotificationEvent) string {
 }
 
 // connectionText is the plain-text message of a connection event.
-func connectionText(event chatbridge.NotificationEvent, publicURL string) string {
+func connectionText(event chatbridge.NotificationEvent, links runLinks) string {
 	change := event.Connection
 	restored := event.Type == eventstore.TypeConnectionRestored
 	var b strings.Builder
 	switch {
+	case change.SharedKey && restored:
+		fmt.Fprintf(&b, "Shared key %q has a new key. Its connections send it from their next request: %s.", change.AppName, connectionNames(change.Connections))
+	case change.SharedKey:
+		fmt.Fprintf(&b, "Shared key %q: Key rejected. The model steps of its connections fail until an admin rotates the key: %s.", change.AppName, connectionNames(change.Connections))
 	case change.AppID != "" && restored:
 		fmt.Fprintf(&b, "OAuth app %q has a new client ID or secret. Its connections try it on their next token request: %s.", change.AppName, connectionNames(change.Connections))
 	case change.AppID != "":
 		fmt.Fprintf(&b, "OAuth app %q was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: %s.", change.AppName, connectionNames(change.Connections))
 	case restored:
 		fmt.Fprintf(&b, "Connection %s is connected again.", connectionNames(change.Connections))
+	case change.KeyRejected:
+		fmt.Fprintf(&b, "Connection %s: Key rejected. Its model steps fail until a manager rotates the key.", connectionNames(change.Connections))
+	case change.CredentialRejected:
+		fmt.Fprintf(&b, "Connection %s: Credential rejected. Its MCP steps fail until a manager rotates the credentials.", connectionNames(change.Connections))
 	default:
 		fmt.Fprintf(&b, "Connection %s needs to be reconnected.", connectionNames(change.Connections))
 	}
@@ -245,15 +256,22 @@ func connectionText(event chatbridge.NotificationEvent, publicURL string) string
 		fmt.Fprintf(&b, "\nReason: %s", change.Reason)
 	}
 	b.WriteString("\n")
-	b.WriteString(connectionAction(change, publicURL))
+	b.WriteString(connectionAction(change, links))
 	return b.String()
 }
 
 // connectionAction says where to fix a connection or app that needs
 // attention: its page under a usable public URL, or else the Connections
-// page and the CLI command.
-func connectionAction(change *eventstore.ConnectionChange, publicURL string) string {
-	base := normalizeNotificationPublicURL(publicURL)
+// page and the CLI command. A rejected model key, own or shared, is rotated,
+// not reconnected.
+func connectionAction(change *eventstore.ConnectionChange, links runLinks) string {
+	base := normalizeNotificationPublicURL(links.publicURL)
+	if change.SharedKey {
+		if base == "" {
+			return "Rotate the key on the Connections page."
+		}
+		return "Rotate the key: " + base + connectionsPagePath
+	}
 	if change.AppID != "" || len(change.Connections) != 1 {
 		if base == "" {
 			return "Fix it on the Connections page."
@@ -261,30 +279,52 @@ func connectionAction(change *eventstore.ConnectionChange, publicURL string) str
 		return "Fix it: " + base + connectionsPagePath
 	}
 	conn := change.Connections[0]
+	if change.KeyRejected {
+		if base == "" {
+			return "Rotate the key on the Connections page."
+		}
+		return "Rotate the key: " + connectionURL(base, conn, links.projects)
+	}
+	if change.CredentialRejected {
+		if base == "" {
+			return "Rotate the credentials on the Connections page."
+		}
+		return "Rotate the credentials: " + connectionURL(base, conn, links.projects)
+	}
 	if conn.Notification && base == "" {
 		return "Reconnect it on the notification settings page."
 	}
 	if base == "" {
 		command := "dagu connection reconnect " + conn.Name
 		if conn.Workspace != "" {
-			command += " --workspace " + conn.Workspace
+			command += " --" + ownerParam(links.projects) + " " + conn.Workspace
 		}
 		return "Reconnect it on the Connections page, or run: " + command
 	}
-	return "Reconnect: " + connectionURL(base, conn)
+	return "Reconnect: " + connectionURL(base, conn, links.projects)
 }
 
 // connectionURL returns the page of conn under base: the notification
-// settings for the notification connection.
-func connectionURL(base string, conn eventstore.ConnectionName) string {
+// settings for the notification connection. While projects are on, the
+// owner that a connection event names is a project.
+func connectionURL(base string, conn eventstore.ConnectionName, projects bool) string {
 	if conn.Notification {
 		return base + notificationsPagePath
 	}
 	link := base + connectionsPagePath + "/" + url.PathEscape(conn.Name)
 	if conn.Workspace != "" {
-		link += "?" + url.Values{"workspace": {conn.Workspace}}.Encode()
+		link += "?" + url.Values{ownerParam(projects): {conn.Workspace}}.Encode()
 	}
 	return link
+}
+
+// ownerParam is the parameter, of a page or of the CLI, that names the
+// owner of a connection: its project while projects are on.
+func ownerParam(projects bool) string {
+	if projects {
+		return "project"
+	}
+	return "workspace"
 }
 
 // connectionNames lists connections as name, or name (workspace).
@@ -308,7 +348,7 @@ func connectionNames(conns []eventstore.ConnectionName) string {
 }
 
 // connectionWebhookItem is a connection event's entry in a webhook payload.
-func connectionWebhookItem(event chatbridge.NotificationEvent, publicURL string) map[string]any {
+func connectionWebhookItem(event chatbridge.NotificationEvent, links runLinks) map[string]any {
 	change := event.Connection
 	conns := make([]map[string]any, 0, len(change.Connections))
 	for _, conn := range change.Connections {
@@ -330,8 +370,8 @@ func connectionWebhookItem(event chatbridge.NotificationEvent, publicURL string)
 	if change.Reason != "" {
 		item["reason"] = change.Reason
 	}
-	if base := normalizeNotificationPublicURL(publicURL); base != "" && change.AppID == "" && len(change.Connections) == 1 {
-		item["connectionUrl"] = connectionURL(base, change.Connections[0])
+	if base := normalizeNotificationPublicURL(links.publicURL); base != "" && change.AppID == "" && len(change.Connections) == 1 {
+		item["connectionUrl"] = connectionURL(base, change.Connections[0], links.projects)
 	}
 	return item
 }

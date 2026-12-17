@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -108,20 +109,25 @@ type Claims struct {
 
 // Service provides authentication and user management functionality.
 type Service struct {
-	store             auth.UserStore
-	apiKeyStore       auth.APIKeyStore
-	webhookStore      auth.WebhookStore
-	config            Config
-	apiKeyMigrationMu sync.Mutex
+	store               auth.UserStore
+	apiKeyStore         auth.APIKeyStore
+	serviceAccountStore auth.ServiceAccountStore
+	webhookStore        auth.WebhookStore
+	config              Config
+	apiKeyMigrationMu   sync.Mutex
+	// now gives the time that key expiry is checked against.
+	now func() time.Time
 }
 
 // Option is a functional option for configuring the Service.
 type Option func(*Service)
 
-// WithAPIKeyStore sets the API key store for the service.
-func WithAPIKeyStore(store auth.APIKeyStore) Option {
+// WithAPIKeyStore sets the stores of the API keys and of the service
+// accounts that own them.
+func WithAPIKeyStore(keys auth.APIKeyStore, accounts auth.ServiceAccountStore) Option {
 	return func(s *Service) {
-		s.apiKeyStore = store
+		s.apiKeyStore = keys
+		s.serviceAccountStore = accounts
 	}
 }
 
@@ -149,6 +155,7 @@ func New(store auth.UserStore, config Config, opts ...Option) *Service {
 	svc := &Service{
 		store:  store,
 		config: config,
+		now:    time.Now,
 	}
 	for _, opt := range opts {
 		opt(svc)
@@ -318,6 +325,9 @@ type CreateUserInput struct {
 	Password        string
 	Role            auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
+	// ProjectGrants give roles in single projects. With them, workspace
+	// access limited to no workspace leaves the user no server-wide role.
+	ProjectGrants []auth.ProjectGrant
 }
 
 // CreateUser creates a new user.
@@ -329,7 +339,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (*auth.
 	if !input.Role.Valid() {
 		return nil, fmt.Errorf("invalid role: %s", input.Role)
 	}
-	if err := auth.ValidateWorkspaceAccess(input.Role, input.WorkspaceAccess, nil); err != nil {
+	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
 		return nil, err
 	}
 
@@ -340,6 +350,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (*auth.
 
 	user := auth.NewUser(input.Username, string(passwordHash), input.Role)
 	user.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
+	user.ProjectGrants = slices.Clone(input.ProjectGrants)
 	if err := s.store.Create(ctx, user); err != nil {
 		return nil, err
 	}
@@ -365,8 +376,10 @@ type UpdateUserInput struct {
 	Username        *string
 	Role            *auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
-	Password        *string
-	IsDisabled      *bool
+	// ProjectGrants, when non-nil, replaces the user's project grants.
+	ProjectGrants *[]auth.ProjectGrant
+	Password      *string
+	IsDisabled    *bool
 }
 
 // UpdateUser updates an existing user.
@@ -401,8 +414,15 @@ func (s *Service) UpdateUser(ctx context.Context, id string, input UpdateUserInp
 		effectiveWorkspaceAccess = patch.WorkspaceAccess
 	}
 
-	if input.Role != nil || input.WorkspaceAccess != nil {
-		if err := auth.ValidateWorkspaceAccess(effectiveRole, effectiveWorkspaceAccess, nil); err != nil {
+	effectiveProjectGrants := user.ProjectGrants
+	if input.ProjectGrants != nil {
+		grants := slices.Clone(*input.ProjectGrants)
+		patch.ProjectGrants = &grants
+		effectiveProjectGrants = grants
+	}
+
+	if input.Role != nil || input.WorkspaceAccess != nil || input.ProjectGrants != nil {
+		if err := auth.ValidateAccess(effectiveRole, effectiveWorkspaceAccess, effectiveProjectGrants); err != nil {
 			return nil, err
 		}
 	}
@@ -519,6 +539,12 @@ type CreateAPIKeyInput struct {
 	// ProjectGrants limit the key to projects. With them, workspace access
 	// limited to no workspace leaves the key no server-wide role.
 	ProjectGrants []auth.ProjectGrant
+	// ExpiresAt, when set, is the time from which the key fails. It must be
+	// in the future.
+	ExpiresAt *time.Time
+	// Admit, when set, runs once the key is stored. An error from it removes
+	// the key and its account, and is returned.
+	Admit func(ctx context.Context) error
 }
 
 // CreateAPIKeyResult contains the result of creating an API key.
@@ -540,12 +566,16 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 	if !input.Role.Valid() {
 		return nil, fmt.Errorf("invalid role: %s", input.Role)
 	}
-	if err := validateAPIKeyAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
+	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
 		return nil, err
 	}
 
 	if creatorID == "" {
 		return nil, ErrInvalidCreatorID
+	}
+	expiresAt, err := s.newKeyExpiry(input.ExpiresAt)
+	if err != nil {
+		return nil, err
 	}
 
 	// Generate API key
@@ -559,13 +589,29 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 		return nil, err
 	}
 	apiKey.KeyDigest = keyParts.keyDigest
+	apiKey.ExpiresAt = expiresAt
 	apiKey.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
 	apiKey.ProjectGrants = slices.Clone(input.ProjectGrants)
 	if err := s.applyAPIKeyCreateMetadata(ctx, apiKey, input); err != nil {
 		return nil, err
 	}
+	// The account is stored first, so the key never exists without it.
+	var account *auth.ServiceAccount
+	if apiKey.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		account = serviceAccountForKey(apiKey, uuid.NewString())
+		if err := s.serviceAccountStore.CreateMissing(ctx, []*auth.ServiceAccount{account}); err != nil {
+			return nil, err
+		}
+		apiKey.ServiceAccountID = account.ID
+		applyServiceAccount(apiKey, account)
+	}
 	if err := s.apiKeyStore.Create(ctx, apiKey); err != nil {
-		return nil, err
+		return nil, s.undoCreate(ctx, err, nil, account)
+	}
+	if input.Admit != nil {
+		if err := input.Admit(ctx); err != nil {
+			return nil, s.undoCreate(ctx, err, apiKey, account)
+		}
 	}
 
 	return &CreateAPIKeyResult{
@@ -619,20 +665,57 @@ func apiKeyDigest(fullKey string) string {
 	return apiKeyDigestPrefix + hex.EncodeToString(sum[:])
 }
 
-// GetAPIKey retrieves an API key by ID.
+// GetAPIKey retrieves an API key by ID. A service-account key has its
+// account's access and name; one whose account is missing is as stored. A
+// user's key has its effective access.
 func (s *Service) GetAPIKey(ctx context.Context, id string) (*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
 	}
-	return s.apiKeyStore.GetByID(ctx, id)
+	key, err := s.apiKeyStore.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	normalized := auth.NormalizeAPIKeyMetadata(key)
+	if normalized.AttributionClass != auth.APIKeyAttributionServiceAccount {
+		s.applyEffectiveAccess(ctx, []*auth.APIKey{key})
+		return key, nil
+	}
+	account, err := s.serviceAccountStore.GetByID(ctx, normalized.ServiceAccountID)
+	switch {
+	case errors.Is(err, auth.ErrServiceAccountNotFound):
+	case err != nil:
+		return nil, err
+	default:
+		applyServiceAccount(key, account)
+	}
+	return key, nil
 }
 
-// ListAPIKeys returns all API keys.
+// ListAPIKeys returns all API keys. A service-account key has its account's
+// access and name; one whose account is missing is as stored. A user's key
+// has its effective access.
 func (s *Service) ListAPIKeys(ctx context.Context) ([]*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
 	}
-	return s.apiKeyStore.List(ctx)
+	keys, err := s.apiKeyStore.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := s.serviceAccountsByID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		normalized := auth.NormalizeAPIKeyMetadata(key)
+		if account, ok := accounts[normalized.ServiceAccountID]; ok &&
+			normalized.AttributionClass == auth.APIKeyAttributionServiceAccount {
+			applyServiceAccount(key, account)
+		}
+	}
+	s.applyEffectiveAccess(ctx, keys)
+	return keys, nil
 }
 
 // UpdateAPIKeyInput contains the input for updating an API key.
@@ -647,9 +730,21 @@ type UpdateAPIKeyInput struct {
 	ServiceAccountName *string
 	// ProjectGrants, when non-nil, replaces the key's project grants.
 	ProjectGrants *[]auth.ProjectGrant
+	// ExpiresAt, when non-nil, replaces the key's expiry. Any time is
+	// accepted; a past one expires the key at once.
+	ExpiresAt *time.Time
+	// ClearExpiresAt removes the key's expiry.
+	ClearExpiresAt bool
+	// Check, when set and the change writes a service-account key's account,
+	// is given the account as stored and as it would be stored, and an error
+	// from it refuses the change. It may run more than once; the last run
+	// decides.
+	Check func(before, after *auth.ServiceAccount) error
 }
 
-// UpdateAPIKey updates an existing API key.
+// UpdateAPIKey updates an existing API key. A change to the access or
+// service account name of a key whose account holds other keys returns
+// auth.ErrServiceAccountHasOtherKeys, since it would change those keys too.
 func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKeyInput) (*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
@@ -658,6 +753,25 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	apiKey, err := s.apiKeyStore.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	stored := auth.NormalizeAPIKeyMetadata(apiKey)
+	if input.AttributionClass != nil {
+		requested := *input.AttributionClass
+		if requested == "" {
+			requested = auth.APIKeyAttributionServiceAccount
+		}
+		if requested != stored.AttributionClass {
+			return nil, auth.ErrInvalidAPIKeyAttribution
+		}
+	}
+	// A service-account key's access and name are its account's, which the
+	// changes below apply to.
+	var account *auth.ServiceAccount
+	if stored.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		if account, err = s.serviceAccountStore.GetByID(ctx, stored.ServiceAccountID); err != nil {
+			return nil, err
+		}
+		applyServiceAccount(apiKey, account)
 	}
 
 	if input.Name != nil && *input.Name != "" {
@@ -684,29 +798,56 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 		}
 		apiKey.AllowedSurfaces = auth.CloneAPIKeySurfaces(*input.AllowedSurfaces)
 	}
-	if input.AttributionClass != nil {
-		apiKey.AttributionClass = *input.AttributionClass
-	}
 	if input.OwnerUserID != nil {
 		apiKey.OwnerUserID = *input.OwnerUserID
 	}
-	if input.ServiceAccountName != nil {
-		apiKey.ServiceAccountName = *input.ServiceAccountName
-	}
 	if input.ProjectGrants != nil {
 		apiKey.ProjectGrants = slices.Clone(*input.ProjectGrants)
+	}
+	if input.ClearExpiresAt {
+		apiKey.ExpiresAt = nil
+	}
+	if input.ExpiresAt != nil {
+		if apiKey.ExpiresAt, err = utcKeyExpiry(*input.ExpiresAt); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.applyAPIKeyUpdateMetadata(ctx, apiKey); err != nil {
 		return nil, err
 	}
 
-	if err := validateAPIKeyAccess(apiKey.Role, apiKey.WorkspaceAccess, apiKey.ProjectGrants); err != nil {
+	if err := auth.ValidateAccess(apiKey.Role, apiKey.WorkspaceAccess, apiKey.ProjectGrants); err != nil {
 		return nil, err
 	}
 
 	apiKey.UpdatedAt = time.Now().UTC()
 
+	// The account is written first: it decides what the key may do, and the
+	// key keeps a copy for older releases.
+	var restoreAccount func() error
+	if account != nil && (input.Role != nil || input.WorkspaceAccess != nil ||
+		input.ProjectGrants != nil || input.ServiceAccountName != nil) {
+		input.Check = s.refuseSharedAccountChange(ctx, input.Check)
+		previous, err := s.updateServiceAccount(ctx, account, apiKey, input)
+		if err != nil {
+			return nil, err
+		}
+		// The key write and a restore finish even when the request goes away,
+		// so the account and the key's copy do not stay apart.
+		ctx = context.WithoutCancel(ctx)
+		applyServiceAccount(apiKey, account)
+		written := *account
+		restoreAccount = func() error { return s.restoreServiceAccount(ctx, &previous, &written) }
+	}
+
 	if err := s.apiKeyStore.Update(ctx, apiKey); err != nil {
+		// A refused change, such as a taken key name, leaves the account as
+		// it was.
+		if restoreAccount != nil {
+			if restoreErr := restoreAccount(); restoreErr != nil {
+				return nil, errors.Join(err, restoreErr)
+			}
+		}
 		return nil, err
 	}
 
@@ -784,16 +925,53 @@ func (s *Service) validateLegacyAPIKey(ctx context.Context, keySecret, digest st
 	return nil, ErrInvalidAPIKey
 }
 
+// finishAPIKeyValidation checks the expiry and the owner of a found key. A
+// service-account key is returned with its account's access and name, and a
+// user's key with its effective access, which decide what the request may do.
 func (s *Service) finishAPIKeyValidation(ctx context.Context, key *auth.APIKey) (*auth.APIKey, error) {
-	if key == nil {
+	// An expired key fails as an unknown key does.
+	if key == nil || key.Expired(s.now()) {
 		return nil, ErrInvalidAPIKey
 	}
 	key = auth.NormalizeAPIKeyMetadata(key)
-	if err := s.validateAPIKeyOwner(ctx, key); err != nil {
+	if key.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		// A missing or disabled account fails as an unknown key does.
+		account, err := s.serviceAccountStore.GetByID(ctx, key.ServiceAccountID)
+		if err != nil && !errors.Is(err, auth.ErrServiceAccountNotFound) {
+			slog.Error("failed to read the service account of an API key", "keyID", key.ID, "error", err)
+		}
+		if err != nil || account.Disabled {
+			return nil, ErrInvalidAPIKey
+		}
+		applyServiceAccount(key, account)
+	}
+	if err := s.applyAPIKeyOwner(ctx, key); err != nil {
 		return nil, err
 	}
 	s.updateAPIKeyLastUsed(ctx, key)
 	return key, nil
+}
+
+// newKeyExpiry returns the expiry of a new key in UTC, refusing one that is
+// not in the future.
+func (s *Service) newKeyExpiry(expiresAt *time.Time) (*time.Time, error) {
+	if expiresAt == nil {
+		return nil, nil
+	}
+	if !expiresAt.After(s.now()) {
+		return nil, auth.ErrInvalidAPIKeyExpiry
+	}
+	return utcKeyExpiry(*expiresAt)
+}
+
+// utcKeyExpiry returns expiresAt in UTC, refusing a time whose year there
+// falls outside 1 to 9999, which a stored key cannot hold.
+func utcKeyExpiry(expiresAt time.Time) (*time.Time, error) {
+	utc := expiresAt.UTC()
+	if year := utc.Year(); year < 1 || year > 9999 {
+		return nil, auth.ErrInvalidAPIKeyExpiry
+	}
+	return &utc, nil
 }
 
 func (s *Service) updateAPIKeyLastUsed(ctx context.Context, key *auth.APIKey) {
@@ -830,13 +1008,6 @@ func (s *Service) applyAPIKeyUpdateMetadata(ctx context.Context, key *auth.APIKe
 		key.AttributionClass = auth.APIKeyAttributionServiceAccount
 		key.OwnerUserID = ""
 		key.OwnerUsername = ""
-		if strings.TrimSpace(key.ServiceAccountName) == "" {
-			key.ServiceAccountName = key.Name
-		}
-		key.ServiceAccountID = ""
-		normalized := auth.NormalizeAPIKeyMetadata(key)
-		key.ServiceAccountID = normalized.ServiceAccountID
-		key.ServiceAccountName = normalized.ServiceAccountName
 	case auth.APIKeyAttributionUserOwned:
 		if strings.TrimSpace(key.OwnerUserID) == "" {
 			return auth.ErrInvalidAPIKeyAttribution
@@ -851,13 +1022,16 @@ func (s *Service) applyAPIKeyUpdateMetadata(ctx context.Context, key *auth.APIKe
 		key.OwnerUsername = owner.Username
 		key.ServiceAccountID = ""
 		key.ServiceAccountName = ""
+		setEffectiveAccess(key, owner)
 	default:
 		return auth.ErrInvalidAPIKeyAttribution
 	}
 	return nil
 }
 
-func (s *Service) validateAPIKeyOwner(ctx context.Context, key *auth.APIKey) error {
+// applyAPIKeyOwner checks the owner of a user's key and gives the key the
+// access its owner caps it to.
+func (s *Service) applyAPIKeyOwner(ctx context.Context, key *auth.APIKey) error {
 	if key == nil || key.AttributionClass != auth.APIKeyAttributionUserOwned {
 		return nil
 	}
@@ -871,24 +1045,9 @@ func (s *Service) validateAPIKeyOwner(ctx context.Context, key *auth.APIKey) err
 	if err != nil || owner == nil || owner.IsDisabled {
 		return ErrInvalidAPIKey
 	}
+	access := auth.OwnerCappedAccess(key, owner)
+	key.Role, key.WorkspaceAccess, key.ProjectGrants = access.Role, access.WorkspaceAccess, access.ProjectGrants
 	return nil
-}
-
-// validateAPIKeyAccess checks a key's role, workspace access, and project
-// grants. A key with project grants may have workspace access limited to no
-// workspace, which leaves it no server-wide role.
-func validateAPIKeyAccess(role auth.Role, workspaceAccess *auth.WorkspaceAccess, projectGrants []auth.ProjectGrant) error {
-	if err := auth.ValidateProjectGrants(projectGrants, nil); err != nil {
-		return err
-	}
-	access := auth.NormalizeWorkspaceAccess(workspaceAccess)
-	if len(projectGrants) > 0 && !access.All && len(access.Grants) == 0 {
-		if role != auth.RoleViewer {
-			return fmt.Errorf("%w: scoped workspace access requires global role viewer", auth.ErrInvalidWorkspaceAccess)
-		}
-		return nil
-	}
-	return auth.ValidateWorkspaceAccess(role, workspaceAccess, nil)
 }
 
 func validateAPIKeySurfaces(surfaces []auth.APIKeySurface) error {

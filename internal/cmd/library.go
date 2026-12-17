@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -37,12 +37,16 @@ func (c *Context) inLibraryOf(args []string) (*Context, error) {
 	if err != nil || stores == c.projectStores {
 		return c, err
 	}
-	persistence := newPersistence(c.serverStores, stores)
+	managerOpts, err := projectManagerOptions(c.Config, c.project)
+	if err != nil {
+		return nil, err
+	}
+	persistence := c.desktopCoordinator.persistence(newPersistence(c.serverStores, stores))
 	clone := *c
 	clone.projectStores = stores
 	clone.Persistence = persistence
 	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config,
-		projectManagerOptions(c.Config, c.project)...)
+		append(managerOpts, runtime.WithManagerLibrary())...)
 	return &clone, nil
 }
 

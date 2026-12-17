@@ -18,6 +18,8 @@ steps:
 
 name: child-clean
 working_dir: .
+params:
+  - dag
 steps:
   - name: ok
     run: "true"
@@ -26,6 +28,8 @@ steps:
 
 name: child-partial
 working_dir: .
+params:
+  - dag
 steps:
   - id: fails
     continue_on: failed

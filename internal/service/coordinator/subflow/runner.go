@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package subflow adapts Dagu child workflow execution to the runtime executor's
@@ -12,13 +12,16 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -45,6 +48,14 @@ const (
 	defaultCancellationTimeout  = 30 * time.Second
 	defaultCancellationLogDelay = 5 * time.Second
 	defaultMaxConsecutiveErrors = 10
+	// unreachablePollLimit is how many poll intervals apart a child's
+	// status polls grow while no coordinator answers.
+	unreachablePollLimit = 16
+	// defaultUnavailableLimit is how long a wait for a child goes on while
+	// no coordinator can serve it. A worker cancels a run whose coordinator
+	// it has not reached for as long, so a longer coordinator outage loses
+	// the child anyway.
+	defaultUnavailableLimit = dagrun.DefaultStaleLeaseThreshold
 )
 
 var _ executor.SubWorkflowRunner = (*Runner)(nil)
@@ -58,6 +69,7 @@ type Runner struct {
 	logInterval          time.Duration
 	cancellationTimeout  time.Duration
 	maxConsecutiveErrors int
+	unavailableLimit     time.Duration
 }
 
 // Option configures Runner.
@@ -101,6 +113,7 @@ func New(dispatcher dispatch.Dispatcher, defaultMode config.ExecutionMode, opts 
 		logInterval:          defaultLogInterval,
 		cancellationTimeout:  defaultCancellationTimeout,
 		maxConsecutiveErrors: defaultMaxConsecutiveErrors,
+		unavailableLimit:     defaultUnavailableLimit,
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -116,6 +129,9 @@ func New(dispatcher dispatch.Dispatcher, defaultMode config.ExecutionMode, opts 
 	}
 	if r.maxConsecutiveErrors <= 0 {
 		r.maxConsecutiveErrors = defaultMaxConsecutiveErrors
+	}
+	if r.unavailableLimit <= 0 {
+		r.unavailableLimit = defaultUnavailableLimit
 	}
 	return r
 }
@@ -335,13 +351,13 @@ func (r *Runner) buildStartTask(req executor.SubWorkflowRequest) (*dispatch.Disp
 	if err != nil {
 		return nil, err
 	}
-	return executor.CreateTask(
+	return withCarriedSecrets(executor.CreateTask(
 		req.DAG.Name,
 		string(req.DAG.YamlData),
 		dispatch.DispatchOperationStart,
 		req.RunID,
 		opts...,
-	), nil
+	), req), nil
 }
 
 func (r *Runner) buildRetryTask(
@@ -365,13 +381,36 @@ func (r *Runner) buildRetryTask(
 	if err != nil {
 		return nil, err
 	}
-	return executor.CreateTask(
+	return withCarriedSecrets(executor.CreateTask(
 		req.DAG.Name,
 		string(req.DAG.YamlData),
 		dispatch.DispatchOperationRetry,
 		req.RunID,
 		opts...,
-	), nil
+	), req), nil
+}
+
+// withCarriedSecrets sets ParentSecrets of task to each value of a secret of
+// the parent run that the task carries: in its params, passed env, parallel
+// item or previous status, in any spelling that masking knows, or in the
+// param values of req before the task quoted them. The worker gets these
+// values with the task anyway, and no other secret of the parent run
+// (Spec 103).
+func withCarriedSecrets(task *dispatch.DispatchTask, req executor.SubWorkflowRequest) *dispatch.DispatchTask {
+	texts := append([]string{task.Params, task.ParallelItem, req.Params}, task.PassedEnv...)
+	if req.NodeStep != "" && req.ParentDAG != nil {
+		texts = append(texts, req.ParentDAG.Params...)
+	}
+	if task.PreviousStatus != nil {
+		texts = append(texts, task.PreviousStatus.Params)
+	}
+	for _, secret := range req.ParentSecrets {
+		masker := masking.NewValueMasker([]string{secret})
+		if slices.ContainsFunc(texts, masker.Matches) {
+			task.ParentSecrets = append(task.ParentSecrets, secret)
+		}
+	}
+	return task
 }
 
 func (r *Runner) existingStatus(
@@ -489,14 +528,18 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 		tag.DAG(req.DAG.Name),
 	)
 
-	ticker := time.NewTicker(r.pollInterval)
-	defer ticker.Stop()
+	pollDelay := r.pollInterval
+	poll := time.NewTimer(pollDelay)
+	defer poll.Stop()
 
 	logTicker := time.NewTicker(r.logInterval)
 	defer logTicker.Stop()
 
 	start := time.Now()
 	var consecutiveErrors int
+	// unavailableSince is when the first of the current run of polls that
+	// no coordinator could serve started; zero while a coordinator answers.
+	var unavailableSince time.Time
 
 	for {
 		select {
@@ -509,8 +552,39 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 			}
 			return r.waitForCancellation(cancelCtx, req, start)
 
-		case <-ticker.C:
-			status, err := r.getFullStatus(ctx, req)
+		case <-poll.C:
+			// A lookup no coordinator answers within the limit reports the
+			// coordinator unavailable, so one that accepts the call but
+			// never answers cannot hold the wait.
+			polledAt := time.Now()
+			lookupCtx, cancelLookup := context.WithTimeout(ctx, r.unavailableLimit)
+			status, err := r.getFullStatus(lookupCtx, req)
+			cancelLookup()
+			if errors.Is(err, dispatch.ErrCoordinatorUnavailable) {
+				// The child's outcome is unknown, not failed, so the wait
+				// outlasts a coordinator restart. An outage past the limit
+				// has made the child's worker cancel it, or has a lasting
+				// cause, such as a project the coordinator never opens, so
+				// it ends the wait. A child whose worker still reaches a
+				// coordinator may run on, which the error reports. Each
+				// poll that reaches no coordinator logs in the client, so
+				// the polls back off.
+				if unavailableSince.IsZero() {
+					logger.Warn(waitCtx, "Coordinator unreachable; waiting for it to report the child workflow run",
+						tag.Error(err),
+					)
+					unavailableSince = polledAt
+				}
+				if time.Since(unavailableSince) >= r.unavailableLimit {
+					return nil, fmt.Errorf("no coordinator reported the status of child workflow run %s for %s, so it may still be running: %w", req.RunID, r.unavailableLimit, err)
+				}
+				pollDelay = min(2*pollDelay, unreachablePollLimit*r.pollInterval)
+				poll.Reset(pollDelay)
+				continue
+			}
+			unavailableSince = time.Time{}
+			pollDelay = r.pollInterval
+			poll.Reset(pollDelay)
 			if err != nil {
 				consecutiveErrors++
 				logger.Warn(waitCtx, "Failed to get child workflow status",
@@ -518,7 +592,7 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 					slog.Int("consecutive_errors", consecutiveErrors),
 				)
 				if consecutiveErrors >= r.maxConsecutiveErrors {
-					return nil, fmt.Errorf("lost connection to coordinator after %d attempts: %w", consecutiveErrors, err)
+					return nil, fmt.Errorf("failed to get child workflow status %d times in a row: %w", consecutiveErrors, err)
 				}
 				continue
 			}
@@ -648,6 +722,7 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		Steps:              stepProgress(status),
 		StartedAt:          status.StartedAt,
 		FinishedAt:         status.FinishedAt,
+		Unsettled:          status.HasUnsettledFailure(),
 	}
 	if failed := lastFailedNode(status); failed != nil {
 		result.FailedStep = failed.Step.Name

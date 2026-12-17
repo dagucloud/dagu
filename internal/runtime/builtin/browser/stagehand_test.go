@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -2070,46 +2070,6 @@ func TestStagehandLaunchedBrowsers(t *testing.T) {
 	}, 10*time.Second, 200*time.Millisecond)
 }
 
-// A browser ended before its runtime starts exits on request, as a closed
-// one does, so its profile records a normal exit. Chrome records another
-// exit when a signal ends it.
-func TestStartedBrowserEndsByRequest(t *testing.T) {
-	t.Parallel()
-	chrometest.Require(t)
-
-	ctx := t.Context()
-	profile := chrometest.ProfileDir(t)
-	var port int
-	var launched *stagehand.Browser
-	require.NoError(t, withStartupSlot(func() (err error) {
-		launched, err = onFreePort(func(free int) (*stagehand.Browser, error) {
-			port = free
-			browser, err := stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
-				ExecutablePath:  chrometest.Path(),
-				Headless:        true,
-				Port:            free,
-				UserDataDir:     profile,
-				ChromiumSandbox: new(false),
-			})
-			return browser, markPortTaken(err, free)
-		})
-		return err
-	}))
-
-	started := startedBrowser{browser: launched, cdpURL: fmt.Sprintf("http://127.0.0.1:%d", port)}
-	require.NoError(t, started.end(ctx))
-
-	data, err := os.ReadFile(filepath.Join(profile, "Default", "Preferences"))
-	require.NoError(t, err)
-	var preferences struct {
-		Profile struct {
-			ExitType string `json:"exit_type"`
-		} `json:"profile"`
-	}
-	require.NoError(t, json.Unmarshal(data, &preferences))
-	assert.Equal(t, "Normal", preferences.Profile.ExitType)
-}
-
 // A browser that stops answering DevTools does not hold up its close: the
 // request to exit gives up, so the runtime can end the browser.
 func TestAskToExitGivesUpOnASilentBrowser(t *testing.T) {
@@ -3026,23 +2986,9 @@ func TestStagehandLaunchLeavesABrowserThatTookItsPort(t *testing.T) {
 		t.Skip("the browser wrapper is a shell script")
 	}
 
-	// The wrapper's first start on the test's profile writes its debugging
-	// port, waits until the test has started another browser there, and only
-	// then starts its own. Starts that learn the user agent run unraced.
+	// The test starts another browser on the port before the launch's own.
 	profile := chrometest.ProfileDir(t)
-	wrapper := filepath.Join(t.TempDir(), "chrome")
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-	script := "#!/bin/sh\n" +
-		"main=\nport=\n" +
-		"for arg in \"$@\"; do case \"$arg\" in --user-data-dir=" + quote(profile) + ") main=1;; --remote-debugging-port=*) port=\"${arg#--remote-debugging-port=}\";; esac; done\n" +
-		"if [ -n \"$main\" ] && [ ! -e \"$0.raced\" ]; then\n" +
-		"  : > \"$0.raced\"\n" +
-		"  printf '%s\\n' \"$port\" > \"$0.port.tmp\"; mv \"$0.port.tmp\" \"$0.port\"\n" +
-		"  while [ ! -e \"$0.go\" ]; do sleep 0.1; done\n" +
-		"fi\n" +
-		"exec " + quote(path) + " \"$@\"\n"
-	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // test browser wrapper must be executable
-	keepLearnedUserAgent(t, wrapper)
+	wrapper := racingWrapper(t, path, profile)
 
 	type other struct {
 		cdpURL string
@@ -3071,6 +3017,95 @@ func TestStagehandLaunchLeavesABrowserThatTookItsPort(t *testing.T) {
 	assert.NoError(t, err, "the browser that took the port still runs")
 }
 
+// A launch whose debugging port another process holds as the browser starts,
+// as a server that bound it a moment after the launch chose it, finds the
+// browser serving the port at ::1 instead and starts it again on another
+// port, though the other process lets the port go before the browser's start
+// would time out.
+func TestStagehandLaunchMovesOffAHeldPort(t *testing.T) {
+	t.Parallel()
+	path := chrometest.Require(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("the browser wrapper is a shell script")
+	}
+	loopback6, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skip("the host has no IPv6 loopback for the browser to move to")
+	}
+	_ = loopback6.Close()
+
+	profile := chrometest.ProfileDir(t)
+	wrapper := racingWrapper(t, path, profile)
+	type hold struct {
+		port string
+		err  error
+	}
+	held := make(chan hold, 1)
+	go func() {
+		defer func() { _ = os.WriteFile(wrapper+".go", nil, 0o600) }()
+		port, err := waitForRacedPort(t.Context(), wrapper+".port")
+		if err != nil {
+			held <- hold{err: err}
+			return
+		}
+		server, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", port))
+		held <- hold{port: port, err: err}
+		if err != nil {
+			return
+		}
+		defer func() { _ = server.Close() }()
+		_ = os.WriteFile(wrapper+".go", nil, 0o600)
+		// The server lets the port go once the browser serves it at ::1, so
+		// the port is free again by the time the launch would give up on it.
+		moved := "http://" + net.JoinHostPort("::1", port)
+		tick := time.NewTicker(racedPollInterval)
+		defer tick.Stop()
+		for {
+			if _, err := browserhost.BrowserVersion(t.Context(), moved); err == nil {
+				return
+			}
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+
+	eng := launchBrowser(t, launchOptions{Executable: wrapper, UserDataDir: profile, Generate: (&shopModel{}).generate})
+	taken := <-held
+	require.NoError(t, taken.err)
+
+	cdpURL := eng.Handle().CDPURL
+	assert.NotEqual(t, "http://127.0.0.1:"+taken.port, cdpURL)
+	owned, err := browserhost.UsesProfile(t.Context(), cdpURL, profile)
+	require.NoError(t, err)
+	assert.True(t, owned, "the launch drives its own browser")
+}
+
+// racingWrapper returns a wrapper of the test browser at path whose first
+// start on profile writes its debugging port to the wrapper's path plus
+// ".port" and waits for the wrapper's path plus ".go" before it starts the
+// browser, so the test can take the port first. Starts that learn the user
+// agent run unraced.
+func racingWrapper(t *testing.T, path, profile string) string {
+	t.Helper()
+	wrapper := filepath.Join(t.TempDir(), "chrome")
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	script := "#!/bin/sh\n" +
+		"main=\nport=\n" +
+		"for arg in \"$@\"; do case \"$arg\" in --user-data-dir=" + quote(profile) + ") main=1;; --remote-debugging-port=*) port=\"${arg#--remote-debugging-port=}\";; esac; done\n" +
+		"if [ -n \"$main\" ] && [ ! -e \"$0.raced\" ]; then\n" +
+		"  : > \"$0.raced\"\n" +
+		"  printf '%s\\n' \"$port\" > \"$0.port.tmp\"; mv \"$0.port.tmp\" \"$0.port\"\n" +
+		"  while [ ! -e \"$0.go\" ]; do sleep 0.1; done\n" +
+		"fi\n" +
+		"exec " + quote(path) + " \"$@\"\n"
+	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // test browser wrapper must be executable
+	keepLearnedUserAgent(t, wrapper)
+	return wrapper
+}
+
 // keepLearnedUserAgent keeps for executable, a wrapper of the test browser,
 // the user agent the test browsers learned, once they have, so a launch of
 // executable starts no browser to learn it.
@@ -3088,18 +3123,18 @@ func keepLearnedUserAgent(t *testing.T, executable string) {
 // CI host can take long to start one.
 const racedBrowserStartLimit = 2 * time.Minute
 
-// startBrowserOnRacedPort waits for portFile, starts a browser on profile at
-// the port it names, and returns that browser's CDP URL once it answers. The
-// wait for portFile lasts as long as ctx, as the launch can first wait for
-// other tests' browsers to start. The browser ends with ctx.
-func startBrowserOnRacedPort(ctx context.Context, path, portFile, profile string) (string, error) {
-	tick := time.NewTicker(50 * time.Millisecond)
+// racedPollInterval spaces a raced test's looks at the launch it races.
+const racedPollInterval = 50 * time.Millisecond
+
+// waitForRacedPort returns the debugging port a racingWrapper wrote to
+// portFile. The wait lasts as long as ctx, as the launch can first wait for
+// other tests' browsers to start.
+func waitForRacedPort(ctx context.Context, portFile string) (string, error) {
+	tick := time.NewTicker(racedPollInterval)
 	defer tick.Stop()
-	var port string
 	for {
 		if data, err := os.ReadFile(portFile); err == nil { //nolint:gosec // test-owned file
-			port = strings.TrimSpace(string(data))
-			break
+			return strings.TrimSpace(string(data)), nil
 		}
 		select {
 		case <-ctx.Done():
@@ -3107,6 +3142,18 @@ func startBrowserOnRacedPort(ctx context.Context, path, portFile, profile string
 		case <-tick.C:
 		}
 	}
+}
+
+// startBrowserOnRacedPort waits for portFile, starts a browser on profile at
+// the port it names, and returns that browser's CDP URL once it answers. The
+// browser ends with ctx.
+func startBrowserOnRacedPort(ctx context.Context, path, portFile, profile string) (string, error) {
+	port, err := waitForRacedPort(ctx, portFile)
+	if err != nil {
+		return "", err
+	}
+	tick := time.NewTicker(racedPollInterval)
+	defer tick.Stop()
 	cmd := exec.CommandContext(ctx, path, "--headless", "--no-sandbox", "--no-first-run", "--no-default-browser-check", //nolint:gosec // test Chrome
 		"--remote-allow-origins=*", "--password-store=basic", "--use-mock-keychain",
 		"--remote-debugging-port="+port, "--user-data-dir="+profile, "about:blank")

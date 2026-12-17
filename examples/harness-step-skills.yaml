@@ -1,0 +1,19 @@
+# Agent Skills are provisioned locally for the actual harness provider.
+# Source forms: owner/repo (current default branch), owner/repo@v1.2.3
+# (Git tag), or owner/repo@<full commit SHA> (recommended for reproducibility).
+# Review skill sources before running; tags and default branches can change.
+# Generated agent skill directories are project files; exclude them from
+# version control if they should not be committed by the agent.
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: claude
+      fallback:
+        - provider: codex
+        - provider: opencode
+          managed: false
+      skills:
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
+          name: test-driven-development
+      prompt: Implement the approved plan using test-driven development.

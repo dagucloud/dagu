@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -28,7 +28,7 @@ var (
 	nodesHostFlag      = commandLineFlag{name: "host", required: true, usage: "Hostname or IP address of the node"}
 	nodesPortFlag      = commandLineFlag{name: "port", usage: "SSH port (default: the inventory's, or 22)"}
 	nodesUserFlag      = commandLineFlag{name: "user", usage: "SSH user (default: the inventory's)"}
-	nodesKeyFlag       = commandLineFlag{name: "key", usage: "Path of the SSH private key"}
+	nodesKeyFlag       = commandLineFlag{name: "key", usage: "Path of the SSH private key, or of the public key of a key in ssh-agent"}
 	nodesKeySecretFlag = commandLineFlag{
 		name:  "key-secret",
 		usage: "Secret ref of the SSH private key, in place of --key",
@@ -56,7 +56,8 @@ Before it saves, add tests the connection: it checks the host key,
 authenticates, and runs true. When the node's host key is unknown, add
 shows its fingerprint and asks before it trusts the key. A node whose test
 fails is not added, unless --no-test is given. Credentials are key paths or
-secret refs, never values.`,
+secret refs, never values. A node without a key or a password offers the
+default keys in ~/.ssh and the keys in ssh-agent of the host that connects.`,
 		Example: `  dagu nodes add tokyo-web01 --inventory "Tokyo production" \
     --host 10.0.1.11 --labels role=web
   dagu nodes add db01 --host db01.internal --port 2222 --key-secret ssh/db`,

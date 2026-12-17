@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package connect runs the connect flow, which gives a connection the
@@ -23,6 +23,7 @@
 package connect
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -44,6 +45,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 )
 
 const (
@@ -129,6 +131,9 @@ type Config struct {
 	// token. It runs on the path of the call that dropped the token,
 	// never under a connection's lock, so it must return promptly.
 	OnRevoke func(context.Context, Revocation)
+	// StaticProbe checks the server of a static mcp connection. Nil uses
+	// one that trusts the system's roots.
+	StaticProbe *mcpprobe.Client
 
 	// now, callContext, and after replace the defaults in tests.
 	now         func() time.Time
@@ -163,6 +168,7 @@ type Engine struct {
 	anyUserConfirms bool
 	onStatusChange  func(context.Context, broker.StatusChange)
 	onRevoke        func(context.Context, Revocation)
+	staticProbe     *mcpprobe.Client
 	now             func() time.Time
 	// callContext bounds the provider calls of one callback.
 	callContext func(context.Context) (context.Context, context.CancelFunc)
@@ -283,6 +289,7 @@ func New(cfg Config) (*Engine, error) {
 		anyUserConfirms: cfg.AnyUserConfirms,
 		onStatusChange:  cfg.OnStatusChange,
 		onRevoke:        cfg.OnRevoke,
+		staticProbe:     cmp.Or(cfg.StaticProbe, mcpprobe.New(nil)),
 		now:             now,
 		callContext:     callContext,
 		after:           after,
@@ -386,7 +393,7 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 		e.releaseCallback(sessionID)
 		return nil, err
 	}
-	authOpts = append(authOpts, provider.AuthorizationParams(conn)...)
+	authOpts = append(authOpts, provider.AuthorizationParams(app, conn)...)
 	return &Authorization{
 		SessionID: sessionID,
 		URL:       cfg.AuthCodeURL(state, authOpts...),

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -154,7 +153,7 @@ func runRetry(ctx *Context, args []string) error {
 	}
 
 	ref := ir.NewDAGRunRef(name, dagRunID)
-	queueDispatchRetry := queueDispatchRetryRequested()
+	queueDispatchRetry := ctx.launch.queueDispatchRetry
 	attempt, err := findRetryAttempt(ctx, ctx.Persistence.DAGRunRepository, ref, rootRun)
 	if queueDispatchRetry {
 		err = normalizeQueueDispatchRetryLookupError(err)
@@ -456,19 +455,16 @@ func storedDAGHasNonDefaultWorkingDir(dag *ir.DAG) bool {
 // service: its current definition, which the scheduler follows, or the snapshot
 // once the definition is gone.
 func serviceDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
-	current, err := spec.Load(ctx, snapshot.Name, append(ctx.projectLoadOptions(),
+	// A definition that cannot be read is left to the snapshot.
+	current, err := ctx.loadDAGArg(snapshot.Name,
 		spec.OnlyMetadata(),
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),
-	)...)
+	)
 	if err != nil {
 		return snapshot
 	}
 	return current
-}
-
-func queueDispatchRetryRequested() bool {
-	return os.Getenv(runenv.EnvKeyQueueDispatchRetry) != ""
 }
 
 func ensureQueueDispatchRetryTarget(
@@ -810,6 +806,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			TriggerActor:             opts.triggerActor,
 			DefaultExecMode:          ctx.Config.DefaultExecMode,
 			ArtifactDir:              artifactDir,
+			SkillsDir:                ctx.projectSkillsDir(),
 			DAGRunLogDir:             ctx.projectPaths().LogDir,
 			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
 		}),

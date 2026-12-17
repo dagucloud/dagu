@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package http
@@ -44,8 +44,7 @@ var configSchema = &jsonschema.Schema{
 		"skip_tls_verify": {Type: "boolean", Description: "Skip TLS certificate verification"},
 		"connection": {
 			Type: "string",
-			Description: "Experimental: needs experimental_connections: true in the Dagu configuration. " +
-				"Name of the connection whose token the request carries, only over HTTPS to its bound hosts. " +
+			Description: "Name of the connection whose token the request carries, only over HTTPS to its bound hosts. " +
 				"Cannot be combined with debug, skip_tls_verify, or an Authorization or Host header.",
 		},
 		"status_exit_codes": {

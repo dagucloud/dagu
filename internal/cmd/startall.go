@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -11,13 +11,14 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
@@ -101,6 +102,9 @@ var startAllFlags = []commandLineFlag{
 	peerSkipTLSVerifyFlag,
 	peerCACertFileFlag,
 	peerCAKeyFileFlag,
+	lifelineFlag,
+	launchIDFlag,
+	reportPipeFlag,
 }
 
 // runStartAll starts the scheduler, web server, resource monitoring service, and optionally
@@ -108,7 +112,7 @@ var startAllFlags = []commandLineFlag{
 // It creates a signal-aware context, decides whether to enable the coordinator based on
 // coordinator host binding, waits for an error or termination signal, shuts down services
 // in order, and returns the first service error encountered (if any).
-func runStartAll(ctx *Context, _ []string) error {
+func runStartAll(ctx *Context, _ []string) (err error) {
 	if dagsDir, _ := ctx.Command.Flags().GetString("dags"); dagsDir != "" {
 		ctx.Config.Paths.DAGsDir = dagsDir
 	}
@@ -118,17 +122,61 @@ func runStartAll(ctx *Context, _ []string) error {
 		defer ctx.LicenseManager.Stop()
 	}
 
+	// NewContext took the start lock, and the profile lock in desktop mode
+	// or of a socket server. Releasing the hold also removes the launch
+	// record, so it comes before anything that can fail.
+	profile, records := ctx.profile, ctx.records
+	defer profile.release()
+
+	// The desktop service closes admission before it stops, and leaves runs
+	// running, whatever signal_handling says (Spec 110).
+	desktopService := isDesktopService(ctx.Config)
+	// A service that stops before it reports leaves its report pipe empty.
+	defer ctx.report.close()
+	var admission *intake.Gate
+	if desktopService {
+		admission = new(intake.Gate)
+		if handling := ctx.Config.SignalHandling; handling.EnablePropagation || handling.DrainTimeout > 0 {
+			logger.Info(ctx, "signal_handling is ignored: the Dagu Desktop service leaves runs running when it stops")
+		}
+		ctx.Config.SignalHandling = config.SignalHandlingConfig{}
+		isolateRuns(ctx, admission)
+	}
+
 	// The services read the executable they launch runs with when they are
 	// built, so this comes first.
-	if err := launchRunsOutsideService(ctx); err != nil {
-		logger.Warn(ctx, "Runs will stop with the Windows service", tag.Error(err))
+	desktopMode, err := launchRunsInDesktopMode(ctx)
+	if err != nil {
+		return err
+	}
+	if !desktopMode {
+		if err := launchRunsOutsideService(ctx); err != nil {
+			logger.Warn(ctx, "Runs will stop with the Windows service", tag.Error(err))
+		}
 	}
 
 	// Create a context that will be cancelled on interrupt signal.
 	// This must be created BEFORE server initialization so auth provider init can be cancelled.
 	// SIGHUP and SIGQUIT end start-all as they end a standalone scheduler, so
 	// a closed terminal never leaves the server running without its scheduler.
-	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	var (
+		signalCtx context.Context
+		stop      context.CancelFunc
+	)
+	if desktopService {
+		// The desktop service has watched for its lifeline and the signals
+		// since it started; either stops it.
+		signalCtx, stop = closeAdmissionFirst(ctx.Context, ctx.stopping, admission), ctx.unwatchStop
+		// It stops cleanly also while its services start, whatever error
+		// the end of their context makes them return.
+		defer func() {
+			if stopRequested(signalCtx) {
+				err = nil
+			}
+		}()
+	} else {
+		signalCtx, stop = notifyShutdownContext(ctx.Context, shutdownSignals...)
+	}
 	defer stop()
 
 	// Create a signal-aware context for services (used for auth init and all service operations)
@@ -173,7 +221,6 @@ func runStartAll(ctx *Context, _ []string) error {
 
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
 	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, openCodeHost)
-	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, ctx.Persistence.DAGRunRepository)
 	defer func() {
 		stop()
 		shutdownCtx, shutdownCancel := localAgentSessionShutdownContext(ctx)
@@ -194,6 +241,11 @@ func runStartAll(ctx *Context, _ []string) error {
 		if peerCA, err = prepareCoordinatorPeerCA(serviceCtx, ctx.Config); err != nil {
 			return fmt.Errorf("failed to initialize coordinator: %w", err)
 		}
+		// The clients of the desktop coordinator verify it against the
+		// published certificate alone.
+		if ctx.desktopCoordinator != nil && peerCA.failed != nil {
+			return fmt.Errorf("failed to initialize coordinator: cannot publish the peer CA certificate to %s", ctx.Config.Core.Peer.PublishedCAFile)
+		}
 	}
 	servicesStarting := false
 	defer func() {
@@ -207,6 +259,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	if projects != nil {
 		serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
 	}
+	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, projects))
 	scheduler, err := newScheduler(serviceCtx, schedulerDeps, projects)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)
@@ -215,14 +268,18 @@ func runStartAll(ctx *Context, _ []string) error {
 	scheduler.DisableHealthServer()
 	scheduler.DisableSignalHandling()
 	scheduler.SetOpenCodeHost(openCodeHost)
+	scheduler.SetAdmission(admission)
 
 	// Initialize resource monitoring service
 	resourceService := resource.NewService(ctx.Config)
 
 	serverOpts := []frontend.ServerOption{
 		frontend.WithAPIOption(apiv1.WithOpenCodeHost(openCodeHost)),
+		frontend.WithAPIOption(apiv1.WithAdmission(admission)),
 		// The scheduler delivers DAG-run notifications and incidents.
 		frontend.WithoutNotificationMonitors(),
+		ctx.instance.apiOption(),
+		frontend.WithAPIOption(apiv1.WithSchedulerState(scheduler.State)),
 	}
 	cloudMonitoring := newCloudReportMonitoring(serviceCtx)
 	if cloudMonitoring != nil {
@@ -232,9 +289,31 @@ func runStartAll(ctx *Context, _ []string) error {
 	if cloudAccess != nil {
 		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithCloudAccess(cloudAccess)))
 	}
-	serverOpts = append(serverOpts, frontend.WithOnReady(printStartupBanner(serviceCtx, stores.AuthSetupRequired)))
+	printBanner := printStartupBanner(serviceCtx, stores.AuthSetupRequired)
+	// server and coordinatorAddr are set before the web server starts, once
+	// the coordinator listens.
+	var (
+		server          *frontend.Server
+		coordinatorAddr string
+	)
+	serverOpts = append(serverOpts, frontend.WithOnReady(func(url string) {
+		records.publish(serviceCtx, url, server.ServesLocalSocket(), coordinatorAddr)
+		profile.started()
+		tcpErr, socketErr := server.ListenErrors()
+		ctx.report.send(serviceCtx, newLaunchReport(serviceCtx, ctx.instance.id, url, tcpErr, socketErr, ctx.Config.Paths.DataDir))
+		// Quiet and headless servers print no banner, nor one that does not
+		// listen on TCP.
+		if printBanner != nil && url != "" {
+			printBanner(url)
+		}
+	}))
+	if desktopService {
+		// The desktop service runs on when TCP does not listen.
+		serverOpts = append(serverOpts, frontend.WithTCPOptional())
+	}
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
+	serverOpts = append(serverOpts, profile.serverOptions()...)
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
@@ -254,7 +333,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	runProjectStores(serviceCtx, projects)
 
 	// Use serviceCtx so auth initialization can respond to termination signals
-	server, err := newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
+	server, err = newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
@@ -265,18 +344,21 @@ func runStartAll(ctx *Context, _ []string) error {
 		var err error
 		// The coordinator shares the server's inventory, so a change through
 		// the server reaches it at once.
-		coord, _, err = newCoordinator(serviceCtx, peerCA, stores.Secret, stores.Profile, stores.Inventory, stores.HostKeys, projects)
+		var handler *coordinator.Handler
+		coord, handler, err = newCoordinator(serviceCtx, peerCA, stores.Secret, stores.Profile, stores.Inventory, stores.HostKeys, projects)
 		if err != nil {
 			return fmt.Errorf("failed to initialize coordinator: %w", withPortInUseHint(err, coordinatorPortInUseHint))
 		}
+		handler.SetAdmission(admission)
 		coord.DisableHealthServer()
+		coordinatorAddr = coord.Addr()
 		// The server and the scheduler dial this coordinator with the same
 		// peer settings.
 		warnPeerClientAuth(serviceCtx, ctx.Config.Core.Peer)
 	} else {
 		logger.Info(serviceCtx, "Coordinator disabled via configuration")
 	}
-	logPeerTransport(serviceCtx, "start-all", ctx.Config)
+	logPeerTransport(serviceCtx, "start-all", ctx.desktopCoordinator.clientConfig(ctx.Config))
 
 	// Persist monitor boundaries before any bundled service can emit DAG-run events.
 	if err := scheduler.BootstrapMonitors(serviceCtx); err != nil {
@@ -291,7 +373,7 @@ func runStartAll(ctx *Context, _ []string) error {
 
 	auditShipper := startCloudAudit(serviceCtx, stores.Secret)
 	if cloudReporter := startCloudReport(serviceCtx, cloudMonitoring, cloudAccess, resourceService,
-		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}); cloudReporter != nil {
+		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}, projects); cloudReporter != nil {
 		defer cloudReporter.Stop()
 	}
 	// The drain runs alongside the scheduler's and coordinator's shutdown.
@@ -332,7 +414,10 @@ func runStartAll(ctx *Context, _ []string) error {
 	}
 
 	// Start server
+	webCtx := profile.webContext(serviceCtx, serviceStopTimeout)
+	webReturned := make(chan struct{})
 	wg.Go(func() {
+		defer close(webReturned)
 		// Give scheduler and coordinator a moment to start
 		time.Sleep(100 * time.Millisecond)
 		logger.Info(serviceCtx, "Server initialization",
@@ -340,7 +425,7 @@ func runStartAll(ctx *Context, _ []string) error {
 			tag.Port(serviceCtx.Config.Server.Port),
 		)
 		serving.Store(true)
-		err := server.Serve(serviceCtx)
+		err := server.Serve(webCtx)
 		serving.Store(false)
 		if err != nil {
 			select {
@@ -354,7 +439,11 @@ func runStartAll(ctx *Context, _ []string) error {
 	var firstErr error
 	select {
 	case <-signalCtx.Done():
-		logger.Info(ctx, "Received shutdown signal", slog.Any("signal", signalCtx.Err()))
+		if errors.Is(context.Cause(signalCtx), errLifelineClosed) {
+			logger.Info(ctx, "Standard input closed; stopping and admitting no new runs")
+		} else {
+			logger.Info(ctx, "Received shutdown signal", slog.Any("signal", signalCtx.Err()))
+		}
 	case err := <-errCh:
 		// If the context was already canceled (e.g. by a signal), services returning
 		// context.Canceled is expected shutdown behavior, not a failure.
@@ -365,6 +454,10 @@ func runStartAll(ctx *Context, _ []string) error {
 			logger.Error(ctx, "Service failed, shutting down", tag.Error(err))
 		}
 	}
+	// The listeners close under the start lock, which lasts until closed.
+	lockCtx, cancelLock := context.WithTimeout(ctx, serviceStopTimeout)
+	profile.stop(lockCtx)
+	cancelLock()
 	var received os.Signal
 	_ = errors.As(context.Cause(signalCtx), &received)
 	// Capture the signal before scheduler.Stop cancels its service context.
@@ -391,6 +484,8 @@ func runStartAll(ctx *Context, _ []string) error {
 	if err := resourceService.Stop(ctx); err != nil {
 		logger.Error(ctx, "Failed to stop resource service", tag.Error(err))
 	}
+	records.withdraw(ctx)
+	profile.closed(webStopped, webReturned, serviceStopTimeout)
 
 	if awaitStop(runsDone, &wg, serviceStopTimeout) {
 		logger.Info(ctx, "All services stopped gracefully")

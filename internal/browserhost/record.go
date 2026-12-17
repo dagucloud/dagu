@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browserhost
@@ -63,6 +63,12 @@ type Record struct {
 	DAGName  string `json:"dagName"`
 	DAGRunID string `json:"dagRunId"`
 	StepName string `json:"stepName"`
+	// Project names the DAG run's project while projects are on, so a sweep
+	// reads the run's status from that project's runs.
+	Project string `json:"project,omitempty"`
+	// Library reports that the run is a run of a library DAG, which the
+	// project keeps apart from its own runs.
+	Library bool `json:"library,omitempty"`
 	// Generation is the agent-session generation that owns the browser.
 	Generation int   `json:"generation"`
 	State      State `json:"state"`

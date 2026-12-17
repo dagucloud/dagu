@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,6 +26,7 @@ import {
 } from '@/api/v1/schema';
 import { useI18n } from '@/i18n/I18nProvider';
 import {
+  consoleAlertsURL,
   consoleBaseURL,
   hasActiveLicense,
   hasLicense,
@@ -63,8 +64,6 @@ export default function LicenseSection({
   const client = useClient();
   const { ts } = useI18n();
   const { hash, key: locationKey } = useLocation();
-  const [searchParams] = useSearchParams();
-  const trialRequested = searchParams.get('trial') === '1';
   const [key, setKey] = useState('');
   const [keyOpen, setKeyOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<
@@ -142,7 +141,7 @@ export default function LicenseSection({
           next && hasLicense(next)
             ? next.workspace
               ? ts('Connected to {workspace}.', { workspace: next.workspace })
-              : ts('Connected to Dagu Console.')
+              : ts('Connected to Dagu Cloud.')
             : ts('License status updated.'),
       });
       if (!next?.serverId) return;
@@ -313,7 +312,7 @@ export default function LicenseSection({
             </h2>
             <p className="text-sm text-muted-foreground">
               {ts(
-                'License, Dagu Console connection, monitoring, and remote access for this server.'
+                'License, Dagu Cloud connection, monitoring, and remote MCP for this server.'
               )}
             </p>
           </div>
@@ -389,7 +388,6 @@ export default function LicenseSection({
             monitoring={monitoring.monitoring}
             remoteAccess={remoteAccess.remoteAccess}
             disabled={busy}
-            trialRequested={trialRequested}
             mcpRequested={mcpRequested}
           />
         )}
@@ -414,6 +412,8 @@ export default function LicenseSection({
             onRetry={() => void monitoring.refresh()}
             onChoose={() => setChoosingLevel(true)}
             onTurnOff={() => monitoring.setLevel(LicenseMonitoringLevel.off)}
+            alertsURL={consoleAlertsURL(license)}
+            alertChannels={hasActiveLicense(license)}
           />
         )}
         {online && <AuditSection monitoring={monitoring.monitoring} />}

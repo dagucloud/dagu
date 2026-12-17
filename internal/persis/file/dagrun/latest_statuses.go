@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -38,7 +38,8 @@ func (store *Store) LatestStatuses(ctx context.Context, query persis.DAGRunLates
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
-			if !errors.Is(err, errLatestAttemptBeforeCutoff) && !errors.Is(err, dagrun.ErrNoStatusData) {
+			if !errors.Is(err, errLatestAttemptBeforeCutoff) && !errors.Is(err, dagrun.ErrDAGRunIDNotFound) &&
+				!errors.Is(err, dagrun.ErrNoStatusData) {
 				logger.Warn(ctx, "Failed to find the latest DAG run", tag.Error(err))
 			}
 			continue

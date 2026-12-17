@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connect_test
@@ -1127,7 +1127,7 @@ func (p *fakeProvider) Endpoint(*connection.App) (oauth2.Endpoint, error) {
 	return oauth2.Endpoint{AuthURL: authURL, TokenURL: p.server.URL, AuthStyle: oauth2.AuthStyleInParams}, nil
 }
 
-func (p *fakeProvider) AuthorizationParams(*connection.Connection) []oauth2.AuthCodeOption {
+func (p *fakeProvider) AuthorizationParams(*connection.App, *connection.Connection) []oauth2.AuthCodeOption {
 	return []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("prompt", "consent")}
 }
 
@@ -1192,11 +1192,41 @@ func (p *fakeProvider) Probe(ctx context.Context, _ *connection.App, conn *conne
 type failingStore struct {
 	connection.Store
 
-	mu  sync.Mutex
-	err error
+	mu      sync.Mutex
+	err     error
+	readErr error
 	// onDelete runs before each Delete. An error it returns fails the
 	// Delete without calling the store.
 	onDelete func() error
+	// onUpdate, when set, runs before each Update, as onDelete does.
+	onUpdate func() error
+}
+
+func (s *failingStore) Update(ctx context.Context, key connection.Key, fn func(*connection.Connection) error) (*connection.Connection, error) {
+	if s.onUpdate != nil {
+		if err := s.onUpdate(); err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.Update(ctx, key, fn)
+}
+
+// failReads makes the next TokenState fail with err.
+func (s *failingStore) failReads(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readErr = err
+}
+
+func (s *failingStore) TokenState(ctx context.Context, conn *connection.Connection) (*connection.TokenState, error) {
+	s.mu.Lock()
+	err := s.readErr
+	s.readErr = nil
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.Store.TokenState(ctx, conn)
 }
 
 func (s *failingStore) fail(err error) {

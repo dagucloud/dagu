@@ -1,14 +1,18 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { LicenseBadge } from '@/components/LicenseBadge';
 import { CommandPaletteProvider } from '@/components/command-palette/CommandPaletteProvider';
+import { DesktopSessionNotice } from '@/components/DesktopSessionNotice';
 import { LicenseBanner } from '@/components/LicenseBanner';
 import { MonitoringNotice } from '@/components/MonitoringNotice';
+import { MissingProjectBanner } from '@/components/project/MissingProjectBanner';
+import { ProjectSelector } from '@/components/project/ProjectSelector';
 import { SchedulerPauseBanner } from '@/components/SchedulerPauseBanner';
 import { TranslationLoadBanner } from '@/components/TranslationLoadBanner';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjects } from '@/contexts/ProjectContext';
 import {
   LayoutChromeProvider,
   useLayoutChromeState,
@@ -120,6 +124,7 @@ function Content({ navbarColor, children }: LayoutProps) {
   const urlLocation = useLocation();
   const location = useWorkflowOverlay()?.background ?? urlLocation;
   const { t } = useI18n();
+  const { enabled: projectsOn } = useProjects();
   const {
     fullBleed,
     hideBreadcrumb,
@@ -294,14 +299,19 @@ function Content({ navbarColor, children }: LayoutProps) {
           >
             <Menu className="h-5 w-5" />
           </button>
-          <span
-            className={cn(
-              'font-semibold tracking-tight whitespace-normal leading-tight text-center px-2',
-              getResponsiveTitleClass(config.title || 'Dagu', 'header-mobile')
-            )}
-          >
-            {config.title || 'Dagu'}
-          </span>
+          {/* The menu, and the project selector in it, is closed here, so the
+              bar names the project of the page under the title. */}
+          <div className="flex min-w-0 flex-col items-center">
+            <span
+              className={cn(
+                'font-semibold tracking-tight whitespace-normal leading-tight text-center px-2',
+                getResponsiveTitleClass(config.title || 'Dagu', 'header-mobile')
+              )}
+            >
+              {config.title || 'Dagu'}
+            </span>
+            {projectsOn && <ProjectSelector variant="header" />}
+          </div>
           <div className="max-w-[45%] shrink-0">
             <LicenseBadge />
           </div>
@@ -310,6 +320,7 @@ function Content({ navbarColor, children }: LayoutProps) {
         {/* Scrollable Content - More Compact Padding */}
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {!noBreadcrumb && <ContentNavigation pathname={location.pathname} />}
+          <DesktopSessionNotice />
           <TranslationLoadBanner />
           <UpdateBanner />
           {/* The Settings page states these itself, with their actions. */}
@@ -320,6 +331,7 @@ function Content({ navbarColor, children }: LayoutProps) {
             </>
           )}
           <SchedulerPauseBanner />
+          <MissingProjectBanner />
           <div
             className={cn(
               'min-h-0 flex-1 w-full',

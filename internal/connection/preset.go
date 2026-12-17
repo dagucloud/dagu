@@ -1,15 +1,18 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
 
 import (
+	"maps"
 	"net/url"
 	"slices"
 )
 
 // Preset is one service of a provider that a connection can use, such as
-// gmail. Presets are compiled into the binary.
+// gmail. Presets are compiled into the binary. What only one provider's
+// setup needs, such as the Google APIs to enable, is its connect
+// provider's Guide.
 type Preset struct {
 	Provider Provider
 	Name     string
@@ -20,8 +23,6 @@ type Preset struct {
 	ReadScopes []string
 	// WriteScopes are asked for with AccessWrite, beyond ReadScopes.
 	WriteScopes []string
-	// APIs are the Google API IDs to enable in the app's project.
-	APIs []string
 	// Preview marks a service that works only for members of the
 	// provider's developer preview program.
 	Preview bool
@@ -40,7 +41,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"gmail.googleapis.com"},
 		ReadScopes:  googleScopes("gmail.readonly"),
 		WriteScopes: googleScopes("gmail.compose", "gmail.modify"),
-		APIs:        []string{"gmail.googleapis.com", "gmailmcp.googleapis.com"},
 	},
 	{
 		Provider:  ProviderGoogle,
@@ -53,7 +53,6 @@ var presets = []Preset{
 			"calendar.events.readonly",
 		),
 		WriteScopes: googleScopes("calendar.events"),
-		APIs:        []string{"calendar-json.googleapis.com", "calendarmcp.googleapis.com"},
 	},
 	{
 		Provider:    ProviderGoogle,
@@ -62,7 +61,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"www.googleapis.com"},
 		ReadScopes:  googleScopes("drive.readonly"),
 		WriteScopes: googleScopes("drive.file"),
-		APIs:        []string{"drive.googleapis.com", "drivemcp.googleapis.com"},
 	},
 	{
 		Provider:    ProviderGoogle,
@@ -71,7 +69,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"docs.googleapis.com"},
 		ReadScopes:  googleScopes("drive.readonly", "documents.readonly"),
 		WriteScopes: googleScopes("drive.file", "documents"),
-		APIs:        []string{"docs.googleapis.com", "docsmcp.googleapis.com"},
 	},
 	{
 		Provider:    ProviderGoogle,
@@ -80,7 +77,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"sheets.googleapis.com"},
 		ReadScopes:  googleScopes("drive.readonly", "spreadsheets.readonly"),
 		WriteScopes: googleScopes("drive.file", "spreadsheets"),
-		APIs:        []string{"sheets.googleapis.com", "sheetsmcp.googleapis.com"},
 	},
 	{
 		Provider:    ProviderGoogle,
@@ -89,7 +85,6 @@ var presets = []Preset{
 		RESTHosts:   []string{"slides.googleapis.com"},
 		ReadScopes:  googleScopes("drive.readonly", "presentations.readonly"),
 		WriteScopes: googleScopes("drive.file", "presentations"),
-		APIs:        []string{"slides.googleapis.com", "slidesmcp.googleapis.com"},
 	},
 	{
 		Provider:  ProviderGoogle,
@@ -106,7 +101,6 @@ var presets = []Preset{
 			"chat.users.readstate",
 			"chat.users.spacesettings",
 		),
-		APIs: []string{"chat.googleapis.com", "chatmcp.googleapis.com"},
 	},
 	{
 		Provider:  ProviderGoogle,
@@ -118,7 +112,6 @@ var presets = []Preset{
 			"userinfo.profile",
 			"contacts.readonly",
 		),
-		APIs:    []string{"people.googleapis.com"},
 		Preview: true,
 	},
 	{
@@ -133,16 +126,21 @@ var presets = []Preset{
 			"chat.spaces.readonly",
 			"chat.memberships.readonly",
 		),
-		APIs:    []string{"workspacemcp.googleapis.com"},
 		Preview: true,
+	},
+	// repos serves the repositories that Dagu Cloud's GitHub App reaches. A
+	// scope is a GitHub permission and its level.
+	{
+		Provider:    ProviderGitHub,
+		Name:        "repos",
+		RESTHosts:   []string{"github.com"},
+		ReadScopes:  []string{"contents:read"},
+		WriteScopes: []string{"contents:write"},
 	},
 }
 
 // userScopes are asked for by every connection of a provider that signs in
-// a user, whatever its services. Google's let Dagu show the account. A
-// service account connection takes its account from its subject instead,
-// and domain-wide delegation fails a token request for a scope the admin
-// did not authorize.
+// a user, whatever its services. Google's let Dagu show the account.
 var userScopes = map[Provider][]string{
 	ProviderGoogle: {"openid", "email"},
 }
@@ -179,7 +177,6 @@ func (p *Preset) clone() Preset {
 	c.RESTHosts = slices.Clone(p.RESTHosts)
 	c.ReadScopes = slices.Clone(p.ReadScopes)
 	c.WriteScopes = slices.Clone(p.WriteScopes)
-	c.APIs = slices.Clone(p.APIs)
 	return c
 }
 
@@ -219,9 +216,19 @@ func (c *Connection) RequestedScopes() []string {
 
 // AllBoundHosts returns the hosts that may receive c's access tokens: the
 // hosts of its services' presets, its BoundHosts, and the host of its
-// Resource, as host:port when the URL names a port, each once.
+// Resource, as host:port when the URL names a port, each once. For a model
+// connection they are the hosts of its base URLs and its models URL, which
+// receive its key.
 func (c *Connection) AllBoundHosts() []string {
 	var hosts []string
+	if c.Model != nil {
+		for _, protocol := range slices.Sorted(maps.Keys(c.Model.Protocols)) {
+			hosts = appendUnique(hosts, urlHost(c.Model.Protocols[protocol].Origin))
+		}
+		if m := c.Model.CustomModels; m != nil {
+			hosts = appendUnique(hosts, urlHost(m.Origin))
+		}
+	}
 	for _, svc := range c.Services {
 		if p, ok := LookupPreset(c.Provider, svc.Name); ok {
 			hosts = appendUnique(hosts, p.Hosts()...)

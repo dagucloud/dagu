@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cli_test
@@ -15,7 +15,7 @@ func TestSyncDisabled(t *testing.T) {
 	dagu := harness.NewRunner(t)
 	result := dagu.RunWithEnv(sharedEnv(t), "sync", "status")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("git sync is not enabled")
+	result.ExpectStderrContains("git sync is off for the default project")
 }
 
 // Status reports configuration without contacting the remote repository.

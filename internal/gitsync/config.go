@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package gitsync
 
 import (
+	"context"
 	"os"
 	"path"
 	"path/filepath"
@@ -47,11 +48,16 @@ type Config struct {
 	// that holds the node inventories. Empty means a pull leaves the
 	// inventories alone.
 	InventoryPath string
+
+	// FromConfigFile reports that git_sync in the server's config.yaml, or
+	// its environment variables, set the settings, which the API then does
+	// not change.
+	FromConfigFile bool
 }
 
 // AuthConfig holds authentication configuration for Git operations.
 type AuthConfig struct {
-	// Type is the authentication type: "token" or "ssh".
+	// Type is the authentication type: "token", "ssh", or "connection".
 	Type string
 
 	// Token is the personal access token for HTTPS authentication.
@@ -66,6 +72,10 @@ type AuthConfig struct {
 
 	// SSHPassphrase is the passphrase for the SSH key (optional).
 	SSHPassphrase string
+
+	// Connection names the project's GitHub connection whose tokens
+	// authenticate, for AuthTypeConnection.
+	Connection string
 }
 
 // AutoSyncConfig holds configuration for automatic synchronization.
@@ -96,7 +106,14 @@ type CommitConfig struct {
 const (
 	AuthTypeToken = "token"
 	AuthTypeSSH   = "ssh"
+	// AuthTypeConnection authenticates with the tokens of a GitHub
+	// connection, which a service's TokenSource hands out.
+	AuthTypeConnection = "connection"
 )
+
+// TokenSource returns the token of the connection named connection for
+// repository, the full name of a GitHub repository.
+type TokenSource func(ctx context.Context, connection, repository string) (string, error)
 
 // IsValid returns true if the configuration is valid for sync operations.
 func (c *Config) IsValid() bool {
@@ -242,6 +259,9 @@ func repositoryKey(repo string) string {
 	if err != nil {
 		return strings.ToLower(repo)
 	}
+	if ep.Protocol == "file" {
+		return localRepositoryKey(ep.Path)
+	}
 	host := ep.Host
 	if ep.Port != 0 && ep.Port != defaultPorts[ep.Protocol] {
 		host += ":" + strconv.Itoa(ep.Port)
@@ -250,8 +270,30 @@ func repositoryKey(repo string) string {
 	return strings.ToLower(host + "/" + repoPath)
 }
 
+// localRepositoryKey returns p, the path of a repository on this machine,
+// spelled so that its spellings compare equal: as a path or as a file URL,
+// with either slash, and with redundant segments.
+func localRepositoryKey(p string) string {
+	p = filepath.ToSlash(p)
+	if len(p) > 2 && p[0] == '/' && p[2] == ':' {
+		// A file URL spells a Windows drive as /C:/.
+		p = p[1:]
+	}
+	return strings.ToLower(strings.TrimSuffix(path.Clean(p), ".git"))
+}
+
 // defaultPorts holds the port each protocol uses when a URL names none.
 var defaultPorts = map[string]int{"https": 443, "http": 80, "ssh": 22}
+
+// repoPathInside reports whether p, a path from the repository's root,
+// stays inside the repository, as a pull requires of Config.Path.
+func repoPathInside(p string) bool {
+	if filepath.IsAbs(p) || filepath.VolumeName(p) != "" {
+		return false
+	}
+	root := path.Clean(filepath.ToSlash(p))
+	return !path.IsAbs(root) && root != ".." && !strings.HasPrefix(root, "../")
+}
 
 // cleanRepoPath returns p, a path in a repository, cleaned and relative to
 // the repository's root, which it spells ".".
@@ -286,6 +328,7 @@ func NewConfigFromGlobal(cfg config.GitSyncConfig) *Config {
 			AuthorName:  cfg.Commit.AuthorName,
 			AuthorEmail: cfg.Commit.AuthorEmail,
 		},
-		InventoryPath: cfg.InventoryPath,
+		InventoryPath:  cfg.InventoryPath,
+		FromConfigFile: true,
 	}
 }

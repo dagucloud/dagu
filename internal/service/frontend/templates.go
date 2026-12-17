@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
@@ -161,8 +162,9 @@ type funcsConfig struct {
 	ProxyEnabled          bool
 	ProxyButtonLabel      string
 	TerminalEnabled       bool
-	GitSyncEnabled        bool
+	GitSyncEnabled        func() bool
 	ConnectionsEnabled    bool
+	ProjectsEnabled       bool
 	WorkspaceStore        workspacepkg.Store
 
 	SetupRequiredChecker SetupRequiredChecker
@@ -254,10 +256,13 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return "true"
 		},
 		"terminalEnabled": func() string { return boolStr(cfg.TerminalEnabled) },
-		"gitSyncEnabled":  func() string { return boolStr(cfg.GitSyncEnabled) },
+		"gitSyncEnabled": func() string {
+			return boolStr(cfg.GitSyncEnabled != nil && cfg.GitSyncEnabled())
+		},
 		"connectionsEnabled": func() string {
 			return boolStr(cfg.ConnectionsEnabled)
 		},
+		"projectsEnabled": func() string { return boolStr(cfg.ProjectsEnabled) },
 
 		"setupRequired": func() string {
 			if cfg.SetupRequiredChecker == nil {
@@ -280,11 +285,7 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return licenseStatus().Plan
 		},
 		"licenseExpiry": func() string {
-			status := licenseStatus()
-			if status.Expiry.IsZero() {
-				return ""
-			}
-			return status.Expiry.Format("2006-01-02T15:04:05Z")
+			return stringutil.FormatTimeSeconds(licenseStatus().Expiry)
 		},
 		"licenseFeatures": func() string {
 			features := licenseStatus().Features
@@ -301,11 +302,7 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return boolStr(licenseStatus().GracePeriod)
 		},
 		"licenseGraceEndsAt": func() string {
-			status := licenseStatus()
-			if status.GraceEndsAt.IsZero() {
-				return ""
-			}
-			return status.GraceEndsAt.Format("2006-01-02T15:04:05Z")
+			return stringutil.FormatTimeSeconds(licenseStatus().GraceEndsAt)
 		},
 		"licenseCommunity": func() string {
 			return boolStr(licenseStatus().Community)

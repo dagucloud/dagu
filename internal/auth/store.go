@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -54,8 +54,36 @@ var (
 	ErrInvalidAPIKeySurface = errors.New("invalid API key surface")
 	// ErrInvalidAPIKeyAttribution is returned when API key attribution metadata is invalid.
 	ErrInvalidAPIKeyAttribution = errors.New("invalid API key attribution")
+	// ErrInvalidAPIKeyExpiry is returned when a new key's expiry is not in
+	// the future, or when an expiry's UTC year is outside 1 through 9999.
+	ErrInvalidAPIKeyExpiry = errors.New("invalid API key expiry")
 	// ErrInvalidRole is returned when the role is not a valid role.
 	ErrInvalidRole = errors.New("invalid role")
+)
+
+// Common errors for service account store operations.
+var (
+	// ErrServiceAccountNotFound is returned when a service account cannot be
+	// found.
+	ErrServiceAccountNotFound = errors.New("service account not found")
+	// ErrServiceAccountIDTaken is returned when creating a service account
+	// whose ID another account already has.
+	ErrServiceAccountIDTaken = errors.New("service account ID already exists")
+	// ErrServiceAccountNameTaken is returned when another service account
+	// has the same name, ignoring case.
+	ErrServiceAccountNameTaken = errors.New("service account name already exists")
+	// ErrInvalidServiceAccountName is returned when a service account name is
+	// empty or longer than 64 characters after trimming spaces.
+	ErrInvalidServiceAccountName = errors.New("invalid service account name")
+	// ErrInvalidServiceAccountDescription is returned when a service account
+	// description is longer than 500 characters.
+	ErrInvalidServiceAccountDescription = errors.New("invalid service account description")
+	// ErrServiceAccountKeyLimit is returned when creating a key of a service
+	// account that holds MaxServiceAccountKeys keys.
+	ErrServiceAccountKeyLimit = errors.New("service account holds the most keys it may hold")
+	// ErrServiceAccountHasOtherKeys is returned when a change through one key
+	// would change the access or name of an account that holds other keys.
+	ErrServiceAccountHasOtherKeys = errors.New("service account has other keys")
 )
 
 // Common errors for webhook store operations.
@@ -137,8 +165,10 @@ type UserPatch struct {
 	Username        *string
 	Role            *Role
 	WorkspaceAccess *WorkspaceAccess
-	PasswordHash    *string
-	IsDisabled      *bool
+	// ProjectGrants, when non-nil, replaces the user's project grants.
+	ProjectGrants *[]ProjectGrant
+	PasswordHash  *string
+	IsDisabled    *bool
 }
 
 // AuthorizationSyncResult describes an atomic authorization synchronization.
@@ -205,11 +235,96 @@ type APIKeyStore interface {
 	// UpdateLastUsed records recent API key use without persisting more than once per minute.
 	UpdateLastUsed(ctx context.Context, id string) error
 
+	// CopyServiceAccount sets the role, workspace access, project grants,
+	// and service account name of key id to those of account, keeping its
+	// other fields as stored. A write by another process meanwhile is kept.
+	// Returns ErrAPIKeyNotFound if the API key does not exist.
+	CopyServiceAccount(ctx context.Context, id string, account *ServiceAccount) error
+
 	// RemoveProjectGrants removes every key's grant on the project with the
 	// given ID, and deletes each key left with no role: no project grant
-	// and no server-wide role. Each key changes only as read last, so a
-	// change made meanwhile is kept, and a key it gave another role stays.
-	RemoveProjectGrants(ctx context.Context, projectID string) error
+	// and no server-wide role. A service-account key for whose account
+	// hasAccount reports true is not deleted, since its account decides its
+	// access. Each key changes only as read last, so a change made
+	// meanwhile is kept, and a key it gave another role stays.
+	RemoveProjectGrants(ctx context.Context, projectID string, hasAccount func(accountID string) bool) error
+}
+
+// ServiceAccountStore defines the interface for service account persistence
+// operations. Implementations must be safe for concurrent use, also by other
+// processes sharing the store.
+//
+// Create, Update, and Modify store the name with surrounding spaces trimmed.
+// They return ErrInvalidServiceAccountName for an invalid name,
+// ErrInvalidServiceAccountDescription for a description that is too long,
+// and the errors of ValidateAccess for invalid access.
+type ServiceAccountStore interface {
+	// Create stores a new service account.
+	// Returns ErrServiceAccountIDTaken if an account with the same ID exists,
+	// checked first, and ErrServiceAccountNameTaken if an account with the
+	// same name exists.
+	Create(ctx context.Context, account *ServiceAccount) error
+
+	// CreateMissing stores, in order, each of accounts whose ID no stored
+	// account has, and skips the others. An account whose name a stored or
+	// earlier account has, ignoring case, takes the first free name that
+	// NumberedServiceAccountName gives. It sets the stored name on each
+	// account it stores.
+	CreateMissing(ctx context.Context, accounts []*ServiceAccount) error
+
+	// GetByID retrieves a service account by its ID.
+	// Returns ErrServiceAccountNotFound if the account does not exist.
+	GetByID(ctx context.Context, id string) (*ServiceAccount, error)
+
+	// List returns all service accounts in the store.
+	List(ctx context.Context) ([]*ServiceAccount, error)
+
+	// Update replaces an existing service account.
+	// Returns ErrServiceAccountNotFound if the account does not exist, and
+	// ErrServiceAccountNameTaken if another account has the new name.
+	Update(ctx context.Context, account *ServiceAccount) error
+
+	// Modify applies mutate to the stored account with the given ID and
+	// stores the result, atomically with respect to other writes, also by
+	// other processes, and returns it. mutate runs again on the newer account
+	// when another write intervenes, so it must only change the account it is
+	// given. An error from mutate stores nothing and is returned unchanged.
+	// Returns ErrServiceAccountNotFound if the account does not exist, and
+	// ErrServiceAccountNameTaken if another account has the new name.
+	Modify(ctx context.Context, id string, mutate func(*ServiceAccount) error) (*ServiceAccount, error)
+
+	// AddKey runs add with the stored account of the given ID while no
+	// other write of the account, its delete included, runs, and returns the
+	// error of add. add calls held right before it writes the key, and must
+	// not write it when held fails. Once add succeeds, the account counts as
+	// changed, so a Modify that read it before the key existed runs mutate
+	// again. Returns ErrServiceAccountNotFound if the account does not
+	// exist.
+	AddKey(
+		ctx context.Context, id string,
+		add func(ctx context.Context, account *ServiceAccount, held func() error) error,
+	) error
+
+	// Delete removes a service account by its ID once deleteKeys, when set,
+	// has deleted the account's keys. No other write of the account, AddKey
+	// included, runs between deleteKeys and the delete, so no key outlives
+	// its account. The account stays when deleteKeys fails.
+	// Returns ErrServiceAccountNotFound if the account does not exist.
+	Delete(ctx context.Context, id string, deleteKeys func(ctx context.Context, accountID string) error) error
+
+	// RemoveProjectGrants removes every account's grant on the project with
+	// the given ID, and deletes each account left with no role, as
+	// APIKeyStore.RemoveProjectGrants defines it. It deletes such an
+	// account only after deleteKeys has deleted the account's keys, and
+	// keeps the account and its grant when deleteKeys fails. deleteKeys is
+	// required, and may be called again for the same account, so it must
+	// succeed when some or all of the keys are already gone. No other write
+	// of the account runs between deleteKeys and its deletion. Each account
+	// changes only as read last, so a change made meanwhile is kept. It
+	// returns the accounts it deleted, also when it fails.
+	RemoveProjectGrants(
+		ctx context.Context, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
+	) ([]ServiceAccount, error)
 }
 
 // WebhookStore defines the interface for webhook persistence operations.

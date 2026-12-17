@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -181,7 +181,7 @@ func vectorResultOf(in vectorInput) vectorResult {
 	if err != nil {
 		panic(err)
 	}
-	input, refusal := parseExecuteToolInput(raw)
+	input, refusal := parseExecuteToolInput(raw, false)
 	if refusal == nil {
 		refusal = checkAddWorkerInput(input)
 	}

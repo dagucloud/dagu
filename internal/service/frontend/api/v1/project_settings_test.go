@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -12,10 +12,19 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -116,6 +125,79 @@ func TestProjectParam_SettingsNeedProjectRole(t *testing.T) {
 		ExpectStatus(http.StatusOK).Send(t)
 }
 
+// A project's saved views are its own, and a developer in the project
+// saves, changes, and deletes them there (Spec 102 "Server-Wide and Project
+// State").
+func TestProjectParam_ViewsInProject(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	developer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper})).Key
+	operator := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-operator",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})).Key
+
+	var created api.View
+	server.Client().Post("/api/v1/views?project=infra", api.ViewSpec{Name: "Nightly", IntervalDays: 1}).
+		WithBearerToken(developer).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+	assert.Equal(t, []string{"Nightly"}, viewNames(t, server, developer, "/api/v1/views?project=infra"))
+	assert.Empty(t, viewNames(t, server, adminToken, "/api/v1/views"))
+
+	server.Client().Put("/api/v1/views/"+created.Id+"?project=infra", api.ViewSpec{Name: "Hourly", IntervalDays: 1}).
+		WithBearerToken(developer).ExpectStatus(http.StatusOK).Send(t)
+	assert.Equal(t, []string{"Hourly"}, viewNames(t, server, developer, "/api/v1/views?project=infra"))
+	server.Client().Post("/api/v1/views?project=infra", api.ViewSpec{Name: "Ops", IntervalDays: 1}).
+		WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Get("/api/v1/views?project=payments").
+		WithBearerToken(developer).ExpectStatus(http.StatusNotFound).Send(t)
+
+	server.Client().Delete("/api/v1/views/" + created.Id + "?project=infra").
+		WithBearerToken(developer).ExpectStatus(http.StatusNoContent).Send(t)
+	assert.Empty(t, viewNames(t, server, developer, "/api/v1/views?project=infra"))
+}
+
+// A view saved for a workspace, which migration keeps in the default
+// project, keeps the access that workspace gives: a caller with only the
+// default project's viewer grant that migration adds does not see it, and
+// the workspace's developer still changes it. In another project, the role
+// there decides, whatever the workspace.
+func TestProjectParam_WorkspaceViewStaysScoped(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	workspace := "ops"
+	var scoped api.View
+	server.Client().Post("/api/v1/views", api.ViewSpec{Name: "Ops", IntervalDays: 1, Workspace: &workspace}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &scoped)
+	server.Client().Post("/api/v1/views", api.ViewSpec{Name: "All", IntervalDays: 1}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	fallback := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("default-viewer",
+		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer})).Key
+	request := newProjectAPIKeyRequest("ops-developer",
+		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer},
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer})
+	request.WorkspaceAccess.Grants = []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleDeveloper}}
+	developer := createAPIKey(t, server, adminToken, request).Key
+
+	assert.Equal(t, []string{"All"}, viewNames(t, server, fallback, "/api/v1/views"))
+	assert.ElementsMatch(t, []string{"Ops", "All"}, viewNames(t, server, developer, "/api/v1/views"))
+	server.Client().Put("/api/v1/views/"+scoped.Id, api.ViewSpec{Name: "Ops nightly", IntervalDays: 1, Workspace: &workspace}).
+		WithBearerToken(developer).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Post("/api/v1/views?project=infra", api.ViewSpec{Name: "Ops", IntervalDays: 1, Workspace: &workspace}).
+		WithBearerToken(developer).ExpectStatus(http.StatusForbidden).Send(t)
+}
+
+func viewNames(t *testing.T, server test.Server, token, path string) []string {
+	t.Helper()
+	var body api.ListViews200JSONResponse
+	server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	var names []string
+	for _, v := range body.Views {
+		names = append(names, v.Name)
+	}
+	return names
+}
+
 // A project's wiki is its own, and a caller with no role in a project gets
 // 404 for its pages (Spec 102 "Wiki").
 func TestProjectParam_WikiInProject(t *testing.T) {
@@ -174,6 +256,71 @@ func TestProjectParam_WebhooksInProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, infra.ID, entry.ProjectID)
 	assert.Equal(t, "infra", entry.Project)
+}
+
+// A public URL is managed in the project a request names. Two projects'
+// webhooks for DAGs of the same name each keep their own URL, sender, and
+// deliveries; the plan's limit counts the URLs of every project, which one
+// relay connection holds; and a caller with no role in the project gets
+// 404.
+func TestProjectParam_PublicWebhooksInProject(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServerWith(t, func(*config.Config) {},
+		test.WithServerOptions(frontend.WithLicenseManager(license.NewConnectedTestManager(license.FeatureRBAC, license.FeatureAudit))))
+	relay := store.NewPublicWebhookStore(file.NewBackend(server.Config.Paths).Collection(persis.CollectionPublicWebhooks))
+	path := func(suffix, project string) string {
+		return "/api/v1/dags/etl/webhook/public" + suffix + "?project=" + project
+	}
+	webhook := func(project string) *auth.Webhook {
+		hook, err := projectWebhooks(t, server, project).GetByDAGName(server.Context, "etl")
+		require.NoError(t, err)
+		return hook
+	}
+	for _, project := range []string{"payments", "infra"} {
+		server.Client().Post("/api/v1/dags/etl/webhook?project="+project, nil).WithBearerToken(token).
+			ExpectStatus(http.StatusCreated).Send(t)
+	}
+
+	server.Client().Post(path("", "infra"), nil).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	infra := webhook("infra")
+	require.NotNil(t, infra.Public)
+	assert.Nil(t, webhook("payments").Public)
+	server.Client().Get(path("", "payments")).WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
+
+	require.NoError(t, relay.SetStatus(server.Context, publicwebhook.Status{Connected: true, URL: relayURL, MaxHooks: 1}))
+	require.NoError(t, relay.AddDelivery(server.Context, infra.ID, publicwebhook.Delivery{
+		ID: "delivery-1", Received: time.Now().UTC(), Outcome: publicwebhook.OutcomeStarted,
+	}))
+	var details api.WebhookPublicDetails
+	server.Client().Get(path("", "infra")).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	require.NotNil(t, details.Url)
+	assert.Equal(t, relayURL+"/"+infra.Public.Token, *details.Url)
+	require.Len(t, details.Deliveries, 1)
+	resp := server.Client().Post(path("", "payments"), nil).WithBearerToken(token).Send(t)
+	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "the plan allows 1 public webhook URLs")
+
+	server.Client().Put(path("/sender", "infra"), api.WebhookPublicSenderRequest{Sender: new(api.WebhookPublicSenderGithub)}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.Equal(t, string(api.WebhookPublicSenderGithub), webhook("infra").Public.Sender)
+	server.Client().Post(path("/regenerate", "infra"), nil).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.NotEqual(t, infra.Public.Token, webhook("infra").Public.Token)
+	require.NoError(t, relay.AddMissed(server.Context, infra.ID, 1, 0, time.Now().UTC()))
+	server.Client().Delete(path("/missed", "infra")).WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
+	log, err := relay.Log(server.Context, infra.ID)
+	require.NoError(t, err)
+	assert.Zero(t, log.Missed.Expired)
+
+	developer := createAPIKey(t, server, token, newProjectAPIKeyRequest("payments-developer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper}))
+	resp = server.Client().Get(path("", "infra")).WithBearerToken(developer.Key).Send(t)
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
+
+	server.Client().Delete(path("", "infra")).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.Nil(t, webhook("infra").Public)
+	server.Client().Post(path("", "payments"), nil).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	assert.NotNil(t, webhook("payments").Public)
 }
 
 func webhookDAGNames(t *testing.T, server test.Server, token, path string) []string {
@@ -258,6 +405,157 @@ func TestProjectParam_BaseConfigOfMissingProject(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "project gone is missing")
 	assert.NoDirExists(t, paths.DAGsDir)
+}
+
+// A project's git sync settings are its own, set only by an admin and
+// applied at once: read-only mode refuses DAG edits in that project alone.
+// A developer of the project reads them and learns only whether each
+// credential is set; no response, audit entry, or file holds the token.
+// Settings that would sync another project's path are refused (Spec 102
+// "Git Sync").
+func TestProjectParam_GitSyncSettings(t *testing.T) {
+	t.Parallel()
+	server, admin := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Server.Audit.Enabled = true
+	})
+	developer := createAPIKey(t, server, admin, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper})).Key
+	const token = "s3cret-token"
+	settings := api.UpdateSyncConfigJSONRequestBody{
+		Enabled:    new(true),
+		Repository: new("https://example.com/acme/dags.git"),
+		Branch:     new("main"),
+		Path:       new("infra"),
+		Auth:       &api.SyncAuthConfig{Type: api.SyncAuthConfigTypeToken, Token: new(token)},
+	}
+
+	resp := server.Client().Post("/api/v1/sync/pull?project=infra", nil).WithBearerToken(developer).Send(t)
+	assert.Equal(t, http.StatusServiceUnavailable, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), "git sync is off for project infra")
+	server.Client().Put("/api/v1/sync/config?project=infra", settings).WithBearerToken(developer).
+		ExpectStatus(http.StatusForbidden).Send(t)
+	resp = server.Client().Put("/api/v1/sync/config?project=infra", settings).WithBearerToken(admin).
+		ExpectStatus(http.StatusOK).Send(t)
+	assert.NotContains(t, resp.Body, token)
+
+	var saved api.SyncConfigResponse
+	resp = server.Client().Get("/api/v1/sync/config?project=infra").WithBearerToken(developer).
+		ExpectStatus(http.StatusOK).Send(t)
+	resp.Unmarshal(t, &saved)
+	assert.NotContains(t, resp.Body, token)
+	assert.Equal(t, "infra", *saved.Path)
+	require.NotNil(t, saved.Auth)
+	assert.True(t, *saved.Auth.TokenSet)
+	assert.False(t, *saved.Auth.SshKeySet)
+	server.Client().Get("/api/v1/sync/config?project=payments").WithBearerToken(admin).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &saved)
+	assert.False(t, saved.Enabled)
+
+	spec := "steps:\n  - run: echo hello\n"
+	createDAG := func(project, name string) int {
+		return server.Client().Post("/api/v1/dags?project="+project, api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).
+			WithBearerToken(admin).Send(t).Response.StatusCode()
+	}
+	assert.Equal(t, http.StatusForbidden, createDAG("infra", "blocked"), "push is off, so the project is read-only")
+	assert.Equal(t, http.StatusCreated, createDAG("payments", "allowed"))
+	server.Client().Put("/api/v1/sync/config?project=infra", api.UpdateSyncConfigJSONRequestBody{PushEnabled: new(true)}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	assert.Equal(t, http.StatusCreated, createDAG("infra", "allowed"))
+
+	overlap := settings
+	overlap.Repository = new("https://EXAMPLE.com/acme/dags")
+	overlap.Path = new("infra/payments")
+	resp = server.Client().Put("/api/v1/sync/config?project=payments", overlap).WithBearerToken(admin).
+		ExpectStatus(http.StatusBadRequest).Send(t)
+	assert.Contains(t, errorMessage(t, resp), "that project infra syncs")
+	keyFile := settings
+	keyFile.Path = new("payments")
+	keyFile.Auth = &api.SyncAuthConfig{Type: api.SyncAuthConfigTypeSsh, SshKeyPath: new("/etc/dagu/id_ed25519")}
+	resp = server.Client().Put("/api/v1/sync/config?project=payments", keyFile).WithBearerToken(admin).
+		ExpectStatus(http.StatusBadRequest).Send(t)
+	assert.Contains(t, errorMessage(t, resp), "auth.sshKey")
+
+	audits, err := file.NewServerStores(server.Config).AuditStore(0)
+	require.NoError(t, err)
+	var entries []*audit.Entry
+	require.Eventually(t, func() bool {
+		result, err := audits.Query(server.Context, audit.QueryFilter{Action: "sync_config_update"})
+		entries = nil
+		if err == nil {
+			entries = result.Entries
+		}
+		return len(entries) == 2
+	}, 10*time.Second, 50*time.Millisecond)
+	for _, entry := range entries {
+		assert.Equal(t, "infra", entry.Project)
+		assert.NotContains(t, entry.Details, token)
+	}
+	assert.Contains(t, entries[0].Details+entries[1].Details, `"credentials_changed":["token"]`)
+
+	for _, dir := range []string{server.Config.Paths.DataDir, server.Config.Paths.DAGsDir} {
+		require.NoError(t, filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+			// A lock file holds no data, and Windows refuses to read one
+			// while the server holds its lock.
+			if err != nil || entry.IsDir() || filepath.Ext(path) == ".flock" {
+				return err
+			}
+			data, err := os.ReadFile(path) // #nosec G304 -- the test server's own files.
+			if err != nil {
+				return err
+			}
+			assert.NotContains(t, string(data), token, path)
+			return nil
+		}))
+	}
+}
+
+// A project sync that neither pushes nor syncs on a schedule still imports:
+// a member who may edit the project's DAGs pulls by hand, while read-only
+// mode keeps refusing publishing (Spec 102 "Git Sync").
+func TestProjectParam_GitSyncReadOnlyPull(t *testing.T) {
+	t.Parallel()
+	server, admin := setupProjectDAGsServer(t)
+	developer := createAPIKey(t, server, admin, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper})).Key
+	viewer := createAPIKey(t, server, admin, newProjectAPIKeyRequest("infra-viewer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer})).Key
+
+	remote := filepath.Join(t.TempDir(), "remote")
+	repo, err := git.PlainInit(remote, false)
+	require.NoError(t, err)
+	require.NoError(t, repo.Storer.SetReference(plumbing.NewSymbolicReference(
+		plumbing.HEAD, plumbing.NewBranchReferenceName("main"))))
+	require.NoError(t, os.MkdirAll(filepath.Join(remote, "infra"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(remote, "infra", "imported.yaml"), []byte(projectTestDAG), 0o600))
+	wt, err := repo.Worktree()
+	require.NoError(t, err)
+	_, err = wt.Add("infra/imported.yaml")
+	require.NoError(t, err)
+	_, err = wt.Commit("add imported", &git.CommitOptions{
+		Author: &object.Signature{Name: "Test", Email: "test@example.com", When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	server.Client().Put("/api/v1/sync/config?project=infra", api.UpdateSyncConfigJSONRequestBody{
+		Enabled: new(true), Repository: new(remote), Branch: new("main"), Path: new("infra"),
+	}).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	paths, err := server.Config.ProjectPaths("infra")
+	require.NoError(t, err)
+	// The clone is made beforehand where the sync keeps it.
+	_, err = git.PlainClone(filepath.Join(paths.StateDir, "gitsync", "repo"), false, &git.CloneOptions{
+		URL: remote, ReferenceName: plumbing.NewBranchReferenceName("main"), SingleBranch: true,
+	})
+	require.NoError(t, err)
+
+	server.Client().Post("/api/v1/sync/pull?project=infra", nil).WithBearerToken(viewer).
+		ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Post("/api/v1/sync/pull?project=infra", nil).WithBearerToken(developer).
+		ExpectStatus(http.StatusOK).Send(t)
+	assert.FileExists(t, filepath.Join(paths.DAGsDir, "imported.yaml"))
+
+	resp := server.Client().Post("/api/v1/sync/publish-all?project=infra", api.SyncPublishAllRequest{}).
+		WithBearerToken(developer).ExpectStatus(http.StatusForbidden).Send(t)
+	assert.Contains(t, errorMessage(t, resp), "read-only mode")
 }
 
 // A channel delete fails closed: while a project's route set cannot be

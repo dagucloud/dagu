@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -52,7 +53,11 @@ type DispatchTask struct {
 	ParallelItem string
 	// PassedEnv carries resolved "KEY=value" pairs the parent opted to share
 	// with the child run via the step's pass_env field.
-	PassedEnv      []string
+	PassedEnv []string
+	// ParentSecrets holds the values of the secrets of the parent run that
+	// Params, PassedEnv or PreviousStatus carry. The child masks each, and
+	// its agent.run steps never get one.
+	ParentSecrets  []string
 	QueueName      string
 	WorkerID       string
 	TargetWorkerID string
@@ -145,10 +150,17 @@ type DispatchRequest struct {
 	AdmissionReservationToken string
 }
 
+// ErrCoordinatorUnavailable reports a call that no coordinator can serve now:
+// none answered, or the one that answered asked for a retry. The state the
+// call asked about is unknown, not absent.
+var ErrCoordinatorUnavailable = errors.New("coordinator unavailable")
+
 // Dispatcher defines distributed DAG run operations.
 type Dispatcher interface {
 	Dispatch(ctx context.Context, req DispatchRequest) error
 	Cleanup(ctx context.Context) error
+	// GetDAGRunStatus returns an error wrapping ErrCoordinatorUnavailable
+	// when no coordinator can serve the lookup now.
 	GetDAGRunStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*DAGRunStatusResult, error)
 	RequestCancel(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) error
 }

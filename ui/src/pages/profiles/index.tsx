@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
   components,
   RuntimeProfileEntryKind,
   RuntimeProfileStatus,
+  UserRole,
 } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -46,13 +47,19 @@ import { Textarea } from '@/components/ui/textarea';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   useCanManageProfiles,
-  useCanWriteForWorkspace,
+  useCanWriteWorkspaceSettings,
   useIsAdmin,
 } from '@/contexts/AuthContext';
+import {
+  useProjectLabel,
+  useProjectRole,
+  useRequestProject,
+} from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
 import { workspaceNameForSelection } from '@/lib/workspace';
+import { roleAtLeast } from '@/lib/workspaceAccess';
 import { SecretRefsSection } from '@/pages/secrets';
 import {
   Building2,
@@ -356,10 +363,19 @@ export default function ProfilesPage(): React.ReactNode {
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const canManageProfiles = useCanManageProfiles();
   const canManageProtectedProfiles = useIsAdmin();
+  const projectRole = useProjectRole();
+  const projectLabel = useProjectLabel();
+  const project = useRequestProject();
+  // The defaults of a project other than the default one take its developer
+  // role; otherwise those of the server take an admin.
+  const canManageDefaults =
+    projectRole !== undefined && project !== 'default'
+      ? roleAtLeast(projectRole, UserRole.developer)
+      : canManageProtectedProfiles;
   const selectedWorkspaceName = workspaceNameForSelection(
     appBarContext.workspaceSelection
   );
-  const canManageWorkspaceDefaults = useCanWriteForWorkspace(
+  const canManageWorkspaceDefaults = useCanWriteWorkspaceSettings(
     selectedWorkspaceName
   );
 
@@ -412,7 +428,7 @@ export default function ProfilesPage(): React.ReactNode {
     error: globalDefaultsError,
   } = useQuery(
     '/profiles/_global',
-    whenEnabled(canManageProtectedProfiles, {
+    whenEnabled(canManageDefaults, {
       params: {
         query: { remoteNode },
       },
@@ -444,10 +460,10 @@ export default function ProfilesPage(): React.ReactNode {
     () =>
       targetFromGlobalDefaults(
         globalDefaults,
-        canManageProtectedProfiles,
+        canManageDefaults,
         globalDefaultsLoadError
       ),
-    [canManageProtectedProfiles, globalDefaults, globalDefaultsLoadError]
+    [canManageDefaults, globalDefaults, globalDefaultsLoadError]
   );
   const workspaceTarget = useMemo(
     () =>
@@ -670,11 +686,18 @@ export default function ProfilesPage(): React.ReactNode {
           <I18nText text={'Profiles & Secrets'} />
         </h1>
         <p className="text-sm text-muted-foreground">
-          <I18nText
-            text={
-              'Manage environment profiles and individual secret references used by runs.'
-            }
-          />
+          {projectLabel ? (
+            <I18nText
+              text="Manage the environment profiles and secret references that runs in the {project} project use."
+              values={{ project: projectLabel }}
+            />
+          ) : (
+            <I18nText
+              text={
+                'Manage environment profiles and individual secret references used by runs.'
+              }
+            />
+          )}
         </p>
       </div>
 
@@ -761,7 +784,7 @@ export default function ProfilesPage(): React.ReactNode {
               </div>
             )}
 
-            {(canManageProtectedProfiles ||
+            {(canManageDefaults ||
               (workspaceTarget && canManageWorkspaceDefaults)) && (
               <div className="card-obsidian min-h-0 overflow-auto">
                 <Table className="text-xs">
@@ -782,7 +805,7 @@ export default function ProfilesPage(): React.ReactNode {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {canManageProtectedProfiles && (
+                    {canManageDefaults && (
                       <TableRow>
                         <TableCell>
                           <div className="flex min-w-0 flex-col gap-1">

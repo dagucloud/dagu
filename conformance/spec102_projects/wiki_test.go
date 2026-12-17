@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec102_projects_test
@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -74,6 +75,71 @@ func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, "%s", body)
 		require.Contains(t, body, `"id":"ops/runbook"`)
 	})
+}
+
+// TestStepWritesProjectWiki proves Spec 102 "Steps": a step's DAG_WIKI_DIR
+// is its DAG's folder in the wiki that the server serves for its run's
+// project. Project ops, which migration made, has no wiki/ of its own, so
+// its wiki is ops/ of the default project's wiki directory.
+func TestStepWritesProjectWiki(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the step is a POSIX command")
+	}
+
+	dagu := harness.NewRunner(t)
+	home := filepath.Join(t.TempDir(), "dagu")
+	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	note := "steps:\n  - run: mkdir -p \"$DAG_WIKI_DIR\" && echo note > \"$DAG_WIKI_DIR/note.md\"\n"
+	write := func(rel, content string) {
+		path := filepath.Join(home, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+	// The registry is written as migration would write it.
+	write("data/projects.json", `{"schema_version":1,"projects":[`+
+		`{"id":"7f3e9a1c-2b4d-4e6f-8a0b-1c2d3e4f5a6b","name":"ops","display_name":"ops",`+
+		`"created_at":"2026-01-01T00:00:00Z","migrated_from":"ops","slot_seed":"data"}]}`)
+	write("projects/ops/report.yaml", note)
+	dagu.RunWithEnv(env, "project", "create", "weather").ExpectExitCode(0)
+	write("projects/weather/forecast.yaml", note)
+	dagu.RunWithEnv(env, "start", "--project", "weather", "forecast").ExpectExitCode(0)
+	dagu.RunWithEnv(env, "start", "--project", "ops", "report").ExpectExitCode(0)
+
+	base := startWikiServer(t, dagu, env)
+	for _, page := range []string{"path=forecast/note&project=weather", "path=report/note&project=ops"} {
+		code, body := get(t, base+"/wiki/page?"+page)
+		require.Equal(t, http.StatusOK, code, "%s: %s", page, body)
+	}
+	require.FileExists(t, filepath.Join(home, "dags", "wiki", "ops", "report", "note.md"))
+}
+
+// TestMissingProjectWiki proves Spec 102 "Changed on Disk": a missing
+// project has no wiki pages. Its wiki lists none, a wiki search of every
+// project still covers the others, and creating a page in it fails and
+// makes no directory.
+func TestMissingProjectWiki(t *testing.T) {
+	t.Parallel()
+	in := newProjectsInstall(t)
+	notes := filepath.Join(in.home, "projects", "intraday", "wiki", "notes.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(notes), 0o750))
+	require.NoError(t, os.WriteFile(notes, []byte("needle\n"), 0o600))
+	dayAhead := filepath.Join(in.home, "projects", "day-ahead")
+	require.NoError(t, os.Rename(dayAhead, dayAhead+"-renamed"))
+	server, base := startProjectsServer(t, in)
+	defer server.Stop()
+
+	code, body := get(t, base+"/wiki?flat=true&project=day-ahead")
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	require.NotContains(t, body, `"id":`)
+
+	code, body = get(t, base+"/search/wiki?q=needle")
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	require.Contains(t, body, `"project":"intraday"`)
+
+	code, body = request(t, http.MethodPost, base+"/wiki?project=day-ahead", "application/json", `{"id":"notes","content":"x"}`)
+	require.GreaterOrEqual(t, code, http.StatusBadRequest, "%s", body)
+	require.NoDirExists(t, dayAhead)
 }
 
 // startWikiServer starts a server with env and returns the base URL of its

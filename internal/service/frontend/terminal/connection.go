@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package terminal
@@ -156,6 +156,7 @@ func (c *Connection) Run(ctx context.Context, auditSvc *audit.Service) (retErr e
 	if err := c.startShell(); err != nil {
 		c.sendError("Failed to start shell: " + err.Error())
 		c.logConnectionEnd(auditSvc, terminalEndReasonPTYError)
+		_ = c.Conn.Close(websocket.StatusInternalError, "failed to start shell")
 		return err
 	}
 

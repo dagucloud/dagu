@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/connectivity"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
@@ -83,4 +84,40 @@ func SetCheckProxyForTest(t testing.TB, proxy *url.URL) {
 // removal once.
 func RereadRemovalsForTest(h *Handler) {
 	h.rereadRemovals(context.Background())
+}
+
+// SetRelayRecheckIntervalForTest sets how often an open model relay stream
+// checks its lease again.
+func SetRelayRecheckIntervalForTest(h *Handler, interval time.Duration) {
+	h.relayRecheckInterval = interval
+}
+
+// SetMCPAttemptCheckForTest sets how often h reads the lease of an attempt
+// with state of the MCP gateway.
+func SetMCPAttemptCheckForTest(h *Handler, every time.Duration) {
+	h.mcpAttempts.every = every
+}
+
+// SetMCPStepWaitForTest sets how long a request of the MCP gateway waits
+// for the report that its step runs.
+func SetMCPStepWaitForTest(h *Handler, wait time.Duration) {
+	h.mcpStepWait = wait
+}
+
+// SetSkillFilesTimeoutForTest sets how long a source of skill files that
+// NewSkillFiles returns waits for the transfer of one skill.
+func SetSkillFilesTimeoutForTest(files runctx.SkillFiles, timeout time.Duration) {
+	files.(*skillFiles).timeout = timeout
+}
+
+// SetRelayOpenTimeoutForTest sets how long a model relay stream may take to
+// send its open message.
+func SetRelayOpenTimeoutForTest(h *Handler, timeout time.Duration) {
+	h.relayOpenTimeout = timeout
+}
+
+// AllowRelayLocalURLsForTest lets the model relay call a provider on this
+// host, where the fake provider of a test listens.
+func AllowRelayLocalURLsForTest(h *Handler) {
+	h.relayLocalURLs = true
 }

@@ -1,11 +1,14 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useContext, useEffect } from 'react';
-import { APIKeyAllowedSurfaces } from '@/api/v1/schema';
+import {
+  APIKeyAllowedSurfaces,
+  SyncConfigResponseSource,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
-  useCanManageNotifications,
+  useCanChangeNotificationChannels,
   useCanWrite,
   useIsAdmin,
 } from '@/contexts/AuthContext';
@@ -26,6 +29,11 @@ import {
   RETRY_EXAMPLE_FILE,
 } from '../lib/gettingStarted';
 
+/** Where the browser keeps the checklist's state for a server. */
+export function gettingStartedKey(remoteNode: string): string {
+  return `dagu.gettingStarted:${remoteNode}`;
+}
+
 /** Stored per server; unset until the checklist is first evaluated. */
 const STARTED = 'started';
 const DISMISSED = 'dismissed';
@@ -35,6 +43,7 @@ export type GettingStartedStep =
   | { id: 'run'; done: boolean; exampleFile?: string }
   | { id: 'create'; done: boolean }
   | { id: 'schedule'; done: boolean }
+  | { id: 'git'; done: boolean }
   | { id: 'alert'; done: boolean; canConnect: boolean; canAddChannel: boolean }
   | { id: 'account'; done: boolean; workspace: string }
   | { id: 'ai'; done: boolean; canUseCloud: boolean; canCreateKey: boolean };
@@ -71,11 +80,9 @@ export function useGettingStarted(): GettingStarted {
     remoteNode === LOCAL_NODE;
   const canWrite = useCanWrite();
   const isAdmin = useIsAdmin();
-  const canAddChannel = useCanManageNotifications();
+  const canAddChannel = useCanChangeNotificationChannels();
   const { license, loading, error: licenseError } = useLicenseState();
-  const [stored, setStored] = useStoredValue(
-    `dagu.gettingStarted:${remoteNode}`
-  );
+  const [stored, setStored] = useStoredValue(gettingStartedKey(remoteNode));
   const active = canWrite && stored !== DISMISSED && stored !== DONE;
   const community = license.community;
   const canConnect = isAdmin && community && !isLicenseManagedByEnv(license);
@@ -118,6 +125,12 @@ export function useGettingStarted(): GettingStarted {
           },
         }
       : null,
+    queryOptions
+  );
+  // Admins set up git sync on its page, which reads the same settings.
+  const { data: syncConfig, error: syncConfigError } = useQuery(
+    '/sync/config',
+    active && isAdmin ? { params: { query: { remoteNode } } } : null,
     queryOptions
   );
   const { data: channelList, error: channelsError } = useQuery(
@@ -178,6 +191,7 @@ export function useGettingStarted(): GettingStarted {
     scheduled !== undefined &&
     !loading &&
     (!community || !canAddChannel || !!channelList) &&
+    (!isAdmin || !!syncConfig || !!syncConfigError) &&
     (!isAdmin || !online || !!remoteAccess || !!remoteAccessError) &&
     (!canCreateKey || !!keyList || !!keysError) &&
     (!hasAccountStep || !!attention || !!attentionError);
@@ -194,6 +208,15 @@ export function useGettingStarted(): GettingStarted {
       { id: 'create', done: progress.created },
       { id: 'schedule', done: scheduled },
     ];
+    // Left out, as the AI app step is, when the read fails, and while
+    // config.yaml turns git sync off, which the UI does not change.
+    if (
+      syncConfig &&
+      (syncConfig.enabled ||
+        syncConfig.source !== SyncConfigResponseSource.config)
+    ) {
+      steps.push({ id: 'git', done: syncConfig.enabled });
+    }
     if (hasAlertStep) {
       steps.push({ id: 'alert', done: alerted, canConnect, canAddChannel });
     }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package anthropic provides an LLM provider implementation for Anthropic's Claude API.
@@ -8,10 +8,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
@@ -22,7 +22,6 @@ const (
 	providerName               = "anthropic"
 	defaultMessagesPath        = "/v1/messages"
 	anthropicAPIVersion        = "2023-06-01"
-	streamPrefix               = "data: "
 	anthropicWebSearchToolType = "web_search_20260209"
 
 	// Thinking types: a fixed token budget, or adaptive thinking whose depth
@@ -495,11 +494,10 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		}
 
 		// Anthropic uses event/data format
-		if !strings.HasPrefix(line, streamPrefix) {
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 
 		var event streamEvent
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
@@ -531,11 +529,13 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 
 		case "error":
 			errMsg := "unknown streaming error"
+			status := 0
 			if event.Error != nil {
 				errMsg = event.Error.Message
+				status = streamErrorStatus(event.Error.Type)
 			}
 			events <- llm.StreamEvent{
-				Error: llm.WrapError(providerName, errors.New(errMsg)),
+				Error: llm.NewAPIError(providerName, status, errMsg),
 				Done:  true,
 			}
 			return
@@ -549,6 +549,38 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 
 	// If we get here without message_stop, still signal completion
 	events <- done()
+}
+
+// streamErrorStatus returns the HTTP status the API uses for an error type,
+// so an error event sent after the 200 status is classified like a failed
+// response. It returns 0 for a type it does not know.
+func streamErrorStatus(errType string) int {
+	switch errType {
+	case "invalid_request_error":
+		return http.StatusBadRequest
+	case "authentication_error":
+		return http.StatusUnauthorized
+	case "billing_error":
+		return http.StatusPaymentRequired
+	case "permission_error":
+		return http.StatusForbidden
+	case "not_found_error":
+		return http.StatusNotFound
+	case "conflict_error":
+		return http.StatusConflict
+	case "request_too_large":
+		return http.StatusRequestEntityTooLarge
+	case "rate_limit_error":
+		return http.StatusTooManyRequests
+	case "api_error":
+		return http.StatusInternalServerError
+	case "timeout_error":
+		return http.StatusGatewayTimeout
+	case "overloaded_error":
+		return 529
+	default:
+		return 0
+	}
 }
 
 // API request/response types

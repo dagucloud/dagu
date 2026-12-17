@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -71,7 +71,7 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 	// instead.
 	if conn.Grant == connection.GrantDeviceCode && valueOf(body.Mode) != api.ConnectionRedirectModeDeviceCode {
 		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s%s'",
-			conn.Name, conn.Name, workspaceFlag(conn.Workspace)))
+			conn.Name, conn.Name, a.workspaceFlag(conn.Workspace)))
 	}
 	state, err := storedTokenState(ctx, a.connectionStore, conn)
 	if err != nil {
@@ -199,7 +199,6 @@ func (a *API) confirmAuthorization(ctx context.Context, conn *connection.Connect
 // the account they signed in, and returns conn as the API shows it. The
 // entry is written even when conn cannot be read back.
 func (a *API) auditConfirm(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
-	a.attentionChanged()
 	resp, err := a.connectionResponse(ctx, conn)
 	details := connectionAuditKey(conn)
 	details["account"] = valueOf(resp.Account)
@@ -429,7 +428,8 @@ func connectError(err error) error {
 		errors.Is(err, connect.ErrConsentFailed):
 		status, code = http.StatusBadRequest, api.ErrorCodeBadRequest
 	case errors.Is(err, connect.ErrSessionEnded), errors.Is(err, connect.ErrAwaitingConsent),
-		errors.Is(err, connect.ErrCallbackRefused), errors.Is(err, broker.ErrReconnectRequired):
+		errors.Is(err, connect.ErrCallbackRefused), errors.Is(err, broker.ErrReconnectRequired),
+		errors.Is(err, connect.ErrStaticChanged):
 		status = http.StatusConflict
 	case errors.Is(err, broker.ErrRefreshFailed), errors.Is(err, connect.ErrFetchFailed), errors.Is(err, connect.ErrDiscoveryFailed):
 		status, code = http.StatusBadGateway, api.ErrorCodeBadGateway
@@ -440,9 +440,10 @@ func connectError(err error) error {
 }
 
 // workspaceFlag returns the CLI's --workspace flag for ws, or "" for the
-// connections of DAGs without a workspace label, the CLI's default.
-func workspaceFlag(ws string) string {
-	if ws == secretpkg.GlobalWorkspace {
+// connections of DAGs without a workspace label, the CLI's default, and
+// for those of the API's project, which take no workspace.
+func (a *API) workspaceFlag(ws string) string {
+	if ws == secretpkg.GlobalWorkspace || (ws != "" && ws == a.connectionProject()) {
 		return ""
 	}
 	return " --workspace " + ws

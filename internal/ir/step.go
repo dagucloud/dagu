@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -55,6 +55,17 @@ type Step struct {
 	// Each entry represents a command to be executed sequentially.
 	// For single commands, this will contain exactly one entry.
 	Commands []CommandEntry `json:"commands,omitempty"`
+	// HarnessPromptFiles contains ordered, literal paths relative to the authored DAG.
+	// The runtime resolves them to a single prompt before creating the harness executor.
+	HarnessPromptFiles []string `json:"harnessPromptFiles,omitempty"`
+	// HarnessMCPServers are the MCP servers of a harness.run step, in the
+	// order written (Spec 067 "MCP servers"): nil without the key, and empty
+	// with an empty list.
+	HarnessMCPServers []MCPServer `json:"harnessMCPServers,omitzero"`
+	// HarnessSkills are the skills of the skills directory that a harness.run
+	// step names in with.skills, in the order written (Spec 067 "Skills").
+	// Its skills from GitHub stay in the executor config.
+	HarnessSkills []SkillEntry `json:"harnessSkills,omitempty"`
 	// Stdin is the file whose contents are piped to the standard input.
 	Stdin string `json:"stdin,omitempty"`
 	// Stdout is the file to store the standard output.
@@ -136,12 +147,11 @@ type Step struct {
 	Approval *ApprovalConfig `json:"approval,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
+	// AgentRun is the compiled form of a step that was written as action
+	// agent.run. Such a step compiles to harness.run.
+	AgentRun *AgentRun `json:"agentRun,omitempty"`
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `json:"secrets,omitempty"`
-	// Untrusted marks a step that runs code that an agent wrote or controls. It
-	// is the effective value of the key untrusted (Spec 103, "Default of the
-	// key").
-	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 const (
@@ -155,6 +165,10 @@ const (
 
 	StepDeclaredOutputTypeString = "string"
 	StepDeclaredOutputTypeJSON   = "json"
+
+	// StepDeclaredOutputDisplayLink shows a string output that holds a complete
+	// HTTP(S) URL as a link in the run inspector.
+	StepDeclaredOutputDisplayLink = "link"
 
 	// StepDeclaredOutputSourceCapture marks an output published from the step's
 	// captured output. An empty source means the step writes the value to
@@ -200,6 +214,9 @@ type StepOutputDeclaration struct {
 	Name string `json:"name"`
 	Type string `json:"type,omitempty"`
 	Path string `json:"path,omitempty"`
+	// Display is a presentation hint for a string value output. It does not
+	// change the published value.
+	Display string `json:"display,omitempty"`
 	// Source names the channel that publishes the value. An empty source means
 	// the step writes the value to DAGU_OUTPUT_FILE.
 	Source string `json:"source,omitempty"`
@@ -330,6 +347,22 @@ func (c CommandEntry) String() string {
 // HasMultipleCommands returns true if the step has multiple commands to execute.
 func (s *Step) HasMultipleCommands() bool {
 	return len(s.Commands) > 1
+}
+
+// MCPServers returns the entries of mcp_servers of the step when it is a
+// chat.completion, an agent.run, or a harness.run step: nil without the key,
+// and empty with an empty list.
+func (s Step) MCPServers() []MCPServer {
+	if s.AgentRun != nil {
+		return s.AgentRun.MCPServers
+	}
+	if s.HarnessMCPServers != nil {
+		return s.HarnessMCPServers
+	}
+	if s.ExecutorConfig.Type != ExecutorTypeChat || s.LLM == nil {
+		return nil
+	}
+	return s.LLM.MCPServers
 }
 
 // HasStructuredOutput reports whether the step publishes object-form output.

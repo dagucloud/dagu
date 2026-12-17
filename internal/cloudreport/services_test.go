@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -126,7 +126,7 @@ func startServiceReporter(t *testing.T, console *fakeConsole, dir *eventDir, ser
 	events := dir.events()
 	events.Services = services
 	r := newReporter(console.credentials, nil, fixedLevel(level))
-	r.events = newEventFeed(events)
+	r.events = newEventFeed(events, nil)
 	clock := startReporterAt(t.Context(), t, r, noJitter, start)
 	clock.wait()
 	return r, clock

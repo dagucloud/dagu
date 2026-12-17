@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Button } from '@/components/ui/button';
@@ -221,7 +221,7 @@ export function ArtifactFilePreview({
         ?.match(/filename="(.+)"/)?.[1] ||
       selectedName ||
       'artifact';
-    downloadBlob(request.data, fileName);
+    await downloadBlob(request.data, fileName);
   };
 
   const handleCopyContent = async () => {

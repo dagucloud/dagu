@@ -1,13 +1,25 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Form from '@rjsf/shadcn';
 import type { RJSFSchema, UiSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { render } from '@testing-library/react';
+import { useState, type ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { SWRConfig } from 'swr';
 import { vi } from 'vitest';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
+import { NO_CONNECTIONS } from '@/features/dags/components/dag-editor/connectionSchema';
 import { schemaFormTemplates } from '@/features/dags/components/dag-execution/schemaFormTemplates';
-import type { JSONSchema, ReferenceCandidate } from '../../contracts';
+import type {
+  EditorConnections,
+  JSONSchema,
+  ReferenceCandidate,
+} from '../../contracts';
 import {
   buildUiSchema,
   inspectorFields,
@@ -16,8 +28,16 @@ import {
 } from '../widgets';
 
 /**
- * Renders an rjsf form with the inspector widgets, fields and templates.
- * `onChange` receives the form data of each change.
+ * Renders an rjsf form with the inspector widgets, fields and templates, in
+ * a router for the links of the fields, an empty request cache for their
+ * dialogs, and in project while one is given. `onChange` receives the form
+ * data of each change; `setConnections` renders the form again with other
+ * connections, and `setFormData` with other data and the next revision, as
+ * a change from outside the form, such as undo, does. `useConnections`
+ * reads the connections on each render, as the editor does, in place of
+ * `connections`; the form's data is then kept as the editor keeps it, since
+ * rjsf sets it from its props again on any change of them. `strict` renders
+ * in React's strict mode, which renders each component twice.
  */
 export function renderInspectorForm(
   schema: JSONSchema,
@@ -26,14 +46,49 @@ export function renderInspectorForm(
     disabled?: boolean;
     uiSchema?: UiSchema;
     candidates?: ReferenceCandidate[];
+    connections?: EditorConnections;
+    useConnections?: () => EditorConnections;
+    project?: string;
+    strict?: boolean;
   } = {}
 ) {
   const onChange = vi.fn();
-  const view = render(
+  const { project } = options;
+  const projects: ProjectContextValue | null = project
+    ? {
+        enabled: true,
+        projects: [],
+        loaded: true,
+        error: null,
+        project,
+        selectProject: () => undefined,
+        refresh: () => undefined,
+      }
+    : null;
+  const cache = new Map();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}>
+      <MemoryRouter>
+        {projects ? (
+          <ProjectContext.Provider value={projects}>
+            {children}
+          </ProjectContext.Provider>
+        ) : (
+          children
+        )}
+      </MemoryRouter>
+    </SWRConfig>
+  );
+  const form = (
+    connections = options.connections ?? NO_CONNECTIONS,
+    data: unknown = formData,
+    revision = 0,
+    keep?: (data: unknown) => void
+  ) => (
     <Form
       tagName="div"
       schema={schema as RJSFSchema}
-      formData={formData}
+      formData={data}
       validator={validator}
       widgets={inspectorWidgets}
       fields={inspectorFields}
@@ -42,12 +97,47 @@ export function renderInspectorForm(
         ...(options.uiSchema ?? buildUiSchema(schema)),
         'ui:submitButtonOptions': { norender: true },
       }}
-      formContext={{ candidates: options.candidates ?? [] }}
+      formContext={{
+        candidates: options.candidates ?? [],
+        connections,
+        revision,
+      }}
       disabled={options.disabled}
       noHtml5Validate
       showErrorList={false}
-      onChange={(event) => onChange(event.formData)}
+      onChange={(event) => {
+        keep?.(event.formData);
+        onChange(event.formData);
+      }}
     />
   );
-  return { ...view, onChange };
+  const { useConnections } = options;
+  type Shown = {
+    connections?: EditorConnections;
+    data: unknown;
+    revision: number;
+  };
+  const Live = ({ connections, data, revision }: Shown) => {
+    const [kept, setKept] = useState(data);
+    const live = useConnections?.();
+    return live
+      ? form(live, kept, revision, setKept)
+      : form(connections, data, revision);
+  };
+  let shown: Shown = { data: formData, revision: 0 };
+  const view = render(<Live {...shown} />, {
+    wrapper,
+    reactStrictMode: options.strict,
+  });
+  const show = (next: Partial<Shown>) => {
+    shown = { ...shown, ...next };
+    view.rerender(<Live {...shown} />);
+  };
+  return {
+    ...view,
+    onChange,
+    setConnections: (connections: EditorConnections) => show({ connections }),
+    setFormData: (data: unknown) =>
+      show({ data, revision: shown.revision + 1 }),
+  };
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -102,21 +102,26 @@ const (
 	buildFlagSkipBaseHandlers // Skip merging handlerOn from base config (for sub-DAG runs)
 	buildFlagValidateRuntimeParams
 	buildFlagDeferWorkerSelector
+	buildFlagDeferQueue
 	buildFlagBaseDefinition // Building a base config, before it merges into a DAG
 	buildFlagRunValues      // The run's dates and context are known
 	buildFlagDeferParamEval // Every params[].eval waits for the run
 	// buildFlagDeferAllParamEvals keeps every params[].eval waiting for the
-	// run, also when the worker selector reads a value.
+	// run, also when the worker selector or queue reads a value.
 	buildFlagDeferAllParamEvals
 	buildFlagKeepActionWith // Each action step keeps its with as written
 	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read
 	buildFlagGivenSkills    // A skills list takes buildOpts.Skills; no folder is read
+	buildFlagNoSchemaFetch  // A params schema that a path or URL names is not read
 )
 
 // buildOpts is used to control the behavior of the builder.
 type buildOpts struct {
 	// Base specifies the Base configuration file for the DAG.
 	Base string
+	// BaseFallback holds the base config files that apply, each over the
+	// one before it, while Base does not exist.
+	BaseFallback []string
 	// BaseConfigContent is the raw base config YAML content.
 	// When set, this takes precedence over Base file path.
 	BaseConfigContent []byte
@@ -131,6 +136,9 @@ type buildOpts struct {
 	ParametersList []string
 	// Name overrides the entrypoint DAG name.
 	Name string
+	// QueueOverride names the run's queue in place of the DAG's queue field,
+	// which then is not resolved.
+	QueueOverride string
 	// DefaultName is used when the entrypoint manifest omits a name.
 	DefaultName string
 	// DAGsDir is the directory containing the ir.DAG files.
@@ -429,6 +437,9 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 	if err := validateStepConfigAliasRaw(raw); err != nil {
 		return nil, err
 	}
+	if err := rejectNullMCPServers(raw); err != nil {
+		return nil, err
+	}
 
 	var st step
 	md, _ := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
@@ -445,6 +456,7 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 	}
 	_, st.outputsSet = raw["outputs"]
 	_, st.inputsSet = raw["inputs"]
+	_, st.outputSchemaSet = raw["output_schema"]
 	return &st, nil
 }
 
@@ -532,6 +544,7 @@ func buildStepFromSpec(
 	if raw != nil {
 		_, stCopy.outputsSet = raw["outputs"]
 		_, stCopy.inputsSet = raw["inputs"]
+		_, stCopy.outputSchemaSet = raw["output_schema"]
 	}
 	if forcedName != "" {
 		stCopy.Name = forcedName

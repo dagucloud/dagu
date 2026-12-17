@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -176,7 +176,7 @@ func (s *requestedSlot) windowOrZero() ir.ScheduleWindow {
 // PreviewDAGSlot resolves the slot a run would be started for, its window,
 // and the dates its run would get, without starting a run.
 func (a *API) PreviewDAGSlot(ctx context.Context, request api.PreviewDAGSlotRequestObject) (api.PreviewDAGSlotResponseObject, error) {
-	dag, _, err := a.backfillDAG(ctx, request.FileName, valueOf(request.Params.Profile))
+	dag, _, err := a.backfillDAG(ctx, request.FileName)
 	if err != nil {
 		return nil, err
 	}

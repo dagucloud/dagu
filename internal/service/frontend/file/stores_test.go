@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -6,6 +6,7 @@ package file
 import (
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,7 +16,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -262,6 +267,100 @@ func TestNewStoresConnections(t *testing.T) {
 			assert.Equal(t, connectionsOn, err == nil, dir)
 		}
 	}
+}
+
+// The server's API, connect engine, and broker write through one
+// connection store, which reports each status change and removal to the
+// handler that the server sets, and nothing for a write that changes
+// neither.
+func TestNewStoresReportConnectionChanges(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	cfg := &config.Config{
+		Paths: config.PathsConfig{
+			DAGsDir:        filepath.Join(root, "dags"),
+			WikiDir:        filepath.Join(root, "wiki"),
+			DataDir:        filepath.Join(root, "data"),
+			RemoteNodesDir: filepath.Join(root, "remote-nodes"),
+			WorkspacesDir:  filepath.Join(root, "workspaces"),
+			ViewsDir:       filepath.Join(root, "views"),
+		},
+		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
+		ConnectionsEnabled: true,
+	}
+	stores, err := newStores(t, cfg)
+	require.NoError(t, err)
+	var changes atomic.Int32
+	stores.ConnectEvents.HandleChanged(func() { changes.Add(1) })
+
+	ctx := t.Context()
+	conn, err := stores.Connections.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2, App: "app", Grant: connection.GrantClientCredentials,
+	})
+	require.NoError(t, err)
+	update := func(fn func(*connection.TokenState)) {
+		_, err := stores.Connections.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+			fn(st)
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	update(func(st *connection.TokenState) { st.StatusReason = "refused" })
+	assert.Zero(t, changes.Load())
+	update(func(st *connection.TokenState) { st.Status = connection.TokenStatusConnected })
+	assert.Equal(t, int32(1), changes.Load())
+	require.NoError(t, stores.Connect.Remove(ctx, conn))
+	assert.Equal(t, int32(2), changes.Load())
+}
+
+// While projects are on, the server records the status change of a
+// project's connection in that project's event store, where the project's
+// notification monitor reads it, and the notification connection's in the
+// default project's.
+func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	cfg := &config.Config{
+		Paths: config.PathsConfig{
+			DAGsDir:     filepath.Join(root, "dags"),
+			ProjectsDir: filepath.Join(root, "projects"),
+			DataDir:     filepath.Join(root, "data"),
+		},
+		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
+		ProjectsEnabled:    true,
+		ConnectionsEnabled: true,
+	}
+	cfg.EventStore.Enabled = true
+	stores, err := newStores(t, cfg)
+	require.NoError(t, err)
+	require.NotNil(t, stores.RecordConnectionStatus)
+	for _, key := range []connection.Key{{Workspace: "ops", Name: "mail"}, {Name: "notify"}} {
+		stores.RecordConnectionStatus(t.Context(), broker.StatusChange{Connection: key, ConnectionID: key.Name,
+			ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect})
+	}
+
+	recorded := func(name string) []string {
+		paths, err := persisfile.ProjectStorePaths(cfg, name)
+		require.NoError(t, err)
+		collector, err := fileeventstore.NewCollector(paths.EventStoreDir, 0)
+		require.NoError(t, err)
+		require.NoError(t, collector.DrainOnce(t.Context()))
+		store, err := fileeventstore.New(paths.EventStoreDir)
+		require.NoError(t, err)
+		result, err := store.Query(t.Context(), eventstore.QueryFilter{Kind: eventstore.KindConnection})
+		require.NoError(t, err)
+		var keys []string
+		for _, event := range result.Entries {
+			change, err := eventstore.ConnectionChangeFromEvent(event)
+			require.NoError(t, err)
+			keys = append(keys, change.Connections[0].Key())
+		}
+		return keys
+	}
+	assert.Equal(t, []string{"ops/mail"}, recorded("ops"))
+	assert.Equal(t, []string{".notification/notify"}, recorded(project.DefaultName))
 }
 
 // A server whose secret store failed to start cannot mask the stored secret

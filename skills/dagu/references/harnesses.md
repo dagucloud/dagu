@@ -9,25 +9,28 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 | `aider` | `aider` | `aider --message "<prompt>" [flags]` | Folded into the prompt |
 | `amp` | `amp` | `amp -x "<prompt>" [flags]` | Piped to stdin |
 | `claude` | `claude` | `claude -p "<prompt>" [flags]` | Piped to stdin |
-| `cline` | `cline` | `cline [flags] "<prompt>"` | Piped to stdin |
+| `cline` | `cline` | `cline " " [flags]`, with the prompt on stdin | Folded into the prompt |
 | `codex` | `codex` | `codex exec "<prompt>" [flags]` | Piped to stdin |
 | `copilot` | `copilot` | `copilot -p "<prompt>" [flags]` | Piped to stdin |
 | `cursor` | `cursor-agent` | `cursor-agent -p "<prompt>" [flags]` | Folded into the prompt |
-| `deepseek` | `dsh` | `dsh --profile headless [flags] "<prompt>"` | Folded into the prompt |
+| `deepseek` | `dsh` | `dsh --profile headless [flags] -- "<prompt>"` | Folded into the prompt |
 | `droid` | `droid` | `droid exec "<prompt>" [flags]` | Folded into the prompt |
 | `gemini` | `gemini` | `gemini -p "<prompt>" [flags]` | Piped to stdin |
 | `goose` | `goose` | `goose run --text "<prompt>" [flags]` | Folded into the prompt |
-| `kilo` | `kilo` | `kilo run "<prompt>" --auto [flags]` | Piped to stdin |
-| `kiro` | `kiro-cli` | `kiro-cli chat --no-interactive "<prompt>" [flags]` | Piped to stdin |
+| `kilo` | `kilo` | `kilo run --auto [flags] -- "<prompt>"` | Piped to stdin |
+| `kiro` | `kiro-cli` | `kiro-cli chat --no-interactive "<prompt>" [flags]` | Folded into the prompt |
+| `omp` | `omp` | `omp -p [flags]`, with the prompt on stdin | Folded into the prompt |
 | `opencode` | `opencode` | Managed session or `opencode run "<prompt>" [flags]` | Piped to stdin on the CLI path |
-| `pi` | `pi` | `pi -p "<prompt>" [flags]` | Piped to stdin |
-| `qwen` | `qwen` | `qwen -p "<prompt>" [flags]` | Piped to stdin |
+| `pi` | `pi` | `pi -p [flags] -- "<prompt>"` | Folded into the prompt |
+| `qwen` | `qwen` | `qwen [flags]`, with the prompt on stdin | Folded into the prompt |
 
 Codex defaults to `skip_git_repo_check: true`, so its default invocation includes `--skip-git-repo-check`. Set `skip_git_repo_check: false` or `skip-git-repo-check: false` to omit it.
 
-Cursor defaults to `output_format: text`, and Goose defaults to `quiet: true`. Explicit values in `with` override these defaults.
+Goose defaults to `quiet: true`. An explicit value in `with` overrides this default.
 
 Kilo defaults to `auto: true`, so `provider: kilo` runs unattended. Set `auto: false` to disable automatic approval explicitly.
+
+pi attaches the file that a prompt starting with `@` names and runs the command that a prompt starting with `/` names, so Dagu gives such a prompt one leading space, which pi passes to the model.
 
 The `deepseek` adapter targets the official DeepSeek Harness `dsh` CLI and its headless profile. It does not select DeepSeek as the model backend for another harness.
 
@@ -37,13 +40,13 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 
 ## Feature Reference
 
-- `with.prompt` is required and is passed to the selected provider according to its built-in adapter or custom harness definition. Multiline prompt text is preserved.
-- `with.stdin` is optional supplementary input for host subprocess runs. Each built-in adapter either pipes it to stdin or folds it into the prompt as shown above. Containerized harness runs reject it.
-- Built-in provider adapters are `aider`, `amp`, `claude`, `cline`, `codex`, `copilot`, `cursor`, `deepseek`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi`, and `qwen`. Non-reserved `with` keys become CLI flags.
+- Set exactly one of `with.prompt` (inline text) or `with.prompt_files` (a non-empty array of literal paths). Multiline prompt text is preserved. Prompt files are relative to the authored DAG's directory, independent of the step working directory. Local runs keep using that authored directory even when file dependencies use a different working directory. Dagu joins their contents in order with two newlines, then applies the same value substitution as an inline prompt. Missing, unreadable, or empty files fail the step before the provider starts. Combined raw prompt text is limited to 4 MiB including separators. References to step outputs in files require an existing upstream dependency (use `depends`); they do not infer graph edges and fail setup if the producer is unavailable. Legacy dotted references keep their usual JSON environment fallback. Attempt-only outputs of reusable build steps are not allowed; use their declared path outputs instead. Prompt reads cannot escape the authored directory or materialized workspace through symlinks. For distributed execution, declare every file under step-level `dependencies`; the authored DAG directory must be inside the dependency workspace. Absolute paths, traversal, glob patterns, and variable references in paths are not supported.
+- `with.stdin` is optional supplementary input. Each built-in adapter either pipes it to stdin or folds it into the prompt as shown above, on the host and in a container alike.
+- Built-in provider adapters are those of the table above. Non-reserved `with` keys become CLI flags.
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
 - `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
-- `provider` and `fallback` are harness control keys. They are not passed as CLI flags.
+- `provider`, `fallback`, `skills`, and `mcp_servers` are harness control keys, and so is `connection` on a CLI with a model adapter, one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`. They are not passed as CLI flags.
 
 ### Managed OpenCode Sessions
 
@@ -90,7 +93,7 @@ For CLI provider adapters and local ACP startup, non-reserved `with` keys are pa
 - Arrays repeat the flag once per item
 - Built-in provider adapters also normalize `snake_case` keys to kebab-case flags, so `max_turns` becomes `--max-turns`
 
-Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, and `managed`.
+Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, `managed`, `skills`, and `mcp_servers`, and `connection` for a provider with a model adapter (one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`).
 
 ## Custom Harness Registry
 
@@ -147,6 +150,9 @@ steps:
       provider: agent
       prompt: Review this project.
       acp_permission: deny
+      session_config:           # optional, applied in order before the prompt
+        - model: ${MODEL}
+        - thought_level: high
     output: REVIEW
 ```
 
@@ -178,15 +184,25 @@ HTTP uses the ACP SDK's experimental Streamable HTTP profile, with connection an
 session SSE streams; endpoints must implement that profile.
 
 All transports capture assistant text as stdout and support ordered fallback.
+`with.session` continues an ACP session: a non-empty ID is loaded with `session/load`
+only when the agent advertises `loadSession`; otherwise, or when the load fails, the step
+fails without starting a new session or a fallback provider. History replayed by the load is
+not part of stdout. Declare `outputs: [{name: session_id}]` to read the session ID of a
+successful turn (also for a new session); the same applies to `action: agent.run` with an
+ACP provider. Remote steps accept `session` and `session_config`.
 `with.stdin` is appended to the prompt after a blank line. `with.acp_permission`
 defaults to `deny`; `allow` selects only an offered `allow_once` permission and
-never grants persistent approval. A DAG-level `acp_permission` applies only to
+never grants persistent approval. `with.session_config` (also in `agent.run`) is a
+list of single-key maps from an option ID that the agent advertises to one of its
+values, set with `session/set_config_option` in list order before the prompt, for a new and a loaded
+(`session`) session alike; a
+missing option or unoffered value fails the attempt. A DAG-level `acp_permission` applies only to
 ACP steps; CLI providers never receive it as a flag. A denial selects the agent's reject option and
 fails the attempt. Only `end_turn` succeeds. A graceful Stop sends
 `session/cancel` and waits for the agent to end its turn; a forced Stop (after
 `max_clean_up_time_sec`) or a timeout also closes the connection. Stop skips
 fallback. Use `timeout_sec` to bound a turn. Client filesystem/terminal
-callbacks, interactive authentication, session resume, and local adapters inside
+callbacks, interactive authentication, `session/resume`, and local adapters inside
 containers are unsupported; remote steps ignore a DAG-level `container:`.
 
 ## DAG-Level Defaults and Fallback
@@ -199,7 +215,7 @@ harness:
   model: sonnet
   fallback:
     - provider: codex
-      full-auto: true
+      sandbox: workspace-write
     - provider: copilot
       yolo: true
       silent: true
@@ -236,6 +252,85 @@ Merge rules:
 - New DAGs should use `action: harness.run`. Legacy step-level `type: harness` remains loadable for backward compatibility.
 - A top-level `harness:` config only supplies defaults. It does not set the type of a step that does not name one, so shell `run:` steps can sit alongside harness steps in the same DAG.
 - A step that named its prompt with a bare `command:`, relying on the removed inference, is rejected while loading. Port it to `action: harness.run` with `with.prompt`, and `with.stdin` where it used `script:`.
+
+## Model Connections
+
+`connection` names a model connection of the server, so the CLI uses a key that Dagu holds instead of its own sign-in. It works on each CLI with protocols in the table of the built-in agent CLIs in `references/steptypes.md`, on the step and on each `fallback` entry.
+
+```yaml
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      effort: high
+      prompt: Review the change and list the risks.
+      fallback:
+        - provider: codex
+          connection: openai-team
+          model: gpt-5
+```
+
+- With `connection`, Dagu passes `model` and `effort` to the CLI itself, points the CLI at a relay of the attempt, and starts it without its stored login, so the CLI never holds the connection's key. The AI Steps section of `references/steptypes.md` lists the protocols and `effort` levels of each CLI.
+- Each adapter removes or replaces only its own CLI's provider, credential, and config variables in the step environment, and gives the CLI a new config folder of the attempt. For example, `claude` removes every `ANTHROPIC_` and `CLAUDE_CODE_` variable but those of telemetry and sets `CLAUDE_CONFIG_DIR`, and `codex` removes every `OPENAI_` and `CODEX_` variable and sets `CODEX_HOME`. Credentials of other providers in the step environment, such as `OPENAI_API_KEY` on a `claude` step, stay visible to the CLI.
+- Another built-in provider fails validation with `adapter_missing`; a local custom `harnesses:` provider gets `connection` as a CLI flag, and a remote ACP provider refuses it. A step whose `provider` is a reference cannot set `connection`.
+- A step on a connection cannot run in a container or set an option that changes the CLI's provider, endpoint, or credential, such as `cloud: true` for `codex` or `managed: true` and `server` for `opencode` (`option_conflict`). An `opencode` step on a connection runs the one-shot CLI, not a managed session.
+- A harness step takes the DAG's `llm.connection` only when the server sets `ai.require_connections: true`; that setting also refuses an attempt on a CLI's own sign-in.
+
+See the AI Steps section of `references/steptypes.md` for protocols, errors, and `llm.connection`. For a coding agent limited to the tools the step names, use `agent.run` instead.
+
+## MCP Servers
+
+`with.mcp_servers` gives a `claude` step the MCP servers of `mcp` connections, or of inline entries with `name` and `url`, through Dagu's MCP gateway, in a local run and on a worker. The visual editor does not edit it on `harness.run`; set it in YAML:
+
+```yaml
+steps:
+  - id: answer
+    action: harness.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Search the docs for how to rotate an API key, and answer in three sentences.
+      mcp_servers:
+        - connection: docs
+          tools: [search, read_page]
+          unattended: [search, read_page]
+```
+
+- Declare it on the step, not in `harness:` defaults or in `fallback`. Every attempt, `fallback` entries included, must be `claude`, outside a container.
+- List in `unattended` each tool the agent should call; the gateway refuses any other tool.
+- An inline entry's `url` and headers cannot refer to a secret on `harness.run` or `agent.run`, since the CLI would hold it; `dagu validate` refuses it. Use an `mcp` connection for a server that needs a key. See `references/steptypes.md` for inline entries.
+- Do not also set the CLI's own MCP or permission flags, such as `mcp_config`, `strict_mcp_config`, `allowed_tools`, or `disallowed_tools`.
+
+## Agent Skills
+
+`with.skills` installs Agent Skills into the step's working directory before each provider attempt, fallbacks included, so the agent finds them through its own skill discovery.
+
+```yaml
+working_dir: /srv/repo
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: claude
+      fallback:
+        - provider: codex
+      skills:
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
+          name: test-driven-development
+      prompt: Implement the approved plan.
+```
+
+- `source` is a GitHub `owner/repo`, optionally `@<tag>` or `@<full commit SHA>`. Without a revision the default branch is used; pin a full commit SHA for repeatable runs. Abbreviated commits are rejected.
+- `name` is the skill's lowercase name. Names are unique within a step, and each name has one source across the DAG.
+- Supported providers: those with Yes in the `harness.run` skills column of the table of the built-in agent CLIs in `references/steptypes.md`, on the host, and `opencode` not with `managed: true`. Containers, node targets, and custom `harnesses:` providers are rejected.
+- Declare skills on the step. They are rejected on fallback entries and in DAG-level `harness:` defaults. An explicit empty list clears skills a handler would inherit.
+- Dagu adds Node.js to the DAG tools for the installer unless the DAG already declares `nodejs/node`, and only steps with skills see it.
+- Skills land where the installer puts them for the provider, such as `.claude/skills/<name>` or `.agents/skills/<name>`. An identical copy is reused, and a copy Dagu installed is replaced when the source changes. A different copy Dagu did not install, or one edited since, fails the step. Caches a skill writes while it runs, such as `__pycache__`, do not count as edits. A copy Dagu installed from a full commit SHA, unedited since, is reused without the network. Add these directories to `.gitignore` if the agent should not commit them.
+- With skills, `with.cd` (codex), `with.workspace` (cursor) and `with.cwd` (omp) must name the step's working directory. Use step `working_dir` to choose another directory.
 
 ## Containerized Harness Steps
 
@@ -286,8 +381,7 @@ Container rules:
 
 - The selected provider binary must exist inside the container that runs the step.
 - Built-in provider adapters and custom providers with `prompt_mode: arg` or `prompt_mode: flag` can run in a container.
-- `with.stdin` is not supported in a container. Step-level container plus `with.stdin` is rejected during DAG validation; root shared-container stdin is rejected when the harness step runs.
-- Custom providers with `prompt_mode: stdin` are not supported in a container.
+- In a container, the provider reads the same stdin as on the host: `with.stdin`, and the prompt of a custom provider with `prompt_mode: stdin`.
 - A step-level image-mode container creates a container for the step. Dagu uses the provider binary as the container entrypoint and passes provider arguments as the command.
 - Do not set `container.name` for image-mode harness steps. Use `container.exec` when the step must execute inside an existing container.
 - For a root-level container, Dagu executes the full provider command inside the shared DAG-level container.
@@ -359,7 +453,7 @@ steps:
 
         ${env.RESEARCH}
       provider: codex
-      full-auto: true
+      sandbox: workspace-write
       skip-git-repo-check: true
     depends: [research]
     output: REVIEW
@@ -380,7 +474,7 @@ steps:
     output: REFINED
 ```
 
-`with.prompt` is the prompt. For host subprocess runs, built-in adapters handle `with.stdin` according to the provider table. Custom `arg`/`flag` harnesses receive it on stdin. For custom `stdin` harnesses, stdin receives the prompt, then a blank line, then `with.stdin` when both are present.
+The inline `with.prompt` or combined `with.prompt_files` text is the prompt. For host subprocess runs, built-in adapters handle `with.stdin` according to the provider table. Custom `arg`/`flag` harnesses receive it on stdin. For custom `stdin` harnesses, stdin receives the prompt, then a blank line, then `with.stdin` when both are present.
 
 ## Pattern 3: Parameterized
 
@@ -430,7 +524,6 @@ steps:
     with:
       prompt: "Fix failing tests in src/"
       provider: codex
-      full-auto: true
       sandbox: workspace-write
       ephemeral: true
       skip-git-repo-check: true
@@ -466,6 +559,24 @@ steps:
       model: openrouter/deepseek/deepseek-v4-flash
     timeout_sec: 300
 ```
+
+### Oh My Pi (OMP)
+
+Install `omp` and sign in on the execution host. Use `provider: omp` for Oh My Pi and `provider: pi` for the Pi CLI. In print mode, OMP writes its final answer to stdout.
+
+```yaml
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: omp
+      prompt: "Review the latest commit for regressions."
+      model: openai/gpt-5.2
+      no_session: true
+    timeout_sec: 300
+```
+
+`agent.run` runs OMP as a text agent with its own configured model. To pass CLI flags such as `--model`, use `harness.run`.
 
 ### Pi
 
@@ -505,7 +616,7 @@ steps:
     timeout_sec: 300
 ```
 
-Kilo runs as `kilo run "<prompt>" --auto` by default for unattended execution.
+Kilo runs as `kilo run --auto -- "<prompt>"` by default for unattended execution.
 
 ## Notes
 

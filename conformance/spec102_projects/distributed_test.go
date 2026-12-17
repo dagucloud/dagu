@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec102_projects_test
@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -141,6 +143,69 @@ func TestProjectStepOnWorkerNode(t *testing.T) {
 	})
 }
 
+// TestProjectSkillOnWorker proves Spec 091 "The contract" in a project other
+// than the default one: a step on a worker gets the skill that it names from
+// the skills directory of the run's project. The default project has no
+// skill of that name.
+func TestProjectSkillOnWorker(t *testing.T) {
+	t.Parallel()
+
+	const body = "Report the rain in millimetres."
+	var mu sync.Mutex
+	var toolResult string
+	calls := 0
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		calls++
+		first := calls == 1
+		if last := req.Messages[len(req.Messages)-1]; last.Role == "tool" {
+			toolResult = last.Content
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if first {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[` +
+				`{"id":"call_1","type":"function","function":{"name":"load_skill","arguments":"{\"name\":\"rain\"}"}}` +
+				`]},"finish_reason":"tool_calls"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}`))
+	}))
+	defer llm.Close()
+
+	in := newLibraryInstall(t)
+	in.write(t, "projects/weather/skills/rain/SKILL.md", "---\nname: rain\ndescription: How to report rain\n---\n"+body+"\n")
+	in.write(t, "projects/weather/ask.yaml", fmt.Sprintf(`worker_selector:
+  gpu: "true"
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: How much rain fell?
+      provider: local
+      model: test-model
+      base_url: %s
+      skills: [rain]
+`, llm.URL))
+	stop := startCluster(t, in)
+	defer stop()
+
+	in.run(true, []string{"DAGU_CHECK_UPDATES=false"}, "start", "--project", "weather", "ask").ExpectExitCode(0)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Contains(t, toolResult, body)
+}
+
 // ranOn reads the log path a step wrote to marker, requires that the step
 // ran on worker gpu-1 in the directory named dir, and returns the path.
 func ranOn(t *testing.T, marker, dir string) string {
@@ -156,9 +221,25 @@ func ranOn(t *testing.T, marker, dir string) string {
 // projects on, and returns what stops them.
 func startCluster(t *testing.T, in *libraryInstall) func() {
 	t.Helper()
-	env := append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_PROJECTS=true")
+	coordinator, worker := startClusterWith(t, in, true, true)
+	return func() {
+		worker.Stop()
+		coordinator.Stop()
+	}
+}
+
+// startClusterWith starts a coordinator and a worker labeled gpu for in,
+// each with projects on or off, and stops them when the test ends.
+func startClusterWith(t *testing.T, in *libraryInstall, coordinatorProjects, workerProjects bool) (*harness.Process, *harness.Process) {
+	t.Helper()
+	envOf := func(projects bool) []string {
+		if projects {
+			return append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_PROJECTS=true")
+		}
+		return in.env
+	}
 	port := harness.FreePort(t)
-	coordinator := in.dagu.StartWithEnv(env,
+	coordinator := in.dagu.StartWithEnv(envOf(coordinatorProjects),
 		"coordinator",
 		"--coordinator.host=127.0.0.1",
 		"--coordinator.advertise=127.0.0.1",
@@ -166,17 +247,96 @@ func startCluster(t *testing.T, in *libraryInstall) func() {
 		"--coordinator.health-port=0",
 	)
 	waitForPort(t, coordinator, fmt.Sprintf("127.0.0.1:%d", port))
-	worker := in.dagu.StartWithEnv(env,
+	worker := in.dagu.StartWithEnv(envOf(workerProjects),
 		"worker",
 		"--worker.id=gpu-1",
 		"--worker.health-port=0",
 		"--worker.labels=gpu=true",
 		fmt.Sprintf("--worker.coordinators=127.0.0.1:%d", port),
 	)
-	return func() {
+	t.Cleanup(func() {
 		worker.Stop()
 		coordinator.Stop()
-	}
+	})
+	return coordinator, worker
+}
+
+// TestQueuedProjectRunOnWorker proves Spec 102 "Distributed Execution" for
+// the scheduler: a queued run of a project other than the default one goes
+// from the project's queue to a worker, and is recorded in the project.
+func TestQueuedProjectRunOnWorker(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	marker := filepath.Join(t.TempDir(), "weather")
+	// The default project has a DAG of the same name, which never runs.
+	in.write(t, "dags/gpu.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
+	in.write(t, "projects/weather/gpu.yaml", workerDAG(marker))
+	startClusterWith(t, in, true, true)
+	scheduler := in.dagu.StartWithEnv(append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_PROJECTS=true",
+		fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t))), "scheduler")
+	t.Cleanup(func() {
+		scheduler.Stop()
+		if t.Failed() {
+			t.Logf("scheduler output:\n%s", scheduler.FailureOutput())
+		}
+	})
+
+	in.run(true, nil, "enqueue", "--project", "weather", "gpu").ExpectExitCode(0)
+	// The step creates the marker before it writes the log path to it.
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(marker)
+		return err == nil && strings.TrimSpace(string(data)) != ""
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not run on the worker")
+	ranOn(t, marker, "@project-"+weatherID)
+	in.run(true, nil, "status", "--project", "weather", "gpu").ExpectExitCode(0)
+	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
+}
+
+// TestOlderWorkerGetsDefaultTasks proves Spec 102 "Distributed Execution":
+// a coordinator with projects on gives a worker without them no task of
+// another project, which waits, and logs why, while the worker keeps
+// running default-project runs.
+func TestOlderWorkerGetsDefaultTasks(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	markers := t.TempDir()
+	in.write(t, "dags/gpu.yaml", workerDAG(filepath.Join(markers, "default")))
+	in.write(t, "projects/weather/gpu.yaml", workerDAG(filepath.Join(markers, "weather")))
+	coordinator, _ := startClusterWith(t, in, true, false)
+	require.Eventually(t, func() bool {
+		return strings.Contains(coordinator.Output(), "Worker gets only tasks of the default project's own DAGs")
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the coordinator did not log why")
+
+	weather := in.dagu.StartWithEnv(append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_PROJECTS=true"),
+		"start", "--project", "weather", "gpu")
+	t.Cleanup(weather.Stop)
+	require.Eventually(t, func() bool {
+		return strings.Contains(coordinator.Output(), "Holding dispatched task until a matching worker registers")
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the weather run does not wait")
+	in.run(true, nil, "start", "gpu").ExpectExitCode(0)
+	require.FileExists(t, filepath.Join(markers, "default"))
+	require.NoFileExists(t, filepath.Join(markers, "weather"))
+}
+
+// TestWorkerRefusesOlderCoordinator proves Spec 102 "Distributed
+// Execution": a worker with projects on takes no task from a coordinator
+// without them, and logs why.
+func TestWorkerRefusesOlderCoordinator(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	marker := filepath.Join(t.TempDir(), "default")
+	in.write(t, "dags/gpu.yaml", workerDAG(marker))
+	_, worker := startClusterWith(t, in, false, true)
+	start := in.dagu.StartWithEnv(in.env, "start", "gpu")
+	t.Cleanup(start.Stop)
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(worker.Output(), "Taking no task from a coordinator that answers without projects")
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the worker did not log why")
+	require.NoFileExists(t, marker)
 }
 
 func waitForPort(t *testing.T, process *harness.Process, address string) {

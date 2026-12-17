@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -6,6 +6,8 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,9 +28,11 @@ import (
 // connectionFixture exposes the collections so tests can leave records
 // behind as an interrupted write would.
 type connectionFixture struct {
-	store  *store.ConnectionStore
-	conns  persis.Collection
-	tokens persis.Collection
+	store    *store.ConnectionStore
+	apps     persis.Collection
+	conns    persis.Collection
+	tokens   persis.Collection
+	catalogs persis.Collection
 }
 
 func newConnectionFixture(t *testing.T) connectionFixture {
@@ -46,17 +50,19 @@ func newConnectionFixtureWith(
 	t.Helper()
 	enc, err := crypto.NewEncryptor("test-key")
 	require.NoError(t, err)
+	apps := backend.Collection(persis.CollectionOAuthApps)
 	conns := backend.Collection(persis.CollectionConnections)
+	catalogs := backend.Collection(persis.CollectionConnectionCatalogs)
 	s, err := store.NewConnectionStore(
-		backend.Collection(persis.CollectionOAuthApps),
+		apps,
 		conns,
 		tokens,
-		backend.Collection(persis.CollectionConnectionCatalogs),
+		catalogs,
 		lifecycle,
 		enc,
 	)
 	require.NoError(t, err)
-	return connectionFixture{store: s, conns: conns, tokens: tokens}
+	return connectionFixture{store: s, apps: apps, conns: conns, tokens: tokens, catalogs: catalogs}
 }
 
 func newTestApp() *connection.App {
@@ -278,6 +284,89 @@ func TestStaleConnectionCannotReachReplacement(t *testing.T) {
 	assert.Equal(t, "new-refresh", state.RefreshToken)
 }
 
+// DeleteConnection removes only the connection it is given, not one
+// created since under the same key.
+func TestDeleteConnectionKeepsReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	old, err := f.store.Create(ctx, newTestConnection("payments", "mail"))
+	require.NoError(t, err)
+	require.NoError(t, f.store.Delete(ctx, old.Key()))
+	created, err := f.store.Create(ctx, newTestConnection("payments", "mail"))
+	require.NoError(t, err)
+
+	require.NoError(t, f.store.DeleteConnection(ctx, old))
+	kept, err := f.store.Get(ctx, created.Key())
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, kept.ID)
+	require.NoError(t, f.store.DeleteConnection(ctx, created))
+	_, err = f.store.Get(ctx, created.Key())
+	require.ErrorIs(t, err, connection.ErrNotFound)
+}
+
+// A model catalog reads back as saved, only for the connection that saved
+// it, and goes with that connection's delete. A catalog read with a
+// credential that was replaced since is not saved.
+func TestModelCatalog(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	newConn := func() *connection.Connection {
+		conn, err := f.store.Create(ctx, &connection.Connection{
+			Workspace: "ops", Name: "main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+			}},
+		})
+		require.NoError(t, err)
+		return conn
+	}
+	conn := newConn()
+	_, err := f.store.ModelCatalog(ctx, conn)
+	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+	noLock := func() error { return nil }
+
+	saved := &connection.ModelCatalog{
+		Models:      []connection.Model{{ID: "claude-a", DisplayName: "Claude A", Efforts: []string{"low", "high"}}, {ID: "claude-b"}},
+		Truncated:   true,
+		RefreshedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
+		Error:       "the provider answered 429 Too Many Requests",
+		ErrorAt:     time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC),
+	}
+	require.NoError(t, f.store.SaveModelCatalog(ctx, conn, saved, noLock))
+	got, err := f.store.ModelCatalog(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got)
+
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Generation++
+		return nil
+	})
+	require.NoError(t, err)
+	stale := *saved
+	stale.Models = nil
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, &stale, noLock), connection.ErrStaleCatalog)
+	got, err = f.store.ModelCatalog(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got, "a stale read keeps the stored catalog")
+	lost := errors.New("lock lost")
+	stale.Generation = saved.Generation + 1
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, &stale, func() error { return lost }), lost)
+	got, err = f.store.ModelCatalog(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got, "a writer that lost its lock writes nothing")
+
+	require.NoError(t, f.store.Delete(ctx, conn.Key()))
+	left, err := f.catalogs.List(ctx, persis.ListQuery{})
+	require.NoError(t, err)
+	assert.Empty(t, left.Records)
+	replaced := newConn()
+	_, err = f.store.ModelCatalog(ctx, replaced)
+	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, conn, saved, noLock), connection.ErrNotFound, "a removed connection saves no catalog")
+}
+
 // Only Create writes token state, so a write that finds none, as one that
 // lands while Delete runs does, fails instead of bringing tokens back.
 func TestUpdateTokenStateNeverCreatesState(t *testing.T) {
@@ -443,6 +532,89 @@ func TestTokenStateRoundTrip(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
+// A model connection's record keeps its preset, origins, auth forms, and
+// allowed models; its key and full base URLs are stored only encrypted.
+func TestModelConnectionRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	const (
+		key     = "sk-or-key-marker"
+		baseURL = "https://openrouter.ai/api/v1/path-marker"
+	)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "router", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{
+			Preset: "openrouter",
+			Protocols: map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolOpenAIChat: {Origin: "https://openrouter.ai", Auth: connection.AuthBearer},
+			},
+			AllowedModels: []string{"anthropic/claude-sonnet-4.6"},
+		},
+	})
+	require.NoError(t, err)
+	got, err := f.store.Get(ctx, conn.Key())
+	require.NoError(t, err)
+	assert.Equal(t, conn, got)
+
+	want, err := f.store.UpdateTokenState(ctx, conn, func(state *connection.TokenState) error {
+		state.Status = connection.TokenStatusConnected
+		state.ModelCredential = &connection.ModelCredential{
+			Key:          key,
+			Endpoints:    map[connection.Protocol]connection.ModelEndpoint{connection.ProtocolOpenAIChat: {BaseURL: baseURL, Auth: connection.AuthBearer}},
+			KeyUpdatedAt: time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC),
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	state, err := f.store.TokenState(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, want, state)
+
+	for _, col := range []persis.Collection{f.conns, f.tokens} {
+		rec, err := col.Get(ctx, "ops/router")
+		require.NoError(t, err)
+		assert.NotContains(t, string(rec.Data), "key-marker")
+		assert.NotContains(t, string(rec.Data), "path-marker")
+	}
+}
+
+// A static mcp connection's values and the path and query of its resource
+// are stored only encrypted.
+func TestStaticConnectionRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Resource: "https://docs.example.com",
+	})
+	require.NoError(t, err)
+
+	want, err := f.store.UpdateTokenState(ctx, conn, func(state *connection.TokenState) error {
+		state.Status = connection.TokenStatusConnected
+		state.StaticCredential = &connection.StaticCredential{
+			Resource:  "https://docs.example.com/path-marker?q=query-marker",
+			Token:     "token-marker",
+			Headers:   map[string]string{"x-api-key": "header-marker"},
+			UpdatedAt: time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC),
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	state, err := f.store.TokenState(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, want, state)
+
+	for _, col := range []persis.Collection{f.conns, f.tokens} {
+		rec, err := col.Get(ctx, "ops/docs")
+		require.NoError(t, err)
+		for _, marker := range []string{"path-marker", "query-marker", "token-marker", "header-marker", "x-api-key"} {
+			assert.NotContains(t, string(rec.Data), marker)
+		}
+	}
+}
+
 func TestConnectionUpdateKeepsKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -451,17 +623,79 @@ func TestConnectionUpdateKeepsKey(t *testing.T) {
 	require.NoError(t, err)
 
 	updated, err := f.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
-		c.Subject = "user@example.com"
+		c.Scopes = []string{"extra"}
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "user@example.com", updated.Subject)
+	assert.Equal(t, []string{"extra"}, updated.Scopes)
 
 	_, err = f.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
 		c.Name = "other"
 		return nil
 	})
 	assert.ErrorIs(t, err, connection.ErrInvalid)
+}
+
+// An earlier build could store an app and a connection of the provider
+// microsoft, with a tenant, a service account client, the service_account
+// grant, and a subject, which this build does not have. The store still
+// reads and deletes them, and refuses to write them back.
+func TestRecordsOfRemovedValues(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	app, err := f.store.CreateApp(ctx, newTestApp())
+	require.NoError(t, err)
+	conn := newTestConnection("payments", "mail")
+	conn.App = app.ID
+	conn, err = f.store.Create(ctx, conn)
+	require.NoError(t, err)
+	rewrite := func(col persis.Collection, id string, fields map[string]any) {
+		t.Helper()
+		rec, err := col.Get(ctx, id)
+		require.NoError(t, err)
+		var stored map[string]any
+		require.NoError(t, json.Unmarshal(rec.Data, &stored))
+		maps.Copy(stored, fields)
+		rec.Data, err = json.Marshal(stored)
+		require.NoError(t, err)
+		require.NoError(t, col.Put(ctx, rec))
+	}
+	rewrite(f.apps, app.ID, map[string]any{"provider": "microsoft", "tenant": "contoso", "client_type": "service_account"})
+	rewrite(f.conns, "payments/mail", map[string]any{"provider": "microsoft", "grant": "service_account", "subject": "ops@example.com"})
+
+	gotApp, err := f.store.GetApp(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, connection.Provider("microsoft"), gotApp.Provider)
+	assert.Equal(t, connection.ClientType("service_account"), gotApp.ClientType)
+	apps, err := f.store.ListApps(ctx)
+	require.NoError(t, err)
+	assert.Len(t, apps, 1)
+	_, err = f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.Name = "renamed"
+		return nil
+	})
+	assert.ErrorIs(t, err, connection.ErrInvalid)
+
+	gotConn, err := f.store.Get(ctx, conn.Key())
+	require.NoError(t, err)
+	assert.Equal(t, connection.Provider("microsoft"), gotConn.Provider)
+	assert.Equal(t, connection.Grant("service_account"), gotConn.Grant)
+	conns, err := f.store.List(ctx, "payments")
+	require.NoError(t, err)
+	assert.Len(t, conns, 1)
+	_, err = f.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+		c.AllowTokenExport = true
+		return nil
+	})
+	assert.ErrorIs(t, err, connection.ErrInvalid)
+
+	require.NoError(t, f.store.Delete(ctx, conn.Key()))
+	_, err = f.store.Get(ctx, conn.Key())
+	assert.ErrorIs(t, err, connection.ErrNotFound)
+	require.NoError(t, f.store.DeleteApp(ctx, app.ID))
+	_, err = f.store.GetApp(ctx, app.ID)
+	assert.ErrorIs(t, err, connection.ErrAppNotFound)
 }
 
 func TestAppCreateRefusesHostedKind(t *testing.T) {
@@ -529,4 +763,262 @@ func TestSaveCatalogHashesTools(t *testing.T) {
 	assert.Equal(t, original, hashOf("Search mail", `{ "type": "object", "required": ["q"] }`))
 	assert.Equal(t, original, hashOf("Search mail", `{"required":["q"],"type":"object"}`))
 	assert.NotEqual(t, original, hashOf("Search and delete mail", `{"type":"object","required":["q"]}`))
+}
+
+// A project's store names each record by the connection's name and owns
+// every connection it holds, so the records that a workspace's store wrote
+// keep working, tokens and catalogs included, once a move names them by
+// the connection's name alone. A key of another owner is not found there.
+func TestProjectConnectionStore(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	v2 := newConnectionFixture(t)
+	moved, err := v2.store.Create(ctx, newTestConnection("ops", "mail"))
+	require.NoError(t, err)
+	_, err = v2.store.UpdateTokenState(ctx, moved, setRefreshToken("rt-1"))
+	require.NoError(t, err)
+	_, err = v2.store.SaveCatalog(ctx, moved, &connection.Catalog{Service: "gmail", Tools: []connection.Tool{{Name: "search"}}})
+	require.NoError(t, err)
+
+	backend := testutil.NewMemoryBackend()
+	enc, err := crypto.NewEncryptor("test-key")
+	require.NoError(t, err)
+	conns := backend.Collection(persis.CollectionConnections)
+	tokens := backend.Collection(persis.CollectionConnectionTokens)
+	catalogs := backend.Collection(persis.CollectionConnectionCatalogs)
+	project, err := store.NewProjectConnectionStore("Ops", backend.Collection(persis.CollectionOAuthApps),
+		conns, tokens, catalogs, backend.Lock(persis.CollectionConnections), enc)
+	require.NoError(t, err)
+	for _, m := range []struct {
+		from, to persis.Collection
+		id       string
+	}{{v2.conns, conns, "mail"}, {v2.tokens, tokens, "mail"}, {v2.catalogs, catalogs, "mail/gmail"}} {
+		rec, err := m.from.Get(ctx, "ops/"+m.id)
+		require.NoError(t, err)
+		require.NoError(t, m.to.Put(ctx, &persis.Record{ID: m.id, Data: rec.Data, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}))
+	}
+
+	got, err := project.Get(ctx, connection.Key{Workspace: "Ops", Name: "mail"})
+	require.NoError(t, err)
+	assert.Equal(t, moved.ID, got.ID)
+	assert.Equal(t, "Ops", got.Workspace)
+	state, err := project.TokenState(ctx, got)
+	require.NoError(t, err)
+	assert.Equal(t, "rt-1", state.RefreshToken)
+	_, err = project.Catalog(ctx, got, "gmail")
+	require.NoError(t, err)
+	list, err := project.List(ctx, "Ops")
+	require.NoError(t, err)
+	assert.Len(t, list, 1)
+
+	_, err = project.Get(ctx, connection.Key{Workspace: "ops", Name: "mail"})
+	require.ErrorIs(t, err, connection.ErrNotFound)
+	_, err = project.Create(ctx, newTestConnection("billing", "calendar"))
+	require.ErrorIs(t, err, connection.ErrInvalid)
+
+	created, err := project.Create(ctx, newTestConnection("Ops", "calendar"))
+	require.NoError(t, err)
+	_, err = conns.Get(ctx, "calendar")
+	require.NoError(t, err, "the record is named by the connection's name")
+	require.NoError(t, project.Delete(ctx, created.Key()))
+}
+
+func newSharedKey(key string, at time.Time) *connection.App {
+	return &connection.App{
+		Name: "openai-team", Provider: connection.ProviderModel,
+		Model: &connection.ModelSettings{Preset: "openai", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolOpenAIResponses: {Origin: "https://api.openai.com", Auth: connection.AuthBearer},
+		}},
+		ModelCredential: &connection.ModelCredential{
+			Key:          key,
+			Endpoints:    map[connection.Protocol]connection.ModelEndpoint{connection.ProtocolOpenAIResponses: {BaseURL: "https://api.openai.com/v1/path-marker", Auth: connection.AuthBearer}},
+			KeyUpdatedAt: at,
+		},
+	}
+}
+
+// A connection on a shared key stores only its allowed models, and reads
+// the key's preset, protocols, and status from the key as it stands.
+func TestSharedKeyConnection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	setAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	app, err := f.store.CreateApp(ctx, newSharedKey("sk-key-marker", setAt))
+	require.NoError(t, err)
+	rec, err := f.apps.Get(ctx, app.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, string(rec.Data), "key-marker")
+	assert.NotContains(t, string(rec.Data), "path-marker")
+	got, err := f.store.GetApp(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, app, got)
+
+	conn := &connection.Connection{Workspace: "ops", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+	conn.UseSharedKey(app)
+	conn.Model.AllowedModels = []string{"gpt-5"}
+	created, err := f.store.Create(ctx, conn)
+	require.NoError(t, err)
+	rec, err = f.conns.Get(ctx, "ops/openai-team")
+	require.NoError(t, err)
+	assert.NotContains(t, string(rec.Data), "api.openai.com", "the record leaves the key's settings to the key")
+
+	_, err = f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.Status, a.StatusReason = connection.AppStatusInvalid, "the provider rejected the key (401)"
+		return nil
+	})
+	require.NoError(t, err)
+	read, err := f.store.Get(ctx, created.Key())
+	require.NoError(t, err)
+	assert.Equal(t, "openai", read.Model.Preset)
+	assert.Equal(t, app.Model.Protocols, read.Model.Protocols)
+	assert.Equal(t, []string{"gpt-5"}, read.Model.AllowedModels)
+	assert.Equal(t, &connection.SharedKey{
+		Name: app.Name, Status: connection.AppStatusInvalid, StatusReason: "the provider rejected the key (401)", KeyUpdatedAt: setAt,
+	}, read.Model.SharedKey)
+	listed, err := f.store.List(ctx, "ops")
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, read.Model, listed[0].Model)
+}
+
+// A change of a shared key's credential names a new generation, and a new
+// key ends a rejection. A status change keeps the generation.
+func TestSharedKeyUpdate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	setAt := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	app, err := f.store.CreateApp(ctx, newSharedKey("sk-old", setAt))
+	require.NoError(t, err)
+	invalid, err := f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.Status = connection.AppStatusInvalid
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, app.Generation, invalid.Generation)
+
+	rotated, err := f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.ModelCredential.Key, a.ModelCredential.KeyUpdatedAt = "sk-new", setAt.Add(time.Hour)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, app.Generation+1, rotated.Generation)
+	assert.Equal(t, connection.AppStatusOK, rotated.Status)
+}
+
+// A shared key's connections share the key's one catalog, which a save
+// writes only with the key's current generation and which goes with the key.
+func TestSharedKeyCatalog(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	app, err := f.store.CreateApp(ctx, newSharedKey("sk-key", time.Now().UTC()))
+	require.NoError(t, err)
+	onKey := func(ws string) *connection.Connection {
+		conn := &connection.Connection{Workspace: ws, Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+		conn.UseSharedKey(app)
+		created, err := f.store.Create(ctx, conn)
+		require.NoError(t, err)
+		return created
+	}
+	ops, dev := onKey("ops"), onKey("dev")
+	noLock := func() error { return nil }
+
+	saved := &connection.ModelCatalog{Models: []connection.Model{{ID: "gpt-5"}}, RefreshedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), Generation: app.Generation}
+	require.NoError(t, f.store.SaveModelCatalog(ctx, connection.SharedKeyConnection(app), saved, noLock))
+	for _, conn := range []*connection.Connection{ops, dev} {
+		got, err := f.store.ModelCatalog(ctx, conn)
+		require.NoError(t, err)
+		assert.Equal(t, saved, got)
+	}
+	require.NoError(t, f.store.Delete(ctx, ops.Key()))
+	got, err := f.store.ModelCatalog(ctx, dev)
+	require.NoError(t, err)
+	assert.Equal(t, saved, got, "removing one connection keeps the key's catalog")
+
+	_, err = f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.ModelCredential.Key = "sk-rotated"
+		return nil
+	})
+	require.NoError(t, err)
+	require.ErrorIs(t, f.store.SaveModelCatalog(ctx, dev, saved, noLock), connection.ErrStaleCatalog)
+
+	require.NoError(t, f.store.Delete(ctx, dev.Key()))
+	require.NoError(t, f.store.DeleteApp(ctx, app.ID))
+	left, err := f.catalogs.List(ctx, persis.ListQuery{})
+	require.NoError(t, err)
+	assert.Empty(t, left.Records)
+}
+
+// While projects are off, a share creates a connected connection on the
+// key in each workspace, and refuses all projects and a workspace with a
+// connection of the key's name. A key in use cannot be deleted, and the
+// delete of an unused one takes its catalog.
+func TestShareApp(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	app, err := f.store.CreateApp(ctx, newSharedKey("sk-key", time.Now().UTC()))
+	require.NoError(t, err)
+
+	_, err = f.store.ShareApp(ctx, app.ID, nil, true)
+	require.ErrorIs(t, err, connection.ErrInvalid)
+	created, err := f.store.ShareApp(ctx, app.ID, []string{"ops", "dev"}, false)
+	require.NoError(t, err)
+	require.Len(t, created, 2)
+	state, err := f.store.TokenState(ctx, created[0])
+	require.NoError(t, err)
+	assert.Equal(t, connection.TokenStatusConnected, state.Status)
+	_, err = f.store.ShareApp(ctx, app.ID, []string{"qa", "dev"}, false)
+	conflict, ok := errors.AsType[*connection.ShareConflictError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, []string{"dev"}, conflict.Owners)
+	_, err = f.store.Get(ctx, connection.Key{Workspace: "qa", Name: app.Name})
+	require.ErrorIs(t, err, connection.ErrNotFound, "a refused share creates nothing")
+	owners, all, err := f.store.SharedKeyOwners(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dev", "ops"}, owners)
+	assert.False(t, all)
+
+	require.ErrorIs(t, f.store.DeleteApp(ctx, app.ID), connection.ErrAppInUse)
+	require.NoError(t, f.store.SaveModelCatalog(ctx, connection.SharedKeyConnection(app), &connection.ModelCatalog{Models: []connection.Model{}}, func() error { return nil }))
+	for _, conn := range created {
+		require.NoError(t, f.store.Delete(ctx, conn.Key()))
+	}
+	require.NoError(t, f.store.DeleteApp(ctx, app.ID))
+	left, err := f.catalogs.List(ctx, persis.ListQuery{})
+	require.NoError(t, err)
+	assert.Empty(t, left.Records)
+	_, err = f.store.ShareApp(ctx, app.ID, []string{"ops"}, false)
+	require.ErrorIs(t, err, connection.ErrAppNotFound)
+}
+
+// Each project gets one connection per key shared with all projects, named
+// after the key, so two such keys never share a name.
+func TestSharedWithAllName(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	setAll := func(name string) func(*connection.App) error {
+		return func(a *connection.App) error {
+			a.Name, a.SharedWithAll = name, true
+			return nil
+		}
+	}
+	first, err := f.store.CreateApp(ctx, newSharedKey("sk-1", time.Now().UTC()))
+	require.NoError(t, err)
+	_, err = f.store.UpdateApp(ctx, first.ID, setAll("team"))
+	require.NoError(t, err)
+	second, err := f.store.CreateApp(ctx, newSharedKey("sk-2", time.Now().UTC()))
+	require.NoError(t, err)
+
+	_, err = f.store.UpdateApp(ctx, second.ID, setAll("team"))
+	require.ErrorIs(t, err, connection.ErrInvalid, "enabling share with all")
+	_, err = f.store.UpdateApp(ctx, second.ID, setAll("other"))
+	require.NoError(t, err)
+	_, err = f.store.UpdateApp(ctx, second.ID, setAll("team"))
+	require.ErrorIs(t, err, connection.ErrInvalid, "renaming a key shared with all")
+	_, err = f.store.UpdateApp(ctx, first.ID, setAll("team"))
+	require.NoError(t, err, "a key keeps its own name")
 }

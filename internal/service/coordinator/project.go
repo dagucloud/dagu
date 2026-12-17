@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -30,6 +30,9 @@ import (
 // project, and the settings its runs on workers resolve. A nil store leaves
 // the calls that need it unavailable.
 type ProjectStores struct {
+	// Name is the project's name as the registry spells it. It is empty in
+	// the stores of the default project's own DAGs.
+	Name                     string
 	DAGRunRepository         *persis.DAGRunRepository
 	LogDir                   string
 	ArtifactDir              string
@@ -42,6 +45,10 @@ type ProjectStores struct {
 	AgentSessionCleanupQueue *agentsession.CleanupQueue
 	// EventService records the events of the project's runs.
 	EventService *eventstore.Service
+	// SkillsDir is the skills directory of the project whose runs these are
+	// (Spec 090, "Skill files"). Every read of a skill stays inside it. Empty
+	// serves no skill.
+	SkillsDir string
 }
 
 // ProjectSource finds the stores of the runs of registered projects other
@@ -139,9 +146,10 @@ func (h *Handler) checkLeaseProject(ctx context.Context, lease *dispatch.DAGRunL
 var errCallerRequired = status.Error(codes.PermissionDenied, "a call for another project than the default one must name the caller's attempt")
 
 // authorizeCaller refuses a call that ctx scopes unless caller names a
-// fresh attempt that the calling worker holds in that project. A call for
-// the default project's own DAGs that names no attempt passes, as calls of
-// workers that predate projects do.
+// fresh attempt that the calling worker holds in that project, and that its
+// worker certificate, if any, accepted. A call for the default project's own
+// DAGs that names no attempt passes, as calls of workers that predate
+// projects do.
 func (h *Handler) authorizeCaller(ctx context.Context, caller *coordinatorv1.CallerAttempt) error {
 	if caller == nil {
 		if scopeOf(ctx) != (dispatch.ProjectScope{}) {
@@ -163,7 +171,7 @@ func (h *Handler) authorizeCaller(ctx context.Context, caller *coordinatorv1.Cal
 		return status.Error(codes.Internal, "failed to load distributed run lease: "+err.Error())
 	}
 	if lease.WorkerID != caller.GetWorkerId() || lease.AttemptID != caller.GetAttemptId() ||
-		!lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
+		!h.heldByCaller(ctx, lease) || !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
 		return status.Error(codes.PermissionDenied, remoteAttemptRejectedLeaseInactive)
 	}
 	return h.checkLeaseProject(ctx, lease)

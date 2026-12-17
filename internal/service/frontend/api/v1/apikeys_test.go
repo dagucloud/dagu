@@ -1,16 +1,21 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/license"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -65,11 +70,6 @@ func setupBuiltinAuthServerWith(t *testing.T, opts ...test.HelperOption) test.Se
 func setupBuiltinAuthCommunityServer(t *testing.T) test.Server {
 	t.Helper()
 	return setupBuiltinAuthTestServer(t)
-}
-
-func setupBuiltinAuthExpiredLicenseServer(t *testing.T) test.Server {
-	t.Helper()
-	return setupBuiltinAuthTestServer(t, frontend.WithLicenseManager(license.NewExpiredTestManager()))
 }
 
 func setupBuiltinAuthTestServer(t *testing.T, opts ...frontend.ServerOption) test.Server {
@@ -262,6 +262,53 @@ func TestAPIKeys_CRUD(t *testing.T) {
 		ExpectStatus(http.StatusUnauthorized).Send(t)
 }
 
+// A service-account key created through /api-keys gets an account, which a
+// change of the key's access changes and its delete keeps. Its attribution
+// class cannot change.
+func TestAPIKeys_ServiceAccount(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	token := getAdminToken(t, server)
+	accounts := persisfile.NewServerStores(server.Config).ServiceAccountStore()
+	ctx := context.Background()
+
+	request := newCreateAPIKeyRequest("ci-1", api.UserRoleViewer)
+	accountName := "ci-bot"
+	request.ServiceAccountName = &accountName
+	var created api.CreateAPIKeyResponse
+	server.Client().Post("/api/v1/api-keys", request).WithBearerToken(token).
+		ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+	require.NotNil(t, created.ApiKey.ServiceAccountId)
+	accountID := *created.ApiKey.ServiceAccountId
+	account, err := accounts.GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, "ci-bot", account.Name)
+	assert.Equal(t, auth.RoleViewer, account.Role)
+
+	role := api.UserRoleAdmin
+	var updated api.APIKeyResponse
+	server.Client().Patch("/api/v1/api-keys/"+created.ApiKey.Id, api.UpdateAPIKeyRequest{Role: &role}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
+	assert.Equal(t, api.UserRoleAdmin, updated.ApiKey.Role)
+	account, err = accounts.GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, account.Role)
+	keys, err := persisfile.NewServerStores(server.Config).APIKeyStore()
+	require.NoError(t, err)
+	stored, err := keys.GetByID(ctx, created.ApiKey.Id)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, stored.Role, "the key keeps a copy of its account's access")
+
+	userOwned := api.UpdateAPIKeyRequestAttributionClassUserOwned
+	server.Client().Patch("/api/v1/api-keys/"+created.ApiKey.Id, api.UpdateAPIKeyRequest{AttributionClass: &userOwned}).
+		WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
+
+	server.Client().Delete("/api/v1/api-keys/" + created.ApiKey.Id).
+		WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
+	_, err = accounts.GetByID(ctx, accountID)
+	assert.NoError(t, err, "deleting the last key keeps the account")
+}
+
 // TestAPIKeys_CreateDuplicate tests that creating duplicate API keys fails
 func TestAPIKeys_CreateDuplicate(t *testing.T) {
 	t.Parallel()
@@ -277,74 +324,54 @@ func TestAPIKeys_CreateDuplicate(t *testing.T) {
 		WithBearerToken(token).ExpectStatus(http.StatusConflict).Send(t)
 }
 
-func TestAPIKeys_CreateCommunityLimit(t *testing.T) {
+// A server without a license creates as many API keys as asked.
+func TestAPIKeys_CreateWithoutLicense(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthCommunityServer(t)
 	token := getAdminToken(t, server)
 
-	for _, name := range []string{"community-key-1", "community-key-2"} {
+	for _, name := range []string{"community-key-1", "community-key-2", "community-key-3"} {
 		server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest(name, api.UserRoleViewer)).
 			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 	}
+}
 
-	resp := server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest("community-key-3", api.UserRoleViewer)).
-		WithBearerToken(token).ExpectStatus(http.StatusForbidden).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeForbidden, errResp.Code)
-	assert.Contains(t, errResp.Message, "Community edition supports up to 2 API keys")
-
-	listResp := server.Client().Get("/api/v1/api-keys").
-		WithBearerToken(token).
+// An owner record that cannot be read leaves only that owner's keys
+// without effectiveAccess, as their requests fail; other keys still list
+// with theirs.
+func TestAPIKeys_UnreadableOwner(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthCommunityServer(t)
+	login := server.Client().Post("/api/v1/auth/login", api.LoginRequest{Username: "admin", Password: "adminpass"}).
 		ExpectStatus(http.StatusOK).Send(t)
-
-	var listResult api.APIKeysListResponse
-	listResp.Unmarshal(t, &listResult)
-	assert.Len(t, listResult.ApiKeys, 2)
-}
-
-func TestAPIKeys_CreateExpiredLicenseUsesCommunityLimit(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthExpiredLicenseServer(t)
-	token := getAdminToken(t, server)
-
-	for _, name := range []string{"expired-key-1", "expired-key-2"} {
-		server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest(name, api.UserRoleViewer)).
-			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	var admin api.LoginResponse
+	login.Unmarshal(t, &admin)
+	users, err := persisfile.NewServerStores(server.Config).UserStore()
+	require.NoError(t, err)
+	bob := auth.NewUser("bob", "unused-password-hash", auth.RoleOperator)
+	require.NoError(t, users.Create(context.Background(), bob))
+	ownedBy := func(name, ownerID string) api.CreateAPIKeyRequest {
+		request := newCreateAPIKeyRequest(name, api.UserRoleDeveloper)
+		request.AttributionClass = api.CreateAPIKeyRequestAttributionClassUserOwned
+		request.OwnerUserId = &ownerID
+		return request
 	}
+	createAPIKey(t, server, admin.Token, ownedBy("bob-key", bob.ID))
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.UsersDir, bob.ID+".json"), []byte("{"), 0o600))
 
-	server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest("expired-key-3", api.UserRoleViewer)).
-		WithBearerToken(token).ExpectStatus(http.StatusForbidden).Send(t)
-}
+	createAPIKey(t, server, admin.Token, ownedBy("admin-key", admin.User.Id))
 
-func TestAPIKeys_CreateFreePlanUsesCommunityLimit(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthTestServer(t, frontend.WithLicenseManager(license.NewFreeTestManager()))
-	token := getAdminToken(t, server)
-
-	for _, name := range []string{"free-key-1", "free-key-2"} {
-		server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest(name, api.UserRoleViewer)).
-			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	var list api.APIKeysListResponse
+	server.Client().Get("/api/v1/api-keys").WithBearerToken(admin.Token).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &list)
+	effective := map[string]*api.APIKeyAccess{}
+	for _, key := range list.ApiKeys {
+		effective[key.Name] = key.EffectiveAccess
 	}
-
-	resp := server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest("free-key-3", api.UserRoleViewer)).
-		WithBearerToken(token).ExpectStatus(http.StatusForbidden).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, "The Free plan supports up to 2 API keys. Team and Pro remove the limit.", errResp.Message)
-}
-
-func TestAPIKeys_CreateLicensedAllowsMoreThanCommunityLimit(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	token := getAdminToken(t, server)
-
-	for _, name := range []string{"licensed-key-1", "licensed-key-2", "licensed-key-3"} {
-		server.Client().Post("/api/v1/api-keys", newCreateAPIKeyRequest(name, api.UserRoleViewer)).
-			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	}
+	require.Len(t, effective, 2)
+	assert.Nil(t, effective["bob-key"])
+	require.NotNil(t, effective["admin-key"])
+	assert.Equal(t, api.UserRoleDeveloper, effective["admin-key"].Role)
 }
 
 // TestAPIKeys_GetNotFound tests getting a non-existent API key
@@ -539,4 +566,66 @@ func TestAPIKeys_LastUsedAtUpdated(t *testing.T) {
 		resp.Unmarshal(t, &result)
 		return result.ApiKey.LastUsedAt != nil
 	}, 5*time.Second, 50*time.Millisecond, "last_used_at should be populated after API key usage")
+}
+
+// A key works until its expiresAt and is listed with it. Set to a past time,
+// the key answers as an unknown key does, status and body, and stays listed
+// as expired; null removes the expiry and the key works again. A create with
+// a past time answers 400, and each update's audit entry records the expiry.
+// No answer but the create and no entry holds the secret.
+func TestAPIKeys_Expiry(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true })
+	admin := getAdminToken(t, server)
+	past := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	future := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+
+	request := newCreateAPIKeyRequest("expiring", api.UserRoleViewer)
+	request.ExpiresAt = &past
+	server.Client().Post("/api/v1/api-keys", request).WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
+	request.ExpiresAt = &future
+	created := createAPIKey(t, server, admin, request)
+	require.NotNil(t, created.ApiKey.ExpiresAt)
+	assert.True(t, future.Equal(*created.ApiKey.ExpiresAt))
+	assert.Equal(t, false, valueOf(created.ApiKey.Expired))
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(created.Key).ExpectStatus(http.StatusOK).Send(t)
+
+	keyPath := "/api/v1/api-keys/" + created.ApiKey.Id
+	expiring := server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ExpiresAt: api.NullableTime{Set: true, Time: &past}}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	expired := server.Client().Get("/api/v1/dag-runs").WithBearerToken(created.Key).ExpectStatus(http.StatusUnauthorized).Send(t)
+	unknown := server.Client().Get("/api/v1/dag-runs").WithBearerToken("dagu_unknownKey").ExpectStatus(http.StatusUnauthorized).Send(t)
+	assert.Equal(t, unknown.Body, expired.Body)
+	var list api.APIKeysListResponse
+	listed := server.Client().Get("/api/v1/api-keys").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	listed.Unmarshal(t, &list)
+	require.Len(t, list.ApiKeys, 1)
+	assert.Equal(t, true, valueOf(list.ApiKeys[0].Expired))
+
+	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ExpiresAt: api.NullableTime{Set: true}}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	var got api.APIKeyResponse
+	server.Client().Get(keyPath).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
+	assert.Nil(t, got.ApiKey.ExpiresAt)
+	assert.Equal(t, false, valueOf(got.ApiKey.Expired))
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(created.Key).ExpectStatus(http.StatusOK).Send(t)
+
+	var logs api.AuditLogsResponse
+	audited := server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	audited.Unmarshal(t, &logs)
+	var expiries []any
+	for _, entry := range logs.Entries {
+		if entry.Action != "api_key_update" {
+			continue
+		}
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
+		expiry, ok := details["expires_at"]
+		require.True(t, ok, *entry.Details)
+		expiries = append(expiries, expiry)
+	}
+	assert.ElementsMatch(t, []any{past.Format(time.RFC3339), nil}, expiries)
+	for _, body := range []string{expiring.Body, listed.Body, audited.Body} {
+		assert.NotContains(t, body, created.Key)
+	}
 }

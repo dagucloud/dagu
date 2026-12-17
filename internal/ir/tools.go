@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -20,6 +20,16 @@ type ToolConfig struct {
 	Provider string        `json:"provider,omitempty"`
 	Registry *ToolRegistry `json:"registry,omitempty"`
 	Packages []ToolPackage `json:"packages,omitempty"`
+}
+
+// HasOnlyInferredHarnessSkills reports whether tools were added solely for
+// host-local skill provisioning, not explicitly declared by the workflow.
+func (cfg *ToolConfig) HasOnlyInferredHarnessSkills() bool {
+	if cfg == nil || len(cfg.Packages) != 1 {
+		return false
+	}
+	pkg := cfg.Packages[0]
+	return pkg.InferredForHarnessSkills && pkg.Package == "nodejs/node"
 }
 
 // ToolRegistry identifies the aqua registry used to resolve tool packages.
@@ -65,6 +75,9 @@ type ToolPackage struct {
 	Version  string   `json:"version"`
 	Commands []string `json:"commands,omitempty"`
 	Registry string   `json:"registry,omitempty"`
+	// InferredForHarnessSkills marks the host-only Node dependency added by
+	// spec normalization, rather than a user-declared DAG tool.
+	InferredForHarnessSkills bool `json:"inferredForHarnessSkills,omitempty"`
 	// Digest pins the sha256 of the downloaded artifact for the platform the
 	// DAG runs on, in "sha256:<64 hex>" form. The install fails when the
 	// artifact hash recorded for this package does not match.

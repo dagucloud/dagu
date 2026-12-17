@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -54,6 +54,10 @@ type caseResult struct {
 	// update is what --update did with the case's expect, or nil without
 	// it.
 	update *caseUpdate
+	// coverage is the coverage of a case that ran to its assertions, and
+	// dag is the report path of its DAG file.
+	coverage []stepCoverage
+	dag      string
 }
 
 // Fields of a case failure (Spec 101, JSON Report).
@@ -262,6 +266,9 @@ type testReport struct {
 	// untestedDAGs counts the DAG files that load and that no selected
 	// test file tests.
 	untestedDAGs int
+	// coverage is set to report the coverage gaps, and gaps collects them.
+	coverage bool
+	gaps     coverageGaps
 	// wrote is set once the text report has a line.
 	wrote bool
 }
@@ -309,6 +316,9 @@ func (r *testReport) writeCase(c caseResult) {
 		r.failed++
 	default:
 		r.passed++
+	}
+	if r.coverage {
+		r.gaps.add(c.dag, c.coverage)
 	}
 	if r.json != nil {
 		r.json.Cases = append(r.json.Cases, jsonCaseOf(c))
@@ -406,10 +416,16 @@ func (r *testReport) writeFix(title, fix string) {
 // the cases by outcome, the JSON object, or the JUnit XML document.
 func (r *testReport) writeSummary() error {
 	if r.json != nil {
+		if r.coverage {
+			r.json.Coverage = r.gaps.gaps()
+		}
 		return json.NewEncoder(r.out).Encode(r.json)
 	}
 	if r.junit != nil {
 		return r.junit.write(r.out)
+	}
+	if r.coverage {
+		r.writeCoverage()
 	}
 	if r.wrote {
 		r.printf("\n")

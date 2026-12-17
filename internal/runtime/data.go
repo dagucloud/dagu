@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // Data is a thread-safe wrapper around NodeData.
@@ -78,6 +79,9 @@ type NodeState struct {
 	RetryNodeRunsDir string
 	// Error is the error that the executor encountered.
 	Error error
+	// Unsettled records that Error came from an attempt that may have changed
+	// something outside Dagu without confirming it.
+	Unsettled bool
 	// PreconditionResults records the latest precondition evaluation.
 	PreconditionResults []ir.ConditionResult
 	// StatusDetails tracks independently executed items within the node.
@@ -134,6 +138,14 @@ type NodeState struct {
 	// ConnectionCause names the connections that caused the failure of the
 	// sub-DAG runs of the step's latest attempt.
 	ConnectionCause []string
+	// MCPConnections are the connections of the step's mcp_servers in its
+	// latest attempt.
+	MCPConnections []ir.NodeMCPConnection
+	// MCPCalls counts the calls of the MCP gateway in the latest attempt.
+	MCPCalls int
+	// MCPRefused counts the calls of the latest attempt that the MCP gateway
+	// did not send to a server.
+	MCPRefused int
 	// ApprovalInputs stores key-value parameters provided during approval.
 	// These are available as environment variables in subsequent steps.
 	ApprovalInputs map[string]string
@@ -220,6 +232,7 @@ func (d *Data) ResetError() {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = nil
+	d.inner.State.Unsettled = false
 	d.inner.State.ExitCode = 0
 }
 
@@ -652,6 +665,11 @@ func (d *Data) SetError(err error) {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = err
+	if err == nil {
+		d.inner.State.Unsettled = false
+	} else if executor.IsUnsettled(err) {
+		d.inner.State.Unsettled = true
+	}
 }
 
 // MatchExitCode reports whether the last attempt exited with one of exitCodes.
@@ -914,6 +932,11 @@ func (d *Data) MarkError(err error) {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = err
+	if err == nil {
+		d.inner.State.Unsettled = false
+	} else if executor.IsUnsettled(err) {
+		d.inner.State.Unsettled = true
+	}
 	d.inner.State.Status = ir.NodeFailed
 }
 
@@ -1000,6 +1023,15 @@ func (d *Data) SetConnectionCause(names []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.ConnectionCause = slices.Clone(names)
+}
+
+// SetMCPUse records how the step's attempt used the MCP gateway.
+func (d *Data) SetMCPUse(use mcpUse) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.MCPConnections = slices.Clone(use.connections)
+	d.inner.State.MCPCalls = use.calls
+	d.inner.State.MCPRefused = use.refused
 }
 
 // ModelUsage returns a detached copy of what the step's calls to models

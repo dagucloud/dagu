@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -29,6 +29,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -53,16 +54,11 @@ func TestCheckH2C(t *testing.T) {
 func TestCheckUnreachable(t *testing.T) {
 	t.Parallel()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-
-	result := coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, addr))
+	result := coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, nettest.RefusedAddr))
 
 	assert.False(t, result.Passed())
 	assert.Error(t, result.DialErr)
-	assert.Equal(t, addr, result.Address)
+	assert.Equal(t, nettest.RefusedAddr, result.Address)
 }
 
 // A coordinator that fails the health check gets no call with the
@@ -101,6 +97,38 @@ func TestCheckDialTimeout(t *testing.T) {
 	result := coordinator.Check(ctx, coordinator.DefaultConfig(), checkMember(t, startSilentListener(t)))
 
 	assert.EqualError(t, result.DialErr, "the coordinator did not answer within 10s")
+}
+
+// A worker with projects on takes no task from a coordinator that answers
+// without projects, as an older one does, so its check fails there with the
+// worker's own reason. A worker with projects off checks as before.
+func TestCheckCoordinatorWithoutProjects(t *testing.T) {
+	t.Parallel()
+
+	serve := func(projects bool) string {
+		healthServer := health.NewServer()
+		healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
+		server, addr := startMockServerWithHealth(t, &mockCoordinatorService{
+			getWorkersFunc: func(context.Context, *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+				return &coordinatorv1.GetWorkersResponse{Projects: projects}, nil
+			},
+		}, healthServer)
+		t.Cleanup(server.Stop)
+		return addr
+	}
+	older, current := serve(false), serve(true)
+	worker := coordinator.DefaultConfig()
+	worker.Projects = true
+
+	result := coordinator.Check(t.Context(), worker, checkMember(t, older))
+	assert.False(t, result.Passed())
+	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without projects, as it runs a Dagu version older than this worker's or has projects off; upgrade it to the worker's version and turn projects on")
+
+	result = coordinator.Check(t.Context(), worker, checkMember(t, current))
+	assert.True(t, result.Passed(), "%+v", result)
+
+	result = coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, older))
+	assert.True(t, result.Passed(), "%+v", result)
 }
 
 func TestCheckTokenRefused(t *testing.T) {

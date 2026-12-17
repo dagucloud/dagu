@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package upgrade
@@ -531,6 +531,18 @@ func TestDetectInstallOwner(t *testing.T) {
 			require.Equal(t, tt.want, detectInstallMethod(filepath.Join(dir, "dagu")))
 		})
 	}
+}
+
+// Dagu Desktop ships dagu in Contents/MacOS of its app bundle, where only
+// code may lie, so the marker sits in Contents/Resources.
+func TestDetectInstallOwnerInAppBundle(t *testing.T) {
+	t.Setenv("SNAP", "/snap/dagu/1")
+	contents := filepath.Join(t.TempDir(), "Dagu Desktop.app", "Contents")
+	resources := filepath.Join(contents, "Resources")
+	require.NoError(t, os.MkdirAll(resources, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(resources, "install-owner"), []byte("desktop\n"), 0o600))
+
+	require.Equal(t, InstallMethodDesktop, detectInstallMethod(filepath.Join(contents, "MacOS", "dagu")))
 }
 
 func TestCanSelfUpgradeInstallOwner(t *testing.T) {

@@ -17,7 +17,6 @@ var (
 	errPollerClosed = errors.New("poller is closed")
 	// errNoSuchWatch is returned when trying to remove a watch that doesn't exist
 	errNoSuchWatch = errors.New("watch does not exist")
-	errWatchExists = errors.New("watch exists")
 )
 
 // filePoller is used to poll files for changes, especially in cases where fsnotify
@@ -63,8 +62,9 @@ func (w *filePoller) Add(name string) error {
 	if w.watches == nil {
 		w.watches = make(map[string]chan struct{})
 	}
+	// A path already watched stays watched, as an event watcher's would.
 	if _, exists := w.watches[name]; exists {
-		return errWatchExists
+		return nil
 	}
 	stop := make(chan struct{})
 	w.watches[name] = stop

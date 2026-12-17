@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -21,13 +21,20 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 )
 
-// The routes of the skills (Spec 096) check each body against the OpenAPI
-// document, also when server.strict_validation is off: a body is bounded, and a
-// field that the schema does not have is refused. A typo then gives a 400, not a
+// The routes of the skills (Spec 096), and the create and change of a
+// connection or an OAuth app and the share of a shared key (Spec 093),
+// check each body against the OpenAPI document, also when
+// server.strict_validation is off: a body is bounded, and a field that the
+// schema does not have is refused. A typo then gives a 400, not a
 // request that silently does less. The check does not depend on the
 // Content-Type: the generated handlers decode JSON whatever the header says, so
 // a body with another type, or with none, is refused instead.
-const maxSkillsRequestBodyBytes = 8 << 20
+const (
+	maxSkillsRequestBodyBytes = 8 << 20
+	// 16 MiB of skill files plus base64 and the JSON envelope.
+	maxSkillImportBodyBytes       = 24 << 20
+	maxConnectionRequestBodyBytes = 1 << 20
+)
 
 // closedBodyMiddleware applies the rule above. The error has the shape of each
 // other error of the API, and never quotes a value of the body: a value can be a
@@ -141,8 +148,48 @@ func closedBodyLimit(r *http.Request, mountedAPIPath string) (int64, bool) {
 		return 0, false
 	}
 	relative = strings.TrimPrefix(relative, "/")
+	if r.Method == http.MethodPost && strings.HasPrefix(relative, "skills/") && strings.HasSuffix(relative, "/import") {
+		return maxSkillImportBodyBytes, true
+	}
 	if relative == "skills" || relative == "skills-download" || strings.HasPrefix(relative, "skills/") {
 		return maxSkillsRequestBodyBytes, true
 	}
+	if isConnectionWrite(r.Method, relative) || isOAuthAppWrite(r.Method, relative) {
+		return maxConnectionRequestBodyBytes, true
+	}
 	return 0, false
+}
+
+// isOAuthAppWrite reports whether a request of method to relative creates
+// an OAuth app, POST /oauth-apps, changes one, PATCH /oauth-apps/{appId},
+// or shares a shared key, POST /oauth-apps/{appId}/shares. A client secret
+// or a shared key's key travels in the first two.
+func isOAuthAppWrite(method, relative string) bool {
+	if relative == "oauth-apps" {
+		return method == http.MethodPost
+	}
+	rest, ok := strings.CutPrefix(relative, "oauth-apps/")
+	if !ok || rest == "" {
+		return false
+	}
+	id, sub, nested := strings.Cut(rest, "/")
+	switch {
+	case id == "":
+		return false
+	case !nested:
+		return method == http.MethodPatch
+	default:
+		return method == http.MethodPost && sub == "shares"
+	}
+}
+
+// isConnectionWrite reports whether a request of method to relative creates
+// a connection, POST /connections, or changes one, PATCH
+// /connections/{name}. A key travels only in these bodies.
+func isConnectionWrite(method, relative string) bool {
+	if relative == "connections" {
+		return method == http.MethodPost
+	}
+	name, ok := strings.CutPrefix(relative, "connections/")
+	return ok && method == http.MethodPatch && name != "" && !strings.Contains(name, "/")
 }

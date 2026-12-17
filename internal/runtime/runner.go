@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -30,7 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/samples"
 	"github.com/dagucloud/dagu/v2/internal/telemetry"
 	"go.opentelemetry.io/otel"
@@ -265,11 +265,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 	// If one of the conditions does not met, cancel the execution.
 	rCtx := MustDAGContext(ctx)
-	// The DAG preconditions run before any step gate, so they check the work
-	// directory here (Spec 103, "Isolation", rule 3).
-	if err := checkWorkDir(ctx); err != nil {
-		r.abortRun(ctx, plan, err)
-	} else if len(rCtx.DAG.Preconditions) > 0 {
+	if len(rCtx.DAG.Preconditions) > 0 {
 		r.setPreconditionResults(conditionResults(rCtx.DAG.Preconditions))
 		shell, err := ResolveDAGShell(withSharedSecretContext(ctx))
 		if err != nil {
@@ -307,7 +303,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			logger.Debug(ctx, "Init handler execution started",
 				tag.Handler(initNode.Name()),
 			)
-			if err := r.runEventHandler(ctx, plan, initNode, nil); err != nil {
+			if err := r.runEventHandler(ctx, plan, initNode, nil, progressCh); err != nil {
 				r.setLastError(err)
 				r.setCanceled() // Fail the DAG if init fails
 			}
@@ -357,6 +353,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	var eventHandlers []ir.HandlerType
+	deferredFailureHandler := false
 	finalStatus := r.Status(ctx, plan)
 	switch finalStatus {
 	case ir.Succeeded:
@@ -368,9 +365,10 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		eventHandlers = append(eventHandlers, ir.HandlerOnSuccess)
 
 	case ir.Failed:
-		if r.shouldRunFailureHandler(finalStatus) {
+		if r.shouldRunFailureHandler(plan, finalStatus) {
 			eventHandlers = append(eventHandlers, ir.HandlerOnFailure)
 		} else {
+			deferredFailureHandler = true
 			logger.Info(ctx, "Skipping failure handler while effective DAG retry policy is pending",
 				slog.Int("autoRetryCount", r.dagRunAutoRetryCount),
 				slog.Int("autoRetryLimit", r.dagRunAutoRetryLimit),
@@ -399,7 +397,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 			if err := r.runEventHandler(handlerCtx, plan, handlerNode, map[string]string{
 				runenv.EnvKeyDAGWaitingSteps: waitingSteps,
-			}); err != nil {
+			}, progressCh); err != nil {
 				// Log error but don't fail - notification failure shouldn't block Wait status
 				logger.Error(handlerCtx, "onWait handler failed", tag.Error(err))
 			}
@@ -440,11 +438,29 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		logger.Debug(handlerCtx, "Handler execution started",
 			tag.Handler(handlerNode.Name()),
 		)
-		if err := r.runEventHandler(handlerCtx, plan, handlerNode, nil); err != nil {
+		if err := r.runEventHandler(handlerCtx, plan, handlerNode, nil, progressCh); err != nil {
 			r.setLastError(err)
 		}
 
 		r.report(handlerCtx, progressCh, handlerNode)
+	}
+	// If onFailure was deferred pending an automatic DAG retry and onExit then
+	// recorded an unsettled failure, automatic retries will now be skipped so
+	// run the deferred failure handler before finishing.
+	if deferredFailureHandler && r.shouldRunFailureHandler(plan, r.Status(handlerCtx, plan)) {
+		r.handlerMu.RLock()
+		failureHandler := r.handlers[ir.HandlerOnFailure]
+		r.handlerMu.RUnlock()
+		if failureHandler != nil {
+			logger.Debug(handlerCtx, "Handler execution started",
+				tag.Handler(failureHandler.Name()),
+			)
+			if err := r.runEventHandler(handlerCtx, plan, failureHandler, nil, progressCh); err != nil {
+				r.setLastError(err)
+			}
+
+			r.report(handlerCtx, progressCh, failureHandler)
+		}
 	}
 	// A handler with nodes counts too, and runs after the check above.
 	if !r.isError() && r.noListedNode(ctx) {
@@ -650,7 +666,7 @@ func (r *Runner) recordDeadline(ctx context.Context) {
 	}
 }
 
-func (r *Runner) shouldRunFailureHandler(status ir.Status) bool {
+func (r *Runner) shouldRunFailureHandler(plan *Plan, status ir.Status) bool {
 	if status != ir.Failed {
 		return true
 	}
@@ -660,7 +676,36 @@ func (r *Runner) shouldRunFailureHandler(status ir.Status) bool {
 	if r.dagRunAutoRetryLimit <= 0 {
 		return true
 	}
+	if r.hasUnsettledFailure(plan) {
+		return true
+	}
 	return r.dagRunAutoRetryCount >= r.dagRunAutoRetryLimit
+}
+
+func (r *Runner) hasUnsettledFailure(plan *Plan) bool {
+	if plan != nil {
+		for _, node := range plan.Nodes() {
+			if isUnsettledFailureState(node.State()) {
+				return true
+			}
+		}
+	}
+	r.handlerMu.RLock()
+	defer r.handlerMu.RUnlock()
+	for _, node := range r.handlers {
+		if node == nil {
+			continue
+		}
+		if isUnsettledFailureState(node.State()) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUnsettledFailureState(state NodeState) bool {
+	return (state.Status == ir.NodeFailed || state.Status == ir.NodeAborted) &&
+		(state.Unsettled || executor.IsUnsettled(state.Error))
 }
 
 func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, readyCh chan *Node) {
@@ -830,7 +875,6 @@ ExecRepeat: // repeat execution
 		}
 		cont.beforeExecution(node)
 		execErr := r.execNode(attemptCtx, node, progressCh)
-		runAborted := errors.Is(execErr, untrusted.ErrRunAborted)
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
 			committed, commitErr := commitBuildAttempt(attemptCtx, node, buildSession, stagingPath)
@@ -839,12 +883,7 @@ ExecRepeat: // repeat execution
 			}
 			execErr = commitErr
 		}
-		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr, !cont.spent() && !runAborted)
-		if runAborted {
-			// The step fails first, so that the stop does not abort it. Dagu
-			// cannot give a safe work directory to a later step.
-			r.abortRun(ctx, plan, execErr)
-		}
+		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr, !cont.spent())
 		// The sample is of the execution alone, without the retry wait.
 		cont.afterExecution(ctx, node, execErr)
 		if isRetriable {
@@ -855,6 +894,9 @@ ExecRepeat: // repeat execution
 				_ = os.Remove(stagingPath)
 				stagingPath = ""
 			}
+			// An attempt has paths of its own, such as DAGU_OUTPUT_FILE, so the
+			// fields of the step resolve again.
+			node.resetForAttempt(declaredStep)
 			// Persist the new retry count; both calls accept a nil cont.
 			cont.retried()
 			if cont.reportDue() {
@@ -1041,16 +1083,6 @@ func withStepTraceContext(ctx context.Context) context.Context {
 func hasStepLocalEntry(scope *cmnvalue.EnvScope, key string) bool {
 	entry, ok := scope.GetEntry(key)
 	return ok && (entry.Source == cmnvalue.EnvSourceStepEnv || entry.Source == cmnvalue.EnvSourceOutput)
-}
-
-// abortRun stops the run after an untrusted step that Dagu could not end
-// safely (Spec 103, "Isolation"): a process of the restricted user survives, or a
-// git folder changed. The steps that run get a forced stop, and no other step
-// starts.
-func (r *Runner) abortRun(ctx context.Context, plan *Plan, err error) {
-	logger.Error(ctx, "Stopping the run after an untrusted step", tag.Error(err))
-	r.setLastError(err)
-	r.Stop(ctx, plan, cmdutil.ForceTermination(), nil, false)
 }
 
 func (r *Runner) setLastError(err error) {
@@ -1819,7 +1851,7 @@ func isReady(ctx context.Context, plan *Plan, node *Node) bool {
 	return true
 }
 
-func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, extraEnvs map[string]string) error {
+func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, extraEnvs map[string]string, progressCh chan ProgressUpdate) error {
 	defer node.Finish()
 
 	// A handler reports on the run, so it reads outputs stored masked as they
@@ -1855,6 +1887,9 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 	}
 
 	node.SetStatus(ir.NodeRunning)
+	// The start is reported before the handler runs, as a step's is, so a
+	// handler on a worker is known to run before it uses the coordinator.
+	r.report(ctx, progressCh, node)
 
 	if err := r.stepExecutor.Execute(ctx, node); err != nil {
 		node.SetStatus(ir.NodeFailed)
@@ -2060,6 +2095,16 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	}
 
 	shouldRetry = node.retryPolicy.ShouldRetry(exitCode)
+	// An agent attempt that ended auth_required is never retried: a new
+	// attempt with the same credential cannot succeed (Spec 091).
+	if agentErr, ok := executor.AsAgentError(execErr); ok && agentErr.Kind == ir.AgentKindAuthRequired {
+		shouldRetry = false
+	}
+	// An attempt that may have changed something it could not confirm is
+	// never retried: a new attempt could make the change twice.
+	if executor.IsUnsettled(execErr) || node.State().Unsettled {
+		shouldRetry = false
+	}
 	logger.Debug(ctx, "Checking retry policy",
 		tag.ExitCode(exitCode),
 		slog.Any("allowed-codes", node.retryPolicy.ExitCodes),
@@ -2337,10 +2382,9 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		}
 		r.setLastError(execErr)
 
-	case r.runDeadlineEnded(ctx) && !errors.Is(execErr, untrusted.ErrRunAborted):
+	case r.runDeadlineEnded(ctx):
 		// The run's deadline passed (non-context error case), so the step
-		// is not retried and the deadline is the run's error. A step that
-		// broke its isolation still fails.
+		// is not retried and the deadline is the run's error.
 		logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
 		node.SetStatus(ir.NodeAborted)
 		r.recordDeadline(ctx)
@@ -2392,6 +2436,10 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
 func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error) bool {
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || errors.Is(execErr, context.DeadlineExceeded) || isMaskedRead(execErr) {
+		return false
+	}
+	// A repeat is another attempt, which an unsettled failure never gets.
+	if executor.IsUnsettled(execErr) || node.State().Unsettled {
 		return false
 	}
 
@@ -2469,14 +2517,8 @@ func (r *Runner) reloadNodeOutputs(ctx context.Context, node *Node) context.Cont
 
 // evalRepeatCondition evaluates the node's repeat condition. One that runs a
 // command takes the outcome the condition override scripts for the node's
-// latest execution, when it scripts one. It first waits for the end of an
-// isolated untrusted step of the run.
+// latest execution, when it scripts one.
 func (r *Runner) evalRepeatCondition(ctx context.Context, shell []string, node *Node, c *ir.Condition) error {
-	leaveGate, err := enterTrustedGate(ctx, node)
-	if err != nil {
-		return err
-	}
-	defer leaveGate()
 	var scripted *bool
 	if r.conditions != nil {
 		scripted = r.conditions.RepeatCondition(node.Step())
@@ -2657,8 +2699,9 @@ func waitForExecution(ctx context.Context, duration time.Duration) bool {
 // working_dir does not resolve step references.
 func NewPlanEnv(ctx context.Context, step ir.Step, plan *Plan) Env {
 	env := NewEnv(ctx, step)
-	maps.Copy(env.StepMap, planStepInfos(ctx, plan.Nodes()))
-	return env
+	nodes := plan.Nodes()
+	maps.Copy(env.StepMap, planStepInfos(ctx, nodes))
+	return withPromptProducerSteps(ctx, env, plan, nodes)
 }
 
 // NewPlanEnvWithError is NewPlanEnv with strict working_dir resolution. It
@@ -2668,16 +2711,73 @@ func NewPlanEnvWithError(ctx context.Context, step ir.Step, plan *Plan) (Env, er
 	if err != nil {
 		return Env{}, err
 	}
-	maps.Copy(env.StepMap, planStepInfos(ctx, plan.Nodes()))
-	return env, nil
+	nodes := plan.Nodes()
+	maps.Copy(env.StepMap, planStepInfos(ctx, nodes))
+	return withPromptProducerSteps(ctx, env, plan, nodes), nil
 }
 
 func NewPlanEnvForNode(ctx context.Context, node *Node, plan *Plan) Env {
-	return newEnvWithSteps(ctx, node.Step(), planStepInfos(ctx, planPredecessorNodes(plan, node)))
+	nodes := planPredecessorNodes(plan, node)
+	env := newEnvWithSteps(ctx, node.Step(), planStepInfos(ctx, nodes))
+	return withPromptProducerSteps(ctx, env, plan, nodes)
 }
 
 func NewPlanEnvForNodeWithError(ctx context.Context, node *Node, plan *Plan) (Env, error) {
-	return newEnvWithStepsStrict(ctx, node.Step(), planStepInfos(ctx, planPredecessorNodes(plan, node)))
+	nodes := planPredecessorNodes(plan, node)
+	env, err := newEnvWithStepsStrict(ctx, node.Step(), planStepInfos(ctx, nodes))
+	if err != nil {
+		return Env{}, err
+	}
+	return withPromptProducerSteps(ctx, env, plan, nodes), nil
+}
+
+// withPromptProducerSteps captures the declarations in the current execution
+// plan, not nested bodies that belong to other foreach items. A foreach
+// executor passes its enclosing scope into its item context.
+func withPromptProducerSteps(ctx context.Context, env Env, plan *Plan, valueNodes []*Node) Env {
+	if plan == nil || !usesHarnessPromptFiles(env.Step) {
+		return env
+	}
+	producers := make(map[string]ir.Step)
+	if env.ForeachItem != "" {
+		if parent, ok := LookupEnv(ctx); ok {
+			maps.Copy(producers, parent.promptProducerSteps)
+		}
+	}
+	// Keep an inherited declaration whenever its value survives in StepMap.
+	// An unrelated inner step can share an ID but cannot change the identity
+	// of the enclosing producer that supplied the value.
+	for _, node := range plan.Nodes() {
+		step := node.Step()
+		if step.ID == "" {
+			continue
+		}
+		if _, inherited := producers[step.ID]; inherited {
+			if _, available := env.StepMap[step.ID]; available {
+				continue
+			}
+		}
+		producers[step.ID] = step
+	}
+	// Overlay declarations in exactly the same order as planStepInfos:
+	// only nodes that supplied actual values can replace inherited values.
+	for _, node := range valueNodes {
+		step := node.Step()
+		if step.ID != "" {
+			producers[step.ID] = step
+		}
+	}
+	env.promptProducerSteps = producers
+	return env
+}
+
+// usesHarnessPromptFiles reports whether step, or a foreach body at any depth
+// below it, reads prompt files.
+func usesHarnessPromptFiles(step ir.Step) bool {
+	if len(step.HarnessPromptFiles) > 0 {
+		return true
+	}
+	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, usesHarnessPromptFiles)
 }
 
 // planStepInfos returns the inherited step references overlaid with the

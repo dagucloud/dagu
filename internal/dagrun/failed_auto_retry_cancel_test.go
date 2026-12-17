@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -63,5 +63,15 @@ func TestFailedAutoRetryCancelEligibilityOf(t *testing.T) {
 		status := *base
 		status.Status = ir.Succeeded
 		assert.Equal(t, FailedAutoRetryCancelNotPending, FailedAutoRetryCancelEligibilityOf(&status))
+	})
+
+	t.Run("UnsettledFailureNotPending", func(t *testing.T) {
+		t.Parallel()
+		status := *base
+		status.Nodes = []*ir.Node{
+			{Step: ir.Step{Name: "act"}, Status: ir.NodeFailed, Unsettled: true},
+		}
+		assert.Equal(t, FailedAutoRetryCancelNotPending, FailedAutoRetryCancelEligibilityOf(&status))
+		assert.False(t, CanCancelFailedAutoRetryPendingRun(&status))
 	})
 }

@@ -6,25 +6,21 @@
     "frontendDist": "../splash"
   },
   "app": {
-    "windows": [
-      {
-        "title": "Dagu",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 800,
-        "minHeight": 600,
-        "center": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": "default-src 'self'"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": ""
     }
   },
   "bundle": {
     "active": true,
     "targets": ["app", "dmg", "nsis", "appimage"],
     "publisher": "Dagu",
-    "copyright": "Copyright (C) 2026 Yota Hamada",
+    "copyright": "Copyright The Dagu Authors",
     "license": "GPL-3.0-or-later",
     "homepage": "https://dagu.sh",
     "category": "DeveloperTool",
@@ -44,7 +40,9 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "languages": ["English", "Japanese", "SimpChinese", "German", "French"],
+        "installerHooks": "../packaging/windows/hooks.nsh"
       }
     }
   }

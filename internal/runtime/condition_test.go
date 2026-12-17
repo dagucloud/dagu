@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -685,7 +686,7 @@ func TestEvalConditions_CommandCheckInterrupted(t *testing.T) {
 
 	t.Run("DirectCanceledMidCommand", func(t *testing.T) {
 		script := filepath.Join(t.TempDir(), "sleep.sh")
-		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nsleep 30\n"), 0o755))
+		writeExecutable(t, script, "#!/bin/sh\nsleep 30\n")
 
 		ctx, cancel := context.WithCancel(newTestContext())
 		go func() {
@@ -771,4 +772,38 @@ func TestEvalConditionsExpectedAnyNotMetMessage(t *testing.T) {
 	require.Contains(t, err.Error(), `"num:>=${env.SECRET_THRESHOLD}"`)
 	require.Contains(t, err.Error(), `"done"`)
 	require.NotContains(t, err.Error(), "0.8")
+}
+
+func TestEvalConditions_ValueMatchEvalDoesNotExecuteVariableCommands(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	dir := t.TempDir()
+	backtickMarker := filepath.Join(dir, "dagu-eval-backtick")
+	subshellMarker := filepath.Join(dir, "dagu-eval-subshell")
+
+	ctx := newTestContext()
+	env := runtime.GetEnv(ctx)
+	env.Scope = env.Scope.
+		WithEntry("WEBHOOK_PAYLOAD", fmt.Sprintf("`touch %q`", backtickMarker), cmnvalue.EnvSourceDAGEnv).
+		WithEntry("SUBSHELL_PAYLOAD", fmt.Sprintf("$(touch %q)", subshellMarker), cmnvalue.EnvSourceDAGEnv)
+	ctx = runtime.WithEnv(ctx, env)
+
+	rawCases := []string{
+		"$WEBHOOK_PAYLOAD",
+		"${SUBSHELL_PAYLOAD}",
+		"`printf '%s' \"$WEBHOOK_PAYLOAD\"`",
+		`$(printf '%s' "$SUBSHELL_PAYLOAD")`,
+		"`printf '%s' \"${SUBSHELL_PAYLOAD}\"`",
+	}
+	for _, raw := range rawCases {
+		err := evalConditions(ctx, []string{"sh"}, []*ir.Condition{{
+			Eval:     raw,
+			Expected: "ok",
+		}})
+		require.ErrorIs(t, err, runtime.ErrConditionNotMet)
+	}
+	require.NoFileExists(t, backtickMarker)
+	require.NoFileExists(t, subshellMarker)
 }

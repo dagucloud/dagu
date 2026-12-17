@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '@/api/v1/schema';
@@ -15,7 +15,8 @@ import {
 } from '@/components/ui/select';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useCanViewAuditLogs } from '@/contexts/AuthContext';
+import { useCanViewAuditLogs } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
 import {
@@ -393,8 +394,6 @@ export default function AuditLogsPage() {
 
       try {
         setIsLoading(true);
-        const token = localStorage.getItem(TOKEN_KEY);
-
         const params = new URLSearchParams();
         params.set('remoteNode', remoteNode);
         if (category && category !== 'all') params.set('category', category);
@@ -421,9 +420,7 @@ export default function AuditLogsPage() {
         const response = await fetch(
           `${config.apiURL}/audit?${params.toString()}`,
           {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
+            headers: getSessionHeaders(),
           }
         );
 
@@ -1142,9 +1139,9 @@ export default function AuditLogsPage() {
                       <div className="break-all text-xs font-medium">
                         {entry.username || '—'}
                       </div>
-                      {entry.workspace ? (
+                      {entry.project || entry.workspace ? (
                         <div className="mt-0.5 break-all text-xs text-muted-foreground">
-                          {entry.workspace}
+                          {entry.project || entry.workspace}
                         </div>
                       ) : null}
                     </div>

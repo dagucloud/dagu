@@ -1,18 +1,22 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ProjectState, UserRole } from '@/api/v1/schema';
+import { ProjectSelector } from '@/components/project/ProjectSelector';
+import { useProjects } from '@/contexts/ProjectContext';
 import App from '../App';
 import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
 import userEvent from '@/test/userEvent';
 import { useLocation } from 'react-router-dom';
 import { preloadStaticCatalogs } from '@/test/catalogs';
+import { TOKEN_KEY } from '@/lib/authSession';
 
 preloadStaticCatalogs();
 
@@ -56,8 +60,10 @@ vi.mock('../layouts/Layout', () => ({
     const license = useLicense();
     const { selectRemoteNode } = React.useContext(AppBarContext);
     const overlay = useWorkflowOverlay();
+    const { enabled: projectsEnabled } = useProjects();
     return (
       <main>
+        {projectsEnabled && <ProjectSelector />}
         <output aria-label="Current license">
           {license.valid ? license.plan : 'unavailable'}
         </output>
@@ -137,7 +143,6 @@ vi.mock('../pages/license', () => ({
     </>
   ),
 }));
-vi.mock('../pages/login', () => ({ default: () => <h1>Login</h1> }));
 vi.mock('../pages/notification-channels', () => ({
   default: () => <h1>Notification Channels</h1>,
 }));
@@ -290,6 +295,48 @@ beforeEach(() => {
       })
     )
   );
+});
+
+it('loads the project picker on the first external login return', async () => {
+  clientGetMock.mockResolvedValue({
+    response: { status: 200 },
+    data: {
+      projects: ['default', 'ops'].map((name) => ({
+        name,
+        displayName: name,
+        createdAt: '2026-01-01T00:00:00Z',
+        state: ProjectState.active,
+        role: UserRole.admin,
+      })),
+    },
+  });
+  vi.mocked(fetch).mockImplementation(async (input) =>
+    Response.json(
+      String(input).endsWith('/auth/me')
+        ? { user: { username: 'oidc-admin', role: UserRole.admin } }
+        : { remoteNodes: [], type: 'object', properties: {} }
+    )
+  );
+
+  window.history.pushState(
+    { usr: { from: { pathname: '/home' } } },
+    '',
+    '/login#token=callback-token'
+  );
+  render(
+    <App
+      config={makeConfig({
+        authMode: 'builtin',
+        oidcEnabled: true,
+        projectsEnabled: true,
+      })}
+    />
+  );
+
+  const picker = await screen.findByRole('combobox', { name: 'Project' });
+  await userEvent.click(picker);
+  expect(screen.getByRole('option', { name: 'ops' })).toBeVisible();
+  expect(window.location.hash).toBe('');
 });
 
 describe('App document title', () => {
@@ -528,5 +575,70 @@ describe('App license routing', () => {
     expect(screen.getByRole('button', { name: 'Reload' })).toBeVisible();
 
     consoleError.mockRestore();
+  });
+});
+
+// Only an admin can list the remote nodes kept on the server; for anyone
+// else the node selector keeps the nodes of the server configuration.
+describe('App remote node names', () => {
+  it.each([
+    { role: UserRole.admin, listed: true },
+    { role: UserRole.developer, listed: false },
+  ])('lists them for a $role: $listed', async ({ role, listed }) => {
+    localStorage.setItem(TOKEN_KEY, 'token');
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      Response.json(
+        String(input).endsWith('/auth/me')
+          ? { user: { id: 'u1', username: 'u1', role } }
+          : { remoteNodes: [], type: 'object', properties: {} }
+      )
+    );
+
+    renderAt('/home', makeConfig({ authMode: 'builtin' }));
+
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(([input]) => String(input).endsWith('/auth/me'))
+      ).toBe(true)
+    );
+    const remoteNodeLists = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([input]) =>
+          String(input).includes('/remote-nodes')
+        );
+    if (listed) {
+      await waitFor(() => expect(remoteNodeLists()).toHaveLength(1));
+    } else {
+      await screen.findByRole('heading', { name: 'Home' });
+      expect(remoteNodeLists()).toHaveLength(0);
+    }
+  });
+});
+
+describe('App in a desktop session', () => {
+  afterEach(() => {
+    vi.stubGlobal('daguDesktop', undefined);
+  });
+
+  // The window offers no remote node, even one that the browser selected.
+  it('keeps every request on the local node', async () => {
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+    });
+    localStorage.setItem('dagu-selected-remote-node', 'remote');
+
+    renderAt('/home', makeConfig({ remoteNodes: 'local,remote' }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Select remote' })
+    );
+
+    await waitFor(() => expect(clientGetMock).toHaveBeenCalled());
+    for (const [, init] of clientGetMock.mock.calls) {
+      expect(init?.params?.query?.remoteNode).toBe('local');
+    }
   });
 });

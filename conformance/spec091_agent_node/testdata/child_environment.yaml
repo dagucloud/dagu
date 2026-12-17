@@ -1,0 +1,30 @@
+# The parent passes the value of its secret TOKEN to a local child in the
+# param FORWARDED. The agent.run step of the child must not get it.
+working_dir: .
+secrets:
+  - name: TOKEN
+    provider: env
+    key: SPEC091_TOKEN
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: child-review
+      params:
+        - FORWARDED: ${TOKEN}
+
+---
+name: child-review
+working_dir: .
+labels: [workspace=ops]
+params:
+  - FORWARDED: ""
+llm:
+  connection: anthropic-main
+  model: claude-sonnet-4-6
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      prompt: quiet

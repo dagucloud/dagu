@@ -1,0 +1,158 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { CONNECTION_PROPERTY } from '@/features/dags/components/dag-editor/connectionSchema';
+import type { CliProvider } from '@/lib/cliProviders';
+import type { ModelDefaults, StepView } from '../contracts';
+import { stepValueMerged } from '../doc';
+import { aiActionOf } from '../inspector/sections/ai/sections';
+import {
+  MODEL_PROPERTY,
+  PROVIDER_PROPERTY,
+  stepCli,
+} from '../inspector/widgets/modelStep';
+import {
+  NO_SHARED_GROUPS,
+  sharedGroups,
+  skillEntries,
+  stepSource,
+  toolEntries,
+} from './slotEntries';
+import type { AiStepFacts, SlotEntry, StepModelFacts } from './types';
+
+/** The keys of a chat step's `with` that are not keys of its `llm` block. */
+const MESSAGE_KEYS = ['prompt', 'messages'];
+const MERGE_KEY = '<<';
+
+type Values = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Values {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** The model of an `llm` block: its single model, or its model list. */
+function modelOf(llm: Values): StepModelFacts {
+  const list = llm[MODEL_PROPERTY];
+  const connection = text(llm[CONNECTION_PROPERTY]);
+  if (!Array.isArray(list)) {
+    return {
+      name: text(list),
+      via: connection || text(llm[PROVIDER_PROPERTY]),
+      more: 0,
+    };
+  }
+  const first: Values = isRecord(list[0]) ? list[0] : {};
+  return {
+    name: text(first.name),
+    via: text(first[CONNECTION_PROPERTY]) || text(first[PROVIDER_PROPERTY]),
+    more: Math.max(0, list.length - 1),
+  };
+}
+
+/**
+ * The `llm` block that a chat step runs with (Spec 093 Keys). A step with
+ * no key besides its messages takes the whole block of the DAG. A step
+ * with its own keys replaces that block; it takes only the DAG's
+ * connection when it names no provider and no model list, and the DAG's
+ * model when it names none and runs on that connection.
+ */
+function chatLlm(values: Values, dag: Values | undefined): Values {
+  const own = Object.fromEntries(
+    Object.entries(values).filter(([key]) => !MESSAGE_KEYS.includes(key))
+  );
+  if (Object.keys(own).length === 0) return dag ?? {};
+  const inherits =
+    !text(own[CONNECTION_PROPERTY]) &&
+    !text(own[PROVIDER_PROPERTY]) &&
+    !Array.isArray(own[MODEL_PROPERTY]);
+  const connection = inherits
+    ? text(dag?.[CONNECTION_PROPERTY])
+    : text(own[CONNECTION_PROPERTY]);
+  const sameConnection =
+    connection !== '' && connection === text(dag?.[CONNECTION_PROPERTY]);
+  return {
+    ...own,
+    [CONNECTION_PROPERTY]: connection,
+    [MODEL_PROPERTY]:
+      !text(own[MODEL_PROPERTY]) && sameConnection
+        ? dag?.[MODEL_PROPERTY]
+        : own[MODEL_PROPERTY],
+  };
+}
+
+/**
+ * The model of an agent step (Spec 093 Keys). A step with no `connection`
+ * key takes the DAG's `llm.connection` when cli, the built-in CLI that it
+ * runs, has an adapter, and a step with no `model` key on that connection
+ * takes `llm.model`.
+ */
+function agentModel(
+  values: Values,
+  defaults: ModelDefaults | undefined,
+  cli: CliProvider | undefined
+): StepModelFacts {
+  const provider = text(values[PROVIDER_PROPERTY]);
+  const dag = defaults?.llm?.connection ?? '';
+  const adapter = (cli?.protocols.length ?? 0) > 0;
+  const connection =
+    values[CONNECTION_PROPERTY] === undefined && adapter
+      ? dag
+      : text(values[CONNECTION_PROPERTY]);
+  const model =
+    values[MODEL_PROPERTY] === undefined &&
+    connection !== '' &&
+    connection === dag
+      ? (defaults?.llm?.model ?? '')
+      : text(values[MODEL_PROPERTY]);
+  return { name: model, via: connection || provider, more: 0 };
+}
+
+/**
+ * What the slots of a chat or agent step show, or undefined for a step of
+ * another action. It reads the step and the DAG's `llm` block as the loader
+ * does with clis, the built-in CLIs, without the defaults of the project,
+ * which only the server knows. With `docText`, the YAML of the DAG, the
+ * merge keys of the step apply, a step whose YAML gives no map has no
+ * slots, and an entry that YAML nodes share points at the notice of its
+ * group in the form.
+ */
+export function readAiFacts(
+  step: StepView,
+  defaults: ModelDefaults | undefined,
+  clis: readonly CliProvider[] | undefined,
+  docText?: string
+): AiStepFacts | undefined {
+  const action = aiActionOf(step);
+  if (!action || step.broken !== undefined) return undefined;
+  // The loader applies the merge keys of the step.
+  const entry =
+    docText !== undefined && stepSource(docText, step).includes(MERGE_KEY)
+      ? stepValueMerged(docText, step.key)
+      : step.value;
+  if (entry === null) return undefined;
+  const values = isRecord(entry.with) ? entry.with : {};
+  const dag = defaults?.llm?.block;
+  const llm = action === 'chat.completion' ? chatLlm(values, dag) : values;
+  const inherited = dag !== undefined && llm === dag;
+  // An entry of the DAG's block is no field of the step.
+  const own = (entries: SlotEntry[]) =>
+    inherited ? entries.map(({ kind, name }) => ({ kind, name })) : entries;
+  const shared =
+    inherited || docText === undefined
+      ? NO_SHARED_GROUPS
+      : sharedGroups(step, docText, action, values);
+  const cli = stepCli(action, values[PROVIDER_PROPERTY], clis, defaults);
+  return {
+    model:
+      action === 'chat.completion'
+        ? modelOf(llm)
+        : agentModel(values, defaults, cli),
+    tools: own(toolEntries(action, llm, shared, cli)),
+    skills: own(skillEntries(llm, shared)),
+    inherited,
+  };
+}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -65,7 +65,6 @@ func (a *API) ImportConnection(ctx context.Context, request api.ImportConnection
 	if err != nil {
 		return nil, importError(err)
 	}
-	a.attentionChanged()
 	resp, err := a.connectionResponse(ctx, result.Connection)
 	details := connectionAuditDetails(result.Connection)
 	details["account"] = valueOf(resp.Account)

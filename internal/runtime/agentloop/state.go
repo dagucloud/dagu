@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package agentloop implements the decision layer of an agent DAG: the
@@ -63,7 +63,7 @@ type PendingAction struct {
 	ToolName   string `json:"toolName"`
 	Step       string `json:"step"`
 	// Question is the text put to a person, set when the pending action is a
-	// question the agent asked.
+	// question the agent asked whose answer is kept for reuse.
 	Question string `json:"question,omitempty"`
 }
 
@@ -234,9 +234,16 @@ func (s *State) PriorAnswer(question string) (string, bool) {
 	return answer, ok
 }
 
-// QuestionCount reports how many questions have been answered so far.
+// QuestionCount reports how many questions the run has put to a person,
+// including those whose answer is not kept.
 func (s *State) QuestionCount() int {
-	return len(s.Answers)
+	count := 0
+	for _, e := range s.Events {
+		if e.Kind == EventAskUser {
+			count++
+		}
+	}
+	return count
 }
 
 // RecordEvent appends an entry to the decision timeline, stamping it with the

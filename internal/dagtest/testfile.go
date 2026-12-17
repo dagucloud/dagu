@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest
@@ -35,6 +35,21 @@ type File struct {
 	data []byte
 }
 
+// ChildCase is the mocks and real steps of one child DAG, as written.
+type ChildCase struct {
+	// Mocks lists the mocked child steps by the key as written, in file order.
+	Mocks []ChildMock
+	// Real lists the keys of the child steps that run their real action.
+	Real []string
+}
+
+// ChildMock is the mock of one child step.
+type ChildMock struct {
+	// Step is the key of the child step as written.
+	Step string
+	mock mockSpec
+}
+
 // Case is one case of a test file, with the file's fields merged in.
 type Case struct {
 	// Name is the case's name, unique inside its file.
@@ -63,6 +78,10 @@ type Case struct {
 	Steps map[string]Script
 	// Handlers holds the same for lifecycle handlers, by handler type.
 	Handlers map[ir.HandlerType]Script
+	// Children holds how the case handles the steps of the child DAGs it runs
+	// for real, by the key of the calling step as written. The child DAG is
+	// not resolved here.
+	Children map[string]ChildCase
 	// DefaultMocked lists the labels of the steps and handlers the default
 	// mock applies to, whether or not a run reaches them: steps in DAG
 	// order, then handlers.

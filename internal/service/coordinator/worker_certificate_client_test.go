@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -11,7 +11,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"fmt"
 	"io"
 	"math/big"
 	"strings"
@@ -29,6 +28,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -117,7 +117,7 @@ func TestNewWorkerClient(t *testing.T) {
 	t.Parallel()
 	server := startPeerTLSServer(t, certHosts)
 	other := startPeerTLSServer(t, certHosts)
-	unreachable := fmt.Sprintf("127.0.0.1:%d", closedPort(t))
+	unreachable := nettest.RefusedAddr
 	key, cert, _ := server.enrolled(t)
 	config := workerCertConfig(server, key, cert)
 

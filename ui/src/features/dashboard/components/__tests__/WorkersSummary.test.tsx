@@ -1,8 +1,9 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import {
   PlaintextReason,
@@ -12,6 +13,10 @@ import {
   type components,
 } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import WorkersSummary from '../WorkersSummary';
@@ -46,15 +51,46 @@ function worker(
   };
 }
 
-function renderSummary(workers: Worker[]) {
+function renderSummary(workers: Worker[], isLoading = false) {
   return render(
     <ConfigContext.Provider value={{ version: '2.28.0' } as Config}>
       <UserPreferencesProvider>
         <I18nProvider>
-          <WorkersSummary workers={workers} isLoading={false} />
+          <WorkersSummary workers={workers} isLoading={isLoading} />
         </I18nProvider>
       </UserPreferencesProvider>
     </ConfigContext.Provider>
+  );
+}
+
+function Where() {
+  const location = useLocation();
+  return (
+    <output data-testid="where">{location.pathname + location.search}</output>
+  );
+}
+
+// Renders the list on a page of the default project while projects are on.
+function renderInProject(workers: Worker[]) {
+  const projects = {
+    enabled: true,
+    loaded: true,
+    project: 'default',
+    projects: [],
+  } as unknown as ProjectContextValue;
+  return render(
+    <MemoryRouter initialEntries={['/system-status']}>
+      <ConfigContext.Provider value={{ version: '2.28.0' } as Config}>
+        <ProjectContext.Provider value={projects}>
+          <UserPreferencesProvider>
+            <I18nProvider>
+              <WorkersSummary workers={workers} isLoading={false} />
+              <Where />
+            </I18nProvider>
+          </UserPreferencesProvider>
+        </ProjectContext.Provider>
+      </ConfigContext.Provider>
+    </MemoryRouter>
   );
 }
 
@@ -96,6 +132,14 @@ describe('WorkersSummary', () => {
     expect(screen.queryByText(/on an older version/)).not.toBeInTheDocument();
   });
 
+  // Zero counts before the first read would pass for measured ones.
+  it('leaves the counts out until the list is read', () => {
+    renderSummary([], true);
+
+    expect(screen.getByText('Loading workers...')).toBeInTheDocument();
+    expect(screen.queryByText('pollers')).not.toBeInTheDocument();
+  });
+
   it('shows how each worker connects', () => {
     renderSummary([
       { ...worker({}), connection: WorkerConnection.certificate },
@@ -135,6 +179,68 @@ describe('WorkersSummary', () => {
     expectConnection('Remove peer.insecure: true to use TLS');
     expectConnection(/older version/);
     expectConnection('Upgrade it to use TLS');
+  });
+
+  // A worker older than projects takes only the default project's runs, so
+  // the runs of other projects wait for another worker.
+  it('marks a worker that gets only default-project runs', () => {
+    renderSummary([
+      { ...worker({}), defaultProjectOnly: true },
+      { ...worker({}), id: 'worker-2' },
+    ]);
+
+    expect(
+      screen.getAllByText('gets only default-project runs')
+    ).toHaveLength(1);
+  });
+
+  // Workers run the tasks of every project, so a task names its project and
+  // opens its run there, not in the page's project.
+  it('opens the run of a task in its project', () => {
+    renderInProject([
+      {
+        ...worker({}),
+        runningTasks: [
+          {
+            dagName: 'etl',
+            dagRunId: 'run-weather',
+            project: 'weather',
+            startedAt: new Date().toISOString(),
+          },
+          {
+            dagName: 'etl',
+            dagRunId: 'run-default',
+            project: 'default',
+            startedAt: new Date().toISOString(),
+          },
+        ],
+      },
+    ]);
+    fireEvent.click(screen.getByText('worker-1'));
+
+    expect(screen.getAllByText('weather')).toHaveLength(1);
+    fireEvent.click(screen.getByText('run-weather'));
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      '/dags/etl?remoteNode=local&run=run-weather&project=weather'
+    );
+
+    fireEvent.click(screen.getByText('run-default'));
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      /^\/dags\/etl\?remoteNode=local&run=run-default$/
+    );
+
+    // A new tab keeps the task's project too.
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      fireEvent.click(screen.getByText('run-weather'), { metaKey: true });
+      expect(open).toHaveBeenCalledWith(
+        '/dags/etl?remoteNode=local&run=run-weather&project=weather',
+        '_blank',
+        'noopener'
+      );
+    } finally {
+      open.mockRestore();
+    }
   });
 
   // Only a worker takes an invite, so a worker without a TLS source is told

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package command
@@ -26,7 +26,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 var errNoCommandSpecified = fmt.Errorf("no command specified")
@@ -66,11 +65,6 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		defer func() {
 			_ = fileutil.Remove(scriptFile)
 		}()
-		// The restricted user reads the script and cannot write it (Spec 103,
-		// "Isolation", rule 6).
-		if err := untrusted.FromContext(ctx).ShareReadOnly(scriptFile); err != nil {
-			return err
-		}
 	}
 	// Wrap stderr with a tailing writer so we can include recent
 	// stderr output (rolling, up to limit) in error messages.
@@ -95,7 +89,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		stdin, err := runtime.OpenStepFile(ctx, stdinPath, os.O_RDONLY, 0)
+		stdin, err := os.Open(stdinPath) // #nosec G304 -- the path comes from the workflow.
 		if err != nil {
 			return fmt.Errorf("failed to open stdin file %q: %w", stdinPath, err)
 		}
@@ -115,7 +109,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		e.mu.Unlock()
 		return errStoppedBeforeStart
 	}
-	process, err := untrusted.StartManagedProcess(ctx, cmd)
+	process, err := cmdutil.StartManagedProcess(cmd)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
 		e.mu.Unlock()
@@ -172,10 +166,6 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		return nil
 	}
 }
-
-// RunsUntrusted implements executor.UntrustedRunner: Run starts the process
-// through untrusted.StartManagedProcess.
-func (*commandExecutor) RunsUntrusted() {}
 
 func (e *commandExecutor) SetStdout(out io.Writer) {
 	e.config.Stdout = out

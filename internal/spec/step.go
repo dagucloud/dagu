@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
@@ -139,6 +140,10 @@ type step struct {
 	// Requires explicit type: chat.
 	LLM *llmConfig `yaml:"llm,omitempty"`
 
+	// AgentRun carries an agent.run action to the build of the step. Only the
+	// normalization of the action sets it; a YAML value cannot fill it.
+	AgentRun *agentRunDraft `yaml:"agent_run,omitempty"`
+
 	// Messages contains the session messages for chat steps.
 	// Only valid when type is "chat".
 	Messages []llmMessage `yaml:"messages,omitempty"`
@@ -148,9 +153,6 @@ type step struct {
 
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `yaml:"secrets,omitempty"`
-	// Untrusted marks a step that runs code that an agent wrote or controls
-	// (Spec 103).
-	Untrusted *bool `yaml:"untrusted,omitempty"`
 
 	// Router configuration (type: router)
 	// Value is the expression to evaluate for routing
@@ -164,6 +166,9 @@ type step struct {
 	parsedOutputCached bool
 	outputsSet         bool
 	inputsSet          bool
+	// outputSchemaSet reports that the step has the key output_schema, null
+	// included.
+	outputSchemaSet bool
 	// stepDefaults holds the defaults applied to the step, or nil.
 	stepDefaults *defaults
 }
@@ -314,6 +319,9 @@ type llmConfig struct {
 	// String example: "gpt-4o"
 	// Array example: [{provider: openai, name: gpt-4o}, {provider: anthropic, name: claude-sonnet-4-6}]
 	Model types.ModelValue `yaml:"model,omitempty"`
+	// Connection is the model connection that serves Model, in place of
+	// Provider, BaseURL, and APIKeyName. Only chat.completion takes it.
+	Connection string `yaml:"connection,omitempty"`
 	// System is the default system prompt for sessions.
 	System string `yaml:"system,omitempty"`
 	// Temperature controls randomness (0.0-2.0).
@@ -368,6 +376,9 @@ type llmConfig struct {
 	// MaxFileChars bounds the text of all the Files together, in characters
 	// (default: 1,000,000).
 	MaxFileChars *int `yaml:"max_file_chars,omitempty"`
+	// MCPServers names the MCP servers of a chat.completion step. The
+	// loader parses the raw value.
+	MCPServers any `yaml:"mcp_servers,omitempty"`
 }
 
 // llmMessage defines a message in the LLM session.
@@ -643,8 +654,20 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 		return nil, err
 	}
 
+	// An agent.run step compiles to the step of its engine, and keeps the
+	// compiled form.
+	var agentRun *ir.AgentRun
+	if s.AgentRun != nil {
+		compiled, run, err := compileAgentRun(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		s, agentRun = compiled, run
+	}
+
 	result := &ir.Step{
 		ExecutorConfig: ir.ExecutorConfig{Config: make(map[string]any)},
+		AgentRun:       agentRun,
 	}
 
 	// Run the transformer pipeline
@@ -653,13 +676,14 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	actionErrs, stop := runStepActionStages(ctx, s, result)
 	errs = append(errs, actionErrs...)
 	if stop {
-		return nil, errs
+		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
 
 	// Final validators run after the executor type is determined
 	// Capabilities-based validators handle all execution type conflicts
 	errs = append(errs, runStepValidationStages(result)...)
 	errs = append(errs, buildStepTrust(s, result)...)
+	errs = append(errs, checkHarnessConnections(ctx, result)...)
 
 	// Validate executor config against registered schema
 	// Only validate when config has actual values (not just initialized as empty map)
@@ -677,7 +701,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	deriveCapturedStepOutputs(result)
 
 	if len(errs) > 0 {
-		return nil, errs
+		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
 
 	return result, nil
@@ -1200,9 +1224,10 @@ var stdoutOutputsConfigFields = map[string]struct{}{
 var declaredOutputNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 var declaredOutputFields = map[string]struct{}{
-	"name": {},
-	"type": {},
-	"path": {},
+	"name":    {},
+	"type":    {},
+	"path":    {},
+	"display": {},
 }
 
 func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
@@ -1281,10 +1306,23 @@ func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
 			outputType = ""
 		}
 
+		var display string
+		if rawDisplay, ok := obj["display"]; ok {
+			str, ok := rawDisplay.(string)
+			if !ok || str != ir.StepDeclaredOutputDisplayLink {
+				return nil, fmt.Errorf("outputs[%d]: display must be %q", idx, ir.StepDeclaredOutputDisplayLink)
+			}
+			if outputType != ir.StepDeclaredOutputTypeString {
+				return nil, fmt.Errorf("outputs[%d]: display requires a string value output", idx)
+			}
+			display = str
+		}
+
 		result = append(result, ir.StepOutputDeclaration{
-			Name: name,
-			Type: outputType,
-			Path: outputPath,
+			Name:    name,
+			Type:    outputType,
+			Path:    outputPath,
+			Display: display,
 		})
 	}
 	return result, nil
@@ -2109,10 +2147,19 @@ func validateLLM(result *ir.Step) error {
 
 	// When Models array is used, Provider/Model fields are derived from the first entry
 	hasModels := len(result.LLM.Models) > 0
+	// A chat step on a connection, its own or the DAG's, needs no provider
+	// (Spec 093 "Keys").
+	connection := ""
+	if result.ExecutorConfig.Type == ir.ExecutorTypeChat {
+		connection = result.LLM.Connection
+	}
 
 	if !hasModels {
+		if connection != "" && result.LLM.Model == "" {
+			return ir.NewValidationError("llm.model", nil, missingConnectionModel(connection))
+		}
 		// Single model config (legacy): require both provider and model
-		if result.LLM.Provider == "" {
+		if connection == "" && result.LLM.Provider == "" {
 			return ir.NewValidationError(
 				"llm.provider",
 				result.LLM.Provider,
@@ -2189,6 +2236,37 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		result.ExecutorConfig.Type = strings.TrimSpace(s.Type)
 	}
 	stepConfig := s.executorConfig()
+	if result.ExecutorConfig.Type == "harness" {
+		if raw, ok := stepConfig["prompt_files"]; ok {
+			files, err := parseHarnessPromptFiles(raw)
+			if err != nil {
+				return err
+			}
+			result.HarnessPromptFiles = files
+			stepConfig = maps.Clone(stepConfig)
+			delete(stepConfig, "prompt_files")
+		}
+		if raw, ok := stepConfig[ir.HarnessMCPServersKey]; ok && result.AgentRun == nil {
+			field := s.executorConfigFieldName() + "." + ir.HarnessMCPServersKey
+			if raw == nil {
+				return ir.NewValidationError(field, nil, fmt.Errorf("%s must be a list of entries, got null", ir.HarnessMCPServersKey))
+			}
+			servers, err := parseMCPServers(raw, field)
+			if err != nil {
+				return err
+			}
+			result.HarnessMCPServers = servers
+			stepConfig = maps.Clone(stepConfig)
+			delete(stepConfig, ir.HarnessMCPServersKey)
+		}
+		if raw, ok := stepConfig["skills"]; ok && result.AgentRun == nil {
+			skills, err := parseHarnessSkillEntries(ctx.buildContext, raw, s.executorConfigFieldName()+".skills")
+			if err != nil {
+				return err
+			}
+			result.HarnessSkills = skills
+		}
+	}
 	maps.Copy(result.ExecutorConfig.Config, stepConfig)
 
 	// Infer type from container field
@@ -2225,7 +2303,7 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 	if result.ExecutorConfig.Type == "redis" && ctx.dag != nil && ctx.dag.Redis != nil {
 		mergeRedisConfig(ctx.dag.Redis, result.ExecutorConfig.Config)
 	}
-	if result.ExecutorConfig.Type == "harness" && ctx.dag != nil && ctx.dag.Harness != nil {
+	if result.ExecutorConfig.Type == "harness" && result.AgentRun == nil && ctx.dag != nil && ctx.dag.Harness != nil {
 		config, inherited := mergeHarnessConfig(ctx.dag.Harness, ctx.dag.Harnesses, stepConfig)
 		result.ExecutorConfig.Config = config
 		// A provider chosen by a variable is unknown here, so the runtime filters
@@ -2267,6 +2345,37 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 	}
 
 	return nil
+}
+
+// parseHarnessPromptFiles consumes the action input before provider defaults
+// and CLI flag aliases are merged.
+func parseHarnessPromptFiles(raw any) ([]string, error) {
+	var values []any
+	switch v := raw.(type) {
+	case []any:
+		values = v
+	case []string:
+		for _, path := range v {
+			values = append(values, path)
+		}
+	}
+	if len(values) == 0 {
+		return nil, ir.NewValidationError("with.prompt_files", raw, fmt.Errorf("must be a non-empty array of file paths"))
+	}
+	files := make([]string, 0, len(values))
+	for i, value := range values {
+		field := fmt.Sprintf("with.prompt_files[%d]", i)
+		path, ok := value.(string)
+		if !ok {
+			return nil, ir.NewValidationError(field, value, fmt.Errorf("must be a string"))
+		}
+		normalized, err := ir.NormalizeHarnessPromptFilePath(path)
+		if err != nil {
+			return nil, ir.NewValidationError(field, value, err)
+		}
+		files = append(files, normalized)
+	}
+	return files, nil
 }
 
 func shouldInferNoopStep(s *step, result *ir.Step) bool {
@@ -2317,7 +2426,7 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 	if effectiveProvider == "" && dagHarness != nil {
 		effectiveProvider = harnessProviderName(dagHarness.Config)
 	}
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		stepConfig = ir.NormalizeBuiltinHarnessFlagKeys(stepConfig)
 	}
 
@@ -2332,16 +2441,21 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 
 	def := defs[effectiveProvider]
 	dagConfig := dagHarness.Config
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		dagConfig = ir.NormalizeBuiltinHarnessFlagKeys(dagConfig)
 	}
 	// Remote ACP agents accept no CLI options, so DAG-level options meant for
 	// other providers are not inherited.
 	remoteACP := def != nil && def.IsRemote()
+	// A DAG-level session would make every ACP step load the same session.
+	acpStep := def != nil && def.Protocol == ir.HarnessProtocolACP
 
 	var inherited []string
 	for key, value := range dagConfig {
 		if remoteACP && key != "provider" && key != "acp_permission" {
+			continue
+		}
+		if acpStep && key == "session" {
 			continue
 		}
 		if _, exists := merged[key]; !exists {
@@ -2715,6 +2829,11 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 		return ir.NewValidationError("llm.skills", nil,
 			fmt.Errorf("skills work only on a chat.completion step"))
 	}
+	if s.LLM != nil && result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+		if err := rejectLLMConnection(s.LLM); err != nil {
+			return err
+		}
+	}
 
 	// Only process LLM for executors that support it
 	if !registry.ExecutorCapabilitiesFor(result.ExecutorConfig.Type).LLM {
@@ -2723,14 +2842,28 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 
 	// If step has no LLM config, inherit from DAG
 	if s.LLM == nil {
-		if ctx.dag != nil && ctx.dag.LLM != nil {
-			result.LLM = ctx.dag.LLM
+		if ctx.dag == nil || ctx.dag.LLM == nil {
+			return nil
 		}
+		if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+			result.LLM = ctx.dag.LLM
+			return nil
+		}
+		llm, err := inheritChatLLM(ctx.dag.LLM)
+		if err != nil {
+			return err
+		}
+		result.LLM = llm
 		return nil
 	}
 
-	// Step has explicit llm: config - use it (full override of DAG-level)
-	cfg, err := llmConfigOf(ctx.buildContext, s.LLM)
+	// Step has explicit llm: config - use it (full override of DAG-level),
+	// except for the connection and model a chat step falls back on.
+	var dagLLM *ir.LLMConfig
+	if ctx.dag != nil && result.ExecutorConfig.Type == ir.ExecutorTypeChat {
+		dagLLM = ctx.dag.LLM
+	}
+	cfg, err := llmConfigOf(ctx.buildContext, s.LLM, dagLLM)
 	if err != nil {
 		return err
 	}
@@ -2745,20 +2878,23 @@ func ParseLLMConfig(data []byte) (*ir.LLMConfig, error) {
 	if err := yaml.UnmarshalWithOptions(data, &cfg, yaml.Strict()); err != nil {
 		return nil, fmt.Errorf("llm: %w", err)
 	}
-	return llmConfigOf(buildContext{}, &cfg)
+	if err := rejectLLMConnection(&cfg); err != nil {
+		return nil, err
+	}
+	return llmConfigOf(buildContext{}, &cfg, nil)
 }
 
 // llmConfigOf checks an llm block and returns the configuration it gives.
-func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
+// dagLLM is the DAG-level llm block that a chat.completion step falls back
+// on for its connection and model, and nil for any other block.
+func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LLMConfig, error) {
 	// Validate provider if specified (for single model config)
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
 	}
-
-	// Model is required when llm config is provided
-	if cfg.Model.IsZero() {
-		return nil, ir.NewValidationError("llm.model", nil,
-			fmt.Errorf("model must be specified when llm config is provided"))
+	connection, err := chatConnection(cfg, dagLLM)
+	if err != nil {
+		return nil, err
 	}
 
 	// Get model string or entries from the parsed value
@@ -2766,14 +2902,25 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
 	var models []ir.ModelEntry
 
 	if cfg.Model.IsArray() {
-		var err error
 		models, err = convertModelEntries(cfg.Model.Entries())
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		modelString = cfg.Model.String()
-		if modelString == "" {
+		// A step on a connection takes llm.model when it is one model and
+		// llm.connection names the same connection (Spec 093 "Keys").
+		if modelString == "" && connection != "" && dagLLM != nil && dagLLM.Connection == connection {
+			if len(dagLLM.Models) > 0 {
+				return nil, ir.NewValidationError("llm.model", nil, connectionBesideList(connection))
+			}
+			modelString = dagLLM.Model
+		}
+		switch {
+		case modelString != "":
+		case connection != "":
+			return nil, ir.NewValidationError("llm.model", nil, missingConnectionModel(connection))
+		default:
 			return nil, ir.NewValidationError("llm.model", cfg.Model.Value(),
 				fmt.Errorf("model must be specified when llm config is provided"))
 		}
@@ -2838,11 +2985,16 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
 	if err := validateToolLimits(cfg); err != nil {
 		return nil, err
 	}
+	mcpServers, err := parseMCPServers(cfg.MCPServers, "llm.mcp_servers")
+	if err != nil {
+		return nil, err
+	}
 
 	return &ir.LLMConfig{
 		Provider:          cfg.Provider,
 		Model:             modelString,
 		Models:            models,
+		Connection:        connection,
 		System:            cfg.System,
 		Temperature:       cfg.Temperature,
 		MaxTokens:         cfg.MaxTokens,
@@ -2858,6 +3010,7 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
 		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
 		Files:             cfg.Files.Values(),
 		MaxFileChars:      cfg.MaxFileChars,
+		MCPServers:        mcpServers,
 
 		MaxTools:           cfg.MaxTools,
 		ToolResultMaxBytes: cfg.ToolResultMaxBytes,
@@ -2975,8 +3128,12 @@ func convertModelEntries(entries []types.ModelEntry) ([]ir.ModelEntry, error) {
 		if err := validateLLMProvider(e.Provider); err != nil {
 			return nil, ir.NewValidationError(fmt.Sprintf("llm.model[%d].provider", i), e.Provider, err)
 		}
+		if err := checkModelEntryConnection(e, i); err != nil {
+			return nil, err
+		}
 		models[i] = ir.ModelEntry{
 			Provider:      e.Provider,
+			Connection:    e.Connection,
 			Name:          e.Name,
 			Temperature:   e.Temperature,
 			MaxTokens:     e.MaxTokens,

@@ -1,10 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
+import { libraryMessages } from '@/pages/library/messages';
+import { skillMessages } from '@/pages/skills/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
+import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -38,9 +43,6 @@ export const baseFrench = {
   'Incident routing': 'Routage des incidents',
   'Open and resolve incidents when workflows fail.':
     'Ouvrir et résoudre des incidents quand des workflows échouent.',
-  'More API keys': 'Plus de clés d’API',
-  'Create API keys beyond the Community limit of two.':
-    'Créer des clés d’API au-delà des deux autorisées par l’édition Community.',
   'License status updated.': 'Statut de la licence mis à jour.',
   Included: 'Inclus',
   'Setup guide': 'Guide de configuration',
@@ -75,6 +77,8 @@ export const baseFrench = {
     'Seuls les administrateurs peuvent modifier ou tester les canaux de commande locale.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'Ce serveur n’exécute pas de commandes locales. Activez permissions.write_dags et permissions.run_dags pour envoyer vers ce canal.',
+  'Set the rules of the selected project.':
+    'Définir les règles du projet sélectionné.',
   'Set Global defaults and workspace overrides.':
     'Définir les valeurs par défaut globales et les surcharges par espace de travail.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -103,10 +107,12 @@ export const baseFrench = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'L’ajout d’un canal n’envoie aucune notification. Configurez une règle pour lancer les envois.',
   'Go to Rules': 'Aller aux règles',
-  'Choose where workflow updates go and when they are sent.':
-    'Choisir où envoyer les notifications des workflows, et à quel moment.',
+  'Choose where this server sends workflow updates, and when.':
+    'Choisir où ce serveur envoie les notifications des workflows, et à quel moment.',
   'Applies to': 'S’applique à',
   'Global defaults': 'Valeurs par défaut globales',
+  'Used unless a workflow has its own rules.':
+    'Utilisées sauf si un workflow a ses propres règles.',
   'Used unless a workspace or workflow has its own rules.':
     'Utilisées sauf si un espace de travail ou un workflow a ses propres règles.',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -158,6 +164,7 @@ export const baseFrench = {
   'All changes saved': 'Toutes les modifications sont enregistrées',
   'Rules take effect after saving.':
     'Les règles s’appliquent après l’enregistrement.',
+  'Project rules saved': 'Règles du projet enregistrées',
   'Global rules saved': 'Règles globales enregistrées',
   'Workspace rules saved': 'Règles de l’espace de travail enregistrées',
   'Workspace now inherits Global rules':
@@ -235,7 +242,7 @@ export const baseFrench = {
   '(more available)': '(autres lignes disponibles)',
   '(optional) can be used as an idempotency key.':
     '(facultatif) peut servir de clé d’idempotence.',
-  '(Parent)': '(Parent)',
+  main: 'DAG principal',
   '(Running)': '(En cours)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(sans groupe)',
@@ -398,8 +405,6 @@ export const baseFrench = {
     'Choisissez comment les requêtes s’authentifient auprès de ce webhook. Si vous activez HMAC, les appelants doivent envoyer',
   'Choose visible columns and arrange their display order.':
     'Choisissez les colonnes visibles et leur ordre d’affichage.',
-  Cleanup: 'Nettoyer',
-  'Cleanup Missing Items': 'Nettoyer les éléments manquants',
   Clear: 'Effacer',
   'Clear all': 'Tout effacer',
   'Clear all filters': 'Effacer tous les filtres',
@@ -436,8 +441,6 @@ export const baseFrench = {
   'Commit Message': 'Message de commit',
   community: 'community',
   'Community Edition': 'Édition Community',
-  'Community installs can manage up to 2 API keys.':
-    'Les installations Community peuvent gérer jusqu’à 2 clés d’API.',
   'Complete task': 'Terminer la tâche',
   completed: 'terminé',
   'Page not found': 'Page introuvable',
@@ -492,6 +495,8 @@ export const baseFrench = {
   Connection: 'Connexion',
   'Connection disabled': 'Connexion désactivée',
   Connections: 'Connexions',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    'Les connexions sont configurées une seule fois, puis sélectionnées par le routage des incidents du projet ou du workflow.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Les connexions sont configurées une seule fois, puis sélectionnées par le routage des incidents global, d’espace de travail ou de workflow.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -512,6 +517,8 @@ export const baseFrench = {
   Create: 'Créer',
   'Create a channel before adding notification routes.':
     'Créez un canal avant d’ajouter des routes de notification.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'Ne créez une surcharge du workflow que si ce workflow a besoin d’autres événements ou d’autres destinations. L’ordre de priorité est\u00a0: workflow, puis projet.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Ne créez une surcharge du workflow que si ce workflow a besoin d’autres événements ou d’autres destinations. L’ordre de priorité est\u00a0: workflow, puis espace de travail, puis Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -596,6 +603,8 @@ export const baseFrench = {
   'Default Layer': 'Couche par défaut',
   'Default only': 'Par défaut uniquement',
   'Default profile': 'Profil par défaut',
+  'Default route for workflows without workflow overrides.':
+    'Route par défaut des workflows sans surcharge de workflow.',
   'Default route for workflows without workspace or workflow overrides.':
     'Route par défaut des workflows sans surcharge d’espace de travail ni de workflow.',
   'Default sender': 'Expéditeur par défaut',
@@ -608,15 +617,10 @@ export const baseFrench = {
   'Delete (': 'Supprimer (',
   'Delete all missing': 'Tout supprimer',
   'Delete all missing items': 'Supprimer tous les éléments manquants',
-  'Delete all missing items from remote repository':
-    'Supprimer tous les éléments manquants du dépôt distant',
   'Delete destination': 'Supprimer la destination',
   'Delete entry': 'Supprimer l’entrée',
-  'Delete from remote': 'Supprimer du dépôt distant',
-  'Delete from Remote': 'Supprimer du dépôt distant',
   'Delete incident connection': 'Supprimer la connexion d’incident',
   'Delete incident connection?': 'Supprimer la connexion d’incident\u00a0?',
-  'Delete missing': 'Supprimer les manquants',
   'Delete profile': 'Supprimer le profil',
   'Delete remote node': 'Supprimer le nœud distant',
   'Delete request accepted': 'Demande de suppression acceptée',
@@ -665,7 +669,6 @@ export const baseFrench = {
   'Discard & Reload': 'Abandonner et recharger',
   'Discard & Reload:': 'Abandonner et recharger\u00a0:',
   'Discard changes': 'Abandonner les modifications',
-  'Discard Changes': 'Abandonner les modifications',
   'Discard local changes to': 'Abandonner les modifications locales de',
   'Disk Usage': 'Utilisation du disque',
   'Dismiss license expiry notification':
@@ -705,6 +708,8 @@ export const baseFrench = {
   'Edit workflow': 'Modifier le workflow',
   Edited: 'Modifié',
   'Effective Inherited Routes': 'Routes héritées effectives',
+  'Effective order is workflow, then project.':
+    'Ordre appliqué\u00a0: workflow, puis projet.',
   'Effective order is workflow, workspace, then Global.':
     'Ordre appliqué\u00a0: workflow, puis espace de travail, puis Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -722,8 +727,6 @@ export const baseFrench = {
   Enqueue: 'Mettre en file d’attente',
   'Enqueue workflow': 'Mettre le workflow en file d’attente',
   'Enqueuing...': 'Mise en file d’attente…',
-  'Enter a commit message for this change.':
-    'Saisissez un message de commit pour cette modification.',
   'Enter a new path for the Wiki page.':
     'Saisissez un nouveau chemin pour la page du wiki.',
   'Enter a path for the new Wiki page. Use / for directories.':
@@ -768,8 +771,6 @@ export const baseFrench = {
   'Execution history was not found.': 'Historique d’exécution introuvable.',
   'Execution:': 'Exécution\u00a0:',
   Executions: 'Exécutions',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    'Les clés existantes restent actives, mais la création de nouvelles clés est bloquée jusqu’à ce que les clés en trop soient révoquées ou qu’une licence soit configurée.',
   'Existing open incidents still resolve when the workflow recovers.':
     'Les incidents déjà ouverts sont tout de même résolus quand le workflow se rétablit.',
   'exit codes:': 'codes de sortie\u00a0:',
@@ -815,7 +816,6 @@ export const baseFrench = {
   'Filter by Run ID...': 'Filtrer par ID d’exécution…',
   'Filter by tags': 'Filtrer par tags',
   'Filter by workflow name...': 'Filtrer par nom de workflow…',
-  'Filter items by status': 'Filtrer les éléments par statut',
   'Filter outputs by key or value...': 'Filtrer les sorties par clé ou valeur…',
   Filters: 'Filtres',
   'Final failures open incidents. Later successful runs resolve them.':
@@ -828,10 +828,7 @@ export const baseFrench = {
   'Folders first': 'Dossiers d’abord',
   'Force move (override conflicts)':
     'Forcer le déplacement (passer outre les conflits)',
-  'Force publish (override conflict)':
-    'Forcer la publication (passer outre le conflit)',
   Forget: 'Oublier',
-  'Forget Sync Item': 'Oublier l’élément synchronisé',
   Format: 'Format',
   from: 'de',
   From: 'De',
@@ -848,9 +845,15 @@ export const baseFrench = {
   'Full view': 'Vue complète',
   'Generate HMAC': 'Générer le HMAC',
   'Git Sync': 'Synchronisation Git',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'La synchronisation Git permet de synchroniser les définitions de workflows et les pages du wiki avec un dépôt Git distant. Configurez-la dans les réglages du serveur.',
   Global: 'Global',
+  '{project} project defaults inherited by its workflows':
+    'Valeurs par défaut du projet {project} héritées par ses workflows',
+  'Choose where the {project} project sends workflow updates, and when.':
+    'Choisir où le projet {project} envoie les notifications des workflows, et à quel moment.',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    'Gérer les profils d’environnement et les références de secrets utilisés par les exécutions du projet {project}.',
+  'The secret ref belongs to project {project}.':
+    'La référence de secret appartient au projet {project}.',
   'Global defaults inherited by all workflows':
     'Valeurs par défaut globales héritées par tous les workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -949,11 +952,11 @@ export const baseFrench = {
   'Interval (days per row)': 'Intervalle (jours par ligne)',
   'is available as': 'est disponible sous la forme',
   item: 'élément',
-  Item: 'Élément',
   'items? This cannot be undone.':
     'éléments\u00a0? Cette action est irréversible.',
   Iteration: 'Itération',
   'Jump to line:': 'Aller à la ligne\u00a0:',
+  'DAG list': 'Liste des DAG',
   'Keep Token and Add HMAC': 'Conserver le jeton et ajouter HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     'Conserver vos modifications (l’enregistrement risque d’écraser les modifications externes)',
@@ -964,7 +967,6 @@ export const baseFrench = {
   'Last 7 days': '7 derniers jours',
   'Last Run': 'Dernière exécution',
   'Last secret rotation:': 'Dernier renouvellement du secret\u00a0:',
-  'Last Sync': 'Dernière synchronisation',
   'Last Triggered': 'Dernier déclenchement',
   'Last triggered:': 'Dernier déclenchement\u00a0:',
   'Last updated:': 'Dernière mise à jour\u00a0:',
@@ -988,7 +990,6 @@ export const baseFrench = {
   'Loading API keys...': 'Chargement des clés d’API…',
   'Loading artifacts...': 'Chargement des artefacts…',
   'Loading audit logs...': 'Chargement des journaux d’audit…',
-  'Loading workflow...': 'Chargement du workflow…',
   'Loading diff...': 'Chargement des différences…',
   'Loading event feed...': 'Chargement du flux d’événements…',
   'Loading image preview...': 'Chargement de l’aperçu de l’image…',
@@ -1166,6 +1167,8 @@ export const baseFrench = {
   'No path information available': 'Aucune information de chemin disponible',
   'No profile': 'Aucun profil',
   'No profiles found.': 'Aucun profil trouvé.',
+  'No project roles': 'Aucun rôle de projet',
+  'No workspace roles': 'Aucun rôle d’espace de travail',
   'No queued items in this queue.': 'Aucun élément en file d’attente.',
   'No remote nodes configured': 'Aucun nœud distant configuré',
   'No running, retrying, or failed steps at the moment.':
@@ -1211,7 +1214,6 @@ export const baseFrench = {
   'Terminal is turned off': 'Le terminal est désactivé',
   'Set {setting} on the server to enable it.':
     'Définissez {setting} sur le serveur pour l’activer.',
-  'Git sync is not configured': 'La synchronisation Git n’est pas configurée',
   'No active queues': 'Aucune file d’attente active',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     'Les files d’attente définies dans la configuration du serveur apparaissent ici, ainsi que toute file d’attente comportant des exécutions en cours ou en attente.',
@@ -1244,6 +1246,8 @@ export const baseFrench = {
   'No workers connected': 'Aucun worker connecté',
   'Version not reported': 'Version non communiquée',
   'older than the server': 'plus ancienne que celle du serveur',
+  'gets only default-project runs':
+    'ne reçoit que les exécutions du projet par défaut',
   'newer than the server': 'plus récente que celle du serveur',
   '{count} worker runs an older Dagu version than the server.':
     '{count} worker exécute une version de Dagu plus ancienne que celle du serveur.',
@@ -1343,6 +1347,7 @@ export const baseFrench = {
   Overview: 'Vue d’ensemble',
   'Overview views': 'Onglets de la vue d’ensemble',
   'Owner User ID': 'ID de l’utilisateur propriétaire',
+  "Limited by the owner's access": 'Limité par l’accès du propriétaire',
   Page: 'Page',
   'Page 1': 'Page 1',
   'page to activate one.': 'pour en activer une.',
@@ -1418,8 +1423,6 @@ export const baseFrench = {
   'Provider Ref': 'Référence chez le fournisseur',
   Public: 'Public',
   Publish: 'Publier',
-  'Publishing...': 'Publication…',
-  Push: 'Pousser',
   Queue: 'File d’attente',
   'Queue name is missing.': 'Le nom de la file d’attente est manquant.',
   queued: 'en file d’attente',
@@ -1514,6 +1517,43 @@ export const baseFrench = {
   'Edit this field in YAML': 'Modifiez ce champ dans le YAML',
   Text: 'Texte',
   'Key/value': 'Clé/valeur',
+  Fields: 'Champs',
+  'Not in the inputs of {tool}': 'Absents des entrées de {tool}',
+  'Remove {key}': 'Supprimer {key}',
+  '{tool} lists no inputs.': '{tool} n’a aucune entrée.',
+  'Choose a server': 'Choisir un serveur',
+  'Search servers': 'Rechercher des serveurs',
+  Servers: 'Serveurs',
+  'No matching servers': 'Aucun serveur correspondant',
+  'Unknown server': 'Serveur inconnu',
+  'Not used by this connection': 'Non utilisé par cette connexion',
+  'Tools not listed': 'Outils non listés',
+  'Clear the server': 'Effacer le serveur',
+  'Choose a tool': 'Choisir un outil',
+  'Search tools': 'Rechercher des outils',
+  'No matching tools': 'Aucun outil correspondant',
+  'Unknown tool': 'Outil inconnu',
+  Destructive: 'Destructif',
+  "Couldn't list the tools of this connection.":
+    'Impossible de lister les outils de cette connexion.',
+  "Couldn't list the tools of {server}: {error}":
+    'Impossible de lister les outils de {server}\u00a0: {error}',
+  "Couldn't list the tools: {error}":
+    'Impossible de lister les outils\u00a0: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'JSON non valide',
+  'Expected type: {types}': 'Type attendu\u00a0: {types}',
+  'The schema of this input is too large to show as fields.':
+    'Le schéma de cette entrée est trop grand pour être affiché sous forme de champs.',
+  'This tool has too many inputs to show all of them as fields.':
+    'Cet outil a trop d’entrées pour les afficher toutes sous forme de champs.',
+  'A reference is sent as text.':
+    'Une référence est envoyée sous forme de texte.',
+  'Add an argument': 'Ajouter un argument',
+  'Argument name': 'Nom de l’argument',
+  'This connection needs a server.': 'Cette connexion nécessite un serveur.',
+  'Several servers list {tool}. Choose a server.':
+    'Plusieurs serveurs proposent {tool}. Choisissez un serveur.',
   'Step YAML': 'YAML de l’étape',
   'Line {line}, column {column}: {message}':
     'Ligne {line}, colonne {column}\u00a0: {message}',
@@ -1522,7 +1562,129 @@ export const baseFrench = {
   'Other keys': 'Autres clés',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'Aucun formulaire pour les paramètres de cette action. Modifiez-les dans la section YAML.',
+  'Choose a connection': 'Choisir une connexion',
+  'Search connections': 'Rechercher des connexions',
+  'No matching connections': 'Aucune connexion correspondante',
+  'No connection that this field can use yet.':
+    'Aucune connexion utilisable par ce champ pour l’instant.',
+  'Unknown connection': 'Connexion inconnue',
+  'Not for this field': 'Inutilisable dans ce champ',
+  'Use the name {name}': 'Utiliser le nom {name}',
+  'Clear the connection': 'Effacer la connexion',
+  'Open the connection to fix it': 'Ouvrir la connexion pour la réparer',
+  'Open connection': 'Ouvrir la connexion',
+  'Open connection {name}': 'Ouvrir la connexion {name}',
+  '{name} was added but is not listed yet.':
+    '{name} a été ajoutée mais n’apparaît pas encore dans la liste.',
+  '{name} was added but is not connected yet.':
+    '{name} a été ajoutée mais n’est pas encore connectée.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Seul un gestionnaire de cet espace de travail ajoute ou reconnecte des connexions.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Seul un gestionnaire de ce projet ajoute ou reconnecte des connexions.',
+  "Couldn't load the connections.": 'Impossible de charger les connexions.',
   'Edit the other fields in YAML': 'Modifiez les autres champs dans le YAML',
+  'Project default ({name})': 'Valeur par défaut du projet ({name})',
+  "The CLI's own sign-in": 'Connexion propre à la CLI',
+  "No connection: the step's provider settings":
+    'Aucune connexion : paramètres de fournisseur de l’étape',
+  'Project default model ({model})': 'Modèle par défaut du projet ({model})',
+  'Choose a model': 'Choisir un modèle',
+  'Search models': 'Rechercher des modèles',
+  'No matching models': 'Aucun modèle correspondant',
+  'Clear the model': 'Effacer le modèle',
+  'Loading models…': 'Chargement des modèles…',
+  '{connection} does not allow the model {model}.':
+    '{connection} n’autorise pas le modèle {model}.',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} n’est pas un modèle de {connection}. Vouliez-vous dire {closest} ?',
+  '{model} has no effort level {effort} on {connection}.':
+    '{model} n’a pas de niveau d’effort {effort} sur {connection}.',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    'Le fournisseur a refusé la clé de {connection}. Un responsable peut la renouveler sur la page Connexions.',
+  'Agent CLI': 'CLI de l’agent',
+  Model: 'Modèle',
+  Effort: 'Niveau d’effort',
+  "Couldn't load the model choices.":
+    'Impossible de charger les choix de modèles.',
+  'Each entry of the model list names its own connection.':
+    'Chaque entrée de la liste de modèles indique sa propre connexion.',
+  'MCP servers': 'Serveurs MCP',
+  'Add an MCP server': 'Ajouter un serveur MCP',
+  'Run without a person': 'Exécuter sans personne',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    'Les étapes {action} ne peuvent pas utiliser de serveurs MCP dans cette version de Dagu.',
+  'Edit this in YAML': 'Modifier ceci en YAML',
+  'Entry {number}': 'Entrée {number}',
+  'DAG tools': 'Outils DAG',
+  'Add a DAG': 'Ajouter un DAG',
+  'Search DAGs': 'Rechercher des DAG',
+  'No matching DAGs': 'Aucun DAG correspondant',
+  'Loading DAGs…': 'Chargement des DAG…',
+  "Couldn't load the DAGs.": 'Impossible de charger les DAG.',
+  'Type to find more DAGs.': 'Tapez pour trouver d’autres DAG.',
+  'Set by the model': 'Défini par le modèle',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'La forme liste de tools est obsolète. Une modification ici la réécrit en dags.',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    'Ces outils DAG partagent du YAML par une ancre, un alias ou une clé de fusion. Modifiez-les en YAML.',
+  'This agent CLI cannot use MCP servers.':
+    'Cette CLI d’agent ne peut pas utiliser de serveurs MCP.',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    'Ces serveurs MCP partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
+  'System message': 'Message système',
+  Skills: 'Compétences',
+  'Add a skill': 'Ajouter une compétence',
+  'Search skills': 'Rechercher des compétences',
+  'Skill name': 'Nom de la compétence',
+  'No matching skills': 'Aucune compétence correspondante',
+  'Loading skills…': 'Chargement des compétences…',
+  'A step can use at most {max} skills.':
+    'Une étape peut utiliser au plus {max} compétences.',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    'Ces compétences partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
+  Limits: 'Limites',
+  Options: 'Options',
+  Output: 'Sortie',
+  'Built-in': 'Intégré',
+  'Built-in tools': 'Outils intégrés',
+  'Read files of the workspace.': 'Lire les fichiers de l’espace de travail.',
+  'Write files of the workspace.':
+    'Écrire les fichiers de l’espace de travail.',
+  'Replace one exact text in a file.':
+    'Remplacer un texte exact dans un fichier.',
+  'Search files by content and by name.':
+    'Rechercher des fichiers par contenu et par nom.',
+  'Run the shell commands that the patterns allow.':
+    'Exécuter les commandes shell que les motifs autorisent.',
+  'Allowed commands': 'Commandes autorisées',
+  'Denied commands': 'Commandes interdites',
+  'New allowed command': 'Nouvelle commande autorisée',
+  'New denied command': 'Nouvelle commande interdite',
+  'Add allowed command': 'Ajouter une commande autorisée',
+  'Add denied command': 'Ajouter une commande interdite',
+  '* matches every command. Write a command prefix.':
+    '* correspond à toutes les commandes. Écrivez un préfixe de commande.',
+  'Add an allowed command before a denied one.':
+    'Ajoutez une commande autorisée avant une commande interdite.',
+  'Remove the denied commands before the last allowed one.':
+    'Supprimez les commandes interdites avant la dernière commande autorisée.',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    'Un motif est un préfixe de commande. Un * final accepte tous les arguments. Un motif interdit l’emporte sur un motif autorisé.',
+  'Choose an agent CLI to pick its built-in tools.':
+    'Choisissez une CLI d’agent pour choisir ses outils intégrés.',
+  'The agent CLI {provider} has no built-in tools.':
+    'La CLI d’agent {provider} n’a aucun outil intégré.',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    'Ces outils intégrés partagent du YAML par une ancre ou un alias. Modifiez-les en YAML.',
+  'Require a specific output format': 'Exiger un format de sortie précis',
+  'The answer takes the shape of a JSON schema, written as YAML.':
+    'La réponse prend la forme d’un schéma JSON, écrit en YAML.',
+  'Output format': 'Format de sortie',
+  'The output format must be a YAML mapping.':
+    'Le format de sortie doit être un mappage YAML.',
+  'Edit the anchors and aliases of the output format in YAML.':
+    'Modifiez les ancres et les alias du format de sortie en YAML.',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
   Targets: 'Cibles',
@@ -1589,6 +1751,8 @@ export const baseFrench = {
   'No error recorded': 'Aucune erreur enregistrée',
   'Run of {time}': 'Exécution du {time}',
   'Backfill {id}': 'Rattrapage {id}',
+  'This run belongs to project {project}':
+    'Cette exécution appartient au projet {project}',
   Slot: 'Créneau',
   'the latest fire': 'déclenchement le plus récent',
   'from the clock': 'd’après l’horloge',
@@ -1661,6 +1825,8 @@ export const baseFrench = {
   'This step name is not valid.': 'Ce nom d’étape n’est pas valide.',
   'This dependency makes a cycle.': 'Cette dépendance crée un cycle.',
   'The step YAML is not valid.': 'Le YAML de l’étape n’est pas valide.',
+  'This key has an anchor. Rename it in the YAML.':
+    'Cette clé a une ancre. Renommez-la dans le YAML.',
   'A handler cannot be duplicated.':
     'Un gestionnaire ne peut pas être dupliqué.',
   Undo: 'Annuler',
@@ -1673,6 +1839,13 @@ export const baseFrench = {
   File: 'Fichier',
   Form: 'Formulaire',
   'Add a step': 'Ajouter une étape',
+  'No model': 'Aucun modèle',
+  'Model: {model}': 'Modèle : {model}',
+  'Add a tool to {step}': 'Ajouter un outil à {step}',
+  'Add a skill to {step}': 'Ajouter une compétence à {step}',
+  'Tools of {step}': 'Outils de {step}',
+  'Skills of {step}': 'Compétences de {step}',
+  'From the llm block of the DAG': 'Du bloc llm du DAG',
   'Search for an action': 'Rechercher une action',
   'Recently used': 'Récemment utilisées',
   Popular: 'Populaires',
@@ -1690,7 +1863,6 @@ export const baseFrench = {
     'L’agent choisit l’étape à exécuter\u00a0: les étapes n’ont donc pas d’ordre.',
   'Hide YAML': 'Masquer le YAML',
   Handlers: 'Gestionnaires',
-  Document: 'Document',
   'Export graph': 'Exporter le graphe',
   'Convert steps': 'Convertir les étapes',
   'Run only the step {name} now? Its command runs for real.':
@@ -1715,10 +1887,10 @@ export const baseFrench = {
   'Remove this run from the queue':
     'Retirer cette exécution de la file d’attente',
   'Remove incident connection': 'Retirer la connexion d’incidents',
-  'Remove missing items from sync tracking':
-    'Retirer les éléments manquants du suivi de synchronisation',
   'Remove the license from this machine and return to community mode.':
     'Retirer la licence de cette machine et repasser en mode community.',
+  'Remove this workflow override and inherit the project notification rules?':
+    'Supprimer la surcharge du workflow et hériter des règles de notification du projet\u00a0?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Supprimer la surcharge du workflow et hériter des règles de notification de l’espace de travail ou de Global\u00a0?',
   Rename: 'Renommer',
@@ -1891,9 +2063,7 @@ export const baseFrench = {
   Search: 'Rechercher',
   'Search by ID or labels...': 'Rechercher par ID ou par étiquettes…',
   'Search workflows...': 'Rechercher des workflows…',
-  'Search git sync items': 'Rechercher des éléments de la synchronisation Git',
   'Search in loaded lines...': 'Rechercher dans les lignes chargées…',
-  'Search items...': 'Rechercher des éléments…',
   'Search queues...': 'Rechercher des files d’attente…',
   'Search scope': 'Portée de la recherche',
   'Search text...': 'Rechercher du texte…',
@@ -1922,7 +2092,6 @@ export const baseFrench = {
   'Select an artifact': 'Sélectionnez un artefact',
   'Select at least one event before saving.':
     'Sélectionnez au moins un événement avant d’enregistrer.',
-  'Select attribution': 'Sélectionner l’attribution',
   'Select channel': 'Sélectionner un canal',
   'Select connection': 'Sélectionner une connexion',
   'Select one workspace in the sidebar.':
@@ -1933,7 +2102,6 @@ export const baseFrench = {
   selected: 'sélectionnés',
   'selected DAG run': 'exécution sélectionnée',
   'Selected workspaces': 'Espaces de travail sélectionnés',
-  'Selected:': 'Sélection\u00a0:',
   'Send Incidents To': 'Destinations des incidents',
   'Send notifications when this workflow is':
     'Envoyer des notifications quand ce workflow est\u00a0:',
@@ -1943,7 +2111,10 @@ export const baseFrench = {
   'Server Status': 'Statut du serveur',
   Service: 'Service',
   'Service account': 'Compte de service',
-  'Service Account Name': 'Nom du compte de service',
+  Owner: 'Propriétaire',
+  'Select a service account': 'Sélectionner un compte de service',
+  'New service account': 'Nouveau compte de service',
+  "The key uses the account's access:": 'La clé utilise les accès du compte :',
   Services: 'Services',
   Session: 'Session',
   'Session scope:': 'Portée de la session\u00a0:',
@@ -2102,7 +2273,6 @@ export const baseFrench = {
     'La page a peut-être changé depuis l’ouverture de cet onglet. Rechargez-la pour utiliser la dernière version.',
   'The refresh token must have been granted with offline access and the https://mail.google.com/ scope.':
     'Le jeton d’actualisation doit avoir été accordé avec l’accès hors connexion et la portée https://mail.google.com/.',
-  'The remote file was deleted.': 'Le fichier distant a été supprimé.',
   'The selected workflow definition files will be removed.':
     'Les fichiers de définition des workflows sélectionnés seront supprimés.',
   'The step failed without an error message.':
@@ -2121,6 +2291,8 @@ export const baseFrench = {
     'Ce workflow n’est pas dans l’espace de travail sélectionné.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Cette surcharge du workflow n’a aucune destination. Les règles héritées ne s’appliquent pas tant que la surcharge existe.',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'Cette surcharge du workflow remplace les règles du projet pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'Cette surcharge du workflow remplace les règles de l’espace de travail et de Global pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
   'This DAG uses': 'Ce DAG utilise',
@@ -2247,7 +2419,6 @@ export const baseFrench = {
   'View artifacts': 'Voir les artefacts',
   'View DAG': 'Voir le DAG',
   'View workflow definition': 'Voir la définition du workflow',
-  'View diff': 'Voir les différences',
   'View license status and activate a Dagu license or trial key.':
     'Consulter le statut de la licence et activer une clé de licence ou d’essai Dagu.',
   'View mode': 'Mode d’affichage',
@@ -2452,7 +2623,6 @@ export const baseFrench = {
     'Voulez-vous vraiment supprimer {name}\u00a0? Cette action est irréversible.',
   'Are you sure you want to delete the webhook for "{name}"? Any applications using this token will immediately lose access.':
     'Voulez-vous vraiment supprimer le webhook de «\u00a0{name}\u00a0»\u00a0? Les applications qui utilisent ce jeton perdront immédiatement l’accès.',
-  'Cleaning up...': 'Nettoyage…',
   delete: 'supprimer',
   retry: 'réessayer',
   reschedule: 'replanifier',
@@ -2482,6 +2652,7 @@ export const baseFrench = {
   '{title} column': 'Colonne {title}',
   '{workspace} overrides layered on top of global defaults':
     'Surcharges de l’espace de travail {workspace} appliquées par-dessus les valeurs par défaut globales',
+  '{project} project': 'Projet {project}',
   '{workspace} workspace': 'Espace de travail {workspace}',
   '{workspace} override': 'Surcharge de l’espace de travail {workspace}',
   'Actions for {name}': 'Actions pour {name}',
@@ -2504,7 +2675,7 @@ export const baseFrench = {
   'DAG execution only': 'Exécution des DAG uniquement',
   'Delete {channel}?': 'Supprimer {channel}\u00a0?',
   'Delete {count} Run': 'Supprimer {count} exécution',
-  'Delete {count} Runs': 'Supprimer les exécutions ({count})',
+  'Delete {count} Runs': 'Supprimer {count} exécutions',
   'Delete {count} item': 'Supprimer {count} élément',
   'Delete {count} items': 'Supprimer les éléments ({count})',
   'Delete {name}?': 'Supprimer {name}\u00a0?',
@@ -2513,7 +2684,6 @@ export const baseFrench = {
   'Dequeue {count} Runs': 'Retirer {count} exécutions de la file d’attente',
   'Environment variable is supplied by a run':
     'La variable d’environnement est fournie par une exécution',
-  'Every {count} seconds': 'Intervalle\u00a0: {count}\u00a0s',
   executable: 'exécutable',
   'Full access including user management':
     'Accès complet, y compris la gestion des utilisateurs',
@@ -2533,14 +2703,7 @@ export const baseFrench = {
     'Exécutions multiples\u00a0: {count} exécutions de sous-DAG',
   'Multiple executions: {visible} of {total} sub DAG runs':
     'Exécutions multiples\u00a0: {visible} sur {total} exécutions de sous-DAG',
-  'No {type}': '{type}\u00a0: aucun élément',
   'No Wiki pages found': 'Aucune page du wiki trouvée',
-  'No {type} matching "{query}"':
-    '{type}\u00a0: aucun élément ne correspond à «\u00a0{query}\u00a0»',
-  'No {type} with {status} status':
-    '{type}\u00a0: aucun élément avec le statut «\u00a0{status}\u00a0»',
-  'No {type} with {status} status matching "{query}"':
-    '{type}\u00a0: aucun élément avec le statut «\u00a0{status}\u00a0» ne correspond à «\u00a0{query}\u00a0»',
   Operator: 'Opérateur',
   operator: 'opérateur',
   'Output name is not declared': 'Le nom de sortie n’est pas déclaré',
@@ -2553,12 +2716,12 @@ export const baseFrench = {
     'Retirer {item} du suivi de synchronisation\u00a0? Le fichier n’est pas supprimé du dépôt distant.',
   'Rename {item} to a new path.': 'Donnez un nouveau chemin à {item}.',
   'Reschedule {count} Run': 'Replanifier {count} exécution',
-  'Reschedule {count} Runs': 'Replanifier les exécutions ({count})',
+  'Reschedule {count} Runs': 'Replanifier {count} exécutions',
   'Reset Password for {username}':
     'Réinitialiser le mot de passe de {username}',
   'Resolved during a run ({count})': 'Résolu pendant une exécution ({count})',
   'Retry {count} Run': 'Réessayer {count} exécution',
-  'Retry {count} Runs': 'Réessayer les exécutions ({count})',
+  'Retry {count} Runs': 'Réessayer {count} exécutions',
   'Reuse previous output for {step}':
     'Réutiliser la sortie précédente de l’étape {step}',
   'Role managed by {provider}': 'Rôle géré par {provider}',
@@ -2566,12 +2729,13 @@ export const baseFrench = {
   'Script: {name}': 'Script\u00a0: {name}',
   'Secret configured': 'Secret configuré',
   'Secret configured ({preview})': 'Secret configuré ({preview})',
-  'Select all {type}': 'Tout sélectionner ({type})',
   'Select {name} {runId}': 'Sélectionner {name} {runId}',
   'Step references its own output': 'L’étape fait référence à sa propre sortie',
   'Sibling Properties ({count})': 'Propriétés de même niveau ({count})',
   'Step id does not exist': 'L’ID d’étape n’existe pas',
   'Supporting files': 'Fichiers annexes',
+  'A2A publishing file': 'fichier de publication A2A',
+  'A2A publishing files': 'fichiers de publication A2A',
   synced: 'synchronisé',
   viewer: 'lecteur',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2606,7 +2770,6 @@ export const baseFrench = {
   '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
     'La vue «\u00a0{name}\u00a0» sera supprimée pour toutes les personnes ayant accès à la portée de cet espace de travail. Les exécutions ne sont pas affectées.',
   attachment: 'pièce jointe',
-  attachments: 'pièces jointes',
   calendar: 'calendrier',
   calendars: 'calendriers',
   'Audit ID': 'ID d’audit',
@@ -2620,9 +2783,6 @@ export const baseFrench = {
   missing: 'manquant',
   'Resource type': 'Type de ressource',
   Review: 'À examiner',
-  'supporting file': 'fichier annexe',
-  'supporting files': 'fichiers annexes',
-  Unpublished: 'Non publié',
   wiki: 'wiki',
   'Wiki page': 'page du wiki',
   'Wiki page management is not available on this server.':
@@ -2666,9 +2826,6 @@ export const baseFrench = {
   'Auto-refresh is disabled after loading older events':
     'L’actualisation automatique est désactivée après le chargement d’événements plus anciens',
   'Write permission required': 'Autorisation d’écriture requise',
-  'Push disabled in read-only mode':
-    'Impossible de pousser en mode lecture seule',
-  'Publish {count} selected': 'Publier la sélection ({count})',
   'Your Dagu {license} has expired. Features will be disabled on {date}. Please {action}.':
     'Votre {license} Dagu a expiré. Désactivation des fonctionnalités\u00a0: {date}. Veuillez {action}.',
   'Your Dagu {license} {expiry}! Please {action} to keep licensed features.':
@@ -2743,6 +2900,7 @@ export const baseFrench = {
   'Retrying steps': 'Étapes en nouvelle tentative',
   'Failed steps': 'Étapes en échec',
   'Partial Success': 'Succès partiel',
+  '{project} project rules': 'Règles du projet {project}',
   'Global rules': 'Règles globales',
   '{workspace} workspace rules': 'Règles de l’espace de travail {workspace}',
   'No events': 'Aucun événement',
@@ -2791,9 +2949,7 @@ export const baseFrench = {
   'Delete {count} sync item': 'Suppression de {count} élément synchronisé',
   'Delete {count} sync items': 'Suppression d’éléments synchronisés ({count})',
   'Update {item}': 'Mise à jour de {item}',
-  'Batch update': 'Mise à jour groupée',
   'Publish {item}': 'Publier {item}',
-  'Delete {count} selected': 'Supprimer la sélection ({count})',
   'Leave blank to keep existing routing key':
     'Laissez vide pour conserver la clé de routage actuelle',
   'Paste routing key': 'Collez la clé de routage',
@@ -2866,8 +3022,8 @@ export const baseFrench = {
   'Disconnect this server': 'Déconnecter ce serveur',
   'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.':
     'Les fonctionnalités payantes deviennent indisponibles sur ce serveur, et sa place dans Dagu Console est libérée pour un autre serveur. Les clés d’API existantes restent actives.',
-  'Could not start connecting to Dagu Console.':
-    'Impossible de lancer la connexion à Dagu Console.',
+  'Could not start connecting to Dagu Cloud.':
+    'Impossible de lancer la connexion à Dagu Cloud.',
   'Could not cancel the request. Try again.':
     'Impossible d’annuler la demande. Réessayez.',
   'Expires in {time}': 'Expire dans {time}',
@@ -2917,23 +3073,67 @@ export const baseFrench = {
   'Choose what this server reports': 'Choisir ce que ce serveur transmet',
   'Choose what to report': 'Choisir les données à transmettre',
   'Dismiss monitoring notice': 'Masquer l’avis de supervision',
-  "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
-    'Dagu Console affiche l’état de santé de ce serveur sur sa page Serveurs. Avec le statut des exécutions, un e-mail est aussi envoyé aux propriétaires et aux administrateurs de l’espace de travail quand un workflow échoue.',
+  "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails.":
+    'Dagu Console affiche l’état de santé de ce serveur sur sa page Serveurs et alerte quand le serveur tombe. Avec le statut des exécutions, elle alerte aussi quand un workflow échoue.',
   'What to report': 'Données à transmettre',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    'Envoie la version de Dagu, le système d’exploitation, l’architecture, l’heure de démarrage du processus, le nombre de services (planificateurs détenant le verrou du planificateur et coordinateurs enregistrés), le dernier cycle du planificateur et s’il est en pause, le niveau auquel l’accès distant laisse passer les appels de Dagu Cloud et, avec une offre payante ou un essai, l’utilisation du processeur et de la mémoire de la machine, la charge moyenne du système et le taux de remplissage du disque qui contient le répertoire de données.',
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    'Envoie les champs d’état de santé, ainsi que le statut de chaque exécution de premier niveau qui se termine, avec les noms de ses étapes en échec (50 au maximum) et son mode de déclenchement, et la liste des exécutions en file d’attente, en cours ou en attente. Chaque exécution est envoyée sous la forme de son nom de DAG, de son ID d’exécution, de son ID de tentative, de son statut, de son déclencheur et de ses heures de mise en file d’attente, de démarrage et de fin, avec 200 de ses étapes au maximum, chacune avec son nom, son statut, ses heures de début et de fin et son nombre de nouvelles tentatives. Sont aussi envoyées la prochaine exécution de chaque DAG planifié et l’indication que sa dernière exécution planifiée a démarré ou non, ainsi que chaque file d’attente qui contient des exécutions\u00a0: son nom, le nombre d’exécutions en attente et en cours, le nombre d’exécutions simultanées autorisées, l’heure de mise en file d’attente de la prochaine exécution et, quand elle attend un worker, la raison pour laquelle elle ne peut pas démarrer. Aucun paramètre, journal ni sortie.',
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    'Chaque rapport contient aussi ce qui identifie et authentifie ce serveur, comme lors de la vérification de sa licence\u00a0: la version du protocole, l’ID de licence, l’ID du serveur et le secret de heartbeat, ainsi que le choix sous lequel il a été envoyé. Avec le statut des exécutions, il contient aussi le curseur de l’émetteur et, si des événements ont été perdus, l’heure à partir de laquelle ils l’ont été. Désactiver les rapports envoie un dernier rapport qui ne contient que ce qui identifie et authentifie ce serveur et le choix «\u00a0Désactivé\u00a0», pour que Dagu Console affiche la supervision comme désactivée.',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    'Jamais envoyés\u00a0: journaux complets, sorties, paramètres, environnement, commandes des étapes, YAML des DAG, expressions de planification et valeurs des secrets des workflows.',
-  'Health and run status (recommended)':
-    'État de santé et statut des exécutions (recommandé)',
+  Health: 'État de santé',
+  'Run status': 'Statut des exécutions',
+  'Error messages': 'Messages d’erreur',
+  'Dagu sends no telemetry.': 'Dagu n’envoie aucune télémétrie.',
+  'Get an email when a workflow fails or this server goes down. Free for one server.':
+    'Recevez un e-mail quand un workflow échoue ou que ce serveur tombe. Gratuit pour un serveur.',
+  'Remote MCP through Dagu Cloud': 'MCP distant via Dagu Cloud',
+  'Remote MCP': 'MCP distant',
+  'Remote MCP role': 'Rôle du MCP distant',
+  'Off: MCP calls are refused': 'Désactivé : les appels MCP sont refusés',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'Les clients MCP se connectent à Dagu Cloud avec OAuth. Dagu Cloud relaie leurs appels par une connexion sortante de ce serveur, qui n’a donc besoin ni d’IP publique ni de port ouvert.',
+  'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'Requis pour le MCP distant. 14 jours, sans carte bancaire. Inclut aussi le SSO, le RBAC, les journaux d’audit, le routage des incidents et la surveillance du CPU, de la mémoire et du disque.',
+  '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '14 jours, sans carte bancaire. Inclut le MCP distant, le SSO, le RBAC, les journaux d’audit, le routage des incidents et la surveillance du CPU, de la mémoire et du disque.',
+  'Dagu version, OS, uptime, and service status':
+    'Version de Dagu, OS, durée de fonctionnement et état des services',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'Utilisation du CPU, de la mémoire et du disque, avec une offre payante ou un essai',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'Noms des DAG et des étapes, ID d’exécution, statut, déclencheurs et heures',
+  'Queues, next scheduled runs, and workers':
+    'Files d’attente, prochaines exécutions planifiées et workers',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    'Messages d’erreur des étapes en échec, jusqu’à 2 Ko chacun, secrets masqués',
+  'Never sent': 'Jamais envoyé',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    'Journaux, sorties, paramètres, environnement, commandes, YAML des DAG et valeurs des secrets',
+  'Viewer: read DAGs, runs, and logs':
+    'Lecteur : lire les DAG, les exécutions et les journaux',
+  'Operator: also run DAGs': 'Opérateur : exécuter aussi les DAG',
+  'Developer: also edit DAGs and run any command':
+    'Développeur : modifier aussi les DAG et exécuter n’importe quelle commande',
+  'What is sent?': 'Qu’est-ce qui est envoyé\u00a0?',
+  "Dagu Cloud emails alerts to the workspace's owners and admins.":
+    'Dagu Cloud envoie les alertes par e-mail aux propriétaires et aux administrateurs de l’espace de travail.',
+  'Dagu Cloud alerts': 'Alertes Dagu Cloud',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
+    'Surveille ce serveur de l’extérieur et vous alerte quand il tombe ou qu’un workflow échoue. Gratuit pour un serveur.',
+  'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
+    'Ce serveur ne signale rien à Dagu Cloud, donc Dagu Cloud n’envoie aucune alerte.',
+  'Alerts when this server goes down. Report run status to also get failed workflows.':
+    'Alerte quand ce serveur tombe. Signalez le statut des exécutions pour être aussi alerté des workflows en échec.',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
+    'Envoie un e-mail aux propriétaires et aux administrateurs de l’espace de travail quand un workflow échoue ou que ce serveur tombe.',
+  Alerts: 'Alertes',
+  'Manage alerts': 'Gérer les alertes',
+  "Email to the workspace's owners and admins":
+    'E-mail aux propriétaires et aux administrateurs de l’espace de travail',
+  'Email, Slack, Teams, PagerDuty, and webhooks':
+    'E-mail, Slack, Teams, PagerDuty et webhooks',
+  "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
+    'Envoie une alerte aux e-mails et aux canaux définis dans Dagu Console, comme Slack, Teams, PagerDuty et les webhooks, quand ce serveur tombe, qu’un workflow échoue ou qu’une exécution planifiée ne démarre pas.',
+  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
+    'Une offre payante ou un essai ajoute des alertes quand une exécution planifiée ne démarre pas ou dure trop longtemps, et affiche tous vos serveurs au même endroit.',
   'Health, run status, and error messages':
     'État de santé, statut des exécutions et messages d’erreur',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    'Envoie tout ce qu’envoie «\u00a0État de santé et statut des exécutions\u00a0», ainsi que, pour chaque exécution en échec, la cause de l’échec\u00a0: les messages d’erreur de 5 étapes et gestionnaires en échec au maximum, ou celui de l’exécution elle-même, chacun limité à ses 2 derniers Ko. L’erreur d’une étape peut se terminer par les dernières lignes de son stderr, où les valeurs des secrets des workflows sont masquées.',
   'Not now': 'Pas maintenant',
   '{plan} plan': 'Offre\u00a0: {plan}',
   'License error': 'Erreur de licence',
@@ -2946,18 +3146,20 @@ export const baseFrench = {
   'Not reporting since {time}': 'Rapports interrompus depuis le {time}',
   'Run history paused until {time}':
     'Historique des exécutions en pause jusqu’au {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console a refusé le rapport envoyé le {time} : {reason}',
   '{level}, last report {time}': '{level}, dernier rapport {time}',
   Server: 'Serveur',
-  'License, Dagu Console connection, monitoring, and remote access for this server.':
-    'Licence, connexion à Dagu Console, supervision et accès distant de ce serveur.',
+  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
+    'Licence, connexion à Dagu Cloud, supervision et MCP distant de ce serveur.',
   'Connected to {workspace}.': 'Connecté à {workspace}.',
-  'Connected to Dagu Console.': 'Connecté à Dagu Console.',
+  'Connected to Dagu Cloud.': 'Connecté à Dagu Cloud.',
   'License activated.': 'Licence activée.',
   Disconnected: 'Déconnecté',
   'Not connected': 'Non connecté',
   'Copy license ID': 'Copier l’ID de licence',
-  'Could not connect to Dagu Console':
-    'Impossible de connecter ce serveur à Dagu Console',
+  'Could not connect to Dagu Cloud':
+    'Impossible de connecter ce serveur à Dagu Cloud',
   'Danger zone': 'Zone de danger',
   'Use a license key': 'Utiliser une clé de licence',
   'Use a different license key': 'Utiliser une autre clé de licence',
@@ -2989,36 +3191,12 @@ export const baseFrench = {
   Free: 'Gratuit',
   'Included in Team and Pro': 'Inclus dans Team et Pro',
   'Connect to Dagu Cloud': 'Connecter ce serveur à Dagu Cloud',
-  'Use this server from MCP clients':
-    'Utiliser ce serveur depuis des clients MCP',
-  'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.':
-    'Les clients MCP accèdent à ce serveur via le point de terminaison MCP de Dagu Cloud, dans la limite du rôle choisi ici. Nécessite une offre payante ou un essai.',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'Ce réglage est défini par cloud.remote_access dans la configuration du serveur. Modifiez-le à cet endroit, puis redémarrez Dagu.',
-  'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
-    'L’accès distant nécessite une offre payante ou un essai. Sans cela, Dagu Cloud refuse les appels MCP.',
-  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.":
-    'Dagu Console affiche les exécutions, les échecs et les tendances de ce serveur, et vous envoie un e-mail quand un workflow échoue ou que le serveur cesse d’envoyer ses rapports.',
-  "Dagu Console shows this server's health and emails you when the server stops reporting.":
-    'Dagu Console affiche l’état de santé de ce serveur et vous envoie un e-mail quand le serveur cesse d’envoyer ses rapports.',
-  'Reporting starts as soon as the server connects.':
-    'L’envoi des rapports commence dès que le serveur est connecté.',
-  'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.':
-    'Gratuit pour un serveur\u00a0: un rapport toutes les 5 minutes et 7 jours d’historique des exécutions. Les fonctionnalités payantes restent désactivées.',
-  'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.':
-    'Gratuit pour un serveur, avec 14 jours de fonctionnalités payantes. Après l’essai\u00a0: un rapport toutes les 5 minutes et 7 jours d’historique des exécutions.',
   'Connect for free': 'Connecter gratuitement',
   'Connect and start trial': 'Connecter et démarrer l’essai',
-  'Also try paid features free for 14 days':
-    'Essayer aussi les fonctionnalités payantes gratuitement pendant 14 jours',
-  'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.':
-    'Accès MCP depuis Claude et ChatGPT, journaux d’audit, accès basé sur les rôles, authentification unique et alertes par chat et webhook. Aucune carte bancaire requise\u00a0; la supervision gratuite est conservée à la fin de l’essai.',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console cesse de superviser ce serveur, et sa place gratuite devient disponible pour un autre serveur.',
-  'The Free plan supports up to 2 API keys.':
-    'L’offre gratuite permet jusqu’à 2 clés d’API.',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    'Les clés existantes restent actives. Révoquez une clé pour en créer une autre, ou passez à l’offre Team ou Pro pour lever la limite.',
   'Public URL': 'URL publique',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     'Recevoir via Dagu Cloud des webhooks de services sur Internet, comme GitHub ou Stripe. Les livraisons y restent en attente jusqu’à 7 jours tant que ce serveur est hors ligne.',
@@ -3165,63 +3343,56 @@ export const baseFrench = {
   'Retried {count}×': 'Réessayé {count} fois',
   'Get an email if this server stops':
     'Recevoir un e-mail si ce serveur s’arrête',
-  'Alerts from this server stop if the server goes down.':
-    'Si ce serveur tombe en panne, ses alertes cessent aussi.',
-  'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.':
-    'Dagu Console vous envoie un e-mail quand un workflow échoue ou que ce serveur cesse d’envoyer ses rapports. Gratuit pour un serveur.',
   'Set up for free': 'Configurer gratuitement',
   'Getting started': 'Prise en main',
   'Run a workflow': 'Lancer un workflow',
   'Create your own workflow': 'Créer votre propre workflow',
   'Put a workflow on a schedule': 'Planifier un workflow',
   'Get alerted when something fails': 'Être alerté en cas d’échec',
-  'The retry example fails once, then succeeds on its retry.':
-    'L’exemple de nouvelles tentatives échoue une fois, puis réussit à la tentative suivante.',
   'Start a workflow from the Workflows page.':
     'Lancez un workflow depuis la page Workflows.',
   'Define steps in YAML. Each step runs a command.':
     'Définissez des étapes en YAML. Chaque étape exécute une commande.',
-  'A schedule runs a workflow while no one is watching.':
-    'Une planification exécute un workflow sans que personne n’ait à le surveiller.',
-  'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.':
-    'Recevez un e-mail de Dagu Console quand un workflow échoue ou que ce serveur s’arrête, ou envoyez les échecs vers un canal de notification.',
-  'Send failures to Slack, email, or a webhook.':
-    'Envoyez les échecs vers Slack, par e-mail ou vers un webhook.',
-  'Open the retry example': 'Ouvrir l’exemple de nouvelles tentatives',
   'Open Workflows': 'Ouvrir les workflows',
   'Scheduling guide': 'Guide de planification',
-  'Add a notification channel': 'Ajouter un canal de notification',
+  'Sync workflows with Git': 'Synchroniser les workflows avec Git',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'Gardez les DAG et les pages Wiki dans un dépôt Git, par exemple sur GitHub\u00a0: récupérez-en les changements, et publiez les modifications faites ici sous forme de commits.',
+  'Set up Git sync': 'Configurer la synchronisation Git',
   'Connect an account': 'Connecter un compte',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Connectez-vous une fois à un compte OAuth pour que les workflows appellent ses API et ses outils MCP par son nom.',
   'Open Connections': 'Ouvrir les connexions',
-  'Connect an AI app': 'Connecter une application d’IA',
-  'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
-    'Laissez Claude, ChatGPT ou un agent de codage exécuter et modifier les workflows de ce serveur via MCP.',
-  'Use from Claude or ChatGPT': 'Utiliser depuis Claude ou ChatGPT',
-  'Set up a coding agent': 'Configurer un agent de codage',
-  'Could not change remote access.': 'Impossible de modifier l’accès distant.',
-  'Remote access': 'Accès distant',
-  'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.':
-    'Expose les outils MCP de ce serveur via le point de terminaison MCP de Dagu Cloud. Le serveur établit une connexion sortante vers Dagu Cloud\u00a0: aucun port entrant n’est donc ouvert.',
-  'MCP calls are refused.': 'Les appels MCP sont refusés.',
-  'MCP calls read DAGs, runs, and logs.':
-    'Les appels MCP lisent les DAG, les exécutions et les journaux.',
-  'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.':
-    'Les appels MCP lisent les DAG, les exécutions et les journaux, et démarrent, réessaient et arrêtent des exécutions.',
-  'MCP calls also change DAG definitions, so they can run any command on this machine.':
-    'Les appels MCP modifient aussi les définitions des DAG\u00a0; ils peuvent donc exécuter n’importe quelle commande sur cette machine.',
-  'Remote access status unavailable': 'Statut de l’accès distant indisponible',
+  'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
+    'L’exemple fourni simule un appel d’API instable : il échoue une fois, puis réussit grâce à la nouvelle tentative automatique.',
+  'Open the sample': 'Ouvrir l’exemple',
+  'Dagu Cloud': 'Dagu Cloud',
+  'Notification channel': 'Canal de notification',
+  'Local MCP': 'MCP local',
+  'Free for one server': 'Gratuit pour un serveur',
+  'Paid plan or trial': 'Offre payante ou essai',
+  'Watches this server from outside: alerts when it goes down or a workflow fails.':
+    'Surveille ce serveur de l’extérieur : alerte quand il tombe ou qu’un workflow échoue.',
+  'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
+    'Ce serveur envoie lui-même les échecs vers Slack, Teams, Telegram, un e-mail ou un webhook.',
+  'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
+    'Des clients n’importe où, comme ChatGPT, se connectent via Dagu Cloud avec OAuth. Aucun port ouvert ni IP publique.',
+  'Set up remote MCP': 'Configurer le MCP distant',
+  'Create a workflow': 'Créer un workflow',
+  "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
+    'Ajoutez un planning cron au YAML du workflow. Le planificateur le lance à l’heure.',
+  'Could not change remote MCP.': 'Impossible de modifier le MCP distant.',
+  'Remote MCP status unavailable': 'État du MCP distant indisponible',
   Access: 'Accès',
   Approvals: 'Approbations',
-  'Let MCP calls complete human tasks. Needs Operator or Developer access.':
-    'Permettre aux appels MCP d’accomplir les tâches humaines. Nécessite un accès Opérateur ou Développeur.',
+  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
+    'Permettre aux appels MCP d’accomplir les tâches humaines. Nécessite le rôle Opérateur ou Développeur.',
   On: 'Activé',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'Ces réglages sont définis par cloud.remote_access et cloud.remote_approvals dans la configuration du serveur. Modifiez-les à cet endroit, puis redémarrez Dagu.',
   Connected: 'Connecté',
   'Connecting…': 'Connexion en cours…',
-  'Agent activity': 'Activité des agents',
+  'Recent MCP calls': 'Appels MCP récents',
   'No calls from Dagu Cloud yet.': 'Aucun appel de Dagu Cloud pour l’instant.',
   'MCP URL': 'URL MCP',
   'Copy MCP URL': 'Copier l’URL MCP',
@@ -3245,36 +3416,32 @@ export const baseFrench = {
     'Inclus dans votre essai jusqu’au {date}. Choisissez une offre pour que vos clients MCP continuent de fonctionner.',
   'Use this server from Claude, ChatGPT, and other MCP clients':
     'Utiliser ce serveur depuis Claude, ChatGPT et d’autres clients MCP',
-  'Included in your trial. Turn on remote access, then add the MCP URL to your client.':
-    'Inclus dans votre essai. Activez l’accès distant, puis ajoutez l’URL MCP à votre client.',
-  'Included in your plan. Turn on remote access, then add the MCP URL to your client.':
-    'Inclus dans votre offre. Activez l’accès distant, puis ajoutez l’URL MCP à votre client.',
-  'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.':
-    'Nécessite une offre payante ou un essai. L’essai de 14 jours est gratuit, sans carte bancaire.',
-  'Turn on remote access, then add the MCP URL to your client.':
-    'Activez l’accès distant, puis ajoutez l’URL MCP à votre client.',
+  'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.':
+    'Inclus dans votre essai. Activez le MCP distant, puis ajoutez l’URL MCP à votre client.',
+  'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.':
+    'Inclus dans votre offre. Activez le MCP distant, puis ajoutez l’URL MCP à votre client.',
+  'Needs a paid plan or a trial. No card needed for the 14-day free trial.':
+    'Nécessite une offre payante ou un essai. L’essai gratuit de 14 jours ne demande pas de carte bancaire.',
+  'Turn on remote MCP, then add the MCP URL to your client.':
+    'Activez le MCP distant, puis ajoutez l’URL MCP à votre client.',
   'MCP calls need a paid plan or a trial':
     'Les appels MCP nécessitent une offre payante ou un essai',
-  'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.':
-    'Dagu Cloud refuse les appels vers ce serveur tant que son espace de travail n’a ni offre payante ni essai. L’essai de 14 jours est gratuit, sans carte bancaire.',
-  'Choose remote access': 'Choisir l’accès distant',
+  'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.':
+    'Dagu Cloud refuse les appels vers ce serveur tant que son espace de travail n’en a pas. L’essai gratuit de 14 jours ne demande pas de carte bancaire.',
+  'Choose the remote MCP role': 'Choisir le rôle du MCP distant',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Rôle le plus élevé qu’un utilisateur de Dagu Cloud obtient sur ce serveur. Dagu Cloud peut accorder moins, jamais plus.',
-  'Read DAGs, runs, and logs.': 'Lire les DAG, les exécutions et les journaux.',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    'Également démarrer, mettre en file d’attente, réessayer et arrêter les exécutions des DAG existants, avec tous les paramètres que ces DAG acceptent.',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    'Également modifier les définitions des DAG et exécuter des spécifications fournies directement dans l’appel. Les étapes des DAG exécutent des commandes\u00a0: ce niveau permet donc d’exécuter n’importe quelle commande sur cette machine.',
-  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
-    'Les appels n’atteignent jamais le terminal, les utilisateurs, les clés d’API, la licence ni ces réglages. Chacun porte une assertion de courte durée que Dagu Cloud signe pour ce seul appel. Désactiver l’accès distant ferme la connexion et met fin aux appels en cours.',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    'Le rôle Développeur permet aux utilisateurs de Dagu Cloud concernés d’exécuter n’importe quelle commande sur cette machine, avec les droits de l’utilisateur sous lequel Dagu s’exécute. Ne le choisissez que dans le cas où vous leur donneriez aussi un accès shell à cette machine.',
+  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
+    'Les appels n’atteignent jamais le terminal, les utilisateurs, les clés d’API, la licence ni ces réglages. Chacun porte une assertion de courte durée que Dagu Cloud signe pour ce seul appel. Désactiver le MCP distant ferme la connexion et met fin aux appels en cours.',
   'Workspaces are removed in v3.0':
     'Les espaces de travail sont supprimés dans la v3.0',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     'Ces réglages d’espace de travail cesseront de s’appliquer, et les utilisateurs et les clés d’API limités à des espaces de travail deviendront des lecteurs.',
   'Have feedback? Comment on the GitHub issue.':
     'Un avis\u00a0? Commentez le ticket GitHub.',
+  'Remote nodes are under review.':
+    'Les nœuds distants sont en cours de réexamen.',
+  'Tell us how you use them.': 'Dites-nous comment vous les utilisez.',
   'Base config': 'Configuration de base',
   'Profile entry': 'Entrée de profil',
   'Notification route': 'Route de notification',
@@ -3457,7 +3624,7 @@ export const baseFrench = {
   '{count} nodes': 'Nœuds\u00a0: {count}',
   '1 node': '1 nœud',
   Node: 'Nœud',
-  'Narrowed to': 'Nœuds ciblés',
+  'Narrowed to': 'Cible',
   'This workflow runs bound to one node.':
     'Chaque exécution de ce workflow est liée à un seul nœud.',
   '{succeeded} succeeded, {failed} failed, {active} running of {total} nodes':
@@ -3474,6 +3641,9 @@ export const baseFrench = {
   'Key secret': 'Secret de clé',
   'Password secret': 'Secret de mot de passe',
   'Passphrase secret': 'Secret de phrase secrète',
+  'Signs in with': 'Connexion avec',
+  'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects':
+    'Clés par défaut de ~/.ssh, puis clés de ssh-agent, de l’hôte qui se connecte',
   'Host key': 'Clé d’hôte',
   'Strict checking': 'Vérification stricte',
   'Off: any key is accepted': 'Désactivé\u00a0: toute clé est acceptée',
@@ -3481,6 +3651,60 @@ export const baseFrench = {
   "Couldn't load inventories.": 'Impossible de charger les inventaires.',
   "Couldn't load node labels.":
     'Impossible de charger les étiquettes des nœuds.',
+  'Dagu restarted. Reload to continue.':
+    'Dagu a redémarré. Rechargez pour continuer.',
+  'The service account or key no longer exists, or you no longer manage it.':
+    'Le compte de service ou la clé n’existe plus, ou vous ne le gérez plus.',
+  'A service account with this name already exists.':
+    'Un compte de service portant ce nom existe déjà.',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    'Un compte de service a au plus 10 clés. Supprimez l’une de ses clés pour en créer une autre.',
+  'An API key with this name already exists.':
+    'Une clé d’API portant ce nom existe déjà.',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    'Seul un administrateur peut donner à un compte de service un rôle sur tout le serveur, un accès à un espace de travail ou un accès à un projet que vous ne gérez pas.',
+  'The request failed.': 'La requête a échoué.',
+  'Edit service account': 'Modifier le compte de service',
+  'Create service account': 'Créer un compte de service',
+  'Create account': 'Créer le compte',
+  'Service Accounts': 'Comptes de service',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    'Des identités pour l’automatisation. Un compte porte les accès ; ses clés prouvent que l’appelant est ce compte.',
+  'Loading service accounts...': 'Chargement des comptes de service…',
+  'No service accounts found. Create one to get started.':
+    'Aucun compte de service. Créez-en un pour commencer.',
+  'Failed to load service accounts':
+    'Impossible de charger les comptes de service',
+  'Failed to load the service account':
+    'Impossible de charger le compte de service',
+  'This account has no keys.': 'Ce compte n’a aucune clé.',
+  'Disable service account': 'Désactiver le compte de service',
+  'Delete service account': 'Supprimer le compte de service',
+  'Delete API key': 'Supprimer la clé d’API',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    'Désactiver « {name} » ? Ses clés ne fonctionnent plus tant que le compte n’est pas réactivé.',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    'Supprimer « {name} » et ses clés ? Tout ce qui utilise ses clés perd l’accès immédiatement.',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    'Supprimer la clé « {name} » ? Tout ce qui l’utilise perd l’accès immédiatement. Le compte et ses autres clés restent.',
+  'Select at least one accepted surface':
+    'Sélectionnez au moins une interface acceptée',
+  'Select at least one workspace': 'Sélectionnez au moins un espace de travail',
+  'Rotate API Key': 'Renouveler la clé API',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    'Crée une clé avec les interfaces de « {name} » : {surfaces}. Les deux clés fonctionnent jusqu’à l’expiration de l’ancienne.',
+  'Old key expires': 'Expiration de l’ancienne clé',
+  'Pick a time in the future for the old key to expire.':
+    'Choisissez une date future pour l’expiration de l’ancienne clé.',
+  'The old key cannot expire later than it already does.':
+    'L’ancienne clé ne peut pas expirer plus tard que prévu.',
+  'The old key has expired. Create a new key instead.':
+    'L’ancienne clé a expiré. Créez plutôt une nouvelle clé.',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    'L’expiration de l’ancienne clé n’a pas été définie. Elle garde son expiration précédente. Supprimez-la quand la nouvelle clé est en service.',
+  'No expiry': 'Sans expiration',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    'Aucune réponse n’est arrivée lors du réglage de l’expiration de l’ancienne clé, elle peut donc expirer ou non. Vérifiez l’ancienne clé et supprimez-la dès que la nouvelle est utilisée.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
@@ -3489,10 +3713,15 @@ export const french = {
   ...workspaceMessages.fr,
   ...backfillMessages.fr,
   ...addWorkerMessages.fr,
+  ...mcpClientMessages.fr,
   ...nodeTestMessages.fr,
   ...workerNodeMessages.fr,
   ...workerAdminMessages.fr,
   ...inventoryMessages.fr,
   ...connectionMessages.fr,
+  ...projectMessages.fr,
+  ...libraryMessages.fr,
+  ...skillMessages.fr,
+  ...gitSyncMessages.fr,
   ...baseFrench,
 } as const satisfies Record<StaticMessage, string>;

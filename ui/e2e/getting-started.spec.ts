@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Page } from '@playwright/test';
@@ -78,7 +78,7 @@ async function serveFreshInstall(page: Page) {
   );
 }
 
-test('guides a fresh install through its first steps', async ({
+test('guides a fresh install through its first steps @webkit', async ({
   page,
 }, testInfo) => {
   const stack = await loadStack();
@@ -88,15 +88,20 @@ test('guides a fresh install through its first steps', async ({
   await page.goto('/');
 
   const checklist = page.getByRole('region', { name: 'Getting started' });
-  await expect(checklist).toContainText('0 of 5 done');
+  await expect(checklist).toContainText('0 of 7 done');
   await expect(
-    checklist.getByRole('link', { name: 'Open the retry example' })
+    checklist.getByRole('link', { name: 'Open the sample' })
   ).toHaveAttribute('href', '/dags/example-06-retry-on-failure');
+  // One step shows at a time; picking another shows its options.
+  await checklist
+    .getByRole('button', { name: 'Get alerted when something fails' })
+    .click();
   await expect(
-    checklist.getByRole('link', { name: 'Connect for free' })
+    checklist.getByRole('link', { name: 'Connect to Dagu Cloud' })
   ).toHaveAttribute('href', '/settings#monitoring');
+  await checklist.getByRole('button', { name: 'Connect an AI agent' }).click();
   await expect(
-    checklist.getByRole('link', { name: 'Use from Claude or ChatGPT' })
+    checklist.getByRole('link', { name: 'Set up remote MCP' })
   ).toHaveAttribute('href', '/settings#remote-access');
   await page.screenshot({
     path: testInfo.outputPath('getting-started-desktop.png'),

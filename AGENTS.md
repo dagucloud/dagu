@@ -92,6 +92,8 @@ Do not hand-edit generated files.
 - Edit `api/v1/api.yaml`, then run `make api`.
 - Edit `proto/**/*.proto`, then run `make proto`.
 - After OpenAPI changes, run `cd ui && pnpm gen:api`.
+- After changing a CLI in `internal/agentcli/`, run `make schema`. It writes
+  the provider parts of `internal/cmn/schema/dag.schema.json`.
 - Build and copy frontend assets with `make ui`.
 
 Review generated diffs with the source change that caused them.
@@ -105,6 +107,16 @@ Review generated diffs with the source change that caused them.
 - Add short comments only for non-obvious invariants or constraints.
 - Keep comments current and impersonal. Godoc describes caller-visible contracts.
 - Keep Go test names short; explain complex intent in a comment above the test.
+
+## Credit
+
+- A change built on another person's pull request, patch, or branch has a
+  `Co-authored-by:` line for them. The pull request it replaces gets a
+  comment that links the new one.
+- A pull request that fixes a reported issue, or follows someone's design or
+  review, names them in its body. The release notes credit them.
+- Work that a release's notes single out goes on the
+  [Credits](https://docs.dagu.sh/overview/credits) page.
 
 ## Performance
 
@@ -220,7 +232,14 @@ Add these only when they apply, and omit the heading otherwise:
   and image scans.
 - The heavy checks run only on a pull request with the `full-ci` label:
   Windows tests, the conformance suite, browser and desktop E2E, and the dev
-  image browser test. Pushes to `main` run every check their changes cover.
+  image browser test. Pushes to `main` run every check their changes cover,
+  except the Desktop bundles, which run only under `full-ci` and on demand.
+- The Desktop Window E2E workflow tests the UI in the engines of the Dagu
+  Desktop window, and in the window itself on macOS and Linux with a probe
+  build of the app. It runs on `main` for changes to the desktop app and on
+  demand, not under `full-ci`. A UI change that may differ in WebKit, or a
+  pull request that touches the window, can start it on its branch with
+  `gh workflow run desktop-window-e2e.yaml --ref <branch>`.
 - The Windows tests also run on a pull request that changes Go code built
   only for Windows, a `*_windows.go` file or one whose build constraint names
   windows. On a pull request, with or without `full-ci`, they test only the

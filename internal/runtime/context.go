@@ -1,15 +1,21 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
 
 import (
 	"context"
+	"errors"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 )
+
+// ErrAgentRunWithoutCoordinator refuses agent.run on a worker whose
+// coordinator does not state that it runs agent.run there, as one of an
+// older release (Spec 091).
+var ErrAgentRunWithoutCoordinator = errors.New("the coordinator that sent this run does not run agent.run on a worker; upgrade the coordinator")
 
 // Type aliases for execution package types.
 // These allow runtime package users to access execution types without importing execution directly.
@@ -24,6 +30,18 @@ type (
 	TrustedHostKeys = runctx.TrustedHostKeys
 	// Connections hands out the connections that a run's DAG declares.
 	Connections = runctx.Connections
+	// ModelGateway sends the model requests of a run's steps.
+	ModelGateway = runctx.ModelGateway
+	// MCPGateway reaches the MCP servers of a run's steps.
+	MCPGateway = runctx.MCPGateway
+	// MCPAttempt is the MCP gateway of one attempt of a step.
+	MCPAttempt = runctx.MCPAttempt
+	// MCPResult is an MCP server's answer to a tool call of the gateway.
+	MCPResult = runctx.MCPResult
+	// ModelTransport carries a step's model requests to the gateway.
+	ModelTransport = runctx.ModelTransport
+	// SkillFiles gives the files of a version of a skill.
+	SkillFiles = runctx.SkillFiles
 	// RedirectRoot is an alias for runctx.RedirectRoot.
 	RedirectRoot = runctx.RedirectRoot
 	// Dispatcher is an alias for execution.Dispatcher
@@ -58,10 +76,18 @@ var (
 	WithWorkerID = runctx.WithWorkerID
 	// WithProject sets the name of the run's project.
 	WithProject = runctx.WithProject
+	// WithLibrary records that the run is a run of a library DAG.
+	WithLibrary = runctx.WithLibrary
+	// WithWikiDir sets the wiki directory of the run's project.
+	WithWikiDir = runctx.WithWikiDir
 	// WithTriggerType sets the DAG-run trigger type.
 	WithTriggerType = runctx.WithTriggerType
 	// WithTriggerActor sets the attributable trigger actor.
 	WithTriggerActor = runctx.WithTriggerActor
+	// WithA2AContextID sets the contextId of the run's A2A task.
+	WithA2AContextID = runctx.WithA2AContextID
+	// WithA2AContextKey sets the stored authenticated context key.
+	WithA2AContextKey = runctx.WithA2AContextKey
 	// WithRunStartedAt sets the recorded DAG-run start timestamp.
 	WithRunStartedAt = runctx.WithRunStartedAt
 	// WithScheduleTime sets the logical schedule time.
@@ -81,6 +107,8 @@ var (
 	WithDefaultEnvVars = runctx.WithDefaultEnvVars
 	// WithEnvVars sets additional execution-scoped environment variables.
 	WithEnvVars = runctx.WithEnvVars
+	// WithWebhookPayloadFile sets the file with the request body of a webhook run.
+	WithWebhookPayloadFile = runctx.WithWebhookPayloadFile
 	// WithInheritedEnvs sets environment entries a child run inherits from the
 	// parent run scope.
 	WithInheritedEnvs = runctx.WithInheritedEnvs
@@ -112,6 +140,17 @@ var (
 	WithHostKeys = runctx.WithHostKeys
 	// WithConnections sets where the run's steps get their connections.
 	WithConnections = runctx.WithConnections
+	// WithModelGateway sets the gateway of the run's model requests.
+	WithModelGateway = runctx.WithModelGateway
+	// WithMCPGateway sets the gateway of the MCP servers of the run's steps.
+	WithMCPGateway = runctx.WithMCPGateway
+	// WithSkillsDir sets the skills directory of the run's project.
+	WithSkillsDir = runctx.WithSkillsDir
+	// WithSkillFiles sets the source of the files of the run's skills.
+	WithSkillFiles = runctx.WithSkillFiles
+	// WithAgentRunOnWorker records whether the coordinator of a run on a
+	// worker runs agent.run there.
+	WithAgentRunOnWorker = runctx.WithAgentRunOnWorker
 	// WithNoReuse records that manifest hits are disabled for the run.
 	WithNoReuse = runctx.WithNoReuse
 	// WithRedirectRoot sets where the run writes step redirect files.
@@ -138,6 +177,9 @@ var (
 
 // LogWriterFactory is re-exported from execution package
 type LogWriterFactory = runctx.LogWriterFactory
+
+// AgentStreamSaver is re-exported from the runctx package.
+type AgentStreamSaver = runctx.AgentStreamSaver
 
 // GetDAGContext retrieves the DAGContext from the context.
 // This is a convenience wrapper for execution.GetContext.

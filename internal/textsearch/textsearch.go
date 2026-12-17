@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package textsearch
@@ -228,10 +228,13 @@ func scanLines(dat []byte, matcher Matcher) ([]string, []int, error) {
 		idx++
 	}
 
+	if err := scanner.Err(); err != nil {
+		return nil, nil, err
+	}
 	if len(matches) == 0 {
 		return nil, nil, ErrNoMatch
 	}
-	return lines, matches, scanner.Err()
+	return lines, matches, nil
 }
 
 // buildMatches constructs Match objects from matched line indices.
