@@ -43,8 +43,8 @@ func TestACPAgent(_ *testing.T) {
 	// A +close or +closehang suffix advertises session/close; the latter never answers it.
 	closeMode := ""
 	for _, suffix := range []string{"+closehang", "+close"} {
-		if strings.HasSuffix(mode, suffix) {
-			closeMode, mode = suffix, strings.TrimSuffix(mode, suffix)
+		if before, ok := strings.CutSuffix(mode, suffix); ok {
+			closeMode, mode = suffix, before
 			break
 		}
 	}
