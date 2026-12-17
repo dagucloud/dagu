@@ -159,7 +159,7 @@ Minimum `data` models:
 | DAG spec | `data.name` is the DAG name string. `data.mimeType` is `application/yaml`. `data.spec` is the YAML document string. `data.errors` is an array of strings. |
 | Run collection | `data.items` is an array. Each item has `name` string, `dagRunId` string, `uri` string, `status` number, and `statusLabel` string. `uri` is the canonical `dagu://runs/{name}/{dagRunId}` URI. An item carries `startedAt` and `finishedAt` strings once those timestamps are recorded. When another page is available, `data.nextCursor` is an opaque cursor string. |
 | Run detail | `data.name` is the resolved DAG name string. `data.dagRunId` is the resolved DAG-run ID string. `data.uri` is the canonical root or child run URI. Root runs include the canonical `data.logsUri`. `data.attemptId` is the string identifier of the run's current attempt once one is recorded; each retry of the run, including a resume after manual action, records a new attempt. `data.status` is a number. `data.statusLabel` is a string. `data.error` is the run's own error string when one was recorded, such as the reason a run failed before any step started. The run carries `startedAt` and `finishedAt` strings once those timestamps are recorded. `data.steps` is an array with one entry per step in execution order; each entry has `name` string, `status` number, `statusLabel` string, and a root- or child-addressed `logUri` string, and a failed step carries its `error` string when one was recorded. A `foreach` step carries `foreachUri`, the canonical foreach-items URI for that step. A step waiting on an open human task carries `humanTask` with its resolved `prompt` string and, when the task declares a form, its normalized `form` object. A step waiting on an approval gate carries `approval` with the gate's `prompt` string, `input` array, and `required` array, each present when the gate declares it. `data.humanTaskResumePending` is `true` when accepted human-task input is durable but the run still needs its retry queued. A finished run with collected outputs carries `data.outputs`, an object of output name to string value read from the same source as `GET /dag-runs/{name}/{dagRunId}/outputs`, for root and child runs alike; a run without outputs, or one whose status is `not_started`, `queued`, `running` or `waiting`, has no `outputs` field. `data.outputs` holds at most 50 values, none longer than 4 KiB, and at most 32 KiB of names and values in total. A value that does not fit is left out whole, never cut, and `data.outputsOmitted` is the number of values left out. When no value fits, there is no `outputs` field and `data.outputsOmitted` counts every value. When the outputs cannot be read, or were recorded by an attempt other than `data.attemptId`, the run details are still returned with `data.outputsError` text instead of `data.outputs`; that text does not include the underlying read error. |
-| Run diagnosis | `data.root` identifies the saved root attempt. `data.failures`, `data.aborts`, `data.possibleStalls`, and `data.gaps` are arrays of findings with an ordered `path` and a `reason`. `data.truncated` signals a traversal or finding limit. `data.rootAttempts` describes recent root attempts and `data.operations` reports root stop and retry candidates for the caller. |
+| Run diagnosis | `data.root` has the root run's `name` string, `dagRunId` string (the ID `latest` resolved to), canonical `uri` string, and `statusLabel` string. `data.failures` and `data.aborts` are arrays of findings and `data.gaps` is an array of gaps, as [Run diagnosis](#run-diagnosis) describes. `data.truncated` is a boolean. |
 | Run logs | `data.schedulerLog` is an object with `content` string, `lineCount` number, `totalLines` number, and `hasMore` boolean. `data.stepLogs` is an array. Each step-log item has `stepName` string, `status` number, `statusLabel` string, `hasStdout` boolean, and `hasStderr` boolean. |
 | Step log | `data.stdoutContent` and `data.stderrContent` are strings holding the selected log lines; a stream excluded by the `stream` parameter is empty. `data.lineCount`, `data.totalLines`, and `data.hasMore` describe the returned stream, following stdout unless only stderr was requested. |
 | Foreach items | `data.total` is the number of items the step expanded to. `data.counts` is an object with `notStarted`, `running`, `succeeded`, `failed`, and `aborted` numbers. `data.items` is one page of items sorted failed first, then running, then the rest in index order; each has `item` string, `index` number, `key` string, `status` number, and `statusLabel` string, and carries `error`, `startedAt`, and `finishedAt` strings once recorded. |
@@ -185,90 +185,37 @@ absence of additional fields.
 
 ### Run diagnosis
 
-`diagnose` walks current child references in the chosen project's run store.
-A path starts at a root step and ends at the step that failed in its own run.
-Each hop identifies the DAG, run, attempt, step, and recorded step retry
-count. The last retry time and number of previous child references are
-included when present. A nonsuccess terminal child can account for a
-failed synchronous calling step. An action accounts for a propagated
-failure through its recorded error source and a corroborating child
-snapshot. An independent action output failure is reported at the
-calling step, even when a child recorded the same error text. An older
-action record can lack the source, or a child snapshot can no longer
-corroborate it. In that case diagnosis reports `child_unresolved` and
-can include an `action_failure_source_unknown` gap at the calling step.
-A partially succeeded child can have failed steps without accounting
-for its caller's failure. An abortion under a skipped or otherwise
-non-failed step leaves the run's own failure unexplained. When a run
-loses its executor, an unfinished step marked failed by repair is
-reported as `run_interrupted`. The step's child references may belong
-to an earlier execution and are outside that branch of the walk.
-Older distributed runs may have no saved worker ID if their lease
-expired while queued or before execution started. Their complete
-canonical lease expiration reason still identifies an interruption
-when the run and step record the same error and finish time.
-A run-level failure finding has a `run` field and requires a complete
-scan of that run's steps with no corresponding failed or rejected step.
-The aborts array distinguishes recorded `upstream failed`, `upstream aborted`,
-and `upstream rejected` reasons from other aborts.
+`diagnose` reads the root run as `run` reads it, including `latest` and
+the repair of a stale running run, then the child runs under its steps that
+failed, were rejected, or were aborted while they ran. A step aborted
+because a step it depends on did not succeed never ran and is not walked.
+The children of a successful step, children that succeeded or partially
+succeeded, and the child of a `dag.enqueue` step are not read. Each child
+run is read once, from its own saved status.
 
-Every child is checked for visibility before its status or logs enter the
-response. Missing and inaccessible children both yield `child_unavailable`
-at the visible calling step. Duplicate or cyclic references yield a gap at
-that step. A failed calling step with an unresolved child can be reported
-with reason `child_unresolved`, even if another child failed. A step
-whose recorded error came from a child but has no child reference has
-a `child_unavailable` gap and a `child_unresolved` finding. A step
-limit produces a `step_limit` gap. Reads span independent saved snapshots,
-so an active tree may change during diagnosis. Diagnosis leaves saved
-statuses and lookup indexes unchanged, including on a cold `latest`
-lookup. Child lookups reuse the selected root directory. Diagnosis uses
-a bounded window of recent attempts, including for root and child selection.
-A small unindexed history can be read directly. When the newest saved
-attempt cannot be established within the window, diagnosis reports
-unavailable evidence rather than selecting an older attempt or run. Resolving
-a concrete run ID can still require the store's normal history lookup
-before the root directory is known.
+A finding is where a branch of the tree ended: a step whose child runs do
+not account for how it ended, or a run that failed or was aborted outside
+its steps. `failures` holds the findings whose status is `failed` or
+`rejected`, and `aborts` the `aborted` ones. Each finding has `path`,
+`statusLabel`, `logUri`, and the recorded `error` string when there is one.
+`path` starts at a step of the root run. Each hop has the `name`,
+`dagRunId`, and `uri` of its run and the `step` it goes through. The last
+hop is the finding; it has no `step` when the finding is the run itself.
+`logUri` is that step's log URI, or the run's log URI for a hop without a
+step. A child run's URIs address it under the root run, as `run` and
+`step_log` read it with `subRunId`.
 
-The traversal reads at most 64 child references and inspects at most 4,096
-steps, across at most 12 run levels. `examined` reports traversal counts.
-The store still decodes each saved status snapshot as a whole. Successful
-runs and steps end their branch of the walk. Repeated historical children, detached runs, and individual
-`foreach` items are outside the walk. Up to 16 entries are returned in
-each findings array. A failed step can include `exitCode` from its saved
-execution error. An unresolved wrapper omits the exit code because its
-error may carry one from a different child. An interrupted step omits
-the exit code and marks stderr unavailable for that failure. The `stderr` summary matches
-fixed diagnostic phrases against at most the final 4 KiB of the stderr file.
-The source text, file path, and raw saved error are excluded.
+A child run that cannot be read, or that the caller cannot see, is a gap:
+an entry of `gaps` with the `path` to the step that references the child
+and the child's `dagRunId` and `uri`. Nothing else about that child is
+returned. A gap does not account for its step.
 
-`rootAttempts` reads the newest eight visible attempt slots of the resolved
-root, with `partial` for missing or inaccessible snapshots in those slots
-and `truncated` when more visible attempts exist. If the recent window
-becomes unavailable, `rootAttempts` reports `unavailable` and `partial`
-instead of inferring whether more slots exist. The saved auto-retry
-counters are included with run identities. `awaitsAutoRetry` is returned as
-true or false when known. It is omitted when reserved retry budget remains
-and the available steps cannot establish
-whether an unsettled failure blocks it. This can happen at a traversal
-limit or in a historical attempt whose steps are outside the traversal.
-A queued run appears under `possibleStalls` after 30 minutes in the queue.
-A running run or step can appear after 30 minutes without a saved start,
-finish, or retry timestamp indicating newer progress. A waiting run is a
-separate state for human action.
-
-The root `retry` and `stop` entries each report `candidate` and
-`blockedBy` based on the caller's permissions and saved run state. The
-actual action can still refuse due to a state change, worker or queue
-constraints, or other execution checks. A locally queued run uses the
-dequeue endpoint. A coordinator-dispatched run that is still queued and
-has no assigned worker can be a stop candidate. Stopping a failed run
-to cancel a pending auto-retry requires known retry eligibility. Use the
-resolved root ID with `dagu_execute` for root actions. Use
-`dagu_read target=run` to see open human decisions or to inspect an
-individual child with `subRunId`. Use the
-REST retry endpoint with `subDAGRunId` and `stepName` for a supported
-nested step retry after the root has stopped.
+The walk reads at most 1,000 child runs and returns at most 20 entries in
+each of `failures`, `aborts`, and `gaps`. It stops at the first limit it
+reaches, or when the read deadline passes, and sets `truncated` to `true`.
+A step whose children it did not finish reading is not reported. Reads
+span separate saved snapshots, so a tree that is still running can change
+during diagnosis.
 
 ### Query handling
 
