@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -119,16 +120,14 @@ func (s *LiveRetryInbox) transition(ctx context.Context, root ir.DAGRunRef, id, 
 		}
 	}
 	now := time.Now()
-	switch to {
-	case dagrun.LiveRetryClaimed:
+	if to == dagrun.LiveRetryClaimed {
 		if !now.Before(req.PickupDeadline) {
 			return req, errors.New(dagrun.LiveRetryPickupTimeout)
 		}
 		req.CarrierAttemptKey = carrier
-	case dagrun.LiveRetryAuthorized:
-		if !now.Before(req.DecisionDeadline) {
-			return req, errors.New(dagrun.LiveRetryOwnerGone)
-		}
+	}
+	if to == dagrun.LiveRetryAuthorized && !now.Before(req.DecisionDeadline) {
+		return req, errors.New(dagrun.LiveRetryOwnerGone)
 	}
 	if err := ctx.Err(); err != nil {
 		return req, err
@@ -198,6 +197,8 @@ func replayLiveRetryTransition(req dagrun.LiveRetry, to dagrun.LiveRetryState) b
 		return time.Now().Before(req.DecisionDeadline.Add(dagrun.LiveRetryConfirmWindow))
 	case dagrun.LiveRetryAccepted:
 		return true
+	case dagrun.LiveRetryPending, dagrun.LiveRetryRejected:
+		fallthrough
 	default:
 		return false
 	}
@@ -347,8 +348,8 @@ func (s *LiveRetryInbox) lockLiveRetryCancellation(ctx context.Context, root, ow
 	var checks []func() error
 	var releases []func()
 	unlock := func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
+		for _, release := range slices.Backward(releases) {
+			release()
 		}
 	}
 	if task.Lock != nil {

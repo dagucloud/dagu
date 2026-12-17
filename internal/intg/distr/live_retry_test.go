@@ -145,6 +145,8 @@ steps:
 					succeeded = status
 				case ir.Running:
 					running = status
+				case ir.NotStarted, ir.Aborted, ir.Queued, ir.PartiallySucceeded, ir.Waiting, ir.Rejected:
+					continue
 				}
 			}
 		}
@@ -233,13 +235,17 @@ func (c *liveRetryWireClient) TransitionLiveRetryTo(ctx context.Context, owner s
 		dropped = &c.acceptReplies
 	case coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CONFIRM:
 		dropped = &c.confirmReplies
+	case coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_UNSPECIFIED,
+		coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CLAIM,
+		coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_REJECT:
+		fallthrough
+	default:
+		return res, err
 	}
-	if dropped != nil {
-		key := req.Offer.Id + "/" + req.Decision.String()
-		if _, seen := c.lost.LoadOrStore(key, struct{}{}); !seen {
-			dropped.Add(1)
-			return nil, status.Error(codes.Unavailable, "injected lost decision reply")
-		}
+	key := req.Offer.Id + "/" + req.Decision.String()
+	if _, seen := c.lost.LoadOrStore(key, struct{}{}); !seen {
+		dropped.Add(1)
+		return nil, status.Error(codes.Unavailable, "injected lost decision reply")
 	}
 	return res, err
 }

@@ -506,8 +506,8 @@ func (c *Collection) LockRecords(ctx context.Context, ids ...string) (held func(
 	var checks []func() error
 	var releases []func()
 	unlock = func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
+		for _, release := range slices.Backward(releases) {
+			release()
 		}
 	}
 	for _, bucket := range order {

@@ -46,6 +46,8 @@ func TestWaitForLiveRetryDeadlines(t *testing.T) {
 				require.ErrorAs(t, err, &timeout)
 				require.Equal(t, http.StatusGatewayTimeout, timeout.HTTPStatus)
 				require.Equal(t, dagrun.LiveRetryAuthorized, answer.State)
+			case dagrun.LiveRetryAccepted, dagrun.LiveRetryRejected:
+				t.Fatalf("unexpected terminal state in deadline test: %s", state)
 			}
 			persisted, err := inbox.Get(t.Context(), req.Root, req.ID)
 			if state == dagrun.LiveRetryAuthorized {

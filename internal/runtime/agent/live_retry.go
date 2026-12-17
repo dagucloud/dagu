@@ -36,9 +36,9 @@ func (a *Agent) runsChildDAGs() bool {
 	return false
 }
 
-func (a *Agent) registerLiveRetry(ctx context.Context) (context.Context, func()) {
+func (a *Agent) registerLiveRetry(ctx context.Context, inbox *persis.LiveRetryInbox) (context.Context, func()) {
 	registry := dagrun.LiveRetryRegistryFrom(ctx)
-	if registry == nil && a.localLiveRetryInbox() != nil {
+	if registry == nil && inbox != nil {
 		registry = &dagrun.LiveRetryRegistry{}
 		ctx = dagrun.WithLiveRetryRegistry(ctx, registry)
 	}

@@ -324,6 +324,8 @@ steps:
 				stage = child.DAGRunID
 			case ir.Succeeded:
 				sibling = child.DAGRunID
+			case ir.NotStarted, ir.Running, ir.Aborted, ir.Queued, ir.PartiallySucceeded, ir.Waiting, ir.Rejected:
+				continue
 			}
 		}
 		return stage != "" && sibling != ""

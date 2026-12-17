@@ -169,6 +169,8 @@ func (h *Handler) TransitionLiveRetry(ctx context.Context, req *coordinatorv1.Tr
 			return nil, status.Error(codes.InvalidArgument, "live retry reason exceeds 1024 bytes")
 		}
 		_, err = inbox.RejectClaim(ctx, root, id, worker, carrier, reason)
+	case coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_UNSPECIFIED:
+		fallthrough
 	default:
 		return nil, status.Error(codes.InvalidArgument, "invalid live retry decision")
 	}

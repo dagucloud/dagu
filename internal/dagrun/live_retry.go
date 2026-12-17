@@ -136,6 +136,8 @@ func LiveRetryableRun(status ir.Status) bool {
 	switch status {
 	case ir.Succeeded, ir.PartiallySucceeded, ir.Failed, ir.Aborted:
 		return true
+	case ir.NotStarted, ir.Running, ir.Queued, ir.Waiting, ir.Rejected:
+		fallthrough
 	default:
 		return false
 	}
