@@ -162,7 +162,7 @@ func (dr DAGRun) CreateAttempt(_ context.Context, ts persis.TimeInUTC, cache *fi
 	if _, err := os.Stat(dir); err == nil {
 		return nil, fmt.Errorf("run directory already exists: %s", dir)
 	}
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := fileutil.MkdirAllDurable(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create the run directory: %w", err)
 	}
 	return NewAttempt(filepath.Join(dir, JSONLStatusFile), cache, dr.attemptOptions()...)
@@ -174,7 +174,7 @@ func (dr DAGRun) CreateSubDAGRun(_ context.Context, dagRunID string) (*DAGRun, e
 		return nil, fmt.Errorf("invalid sub dag-run ID: %w", err)
 	}
 	dir := filepath.Join(dr.baseDir, SubDAGRunsDir, dagRunID)
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := fileutil.MkdirAllDurable(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create sub dag-run directory: %w", err)
 	}
 	return newDAGRun(dir, dr.artifactDir, dr.paths)

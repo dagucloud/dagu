@@ -34,3 +34,27 @@ func TestSyncRegularFilesOnly(t *testing.T) {
 	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
 	require.NoError(t, Sync(writer))
 }
+
+func TestMkdirAllDurableSyncsCreatedParents(t *testing.T) {
+	base := t.TempDir()
+	var synced []string
+	OnSyncDirForTest(t, func(path string) error {
+		synced = append(synced, filepath.Clean(path))
+		return nil
+	})
+
+	nested := filepath.Join(base, "2026", "12", "17", "run-1")
+	require.NoError(t, MkdirAllDurable(nested+string(os.PathSeparator), 0o750))
+
+	require.Equal(t, []string{
+		filepath.Join(base, "2026", "12", "17"),
+		filepath.Join(base, "2026", "12"),
+		filepath.Join(base, "2026"),
+		base,
+	}, synced)
+
+	// Calling again on an already-existing directory does not sync any parent.
+	synced = nil
+	require.NoError(t, MkdirAllDurable(nested, 0o750))
+	require.Empty(t, synced)
+}

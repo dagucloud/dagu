@@ -392,7 +392,56 @@ func SyncDir(path string) error {
 	if skipSync {
 		return nil
 	}
-	return syncDir(path)
+	return syncDirOp(path)
+}
+
+// syncDirOp is the platform directory-sync implementation; tests replace it
+// via OnSyncDirForTest to observe synced directories.
+var syncDirOp = syncDir
+
+// OnSyncDirForTest replaces the directory-sync operation for the duration of
+// the test, even though test binaries normally skip fsync.
+func OnSyncDirForTest(t *testing.T, fn func(path string) error) {
+	t.Helper()
+	prevSkip := skipSync
+	prevOp := syncDirOp
+	skipSync = false
+	syncDirOp = fn
+	t.Cleanup(func() {
+		skipSync = prevSkip
+		syncDirOp = prevOp
+	})
+}
+
+// MkdirAllDurable creates path and any missing parent directories, then fsyncs
+// each directory that received a new child entry (from the parent of path up to
+// the nearest pre-existing ancestor) so the newly created directory chain
+// survives a power loss.
+func MkdirAllDurable(path string, perm os.FileMode) error {
+	clean := filepath.Clean(path)
+	ancestor, err := existingAncestor(clean)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := MkdirAll(clean, perm); err != nil {
+		return err
+	}
+	if ancestor == clean {
+		return nil
+	}
+	for dir := filepath.Dir(clean); ; dir = filepath.Dir(dir) {
+		if err := SyncDir(dir); err != nil {
+			return fmt.Errorf("failed to sync directory %s: %w", dir, err)
+		}
+		if dir == ancestor {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+	}
+	return nil
 }
 
 // Sync commits the contents of f to stable storage. A pipe, terminal or
