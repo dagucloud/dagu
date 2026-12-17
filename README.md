@@ -99,8 +99,6 @@ Dagu stores state in local files and reaches production throughput without exter
 
 ### Install
 
-**Dagu Desktop (beta):** app with a tray icon. [macOS](https://dagu.sh/api/desktop-download/macos) · [Windows](https://dagu.sh/api/desktop-download/windows-x64) · [Linux](https://dagu.sh/api/desktop-download/linux-x64) · [Guide](https://docs.dagu.sh/getting-started/installation/desktop)
-
 **macOS/Linux:**
 
 ```sh
@@ -156,6 +154,8 @@ helm install dagu dagu/dagu
 ```
 
 > The default runs Dagu in one pod on a `ReadWriteOnce` volume from the cluster's default StorageClass. Distributed mode needs a `ReadWriteMany` StorageClass. See [charts/dagu/README.md](./charts/dagu/README.md) for chart configuration.
+
+**Dagu Desktop (beta):** app with a tray icon. [macOS](https://dagu.sh/api/desktop-download/macos) · [Windows](https://dagu.sh/api/desktop-download/windows-x64) · [Linux](https://dagu.sh/api/desktop-download/linux-x64) · [Guide](https://docs.dagu.sh/getting-started/installation/desktop)
 
 The script installers run a guided wizard that can add Dagu to your PATH, set it up as a background service, and create the initial admin account. The Windows installer can add Dagu to your PATH and run it as a Windows service. Homebrew, npm, Scoop, Docker, and Helm install without a wizard. See the [Installation documentation](https://docs.dagu.sh/getting-started/installation/) for all options.
 
