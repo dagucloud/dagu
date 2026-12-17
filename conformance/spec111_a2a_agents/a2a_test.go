@@ -328,8 +328,6 @@ func TestAgentLifecycle(t *testing.T) {
 // "Subject": a task belongs to the service account, not the key. A second
 // key of the account reads and cancels it, also after the first key is
 // deleted, and a key of another account with the same access finds no task.
-// A server without a license holds 2 keys, so the other account's key
-// replaces the first key.
 func TestKeysOfOneAccountShareTasks(t *testing.T) {
 	t.Parallel()
 	in := start(t, true)

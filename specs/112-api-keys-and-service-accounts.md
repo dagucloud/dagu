@@ -13,9 +13,8 @@ existing keys. [RFC 036](../rfcs/036-service-accounts.md) holds the
 rationale.
 
 It does not define roles, workspace access, or project grants
-([Spec 102](102-projects.md)), the `a2a` surface and A2A tasks
-([Spec 111](111-a2a-agents.md)), or the key limit of a server without a
-license. That limit counts every key, whichever API created it.
+([Spec 102](102-projects.md)), or the `a2a` surface and A2A tasks
+([Spec 111](111-a2a-agents.md)).
 
 ## Behavior
 
@@ -52,9 +51,8 @@ An account is an identity with access and keys. It never signs in to the UI.
 | `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
 
 - An account holds 0 to 10 keys. Expired keys count until deleted. An 11th
-  key answers 409, before the key limit of a server without a license is
-  checked. Creates that race, also from several processes, never leave
-  more than 10.
+  key answers 409. Creates that race, also from several processes, never
+  leave more than 10.
 - An account named from a key takes the key's `serviceAccountName`, else
   its name, else its ID, cut to 64 characters. A taken name gets `-2`,
   `-3`, and so on, within 64 characters.
