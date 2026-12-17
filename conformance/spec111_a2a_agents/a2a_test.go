@@ -632,10 +632,36 @@ func TestStreamingMessage(t *testing.T) {
 			code, stream := in.do(t, http.MethodPost, "/a2a/agents/hello", key, string(request))
 
 			require.Equal(t, http.StatusOK, code, stream)
-			require.Contains(t, stream, `"outputs"`)
-			completed := strings.LastIndex(stream, "TASK_STATE_COMPLETED")
-			require.Positive(t, completed, stream)
-			require.Greater(t, completed, strings.Index(stream, `"outputs"`), "the artifact precedes the terminal status")
+			var frames []map[string]json.RawMessage
+			for _, line := range strings.Split(stream, "\n") {
+				data, ok := strings.CutPrefix(line, "data:")
+				if !ok {
+					continue
+				}
+				var frame struct {
+					Result map[string]json.RawMessage `json:"result"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(data)), &frame), line)
+				frames = append(frames, frame.Result)
+			}
+			require.NotEmpty(t, frames, stream)
+			// The first event is the task, or the status of a task that already ended.
+			_, isTask := frames[0]["task"]
+			require.True(t, isTask, "the stream opens with the task")
+			last, err := json.Marshal(frames[len(frames)-1])
+			require.NoError(t, err)
+			require.Contains(t, string(last), "TASK_STATE_COMPLETED", "the stream ends with the completed status")
+			artifact := -1
+			for i, frame := range frames {
+				if raw, ok := frame["artifactUpdate"]; ok && strings.Contains(string(raw), `"outputs"`) && strings.Contains(string(raw), `"answer":"hi"`) {
+					artifact = i
+				}
+			}
+			if artifact < 0 { // a run that ended before the first read puts the artifact on the task
+				require.Contains(t, string(last), `"answer":"hi"`)
+			} else {
+				require.Less(t, artifact, len(frames)-1, "the artifact precedes the terminal status")
+			}
 			require.NotContains(t, stream, "toolCall")
 		})
 	}

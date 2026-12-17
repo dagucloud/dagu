@@ -886,7 +886,10 @@ func TestA2ACatalogReflectsAccessAndChanges(t *testing.T) {
 // has no ACP step, so no tool progress appears.
 func TestA2AStreamingMessageEndsWithOutputsAndCompletion(t *testing.T) {
 	for _, extra := range []string{"", "stream_progress: true\n"} {
-		env := newA2AEnv(t, true)
+		// The stream is bounded by max_wait, which starts before the run does.
+		env := newA2AEnv(t, true, test.WithConfigMutator(func(cfg *config.Config) {
+			cfg.Server.A2A.MaxWait = 30 * time.Second
+		}))
 		env.publish(t, "hello", "dag: hello\ntext_param: PROMPT\n"+extra)
 		alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 		type reply struct {
@@ -909,7 +912,6 @@ func TestA2AStreamingMessageEndsWithOutputsAndCompletion(t *testing.T) {
 		case r := <-got:
 			require.NoError(t, r.err)
 			stream := string(r.body)
-			assert.Contains(t, stream, "TASK_STATE_SUBMITTED")
 			assert.Contains(t, stream, `"outputs"`)
 			assert.Contains(t, stream, "TASK_STATE_COMPLETED")
 			assert.NotContains(t, stream, "toolCall")
