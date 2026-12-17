@@ -55,6 +55,32 @@ func TestEnqueueRunWritesQueuedStatusBeforeQueuePublish(t *testing.T) {
 	assert.Equal(t, f.attempt.status.ArchiveDir, queued.ArtifactDir)
 }
 
+func TestEnqueueRunSkipsLogDirCreationForWorkerSelector(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.dag.WorkerSelector = map[string]string{"role": "test"}
+
+	queued, err := EnqueueRun(f.ctx, QueueRequest{
+		DAGRunRepository: f.dagRunRepository,
+		QueueStore:       f.queueStore,
+		DAG:              f.dag,
+		DAGRunID:         "run-worker-1",
+		LogBaseDir:       f.logDir,
+		ArtifactBaseDir:  f.artifactDir,
+		Now:              fixedQueueNow,
+	})
+
+	require.NoError(t, err)
+	require.NotNil(t, queued)
+	assert.Empty(t, queued.LogFile)
+	assert.Empty(t, f.attempt.status.Log)
+
+	matches, err := filepath.Glob(filepath.Join(f.logDir, "*", "dag-run_*"))
+	require.NoError(t, err)
+	assert.Empty(t, matches, "worker-selected queued run should not create an empty dag-run log directory")
+}
+
 func TestEnqueueRunAllowsDefaultQueueWithConsecutiveDotsInDAGName(t *testing.T) {
 	t.Parallel()
 

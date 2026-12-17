@@ -368,6 +368,69 @@ func TestRemoveLogFiles(t *testing.T) {
 		}
 	})
 
+	t.Run("RemoveWorkerCoordinatorAndQueuedLogDirs", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		dagLogDir := filepath.Join(tmpDir, "remote")
+		runID := "worker-run-1"
+		attemptID := "attempt-1"
+
+		queuedDir := filepath.Join(dagLogDir, "dag-run_20261217_134441Z_"+runID)
+		require.NoError(t, os.MkdirAll(queuedDir, 0750))
+		queuedLog := filepath.Join(queuedDir, "dag-run_20261217.134441.000.worker-r.log")
+
+		runLogDir := filepath.Join(dagLogDir, runID)
+		attemptLogDir := filepath.Join(runLogDir, attemptID)
+		require.NoError(t, os.MkdirAll(attemptLogDir, 0750))
+		coordLog := filepath.Join(attemptLogDir, "scheduler.log")
+		coordStdout := filepath.Join(attemptLogDir, "step1.stdout.log")
+		coordStderr := filepath.Join(attemptLogDir, "step1.stderr.log")
+		for _, f := range []string{coordLog, coordStdout, coordStderr} {
+			require.NoError(t, os.WriteFile(f, []byte("worker log"), 0600))
+		}
+
+		root := setupTestDataRoot(t)
+		run := root.CreateTestDAGRun(t, runID, persis.NewUTC(time.Now()))
+
+		dag := &ir.DAG{Name: "remote"}
+		queuedStatus := ir.InitialStatus(dag)
+		queuedStatus.DAGRunID = runID
+		queuedStatus.AttemptID = attemptID
+		queuedStatus.Status = ir.Queued
+		queuedStatus.Log = queuedLog
+
+		finalStatus := ir.InitialStatus(dag)
+		finalStatus.DAGRunID = runID
+		finalStatus.AttemptID = attemptID
+		finalStatus.Status = ir.Succeeded
+		finalStatus.Log = coordLog
+		finalStatus.Nodes = []*ir.Node{
+			{
+				Step:   ir.Step{Name: "step1"},
+				Stdout: coordStdout,
+				Stderr: coordStderr,
+			},
+		}
+
+		ts := persis.NewUTC(time.Now())
+		att, err := run.CreateAttempt(run.Context, ts, nil, "")
+		require.NoError(t, err)
+		require.NoError(t, att.Open(run.Context))
+		require.NoError(t, att.Write(run.Context, queuedStatus))
+		require.NoError(t, att.Write(run.Context, finalStatus))
+		require.NoError(t, att.Close(run.Context))
+
+		require.NoError(t, run.removeLogFiles(run.Context))
+
+		_, err = os.Stat(attemptLogDir)
+		assert.True(t, os.IsNotExist(err), "attempt log directory should be removed")
+		_, err = os.Stat(runLogDir)
+		assert.True(t, os.IsNotExist(err), "worker run log directory should be removed")
+		_, err = os.Stat(queuedDir)
+		assert.True(t, os.IsNotExist(err), "empty queued dag-run directory should be removed")
+		_, err = os.Stat(dagLogDir)
+		assert.NoError(t, err, "DAG log directory should remain")
+	})
+
 	t.Run("RemoveSubDAGRunLogFiles", func(t *testing.T) {
 		tmpDir := t.TempDir()
 

@@ -392,6 +392,17 @@ func (dr DAGRun) removeLogFiles(ctx context.Context) error {
 	}
 
 	parentDirs := make(map[string]struct{})
+	runIDs := make(map[string]struct{}, 2*(len(children)+1))
+	if dr.dagRunID != "" {
+		runIDs[dr.dagRunID] = struct{}{}
+		runIDs[fileutil.SafeKey(dr.dagRunID)] = struct{}{}
+	}
+	for _, child := range children {
+		if child.dagRunID != "" {
+			runIDs[child.dagRunID] = struct{}{}
+			runIDs[fileutil.SafeKey(child.dagRunID)] = struct{}{}
+		}
+	}
 	uniqueArtifactDirs := make(map[string]struct{})
 	for _, dir := range artifactDirs {
 		if dir == "" {
@@ -408,7 +419,24 @@ func (dr DAGRun) removeLogFiles(ctx context.Context) error {
 				tag.RunID(dr.dagRunID),
 				tag.File(file))
 		}
-		parentDirs[filepath.Dir(file)] = struct{}{}
+		dir := filepath.Dir(file)
+		parentDirs[dir] = struct{}{}
+		// Coordinator-streamed worker logs live in <logDir>/<dag>/<runID>/<attemptID>/;
+		// include the <runID> parent directory and any empty queued dag-run_*_<runID>
+		// sibling directory so they are pruned once empty.
+		if parent := filepath.Dir(dir); parent != dir {
+			runDirName := filepath.Base(parent)
+			if _, ok := runIDs[runDirName]; ok {
+				parentDirs[parent] = struct{}{}
+				if dagLogDir := filepath.Dir(parent); dagLogDir != parent {
+					if matches, err := filepath.Glob(filepath.Join(dagLogDir, "dag-run_*_"+runDirName)); err == nil {
+						for _, m := range matches {
+							parentDirs[m] = struct{}{}
+						}
+					}
+				}
+			}
+		}
 	}
 	// Foreach body logs, the records of node runs, and the output of failed
 	// repeat checks are not recorded in the status; they live in fixed
