@@ -366,6 +366,23 @@ func TestACPSessionNoFallback(t *testing.T) {
 	require.NotContains(t, stderr.String(), "trying fallback")
 }
 
+// A completed turn whose session ID cannot be published must not be repeated
+// by a fallback provider. A missing output file makes the publish fail.
+func TestACPSessionPublishNoFallback(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("echo", "")
+	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+filepath.Join(t.TempDir(), "missing"))
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.ErrorContains(t, exec.Run(ctx), "publish session_id")
+	require.Empty(t, out.String())
+	require.NotContains(t, stderr.String(), "trying fallback")
+}
+
 // A numeric-looking session ID reaches the agent verbatim.
 func TestACPSessionNumericID(t *testing.T) {
 	t.Parallel()

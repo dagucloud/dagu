@@ -588,7 +588,8 @@ since it would make every such step load the same session.
   it (`outputs: [{name: session_id}]`) and the attempt succeeds. Dagu appends
   `session_id=<id>` to `DAGU_OUTPUT_FILE`, so the output is read as any file-declared output
   (`${steps.<id>.outputs.session_id}`). A new session publishes the ID that the agent returned.
-  A failed attempt publishes nothing.
+  A failed attempt publishes nothing. An ID that cannot be published fails the step without
+  starting a fallback provider, since the turn has already run.
 - Permissions, `acp_permission`, and output capture apply unchanged. Session persistence
   across connections is up to the agent.
 

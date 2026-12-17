@@ -91,8 +91,12 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	client.load = acp.SessionId(session)
 	client.config = sessionConfig
 	defer func() {
-		if err == nil {
-			err = publishACPSession(ctx, e.step, client)
+		if err != nil {
+			return
+		}
+		// The turn has run, so a fallback provider must not repeat it.
+		if publishErr := publishACPSession(ctx, e.step, client); publishErr != nil {
+			err = noFallbackError{publishErr}
 		}
 	}()
 	// Register before setup so a Stop that arrives while the agent starts is not lost.
