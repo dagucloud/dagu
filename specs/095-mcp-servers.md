@@ -184,7 +184,10 @@ The gateway comes in this order, each step working on its own:
    MCP gateway are implemented.
 
 `harness.run` and `agent.run` of a local ACP agent in a local run are
-implemented. A Google preset, and ACP agents on a worker, come after these.
+implemented; on a worker they fail with `gateway_unavailable`. Permission
+attribution is agent-reported and grants only `allow_once` for the server
+`dagu_gateway`; an agent that calls no gateway tool fails with
+`gateway_unavailable`, as the CLIs do. A Google preset, and ACP agents on a worker, come after these.
 
 **Open items.** These points are not decided:
 

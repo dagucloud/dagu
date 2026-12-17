@@ -46,13 +46,14 @@ type acpMCPRun struct {
 // newACPMCPRun prepares step, whose provider is the fake ACP agent of mode,
 // in a run whose MCP gateway offers the tool search, or that has none when
 // withGateway is false.
-func newACPMCPRun(t *testing.T, step ir.Step, dag *ir.DAG, withGateway bool) *acpMCPRun {
+func newACPMCPRun(t *testing.T, step ir.Step, dag *ir.DAG, withGateway bool, extra ...runtime.ContextOption) *acpMCPRun {
 	t.Helper()
 	run := &acpMCPRun{gateway: &fakeMCPGateway{tools: []string{"search"}}}
 	opts := []runtime.ContextOption{runtime.WithConnections(docsConnections{})}
 	if withGateway {
 		opts = append(opts, runtime.WithMCPGateway(run.gateway))
 	}
+	opts = append(opts, extra...)
 	dag.Name, dag.WorkingDir = "release", t.TempDir()
 	ctx := runtime.NewContext(t.Context(), dag, "run-1", "", opts...)
 	run.ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
@@ -204,6 +205,37 @@ func TestACPMCPFailures(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// An ACP step with mcp_servers on a worker fails before its agent starts,
+// since ACP agents reach the gateway only in a local run, and one in a
+// container fails with the container message, for both actions.
+func TestACPMCPWorkerAndContainer(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"harness.run", "agent.run"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			build := func() ir.Step {
+				step, _ := acpMCPHarnessStep("")
+				if action == "agent.run" {
+					step = agentRunStepOf("agent", ir.AgentRun{Prompt: "hello", MCPServers: step.HarnessMCPServers})
+				}
+				return step
+			}
+			run := newACPMCPRun(t, build(), acpMCPDAG(t, "mcp"), true, runtime.WithWorkerID("worker-1"))
+			err := run.exec.Run(run.ctx)
+			require.ErrorContains(t, err, "gateway_unavailable")
+			require.ErrorContains(t, err, "ACP agents on a worker are not supported yet")
+			assert.NoFileExists(t, filepath.Join(run.workDir(), "mcp-new.json"), "the agent did not start")
+
+			step := build()
+			step.Container = &ir.Container{}
+			run = newACPMCPRun(t, step, acpMCPDAG(t, "mcp"), true)
+			err = run.exec.Run(run.ctx)
+			require.ErrorContains(t, err, "not supported inside containers")
+			assert.NotContains(t, err.Error(), "gateway_unavailable")
+		})
 	}
 }
 

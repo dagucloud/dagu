@@ -52,6 +52,9 @@ func (e *harnessExecutor) startACPGateway(ctx context.Context, cfg providerConfi
 	if cfg.definition != nil && cfg.definition.IsRemote() {
 		return nil, noFallbackError{errors.New("harness: a remote ACP agent cannot reach the MCP gateway")}
 	}
+	if id := runtimeWorkerID(ctx); id != "" && id != "local" {
+		return nil, noFallbackError{fmt.Errorf("harness: %w: ACP agents on a worker are not supported yet with mcp_servers", errACPGateway)}
+	}
 	listener, closeGateway, err := e.openGateway(ctx, servers, nil, acpToolCLI, nil, stepLog)
 	switch {
 	case err == nil:

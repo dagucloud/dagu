@@ -663,23 +663,29 @@ configured.
   addresses. The gateway ends with the attempt.
 - `session/new` and `session/load` both carry one HTTP MCP server named
   `dagu_gateway`, with the secret in an `Authorization: Bearer` header. A
-  step with no `mcp_servers` sends an empty list on both, so a loaded
-  session loses access that the step no longer names. The gateway
+  step with no `mcp_servers` sends an empty list on both; the adapter must
+  honor it for a loaded session to lose access that the step no longer
+  names, which Dagu cannot enforce. The gateway
   enforces the tool restrictions and approvals of the current step.
 - The agent must advertise `mcpCapabilities.http` in its `initialize`
   response; otherwise the step fails with `gateway_unavailable`, with no
   fallback attempt and no new or loaded session.
 - A permission request for a tool of the gateway is accepted, with its
-  `allow_once` option, whatever `acp_permission` says. A request counts
+  `allow_once` option, whatever `acp_permission` says. The metadata is
+  reported by the agent and Dagu cannot verify it: the trust is limited to
+  `allow_once` for the single server `dagu_gateway`, whose tools the
+  gateway still restricts. A request counts
   only when the agent names the server in the structured metadata of the
   tool call, `toolCall._meta.claudeCode.mcpServer.name`, which
   `claude-agent-acp` sends. Titles and tool names decide nothing. Every
   other request keeps `acp_permission`.
 - A turn that ends without a request to the gateway with the secret of the
   attempt, as when the agent ignored the server, fails the step with
-  `gateway_unavailable` and no fallback attempt.
+  `gateway_unavailable` and no fallback attempt. So does an agent that
+  connects lazily and calls no gateway tool, as for the CLI providers.
 - A remote ACP agent and a step in a container are refused, as for `claude`.
-  A step on a worker is not supported yet.
+  A step on a worker fails before the agent starts with
+  `gateway_unavailable` ("ACP agents on a worker are not supported yet").
 
 ### Verification
 
