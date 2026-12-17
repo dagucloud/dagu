@@ -372,12 +372,22 @@ func TestRetryIgnoresExpiredEmptyAttempt(t *testing.T) {
 	require.NoError(t, attempt.Open(ctx))
 	require.NoError(t, attempt.Write(ctx, source))
 	require.NoError(t, attempt.Close(ctx))
-	_, err = repository.CreateAttempt(ctx, dag, stale, runID,
-		persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: "abandoned", RetrySource: &source})
+	opts := persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: "retry", UniqueAttemptID: true, RetrySource: &source}
+	abandoned, err := repository.CreateAttempt(ctx, dag, stale, runID, opts)
 	require.NoError(t, err)
-	_, err = repository.CreateAttempt(ctx, dag, time.Now(), runID,
-		persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: "recovered", RetrySource: &source})
+	recovered, err := repository.CreateAttempt(ctx, dag, time.Now(), runID, opts)
 	require.NoError(t, err)
+	initial := source
+	initial.AttemptID, initial.Status = recovered.ID(), ir.Running
+	require.NoError(t, abandoned.Open(ctx))
+	require.ErrorIs(t, abandoned.Write(ctx, initial), dagrun.ErrRetrySourceChanged)
+	require.NoError(t, abandoned.Close(ctx))
+	require.NoError(t, recovered.Open(ctx))
+	require.NoError(t, recovered.Write(ctx, initial))
+	require.NoError(t, recovered.Close(ctx))
+	current, err := repository.FindAttempt(ctx, source.DAGRun())
+	require.NoError(t, err)
+	require.Equal(t, recovered.ID(), current.ID())
 }
 
 func TestMixedRetryAdmission(t *testing.T) {
@@ -407,6 +417,7 @@ func TestMixedRetryAdmission(t *testing.T) {
 				}
 				direct, err = reserve(reservedAt)
 				require.NoError(t, err)
+				require.NoError(t, direct.Open(ctx))
 			}
 			generation, err := queue.EnqueueRetryWithReceipt(ctx, repo, items, dag, &source, queue.EnqueueRetryOptions{})
 			if order == "direct first" {
@@ -414,7 +425,6 @@ func TestMixedRetryAdmission(t *testing.T) {
 				require.Empty(t, generation)
 				initial := source
 				initial.AttemptID, initial.Status = direct.ID(), ir.NotStarted
-				require.NoError(t, direct.Open(ctx))
 				require.NoError(t, direct.Write(ctx, initial))
 				require.NoError(t, direct.Close(ctx))
 			} else {
@@ -423,6 +433,12 @@ func TestMixedRetryAdmission(t *testing.T) {
 				if order == "queue first" {
 					_, err := reserve(now)
 					require.ErrorIs(t, err, dagrun.ErrRetrySourceChanged)
+				} else {
+					initial := source
+					initial.AttemptID, initial.Status = direct.ID(), ir.NotStarted
+					require.ErrorIs(t, direct.Write(ctx, initial), dagrun.ErrRetrySourceChanged)
+					require.ErrorIs(t, direct.Write(ctx, initial), dagrun.ErrRetrySourceChanged)
+					require.NoError(t, direct.Close(ctx))
 				}
 			}
 			current, err := repo.FindAttempt(ctx, source.DAGRun())

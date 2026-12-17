@@ -1150,20 +1150,34 @@ func TestBoundDispatchExpiredTaskFailedByHeldPass(t *testing.T) {
 	assert.Equal(t, "worker node is gone", runStatus.Error)
 }
 
-type beforeRetryReservation struct {
+type competingRetryAdmission struct {
 	persis.DAGRunStore
-	enqueue func()
+	reserveFirst bool
+	enqueue      func()
 }
 
-func (s beforeRetryReservation) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {
-	s.enqueue()
-	return s.DAGRunStore.CreateAttempt(ctx, req)
+func (s competingRetryAdmission) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {
+	if !s.reserveFirst {
+		s.enqueue()
+		return s.DAGRunStore.CreateAttempt(ctx, req)
+	}
+	req.Timestamp = time.Now().Add(-filedagrun.LockStaleThreshold - time.Second)
+	attempt, err := s.DAGRunStore.CreateAttempt(ctx, req)
+	if err == nil {
+		s.enqueue()
+	}
+	return attempt, err
 }
 
-// A whole-run retry can win after the direct step dispatch reads the failed
-// source, but before it asks the file store to reserve the next attempt.
+// A whole-run retry can win before the direct reservation, or after the
+// reservation expires but before the coordinator writes its initial status.
 func TestStepDispatchLosesToQueueAdmission(t *testing.T) {
 	t.Parallel()
+	t.Run("queue first", func(t *testing.T) { stepDispatchLosesToQueue(t, false) })
+	t.Run("expired direct reservation", func(t *testing.T) { stepDispatchLosesToQueue(t, true) })
+}
+
+func stepDispatchLosesToQueue(t *testing.T, reserveFirst bool) {
 	ctx := t.Context()
 	registerCommandExecutorCapsForCoordinatorTest()
 	dir := t.TempDir()
@@ -1173,14 +1187,14 @@ func TestStepDispatchLosesToQueueAdmission(t *testing.T) {
 	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), spec.WithName(task.Target))
 	require.NoError(t, err)
 	source := ir.DAGRunStatus{Name: dag.Name, DAGRunID: task.DagRunId, AttemptID: "source", Status: ir.Failed}
-	attempt, err := repo.CreateAttempt(ctx, dag, time.Now().Add(-time.Second), source.DAGRunID, persis.DAGRunCreateAttemptOptions{AttemptID: source.AttemptID})
+	attempt, err := repo.CreateAttempt(ctx, dag, time.Now().Add(-2*filedagrun.LockStaleThreshold), source.DAGRunID, persis.DAGRunCreateAttemptOptions{AttemptID: source.AttemptID})
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx))
 	require.NoError(t, attempt.Write(ctx, source))
 	require.NoError(t, attempt.Close(ctx))
 
 	var generation string
-	competing := beforeRetryReservation{DAGRunStore: filedagrun.NewStore(dir), enqueue: func() {
+	competing := competingRetryAdmission{DAGRunStore: filedagrun.NewStore(dir), reserveFirst: reserveFirst, enqueue: func() {
 		q := store.NewQueueStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionQueue))
 		var err error
 		generation, err = queue.EnqueueRetryWithReceipt(ctx, repo, q, dag, &source, queue.EnqueueRetryOptions{})

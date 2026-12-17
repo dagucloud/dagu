@@ -402,6 +402,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
+	var reservation *retryReservation
 	if source := req.RetrySource; source != nil {
 		latest, createdAt, err := store.latestRetryReservation(ctx, run)
 		if err != nil {
@@ -417,6 +418,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		if current == nil || !current.SameRetrySource(*source) {
 			return nil, dagrun.ErrRetrySourceChanged
 		}
+		reservation = &retryReservation{root: &dataRoot, run: run, source: latest, snapshot: current}
 		// Directory order is only precise to a millisecond. Reserve a strictly
 		// newer name even when the caller's clock ties or lags the source.
 		if ts.UnixMilli() <= createdAt.UnixMilli() {
@@ -428,8 +430,52 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		return nil, fmt.Errorf("failed to create attempt: %w", err)
 	}
 	attempt.SetDAG(req.DAG)
+	attempt.reservation = reservation
 
 	return attempt, nil
+}
+
+// A retry is not visible until its first complete status line. After an empty
+// reservation expires another retry may reserve a newer directory or queue
+// the source in place. Recheck both under the admission lock through the append.
+type retryReservation struct {
+	root     *DataRoot
+	run      *DAGRun
+	source   *Attempt
+	snapshot *ir.DAGRunStatus
+}
+
+func (r *retryReservation) publish(ctx context.Context, attempt *Attempt, status ir.DAGRunStatus) error {
+	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := r.root.Lock(lockCtx); err != nil {
+		return fmt.Errorf("lock retry reservation: %w", err)
+	}
+	defer func() {
+		if err := r.root.Unlock(); err != nil {
+			logger.Error(ctx, "Failed to unlock retry reservation", tag.RunID(r.run.dagRunID), tag.Error(err))
+		}
+	}()
+
+	latest, err := r.run.latestAttempt(ctx, nil, false)
+	if err != nil {
+		return err
+	}
+	// An abandoned reservation's ID can be reused in another directory.
+	if latest.file != attempt.file {
+		return dagrun.ErrRetrySourceChanged
+	}
+	current, err := r.source.ReadStatusUncached(ctx)
+	if err != nil {
+		return err
+	}
+	if !current.SameRetrySource(*r.snapshot) {
+		return dagrun.ErrRetrySourceChanged
+	}
+	if err := r.root.Heartbeat(ctx); err != nil {
+		return fmt.Errorf("lost retry reservation lock: %w", err)
+	}
+	return attempt.writer.Write(ctx, status)
 }
 
 // latestRetryReservation must be called with the run's data-root lock held.

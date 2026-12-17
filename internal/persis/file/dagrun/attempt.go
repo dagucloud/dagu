@@ -90,8 +90,9 @@ type Attempt struct {
 	cache     *fileutil.Cache[*ir.DAGRunStatus] // Optional cache for read operations
 	isClosing atomic.Bool                       // Flag to prevent writes during Close/Compact
 	// appended counts the records written since the file was opened or compacted.
-	appended int
-	dag      *ir.DAG // DAG associated with the status file
+	appended    int
+	dag         *ir.DAG // DAG associated with the status file
+	reservation *retryReservation
 
 	// artifactRoot is the configured global artifact directory, where this
 	// attempt records its run in the artifact index. Empty disables indexing.
@@ -322,7 +323,12 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	ir.NormalizeDAGRunConditions(&status)
 
 	stored := storedPaths(att.paths, status)
-	if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
+	if att.reservation != nil {
+		if err := att.reservation.publish(ctx, att, stored); err != nil {
+			return fmt.Errorf("%w: %w", ErrWriteFailed, err)
+		}
+		att.reservation = nil
+	} else if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
 		return fmt.Errorf("%w: %w", ErrWriteFailed, writeErr)
 	}
 

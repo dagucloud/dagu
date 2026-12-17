@@ -1293,11 +1293,13 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 	}
 
-	// Update the initial persisted status. A failed write is logged, and
-	// later status writes record the run again.
+	// A local root retry must publish its reservation before running steps.
+	// Another retry may already have reclaimed the empty attempt.
 	st := a.Status(ctx)
 	st.Status = ir.Running
-	_ = a.writeStatus(ctx, attempt, st)
+	if err := a.writeStatus(ctx, attempt, st); err != nil && a.statusPusher == nil && a.retryTarget != nil && !a.isSubDAGRun.Load() {
+		return fmt.Errorf("publish retry attempt: %w", err)
+	}
 
 	// If there was an error resolving secrets, stop execution here
 	if secretErr != nil {

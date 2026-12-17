@@ -34,6 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
@@ -1211,6 +1212,41 @@ func TestAgent_Run(t *testing.T) {
 		err = dagAgent.Run(th.Context)
 		require.ErrorIs(t, err, dagrun.ErrDAGRunAlreadyExists)
 		dag.AssertLatestStatus(t, ir.Failed)
+	})
+	t.Run("RejectsReclaimedLocalRetryBeforeSteps", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+		ctx := th.Context
+		marker := filepath.Join(t.TempDir(), "started")
+		dag := th.DAG(t, fmt.Sprintf(`queue: shared
+steps:
+  - name: work
+    run: echo ran > "%s"
+`, marker))
+		now := time.Now()
+		repo := th.DAGRunRepository
+		first, err := repo.CreateAttempt(ctx, dag.DAG, now.Add(-2*filedagrun.LockStaleThreshold), "run", persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		source := ir.NewStatusBuilder(dag.DAG).Create("run", ir.Failed, 0, now, ir.WithAttemptID(first.ID()))
+		require.NoError(t, first.Open(ctx))
+		require.NoError(t, first.Write(ctx, source))
+		require.NoError(t, first.Close(ctx))
+		direct, err := repo.CreateAttempt(ctx, dag.DAG, now.Add(-filedagrun.LockStaleThreshold-time.Second), source.DAGRunID,
+			persis.DAGRunCreateAttemptOptions{Retry: true, RetrySource: &source})
+		require.NoError(t, err)
+		generation, err := queue.EnqueueRetryWithReceipt(ctx, repo, th.QueueStore, dag.DAG, &source, queue.EnqueueRetryOptions{})
+		require.NoError(t, err)
+
+		retry := dag.Agent(test.WithAgentOptions(agent.Options{
+			RetryTarget: &source, StepRetry: "work", AttemptID: direct.ID(),
+			RunStateStore: persis.NewRunStateStore(repo, direct),
+		}))
+		require.ErrorIs(t, retry.Run(ctx), dagrun.ErrRetrySourceChanged)
+		require.NoFileExists(t, marker)
+		saved, err := th.DAGRunMgr.GetSavedStatus(ctx, source.DAGRun())
+		require.NoError(t, err)
+		require.Equal(t, ir.Queued, saved.Status)
+		require.Equal(t, generation, saved.QueuedAt)
 	})
 	t.Run("ResumesQueuedAttempt", func(t *testing.T) {
 		t.Parallel()
