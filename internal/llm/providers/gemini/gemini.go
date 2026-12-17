@@ -89,6 +89,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 
 	if len(resp.Candidates) == 0 {
 		if err := resp.PromptFeedback.blockError(); err != nil {
+			// A blocked call is billed, but only answered calls report
+			// their usage on return.
+			if resp.UsageMetadata != nil {
+				llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.UsageMetadata.llm()})
+			}
 			return nil, err
 		}
 	}
