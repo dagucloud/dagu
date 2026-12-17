@@ -17,7 +17,7 @@ func TestTokenlessStatusReport(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, token, savedToken, queuedAt, reportedAt string
-		accept                                       bool
+		accept                                        bool
 	}{
 		{name: "reclaimed direct attempt", token: "new"},
 		{name: "direct attempt with token only on status", savedToken: "new"},
