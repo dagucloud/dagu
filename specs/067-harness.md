@@ -667,6 +667,8 @@ configured.
   honor it for a loaded session to lose access that the step no longer
   names, which Dagu cannot enforce. The gateway
   enforces the tool restrictions and approvals of the current step.
+  When the agent advertises `session/close`, Dagu sends it before the
+  gateway is torn down.
 - The agent must advertise `mcpCapabilities.http` in its `initialize`
   response; otherwise the step fails with `gateway_unavailable`, with no
   fallback attempt and no new or loaded session.
