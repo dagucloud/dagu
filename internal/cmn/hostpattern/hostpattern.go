@@ -85,7 +85,8 @@ func Match(host, pattern string) bool {
 		return true
 	}
 	if domain, wildcard := strings.CutPrefix(pattern, WildcardPrefix); wildcard {
-		return domain != "" && len(host) > len(domain)+1 && strings.HasSuffix(host, "."+domain)
+		prefix, ok := strings.CutSuffix(host, "."+domain)
+		return domain != "" && ok && len(prefix) > 0 && prefix[len(prefix)-1] != '.'
 	}
 	if hostAddr, err := netip.ParseAddr(host); err == nil {
 		patternAddr, err := netip.ParseAddr(pattern)
