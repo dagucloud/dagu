@@ -166,6 +166,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"TerminateDAGRun":                      remoteNodeAccessExecute,
 	"RespondSubDAGRunStepAgentInteraction": remoteNodeAccessExecute,
 	"RestartSubDAGRunStepAgentSession":     remoteNodeAccessExecute,
+	"RestoreDAGRunStep":                    remoteNodeAccessExecute,
+	"RestoreSubDAGRunStep":                 remoteNodeAccessExecute,
 	"ApproveSubDAGRunStep":                 remoteNodeAccessExecute,
 	"PushBackSubDAGRunStep":                remoteNodeAccessExecute,
 	"RejectSubDAGRunStep":                  remoteNodeAccessExecute,

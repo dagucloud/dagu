@@ -23,7 +23,7 @@ push-back.
 ## Goal
 
 `dagu_execute` gives MCP clients one way to start, enqueue, retry, and stop
-DAG-runs, to decide steps that wait for a person, and optionally to wait for an
+DAG-runs, to decide steps that wait for a person, to [restore a failed step](step-restoration.md), and optionally to wait for an
 identified run's result inside the same tool call.
 
 ## Behavior
@@ -44,11 +44,11 @@ Tool input is a JSON object. Fields outside this table fail with
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
-| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`. | Execution action. |
-| `targetType` | string | Optional. One of `dag`, `inline_spec`, `run`. | Target type. Defaults to `run` for `retry`, `stop`, `approve`, `reject`, and `push_back`, `inline_spec` when `spec` is present, otherwise `dag`. |
+| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `restore`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`. | Execution action. |
+| `targetType` | string | Optional. One of `dag`, `inline_spec`, `run`. | Target type. Defaults to `run` for `retry`, `stop`, `approve`, `reject`, `push_back`, and `restore`, `inline_spec` when `spec` is present, otherwise `dag`. |
 | `name` | string | Required, except for `add_worker`, which refuses it. | DAG name, including the identity used for inline runs. |
 | `spec` | string | Required for `targetType=inline_spec`; otherwise forbidden. | Inline DAG YAML document for `start` and `enqueue`. |
-| `dagRunId` | string | Required for `retry`, `stop`, `approve`, `reject`, and `push_back`; optional override for `start` and `enqueue`. | DAG-run identifier. |
+| `dagRunId` | string | Required for `retry`, `stop`, `approve`, `reject`, `push_back`, and `restore`; optional override for `start` and `enqueue`. | DAG-run identifier. |
 | `params` | string or object | Optional for `start` and `enqueue`. | Runtime parameters. An object is canonicalized to its compact JSON encoding. |
 | `queue` | string | Optional for `enqueue`. | Queue override. |
 | `singleton` | boolean | Optional for `start` and `enqueue`. | Reject duplicate running or queued DAG-runs. |
@@ -56,12 +56,16 @@ Tool input is a JSON object. Fields outside this table fail with
 | `profile` | string | Optional for `start` and `enqueue`. | Runtime profile for this run only. When absent, a stored DAG keeps its default profile resolution and an inline spec runs without a profile. |
 | `labels` | array of strings | Optional for `start`, `enqueue`, and `add_worker`. | For `start` and `enqueue`, additional labels, each `key=value` or key-only. For `add_worker`, worker labels for the commands, each `key` or `key=value` that a worker accepts ([Spec 108](108-peer-transport.md) §Add Worker). |
 | `scheduleTime` | string | Optional for `start` and `enqueue` with `targetType=dag`. | Schedule slot the run is for: `latest`, a date, a time without an offset in the schedule's zone, or an RFC 3339 time with an offset. A slot later than now fails. A time that is not a fire time adds a warning. |
-| `stepName` | string | Optional for `retry`; required for `approve`, `reject`, and `push_back`. | Step to retry, or the waiting step to decide. |
+| `stepName` | string | Optional for `retry`; required for `approve`, `reject`, `push_back`, and `restore`. | Step to retry, decide, or restore. |
 | `includeDownstream` | boolean | Optional for `retry`. Requires `stepName`. | Retry the selected step and every reachable descendant. |
-| `subDAGRunId` | string | Optional for `approve`, `reject`, and `push_back`. | Sub-DAG run of `dagRunId` that owns the waiting step. |
+| `subDAGRunId` | string | Optional for `approve`, `reject`, `push_back`, and `restore`. | Sub-DAG run of `dagRunId` that owns the step. |
 | `inputs` | object | Optional for `approve` and `push_back`. | Values for the waiting step. |
-| `reason` | string | Optional for `reject`. | Reason recorded with the rejection. |
-| `attemptId` | string | Optional for `approve`, `reject`, and `push_back`. | Attempt the decision is based on. |
+| `reason` | string | Optional for `reject`. Required for `restore`. | Reason recorded with the action. |
+| `attemptId` | string | Optional for `approve`, `reject`, and `push_back`. Required for `restore`. | Attempt of the run owning the step. |
+| `rootAttemptId` | string | Required for `restore` with `subDAGRunId`. | Attempt of the root run. |
+| `outputs` | object of strings | For `restore`. | Replacement values for declared outputs. |
+| `stdout` | string | For `restore` when the step declares `output_schema`. | Replacement JSON stdout. |
+| `resume` | boolean | Optional for `restore`. | Resume execution after saving the restoration. |
 | `backfillId` | string | Required for `backfill_resume` and `backfill_cancel`. | Backfill identifier. |
 | `from`, `to`, `by`, `slots`, `rerun` | string, string, string, array of strings, string | Optional for `backfill`. | The slots to backfill, as for `dagu backfill start` ([Spec 086](086-backfill.md)). |
 | `maxConcurrency`, `onFailure` | integer, string | Optional for `backfill` and `backfill_resume`. | Runs of the backfill at once, and `stop` or `continue` after a slot fails. |
@@ -76,18 +80,20 @@ Rules:
 - Unknown fields, non-null values of the wrong type, unknown `action` values,
   and unknown `targetType` values fail with `invalid_tool_input`.
 - `null` field values are treated as absent.
-- String values other than `spec` are trimmed of leading and trailing
+- String values other than `spec` and `stdout` are trimmed of leading and trailing
   whitespace; a string that is empty after trimming is treated as absent.
-- `targetType=run` is valid only for `retry`, `stop`, `approve`, `reject`, and
-  `push_back`, and those actions require it.
+- `targetType=run` is valid only for `retry`, `stop`, `approve`, `reject`, `push_back`,
+  and `restore`, and those actions require it.
 - `params`, `singleton`, `noReuse`, `profile`, and `scheduleTime` are
   valid only for `start` and `enqueue`; `labels` is valid only for `start`,
   `enqueue`, and `add_worker`; `scheduleTime` is valid only with
   `targetType=dag`; `queue` is valid only for `enqueue`; `includeDownstream` is
   valid only for `retry`; `stepName` is valid only for `retry`, `approve`,
-  `reject`, and `push_back`; `subDAGRunId` and `attemptId` are valid only for
-  `approve`, `reject`, and `push_back`; `inputs` is valid only for `approve`
-  and `push_back`; and `reason` is valid only for `reject`.
+  `reject`, `push_back`, and `restore`; `subDAGRunId` and `attemptId` are valid
+  only for `approve`, `reject`, `push_back`, and `restore`; `inputs` is valid
+  only for `approve` and `push_back`; `reason` is valid only for `reject` and
+  `restore`; `rootAttemptId`, `outputs`, `stdout`, and `resume` are valid only
+  for `restore`.
 - The backfill actions take only `action`, `name`, and their own fields above;
   `backfill` also takes `params` and `profile`. Any other field fails with
   `invalid_tool_input`, and a backfill field fails with `invalid_tool_input`
@@ -111,6 +117,7 @@ Rules:
 | `approve` | Approves a waiting approval gate, or completes a waiting human task. |
 | `reject` | Rejects a waiting approval gate. |
 | `push_back` | Pushes a waiting approval gate or human task back for re-execution. |
+| `restore` | Marks a failed step successful with validated [replacement outputs](step-restoration.md) and optionally resumes the stopped run. |
 | `backfill` | Plans a backfill of the DAG named by `name` and, unless `dryRun`, submits it. |
 | `backfill_resume` | Runs again the slots of a backfill that have neither succeeded nor been skipped. |
 | `backfill_cancel` | Cancels an open backfill. |

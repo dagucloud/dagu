@@ -161,7 +161,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		if targeted {
 			if params.RunID == hop.RunID {
 				switch path.NextLeaf() {
-				case dagrun.RetryLeafResume:
+				case dagrun.RetryLeafResume, dagrun.RetryLeafRestore:
 					// A plain attempt continues the existing child run from
 					// its checkpoint.
 				case dagrun.RetryLeafReuse:

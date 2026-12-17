@@ -36,7 +36,8 @@ func NewDAGRunLeaseStore(col persis.Collection, opts ...DistributedStoreOption) 
 	}
 }
 
-// Upsert creates or refreshes a lease without changing its claim identity.
+// Upsert creates or refreshes a lease. A later restoration enqueue can
+// replace an earlier claim.
 func (s *DAGRunLeaseStore) Upsert(ctx context.Context, lease dispatch.DAGRunLease) error {
 	if lease.AttemptKey == "" {
 		return fmt.Errorf("attempt key is required")
@@ -168,14 +169,43 @@ func (s *DAGRunLeaseStore) Delete(ctx context.Context, attemptKey string) error 
 	return s.col.Delete(ctx, distributedRecordKey(attemptKey))
 }
 
+// DeleteForExecution removes a lease unless a later protected enqueue owns it.
+func (s *DAGRunLeaseStore) DeleteForExecution(ctx context.Context, attemptKey, queuedAt string) error {
+	id := distributedRecordKey(attemptKey)
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		rec, err := s.col.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		var lease dispatch.DAGRunLease
+		if err := persis.Decode(rec, &lease); err != nil {
+			return err
+		}
+		if lease.RestorationQueuedAt != "" && lease.RestorationQueuedAt != queuedAt {
+			return nil
+		}
+		return s.col.CompareAndDelete(ctx, rec)
+	})
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 func mergeDAGRunLease(current, incoming dispatch.DAGRunLease) (dispatch.DAGRunLease, error) {
 	if current.AttemptKey != incoming.AttemptKey || current.Project != incoming.Project ||
 		(current.DAGRun != (ir.DAGRunRef{}) && incoming.DAGRun != (ir.DAGRunRef{}) && current.DAGRun != incoming.DAGRun) ||
 		(!current.Root.Zero() && !incoming.Root.Zero() && current.Root != incoming.Root) ||
-		(current.AttemptID != "" && incoming.AttemptID != "" && current.AttemptID != incoming.AttemptID) ||
-		(current.WorkerID != "" && incoming.WorkerID != "" && current.WorkerID != incoming.WorkerID) ||
+		(current.AttemptID != "" && incoming.AttemptID != "" && current.AttemptID != incoming.AttemptID) {
+		return dispatch.DAGRunLease{}, dispatch.ErrDAGRunLeaseConflict
+	}
+	if incoming.ClaimToken != "" && current.PredatesRestorationQueue(incoming.RestorationQueuedAt) {
+		return incoming, nil
+	}
+	if (current.WorkerID != "" && incoming.WorkerID != "" && current.WorkerID != incoming.WorkerID) ||
 		(current.ProfileName != "" && incoming.ProfileName != "" && current.ProfileName != incoming.ProfileName) ||
 		(current.ClaimToken != "" && incoming.ClaimToken != "" && current.ClaimToken != incoming.ClaimToken) ||
+		(current.RestorationQueuedAt != "" && incoming.RestorationQueuedAt != "" && current.RestorationQueuedAt != incoming.RestorationQueuedAt) ||
 		(current.WorkspaceBundleDigest != "" && incoming.WorkspaceBundleDigest != "" && current.WorkspaceBundleDigest != incoming.WorkspaceBundleDigest) ||
 		(current.CertificateID != "" && incoming.CertificateID != "" && current.CertificateID != incoming.CertificateID) {
 		return dispatch.DAGRunLease{}, dispatch.ErrDAGRunLeaseConflict
@@ -207,6 +237,9 @@ func mergeDAGRunLease(current, incoming dispatch.DAGRunLease) (dispatch.DAGRunLe
 	}
 	if current.ClaimToken == "" {
 		current.ClaimToken = incoming.ClaimToken
+	}
+	if current.RestorationQueuedAt == "" {
+		current.RestorationQueuedAt = incoming.RestorationQueuedAt
 	}
 	if current.WorkspaceBundleDigest == "" {
 		current.WorkspaceBundleDigest = incoming.WorkspaceBundleDigest

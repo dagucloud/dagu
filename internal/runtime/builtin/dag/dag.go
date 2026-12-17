@@ -163,7 +163,7 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 			return errTargetRunMissing(hop.RunID, e.step.Name)
 		}
 		switch path.NextLeaf() {
-		case dagrun.RetryLeafResume:
+		case dagrun.RetryLeafResume, dagrun.RetryLeafRestore:
 			// Executing an existing child run continues it from its checkpoint.
 			result, execErr = e.child.Execute(ctx, e.runParams, e.workDir)
 		case dagrun.RetryLeafReuse:

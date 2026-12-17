@@ -293,6 +293,7 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 		RootDAGRun:         root,
 		ExpectedAttemptID:  expectedAttemptID,
 		ExpectedAttemptKey: options.ExpectedAttemptKey,
+		RootCheckpoint:     options.RootCheckpoint,
 		ExpectedStatus:     expectedStatus,
 		Mutate: func(status *ir.DAGRunStatus) error {
 			if err := mutate(status); err != nil {

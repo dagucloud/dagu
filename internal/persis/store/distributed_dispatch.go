@@ -93,6 +93,7 @@ type dispatchTaskIndexEntry struct {
 	taskFileName string
 	queueName    string
 	attemptKey   string
+	queuedAt     string
 	// project is the project whose run the task starts.
 	project        dispatch.ProjectScope
 	claimToken     string
@@ -379,6 +380,9 @@ func (idx *dispatchTaskIndex) entryFromRecord(rec *persis.Record, payload dispat
 		entry.hasTask = true
 		entry.queueName = payload.Task.QueueName
 		entry.attemptKey = payload.Task.AttemptKey
+		if payload.Task.PreviousStatus != nil {
+			entry.queuedAt = payload.Task.PreviousStatus.QueuedAt
+		}
 		entry.project = payload.Task.Project
 		entry.targetWorkerID = payload.Task.TargetWorkerID
 		entry.boundNode = payload.Task.BoundNode
@@ -990,42 +994,47 @@ func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, scope d
 // attemptKey. It uses the same bounded-staleness contract as
 // [CountOutstandingByQueue].
 func (s *DispatchTaskStore) HasOutstandingAttempt(ctx context.Context, attemptKey string, _ time.Duration) (bool, error) {
-	if attemptKey == "" {
-		return false, nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.ensureDispatchIndex(ctx); err != nil {
-		return false, err
-	}
-	if _, err := s.reconcileDispatchIndexIDsIfDue(ctx, time.Now().UTC()); err != nil {
-		return false, err
-	}
-	return s.indexedOutstandingAttempt(ctx, attemptKey)
+	return s.outstandingAttempt(ctx, attemptKey, "", false)
 }
 
 // HasOutstandingAttemptUncached reports whether any pending or claimed record
 // matches attemptKey, including records other coordinators wrote since the
 // last periodic reconcile.
 func (s *DispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error) {
+	return s.outstandingAttempt(ctx, attemptKey, "", true)
+}
+
+// HasOutstandingQueuedAttempt reports dispatch evidence for an enqueue.
+func (s *DispatchTaskStore) HasOutstandingQueuedAttempt(ctx context.Context, attemptKey, queuedAt string, fresh bool) (bool, error) {
+	if queuedAt == "" {
+		return false, nil
+	}
+	return s.outstandingAttempt(ctx, attemptKey, queuedAt, fresh)
+}
+
+func (s *DispatchTaskStore) outstandingAttempt(ctx context.Context, attemptKey, queuedAt string, fresh bool) (bool, error) {
 	if attemptKey == "" {
 		return false, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	if err := s.ensureDispatchIndex(ctx); err != nil {
 		return false, err
 	}
+	if !fresh {
+		if _, err := s.reconcileDispatchIndexIDsIfDue(ctx, time.Now().UTC()); err != nil {
+			return false, err
+		}
+		return s.indexedOutstandingAttempt(ctx, attemptKey, queuedAt)
+	}
 	// A record moves between pending and claims by writing the new record
-	// before deleting the old one. One pass lists pending before claims, so
-	// a second pass sees any record the first missed mid-move.
+	// before deleting the old one. A second pass sees any record the first
+	// missed mid-move.
 	for range 2 {
 		if _, err := s.reconcileDispatchIndexIDs(ctx, time.Now().UTC()); err != nil {
 			return false, err
 		}
-		outstanding, err := s.indexedOutstandingAttempt(ctx, attemptKey)
+		outstanding, err := s.indexedOutstandingAttempt(ctx, attemptKey, queuedAt)
 		if err != nil || outstanding {
 			return outstanding, err
 		}
@@ -1078,17 +1087,17 @@ func (s *DispatchTaskStore) ProjectTask(ctx context.Context, projectID string) (
 	return nil, nil
 }
 
-func (s *DispatchTaskStore) indexedOutstandingAttempt(ctx context.Context, attemptKey string) (bool, error) {
+func (s *DispatchTaskStore) indexedOutstandingAttempt(ctx context.Context, attemptKey, queuedAt string) (bool, error) {
 	if err := s.recycleExpiredReservations(ctx); err != nil {
 		return false, err
 	}
 	for _, entry := range s.index.pending {
-		if entry.attemptKey == attemptKey {
+		if entry.attemptKey == attemptKey && (queuedAt == "" || (entry.queuedAt == queuedAt && !entry.expired)) {
 			return true, nil
 		}
 	}
 	for _, entry := range s.index.claims {
-		if entry.attemptKey == attemptKey {
+		if entry.attemptKey == attemptKey && (queuedAt == "" || (entry.queuedAt == queuedAt && !entry.expired)) {
 			return true, nil
 		}
 	}

@@ -76,9 +76,14 @@ type EnqueueRetryOptions struct {
 	// RootDAGRun identifies the root storage tree when admitting a child
 	// attempt. Empty preserves root DAG-run behavior.
 	RootDAGRun ir.DAGRunRef
+	// RootCheckpoint, when set, fences admission to the root state that owns
+	// this child retry.
+	RootCheckpoint *ir.DAGRunStatus
 	// Resume preserves partially succeeded nodes and completed manual gates in
 	// a checkpoint resume. Ordinary retries leave this false.
 	Resume bool
+	// Restore marks a retry of an operator-restored checkpoint, including a root resuming a child.
+	Restore bool
 	// AutoRetry marks scheduler-issued DAG auto-retries. These consume the
 	// DAG-level retry budget at enqueue time.
 	AutoRetry bool
@@ -89,6 +94,13 @@ type EnqueueRetryOptions struct {
 	// the run. User retries wait briefly; automatic retries defer immediately.
 	// Nil skips the check.
 	Processes RunProcesses
+}
+
+// WaitForAttemptRelease waits for a terminal attempt's closing write and
+// process lease to finish before its checkpoint is changed.
+func WaitForAttemptRelease(ctx context.Context, processes RunProcesses, dag *ir.DAG, status *ir.DAGRunStatus) error {
+	_, err := awaitSourceRelease(ctx, processes, dag, status, true)
+	return err
 }
 
 // awaitSourceRelease reports whether the execution that recorded status has
@@ -248,7 +260,7 @@ func prepareRetry(
 	if err := CheckRetryable(status); err != nil {
 		return nil, err
 	}
-	if opts.AutoRetry && status.HasUnsettledFailure() {
+	if opts.AutoRetry && (status.HasUnsettledFailure() || status.RestorationPending) {
 		return nil, ErrAutoRetryUnsettled
 	}
 	if status.Status == ir.Queued {
@@ -263,6 +275,7 @@ func prepareRetry(
 	}
 
 	dagRun := status.DAGRun()
+	swapOpts := persis.DAGRunCompareAndSwapOptions{RootDAGRun: opts.RootDAGRun, RootCheckpoint: opts.RootCheckpoint}
 	var originalStatus *ir.DAGRunStatus
 	updatedStatus, swapped, err := dagRunRepository.CompareAndSwapLatestAttemptStatus(
 		ctx,
@@ -270,11 +283,15 @@ func prepareRetry(
 		status.AttemptID,
 		status.Status,
 		func(latest *ir.DAGRunStatus) error {
+			if opts.Restore && (!status.SameExecutionCheckpoint(latest) ||
+				status.RestorationPending != latest.RestorationPending) {
+				return ErrRetryStaleLatest
+			}
 			// The caller's status may be a summary without the attribute or nodes.
 			if err := CheckRetryable(latest); err != nil {
 				return err
 			}
-			if opts.AutoRetry && latest.HasUnsettledFailure() {
+			if opts.AutoRetry && (latest.HasUnsettledFailure() || latest.RestorationPending) {
 				return ErrAutoRetryUnsettled
 			}
 			snapshot := *latest
@@ -291,6 +308,7 @@ func prepareRetry(
 			latest.LeaseAt = 0
 			latest.TriggerType = ir.TriggerTypeRetry
 			latest.Resume = opts.Resume
+			latest.RestorationPending = latest.RestorationPending || opts.Restore
 			latest.ResumeAdmission = nil
 			if recoverable {
 				latest.ResumeAdmission = &ir.ResumeAdmission{ID: uuid.NewString()}
@@ -305,7 +323,7 @@ func prepareRetry(
 				latest.Root = status.Root
 			}
 			return nil
-		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: opts.RootDAGRun},
+		}, swapOpts,
 	)
 	if errors.Is(err, ErrRetryDisabled) {
 		return nil, ErrRetryDisabled
@@ -317,7 +335,9 @@ func prepareRetry(
 		return nil, fmt.Errorf("persist queued retry status: %w", err)
 	}
 	if !swapped {
-		if updatedStatus != nil &&
+		// A restoration with a stopped snapshot cannot publish a queue
+		// admission created by a later execution of the same attempt.
+		if !opts.Restore && updatedStatus != nil &&
 			updatedStatus.AttemptID == status.AttemptID &&
 			updatedStatus.Status == ir.Queued {
 			return nil, nil
@@ -376,6 +396,7 @@ func rollbackQueuedRetry(
 			latest.TriggerType = original.TriggerType
 			latest.TriggerActor = original.TriggerActor
 			latest.Resume = original.Resume
+			latest.RestorationPending = original.RestorationPending
 			latest.ResumeAdmission = original.ResumeAdmission
 			latest.AutoRetryCount = original.AutoRetryCount
 			latest.Root = original.Root

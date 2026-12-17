@@ -5,6 +5,9 @@ package coordinator
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"google.golang.org/grpc/metadata"
 )
 
 type attemptOwnershipConfig struct {
@@ -77,6 +81,9 @@ func (o *attemptOwnership) statusDecision(
 	}
 	if !sameAttemptStatus(latest, incoming) {
 		return false, remoteAttemptRejectedSuperseded
+	}
+	if latest.RestorationPending && !opts.RestorationClaimVerified {
+		return false, remoteAttemptRejectedManualAction
 	}
 	if !latest.Status.IsTerminal() {
 		return true, ""
@@ -192,8 +199,63 @@ func (h *Handler) pinLeaseProfile(ctx context.Context, lease *dispatch.DAGRunLea
 }
 
 type statusDecisionOptions struct {
-	CancellationRequested bool
-	ClaimKey              string
+	CancellationRequested    bool
+	RestorationClaimVerified bool
+	ClaimKey                 string
+}
+
+// ReportClaimTokenMetadata carries the claim token on a worker status RPC.
+const ReportClaimTokenMetadata = "dagu-report-claim-token"
+
+// A later retry of a restored attempt still needs a fresh claim because
+// the coordinator can reuse the same attempt ID again.
+func protectedQueuedClaim(status *ir.DAGRunStatus) bool {
+	return status != nil && status.Status == ir.Queued &&
+		(status.RestorationPending || status.RestorationClaimDigest != "")
+}
+
+// preserveUnstartedRestoration carries the saved checkpoint through a worker
+// failure before plan construction, including the masking rules for its nodes.
+func preserveUnstartedRestoration(failed, queued *ir.DAGRunStatus) {
+	failed.ProfileResolvedAt = queued.ProfileResolvedAt
+	failed.ProfileEntries = queued.ProfileEntries
+	failed.RestorationPending = true
+	failed.Nodes = append([]*ir.Node(nil), queued.Nodes...)
+	checkpoint := failed.RestorationCheckpoint()
+	for i, node := range failed.Nodes {
+		if node == nil || !queued.MatchesStepRestoration(node.Restoration) {
+			continue
+		}
+		carriedNode := *node
+		carried := *node.Restoration
+		carried.Checkpoint = &checkpoint
+		carriedNode.Restoration = &carried
+		failed.Nodes[i] = &carriedNode
+	}
+}
+
+func reportRestorationClaim(ctx context.Context, current *ir.DAGRunStatus, lease *dispatch.DAGRunLease) (string, bool) {
+	if !current.RestorationPending && current.RestorationClaimDigest == "" {
+		return "", true
+	}
+	tokens := metadata.ValueFromIncomingContext(ctx, ReportClaimTokenMetadata)
+	if len(tokens) != 1 || tokens[0] == "" {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(tokens[0]))
+	digest := hex.EncodeToString(sum[:])
+	if protectedQueuedClaim(current) {
+		if current.QueuedAt != "" && lease != nil && lease.RestorationQueuedAt == current.QueuedAt &&
+			subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(lease.ClaimToken)) == 1 &&
+			digest != current.RestorationClaimDigest {
+			return digest, true
+		}
+		return "", false
+	}
+	if current.RestorationPending || subtle.ConstantTimeCompare([]byte(digest), []byte(current.RestorationClaimDigest)) != 1 {
+		return "", false
+	}
+	return digest, true
 }
 
 func (o *attemptOwnership) leaseInactive(ctx context.Context, attemptKey string) bool {
@@ -244,7 +306,15 @@ func (o *attemptOwnership) syncLeaseFromStatus(
 		if attemptKey == "" {
 			return
 		}
-		if err := o.leaseStore.Delete(ctx, attemptKey); err != nil {
+		var err error
+		if store, ok := o.leaseStore.(interface {
+			DeleteForExecution(context.Context, string, string) error
+		}); ok {
+			err = store.DeleteForExecution(ctx, attemptKey, status.QueuedAt)
+		} else {
+			err = o.leaseStore.Delete(ctx, attemptKey)
+		}
+		if err != nil {
 			logger.Warn(ctx, "Failed to delete distributed run lease",
 				tag.RunID(status.DAGRunID),
 				tag.Error(err),
@@ -441,6 +511,9 @@ func (o *attemptOwnership) recordTaskClaim(
 	now := o.now()
 	lease := o.leaseFromTask(task, workerID, now)
 	lease.CertificateID = certificateID
+	if previous, err := queueDispatchStatusForTask(task); err == nil && protectedQueuedClaim(previous) {
+		lease.RestorationQueuedAt = previous.QueuedAt
+	}
 	if err := o.leaseStore.Upsert(ctx, lease); err != nil {
 		return err
 	}

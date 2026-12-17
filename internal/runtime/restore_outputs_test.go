@@ -1,0 +1,34 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package runtime
+
+import (
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRestoreStepOutputs(t *testing.T) {
+	t.Parallel()
+	node := &ir.Node{Step: ir.Step{
+		OutputSchema: map[string]any{"type": "object", "properties": map[string]any{
+			"artifact": map[string]any{"type": "string"},
+		}, "required": []string{"artifact"}},
+		Outputs: []ir.StepOutputDeclaration{{Name: "metadata", Type: ir.StepDeclaredOutputTypeJSON}},
+	}}
+	stdout := `{"artifact":"recovered"}`
+	values := map[string]string{"metadata": `{"count":3}`}
+	require.NoError(t, RestoreStepOutputs(t.Context(), &ir.DAG{}, node, values, &stdout))
+	require.Equal(t, stdout, *node.OutputValue)
+	require.JSONEq(t, `{"artifact":"recovered","metadata":"{\"count\":3}"}`, *node.StepOutputsValue)
+	original := *node.StepOutputsValue
+
+	badSchema := `{"artifact":false}`
+	require.Error(t, RestoreStepOutputs(t.Context(), &ir.DAG{}, node, values, &badSchema))
+	require.Error(t, RestoreStepOutputs(t.Context(), &ir.DAG{}, node, map[string]string{"metadata": "invalid"}, &stdout))
+	require.Error(t, RestoreStepOutputs(t.Context(), &ir.DAG{}, node, nil, &stdout))
+	require.Error(t, RestoreStepOutputs(t.Context(), &ir.DAG{MaxOutputSize: 8}, node, values, &stdout))
+	require.Equal(t, original, *node.StepOutputsValue)
+}

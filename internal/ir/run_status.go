@@ -308,11 +308,15 @@ type DAGRunStatus struct {
 	A2AContextKey string `json:"a2aContextKey,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
-	RetryDisabled  bool   `json:"retryDisabled,omitempty"`
-	StartedAt      string `json:"startedAt,omitempty"`
-	FinishedAt     string `json:"finishedAt,omitempty"`
-	AutoRetryCount int    `json:"autoRetryCount,omitempty"`
-	AutoRetryLimit int    `json:"autoRetryLimit,omitempty"`
+	RetryDisabled bool   `json:"retryDisabled,omitempty"`
+	StartedAt     string `json:"startedAt,omitempty"`
+	FinishedAt    string `json:"finishedAt,omitempty"`
+	// RestorationPending holds a restored checkpoint for an explicit resume.
+	RestorationPending bool `json:"restorationPending,omitempty"`
+	// RestorationClaimDigest identifies the worker claim that resumed this attempt.
+	RestorationClaimDigest string `json:"restorationClaimDigest,omitempty"`
+	AutoRetryCount         int    `json:"autoRetryCount,omitempty"`
+	AutoRetryLimit         int    `json:"autoRetryLimit,omitempty"`
 	// AutoRetryInterval is stored as a duration snapshot for retry scanner decisions.
 	AutoRetryInterval time.Duration `json:"autoRetryInterval,omitempty"`
 	AutoRetryBackoff  float64       `json:"autoRetryBackoff,omitempty"`
@@ -769,11 +773,45 @@ func (st *DAGRunStatus) HasUnsettledFailure() bool {
 	return false
 }
 
-// AwaitsAutoRetry reports whether the failed run has DAG-level automatic
-// retries left that will still run: a run with an unsettled failure has
-// none, whatever its retry count.
+// SameExecutionCheckpoint reports whether two statuses identify the same
+// execution at the same lifecycle checkpoint, even when a retry reuses its ID.
+func (st *DAGRunStatus) SameExecutionCheckpoint(other *DAGRunStatus) bool {
+	return st != nil && other != nil && st.AttemptID == other.AttemptID &&
+		st.AttemptKey == other.AttemptKey && st.Status == other.Status &&
+		st.QueuedAt == other.QueuedAt && st.FinishedAt == other.FinishedAt &&
+		st.RestorationClaimDigest == other.RestorationClaimDigest
+}
+
+// RestorationCheckpoint identifies one stop within an attempt. Its fields
+// survive queue admission and rollback; QueuedAt identifies the handoff instead.
+type RestorationCheckpoint struct {
+	FinishedAt  string `json:"finishedAt,omitempty"`
+	ClaimDigest string `json:"claimDigest,omitempty"`
+}
+
+// RestorationCheckpoint returns the stopped checkpoint behind this status.
+func (st *DAGRunStatus) RestorationCheckpoint() RestorationCheckpoint {
+	return RestorationCheckpoint{FinishedAt: st.FinishedAt, ClaimDigest: st.RestorationClaimDigest}
+}
+
+// MatchesStepRestoration reports whether this checkpoint still owns the restoration.
+func (st *DAGRunStatus) MatchesStepRestoration(restoration *StepRestoration) bool {
+	if restoration == nil || restoration.AttemptID != st.AttemptID {
+		return false
+	}
+	if restoration.Checkpoint == nil {
+		// Older records lack an execution checkpoint. With no protected claim,
+		// the pending marker still proves that no same-ID worker consumed it.
+		return st.RestorationPending && st.RestorationClaimDigest == ""
+	}
+	return *restoration.Checkpoint == st.RestorationCheckpoint()
+}
+
+// AwaitsAutoRetry reports whether a failed root can still retry from its
+// DAG-level policy. Unsettled failures and restored checkpoints require
+// operator action.
 func (st *DAGRunStatus) AwaitsAutoRetry() bool {
-	return st != nil && st.Status == Failed &&
+	return st != nil && st.Status == Failed && st.Parent.Zero() && !st.RetryDisabled && !st.RestorationPending &&
 		st.AutoRetryCount < st.AutoRetryLimit && !st.HasUnsettledFailure()
 }
 

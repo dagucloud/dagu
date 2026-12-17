@@ -162,6 +162,12 @@ type DispatchTaskStore interface {
 	NotifyLeaseRelease()
 }
 
+// QueuedDispatchTaskStore can find dispatch evidence for a specific enqueue
+// when multiple executions reuse the same attempt key.
+type QueuedDispatchTaskStore interface {
+	HasOutstandingQueuedAttempt(ctx context.Context, attemptKey, queuedAt string, fresh bool) (bool, error)
+}
+
 // WorkerHeartbeatRecord is the shared presence record for a worker.
 type WorkerHeartbeatRecord struct {
 	WorkerID        string            `json:"workerId"`
@@ -325,6 +331,8 @@ type DAGRunLease struct {
 	Owner                 CoordinatorEndpoint `json:"owner"`
 	ClaimToken            string              `json:"claimToken,omitempty"`
 	WorkspaceBundleDigest string              `json:"workspaceBundleDigest,omitempty"`
+	// RestorationQueuedAt ties the claim to the queued restoration checkpoint.
+	RestorationQueuedAt string `json:"restorationQueuedAt,omitempty"`
 	// CertificateID is the worker certificate the claim was accepted with,
 	// or empty for a worker on the peer token or a lease that a
 	// coordinator predating it wrote.
@@ -358,6 +366,20 @@ func (l DAGRunLease) IsFresh(now time.Time, staleThreshold time.Duration) bool {
 		return false
 	}
 	return now.Sub(l.LastHeartbeatTime()) < staleThreshold
+}
+
+// PredatesRestorationQueue reports whether the lease belongs to an older
+// enqueue, including a legacy lease that carries only its claim time.
+func (l DAGRunLease) PredatesRestorationQueue(queuedAt string) bool {
+	queued, err := time.Parse(time.RFC3339Nano, queuedAt)
+	if err != nil {
+		return false
+	}
+	if l.RestorationQueuedAt == "" {
+		return l.ClaimedAt > 0 && l.ClaimedAt < queued.UnixMilli()
+	}
+	previous, err := time.Parse(time.RFC3339Nano, l.RestorationQueuedAt)
+	return err == nil && previous.Before(queued)
 }
 
 // DAGRunLeaseStore persists live worker-claim leases.

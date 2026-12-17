@@ -1,0 +1,11 @@
+type: graph
+steps:
+  - name: broken
+    run: "exit 1"
+    output: RECOVERED
+  - name: downstream
+    depends: [broken]
+    action: outputs.write
+    with:
+      values:
+        downstream: ${env.RECOVERED}

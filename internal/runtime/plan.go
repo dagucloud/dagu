@@ -46,6 +46,7 @@ type Plan struct {
 }
 
 type stepRetrySelection struct {
+	resumeDownstream    bool
 	targetID            int
 	resetIDs            map[int]struct{}
 	bypassPreconditions bool
@@ -86,6 +87,9 @@ type RetryPlanOptions struct {
 	// Resume preserves partially succeeded nodes for a checkpoint resume.
 	// Explicit retries leave this false and rerun partial work.
 	Resume bool
+	// PreserveCompleted keeps successful and intentionally skipped descendants
+	// when resuming a checkpoint with an operator-restored step.
+	PreserveCompleted bool
 }
 
 // CreateRetryPlan creates a new execution plan for retrying specific nodes.
@@ -160,6 +164,8 @@ type StepRetryPlanOptions struct {
 	// IncludeDownstream resets the selected step and every reachable descendant.
 	// Unrelated branches keep their existing status.
 	IncludeDownstream bool
+	// ResumeDownstream resets unfinished descendants of a restored child call.
+	ResumeDownstream bool
 	// BypassPreconditions marks reset nodes to skip step precondition
 	// evaluation when they execute.
 	BypassPreconditions bool
@@ -211,8 +217,9 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 	}
 	p.retrySelection = map[int]struct{}{targetNode.id: {}}
 
-	if opts.IncludeDownstream {
+	if opts.IncludeDownstream || opts.ResumeDownstream {
 		p.stepRetry = &stepRetrySelection{
+			resumeDownstream:    opts.ResumeDownstream,
 			targetID:            targetNode.id,
 			resetIDs:            p.retrySelection,
 			bypassPreconditions: opts.BypassPreconditions,
@@ -251,13 +258,18 @@ func (p *Plan) expandStepRetrySelection() {
 		if _, reset := p.stepRetry.resetIDs[node.id]; reset {
 			continue
 		}
+		if p.stepRetry.resumeDownstream && preserveRestoredCheckpointNode(node.Status()) {
+			continue
+		}
 		resetStepRetryNode(node, p.stepRetry.steps[node.Name()], false)
 		if p.stepRetry.bypassPreconditions {
 			node.SetBypassPreconditions(true)
 		}
 		p.stepRetry.resetIDs[node.id] = struct{}{}
 	}
-	p.markSkippedSidePrerequisites(p.stepRetry.resetIDs)
+	if !p.stepRetry.resumeDownstream {
+		p.markSkippedSidePrerequisites(p.stepRetry.resetIDs)
+	}
 }
 
 func (p *Plan) finalizeStepRetrySelection() {
@@ -517,6 +529,9 @@ func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts Re
 				nodeStatus[u] == ir.NodeAborted ||
 				nodeStatus[u] == ir.NodeRejected
 
+			if opts.PreserveCompleted && preserveRestoredCheckpointNode(nodeStatus[u]) {
+				shouldRetry = false
+			}
 			if shouldRetry {
 				node := p.nodeByID[u]
 				logger.Debug(ctx, "Clearing node state",
@@ -541,6 +556,10 @@ func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts Re
 	}
 
 	return nil
+}
+
+func preserveRestoredCheckpointNode(status ir.NodeStatus) bool {
+	return status == ir.NodeSucceeded || status == ir.NodePartiallySucceeded || status == ir.NodeSkipped || status == ir.NodeWaiting
 }
 
 func clearNodeForRetry(node *Node, step ir.Step) {

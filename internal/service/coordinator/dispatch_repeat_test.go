@@ -807,3 +807,75 @@ func TestDispatchClosesReplacedAttempt(t *testing.T) {
 	assert.True(t, replaced.closed, "the replaced attempt must be closed")
 	assert.False(t, replaced.isOpen)
 }
+
+func TestRestorationDispatchRefusesBeforeAdmission(t *testing.T) {
+	t.Parallel()
+	f := newHoldFixture(t, time.Minute)
+	_, err := f.heartbeats.DeleteStale(t.Context(), time.Now().Add(time.Minute))
+	require.NoError(t, err)
+	task := repeatTask("restore-no-worker")
+	previous := &ir.DAGRunStatus{
+		Name: task.Target, DAGRunID: task.DagRunId, AttemptID: task.AttemptId,
+		Status: ir.Queued, Resume: true, RestorationPending: true,
+		QueuedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+	task.PreviousStatus, err = convert.DAGRunStatusToProto(previous)
+	require.NoError(t, err)
+	attempt := f.runs.addAttempt(previous.DAGRun(), previous)
+	attempt.SetDAG(&ir.DAG{Name: task.Target, YamlData: []byte(task.Definition)})
+	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	require.Equal(t, reasonDispatchNoWorkers, RefusalReason(err))
+	require.False(t, DispatchOutcomeUnknown(err))
+	require.Zero(t, f.claimAll(t))
+	f.heartbeat(t, "worker-gpu", map[string]string{"type": "gpu"})
+	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+	require.Equal(t, 1, f.claimAll(t))
+}
+
+type dispatchRefusalAfterLostReply struct {
+	*Handler
+	calls atomic.Int32
+}
+
+func (s *dispatchRefusalAfterLostReply) Dispatch(ctx context.Context, req *coordinatorv1.DispatchRequest) (*coordinatorv1.DispatchResponse, error) {
+	if s.calls.Add(1) == 1 {
+		if _, err := s.Handler.Dispatch(ctx, req); err != nil {
+			return nil, err
+		}
+		return nil, status.Error(codes.Unavailable, "synthetic lost reply after admission")
+	}
+	return nil, dispatchRefusal(errNoAvailableWorkers)
+}
+
+func TestRestorationLostReplyBeforeRefusal(t *testing.T) {
+	t.Parallel()
+	f := newHoldFixture(t, time.Minute)
+	server := &dispatchRefusalAfterLostReply{Handler: f.h}
+	registry, err := NewStaticRegistry([]string{startCoordinatorServer(t, server)})
+	require.NoError(t, err)
+	config := DefaultConfig()
+	config.MaxRetries = 1
+	config.RetryInterval = time.Millisecond
+	client := New(registry, config)
+	t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
+	task := repeatTask("restore-lost")
+	previous := &ir.DAGRunStatus{
+		Name: task.Target, DAGRunID: task.DagRunId, AttemptID: task.AttemptId,
+		Status: ir.Queued, Resume: true, RestorationPending: true,
+		QueuedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	attempt := f.runs.addAttempt(previous.DAGRun(), previous)
+	attempt.SetDAG(&ir.DAG{Name: task.Target, YamlData: []byte(task.Definition)})
+	err = client.Dispatch(t.Context(), dispatch.DispatchRequest{Task: &dispatch.DispatchTask{
+		DAGRunID: task.DagRunId, AttemptID: task.AttemptId, Target: task.Target,
+		Definition: task.Definition, Operation: dispatch.DispatchOperationRetry, PreviousStatus: previous,
+	}})
+	require.Error(t, err)
+	require.GreaterOrEqual(t, server.calls.Load(), int32(2))
+	require.Equal(t, reasonDispatchNoWorkers, RefusalReason(err))
+	require.True(t, DispatchOutcomeUnknown(err))
+	require.Equal(t, 1, f.claimAll(t))
+}

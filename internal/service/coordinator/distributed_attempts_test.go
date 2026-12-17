@@ -83,6 +83,18 @@ func TestAttemptOwnershipStatusDecision(t *testing.T) {
 		assert.Empty(t, reason)
 	})
 
+	t.Run("rejects duplicate terminal report after restoration", func(t *testing.T) {
+		t.Parallel()
+
+		ownership := newAttemptOwnership(attemptOwnershipConfig{})
+		reported := ir.DAGRunStatus{AttemptID: "attempt-1", AttemptKey: "attempt-key-1", Status: ir.Failed}
+		restored := reported
+		restored.RestorationPending = true
+		accepted, reason := ownership.statusDecision(ctx, &restored, &reported, statusDecisionOptions{})
+		assert.False(t, accepted)
+		assert.Equal(t, remoteAttemptRejectedManualAction, reason)
+	})
+
 	t.Run("rejects terminal change without cancellation request", func(t *testing.T) {
 		t.Parallel()
 

@@ -33,6 +33,9 @@ type RetryLeaf string
 const (
 	// RetryLeafResume continues the child run from its persisted checkpoint.
 	RetryLeafResume RetryLeaf = "resume"
+	// RetryLeafRestore resumes a restored child and unblocks downstream steps
+	// of its ancestor calls without resetting completed steps.
+	RetryLeafRestore RetryLeaf = "restore"
 	// RetryLeafReuse reports the child run's persisted result without running it.
 	RetryLeafReuse RetryLeaf = "reuse"
 )
@@ -100,7 +103,7 @@ func (p RetryPath) hasTarget() bool {
 	switch p.Leaf {
 	case "":
 		return p.Step != ""
-	case RetryLeafResume, RetryLeafReuse:
+	case RetryLeafResume, RetryLeafRestore, RetryLeafReuse:
 		return p.Step == ""
 	default:
 		return false
