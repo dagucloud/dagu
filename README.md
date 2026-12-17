@@ -155,7 +155,15 @@ helm install dagu dagu/dagu
 
 > The default runs Dagu in one pod on a `ReadWriteOnce` volume from the cluster's default StorageClass. Distributed mode needs a `ReadWriteMany` StorageClass. See [charts/dagu/README.md](./charts/dagu/README.md) for chart configuration.
 
-**Dagu Desktop (beta):** app with a tray icon. [macOS](https://dagu.sh/api/desktop-download/macos) · [Windows](https://dagu.sh/api/desktop-download/windows-x64) · [Linux](https://dagu.sh/api/desktop-download/linux-x64) · [Guide](https://docs.dagu.sh/getting-started/installation/desktop)
+**Dagu Desktop (beta):**
+
+Runs Dagu in the background on your computer, with its own window, a menu bar or tray icon, and automatic updates.
+
+- macOS 13 or later, Apple silicon and Intel: [DMG](https://dagu.sh/api/desktop-download/macos)
+- Windows: [x64 installer](https://dagu.sh/api/desktop-download/windows-x64), [arm64 installer](https://dagu.sh/api/desktop-download/windows-arm64)
+- Linux: [x86_64 AppImage](https://dagu.sh/api/desktop-download/linux-x64), [arm64 AppImage](https://dagu.sh/api/desktop-download/linux-arm64)
+
+The app can add the `dagu` command to your PATH. See the [Dagu Desktop guide](https://docs.dagu.sh/getting-started/installation/desktop) for setup and the `.deb` and `.rpm` packages.
 
 The script installers run a guided wizard that can add Dagu to your PATH, set it up as a background service, and create the initial admin account. The Windows installer can add Dagu to your PATH and run it as a Windows service. Homebrew, npm, Scoop, Docker, and Helm install without a wizard. See the [Installation documentation](https://docs.dagu.sh/getting-started/installation/) for all options.
 
@@ -183,7 +191,9 @@ From that folder, run:
 dagu start-all --dags .
 ```
 
-Open http://localhost:8080. On first launch, create the admin account unless a script installer already created one. Dagu Desktop already runs the server.
+Open http://localhost:8080. On first launch, create the admin account unless a script installer already created one.
+
+With Dagu Desktop, skip this step and open Dagu from the app.
 
 If an installer set Dagu up as a background service, it is already running (on port 8080 by default), so add workflows from the UI or put `hello.yaml` in its DAGs directory: the one the script installer printed, or `C:\ProgramData\Dagu\dags` for the Windows installer.
 
