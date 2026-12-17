@@ -45,8 +45,7 @@ const catalogReads = 4
 // Catalog serves the AI Catalog of the agents the caller may run, ordered by
 // project, then ID. Retired and invalid agents are left out; invalid files
 // are logged once per change and never reported to the client. A project
-// whose publishing folder cannot be read is left out and logged, unless
-// projects are off and its folder is the whole catalog.
+// whose publishing folder cannot be read is left out and logged.
 func (s *Server) Catalog(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	projects, err := s.Projects.List(ctx)
@@ -70,12 +69,7 @@ func (s *Server) Catalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i, project := range projects {
-		switch {
-		case failed[i] == nil:
-		case project.Name == "":
-			// While projects are off, the folder is the whole catalog.
-			err = failed[i]
-		default:
+		if failed[i] != nil {
 			logger.Error(ctx, "Left a project out of the A2A AI Catalog: its publishing folder cannot be read",
 				tag.Name(project.Name), tag.Error(failed[i]))
 		}

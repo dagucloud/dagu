@@ -47,7 +47,6 @@ type schedulerHealth struct {
 // schedule is a scheduled DAG in a report: its next run, and the latest
 // slot that came due with what came of it.
 type schedule struct {
-	// Project is zero in a report of protocol 2.
 	Project     reportedProject `json:"project,omitzero"`
 	Workflow    string          `json:"workflow"`
 	NextRun     string          `json:"next_run"`
@@ -104,12 +103,6 @@ func (s Scheduler) health(ctx context.Context, state *schedulerstate.State, read
 		out.Paused = paused
 	}
 	return &out
-}
-
-// schedulesOf lists the DAGs the scheduler will start as of now, as
-// listSchedules orders and limits them.
-func schedulesOf(state *schedulerstate.State, now time.Time) ([]schedule, int) {
-	return listSchedules(scheduledIn(state, reportedProject{}, now))
 }
 
 // readProjectSchedules lists the DAGs each project's scheduler will start as

@@ -80,7 +80,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/telemetry"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 const (
@@ -326,24 +325,22 @@ func toOIDCWorkspaceMappings(mappings map[string][]config.OIDCWorkspaceGrant) ma
 	return result
 }
 
-// toOIDCPolicy converts policy. projects is the project registry; a nil one
-// maps no project grants.
+// toOIDCPolicy converts policy. The project mappings name projects of
+// projects, the project registry.
 func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovision.Policy {
 	roleMapping := oidcprovision.RoleMapperConfig{
-		GroupsClaim:            policy.RoleMapping.GroupsClaim,
-		GroupMappings:          policy.RoleMapping.GroupMappings,
-		WorkspaceMappings:      toOIDCWorkspaceMappings(policy.RoleMapping.WorkspaceMappings),
-		DefaultWorkspaceAccess: policy.RoleMapping.DefaultWorkspaceAccess,
-		RoleAttributePath:      policy.RoleMapping.RoleAttributePath,
-		RoleAttributeStrict:    policy.RoleMapping.RoleAttributeStrict,
-		SkipOrgRoleSync:        policy.RoleMapping.SkipOrgRoleSync,
-		DefaultRole:            authmodel.Role(policy.RoleMapping.DefaultRole),
-	}
-	if projects != nil {
-		roleMapping.Projects = projects
-		roleMapping.ProjectMappings = toProjectGrantConfigs(policy.RoleMapping.ProjectMappings)
-		roleMapping.DefaultProjectAccess = policy.RoleMapping.DefaultProjectAccess
-		roleMapping.DefaultAccessFromWorkspaceKey = policy.RoleMapping.DefaultAccessFromWorkspaceKey
+		GroupsClaim:                   policy.RoleMapping.GroupsClaim,
+		GroupMappings:                 policy.RoleMapping.GroupMappings,
+		WorkspaceMappings:             toOIDCWorkspaceMappings(policy.RoleMapping.WorkspaceMappings),
+		DefaultWorkspaceAccess:        policy.RoleMapping.DefaultWorkspaceAccess,
+		RoleAttributePath:             policy.RoleMapping.RoleAttributePath,
+		RoleAttributeStrict:           policy.RoleMapping.RoleAttributeStrict,
+		SkipOrgRoleSync:               policy.RoleMapping.SkipOrgRoleSync,
+		DefaultRole:                   authmodel.Role(policy.RoleMapping.DefaultRole),
+		Projects:                      projects,
+		ProjectMappings:               toProjectGrantConfigs(policy.RoleMapping.ProjectMappings),
+		DefaultProjectAccess:          policy.RoleMapping.DefaultProjectAccess,
+		DefaultAccessFromWorkspaceKey: policy.RoleMapping.DefaultAccessFromWorkspaceKey,
 	}
 	return oidcprovision.Policy{
 		AutoSignup:     policy.AutoSignup,
@@ -561,6 +558,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
+	if setup.ProjectStores == nil {
+		return nil, errors.New("project stores are not configured")
+	}
 	// git_sync's settings are those the default project keeps, unless
 	// config.yaml sets them. git_sync leaves out what the projects sync,
 	// and starts once the projects are known.
@@ -574,29 +574,19 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 	var gitSyncOn atomic.Bool
 	gitSyncOn.Store(gitSync.Enabled)
-	var projectGitSyncs *projectSyncs
-	var defaultGitSyncAPI *gitSyncAPI
-	if setup.ProjectStores != nil {
-		running := *gitSync
-		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores, &running, stores.DefaultGitSync)
-		if stores.Connections != nil && stores.ConnectionTokens != nil {
-			projectGitSyncs.connections, projectGitSyncs.tokens = stores.Connections, stores.ConnectionTokens
-		}
-	}
+	running := *gitSync
+	projectGitSyncs := newProjectSyncs(ctx, cfg, setup.ProjectStores, &running, stores.DefaultGitSync)
 	var gitSyncTokens gitsync.TokenSource
 	if stores.Connections != nil && stores.ConnectionTokens != nil {
+		projectGitSyncs.connections, projectGitSyncs.tokens = stores.Connections, stores.ConnectionTokens
 		gitSyncTokens = gitsync.ConnectionTokens(stores.Connections, stores.ConnectionTokens, project.DefaultName)
 	}
 	syncSvc := initSyncService(ctx, cfg, gitSync, stores.Inventory, projectGitSyncs, gitSyncTokens, dr)
-	switch {
-	case syncSvc != nil && projectGitSyncs != nil:
+	if syncSvc != nil {
 		// A change of git_sync's settings must not conflict with a
 		// project's git sync.
 		apiOpts = append(apiOpts, apiv1.WithSyncService(checkedGitSync{Service: syncSvc, projects: projectGitSyncs}))
 		projectGitSyncs.gitSyncService = syncSvc
-	case syncSvc != nil:
-		defaultGitSyncAPI = &gitSyncAPI{Service: syncSvc, ctx: ctx, dataDir: cfg.Paths.DataDir, open: stores.DefaultGitSync}
-		apiOpts = append(apiOpts, apiv1.WithSyncService(defaultGitSyncAPI))
 	}
 
 	if stores.BaseConfig != nil {
@@ -606,24 +596,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithCalendarStore(stores.Calendar))
 	}
 
-	// Initialize the workspace store before OIDC provisioning so login-time
-	// mapping can report dormant grants without making workspace existence a
-	// prerequisite for authentication.
 	wsStore := stores.Workspace
-	var workspaceExists func(context.Context, string) (bool, error)
 	if wsStore != nil {
 		apiOpts = append(apiOpts, apiv1.WithWorkspaceStore(wsStore))
-		workspaceExists = func(ctx context.Context, name string) (bool, error) {
-			_, err := wsStore.GetByName(ctx, name)
-			switch {
-			case err == nil:
-				return true, nil
-			case errors.Is(err, workspacepkg.ErrWorkspaceNotFound):
-				return false, nil
-			default:
-				return false, err
-			}
-		}
 	}
 
 	if stores.Projects == nil {
@@ -631,10 +606,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 	apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
 	if stores.ProjectLifecycle != nil {
-		lifecycle := stores.ProjectLifecycle
-		if setup.ProjectStores != nil {
-			lifecycle = followingLifecycle{ProjectLifecycle: lifecycle, stores: setup.ProjectStores, wait: followWait}
-		}
+		lifecycle := followingLifecycle{ProjectLifecycle: stores.ProjectLifecycle, stores: setup.ProjectStores, wait: followWait}
 		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(lifecycle))
 	}
 
@@ -678,7 +650,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				DefaultRole:                   authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
 				GroupMappings:                 toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
 				WorkspaceMappings:             toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
-				DefaultWorkspaceAccess:        trustedProxy.RoleMapping.DefaultWorkspaceAccess,
 				Strict:                        trustedProxy.RoleMapping.RequireMapping,
 				Projects:                      stores.Projects,
 				ProjectMappings:               toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings),
@@ -690,7 +661,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				Source:          trustedProxy.Source,
 				AutoSignup:      trustedProxy.AutoSignup,
 				SkipOrgRoleSync: trustedProxy.RoleMapping.SkipOrgRoleSync,
-				WorkspaceExists: workspaceExists,
 				RoleMapping:     roleMapping,
 			})
 			if err != nil {
@@ -747,7 +717,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 					return toOIDCPolicy(policy, stores.Projects), nil
 				},
 			}
-			provisionCfg.WorkspaceExists = workspaceExists
 			provisionSvc, err := oidcprovision.New(stores.UserStore, provisionCfg)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create OIDC provisioning service: %w", err)
@@ -1019,71 +988,66 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 
 	allAPIOptions := append(apiOpts, srv.tunnelAPIOpts...)
-	if stores.Projects != nil {
-		if setup.ProjectStores == nil {
-			return nil, errors.New("project stores are not configured")
+	apis := &projectAPIs{
+		ctx:     ctx,
+		stores:  setup.ProjectStores,
+		root:    func() *apiv1.API { return srv.apiV1 },
+		apis:    make(map[projectAPIKey]projectAPI),
+		forgets: make(map[string]int),
+	}
+	// A project's API takes the read-only mode of its git sync when
+	// built, so a save of its settings builds it again.
+	projectGitSyncs.onSave = apis.forget
+	projectGitSyncs.onRelease = func(ctx context.Context, proj project.Project, removed []string) {
+		for _, itemID := range removed {
+			srv.apiV1.LogAudit(ctx, audit.CategoryGitSync, "sync_handoff_remove", map[string]any{
+				"item_id": itemID,
+				"from":    project.DefaultName,
+				"to":      proj.Name,
+			})
 		}
-		apis := &projectAPIs{
-			ctx:     ctx,
-			stores:  setup.ProjectStores,
-			root:    func() *apiv1.API { return srv.apiV1 },
-			apis:    make(map[projectAPIKey]projectAPI),
-			forgets: make(map[string]int),
+	}
+	srv.projectAPIs = apis
+	srv.projectStreams = newProjectStreams(srv, setup.ProjectStores, stores.ProjectWikiDir)
+	setup.ProjectStores.OnChange(srv.projectStreams.changed)
+	snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
+	allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags, apis.library))
+	base := allAPIOptions
+	settings := projectSettingServices{
+		publicURL: resolvePublicURL,
+		wiki:      stores.ProjectWiki,
+		missing:   projectMissing(stores.ProjectLifecycle),
+	}
+	if srv.notificationService != nil {
+		settings.notifications = newNotificationService
+	}
+	if srv.incidentService != nil {
+		settings.incidents = newIncidentService
+	}
+	apis.build = func(p project.Project, stores *persisfile.ProjectStores, library bool) (*apiv1.API, error) {
+		pcfg := projectConfig(cfg, stores)
+		opts, err := projectAPIOptions(ctx, pcfg, stores, base)
+		if err != nil {
+			return nil, err
 		}
-		// A project's API takes the read-only mode of its git sync when
-		// built, so a save of its settings builds it again.
-		projectGitSyncs.onSave = apis.forget
-		projectGitSyncs.onRelease = func(ctx context.Context, proj project.Project, removed []string) {
-			for _, itemID := range removed {
-				srv.apiV1.LogAudit(ctx, audit.CategoryGitSync, "sync_handoff_remove", map[string]any{
-					"item_id": itemID,
-					"from":    project.DefaultName,
-					"to":      proj.Name,
-				})
-			}
-		}
-		srv.projectAPIs = apis
-		srv.projectStreams = newProjectStreams(srv, setup.ProjectStores, stores.ProjectWikiDir)
-		setup.ProjectStores.OnChange(srv.projectStreams.changed)
-		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
-		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags, apis.library))
-		base := allAPIOptions
-		settings := projectSettingServices{
-			publicURL: resolvePublicURL,
-			wiki:      stores.ProjectWiki,
-			missing:   projectMissing(stores.ProjectLifecycle),
-		}
-		if srv.notificationService != nil {
-			settings.notifications = newNotificationService
-		}
-		if srv.incidentService != nil {
-			settings.incidents = newIncidentService
-		}
-		apis.build = func(p project.Project, stores *persisfile.ProjectStores, library bool) (*apiv1.API, error) {
-			pcfg := projectConfig(cfg, stores)
-			opts, err := projectAPIOptions(ctx, pcfg, stores, base)
-			if err != nil {
+		opts = append(opts, settings.options(ctx, p, stores)...)
+		opts = append(opts,
+			apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)),
+			apiv1.WithDAGMutationNotifier(srv.dagMutationWakes(p.ID)),
+			apiv1.WithWikiMutationNotifier(srv.wikiMutationWakes(p.ID)))
+		dags, runs := stores.DAGRepository, stores
+		if library {
+			if dags, runs, err = libraryStores(stores); err != nil {
 				return nil, err
 			}
-			opts = append(opts, settings.options(ctx, p, stores)...)
-			opts = append(opts,
-				apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)),
-				apiv1.WithDAGMutationNotifier(srv.dagMutationWakes(p.ID)),
-				apiv1.WithWikiMutationNotifier(srv.wikiMutationWakes(p.ID)))
-			dags, runs := stores.DAGRepository, stores
-			if library {
-				if dags, runs, err = libraryStores(stores); err != nil {
-					return nil, err
-				}
-				pcfg = projectConfig(cfg, runs)
-				opts = append(opts, libraryAPIOptions(runs)...)
-			} else {
-				pcfg.GitSync = projectGitSyncMode(ctx, p, stores)
-				opts = append(opts, apiv1.WithSyncService(projectSyncService{syncs: projectGitSyncs, project: p}))
-			}
-			return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
-				projectRunManager(pcfg, p, runs, library), pcfg, projectCoordinator(cc, p, library), sr, mr, rs, opts...), nil
+			pcfg = projectConfig(cfg, runs)
+			opts = append(opts, libraryAPIOptions(runs)...)
+		} else {
+			pcfg.GitSync = projectGitSyncMode(ctx, p, stores)
+			opts = append(opts, apiv1.WithSyncService(projectSyncService{syncs: projectGitSyncs, project: p}))
 		}
+		return apiv1.New(dags, runs.DAGRunRepository, runs.QueueStore, runs.ProcRepository,
+			projectRunManager(pcfg, p, runs, library), pcfg, projectCoordinator(cc, p, library), sr, mr, rs, opts...), nil
 	}
 
 	srv.apiV1 = apiv1.New(dr, dagRunRepository, qs, processes, drm, cfg, cc, sr, mr, rs, allAPIOptions...)
@@ -1094,12 +1058,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		srv.apiV1.SetGitSyncMode(settings.Enabled, settings.PushEnabled)
 		gitSyncOn.Store(settings.Enabled)
 	}
-	if projectGitSyncs != nil {
-		projectGitSyncs.onGitSyncSave = onGitSyncSave
-	}
-	if defaultGitSyncAPI != nil {
-		defaultGitSyncAPI.onSave = onGitSyncSave
-	}
+	projectGitSyncs.onGitSyncSave = onGitSyncSave
 	if stores.ConnectEvents != nil {
 		stores.ConnectEvents.HandleRevoked(srv.apiV1.AuditRevocation)
 	}
@@ -1194,10 +1153,10 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 
 // initSyncService returns git_sync's service, with settings syncCfg.
 // inventories are the default project's node inventories, or nil, and
-// tokens hand out the tokens of its GitHub connections, or are nil. With
-// projects, the service leaves out what they sync, and they start it, also
-// once a save turns it on. The service writes DAG files under the write
-// locks of dags.
+// tokens hand out the tokens of its GitHub connections, or are nil. The
+// service leaves out what projects sync, and projects start it, also once
+// a save turns it on. The service writes DAG files under the write locks
+// of dags.
 func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.Config, inventories gitsync.InventoryStore, projects *projectSyncs, tokens gitsync.TokenSource, dags *persis.DAGRepository) gitsync.Service {
 	opts := []gitsync.ServiceOption{
 		gitsync.WithA2ADir(cfg.Paths.A2ADir),
@@ -1209,25 +1168,8 @@ func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.C
 	if tokens != nil {
 		opts = append(opts, gitsync.WithTokenSource(tokens))
 	}
-	if projects != nil {
-		opts = append(opts, gitsync.WithExcludedPaths(projects.excluded))
-	}
+	opts = append(opts, gitsync.WithExcludedPaths(projects.excluded))
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
-
-	if autoStarts(syncCfg) && projects == nil {
-		// The first pull may take long, so the server listens meanwhile, as
-		// with projects.
-		go func() {
-			if err := svc.Start(ctx); err != nil {
-				logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
-				return
-			}
-			logger.Info(ctx, "Git sync auto-sync started",
-				slog.String("repository", gitsync.DisplayURL(syncCfg.Repository)),
-				slog.String("branch", syncCfg.Branch),
-				slog.Int("interval", syncCfg.AutoSync.Interval))
-		}()
-	}
 
 	if syncCfg.Enabled {
 		logger.Info(ctx, "Git sync service initialized",
@@ -1456,11 +1398,9 @@ func (srv *Server) Serve(ctx context.Context) error {
 		}
 	}
 
-	if srv.projectSyncs != nil {
-		// The syncs start once the server listens, so a server that fails
-		// to start leaves no pull running after it unregisters.
-		srv.projectSyncs.follow(srv.syncService)
-	}
+	// The syncs start once the server listens, so a server that fails to
+	// start leaves no pull running after it unregisters.
+	srv.projectSyncs.follow(srv.syncService)
 
 	srv.startLocalSocket(ctx)
 	var webURL string
@@ -1941,11 +1881,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		SlowClientTimeout:      srv.config.Server.SSE.SlowClientTimeout,
 		RedactRemoteDAG:        srv.redactRemoteStreamDAG,
 	}
-	var resolveProject func(context.Context, url.Values) (string, context.Context, error)
-	if srv.projectStreams != nil {
-		streamConfig.WatchScope = srv.projectStreams.watch
-		resolveProject = srv.resolveStreamProject
-	}
+	streamConfig.WatchScope = srv.projectStreams.watch
 	streamConfig.RecheckStream = srv.streamRecheck()
 	srv.sseMultiplexer = sse.NewMultiplexer(streamConfig, sseMetrics)
 	srv.registerDedicatedSSEFetchers(srv.sseMultiplexer)
@@ -1964,7 +1900,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), "", srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.connectionsChanged, slog.Default(), time.Second)
 	}
 
-	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver, resolveProject)
+	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver, srv.resolveStreamProject)
 
 	authOpts := srv.buildStreamAuthOptions("restricted")
 
@@ -1976,13 +1912,10 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		srv.apiV1.RemoteNodeStreamAuthorization,
 	}
 	r.Route(path.Join(apiV1BasePath, "events"), func(r chi.Router) {
-		if srv.projectStreams != nil {
-			// A stream admits its caller again at each heartbeat, and a
-			// project topic as it fetches, so a revoked credential or
-			// remote-node access closes the stream and a revoked grant
-			// ends its topics.
-			r.Use(streamCallerMiddleware(admission...))
-		}
+		// A stream admits its caller again at each heartbeat, and a project
+		// topic as it fetches, so a revoked credential or remote-node access
+		// closes the stream and a revoked grant ends its topics.
+		r.Use(streamCallerMiddleware(admission...))
 		r.Use(admission...)
 		// The external check stays out of admission: a stream outlives its
 		// short identity token, so its heartbeats ask the PDP again with
@@ -2019,12 +1952,12 @@ func (srv *Server) bridgeAppEvents(ctx context.Context, subscribe func(context.C
 			srv.wakeSharedQueueTopics()
 			return
 		}
-		if event.Type == sse.AppEventTypeReset && srv.projectStreams != nil {
+		if event.Type == sse.AppEventTypeReset {
 			// The changes a reset stands for may include the shared queues'.
 			srv.wakeSharedQueueTopics()
 		}
 		srv.wakeMultiplexedTopicsForAppEvent("", event)
-		if srv.projectStreams != nil && wakesInPlaceProjects(event.Type) {
+		if wakesInPlaceProjects(event.Type) {
 			for _, scope := range srv.projectStreams.inPlaceScopes() {
 				srv.wakeMultiplexedTopicsForAppEvent(scope, event)
 			}
@@ -2298,28 +2231,20 @@ func externalAuthzLicensed(manager *license.Manager) bool {
 }
 
 // streamRecheck returns the check that an event stream runs at each
-// heartbeat, or nil when none applies: the project check when the server
-// serves projects, and the external check while the external authorization
-// hook is on.
-// A stream that the external policy no longer allows is closed rather than
-// emptied: its session then takes no new topics, and reopening it asks the
-// PDP again.
+// heartbeat: the project check, and the external check while the external
+// authorization hook is on. A stream that the external policy no longer
+// allows is closed rather than emptied: its session then takes no new
+// topics, and reopening it asks the PDP again.
 func (srv *Server) streamRecheck() func(context.Context) error {
-	projects := srv.projectStreams != nil
-	external := srv.config.Server.Auth.External.Enabled
-	if !projects && !external {
-		return nil
+	if !srv.config.Server.Auth.External.Enabled {
+		return srv.recheckStream
 	}
 	return func(ctx context.Context) error {
-		if projects {
-			if err := srv.recheckStream(ctx); err != nil {
-				return err
-			}
+		if err := srv.recheckStream(ctx); err != nil {
+			return err
 		}
-		if external {
-			if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
-				return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
-			}
+		if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
+			return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
 		}
 		return nil
 	}
@@ -2451,19 +2376,10 @@ func newShutdownPhaseContext(parent context.Context, budget time.Duration) (cont
 func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 	actions := shutdownActions{}
 
-	if srv.syncService != nil || srv.projectSyncs != nil {
-		actions.stopSync = func() error {
-			// The projects' syncs start and stop git_sync.
-			if srv.projectSyncs != nil {
-				srv.projectSyncs.stop()
-				return nil
-			}
-			if err := srv.syncService.Stop(); err != nil {
-				logger.Warn(ctx, "Failed to stop git sync service", tag.Error(err))
-				return err
-			}
-			return nil
-		}
+	actions.stopSync = func() error {
+		// The projects' syncs start and stop git_sync.
+		srv.projectSyncs.stop()
+		return nil
 	}
 	if srv.appStream != nil && srv.sseMultiplexer == nil {
 		actions.shutdownSSEMultiplexer = func() {

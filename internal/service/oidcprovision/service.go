@@ -58,9 +58,6 @@ type Config struct {
 	Whitelist []string
 	// RoleMapping holds the role mapping configuration.
 	RoleMapping RoleMapperConfig
-	// WorkspaceExists checks whether a configured workspace currently exists.
-	// Missing workspaces are reported but do not prevent authentication.
-	WorkspaceExists func(context.Context, string) (bool, error)
 	// LoadPolicy resolves the policy used for each login.
 	// When unset, the static policy in Config is used.
 	// A failed load leaves the latest valid policy active.
@@ -239,17 +236,13 @@ func (s *Service) ProcessLogin(ctx context.Context, claims OIDCClaims) (*auth.Us
 	}
 
 	// Log audit event
-	attrs := []any{
+	s.logger.Info("OIDC user created",
 		slog.String("user_id", user.ID),
 		slog.String("username", username),
 		slog.String("email_domain", stringutil.ExtractEmailDomain(claims.Email)),
 		slog.String("role", string(user.Role)),
 		slog.Any("workspace_access", canonicalWorkspaceAccess(user.WorkspaceAccess)),
-	}
-	if snapshot.RoleMapping.Projects != nil {
-		attrs = append(attrs, slog.Any("project_grants", user.ProjectGrants))
-	}
-	s.logger.Info("OIDC user created", attrs...)
+		slog.Any("project_grants", user.ProjectGrants))
 
 	return user, true, nil // New user created
 }
@@ -310,7 +303,7 @@ func (s *Service) determineAccess(
 		if err != nil {
 			return authmapping.Result{}, err
 		}
-		s.warnForDormantGrants(ctx, access)
+		s.warnForDormantGrants(access)
 		return access, nil
 	}
 
@@ -329,7 +322,6 @@ func (s *Service) syncUserAccess(
 	}
 
 	accessPolicyActive := snapshot.roleMapper.WorkspaceAccessPolicyActive()
-	syncGrants := accessPolicyActive && snapshot.RoleMapping.Projects != nil
 	var (
 		newRole   auth.Role
 		newAccess *auth.WorkspaceAccess
@@ -339,10 +331,7 @@ func (s *Service) syncUserAccess(
 	if accessPolicyActive {
 		var access authmapping.Result
 		access, err = s.determineAccess(ctx, snapshot, claims)
-		newRole, newAccess = access.Role, access.WorkspaceAccess
-		if syncGrants {
-			newGrants = &access.ProjectGrants
-		}
+		newRole, newAccess, newGrants = access.Role, access.WorkspaceAccess, &access.ProjectGrants
 	} else {
 		newRole, err = snapshot.roleMapper.MapRole(claims.RawClaims)
 	}
@@ -366,8 +355,6 @@ func (s *Service) syncUserAccess(
 	user.Role = updated.Role
 	if accessPolicyActive {
 		user.WorkspaceAccess = auth.CloneWorkspaceAccess(updated.WorkspaceAccess)
-	}
-	if syncGrants {
 		user.ProjectGrants = updated.ProjectGrants
 	}
 	user.UpdatedAt = updated.UpdatedAt
@@ -376,20 +363,15 @@ func (s *Service) syncUserAccess(
 	}
 
 	if accessPolicyActive {
-		attrs := []any{
+		s.logger.Info("OIDC user authorization updated",
 			slog.String("user_id", user.ID),
 			slog.String("username", user.Username),
 			slog.String("old_role", string(syncResult.PreviousRole)),
 			slog.String("new_role", string(newRole)),
 			slog.Any("old_workspace_access", canonicalWorkspaceAccess(syncResult.PreviousWorkspaceAccess)),
 			slog.Any("new_workspace_access", canonicalWorkspaceAccess(updated.WorkspaceAccess)),
-		}
-		if syncGrants {
-			attrs = append(attrs,
-				slog.Any("old_project_grants", syncResult.PreviousProjectGrants),
-				slog.Any("new_project_grants", updated.ProjectGrants))
-		}
-		s.logger.Info("OIDC user authorization updated", attrs...)
+			slog.Any("old_project_grants", syncResult.PreviousProjectGrants),
+			slog.Any("new_project_grants", updated.ProjectGrants))
 	} else {
 		s.logger.Info("OIDC user role updated",
 			slog.String("user_id", user.ID),
@@ -401,30 +383,9 @@ func (s *Service) syncUserAccess(
 	return nil
 }
 
-func (s *Service) warnForDormantGrants(ctx context.Context, access authmapping.Result) {
+func (s *Service) warnForDormantGrants(access authmapping.Result) {
 	for _, name := range access.UnknownProjects {
 		s.logger.Warn("OIDC project grant references a nonexistent project", slog.String("project", name))
-	}
-	if s.config.WorkspaceExists == nil {
-		return
-	}
-
-	normalized := canonicalWorkspaceAccess(access.WorkspaceAccess)
-	if normalized.All {
-		return
-	}
-	for _, grant := range normalized.Grants {
-		exists, err := s.config.WorkspaceExists(ctx, grant.Workspace)
-		if err != nil {
-			s.logger.Warn("failed to check OIDC workspace grant",
-				slog.String("workspace", grant.Workspace),
-				slog.String("error", err.Error()))
-			continue
-		}
-		if !exists {
-			s.logger.Warn("OIDC workspace grant references a nonexistent workspace",
-				slog.String("workspace", grant.Workspace))
-		}
 	}
 }
 

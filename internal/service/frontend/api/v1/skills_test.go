@@ -217,7 +217,7 @@ func TestSkillImport(t *testing.T) {
 	helper := test.Setup(t)
 	helper.Config.Server.APIBasePath = "/api/v1"
 	helper.Config.Server.Auth.Mode = config.AuthModeNone
-	a := newSkillsAPI(helper)
+	a := newSkillsAPI(helper, localapi.WithProjectsForTest(t))
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))

@@ -59,7 +59,7 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 		return nil, err
 	}
 	var projectGrants []auth.ProjectGrant
-	if manager.projectsOn && request.Body.ProjectGrants != nil {
+	if request.Body.ProjectGrants != nil {
 		if projectGrants, err = manager.projectGrants(*request.Body.ProjectGrants); err != nil {
 			return nil, err
 		}
@@ -168,7 +168,7 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 	if input.Role, input.WorkspaceAccess, err = updatedAccess(body.Role, body.ClearRole); err != nil {
 		return nil, err
 	}
-	if manager.projectsOn && body.ProjectGrants != nil {
+	if body.ProjectGrants != nil {
 		projectGrants, err := manager.projectGrants(*body.ProjectGrants)
 		if err != nil {
 			return nil, err

@@ -116,7 +116,8 @@ func (b *fakeBackend) Audit(_ context.Context, action string, _ a2apub.Entry, id
 	b.mu.Unlock()
 }
 
-// oneProject serves the agents of one project, as while projects are off.
+// oneProject serves the agents of one project at the paths that name no
+// project.
 type oneProject struct{ Project }
 
 func (p oneProject) Get(_ context.Context, name string) (Project, error) {

@@ -37,12 +37,8 @@ func (svc *Service) dagNameSuggestions(ctx context.Context, name string) []strin
 	if svc.api == nil || strings.TrimSpace(name) == "" {
 		return nil
 	}
-	list := svc.apiIn(ctx).GetDAGsListDataIncludingAltDirs
-	if svc.projectsEnabled() {
-		// The names a call in the project can reach, as its DAG list.
-		list = svc.apiIn(ctx).GetDAGsListData
-	}
-	raw, err := list(ctx, "perPage="+strconv.Itoa(dagNameSuggestionScan))
+	// The names a call in the project can reach, as its DAG list.
+	raw, err := svc.apiIn(ctx).GetDAGsListData(ctx, "perPage="+strconv.Itoa(dagNameSuggestionScan))
 	if err != nil {
 		return nil
 	}

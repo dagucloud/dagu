@@ -218,7 +218,7 @@ func TestSkillChangeInputErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, changeErr := parseChangeToolInput(json.RawMessage(tt.input), false)
+			_, changeErr := parseChangeToolInput(json.RawMessage(tt.input))
 			require.NotNil(t, changeErr)
 			assert.Equal(t, changeErrorInvalidToolInput, changeErr.Code)
 			assert.Equal(t, tt.field, changeErr.Field)
@@ -232,7 +232,7 @@ func newSkillMCPTest(t *testing.T, writeDAGs bool) (*mcpsdk.ClientSession, strin
 	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = t.TempDir()
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writeDAGs}
-	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
+	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultProject(t))
 	session := connectTestClient(t, context.Background(), NewServer(api))
 	return session, filepath.Join(cfg.Paths.DAGsDir, "skills")
 }

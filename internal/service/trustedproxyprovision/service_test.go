@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/authmapping"
 	"github.com/stretchr/testify/assert"
@@ -42,6 +44,7 @@ func newTestService(t *testing.T, userStore auth.UserStore, mutate func(*Config)
 		SkipOrgRoleSync: false,
 		RoleMapping: authmapping.Config{
 			DefaultRole: auth.RoleViewer,
+			Projects:    projectregistry.New(t.TempDir()),
 		},
 	}
 	if mutate != nil {
@@ -137,43 +140,13 @@ func TestProcessLoginUsesZeroGrantFallback(t *testing.T) {
 	userStore := newTestUserStore(t)
 	seedUser(t, userStore, "admin")
 	service := newTestService(t, userStore, func(config *Config) {
-		config.RoleMapping.DefaultWorkspaceAccess = authmapping.DefaultWorkspaceAccessNone
+		config.RoleMapping.DefaultProjectAccess = authmapping.DefaultWorkspaceAccessNone
 	})
 
 	user, _, err := service.ProcessLogin(context.Background(), "scoped-user", nil)
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleViewer, user.Role)
 	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, user.WorkspaceAccess)
-}
-
-func TestProcessLoginChecksDormantWorkspaceGrantsWithoutDenyingLogin(t *testing.T) {
-	userStore := newTestUserStore(t)
-	seedUser(t, userStore, "admin")
-	var lookedUp []string
-	service := newTestService(t, userStore, func(config *Config) {
-		config.RoleMapping.WorkspaceMappings = map[string][]authmapping.WorkspaceGrantConfig{
-			"team": {
-				{Workspace: "payments", Role: auth.RoleDeveloper},
-				{Workspace: "infra", Role: auth.RoleViewer},
-			},
-		}
-		config.WorkspaceExists = func(_ context.Context, workspaceName string) (bool, error) {
-			lookedUp = append(lookedUp, workspaceName)
-			if workspaceName == "infra" {
-				return false, errors.New("lookup failed")
-			}
-			return false, nil
-		}
-	})
-
-	user, created, err := service.ProcessLogin(context.Background(), "scoped-user", []string{"team"})
-	require.NoError(t, err)
-	assert.True(t, created)
-	assert.Equal(t, []string{"infra", "payments"}, lookedUp)
-	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
-		{Workspace: "infra", Role: auth.RoleViewer},
-		{Workspace: "payments", Role: auth.RoleDeveloper},
-	}}, user.WorkspaceAccess)
 }
 
 func TestProcessLoginRejectsUnknownIdentityWhenAutoSignupDisabled(t *testing.T) {
@@ -208,7 +181,7 @@ func TestProcessLoginSynchronizesFullAuthorization(t *testing.T) {
 	require.NoError(t, userStore.Create(ctx, existing))
 
 	service := newTestService(t, userStore, func(config *Config) {
-		config.RoleMapping.DefaultWorkspaceAccess = authmapping.DefaultWorkspaceAccessNone
+		config.RoleMapping.DefaultProjectAccess = authmapping.DefaultWorkspaceAccessNone
 	})
 	user, created, err := service.ProcessLogin(ctx, "opaque-user", nil)
 	require.NoError(t, err)
@@ -255,11 +228,15 @@ func TestProcessLoginWithOrgRoleSyncSkippedMapsNewUser(t *testing.T) {
 	ctx := context.Background()
 	userStore := newTestUserStore(t)
 	seedUser(t, userStore, "admin")
+	registry := projectregistry.New(t.TempDir())
+	infrastructure, err := registry.Create(ctx, project.CreateInput{Name: "infrastructure"})
+	require.NoError(t, err)
 	service := newTestService(t, userStore, func(config *Config) {
 		config.SkipOrgRoleSync = true
 		config.RoleMapping.Strict = true
-		config.RoleMapping.WorkspaceMappings = map[string][]authmapping.WorkspaceGrantConfig{
-			"platform": {{Workspace: "infrastructure", Role: auth.RoleDeveloper}},
+		config.RoleMapping.Projects = registry
+		config.RoleMapping.ProjectMappings = map[string][]authmapping.ProjectGrantConfig{
+			"platform": {{Project: "infrastructure", Role: auth.RoleDeveloper}},
 		}
 	})
 
@@ -267,9 +244,8 @@ func TestProcessLoginWithOrgRoleSyncSkippedMapsNewUser(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, created)
 	assert.Equal(t, auth.RoleViewer, user.Role)
-	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
-		{Workspace: "infrastructure", Role: auth.RoleDeveloper},
-	}}, user.WorkspaceAccess)
+	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, user.WorkspaceAccess)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: infrastructure.ID, Role: auth.RoleDeveloper}}, user.ProjectGrants)
 }
 
 func TestProcessLoginWithOrgRoleSyncSkippedStillRequiresMapping(t *testing.T) {
@@ -401,7 +377,7 @@ func TestProcessLoginSynchronizesAgainstLatestStoredAuthorization(t *testing.T) 
 	require.NoError(t, userStore.Create(ctx, existing))
 	concurrentStore := &authorizationChangedAfterLookupStore{AuthorizationSyncUserStore: userStore}
 	service := newTestService(t, concurrentStore, func(config *Config) {
-		config.RoleMapping.DefaultWorkspaceAccess = authmapping.DefaultWorkspaceAccessNone
+		config.RoleMapping.DefaultProjectAccess = authmapping.DefaultWorkspaceAccessNone
 	})
 
 	user, created, err := service.ProcessLogin(ctx, "opaque-user", nil)

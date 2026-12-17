@@ -46,7 +46,6 @@ func (t reportTime) MarshalJSON() ([]byte, error) {
 // activeRun is a top-level DAG-run attempt in progress: queued, running, or
 // waiting.
 type activeRun struct {
-	// Project is zero in a report of protocol 2.
 	Project     reportedProject `json:"project,omitzero"`
 	Workflow    string          `json:"workflow"`
 	DAGRunID    string          `json:"dag_run_id"`

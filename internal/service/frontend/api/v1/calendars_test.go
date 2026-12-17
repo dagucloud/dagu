@@ -41,7 +41,7 @@ func newCalendarAPI(t *testing.T, helper test.Helper, opts ...localapi.APIOption
 		helper.ServiceRegistry,
 		nil,
 		nil,
-		append([]localapi.APIOption{localapi.WithCalendarStore(store)}, opts...)...,
+		append([]localapi.APIOption{localapi.WithCalendarStore(store), localapi.WithProjectsForTest(t)}, opts...)...,
 	)
 }
 
@@ -130,8 +130,7 @@ func TestCalendarLifecycle(t *testing.T) {
 }
 
 // A DAG uses a calendar through its start schedules, directly or through a
-// calendar that includes it. Callers see only the DAGs of their workspaces,
-// but a calendar in use by any DAG cannot be deleted.
+// calendar that includes it, and a calendar in use cannot be deleted.
 func TestCalendarUsage(t *testing.T) {
 	t.Parallel()
 	helper := test.Setup(t)
@@ -144,33 +143,19 @@ func TestCalendarUsage(t *testing.T) {
 	dags := map[string]string{
 		"direct": "schedule:\n  - expression: \"0 9 * * *\"\n    calendar: ops\n",
 		"nested": "calendar: wrapper\nschedule: \"0 9 * * *\"\n",
-		"hidden": "labels: [workspace=secret]\ncalendar: ops\nschedule: \"0 9 * * *\"\n",
 		"plain":  "schedule: \"0 9 * * *\"\n",
 	}
 	for name, definition := range dags {
 		helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, name, []byte(definition+"steps:\n  - run: echo hi\n"))
 	}
-	admin := auth.WithUser(context.Background(), &auth.User{Username: "admin", Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()})
-	scoped := auth.WithUser(context.Background(), &auth.User{
-		Username: "dev",
-		Role:     auth.RoleDeveloper,
-		WorkspaceAccess: &auth.WorkspaceAccess{
-			Grants: []auth.WorkspaceGrant{{Workspace: "team", Role: auth.RoleDeveloper}},
-		},
-	})
+	admin := auth.WithUser(context.Background(), &auth.User{Username: "admin", Role: auth.RoleAdmin})
 
 	details := getCalendar(t, admin, apiImpl, "ops")
 	assert.Equal(t, []string{"broken", "wrapper"}, details.IncludedBy)
 	assert.Equal(t, []api.CalendarUser{
-		{FileName: "direct", Name: "direct"},
-		{FileName: "hidden", Name: "hidden"},
-		{FileName: "nested", Name: "nested", Via: new("wrapper")},
+		{FileName: "direct", Name: "direct", Project: new("default")},
+		{FileName: "nested", Name: "nested", Project: new("default"), Via: new("wrapper")},
 	}, details.UsedBy)
-
-	users := getCalendar(t, scoped, apiImpl, "ops").UsedBy
-	require.Len(t, users, 2)
-	assert.Equal(t, "direct", users[0].FileName)
-	assert.Equal(t, "nested", users[1].FileName)
 
 	resp, err := apiImpl.ListCalendars(admin, api.ListCalendarsRequestObject{
 		Params: api.ListCalendarsParams{IncludeUsage: new(true)},
@@ -181,13 +166,13 @@ func TestCalendarUsage(t *testing.T) {
 		require.NotNil(t, calendar.DagCount, calendar.Name)
 		counts[calendar.Name] = *calendar.DagCount
 	}
-	assert.Equal(t, map[string]int{"ops": 3, "wrapper": 1, "spare": 0, "broken": 0, "weekdays": 0}, counts)
+	assert.Equal(t, map[string]int{"ops": 2, "wrapper": 1, "spare": 0, "broken": 0, "weekdays": 0}, counts)
 
-	_, err = apiImpl.DeleteCalendar(scoped, api.DeleteCalendarRequestObject{Name: "ops"})
+	_, err = apiImpl.DeleteCalendar(admin, api.DeleteCalendarRequestObject{Name: "ops"})
 	requireAPIErrorStatus(t, err, http.StatusConflict)
-	assert.ErrorContains(t, err, `calendar "ops" is in use: included by calendar broken, wrapper; used by DAG direct, nested and 1 more`)
+	assert.ErrorContains(t, err, `calendar "ops" is in use: included by calendar broken, wrapper; used by DAG direct (project default), nested (project default)`)
 
-	_, err = apiImpl.DeleteCalendar(scoped, api.DeleteCalendarRequestObject{Name: "spare"})
+	_, err = apiImpl.DeleteCalendar(admin, api.DeleteCalendarRequestObject{Name: "spare"})
 	require.NoError(t, err)
 	_, err = apiImpl.GetCalendar(admin, api.GetCalendarRequestObject{Name: "spare"})
 	requireAPIErrorStatus(t, err, http.StatusNotFound)
@@ -212,14 +197,14 @@ func TestCalendarUsageIncludesSearchPaths(t *testing.T) {
 	store, err := filecalendar.New(calendarsDir)
 	require.NoError(t, err)
 	apiImpl := localapi.New(repo, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		localapi.WithCalendarStore(store))
+		localapi.WithCalendarStore(store), localapi.WithProjectsForTest(t))
 
 	_, err = apiImpl.DeleteCalendar(context.Background(), api.DeleteCalendarRequestObject{Name: "ops"})
 	requireAPIErrorStatus(t, err, http.StatusConflict)
 	assert.ErrorContains(t, err, "used by DAG alt-dag")
 }
 
-// While projects are on, calendars are server-wide: a DAG of any project
+// Calendars are server-wide: a DAG of any project
 // that uses one keeps it from being deleted, and a caller sees by name only
 // the DAGs of the projects it has a role in (Spec 102 "Server-Wide and
 // Project State").

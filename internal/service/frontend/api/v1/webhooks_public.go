@@ -266,9 +266,6 @@ func (a *API) countPublicWebhooks(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	public := countPublic(webhooks)
-	if !a.ProjectsEnabled() || a.projectRequests == nil || a.webhookProjects == nil {
-		return public, nil
-	}
 	projects, err := a.projectRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
 	if err != nil {
 		return 0, err

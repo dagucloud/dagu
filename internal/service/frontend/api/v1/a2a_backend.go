@@ -34,9 +34,8 @@ import (
 // stands in for.
 type a2aBackend struct {
 	api *API
-	// access is the caller's access to the API's project while projects are
-	// on, and nil otherwise.
-	access    *projectaccess.Access
+	// access is the caller's access to the API's project.
+	access    projectaccess.Access
 	admitting *a2aAdmissions
 }
 
@@ -88,14 +87,11 @@ func (m *a2aAdmissions) acquire(ctx context.Context, key string) (func(), error)
 	}
 }
 
-// scoped gives ctx the caller's access to the backend's project while
-// projects are on, as the REST routes do, so the role there decides the
-// checks below and audit entries name the project.
+// scoped gives ctx the caller's access to the backend's project, as the
+// REST routes do, so the role there decides the checks below and audit
+// entries name the project.
 func (b a2aBackend) scoped(ctx context.Context) context.Context {
-	if b.access == nil {
-		return ctx
-	}
-	return withAuditProject(withProjectScope(ctx, *b.access), b.access.Project)
+	return withAuditProject(withProjectScope(ctx, b.access), b.access.Project)
 }
 
 // a2aAdmissionWait bounds how long a replay waits for the request that is
@@ -121,11 +117,7 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 		return a2ainbound.ErrAgentNotFound
 	}
 	// Run IDs are scoped to a DAG of one project.
-	key := entry.Target.Name + "/" + adm.RunID
-	if b.access != nil {
-		key = b.access.Project.ID + "/" + key
-	}
-	release, err := b.admitting.acquire(ctx, key)
+	release, err := b.admitting.acquire(ctx, b.access.Project.ID+"/"+entry.Target.Name+"/"+adm.RunID)
 	if err != nil {
 		return err
 	}

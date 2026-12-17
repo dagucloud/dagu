@@ -20,19 +20,10 @@ import (
 // A worker that predates projects would run another project's task as one
 // of the default project, so it claims only default-project tasks.
 
-// servesProjects reports whether the coordinator has a ProjectSource, and
-// so serves the tasks of every project.
-func (h *Handler) servesProjects() bool {
-	return h != nil && h.projects != nil
-}
-
 // logDefaultOnlyWorker logs that a worker whose heartbeat does not say it
 // has projects gets only default-project tasks, with both versions and what
 // to upgrade.
 func (h *Handler) logDefaultOnlyWorker(ctx context.Context, workerID, workerVersion string) {
-	if !h.servesProjects() {
-		return
-	}
 	logger.Warn(ctx, "Worker gets only tasks of the default project's own DAGs: it runs a Dagu version without projects; upgrade it to the coordinator's version",
 		tag.WorkerID(workerID),
 		slog.String("worker-version", workerVersion),

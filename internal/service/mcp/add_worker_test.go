@@ -134,7 +134,7 @@ func addWorker(t *testing.T, ctx context.Context, svc *Service, args map[string]
 // inputError returns the refusal of raw as dagu_execute input, by the parser
 // or, for add_worker, by its input check, or nil.
 func inputError(raw string) *executeToolError {
-	input, err := parseExecuteToolInput(json.RawMessage(raw), false)
+	input, err := parseExecuteToolInput(json.RawMessage(raw))
 	if err != nil || input.Action != executeActionAddWorker {
 		return err
 	}

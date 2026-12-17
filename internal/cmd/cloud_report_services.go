@@ -83,11 +83,6 @@ func (s *cloudReportServices) List(ctx context.Context) ([]cloudreport.ServiceDA
 	return out, nil
 }
 
-// Names returns the names of the service DAGs.
-func (s *cloudReportServices) Names(ctx context.Context) ([]string, error) {
-	return s.dags.ServiceDAGNames(ctx)
-}
-
 // HistoryDir returns the directory of a service DAG's run history.
 func (s *cloudReportServices) HistoryDir(name string) (string, bool) {
 	return s.runs.RunHistoryDir(name)

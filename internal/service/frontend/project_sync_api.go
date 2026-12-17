@@ -8,13 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
@@ -227,57 +223,4 @@ type checkedGitSync struct {
 func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
 	cfg, err := g.projects.saveGitSync(ctx, g.Service, storedUpdate(update))
 	return cfg, nil, err
-}
-
-// gitSyncAPI is git_sync's service as the API takes it without project git
-// syncs. A change of its settings is kept with the default project's
-// settings, and is refused while git_sync in config.yaml sets them.
-type gitSyncAPI struct {
-	gitsync.Service
-	// ctx is the server's, in which the auto sync runs.
-	ctx context.Context
-	// dataDir is the data directory, which servers sharing it lock while
-	// one saves.
-	dataDir string
-	// open opens the default project's git sync settings.
-	open func() (*store.GitSyncStore, error)
-	// onSave is called with the settings that a save applied, or is nil.
-	onSave func(*gitsync.Config)
-	// saves lets one settings change at a time through.
-	saves sync.Mutex
-}
-
-func (g *gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
-	g.saves.Lock()
-	defer g.saves.Unlock()
-	previous, err := g.GetConfig(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if previous.FromConfigFile {
-		return nil, nil, errGitSyncFromConfig
-	}
-	saved, err := saveDefaultGitSync(ctx, g.Service, g.dataDir, g.open, storedUpdate(update), nil)
-	g.startAutoSync()
-	if err != nil {
-		return nil, nil, err
-	}
-	if g.onSave != nil {
-		g.onSave(saved)
-	}
-	return saved, nil, nil
-}
-
-// startAutoSync starts the auto sync in the background, when the settings
-// that the service runs turn it on.
-func (g *gitSyncAPI) startAutoSync() {
-	cfg, err := g.GetConfig(g.ctx)
-	if err != nil || !autoStarts(cfg) {
-		return
-	}
-	go func() {
-		if err := g.Start(g.ctx); err != nil {
-			logger.Error(g.ctx, "Failed to start git sync auto-sync", tag.Error(err))
-		}
-	}()
 }

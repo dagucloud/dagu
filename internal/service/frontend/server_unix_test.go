@@ -65,7 +65,7 @@ func TestShutdownPreservesSignalCause(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 
 	cancel(shutdownSignalCause{signal: syscall.SIGTERM})
-	srv := &Server{config: &config.Config{}}
+	srv := &Server{config: &config.Config{}, projectSyncs: idleProjectSyncs(t)}
 	require.NoError(t, srv.setupGracefulShutdown(ctx, nil))
 	select {
 	case err := <-res.Done:
@@ -106,7 +106,7 @@ func TestShutdownReportsStoppedBeforeRunsDrain(t *testing.T) {
 	calls, runDrainingAtStop := 0, false
 	cfg := &config.Config{}
 	cfg.SignalHandling.DrainTimeout = 10 * time.Second
-	srv := &Server{config: cfg, onStopped: func() {
+	srv := &Server{config: cfg, projectSyncs: idleProjectSyncs(t), onStopped: func() {
 		calls++
 		select {
 		case <-res.Done:
@@ -141,7 +141,7 @@ func TestShutdownWithoutSignalKeepsRuns(t *testing.T) {
 		}
 	})
 	cancel()
-	srv := &Server{config: &config.Config{}}
+	srv := &Server{config: &config.Config{}, projectSyncs: idleProjectSyncs(t)}
 	require.NoError(t, srv.setupGracefulShutdown(ctx, nil))
 	select {
 	case err := <-res.Done:

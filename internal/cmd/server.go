@@ -118,11 +118,8 @@ func newServer(
 
 // servedProjects returns the server options that let webhook requests
 // reach the projects whose stores cache holds, and the queue paths read the
-// queues every project shares. It returns none on a nil cache.
+// queues every project shares.
 func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend.ServerOption {
-	if cache == nil {
-		return nil
-	}
 	projects := frontendfile.NewWebhookProjects(c.Config, c.serverStores, projectregistry.New(c.Config.Paths.DataDir), cache)
 	opts := []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookProjects(projects))}
 	if c.serverStores.QueueStore != nil {
@@ -132,14 +129,11 @@ func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend
 }
 
 // registerServer lists the server in the service registry, where the
-// projects that cache releases are recorded, so a project delete waits for
+// projects the server releases are recorded, so a project delete waits for
 // it. The returned func removes the entry once the server stops. A server
 // that is not registered would not hold off a project delete, so a failed
-// registration is an error. It does nothing on a nil cache.
-func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectStoreCache) (unregister func(), err error) {
-	if cache == nil {
-		return func() {}, nil
-	}
+// registration is an error.
+func (c *Context) registerServer(ctx context.Context) (unregister func(), err error) {
 	registry := c.serverStores.ServiceRegistry
 	hostname, _ := os.Hostname()
 	host := serviceregistry.HostInfo{
@@ -284,7 +278,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	projects := serviceCtx.newProjectStoreCache()
 	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, projects))
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
-	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
+	unregister, err := serviceCtx.registerServer(serviceCtx)
 	if err != nil {
 		return err
 	}
@@ -451,7 +445,7 @@ func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *
 	scheduler := cloudreport.Scheduler{State: ctx.Persistence.SchedulerStateStore, Pause: ctx.Persistence.SchedulerPauseStore}
 	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx),
 		cloudReportProjects(ctx, projects), scheduler,
-		cloudReportQueues(ctx, projects), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
+		cloudReportQueues(ctx), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
 }
 
 // cloudAuditLeaseStaleThreshold outlasts the longest pause between the audit
@@ -536,10 +530,10 @@ func closedOnce() (<-chan struct{}, func()) {
 
 // cloudReportQueues reads the server's queues for reports: what waits and
 // runs in each, on the server and on distributed workers, and how many may
-// run at once. A queue store that cannot sum up its queues leaves them out.
+// run at once. Without the server's queue store, reports carry no queues.
 // The store holds the queues config.yaml defines, and each project's own
-// queues come with the project. A nil projects reads the command's queues.
-func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) cloudreport.Queues {
+// queues come with the project.
+func cloudReportQueues(ctx *Context) cloudreport.Queues {
 	capacity := func(name string) int {
 		// A DAG's own queue runs one at a time; a global queue as
 		// configured.
@@ -548,27 +542,14 @@ func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) clo
 		}
 		return 1
 	}
-	if projects != nil {
-		if ctx.serverStores == nil || ctx.serverStores.QueueStore == nil {
-			return cloudreport.Queues{}
-		}
-		return cloudreport.Queues{
-			Store:    ctx.serverStores.QueueStore,
-			Leases:   ctx.Persistence.DAGRunLeaseStore,
-			Capacity: capacity,
-			Shared:   sharedQueueNames(ctx.Config),
-		}
-	}
-	store, ok := ctx.Persistence.QueueStore.(cloudreport.QueueStore)
-	if !ok {
+	if ctx.serverStores == nil || ctx.serverStores.QueueStore == nil {
 		return cloudreport.Queues{}
 	}
 	return cloudreport.Queues{
-		Store:    store,
-		Procs:    ctx.Persistence.ProcRepository,
+		Store:    ctx.serverStores.QueueStore,
 		Leases:   ctx.Persistence.DAGRunLeaseStore,
-		Runs:     ctx.Persistence.DAGRunRepository,
 		Capacity: capacity,
+		Shared:   sharedQueueNames(ctx.Config),
 	}
 }
 
@@ -694,8 +675,6 @@ func cloudReportEvents(ctx *Context) cloudreport.Events {
 		State:         filemonitor.NewStateStore(stateFile),
 		Stale:         filemonitor.NewStateStore(stateFile + ".stale"),
 		Lease:         cloudReportLease(ctx.Config),
-		Statuses:      ctx.Persistence.DAGRunRepository,
-		Runs:          ctx.Persistence.DAGRunRepository,
 		Services: &cloudReportServices{
 			dags: ctx.Persistence.DAGRepository, runs: ctx.Persistence.DAGRunRepository, history: ctx.DAGRunMgr,
 			backoff: ctx.Persistence.RestartBackoffStore, pause: ctx.Persistence.SchedulerPauseStore,

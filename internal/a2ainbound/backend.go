@@ -83,7 +83,7 @@ type Run struct {
 // Project is the agents of one project: its publishing files and the runs
 // of its DAGs.
 type Project struct {
-	// Name is the project's name, or "" while projects are off.
+	// Name is the project's name.
 	Name     string
 	Registry *a2apub.Registry
 	Backend  Backend

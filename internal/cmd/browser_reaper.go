@@ -36,9 +36,6 @@ func runRepositoryOf(defaults *persis.DAGRunRepository, projects *file.ProjectSt
 		if isDefault && !library {
 			return defaults
 		}
-		if projects == nil {
-			return nil
-		}
 		stores := projects.Default()
 		if !isDefault {
 			stores = nil

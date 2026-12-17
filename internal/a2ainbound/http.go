@@ -33,8 +33,7 @@ const writeSlack = 15 * time.Second
 // project, or no project for the default one.
 type Server struct {
 	Projects Projects
-	// AgentURL returns the absolute JSON-RPC URL of an agent of a project,
-	// project being "" while projects are off.
+	// AgentURL returns the absolute JSON-RPC URL of an agent of a project.
 	AgentURL func(project, id string) string
 	MaxWait  time.Duration
 

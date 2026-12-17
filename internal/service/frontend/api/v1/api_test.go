@@ -30,6 +30,7 @@ func TestConfigureRoutesInvalidJSON(t *testing.T) {
 			},
 		},
 	}
+	WithProjectsForTest(t)(a)
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))
@@ -61,6 +62,7 @@ func TestConfigureRoutesHidesConnections(t *testing.T) {
 				ConnectionsEnabled: connectionsOn,
 			},
 		}
+		WithProjectsForTest(t)(a)
 		router := chi.NewRouter()
 		router.Route("/api/v1", func(r chi.Router) {
 			require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))
@@ -108,6 +110,7 @@ func TestHumanTaskCompletionBodyLimit(t *testing.T) {
 			},
 		},
 	}
+	WithProjectsForTest(t)(a)
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))

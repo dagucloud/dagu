@@ -44,7 +44,7 @@ func TestReportProjectRuns(t *testing.T) {
 
 	report := nextReport(t, clock, console)
 
-	assert.Equal(t, projectsProtocolVersion, decodeReport(t, report).Protocol)
+	assert.Equal(t, protocolVersion, decodeReport(t, report).Protocol)
 	assert.Equal(t, []string{"default/run-1", "weather/run-3", "default/run-5"}, finishedProjectRuns(t, report))
 	assert.Equal(t, []string{"weather/run-2", "default/run-4"}, activeProjectRuns(t, report))
 	assert.Contains(t, report.body, `"project":{"id":"id-weather","name":"weather","display_name":"Weather"}`)
@@ -158,29 +158,27 @@ func TestReportProjectsGapEarliest(t *testing.T) {
 	assert.Equal(t, &reportGap{Since: "2026-10-10T09:01:00Z"}, decodeFinished(t, gap).Gap)
 }
 
-// A reporter given projects after a report without them starts every
-// project at its newest event, and reports the runs that finished since
-// that report as a gap.
+// A server whose last report spoke protocol 2 starts every project at its
+// newest event, and reports the runs that finished since that report as a
+// gap.
 func TestReportProjectsTurnedOn(t *testing.T) {
 	t.Parallel()
 
 	p := newProjectStores(t)
 	p.add("weather")
-	console := newFakeConsole(t)
-	reporter, clock := newEventReporter(t, console.credentials, p.server, testClockStart)
-	p.emit(project.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-1", ir.Succeeded))
-	before := nextReport(t, clock, console)
-	reporter.Stop()
-
+	// The state that the server's last report of protocol 2 left, after
+	// Dagu Console acknowledged an event that occurred at 09:05.
+	last := `{"version":2,"server_id":"srv-1","cursor":{},` +
+		`"caught_up_at":"2026-10-10T09:05:00Z","last_event_at":"2026-10-10T09:05:00Z"}`
+	require.NoError(t, p.server.events().State.Save(t.Context(), []byte(last)))
 	p.emit(project.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-3", ir.Succeeded))
-	_, clock = p.start(t.Context(), console.credentials, p.feed(), clock.now())
+	console := newFakeConsole(t)
+	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
 	gap := nextReport(t, clock, console)
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-4", ir.Succeeded))
 	after := nextReport(t, clock, console)
 
-	assert.Equal(t, protocolVersion, decodeReport(t, before).Protocol)
-	assert.NotContains(t, before.body, `"project"`)
 	assert.Equal(t, &reportGap{Since: "2026-10-10T09:05:00Z"}, decodeFinished(t, gap).Gap)
 	assert.Nil(t, finishedProjectRuns(t, gap))
 	assert.Equal(t, []string{"weather/run-4"}, finishedProjectRuns(t, after))
@@ -287,7 +285,7 @@ func TestReportProjectsRefused(t *testing.T) {
 	var waits []time.Duration
 	for range 3 {
 		report, waited := clock.nextReport(console)
-		assert.Equal(t, projectsProtocolVersion, decodeReport(t, report).Protocol)
+		assert.Equal(t, protocolVersion, decodeReport(t, report).Protocol)
 		waits = append(waits, waited)
 	}
 	refusedStatus, err := reporter.monitoring.Status(ctx)
@@ -339,8 +337,13 @@ func testProject(name string, dir *eventDir) Project {
 		DisplayName: strings.ToUpper(name[:1]) + name[1:],
 		Events:      dir.store,
 		Statuses:    dir.statuses,
+		Runs:        dir.runs,
 	}
 }
+
+// inDefault is the default project as reports name it when testProject
+// lists it.
+var inDefault = reportedProject{ID: "id-default", Name: project.DefaultName, DisplayName: "Default"}
 
 // add lists a new project called name.
 func (p *projectStores) add(name string) {
