@@ -284,8 +284,7 @@ func launchRetryServices(t *testing.T, fixture retryServices) retryServices {
 		if err != nil {
 			return false
 		}
-		defer resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
+		return resp.Body.Close() == nil && resp.StatusCode == http.StatusOK
 	}, harness.WaitTimeout(t), 100*time.Millisecond)
 	fixture.baseURL = baseURL
 	fixture.coordinator = fmt.Sprintf("127.0.0.1:%d", coordinatorPort)
@@ -347,7 +346,7 @@ func TestQueuedRetryReportReplay(t *testing.T) {
 	require.NoError(t, os.WriteFile(marker+".first", []byte(prior.QueuedAt), 0600))
 	conn, err := grpc.NewClient(fixture.coordinator, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { require.NoError(t, conn.Close()) }()
 	rpc := coordinatorv1.NewCoordinatorServiceClient(conn)
 	ch := make(chan *mcpsdk.CallToolResult, 1)
 	ctx := mcptest.Context(t)

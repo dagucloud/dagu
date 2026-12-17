@@ -3515,7 +3515,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	if err != nil {
 		if h.dagRunLeaseStore != nil {
 			var validationErr error
-			activeLease, leaseMissing, validationErr = h.validateStatusLease(ctx, req.WorkerId, dagRunStatus)
+			activeLease, _, validationErr = h.validateStatusLease(ctx, req.WorkerId, dagRunStatus)
 			if validationErr != nil {
 				if status.Code(validationErr) == codes.FailedPrecondition {
 					return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: status.Convert(validationErr).Message()}, nil
