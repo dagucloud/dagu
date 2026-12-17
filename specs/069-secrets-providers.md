@@ -8,7 +8,7 @@ Conformance covers direct provider references declared on a DAG's `secrets:`
 field, build-time validation of that field, live resolution for the
 `env`, `file`, `aws`, and `connection` providers, and a retry that fails a step reading an
 output stored masked while it reuses outputs the step does not read. It does
-not cover the workspace-managed secret registry (`ref:`-style references),
+not cover the project secret registry (`ref:`-style references),
 which requires a running Dagu server and its secrets management API.
 
 ## Scope
@@ -24,13 +24,13 @@ provider (`provider:` plus `key:`), independent of any registry. It covers:
 
 It does not define:
 
-- The workspace secret registry, its API, or `ref:`-style entries.
+- The project secret registry, its API, or `ref:`-style entries.
 - Live network resolution for `gcp`, `azure`, `alibaba`, `kubernetes`, or
   `vault`. Each of these providers only accepts a server address or
-  credential file through `options.*` or workspace configuration, neither of
-  which a DAG's `secrets:` field can set dynamically (`key` and `options`
-  values are used literally and are not expanded like `with:` or `env:`
-  values). `vault` also falls back to the standard `VAULT_ADDR`,
+  credential file through `options.*` or the project's configuration,
+  neither of which a DAG's `secrets:` field can set dynamically (`key` and
+  `options` values are used literally and are not expanded like `with:` or
+  `env:` values). `vault` also falls back to the standard `VAULT_ADDR`,
   `VAULT_TOKEN`, and other `VAULT_*` variables when its Dagu settings are
   unset. `aws` is the exception: its client honors `AWS_ENDPOINT_URL` and
   the AWS credential environment variables directly, which lets a process
@@ -219,8 +219,6 @@ steps:
 ```
 
 ```yaml
-labels:
-  - workspace=ops
 secrets:
   - name: GOOGLE_TOKEN
     provider: connection

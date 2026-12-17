@@ -211,7 +211,7 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   an incident. `handler_on` steps still run.
 - When a backfill ends succeeded or failed, the scheduler sends one summary
   to the notification targets a run of its DAG with that outcome notifies:
-  its DAG's notification settings, else its workspace's routes. The summary
+  its DAG's notification settings, else its project's routes. The summary
   gives the slot counts, the time from submission to the end, up to 10
   groups of failed slots by step and error with a link to each group's
   first run, and a link to the backfill. Slack, Teams, Telegram, email, and
@@ -292,7 +292,7 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   backfill started. A backfill started anywhere else dismisses nothing.
 - A user who may suspend the DAG may dismiss the notice: the server allows
   running DAGs, and the user has an operator role or above in the DAG's
-  workspace. Others see the notice without a Dismiss button, and the server
+  project. Others see the notice without a Dismiss button, and the server
   refuses their dismissal as it refuses their suspension; a user who cannot
   see the DAG gets not found.
   `POST /api/v1/dags/{fileName}/missed-slots/dismissal` records the server's
