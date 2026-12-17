@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -291,6 +292,61 @@ func (dr DAGRun) listAttempts(ctx context.Context, cache *fileutil.Cache[*ir.DAG
 		attempts = append(attempts, att)
 	}
 	return attempts, nil
+}
+
+// recentAttempts scans this run's attempt names in batches and keeps only
+// the newest visible ones. It does not read or instantiate older attempts.
+func (dr DAGRun) recentAttempts(ctx context.Context, root *Attempt, limit int) ([]dagrun.Attempt, int, error) {
+	dir, err := fileutil.Open(dr.baseDir)
+	if err != nil {
+		return nil, -1, err
+	}
+	defer func() { _ = dir.Close() }()
+
+	var names []string
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, -1, err
+		}
+		entries, err := dir.ReadDir(128)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, -1, err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !entry.IsDir() || strings.HasPrefix(name, ".") || !IsAttemptDirName(name) {
+				continue
+			}
+			i := sort.Search(len(names), func(i int) bool { return attemptDirNewer(name, names[i]) })
+			if i == limit {
+				continue
+			}
+			if len(names) == limit {
+				names = names[:limit-1]
+			}
+			names = slices.Insert(names, i, name)
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+	}
+	attempts := make([]dagrun.Attempt, 0, len(names))
+	selected := -1
+	rootFile := filepath.Clean(root.file)
+	for i, name := range names {
+		file := filepath.Join(dr.baseDir, name, JSONLStatusFile)
+		if file == rootFile {
+			selected = i
+			attempts = append(attempts, root)
+			continue
+		}
+		attempt, err := NewAttempt(file, root.cache, dr.attemptOptions()...)
+		if err != nil {
+			return nil, -1, err
+		}
+		attempts = append(attempts, attempt)
+	}
+	return attempts, selected, nil
 }
 
 // ensureAttemptIDFree refuses the request's attempt ID when it asks for a

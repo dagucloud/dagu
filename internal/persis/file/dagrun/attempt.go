@@ -144,6 +144,39 @@ func (att *Attempt) Dir() string {
 	return filepath.Dir(att.file)
 }
 
+// FindChildAttempt resolves a child relative to this root attempt's run directory.
+func (att *Attempt) FindChildAttempt(ctx context.Context, runID string) (dagrun.Attempt, error) {
+	root, err := att.rootRun()
+	if err != nil {
+		return nil, err
+	}
+	child, err := root.FindSubDAGRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	return child.LatestAttempt(ctx, att.cache)
+}
+
+// RecentAttempts returns recent visible slots and identifies the selected slot.
+func (att *Attempt) RecentAttempts(ctx context.Context, limit int) ([]dagrun.Attempt, int, error) {
+	if limit <= 0 {
+		return nil, -1, nil
+	}
+	root, err := att.rootRun()
+	if err != nil {
+		return nil, -1, err
+	}
+	return root.recentAttempts(ctx, att, limit)
+}
+
+func (att *Attempt) rootRun() (*DAGRun, error) {
+	info, ok := parseAttemptStatusFileInfo(att.file)
+	if !ok {
+		return nil, ErrInvalidDAGRunsDir
+	}
+	return newDAGRun(info.runDir, att.artifactRoot, att.paths)
+}
+
 // Exists reports whether the attempt has a status. A status counts once its line
 // ends with a newline: the status file is created when the attempt is opened, and
 // a crash during the first write can leave part of a line.

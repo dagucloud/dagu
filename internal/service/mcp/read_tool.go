@@ -54,6 +54,7 @@ const (
 	legacyReadTargetDocSearch = "doc_search"
 	readTargetRuns            = "runs"
 	readTargetRun             = "run"
+	readTargetDiagnose        = "diagnose"
 	readTargetRunLogs         = "run_logs"
 	readTargetStepLog         = "step_log"
 
@@ -92,9 +93,9 @@ const (
 )
 
 type readInput struct {
-	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, connection, or reference."`
-	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, run_logs, and step_log targets, node name for the node target, connection name for the connection target, or skill name for the skill and skill_file targets."`
-	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
+	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, connection, or reference."`
+	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, diagnose, run_logs, and step_log targets, node name for the node target, connection name for the connection target, or skill name for the skill and skill_file targets."`
+	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, diagnose, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
 	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
 	StepName     string `json:"stepName,omitempty" jsonschema:"Step name for the step_log, foreach_items, and foreach_item targets."`
 	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."`
@@ -129,7 +130,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 		"properties": {
 			"target": {
 				"type": "string",
-				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "runs", "run", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "connections", "connection"],
+				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "connections", "connection"],
 				"description": "Read target."
 			},
 			"name": {
@@ -138,7 +139,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"dagRunId": {
 				"type": "string",
-				"description": "DAG-run identifier for run, run_logs, and step_log targets."
+				"description": "DAG-run identifier for run, diagnose, run_logs, and step_log targets."
 			},
 			"subRunId": {
 				"type": "string",
@@ -382,6 +383,10 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 					data = details
 				}
 			}
+		}
+	case readTargetDiagnose:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.apiIn(ctx).DiagnoseDAGRun(ctx, input.Name, input.DAGRunID)
 		}
 	case readTargetRunLogs:
 		if err = svc.requireAPI(); err == nil {
@@ -1024,7 +1029,7 @@ func readTargetTakesProject(target string) bool {
 func readTargetTakesLibrary(target string) bool {
 	switch target {
 	case readTargetDAGs, readTargetDAG, readTargetDAGSpec, readTargetDAGSearch,
-		readTargetRuns, readTargetRun, readTargetRunLogs, readTargetStepLog,
+		readTargetRuns, readTargetRun, readTargetDiagnose, readTargetRunLogs, readTargetStepLog,
 		readTargetForeachItems, readTargetForeachItem:
 		return true
 	default:
@@ -1348,7 +1353,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if err := validateReadQuery(input.Target, input.Query, false, ""); err != nil {
 			return err
 		}
-	case readTargetRun:
+	case readTargetRun, readTargetDiagnose:
 		if input.Name == "" {
 			return missingTargetField(input.Target, readFieldName)
 		}
@@ -1358,10 +1363,12 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.SubRunID != "" {
-			input.URI = subRunURI(input.Name, input.DAGRunID, input.SubRunID)
-		} else {
-			input.URI = runURI(input.Name, input.DAGRunID)
+		if input.Target == readTargetRun {
+			if input.SubRunID != "" {
+				input.URI = subRunURI(input.Name, input.DAGRunID, input.SubRunID)
+			} else {
+				input.URI = runURI(input.Name, input.DAGRunID)
+			}
 		}
 	case readTargetRunLogs:
 		if input.Name == "" {

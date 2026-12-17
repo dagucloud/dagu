@@ -115,7 +115,7 @@ Authoring rules:
 
 The server intentionally exposes three tools.
 
-- dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, logs, list views, node inventories, connections, and reference resources.
+- dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, failure diagnosis, logs, list views, node inventories, connections, and reference resources.
 - dagu_change: preview or apply DAG YAML, DAG default profile, workspace-aware Wiki, and skill changes.
 - dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, or add a worker on another host.
 
@@ -159,9 +159,9 @@ Addressing:
 
 Fields:
 
-- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, and connection.
-- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, nodes, inventories, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
-- dagRunId: required for run, run_logs, step_log, foreach_items, and foreach_item. Forbidden for other targets.
+- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, and connection.
+- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, diagnose, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, nodes, inventories, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
+- dagRunId: required for run, diagnose, run_logs, step_log, foreach_items, and foreach_item. Forbidden for other targets.
 - subRunId: optional child DAG-run ID for run, run_logs, step_log, foreach_items, and foreach_item. The name and dagRunId fields identify its root run.
 - stepName: required for step_log, foreach_items, and foreach_item. Forbidden for other targets.
 - item: foreach item path. Required for foreach_item; optional for step_log together with bodyStepName. A top-level item is its index; an item of a nested foreach is the foreachParent its body step reports, a dot, and the index, such as 2.inner.0.
@@ -194,6 +194,7 @@ Targets:
 - skill_file reads the text of one file of a skill, such as references/guide.md, with the hash of the skill. A file that is not UTF-8 text is refused.
 - runs lists DAG-runs.
 - run reads one DAG-run. With subRunId, it reads the child run under the identified root run. A finished run carries its step outputs under outputs (bounded; see outputsOmitted and outputsError), so read the run before digging through step logs for a result. A run that failed before any step started carries the reason under error.
+- diagnose reads a root run and its current nested runs in one call. Use name and dagRunId (or latest). Failures have a path to the original failed step, with an exit code when available and a bounded stderr summary of recognized diagnostic phrases. Aborts, gaps, recent root attempts, possible stalls, and root operation candidates describe the saved state. A gap or truncated result can leave the cause unresolved.
 - run_logs reads scheduler and step log metadata.
 - step_log reads stdout and stderr for one DAG-run step. With subRunId, it reads a child-run step. With item and bodyStepName, it reads one body step of a foreach item. Use the stream, tail, head, offset, and limit query parameters to bound the returned lines; without positioning parameters the last 1000 lines are returned.
 - foreach_items lists the items a foreach step expanded to, with total, counts per status, and one page of items sorted failed first. A run's step entry links here through foreachUri. Use status to keep one status, page and perPage to page, and parent to list the items of a nested foreach body step.

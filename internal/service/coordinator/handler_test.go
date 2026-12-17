@@ -2380,11 +2380,13 @@ func TestHandler_Heartbeat(t *testing.T) {
 			Error:      reason,
 			Nodes: []*ir.Node{
 				{
-					Step:       ir.Step{Name: "long-step"},
-					StartedAt:  "2026-04-20T00:00:00Z",
-					FinishedAt: "2026-04-20T00:00:01Z",
-					Status:     ir.NodeFailed,
-					Error:      reason,
+					Step:                ir.Step{Name: "long-step"},
+					StartedAt:           "2026-04-20T00:00:00Z",
+					FinishedAt:          "2026-04-20T00:00:01Z",
+					Status:              ir.NodeFailed,
+					Error:               reason,
+					ActionFailureSource: ir.ActionFailureChild,
+					RunInterrupted:      true,
 				},
 				{
 					Step:       ir.Step{Name: "completed-step"},
@@ -2433,6 +2435,8 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, "2026-04-20T00:00:00Z", status.Nodes[0].StartedAt)
 		assert.Empty(t, status.Nodes[0].FinishedAt)
 		assert.Empty(t, status.Nodes[0].Error)
+		assert.Empty(t, status.Nodes[0].ActionFailureSource)
+		assert.False(t, status.Nodes[0].RunInterrupted)
 		assert.Equal(t, ir.NodeSucceeded, status.Nodes[1].Status)
 		assert.Equal(t, ir.NodeNotStarted, status.Nodes[2].Status)
 		assert.Equal(t, "-", status.Nodes[2].StartedAt)
@@ -3161,7 +3165,7 @@ func TestHandler_ZombieDetection(t *testing.T) {
 			DAGRunID: "run-123",
 			Status:   ir.Running,
 			Nodes: []*ir.Node{
-				{Status: ir.NodeRunning},
+				{Status: ir.NodeRunning, Error: "exit status 42", ActionFailureSource: ir.ActionFailureChild},
 				{Status: ir.NodeSucceeded},
 			},
 		}
@@ -3189,6 +3193,8 @@ func TestHandler_ZombieDetection(t *testing.T) {
 		// Check that running node was marked as failed
 		require.Equal(t, ir.NodeFailed, status.Nodes[0].Status)
 		require.Equal(t, "worker crashed", status.Nodes[0].Error)
+		require.Empty(t, status.Nodes[0].ActionFailureSource)
+		require.True(t, status.Nodes[0].RunInterrupted)
 		// Succeeded node should remain unchanged
 		require.Equal(t, ir.NodeSucceeded, status.Nodes[1].Status)
 	})
@@ -3538,7 +3544,7 @@ func TestHandler_ZombieDetection(t *testing.T) {
 					Status:     tc.status,
 					WorkerID:   tc.workerID,
 					Nodes: []*ir.Node{
-						{Status: tc.nodeStatus},
+						{Status: tc.nodeStatus, Error: "exit status 42", ActionFailureSource: ir.ActionFailureChild},
 					},
 				})
 
@@ -3562,6 +3568,8 @@ func TestHandler_ZombieDetection(t *testing.T) {
 				assert.Equal(t, dispatch.DistributedLeaseExpiredReason("worker-1"), status.Error)
 				assert.Equal(t, ir.NodeFailed, status.Nodes[0].Status)
 				assert.Equal(t, dispatch.DistributedLeaseExpiredReason("worker-1"), status.Nodes[0].Error)
+				assert.Empty(t, status.Nodes[0].ActionFailureSource)
+				assert.True(t, status.Nodes[0].RunInterrupted)
 
 				_, err = leaseStore.Get(ctx, "lease-key-1")
 				assert.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)

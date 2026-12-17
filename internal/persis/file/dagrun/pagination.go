@@ -367,7 +367,7 @@ func (it *dagRunStatusIterator) readsLazily(runs int) bool {
 // loadDay reads a whole day and returns its matching runs created before
 // before, or all of them when before is zero, newest first.
 func (it *dagRunStatusIterator) loadDay(ctx context.Context, dayPath string, entries []os.DirEntry, before time.Time) ([]dagRunListItem, error) {
-	runs, err := it.store.loadDayRuns(ctx, dayPath, entries, it.statusesFilter, it.hasStatusFilter)
+	runs, err := it.store.loadDayRuns(ctx, dayPath, entries, it.statusesFilter, it.hasStatusFilter, it.opts.ReadOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -592,8 +592,14 @@ func listDayPathsInRange(root DataRoot, from, to persis.TimeInUTC) ([]string, er
 	return dayPaths, nil
 }
 
-func (store *Store) loadDayRuns(ctx context.Context, dayPath string, dayEntries []os.DirEntry, statusesFilter map[ir.Status]struct{}, hasStatusFilter bool) ([]*DAGRun, error) {
-	indexEntries, _, indexErr := dagrunindex.TryLoadForDay(ctx, dayPath, dayEntries)
+func (store *Store) loadDayRuns(ctx context.Context, dayPath string, dayEntries []os.DirEntry, statusesFilter map[ir.Status]struct{}, hasStatusFilter, readOnly bool) ([]*DAGRun, error) {
+	var indexEntries []dagrunindex.Entry
+	var indexErr error
+	if readOnly {
+		indexEntries, indexErr = dagrunindex.ReadForDay(dayPath, dayEntries)
+	} else {
+		indexEntries, _, indexErr = dagrunindex.TryLoadForDay(ctx, dayPath, dayEntries)
+	}
 	if indexErr == nil && indexEntries != nil && len(indexEntries) == countDAGRunDirs(dayEntries) {
 		runs := make([]*DAGRun, 0, len(indexEntries))
 		for _, indexEntry := range indexEntries {

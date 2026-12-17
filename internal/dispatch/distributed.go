@@ -6,8 +6,8 @@ package dispatch
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -500,11 +500,24 @@ func LeaseIdentityMatchesStatus(
 	return true
 }
 
+const (
+	distributedLeaseExpiredPrefix = "distributed run lease expired: worker "
+	distributedLeaseExpiredSuffix = " accepted the task claim but stopped reporting to the owner coordinator"
+)
+
 // DistributedLeaseExpiredReason is the canonical failure reason for a
 // distributed attempt that lost authoritative worker ownership.
 func DistributedLeaseExpiredReason(workerID string) string {
-	return fmt.Sprintf(
-		"distributed run lease expired: worker %s accepted the task claim but stopped reporting to the owner coordinator",
-		workerID,
-	)
+	return distributedLeaseExpiredPrefix + workerID + distributedLeaseExpiredSuffix
+}
+
+// DistributedLeaseExpiredWorkerID extracts a worker ID from a complete
+// canonical lease expiration reason in a saved run.
+func DistributedLeaseExpiredWorkerID(reason string) (string, bool) {
+	rest, hasPrefix := strings.CutPrefix(reason, distributedLeaseExpiredPrefix)
+	workerID, hasSuffix := strings.CutSuffix(rest, distributedLeaseExpiredSuffix)
+	if !hasPrefix || !hasSuffix || strings.TrimSpace(workerID) == "" || strings.ContainsAny(workerID, "\r\n") {
+		return "", false
+	}
+	return workerID, true
 }

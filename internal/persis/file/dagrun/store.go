@@ -480,7 +480,7 @@ func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatest
 			return attempt, nil
 		}
 
-		attempt, err := store.latestAttemptAfter(ctx, root, query.NotBefore)
+		attempt, err := store.latestAttemptAfter(ctx, root, query.NotBefore, query.ReadOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -508,8 +508,8 @@ func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatest
 		if err != nil {
 			return nil, err
 		}
-		if markerErr := updateLatestAttemptPointer(ctx, attempt.file); markerErr != nil {
-			logger.Debug(ctx, "Failed to refresh DAG-run latest attempt pointer", tag.Error(markerErr))
+		if !query.ReadOnly {
+			store.refreshLatestPointer(ctx, attempt)
 		}
 		return attempt, nil
 	}
@@ -517,8 +517,8 @@ func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatest
 }
 
 // latestAttemptAfter lists root for its newest run created at or after cutoff
-// and points the latest-attempt pointer at that run's newest attempt.
-func (store *Store) latestAttemptAfter(ctx context.Context, root DataRoot, cutoff persis.TimeInUTC) (*Attempt, error) {
+// and updates the pointer to its newest attempt for ordinary lookups.
+func (store *Store) latestAttemptAfter(ctx context.Context, root DataRoot, cutoff persis.TimeInUTC, readOnly bool) (*Attempt, error) {
 	exec, err := root.LatestAfter(ctx, cutoff)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get latest after: %w", err)
@@ -528,10 +528,16 @@ func (store *Store) latestAttemptAfter(ctx context.Context, root DataRoot, cutof
 	if err != nil {
 		return nil, err
 	}
-	if markerErr := updateLatestAttemptPointer(ctx, attempt.file); markerErr != nil {
-		logger.Debug(ctx, "Failed to refresh DAG-run latest attempt pointer", tag.Error(markerErr))
+	if !readOnly {
+		store.refreshLatestPointer(ctx, attempt)
 	}
 	return attempt, nil
+}
+
+func (*Store) refreshLatestPointer(ctx context.Context, attempt *Attempt) {
+	if err := updateLatestAttemptPointer(ctx, attempt.file); err != nil {
+		logger.Debug(ctx, "Failed to refresh DAG-run latest attempt pointer", tag.Error(err))
+	}
 }
 
 // FindAttempt finds the latest attempt by DAG-run ID.

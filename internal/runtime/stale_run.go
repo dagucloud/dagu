@@ -10,12 +10,12 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-const staleLocalRunError = "process terminated unexpectedly - stale local process detected"
+// StaleLocalRunError is the status error recorded after losing a local run process.
+const StaleLocalRunError = "process terminated unexpectedly - stale local process detected"
 
 // RepairStaleLocalRun marks a running local run as failed after liveness checks
 // have confirmed the local proc file is stale or missing.
@@ -46,7 +46,7 @@ func RepairStaleLocalRun(
 		repairedStatus.Nodes = ir.NewNodesFromSteps(dag.Steps)
 	}
 
-	markActiveStatusFailed(repairedStatus, staleLocalRunError, time.Now())
+	repairedStatus.MarkInterrupted(StaleLocalRunError, time.Now())
 
 	if err := writeAttemptStatus(ctx, attempt, *repairedStatus); err != nil {
 		return nil, false, err
@@ -74,31 +74,6 @@ func cloneStatusForStaleRunRepair(status *ir.DAGRunStatus) *ir.DAGRunStatus {
 	}
 
 	return &cloned
-}
-
-func markActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt time.Time) {
-	if status == nil {
-		return
-	}
-
-	finishedAtFormatted := stringutil.FormatTime(finishedAt)
-	status.Status = ir.Failed
-	status.FinishedAt = finishedAtFormatted
-	status.Error = reason
-
-	for _, node := range status.Nodes {
-		if node == nil {
-			continue
-		}
-		switch node.Status {
-		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
-			node.Status = ir.NodeFailed
-			node.FinishedAt = finishedAtFormatted
-			node.Error = reason
-		case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
-			// Leave terminal nodes unchanged when failing the enclosing run.
-		}
-	}
 }
 
 func writeAttemptStatus(ctx context.Context, attempt dagrun.Attempt, status ir.DAGRunStatus) error {

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -93,6 +94,16 @@ type Entry struct {
 	latestStatusSize     int64
 	latestStatusModTime  int64
 	runDirModTime        int64
+}
+
+// ReadForDay reads usable existing entries without rebuilding an index.
+func ReadForDay(dayDir string, entries []os.DirEntry) ([]Entry, error) {
+	idx, err := readIndex(filepath.Join(dayDir, IndexFileName))
+	if err != nil {
+		return nil, err
+	}
+	valid := usableIndexEntries(dayDir, idx, filterDAGRunDirs(entries))
+	return slices.Collect(maps.Values(valid)), nil
 }
 
 // TryLoadForDay attempts to load and validate the index for a day directory.

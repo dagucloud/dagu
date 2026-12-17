@@ -145,7 +145,7 @@ func TestParseExitCodeFromError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotCode, gotFound := parseExitCodeFromError(tt.errStr)
+			gotCode, gotFound := ParseExitCodeFromError(tt.errStr)
 			assert.Equal(t, tt.wantFound, gotFound, "found mismatch")
 			if gotFound {
 				assert.Equal(t, tt.wantCode, gotCode, "exit code mismatch")
@@ -161,7 +161,7 @@ func TestParseExitCodeFromError_EdgeCases(t *testing.T) {
 	t.Run("VeryLongErrorString", func(t *testing.T) {
 		longPrefix := strings.Repeat("error ", 1000)
 		errStr := longPrefix + "exit status 99"
-		code, found := parseExitCodeFromError(errStr)
+		code, found := ParseExitCodeFromError(errStr)
 		assert.True(t, found)
 		assert.Equal(t, 99, code)
 	})
@@ -169,7 +169,7 @@ func TestParseExitCodeFromError_EdgeCases(t *testing.T) {
 	// Test with multiple exit status patterns
 	t.Run("NestedExitStatusPatterns", func(t *testing.T) {
 		errStr := "wrapper: exit status 1: inner command: exit status 255"
-		code, found := parseExitCodeFromError(errStr)
+		code, found := ParseExitCodeFromError(errStr)
 		assert.True(t, found)
 		assert.Equal(t, 255, code) // Should get the last one
 	})
@@ -177,7 +177,7 @@ func TestParseExitCodeFromError_EdgeCases(t *testing.T) {
 	// Test Unicode characters
 	t.Run("UnicodeInErrorString", func(t *testing.T) {
 		errStr := "コマンドが失敗しました: exit status 128"
-		code, found := parseExitCodeFromError(errStr)
+		code, found := ParseExitCodeFromError(errStr)
 		assert.True(t, found)
 		assert.Equal(t, 128, code)
 	})

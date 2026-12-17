@@ -12,38 +12,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
-// parseExitCodeFromError attempts to extract an exit code from an error string.
+// ParseExitCodeFromError attempts to extract an exit code from an error string.
 // It looks for patterns like "exit status N" and extracts the numeric value.
 // Returns the exit code and a boolean indicating if an exit code was found.
-func parseExitCodeFromError(errStr string) (int, bool) {
-	if !strings.Contains(errStr, "exit status") {
+func ParseExitCodeFromError(errStr string) (int, bool) {
+	const prefix = "exit status "
+	start := strings.LastIndex(errStr, prefix)
+	if start < 0 {
 		return 0, false
 	}
-
-	// Look for the last occurrence of "exit status" followed by a number
-	parts := strings.Split(errStr, "exit status ")
-	if len(parts) <= 1 {
-		return 0, false
+	suffix := errStr[start+len(prefix):]
+	end := 0
+	for end < len(suffix) && suffix[end] >= '0' && suffix[end] <= '9' {
+		end++
 	}
-
-	// Get the last part and extract the number
-	lastPart := parts[len(parts)-1]
-
-	// Extract the number from the beginning of the string
-	var numStr strings.Builder
-	for _, ch := range lastPart {
-		if ch >= '0' && ch <= '9' {
-			numStr.WriteRune(ch)
-		} else {
-			break
-		}
-	}
-
-	if numStr.Len() == 0 {
-		return 0, false
-	}
-
-	code, err := strconv.Atoi(numStr.String())
+	code, err := strconv.Atoi(suffix[:end])
 	if err != nil {
 		return 0, false
 	}
@@ -69,7 +52,7 @@ func exitCodeFromError(execErr error) (int, bool) {
 	}
 
 	errStr := execErr.Error()
-	if code, found := parseExitCodeFromError(errStr); found {
+	if code, found := ParseExitCodeFromError(errStr); found {
 		return code, true
 	}
 

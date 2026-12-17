@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/dagrunindex"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -327,4 +328,112 @@ func createStatuslessRunDir(t testing.TB, baseDir, dagName string, ts time.Time,
 	)
 	require.NoError(t, os.MkdirAll(runDir, 0750))
 	return filepath.Join(runDir, filedagrun.JSONLStatusFile)
+}
+
+func TestReadOnlyLatestDoesNotRefreshPointer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := t.TempDir()
+	repository := newFileRepository(base, persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "readonly"}
+	attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run", AttemptID: attempt.ID(), Status: ir.Succeeded}))
+	require.NoError(t, attempt.Close(ctx))
+	pointer := filedagrun.LatestAttemptPointerPathForTest(filepath.Join(base, dag.Name, "dag-runs"))
+	require.NoError(t, os.Remove(pointer))
+
+	selected, err := repository.LatestAttempt(ctx, dag.Name, persis.DAGRunLatestAttemptOptions{ReadOnly: true})
+	require.NoError(t, err)
+	require.Equal(t, attempt.ID(), selected.ID())
+	require.NoFileExists(t, pointer)
+}
+
+func TestRootRunReaderKeepsResolvedDirectory(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := t.TempDir()
+	repository := newFileRepository(base, persis.DAGRunRepositoryOptions{})
+	root := ir.NewDAGRunRef("root", "shared")
+	started := time.Now()
+	write := func(ref, parent ir.DAGRunRef, retry bool) dagrun.Attempt {
+		t.Helper()
+		attempt, err := repository.CreateAttempt(ctx, &ir.DAG{Name: ref.Name}, started,
+			ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: parent, Retry: retry})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: ref.Name, DAGRunID: ref.ID,
+			AttemptID: attempt.ID(), Root: parent, Status: ir.Failed}))
+		require.NoError(t, attempt.Close(ctx))
+		return attempt
+	}
+	rootAttempt := write(root, ir.DAGRunRef{}, false)
+	child := write(ir.NewDAGRunRef("child", "child"), root, false)
+	started = started.Add(time.Minute)
+	for range 130 {
+		_, err := repository.CreateAttempt(ctx, &ir.DAG{Name: root.Name}, started,
+			root.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+		require.NoError(t, err)
+		started = started.Add(time.Second)
+	}
+	hidden, err := repository.CreateAttempt(ctx, &ir.DAG{Name: root.Name}, started,
+		root.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	require.NoError(t, hidden.Hide(ctx))
+	resolved, err := repository.FindAttempt(ctx, root)
+	require.NoError(t, err)
+	require.Equal(t, rootAttempt.ID(), resolved.ID())
+	reader, ok := persis.RootRunReaderFor(resolved)
+	require.True(t, ok)
+
+	// A newer directory with the same run ID would win another history scan.
+	createStatuslessRunDir(t, base, root.Name, started.Add(time.Hour), root.ID)
+	_, err = repository.FindAttempt(ctx, root)
+	require.ErrorIs(t, err, dagrun.ErrNoStatusData)
+	got, err := reader.FindChildAttempt(ctx, "child")
+	require.NoError(t, err)
+	require.Equal(t, child.ID(), got.ID())
+	attempts, selected, err := reader.RecentAttempts(ctx, 9)
+	require.NoError(t, err)
+	require.Len(t, attempts, 9)
+	require.Equal(t, -1, selected)
+	for _, attempt := range attempts {
+		require.NotEqual(t, hidden.ID(), attempt.ID())
+		_, err := attempt.ReadStatus(ctx)
+		require.Error(t, err)
+	}
+}
+
+func TestReadOnlyLatestExcludesBackfillWithoutRefreshingDayIndex(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := t.TempDir()
+	repository := newFileRepository(base, persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "readonly-backfill"}
+	start := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	for i := range dagrunindex.MinRunsForIndex + 1 {
+		runID := fmt.Sprintf("run-%d", i)
+		attempt, err := repository.CreateAttempt(ctx, dag, start.Add(time.Duration(i)*time.Second),
+			runID, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		status := ir.DAGRunStatus{Name: dag.Name, DAGRunID: runID, AttemptID: attempt.ID(), Status: ir.Succeeded}
+		if i > 0 {
+			status.BackfillID = "backfill"
+		}
+		require.NoError(t, attempt.Write(ctx, status))
+		require.NoError(t, attempt.Close(ctx))
+	}
+	index := filepath.Join(base, dag.Name, "dag-runs", "2026", "06", "10", dagrunindex.IndexFileName)
+	if err := os.Remove(index); !os.IsNotExist(err) {
+		require.NoError(t, err)
+	}
+
+	selected, err := repository.LatestAttempt(ctx, dag.Name, persis.DAGRunLatestAttemptOptions{ReadOnly: true})
+	require.NoError(t, err)
+	status, err := selected.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "run-0", status.DAGRunID)
+	require.NoFileExists(t, index)
 }

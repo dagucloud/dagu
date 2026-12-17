@@ -5,6 +5,7 @@ package transform_test
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -75,6 +76,50 @@ func TestNodeFieldsRoundTrip(t *testing.T) {
 	original.OutputVariables = nil
 	result.OutputVariables = nil
 	assert.Equal(t, original, result)
+}
+
+func TestActionFailureSourceRoundTrip(t *testing.T) {
+	step := ir.Step{Name: "action", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeAction}}
+	for _, source := range []ir.ActionFailureSource{ir.ActionFailureChild, ir.ActionFailureOutput, ""} {
+		saved := &ir.Node{Step: step, Status: ir.NodeFailed, Error: "action failed", ActionFailureSource: source}
+		data, err := json.Marshal(saved)
+		require.NoError(t, err)
+		var decoded ir.Node
+		require.NoError(t, json.Unmarshal(data, &decoded))
+		node := transform.ToNode(&decoded)
+		status := ir.NewStatusBuilder(&ir.DAG{Name: "test"}).Create("run", ir.Failed, 0, time.Now(),
+			transform.WithNodes([]runtime.NodeData{node.NodeData()}))
+		require.Equal(t, source, status.Nodes[0].ActionFailureSource)
+		require.Equal(t, saved.Error, status.Nodes[0].Error)
+	}
+}
+
+func TestRunInterruptionRoundTrip(t *testing.T) {
+	step := ir.Step{Name: "action", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeAction}}
+	saved := &ir.Node{Step: step, Status: ir.NodeFailed, Error: "process gone", RunInterrupted: true}
+	dag := &ir.DAG{Name: "test"}
+	snapshot := func(node *runtime.Node) *ir.Node {
+		status := ir.NewStatusBuilder(dag).Create("run", ir.Failed, 0, time.Now(),
+			transform.WithNodes([]runtime.NodeData{node.NodeData()}))
+		return status.Nodes[0]
+	}
+
+	node := transform.ToNode(saved)
+	require.True(t, snapshot(node).RunInterrupted)
+	require.Equal(t, saved.Error, snapshot(node).Error)
+	node.MarkError(executor.WithActionFailureSource(errors.New("output failed"), ir.ActionFailureOutput))
+	require.False(t, snapshot(node).RunInterrupted)
+	require.Equal(t, ir.ActionFailureOutput, snapshot(node).ActionFailureSource)
+
+	node = transform.ToNode(saved)
+	node.SetError(errors.New("setup failed"))
+	require.False(t, snapshot(node).RunInterrupted)
+	require.Empty(t, snapshot(node).ActionFailureSource)
+
+	node = transform.ToNode(saved)
+	node.ResetError()
+	require.False(t, snapshot(node).RunInterrupted)
+	require.Empty(t, snapshot(node).Error)
 }
 
 func TestNodeChatMessagesRoundTrip(t *testing.T) {
