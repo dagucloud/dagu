@@ -453,7 +453,11 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		if input.Wait {
 			message = svc.waitForRun(ctx, input, dagRunID, retryWait, output)
 		} else if !input.DryRun {
-			output["subscribe"] = "Subscribe to " + run + " to receive an MCP resource update notification when the run reaches a terminal state or stops at a waiting checkpoint."
+			if input.Action == executeActionRetry {
+				output["subscribe"] = "Subscribe to " + run + " for run updates. " + retryRunGuidance
+			} else {
+				output["subscribe"] = "Subscribe to " + run + " to receive an MCP resource update notification when the run reaches a terminal state or stops at a waiting checkpoint."
+			}
 			if decision {
 				svc.recordRunStatus(ctx, input.Name, dagRunID, output)
 			}
@@ -462,6 +466,8 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 
 	return resultWithLinks(message, links...), output, nil
 }
+
+const retryRunGuidance = "The runUri shows run context only; it cannot confirm this retry."
 
 // waitForRun polls the identified run until it reaches a terminal state, stops
 // at a waiting checkpoint, or the requested timeout elapses, records the
@@ -481,7 +487,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 	defer cancel()
 	guidance := "Poll the runUri resource for completion."
 	if input.Action == executeActionRetry {
-		guidance = "The runUri shows run context only; it cannot confirm this retry."
+		guidance = retryRunGuidance
 	}
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()

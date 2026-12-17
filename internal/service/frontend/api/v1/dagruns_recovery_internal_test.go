@@ -79,10 +79,13 @@ func TestRepairStaleRunOnReadResumesProjectFence(t *testing.T) {
 	saved = status
 	cleanup := &failedRecoveryCleanup{DAGRunLeaseStore: leases}
 	a.dagRunLeaseStore = cleanup
-	require.Equal(t, ir.Failed, read().Status)
+	deadline := time.Now().Add(200 * time.Millisecond)
+	readCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	require.Equal(t, ir.Failed, a.repairStaleRunOnRead(readCtx, &status, status.AttemptID).Status)
 	require.Equal(t, ir.Failed, saved.Status)
 	require.False(t, cleanup.deadline.IsZero())
-	require.LessOrEqual(t, time.Until(cleanup.deadline), time.Second)
+	require.False(t, cleanup.deadline.After(deadline))
 }
 
 func TestRepairStaleRunOnReadHeartbeatVetoesOnlyNewFence(t *testing.T) {

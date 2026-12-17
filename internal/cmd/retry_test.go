@@ -180,6 +180,15 @@ steps:
 		)
 		writeStatus(t, th.Context, attempt, status)
 
+		// A competing targeted retry must leave the whole-run admission intact.
+		err = th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{
+			Args: []string{"retry", "--run-id", runID, "--step", "1", dagFile.Location},
+		})
+		require.ErrorIs(t, err, dagrun.ErrRetrySourceChanged)
+		queued, err := th.DAGRunMgr.GetSavedStatus(th.Context, ir.NewDAGRunRef(dagFile.Name, runID))
+		require.NoError(t, err)
+		require.True(t, queued.SameRetrySource(status))
+
 		args := []string{"retry", fmt.Sprintf("--run-id=%s", runID), dagFile.Location}
 		th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: args})
 

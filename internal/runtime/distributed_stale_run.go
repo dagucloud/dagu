@@ -176,7 +176,13 @@ func RepairStaleRemoteRun(
 	// Deletion can run after another coordinator has begun the next round.
 	// Compare the exact fenced record, including its heartbeat revision.
 	if fenced != nil && claimKey == attemptKey {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), staleLeaseCleanupTimeout)
+		// Detach from a disconnect after commit, but don't extend a shorter
+		// foreground read deadline (for example an MCP wait).
+		deadline := time.Now().Add(staleLeaseCleanupTimeout)
+		if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+			deadline = limit
+		}
+		cleanupCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 		defer cancel()
 		err = cfg.DAGRunLeaseStore.DeleteSnapshot(cleanupCtx, *fenced)
 	}

@@ -696,6 +696,7 @@ func TestNestedChildRetry(t *testing.T) {
 	require.NotContains(t, out, "status")
 	require.NotContains(t, out, "waitError")
 	require.Contains(t, result.Content[0].(*mcpsdk.TextContent).Text, "within 1s")
+	require.Contains(t, result.Content[0].(*mcpsdk.TextContent).Text, "cannot confirm this retry")
 	task := dispatches.tasks[0]
 	require.True(t, task.IncludeDownstream)
 	require.Equal(t, "outer", task.Step)
@@ -705,16 +706,30 @@ func TestNestedChildRetry(t *testing.T) {
 		Step: "build", Hops: []dagrun.RetryHop{{Step: "outer", RunID: middle.ID}, {Step: "inner", RunID: leaf.ID}},
 	}, path)
 
-	// The original whole-run retry contract still dispatches without a path.
-	result = callTool(t, ctx, session, toolExecute, map[string]any{"action": "retry", "name": root.Name, "dagRunId": "latest"})
+	noWait := maps.Clone(args)
+	delete(noWait, "wait")
+	delete(noWait, "waitTimeoutSeconds")
+	noWait["dagRunId"] = "latest"
+	result = callTool(t, ctx, session, toolExecute, noWait)
 	require.False(t, result.IsError, "%+v", result.StructuredContent)
 	submitted := structuredMap(t, result)
 	require.Equal(t, root.ID, submitted["dagRunId"])
 	require.Equal(t, runURI(root.Name, root.ID), submitted["runUri"])
 	require.Equal(t, runLogsURI(root.Name, root.ID), submitted["logsUri"])
+	require.Contains(t, submitted["subscribe"], "cannot confirm this retry")
 	require.Len(t, dispatches.tasks, 2)
-	require.Empty(t, dispatches.tasks[1].RetryPath)
-	require.Empty(t, dispatches.tasks[1].Step)
+	require.Equal(t, task.RetryPath, dispatches.tasks[1].RetryPath)
+
+	// The original whole-run retry contract still dispatches without a path.
+	result = callTool(t, ctx, session, toolExecute, map[string]any{"action": "retry", "name": root.Name, "dagRunId": "latest"})
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	submitted = structuredMap(t, result)
+	require.Equal(t, root.ID, submitted["dagRunId"])
+	require.Equal(t, runURI(root.Name, root.ID), submitted["runUri"])
+	require.Equal(t, runLogsURI(root.Name, root.ID), submitted["logsUri"])
+	require.Len(t, dispatches.tasks, 3)
+	require.Empty(t, dispatches.tasks[2].RetryPath)
+	require.Empty(t, dispatches.tasks[2].Step)
 
 	dispatches.staleReceipt = task.AttemptID
 	args["stepName"] = "independent"
