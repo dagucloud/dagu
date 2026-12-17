@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { RJSFSchema } from '@rjsf/utils';
@@ -103,6 +103,60 @@ describe('ValueOrReferenceField', () => {
     );
     fireEvent.click(screen.getByRole('switch', { name: 'raw' }));
     expect(onChange.mock.lastCall?.[0]?.raw).toBe(true);
+  });
+
+  // A listed value keeps its type: the list of 1 and '1' writes either.
+  it('picks one of the values that the schema lists', () => {
+    const levels = {
+      type: 'object',
+      properties: { level: { title: 'level', enum: [1, '1', true] } },
+    };
+    const { onChange } = renderInspectorForm(
+      levels,
+      { level: '1' },
+      { uiSchema: { level: { 'ui:field': 'ValueOrReference' } } }
+    );
+    const select = screen.getByRole('combobox', { name: 'level' });
+    expect(select).toHaveDisplayValue('1');
+
+    fireEvent.change(select, { target: { value: '0' } });
+    expect(onChange.mock.lastCall?.[0]?.level).toBe(1);
+    fireEvent.change(select, { target: { value: '' } });
+    expect(onChange.mock.lastCall?.[0]).toEqual({});
+  });
+
+  it('starts in reference mode for a value that the schema lacks', () => {
+    renderInspectorForm(
+      {
+        type: 'object',
+        properties: { level: { title: 'level', enum: ['low', 'high'] } },
+      },
+      { level: '${LEVEL}' },
+      { uiSchema: { level: { 'ui:field': 'ValueOrReference' } } }
+    );
+    expect(screen.getByLabelText('level')).toHaveValue('${LEVEL}');
+  });
+
+  // The value stays in the step, so the list shows it rather than "Not set".
+  it('shows a value that the schema lacks as a choice of its own', () => {
+    const { onChange } = renderInspectorForm(
+      {
+        type: 'object',
+        properties: { level: { title: 'level', enum: ['low', 'high'] } },
+      },
+      { level: 'medium' },
+      { uiSchema: { level: { 'ui:field': 'ValueOrReference' } } }
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Value' }));
+    const select = screen.getByRole('combobox', { name: 'level' });
+
+    expect(select).toHaveDisplayValue('medium');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+    ).toEqual(['Not set', 'medium', 'low', 'high']);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('disables the toggle and the input of a disabled form', () => {

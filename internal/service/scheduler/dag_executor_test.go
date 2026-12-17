@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler_test
@@ -268,7 +268,7 @@ func TestDAGExecutor_DistributedRetryUsesPreviousStatusParamsList(t *testing.T) 
 func TestDAGExecutorDispatchesTheSkillsOfTheRun(t *testing.T) {
 	t.Parallel()
 
-	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
 	dag := &ir.DAG{
 		Name:     "ask",
 		YamlData: []byte("name: ask\n"),

@@ -8,7 +8,8 @@
       "appimage": {
         "files": {
           "/usr/bin/dagu": "gen/linux/dagu",
-          "/usr/bin/install-owner": "gen/linux/install-owner"
+          "/usr/bin/install-owner": "gen/linux/install-owner",
+          "/usr/bin/THIRD-PARTY-NOTICES.txt": "gen/notices/THIRD-PARTY-NOTICES.txt"
         }
       }
     }

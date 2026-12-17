@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -22,6 +22,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -241,21 +242,21 @@ steps:
 
 	t.Run("AllowsNamedOnlyWithPositionalDefaults", func(t *testing.T) {
 		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params", "KEY1=value1 KEY2=value2", dagFile},
+			Args: []string{"start", "--params", "p1=value1 p2=value2", dagFile},
 		})
 		require.NoError(t, err)
 	})
 
 	t.Run("AllowsJSONParamsWithoutPositionalValidation", func(t *testing.T) {
 		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params", `{"KEY":"value"}`, dagFile},
+			Args: []string{"start", "--params", `{"p1":"value"}`, dagFile},
 		})
 		require.NoError(t, err)
 	})
 
 	t.Run("AllowsJSONAfterDashWithoutPositionalValidation", func(t *testing.T) {
 		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", dagFile, "--", `{"KEY":"value"}`},
+			Args: []string{"start", dagFile, "--", `{"p1":"value"}`},
 		})
 		require.NoError(t, err)
 
@@ -265,14 +266,7 @@ steps:
 		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag)
 		require.NoError(t, err)
 		require.Equal(t, ir.Succeeded, status.Status)
-		require.Contains(t, status.Params, "KEY=value")
-	})
-
-	t.Run("AllowsNamedPairsWhenNoParamsDeclared", func(t *testing.T) {
-		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", dagNoParamsFile, "--", "key1=value1", "key2=value2"},
-		})
-		require.NoError(t, err)
+		require.Contains(t, status.Params, "p1=value")
 	})
 
 	t.Run("AllowsPositionalWhenNoParamsDeclared", func(t *testing.T) {
@@ -1276,4 +1270,28 @@ func TestStartRemovesItsBuildEnvFile(t *testing.T) {
 
 	_, err = os.Stat(strings.TrimPrefix(env[0], buildenv.PresolvedEnvFileKey+"="))
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A Dagu process that launches a run passes the command the run's definition
+// ID, and the run is filed under it. The run's steps must not inherit it: a
+// step that enqueues another DAG would file that run under this DAG's name.
+func TestStartStepsDoNotInheritDefinitionID(t *testing.T) {
+	th := test.SetupCommand(t)
+	probe := test.ForOS(
+		`printf '%s' "${DAGU_DAG_DEFINITION_ID:-none}"`,
+		`if ($env:DAGU_DAG_DEFINITION_ID) { Write-Output $env:DAGU_DAG_DEFINITION_ID } else { Write-Output 'none' }`,
+	)
+	dag := th.DAG(t, fmt.Sprintf(`steps:
+  - name: probe
+    run: %q
+    output: INHERITED
+`, probe))
+	t.Setenv(runenv.EnvKeyDAGDefinitionID, "launched")
+
+	th.RunCommand(t, cmd.Start(), test.CmdTest{
+		Args: []string{"start", "--run-id=probe", dag.Location},
+	})
+
+	status := readRunStatus(t, th, "launched", "probe")
+	require.Equal(t, "INHERITED=none", outputVariable(t, status.Nodes[0], "INHERITED"))
 }

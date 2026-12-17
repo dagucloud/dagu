@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package store consolidates small persistence stores that each wrap a [persis.Collection].
@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -307,7 +308,16 @@ func (s *APIKeyStore) PromoteDigest(ctx context.Context, id, digest string) erro
 	if digest == "" {
 		return auth.ErrInvalidAPIKeyHash
 	}
+	// A write by another process since the read conflicts, and the
+	// promotion applies again to what it left.
+	return retryConflict(ctx, func(ctx context.Context) error {
+		return s.promoteDigestOnce(ctx, id, digest)
+	})
+}
 
+// promoteDigestOnce adds digest to the stored key as read, and returns
+// [persis.ErrConflict] when the stored key changed before the write.
+func (s *APIKeyStore) promoteDigestOnce(ctx context.Context, id, digest string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -338,13 +348,10 @@ func (s *APIKeyStore) PromoteDigest(ctx context.Context, id, digest string) erro
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC()
-	if err := s.col.Put(ctx, &persis.Record{
-		ID:        rec.ID,
-		Data:      data,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: now,
-	}); err != nil {
+	if err := s.col.CompareAndSwap(ctx, id, rec.Data, data); err != nil {
+		if errors.Is(err, persis.ErrNotFound) {
+			return auth.ErrAPIKeyNotFound
+		}
 		return err
 	}
 	s.byDigest[digest] = id
@@ -393,9 +400,10 @@ func (s *APIKeyStore) UpdateLastUsed(ctx context.Context, id string) error {
 
 // RemoveProjectGrants removes every key's grant on the project with the
 // given ID, and deletes each key left with no project grant and no
-// server-wide role. A key is written or deleted only if no write changed it
-// since it was read, and is read again otherwise.
-func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string) error {
+// server-wide role, unless it is a service-account key for whose account
+// hasAccount reports true. A key is written or deleted only if no write
+// changed it since it was read, and is read again otherwise.
+func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string, hasAccount func(accountID string) bool) error {
 	recs, err := listAll(ctx, s.col, persis.ListQuery{})
 	if err != nil {
 		return err
@@ -406,7 +414,7 @@ func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string)
 			continue
 		}
 		if err := retryConflict(ctx, func(ctx context.Context) error {
-			return s.removeProjectGrant(ctx, rec.ID, projectID)
+			return s.removeProjectGrant(ctx, rec.ID, projectID, hasAccount)
 		}); err != nil {
 			return fmt.Errorf("apikey store: remove the project grant of %s: %w", stored.Name, err)
 		}
@@ -415,9 +423,9 @@ func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string)
 }
 
 // removeProjectGrant removes key id's grant on projectID, or the key when
-// that leaves it no role, and returns [persis.ErrConflict] when the key
-// changed before the write.
-func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID string) error {
+// that leaves it no role and no account that hasAccount reports, and
+// returns [persis.ErrConflict] when the key changed before the write.
+func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID string, hasAccount func(string) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -436,7 +444,9 @@ func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID stri
 		return nil
 	}
 	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
-	if len(stored.ProjectGrants) == 0 && !auth.ServerRole(stored.Role, stored.WorkspaceAccess).IsSet() {
+	key := auth.NormalizeAPIKeyMetadata(stored.ToAPIKey())
+	hasOwnAccount := key.AttributionClass == auth.APIKeyAttributionServiceAccount && hasAccount(key.ServiceAccountID)
+	if !hasOwnAccount && hasNoRole(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants) {
 		err := s.col.CompareAndDelete(ctx, rec)
 		switch {
 		case errors.Is(err, persis.ErrNotFound):
@@ -460,6 +470,55 @@ func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID stri
 		return nil
 	}
 	return err
+}
+
+// CopyServiceAccount sets the role, workspace access, project grants, and
+// service account name of key id to those of account, keeping its other
+// fields as stored. The key is written only if no write changed it since it
+// was read, and is read again otherwise.
+// Returns [auth.ErrAPIKeyNotFound] if the key does not exist.
+func (s *APIKeyStore) CopyServiceAccount(ctx context.Context, id string, account *auth.ServiceAccount) error {
+	return retryConflict(ctx, func(ctx context.Context) error {
+		return s.copyServiceAccount(ctx, id, account)
+	})
+}
+
+// copyServiceAccount writes account's copy over key id as read, and returns
+// [persis.ErrConflict] when the key changed before the write.
+func (s *APIKeyStore) copyServiceAccount(ctx context.Context, id string, account *auth.ServiceAccount) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rec, err := s.col.Get(ctx, id)
+	if errors.Is(err, persis.ErrNotFound) {
+		return auth.ErrAPIKeyNotFound
+	}
+	if err != nil {
+		return err
+	}
+	var stored auth.APIKeyForStorage
+	if err := persis.Decode(rec, &stored); err != nil {
+		return err
+	}
+	stored.Role = account.Role
+	stored.WorkspaceAccess = auth.CloneWorkspaceAccess(account.WorkspaceAccess)
+	stored.ProjectGrants = slices.Clone(account.ProjectGrants)
+	stored.ServiceAccountName = account.Name
+	data, err := persis.Encode(&stored)
+	if err != nil {
+		return err
+	}
+	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
+	if errors.Is(err, persis.ErrNotFound) {
+		return auth.ErrAPIKeyNotFound
+	}
+	return err
+}
+
+// hasNoRole reports whether access of role, workspace access, and project
+// grants gives no role anywhere: no project grant and no server-wide role.
+func hasNoRole(role auth.Role, access *auth.WorkspaceAccess, grants []auth.ProjectGrant) bool {
+	return len(grants) == 0 && !auth.ServerRole(role, access).IsSet()
 }
 
 func apikeyFromRecord(rec *persis.Record) (*auth.APIKey, error) {

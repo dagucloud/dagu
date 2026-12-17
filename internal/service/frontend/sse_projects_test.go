@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -16,6 +16,7 @@ import (
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,6 +62,31 @@ func TestStreamCallerAuthenticatesAgain(t *testing.T) {
 	assert.ErrorIs(t, err, errStreamCallerGone)
 }
 
+// A remote dag topic follows a role change of the stream's caller once the
+// stream authenticates the caller again, as a local dag topic does.
+func TestRemoteStreamRedactionRefreshesCaller(t *testing.T) {
+	t.Parallel()
+	var role atomic.Value
+	role.Store(authmodel.RoleDeveloper)
+	caller, opened := openStreamCaller(t, func() *authmodel.User {
+		return &authmodel.User{ID: "u1", Role: role.Load().(authmodel.Role), AuthProvider: authmodel.AuthProviderCloud}
+	})
+	srv := &Server{apiV1: &apiv1.API{}}
+	payload := []byte(`{"dag":{"env":["TOKEN=secret"]}}`)
+
+	got, err := srv.redactRemoteStreamDAG(opened, payload)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "TOKEN=secret")
+
+	role.Store(authmodel.RoleViewer)
+	caller.mu.Lock()
+	caller.checkedAt = time.Now().Add(-streamCallerRecheck)
+	caller.mu.Unlock()
+	got, err = srv.redactRemoteStreamDAG(opened, payload)
+	require.NoError(t, err)
+	assert.NotContains(t, string(got), "secret")
+}
+
 // A stream reads only as the user that opened it: credentials that come to
 // authenticate another user, as a desktop socket bound to another account
 // does, no longer authenticate the stream.
@@ -77,30 +103,6 @@ func TestStreamCallerKeepsItsUser(t *testing.T) {
 	id.Store("u2")
 	_, err = caller.fresh(opened)
 	assert.ErrorIs(t, err, errStreamCallerGone)
-}
-
-// A server-wide topic reads as the caller that the stream's credentials
-// authenticate now, so a role the caller lost no longer decides what it
-// shows.
-func TestStreamCallerFetchReadsAsCurrentCaller(t *testing.T) {
-	t.Parallel()
-	var role atomic.Value
-	role.Store(authmodel.RoleAdmin)
-	caller, opened := openStreamCaller(t, func() *authmodel.User {
-		return &authmodel.User{ID: "u1", Role: role.Load().(authmodel.Role)}
-	})
-	fetch := streamCallerFetch(func(ctx context.Context, _ string) (any, error) {
-		user, _ := authmodel.UserFromContext(ctx)
-		return user.Role, nil
-	})
-
-	role.Store(authmodel.RoleViewer)
-	caller.mu.Lock()
-	caller.checkedAt = time.Now().Add(-streamCallerRecheck)
-	caller.mu.Unlock()
-	got, err := fetch(opened, "all")
-	require.NoError(t, err)
-	assert.Equal(t, authmodel.RoleViewer, got)
 }
 
 // openStreamCaller opens a stream whose credentials authenticate the user

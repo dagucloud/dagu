@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -73,13 +73,13 @@ type Context struct {
 	// storeOptions opens every project's stores with the process's caches.
 	storeOptions file.ProjectStoreOptions
 	event        *eventstore.Service
-	// connectionEvents records connection status changes, which are
-	// server-wide, in the default project's store, where the server reads
-	// them. It is nil when that store is off or cannot open.
+	// connectionEvents records the server-wide connection status changes
+	// in the default project's store, where the server reads them (see
+	// connectionEventsOf). It is nil when that store is off or cannot open.
 	connectionEvents *eventstore.Service
-	// runPlaced is set for a run that a Dagu process launched after it
-	// placed the run on this host (runenv.EnvKeyRunPlaced).
-	runPlaced bool
+	// launch is what the Dagu process that launched this command passed to
+	// it through the environment.
+	launch launchEnv
 	// instance identifies a server process; profile is what it holds on its
 	// profile, and records are its discovery records.
 	instance serverInstance
@@ -96,6 +96,9 @@ type Context struct {
 	// report is the pipe on which the desktop service reports how its
 	// listeners came up, or nil.
 	report *reportPipe
+	// localChildren runs every child DAG of a run in this process, as a
+	// workflow test case does.
+	localChildren bool
 
 	Caches         []fileutil.CacheMetrics
 	Proc           proc.ProcHandle
@@ -185,6 +188,10 @@ func (c *Context) LogToFile(f *os.File) {
 // Returns an initialized Context or an error if flag retrieval, configuration loading,
 // or other initialization steps fail.
 func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
+	return newContext(cmd, flags, false)
+}
+
+func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*Context, error) {
 	// Before this process starts any other.
 	launcher.KeepRunBinaryLease()
 	launcher.KeepCoordinator()
@@ -225,6 +232,10 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	requestedContextName, err := requestedCLIContextName(cmd)
 	if err != nil {
 		return nil, err
+	}
+	// A run a Dagu process placed on this host ignores the saved context.
+	if runPlaced {
+		requestedContextName = localContextName
 	}
 	selectedContextName := localContextName
 	selectedContext := &cliContext{Name: localContextName}
@@ -385,7 +396,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
 	if !workerCommand {
-		if err := migrateState(startCtx, cmd.Name(), scope, cfg, migrationServer{instance: instance, hold: profile, report: launch.report}); err != nil {
+		if err := migrateState(startCtx, cmd.Name(), scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}); err != nil {
 			return nil, startError(startCtx, err)
 		}
 	}
@@ -475,8 +486,11 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		})
 	}
 	persistence := desktopCoord.persistence(newPersistence(serverStores, projectStores))
-	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg,
-		projectManagerOptions(cfg, addressed)...)
+	managerOpts, err := projectManagerOptions(cfg, addressed)
+	if err != nil {
+		return nil, err
+	}
+	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg, managerOpts...)
 
 	// Initialize license manager for server commands
 	var licMgr *license.Manager
@@ -830,6 +844,7 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		StateStoreFor:      c.subDAGStateStore(),
 		EnqueueStoresFor:   c.enqueueStores(),
 		Project:            c.dispatchProject(),
+		LocalOnly:          c.localChildren,
 	})
 }
 
@@ -937,10 +952,10 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 			}()
 		}
 
-		// The marker leaves the environment before the configuration copies
-		// it, so no step of the run inherits it.
-		runPlaced := claimRunPlaced()
-		ctx, err := NewContext(cmd, flags)
+		// The launch values leave the environment before the configuration
+		// copies it, so no step of the run inherits them.
+		launch := claimLaunchEnv()
+		ctx, err := newContext(cmd, flags, launch.runPlaced)
 		if errors.Is(err, errProjectFlagUnknown) {
 			return cmd.FlagErrorFunc()(cmd, err)
 		}
@@ -957,10 +972,22 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		if ctx, err = ctx.inLibraryOf(args); err != nil {
 			return err
 		}
-		ctx.runPlaced = runPlaced
+		ctx.launch = launch
 		return runFunc(ctx, args)
 	}
 
+	return cmd
+}
+
+// newCommandGroup returns cmd, a group of subcommands, which run without
+// one prints its help. It takes the base flags and reads no configuration
+// or state, so printing help never migrates state.
+func newCommandGroup(cmd *cobra.Command) *cobra.Command {
+	initFlags(cmd)
+	cmd.SilenceUsage = true
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		return cmd.Help()
+	}
 	return cmd
 }
 

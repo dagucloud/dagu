@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec067_harness_test
@@ -17,10 +17,6 @@ func TestContainerConfig(t *testing.T) {
 		fixture string
 		errText string
 	}{
-		// A custom provider whose prompt_mode is stdin has no argument form:
-		// the SDK container client has no stdin, so this can only be caught
-		// once the provider is resolved, at run time.
-		{"container_stdin_prompt_mode.yaml", "harness: containerized harness does not support stdin input"},
 		// container.name targets an existing container by name, which has no
 		// image ENTRYPOINT to override with the agent binary; only exec mode
 		// (container.exec) may target one.
@@ -42,7 +38,6 @@ func TestContainerConfig(t *testing.T) {
 
 	// General validation accepts these runtime-only container restrictions.
 	for _, fixture := range []string{
-		"container_stdin_prompt_mode.yaml",
 		"container_name_image_mode.yaml",
 		"container_managed_opencode.yaml",
 	} {

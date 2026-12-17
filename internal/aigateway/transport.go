@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway
@@ -24,9 +24,10 @@ var errStreamEnded = errors.New("the model gateway ended the answer")
 
 // answerText is the message of each reason that a provider's answer gives.
 var answerText = map[Reason]string{
-	ReasonKeyRejected:  "the provider rejected the key (401); a manager can rotate it on the Connections page",
-	ReasonModelUnknown: "the provider does not know the model (404)",
-	ReasonRateLimited:  "the provider limited the rate of requests (429)",
+	ReasonKeyRejected:   "the provider rejected the key; a manager can rotate it on the Connections page",
+	ReasonModelUnknown:  "the provider does not know the model (404)",
+	ReasonRateLimited:   "the provider limited the rate of requests (429)",
+	ReasonProviderError: "the provider answered with an error status",
 }
 
 // Doer carries one request of a step to a gateway and streams its answer to
@@ -37,6 +38,21 @@ type Doer interface {
 }
 
 var _ Doer = (*Gateway)(nil)
+
+// admitKey is the key of the context value that holds the Admit of a
+// request.
+type admitKey struct{}
+
+// withAdmit returns ctx with admit as the Admit of the request it carries.
+func withAdmit(ctx context.Context, admit func(body []byte) *Failure) context.Context {
+	return context.WithValue(ctx, admitKey{}, admit)
+}
+
+// admitOf returns the Admit that ctx carries, or nil.
+func admitOf(ctx context.Context) func(body []byte) *Failure {
+	admit, _ := ctx.Value(admitKey{}).(func(body []byte) *Failure)
+	return admit
+}
 
 // Local is the gateway of a local run (Spec 094, "Local Mode"): the process
 // of the run is the gateway, and its steps send their requests to it with no
@@ -124,6 +140,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			Subject: t.subject, Connection: t.conn, Protocol: t.protocol,
 			Method: req.Method, Path: req.URL.Path, RawQuery: req.URL.RawQuery,
 			Header: req.Header, ContentLength: contentLength, Body: body,
+			Admit: admitOf(req.Context()),
 		}, sink)
 		t.record(req, answer, failure)
 		close(recorded)

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -375,6 +375,7 @@ func TestConnectionText(t *testing.T) {
 		eventType eventstore.EventType
 		change    eventstore.ConnectionChange
 		publicURL string
+		projects  bool
 		want      string
 	}{{
 		name:      "NeedsReconnect",
@@ -391,6 +392,22 @@ Reconnect: https://dagu.example.com/base/connections/work-google?workspace=ops`,
 		want: `Connection work-google (ops) needs to be reconnected.
 Reason: invalid_grant
 Reconnect it on the Connections page, or run: dagu connection reconnect work-google --workspace ops`,
+	}, {
+		// While projects are on, a connection event names the project.
+		name:      "InProject",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
+		publicURL: "https://dagu.example.com",
+		projects:  true,
+		want: `Connection work-google (ops) needs to be reconnected.
+Reconnect: https://dagu.example.com/connections/work-google?project=ops`,
+	}, {
+		name:      "InProjectNoPublicURL",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
+		projects:  true,
+		want: `Connection work-google (ops) needs to be reconnected.
+Reconnect it on the Connections page, or run: dagu connection reconnect work-google --project ops`,
 	}, {
 		name:      "GlobalNoPublicURL",
 		eventType: eventstore.TypeConnectionNeedsAttention,
@@ -412,6 +429,20 @@ Rotate the key: https://dagu.example.com/connections/work-google?workspace=ops`,
 		want: `Connection work-google (ops): Key rejected. Its model steps fail until a manager rotates the key.
 Rotate the key on the Connections page.`,
 	}, {
+		name:      "CredentialRejected",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", Reason: "the server rejected the credential (401)", CredentialRejected: true},
+		publicURL: "https://dagu.example.com",
+		want: `Connection work-google (ops): Credential rejected. Its MCP steps fail until a manager rotates the credentials.
+Reason: the server rejected the credential (401)
+Rotate the credentials: https://dagu.example.com/connections/work-google?workspace=ops`,
+	}, {
+		name:      "CredentialRejectedNoPublicURL",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", CredentialRejected: true},
+		want: `Connection work-google (ops): Credential rejected. Its MCP steps fail until a manager rotates the credentials.
+Rotate the credentials on the Connections page.`,
+	}, {
 		name:      "Restored",
 		eventType: eventstore.TypeConnectionRestored,
 		change:    eventstore.ConnectionChange{Connections: ops, Status: "connected"},
@@ -428,7 +459,7 @@ Rotate the key on the Connections page.`,
 			t.Parallel()
 			change := tt.change
 			event := chatbridge.NotificationEvent{Type: tt.eventType, Connection: &change}
-			assert.Equal(t, tt.want, connectionText(event, tt.publicURL))
+			assert.Equal(t, tt.want, connectionText(event, runLinks{publicURL: tt.publicURL, projects: tt.projects}))
 		})
 	}
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -109,7 +109,7 @@ func (c *connectionCLI) addMCP(ctx context.Context, req mcpAddRequest) error {
 	if len(req.scopes) > 0 {
 		body.Scopes = &req.scopes
 	}
-	conn, err := c.client.createConnection(ctx, c.workspace, body)
+	conn, err := c.client.createConnection(ctx, c.owner, body)
 	if err != nil {
 		return err
 	}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -97,6 +97,9 @@ type ConfigLoader struct {
 	withoutDesktop bool
 	// desktopService is set for the desktop service.
 	desktopService bool
+	// fileRead is the configuration file that Load opened, as opened: the
+	// config file, else the legacy admin.yaml, else empty.
+	fileRead string
 	// stderr receives the lines about variables the desktop profile
 	// ignores; nil means os.Stderr.
 	stderr io.Writer
@@ -439,6 +442,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	if l.v.ConfigFileUsed() != "" {
 		configFilesUsed = append(configFilesUsed, l.v.ConfigFileUsed())
 	}
+	l.fileRead = l.v.ConfigFileUsed()
 
 	if err := checkForLegacyKeys(l.v); err != nil {
 		return nil, err
@@ -463,6 +467,9 @@ func (l *ConfigLoader) Load() (*Config, error) {
 		}
 	} else {
 		adminFileUsed = l.v.ConfigFileUsed()
+		if l.fileRead == "" {
+			l.fileRead = adminFileUsed
+		}
 		if l.requires(SectionServer) {
 			configFilesUsed = append(configFilesUsed, adminFileUsed)
 			if err := l.mergeTrustedProxyMappingsFile(adminFileUsed); err != nil {
@@ -493,6 +500,9 @@ func (l *ConfigLoader) Load() (*Config, error) {
 			}
 		}
 		if err := l.validateTrustedProxyConfigKeys(); err != nil {
+			return nil, err
+		}
+		if err := l.validateExternalAuthConfigKeys(); err != nil {
 			return nil, err
 		}
 	}
@@ -585,6 +595,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	}
 	l.loadSecretsConfig(&cfg, def)
 	l.loadEventStoreConfig(&cfg, def)
+	l.loadDAGRunsConfig(&cfg, def)
 
 	// Load service-specific sections
 	sectionLoaders := []struct {
@@ -592,6 +603,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		load    func()
 	}{
 		{SectionServer, func() { l.loadServerConfig(&cfg, def) }},
+		{SectionServer | SectionScheduler, func() { l.loadServerNotificationConfig(&cfg, def) }},
 		{SectionUI, func() { l.loadUIConfig(&cfg, def) }},
 		{SectionQueues, func() { l.loadQueuesConfig(&cfg, def) }},
 		{SectionCoordinator, func() { l.loadCoordinatorConfig(&cfg, def) }},
@@ -625,16 +637,22 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if err := l.finalizePaths(&cfg); err != nil {
 		return nil, err
 	}
-	if err := l.loadUntrustedConfig(&cfg); err != nil {
+	if err := l.loadAgentToolsConfig(&cfg); err != nil {
 		return nil, err
 	}
-	if err := l.loadAgentToolsConfig(&cfg); err != nil {
+	if err := l.loadAIConfig(&cfg); err != nil {
 		return nil, err
 	}
 	if l.requires(SectionServer) {
 		if err := l.readProjectAccess(&cfg); err != nil {
 			return nil, err
 		}
+	}
+
+	// Only explicit input can make the wait non-positive, since it defaults
+	// to 30s; a Config built by hand may leave it zero.
+	if l.requires(SectionServer) && cfg.Server.A2A.MaxWait <= 0 {
+		return nil, fmt.Errorf("a2a.max_wait must be > 0")
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -789,6 +807,7 @@ func (l *ConfigLoader) loadPathsConfig(cfg *Config, def Definition) error {
 		{"EventStoreDir", &cfg.Paths.EventStoreDir, def.Paths.EventStoreDir},
 		{"BaseConfig", &cfg.Paths.BaseConfig, def.Paths.BaseConfig},
 		{"CalendarsDir", &cfg.Paths.CalendarsDir, def.Paths.CalendarsDir},
+		{"A2ADir", &cfg.Paths.A2ADir, def.Paths.A2ADir},
 		{"Executable", &cfg.Paths.Executable, def.Paths.Executable},
 		{"DAGRunsDir", &cfg.Paths.DAGRunsDir, def.Paths.DAGRunsDir},
 		{"DAGRunWorkDir", &cfg.Paths.DAGRunWorkDir, def.Paths.DAGRunWorkDir},
@@ -929,25 +948,39 @@ func (l *ConfigLoader) loadEventStoreConfig(cfg *Config, def Definition) {
 	}
 }
 
+func (l *ConfigLoader) loadDAGRunsConfig(cfg *Config, def Definition) {
+	cfg.DAGRuns.RetentionDays = l.v.GetInt("dag_runs.retention_days")
+	if def.DAGRuns != nil && def.DAGRuns.RetentionDays != nil {
+		cfg.DAGRuns.RetentionDays = *def.DAGRuns.RetentionDays
+	}
+}
+
 func (l *ConfigLoader) loadServerConfig(cfg *Config, def Definition) {
 	cfg.Server = Server{
 		Host:        def.Host,
 		Port:        def.Port,
-		PublicURL:   def.PublicURL,
 		BasePath:    def.BasePath,
 		APIBasePath: def.APIBasePath,
-		Permissions: map[Permission]bool{
-			PermissionWriteDAGs: true,
-			PermissionRunDAGs:   true,
-		},
 	}
 
-	l.loadServerPermissions(cfg, def)
 	l.loadServerRemoteNodes(cfg, def)
 	l.loadServerFlags(cfg, def)
 	l.loadServerTLS(cfg, def)
 	l.loadServerAuth(cfg, def)
 	l.loadServerDefaults(cfg, def)
+}
+
+// loadServerNotificationConfig loads the server settings that notification
+// delivery reads: the public URL their links use, and the permissions that
+// command channels need. The scheduler delivers notifications too, so it
+// loads them even when it runs without the server.
+func (l *ConfigLoader) loadServerNotificationConfig(cfg *Config, def Definition) {
+	cfg.Server.PublicURL = def.PublicURL
+	cfg.Server.Permissions = map[Permission]bool{
+		PermissionWriteDAGs: true,
+		PermissionRunDAGs:   true,
+	}
+	l.loadServerPermissions(cfg, def)
 }
 
 func (l *ConfigLoader) loadServerPermissions(cfg *Config, def Definition) {
@@ -1029,6 +1062,7 @@ func (l *ConfigLoader) loadServerAuth(cfg *Config, def Definition) {
 	l.loadOIDCAuth(cfg, def.Auth)
 	l.loadTrustedProxyAuth(cfg, def.Auth)
 	l.loadBuiltinAuth(cfg, def.Auth)
+	l.loadExternalAuth(cfg, def.Auth)
 	l.setAuthDefaults(cfg)
 }
 
@@ -1514,6 +1548,84 @@ func (l *ConfigLoader) loadBuiltinAuth(cfg *Config, auth *AuthDef) {
 	}
 }
 
+const (
+	defaultExternalTokenMaxAge    = 60 * time.Second
+	defaultExternalAuthZENTimeout = 2 * time.Second
+)
+
+func (l *ConfigLoader) loadExternalAuth(cfg *Config, authDef *AuthDef) {
+	def := authDef.External
+	if def == nil {
+		return
+	}
+
+	external := &cfg.Server.Auth.External
+	external.Token.MaxAge = defaultExternalTokenMaxAge
+	external.AuthZEN.Timeout = defaultExternalAuthZENTimeout
+	if def.Enabled != nil {
+		external.Enabled = *def.Enabled
+	}
+	if def.Token != nil {
+		external.Token.Header = def.Token.Header
+		external.Token.Issuer = def.Token.Issuer
+		external.Token.Audience = def.Token.Audience
+		external.Token.PublicKeysFile = def.Token.PublicKeysFile
+		if def.Token.MaxAge != "" {
+			external.Token.MaxAge = l.parseDuration("auth.external.token.max_age", def.Token.MaxAge)
+		}
+	}
+	if def.AuthZEN != nil {
+		external.AuthZEN.BaseURL = def.AuthZEN.BaseURL
+		external.AuthZEN.TokenFile = def.AuthZEN.TokenFile
+		if def.AuthZEN.Timeout != "" {
+			external.AuthZEN.Timeout = l.parseDuration("auth.external.authzen.timeout", def.AuthZEN.Timeout)
+		}
+		external.AuthZEN.CacheTTL = l.parseDuration("auth.external.authzen.cache_ttl", def.AuthZEN.CacheTTL)
+	}
+}
+
+// validateExternalAuthConfigKeys rejects unknown keys and malformed durations
+// in auth.external, so that a typo cannot silently weaken the hook.
+func (l *ConfigLoader) validateExternalAuthConfigKeys() error {
+	raw := l.v.GetStringMap("auth.external")
+	if len(raw) == 0 {
+		return nil
+	}
+
+	var decoded AuthExternalDef
+	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+		Result:      &decoded,
+		ErrorUnused: true,
+		TagName:     "mapstructure",
+	})
+	if err != nil {
+		return fmt.Errorf("validate auth.external config: %w", err)
+	}
+	if err := decoder.Decode(raw); err != nil {
+		return fmt.Errorf("invalid auth.external config: %w", err)
+	}
+
+	var durations []struct{ key, value string }
+	if decoded.Token != nil {
+		durations = append(durations, struct{ key, value string }{"auth.external.token.max_age", decoded.Token.MaxAge})
+	}
+	if decoded.AuthZEN != nil {
+		durations = append(durations,
+			struct{ key, value string }{"auth.external.authzen.timeout", decoded.AuthZEN.Timeout},
+			struct{ key, value string }{"auth.external.authzen.cache_ttl", decoded.AuthZEN.CacheTTL},
+		)
+	}
+	for _, d := range durations {
+		if d.value == "" {
+			continue
+		}
+		if _, err := time.ParseDuration(d.value); err != nil {
+			return fmt.Errorf("invalid auth.external config: %s must be a duration such as \"5s\" (got %q)", d.key, d.value)
+		}
+	}
+	return nil
+}
+
 func (l *ConfigLoader) setAuthDefaults(cfg *Config) {
 	if cfg.Server.Auth.Builtin.Token.TTL <= 0 {
 		cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
@@ -1616,6 +1728,19 @@ func (l *ConfigLoader) loadServerDefaults(cfg *Config, def Definition) {
 	cfg.Server.Terminal.MaxSessions = l.v.GetInt("terminal.max_sessions")
 	if def.Terminal != nil && def.Terminal.MaxSessions != nil {
 		cfg.Server.Terminal.MaxSessions = *def.Terminal.MaxSessions
+	}
+
+	cfg.Server.A2A.Enabled = false
+	if def.A2A != nil && def.A2A.Enabled != nil {
+		cfg.Server.A2A.Enabled = *def.A2A.Enabled
+	}
+	cfg.Server.A2A.MaxWait = 30 * time.Second
+	if raw := l.v.GetString("a2a.max_wait"); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil {
+			cfg.Server.A2A.MaxWait = d
+		} else {
+			l.warnings = append(l.warnings, fmt.Sprintf("Invalid a2a.max_wait value: %s", raw))
+		}
 	}
 
 	cfg.Server.Audit.Enabled = true
@@ -2033,11 +2158,9 @@ func (l *ConfigLoader) loadGitSyncConfig(cfg *Config, def Definition) {
 		return
 	}
 
+	// A git_sync turned off still sets the git sync when it names a
+	// repository, so its other fields are kept too.
 	cfg.GitSync.Enabled = def.GitSync.Enabled != nil && *def.GitSync.Enabled
-	if !cfg.GitSync.Enabled {
-		return
-	}
-
 	l.setGitSyncDefaults(cfg)
 	l.applyGitSyncDefinition(cfg, def.GitSync)
 }
@@ -2350,6 +2473,16 @@ func (l *ConfigLoader) finalizePaths(cfg *Config) error {
 		}
 	}
 
+	if cfg.Paths.A2ADir == "" {
+		cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
+	}
+	if samePath(cfg.Paths.A2ADir, cfg.Paths.DAGsDir) {
+		return fmt.Errorf("paths.a2a_dir must not be paths.dags_dir: publishing files would be read as DAGs")
+	}
+	if cfg.Paths.AltDAGsDir != "" && samePath(cfg.Paths.A2ADir, cfg.Paths.AltDAGsDir) {
+		return fmt.Errorf("paths.a2a_dir must not be paths.alt_dags_dir: publishing files would be read as DAGs")
+	}
+
 	if cfg.Paths.Executable == "" {
 		if executable, err := os.Executable(); err == nil {
 			cfg.Paths.Executable = executable
@@ -2597,6 +2730,7 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	l.v.SetDefault("base_path", "")
 	l.v.SetDefault("api_base_path", "/api/v1")
 	l.v.SetDefault("check_updates", true)
+	l.v.SetDefault(connectionsSwitchKey, true)
 	l.v.SetDefault("allow_web_upgrade", false)
 	l.v.SetDefault("latest_status_today", false)
 	l.v.SetDefault("metrics", "private")
@@ -2650,6 +2784,7 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 
 	// Terminal
 	l.v.SetDefault("terminal.max_sessions", 5)
+	l.v.SetDefault("a2a.max_wait", "30s")
 
 	// SSE
 	l.v.SetDefault("sse.max_topics_per_connection", 20)
@@ -2701,12 +2836,15 @@ var envBindings = []envBinding{
 	{key: "server.local_socket_user", env: "SERVER_LOCAL_SOCKET_USER"},
 	{key: "cache", env: "CACHE"},
 
+	{key: "a2a.enabled", env: "A2A_ENABLED"},
+	{key: "a2a.max_wait", env: "A2A_MAX_WAIT"},
 	{key: "terminal.enabled", env: "TERMINAL_ENABLED"},
 	{key: "terminal.max_sessions", env: "TERMINAL_MAX_SESSIONS"},
 	{key: "audit.enabled", env: "AUDIT_ENABLED"},
 	{key: "audit.retention_days", env: "AUDIT_RETENTION_DAYS"},
 	{key: "event_store.enabled", env: "EVENT_STORE_ENABLED"},
 	{key: "event_store.retention_days", env: "EVENT_STORE_RETENTION_DAYS"},
+	{key: "dag_runs.retention_days", env: "DAG_RUNS_RETENTION_DAYS"},
 	{key: "webhooks.max_payload_size", env: "WEBHOOKS_MAX_PAYLOAD_SIZE"},
 	{key: "sse.max_topics_per_connection", env: "SSE_MAX_TOPICS_PER_CONNECTION"},
 	{key: "sse.max_clients", env: "SSE_MAX_CLIENTS"},
@@ -2848,6 +2986,7 @@ var envBindings = []envBinding{
 	{key: "paths.event_store_dir", env: "EVENT_STORE_DIR", isPath: true},
 	{key: "paths.base_config", env: "BASE_CONFIG", isPath: true},
 	{key: "paths.calendars_dir", env: "CALENDARS_DIR", isPath: true},
+	{key: "paths.a2a_dir", env: "A2A_DIR", isPath: true},
 	{key: "paths.dag_runs_dir", env: "DAG_RUNS_DIR", isPath: true},
 	{key: "paths.dag_run_work_dir", env: "DAG_RUN_WORK_DIR", isPath: true},
 	{key: "paths.proc_dir", env: "PROC_DIR", isPath: true},
@@ -3124,4 +3263,49 @@ func skipDirectories(input any) []string {
 		dirs[i] = filepath.Clean(dir)
 	}
 	return dirs
+}
+
+// samePath reports whether a and b are the same path, or the same directory
+// reached through links, even when its last components do not exist yet.
+func samePath(a, b string) bool {
+	if resolveExisting(a) == resolveExisting(b) {
+		return true
+	}
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
+}
+
+// resolveExisting cleans p and resolves the links of its longest existing
+// prefix. A link to a missing target is followed too, so a link and the
+// directory it will create compare as one.
+func resolveExisting(p string) string {
+	return resolveExistingDepth(p, 0)
+}
+
+func resolveExistingDepth(p string, depth int) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for current := p; ; {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		if info, err := os.Lstat(current); err == nil && info.Mode()&os.ModeSymlink != 0 && depth < 16 {
+			if target, err := os.Readlink(current); err == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(current), target)
+				}
+				return filepath.Join(resolveExistingDepth(target, depth+1), rest)
+			}
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
 }

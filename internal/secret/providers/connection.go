@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package providers
@@ -101,11 +101,6 @@ func exportedConnection(ctx context.Context, ref secretref.Ref) (*connection.Con
 	}
 	if !conn.AllowTokenExport {
 		return nil, fmt.Errorf("connection %q does not allow token export; an admin can set allow_token_export on it", ref.Key)
-	}
-	// A service of a provider with a token per resource selects one of
-	// several resources, which its presets do not name yet.
-	if conn.Provider.TokenPerResource() {
-		return nil, fmt.Errorf("connection %q: a %s connection cannot export a token yet", ref.Key, conn.Provider.Label())
 	}
 	if service, ok := ref.Options[serviceOption]; ok {
 		if !slices.ContainsFunc(conn.Services, func(svc connection.Service) bool { return svc.Name == service }) {

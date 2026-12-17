@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package queue_test
@@ -129,6 +129,46 @@ func TestAbortQueuedDAGRun_KeepsRetryDisabledRun(t *testing.T) {
 	stopped, err := attempt.IsAborting(ctx)
 	require.NoError(t, err)
 	assert.False(t, stopped)
+}
+
+// A dequeue tells the coordinator about the run while the run can still be
+// found, aborted and not yet hidden, so the coordinator can drop its hold on
+// a run that waits for a worker. When that fails, the run stays aborted.
+func TestAbortQueuedDAGRun_RunsAbortedBeforeHiding(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	repository := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	dag := testQueueAbortDAG()
+
+	held := ir.NewDAGRunRef(dag.Name, "run-held")
+	writeAttemptStatus(t, ctx, repository, dag, held.ID, ir.Queued, persis.DAGRunCreateAttemptOptions{}, time.Now())
+	var seen ir.Status
+	require.NoError(t, queue.AbortQueuedDAGRun(ctx, repository, held, func(ctx context.Context) error {
+		seen = readRunStatus(t, ctx, repository, held).Status
+		return nil
+	}))
+	assert.Equal(t, ir.Aborted, seen)
+	_, err := repository.FindAttempt(ctx, held)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData))
+
+	failed := ir.NewDAGRunRef(dag.Name, "run-failed")
+	writeAttemptStatus(t, ctx, repository, dag, failed.ID, ir.Queued, persis.DAGRunCreateAttemptOptions{}, time.Now())
+	errCoordinator := errors.New("coordinator unavailable")
+	require.ErrorIs(t, queue.AbortQueuedDAGRun(ctx, repository, failed, func(context.Context) error {
+		return errCoordinator
+	}), errCoordinator)
+	assert.Equal(t, ir.Aborted, readRunStatus(t, ctx, repository, failed).Status)
+}
+
+func readRunStatus(t *testing.T, ctx context.Context, repository *persis.DAGRunRepository, ref ir.DAGRunRef) *ir.DAGRunStatus {
+	t.Helper()
+	attempt, err := repository.FindAttempt(ctx, ref)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	return status
 }
 
 func testQueueAbortDAG() *ir.DAG {

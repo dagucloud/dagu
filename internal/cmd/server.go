@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -187,7 +187,6 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	serviceCtx := ctx.WithContext(ctx.withRunRegistry(signalCtx))
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
 	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, openCodeHost)
-	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, ctx.Persistence.DAGRunRepository)
 	var tunnelService *tunnel.Service
 	var resourceService *resource.Service
 	var cloudReporter *cloudreport.Reporter
@@ -283,6 +282,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
 	projects := serviceCtx.newProjectStoreCache()
+	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, projects))
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
 	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
 	if err != nil {
@@ -452,7 +452,7 @@ func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *
 	scheduler := cloudreport.Scheduler{State: ctx.Persistence.SchedulerStateStore, Pause: ctx.Persistence.SchedulerPauseStore}
 	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx),
 		cloudReportProjects(ctx, projects), scheduler,
-		cloudReportQueues(ctx), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
+		cloudReportQueues(ctx, projects), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
 }
 
 // cloudAuditLeaseStaleThreshold outlasts the longest pause between the audit
@@ -538,25 +538,52 @@ func closedOnce() (<-chan struct{}, func()) {
 // cloudReportQueues reads the server's queues for reports: what waits and
 // runs in each, on the server and on distributed workers, and how many may
 // run at once. A queue store that cannot sum up its queues leaves them out.
-func cloudReportQueues(ctx *Context) cloudreport.Queues {
+// While projects are on, the store holds the queues config.yaml defines,
+// and each project's own queues come with the project.
+func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) cloudreport.Queues {
+	capacity := func(name string) int {
+		// A DAG's own queue runs one at a time; a global queue as
+		// configured.
+		if q := ctx.Config.FindQueueConfig(name); q != nil {
+			return q.MaxActiveRuns
+		}
+		return 1
+	}
+	if projects != nil {
+		if ctx.serverStores == nil || ctx.serverStores.QueueStore == nil {
+			return cloudreport.Queues{}
+		}
+		return cloudreport.Queues{
+			Store:    ctx.serverStores.QueueStore,
+			Leases:   ctx.Persistence.DAGRunLeaseStore,
+			Capacity: capacity,
+			Shared:   sharedQueueNames(ctx.Config),
+		}
+	}
 	store, ok := ctx.Persistence.QueueStore.(cloudreport.QueueStore)
 	if !ok {
 		return cloudreport.Queues{}
 	}
 	return cloudreport.Queues{
-		Store:  store,
-		Procs:  ctx.Persistence.ProcRepository,
-		Leases: ctx.Persistence.DAGRunLeaseStore,
-		Runs:   ctx.Persistence.DAGRunRepository,
-		Capacity: func(name string) int {
-			// A DAG's own queue runs one at a time; a global queue as
-			// configured.
-			if q := ctx.Config.FindQueueConfig(name); q != nil {
-				return q.MaxActiveRuns
-			}
-			return 1
-		},
+		Store:    store,
+		Procs:    ctx.Persistence.ProcRepository,
+		Leases:   ctx.Persistence.DAGRunLeaseStore,
+		Runs:     ctx.Persistence.DAGRunRepository,
+		Capacity: capacity,
 	}
+}
+
+// sharedQueueNames names the queues config.yaml defines, which every
+// project shares while projects are on.
+func sharedQueueNames(cfg *config.Config) []string {
+	if !cfg.Queues.Enabled {
+		return nil
+	}
+	names := make([]string, 0, len(cfg.Queues.Config))
+	for _, q := range cfg.Queues.Config {
+		names = append(names, q.Name)
+	}
+	return names
 }
 
 // cloudReportWorkers lists the distributed workers for reports from the
@@ -670,7 +697,7 @@ func cloudReportEvents(ctx *Context) cloudreport.Events {
 		Lease:         cloudReportLease(ctx.Config),
 		Statuses:      ctx.Persistence.DAGRunRepository,
 		Runs:          ctx.Persistence.DAGRunRepository,
-		Services: cloudReportServices{
+		Services: &cloudReportServices{
 			dags: ctx.Persistence.DAGRepository, runs: ctx.Persistence.DAGRunRepository, history: ctx.DAGRunMgr,
 			backoff: ctx.Persistence.RestartBackoffStore, pause: ctx.Persistence.SchedulerPauseStore,
 		},

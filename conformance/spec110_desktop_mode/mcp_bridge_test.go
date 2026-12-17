@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec110_desktop_mode
@@ -82,6 +82,21 @@ func TestMCPBridgeNeedsKey(t *testing.T) {
 	result.ExpectExitCode(1)
 	result.ExpectStderrContains(mcpKeyEnv + " is not set")
 	assert.Empty(t, result.Stdout())
+}
+
+// TestMCPBridgeCreatesNoFolder shows dagu mcp of a binary without the marker
+// answering that Dagu is not running while no runtime folder exists, and
+// creating none, so later servers of the install take no start lock.
+func TestMCPBridgeCreatesNoFolder(t *testing.T) {
+	t.Parallel()
+	install := newInstall(t, harness.Binary(t))
+	client := startBridge(t, install, "dagu_unused")
+
+	reply := client.call("ping", nil)
+
+	assert.JSONEq(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"error":{"code":-32000,"message":%q}}`, client.lastID, notRunning), reply)
+	require.Equal(t, 0, client.close())
+	assert.NoDirExists(t, filepath.Join(install.folder, runtimeFolder))
 }
 
 // TestMCPBridgeRuntimeFolderNotPrivate shows dagu mcp refusing a runtime

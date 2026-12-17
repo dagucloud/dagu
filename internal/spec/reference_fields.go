@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -27,11 +27,6 @@ type ReferenceField struct {
 	// "handler_on.exit". It is empty for ir.DAG-level fields.
 	OwnerStepPath string
 	Field         cmnvalue.Field
-	// runsCommand marks a field whose text runs as a command although
-	// Field.ReachesShell does not report it: a shell and its arguments, the
-	// command of a container, a condition with no expected value, and an
-	// eval, which Dagu reads for command substitution.
-	runsCommand bool
 	// topLevelStepIndex is the index into DAG.Steps of the top-level step that
 	// owns the field, including fields of foreach body steps. It is -1 for
 	// DAG-level and handler fields.
@@ -40,8 +35,11 @@ type ReferenceField struct {
 	// child run gets as a param.
 	fixedToolInput bool
 	// agentText marks the prompt, the system text or a fixed input of a DAG
-	// tool of an agent.run step, which takes no agent data (Spec 104).
+	// tool of an agent.run step, which can hold private data.
 	agentText bool
+	// cliMCPCredential marks the url or a header value of an inline entry of
+	// mcp_servers on a step that runs a CLI, which takes no secret.
+	cliMCPCredential bool
 }
 
 type referenceFieldWalker struct {
@@ -88,6 +86,7 @@ func (w *referenceFieldWalker) walkDAG(dag *ir.DAG) {
 		w.add(root.withPathValue(path, arg).withField(cmnvalue.DAGShellField(path)))
 	}
 	w.add(root.withPathValue("working_dir", dag.WorkingDir).withField(cmnvalue.DAGWorkingDirField("working_dir")))
+	w.add(root.withPathValue("queue", dag.Queue).withField(cmnvalue.WorkflowField("queue")))
 	w.walkConditions("preconditions", dag.Preconditions, root)
 	w.walkContainer("container", dag.Container, root)
 	w.walkSSH("ssh", dag.SSH, root)
@@ -126,10 +125,10 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	if !literalJQFilter(step) {
 		w.walkStepCommands(path, step, base, command)
 	}
-	w.add(base.withPathValue(path+".shell", step.Shell).withField(cmnvalue.StepShellField(path + ".shell")).asCommand(true))
+	w.add(base.withPathValue(path+".shell", step.Shell).withField(cmnvalue.StepShellField(path + ".shell")))
 	for i, arg := range step.ShellArgs {
 		fieldPath := fmt.Sprintf("%s.shell_args[%d]", path, i)
-		w.add(base.withPathValue(fieldPath, arg).withField(cmnvalue.StepShellField(fieldPath)).asCommand(true))
+		w.add(base.withPathValue(fieldPath, arg).withField(cmnvalue.StepShellField(fieldPath)))
 	}
 
 	w.walkStringLeaves(path+".with", step.ExecutorConfig.Config, base.withField(registry.ConfigField(step, path+".with")))
@@ -149,8 +148,7 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	if step.RepeatPolicy.Condition != nil {
 		fieldPath := path + ".repeat_policy.condition"
 		w.add(base.withPathValue(fieldPath, step.RepeatPolicy.Condition.Condition).
-			withField(cmnvalue.ConditionValueField(fieldPath)).
-			asCommand(step.RepeatPolicy.Condition.RunsCommand()))
+			withField(cmnvalue.ConditionValueField(fieldPath)))
 		w.addNumericExpected(path+".repeat_policy.expected", step.RepeatPolicy.Condition.Expected, base)
 	}
 	w.walkSubDAG(path+".child_dag", step.SubDAG, base)
@@ -173,14 +171,21 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	w.walkLLM(path+".llm", step.LLM, base)
 	w.walkMessages(path+".messages", step.Messages, base)
 	w.walkAgentRun(path, step.AgentRun, base)
+	cli := base
+	cli.cliMCPCredential = true
+	w.walkMCPServers(path+".with.mcp_servers", step.HarnessMCPServers, cli)
 }
 
 // walkAgentRun adds the fields of an agent.run step that no other walker
-// reaches: the prompt, the system text, and the fixed inputs of the DAG tools.
+// reaches: the prompt, the system text, the fixed inputs of the DAG tools,
+// and the url and header values of its inline mcp_servers entries.
 func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, base ReferenceField) {
 	if agent == nil {
 		return
 	}
+	cli := base
+	cli.cliMCPCredential = true
+	w.walkMCPServers(path+".with.mcp_servers", agent.MCPServers, cli)
 	base.agentText = true
 	promptPath := path + ".with.prompt"
 	w.add(base.withPathValue(promptPath, agent.Prompt).withField(cmnvalue.WorkflowField(promptPath)))
@@ -188,6 +193,22 @@ func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, bas
 	w.add(base.withPathValue(systemPath, agent.System).withField(cmnvalue.WorkflowField(systemPath)))
 	if agent.CLI != nil {
 		w.walkToolEntries(path+".with.dags", agent.CLI.Tools, base)
+	}
+}
+
+// walkMCPServers adds the url and the header values of each inline entry of
+// mcp_servers at path, which the step resolves when it starts.
+func (w *referenceFieldWalker) walkMCPServers(path string, servers []ir.MCPServer, base ReferenceField) {
+	for i, server := range servers {
+		if !server.Inline() {
+			continue
+		}
+		urlPath := fmt.Sprintf("%s[%d].url", path, i)
+		w.add(base.withPathValue(urlPath, server.URL).withField(cmnvalue.ExecutorConfigField(urlPath)))
+		for _, name := range sortedKeys(server.Headers) {
+			headerPath := fmt.Sprintf("%s[%d].headers.%s", path, i, name)
+			w.add(base.withPathValue(headerPath, server.Headers[name]).withField(cmnvalue.ExecutorConfigField(headerPath)))
+		}
 	}
 }
 
@@ -270,6 +291,7 @@ func (w *referenceFieldWalker) walkLLM(path string, llm *ir.LLMConfig, base Refe
 		w.add(base.withPathValue(modelPath+".base_url", model.BaseURL).withField(cmnvalue.ExecutorConfigField(modelPath + ".base_url")))
 	}
 	w.walkToolEntries(path+".dags", llm.ToolEntries, base)
+	w.walkMCPServers(path+".mcp_servers", llm.MCPServers, base)
 }
 
 // walkToolEntries adds the fields of the tool entries that the step resolves
@@ -306,10 +328,9 @@ func (w *referenceFieldWalker) walkConditions(path string, conditions []*ir.Cond
 		}
 		fieldPath := fmt.Sprintf("%s[%d].condition", path, i)
 		w.add(base.withPathValue(fieldPath, condition.Condition).
-			withField(cmnvalue.ConditionValueField(fieldPath)).
-			asCommand(condition.RunsCommand()))
+			withField(cmnvalue.ConditionValueField(fieldPath)))
 		evalPath := fmt.Sprintf("%s[%d].eval", path, i)
-		w.add(base.withPathValue(evalPath, condition.Eval).withField(cmnvalue.ConditionEvalField(evalPath)).asCommand(true))
+		w.add(base.withPathValue(evalPath, condition.Eval).withField(cmnvalue.ConditionEvalField(evalPath)))
 		w.addNumericExpected(fmt.Sprintf("%s[%d].expected", path, i), condition.Expected, base)
 		for j, expected := range condition.ExpectedAny {
 			w.addNumericExpected(fmt.Sprintf("%s[%d].expected_any[%d]", path, i, j), expected, base)
@@ -412,8 +433,7 @@ func (w *referenceFieldWalker) walkContainer(path string, container *ir.Containe
 	for i, value := range container.Command {
 		fieldPath := fmt.Sprintf("%s.command[%d]", path, i)
 		w.add(base.withPathValue(fieldPath, value).
-			withField(cmnvalue.DirectCommandField(fieldPath, cmnvalue.CommandContext{Target: cmnvalue.CommandTargetDocker})).
-			asCommand(true))
+			withField(cmnvalue.DirectCommandField(fieldPath, cmnvalue.CommandContext{Target: cmnvalue.CommandTargetDocker})))
 	}
 	for i, value := range container.Shell {
 		fieldPath := fmt.Sprintf("%s.shell[%d]", path, i)
@@ -526,16 +546,4 @@ func (f ReferenceField) withField(field cmnvalue.Field) ReferenceField {
 func (f ReferenceField) withNoticePath(path string) ReferenceField {
 	f.noticePath = path
 	return f
-}
-
-func (f ReferenceField) asCommand(runs bool) ReferenceField {
-	f.runsCommand = runs
-	return f
-}
-
-// runsAsCommand reports whether Dagu runs the resolved text of the field as a
-// command or a script, or gives it to a shell or another interpreter, so text
-// inserted into it can act as code.
-func (f ReferenceField) runsAsCommand() bool {
-	return f.runsCommand || f.Field.ReachesShell()
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -70,6 +70,7 @@ func (c *Config) protectedPaths() []namedPath {
 		{"paths.workspaces_dir", p.WorkspacesDir},
 		{"paths.views_dir", p.ViewsDir},
 		{"paths.calendars_dir", p.CalendarsDir},
+		{"paths.a2a_dir", p.A2ADir},
 		{"paths.admin_logs_dir", p.AdminLogsDir},
 		{"paths.tools_dir", p.ToolsDir},
 		{"paths.executable", p.Executable},

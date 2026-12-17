@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -47,10 +47,14 @@ import { Textarea } from '@/components/ui/textarea';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   useCanManageProfiles,
-  useCanWriteForWorkspace,
+  useCanWriteWorkspaceSettings,
   useIsAdmin,
 } from '@/contexts/AuthContext';
-import { useProjectRole, useRequestProject } from '@/contexts/ProjectContext';
+import {
+  useProjectLabel,
+  useProjectRole,
+  useRequestProject,
+} from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
@@ -360,6 +364,7 @@ export default function ProfilesPage(): React.ReactNode {
   const canManageProfiles = useCanManageProfiles();
   const canManageProtectedProfiles = useIsAdmin();
   const projectRole = useProjectRole();
+  const projectLabel = useProjectLabel();
   const project = useRequestProject();
   // The defaults of a project other than the default one take its developer
   // role; otherwise those of the server take an admin.
@@ -370,7 +375,7 @@ export default function ProfilesPage(): React.ReactNode {
   const selectedWorkspaceName = workspaceNameForSelection(
     appBarContext.workspaceSelection
   );
-  const canManageWorkspaceDefaults = useCanWriteForWorkspace(
+  const canManageWorkspaceDefaults = useCanWriteWorkspaceSettings(
     selectedWorkspaceName
   );
 
@@ -681,11 +686,18 @@ export default function ProfilesPage(): React.ReactNode {
           <I18nText text={'Profiles & Secrets'} />
         </h1>
         <p className="text-sm text-muted-foreground">
-          <I18nText
-            text={
-              'Manage environment profiles and individual secret references used by runs.'
-            }
-          />
+          {projectLabel ? (
+            <I18nText
+              text="Manage the environment profiles and secret references that runs in the {project} project use."
+              values={{ project: projectLabel }}
+            />
+          ) : (
+            <I18nText
+              text={
+                'Manage environment profiles and individual secret references used by runs.'
+              }
+            />
+          )}
         </p>
       </div>
 

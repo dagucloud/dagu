@@ -631,6 +631,10 @@ projects:
   bytes, and reports a gap when any project lost events. The `cursor` is a
   digest of every project's cursor, so its size does not grow with the
   number of projects.
+- The scheduled DAGs and queues of every project are read at most once a
+  minute and listed together, in protocol 2's order and limits, with a
+  count of all. A queue defined in `config.yaml` is listed once, with the
+  runs of every project.
 - A server that turns projects on starts each project at its newest event
   and reports a gap from its last protocol 2 report. A project created later
   is read from its oldest event.

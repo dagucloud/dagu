@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest
@@ -14,10 +14,10 @@ import (
 // c start in the case invalid (Spec 101): a child that resolve cannot find
 // before the run, and every source of the fail-closed rule in a child it
 // finds. resolve returns the child DAG of a name as its run would load it.
-// A child takes no mocks and no real, so no field of the case handles its
-// sources. dag is the tested DAG of c.
+// A child step is handled only by the case's children entry for the calling
+// step. dag is the tested DAG of c.
 func CheckRealChildren(dag *ir.DAG, c Case, resolve func(name string) (*ir.DAG, error)) []Finding {
-	var findings []Finding
+	entries, findings := checkChildKeys(dag, c)
 	for _, t := range indexSteps(dag).all {
 		if !c.runsReal(t) || !startsChildRun(*t.step) {
 			continue
@@ -26,10 +26,14 @@ func CheckRealChildren(dag *ir.DAG, c Case, resolve func(name string) (*ir.DAG, 
 		if t.handler == "" {
 			label = "step " + label
 		}
+		cc, hasEntry := entries[t.step]
 		name := t.step.SubDAG.Name
 		if strings.Contains(name, "$") {
-			findings = append(findings, Finding{Source: label, Message: fmt.Sprintf(
-				"Step %q runs child DAG %s, which is known only during the run, so the step needs a mock.", t.label, name)})
+			message := fmt.Sprintf("Step %q runs child DAG %s, which is known only during the run, so the step needs a mock.", t.label, name)
+			if hasEntry {
+				message = fmt.Sprintf("Field children.%s names step %q, whose child DAG %s is known only during the run.", cc.key, t.label, name)
+			}
+			findings = append(findings, Finding{Source: label, Message: message})
 			continue
 		}
 		child, err := resolve(name)
@@ -39,13 +43,34 @@ func CheckRealChildren(dag *ir.DAG, c Case, resolve func(name string) (*ir.DAG, 
 			continue
 		}
 		check := checker{child: fmt.Sprintf("In child DAG %q, which step %q runs for real, ", name, t.label)}
-		check.checkDAG(child, Handling{}, true)
-		for _, f := range check.findings {
-			message := strings.TrimSuffix(f.Message, ".") + fmt.Sprintf("; mock step %q instead.", t.label)
-			findings = append(findings, Finding{Source: label + ", child " + name + ", " + f.Source, Message: message})
+		handling := Handling{}
+		if hasEntry {
+			key := "children." + cc.key
+			_, errs := BuildChildScripts(child, cc.ChildCase)
+			findings = append(findings, childFindings(key, errs)...)
+			findings = append(findings, checkGrandchildren(key, t.label, child)...)
+			handling = childHandling(child, cc.ChildCase)
+			check.mocks, check.real = handling.Mocks, toSet(handling.Real)
+		}
+		check.checkDAG(child, handling, true)
+		for i, f := range check.findings {
+			findings = append(findings, Finding{Source: label + ", child " + name + ", " + f.Source, Message: childFix(f.Message, t.label, cc.key, check.sources[i].kind)})
 		}
 	}
 	return findings
+}
+
+// childFix ends a finding of a child DAG with how the case handles it: the
+// parent step takes a mock, or, for a source a child config can handle, the
+// child step takes a mock or runs for real.
+func childFix(message, step, key string, kind sourceKind) string {
+	message = strings.TrimSuffix(message, ".")
+	switch {
+	case key == "", kind == sourceParam, kind == sourceSecret, kind == sourceDAGPrecondition, kind == sourceWait:
+		return message + fmt.Sprintf("; mock step %q instead.", step)
+	default:
+		return message + fmt.Sprintf("; mock it under children.%s.mocks, run it for real under children.%s.real, or mock step %q instead.", key, key, step)
+	}
 }
 
 // runsReal reports whether the case runs the step or handler for real.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ssh
@@ -189,7 +189,7 @@ var bastionSchema = &jsonschema.Schema{
 		"host":       {Type: "string", Description: "Bastion host address"},
 		"port":       portValueSchema("Bastion SSH port"),
 		"user":       {Type: "string", Description: "Bastion SSH username"},
-		"key":        credentialSchema("Bastion private key: a path, {file: <path>}, or {secret: <ref>}"),
+		"key":        credentialSchema("Bastion private key, or the public key of a key in ssh-agent: a path, {file: <path>}, or {secret: <ref>}. With neither key nor password, the default keys in ~/.ssh and the keys in ssh-agent are offered"),
 		"password":   credentialSchema("Bastion SSH password: a string or {secret: <ref>}"),
 		"passphrase": credentialSchema("Passphrase of the bastion's encrypted key: a string or {secret: <ref>}"),
 	},
@@ -203,7 +203,7 @@ var configSchema = &jsonschema.Schema{
 		"host":            {Type: "string", Description: "SSH hostname"},
 		"ip":              {Type: "string", Description: "SSH host IP (alias for host)"},
 		"port":            portValueSchema("SSH port"),
-		"key":             credentialSchema("Private key: a path, {file: <path>}, or {secret: <ref>}"),
+		"key":             credentialSchema("Private key, or the public key of a key in ssh-agent: a path, {file: <path>}, or {secret: <ref>}. With neither key nor password, the default keys in ~/.ssh and the keys in ssh-agent are offered"),
 		"password":        credentialSchema("SSH password: a string or {secret: <ref>}"),
 		"passphrase":      credentialSchema("Passphrase of an encrypted key: a string or {secret: <ref>}"),
 		"strict_host_key": {Type: "boolean", Description: "Enable strict host key checking"},
@@ -223,7 +223,7 @@ var sftpConfigSchema = &jsonschema.Schema{
 		"host":            {Type: "string", Description: "SSH hostname"},
 		"ip":              {Type: "string", Description: "SSH host IP (alias for host)"},
 		"port":            portValueSchema("SSH port"),
-		"key":             credentialSchema("Private key: a path, {file: <path>}, or {secret: <ref>}"),
+		"key":             credentialSchema("Private key, or the public key of a key in ssh-agent: a path, {file: <path>}, or {secret: <ref>}. With neither key nor password, the default keys in ~/.ssh and the keys in ssh-agent are offered"),
 		"password":        credentialSchema("SSH password: a string or {secret: <ref>}"),
 		"passphrase":      credentialSchema("Passphrase of an encrypted key: a string or {secret: <ref>}"),
 		"strict_host_key": {Type: "boolean", Description: "Enable strict host key checking"},

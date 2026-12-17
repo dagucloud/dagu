@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -8,12 +8,34 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
 	"github.com/dagucloud/dagu/v2/internal/project"
 )
+
+// shareKeysWithAll gives the project name a connection on each shared key
+// that is shared with all projects. It does nothing while connections are
+// off or no app was ever stored.
+func shareKeysWithAll(ctx context.Context, cfg *config.Config, registry project.Registry, name string, held func() error) error {
+	if !cfg.ConnectionsEnabled || !cfg.ProjectsEnabled {
+		return nil
+	}
+	stores := NewServerStores(cfg)
+	if col, ok := stores.backend.Collection(persis.CollectionOAuthApps).(*Collection); ok {
+		if _, err := os.Stat(col.dir); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+	conns, err := stores.projectConnectionStore(registry)
+	if err != nil {
+		return err
+	}
+	return conns.shareAllWith(ctx, name, held)
+}
 
 // projectDirPermission is the mode of a DAG directory that create makes.
 const projectDirPermission = 0o750
@@ -25,7 +47,8 @@ const projectDirPermission = 0o750
 // would be or contain a protected path, and with one wrapping
 // project.ErrStateDirTaken while a state directory of the name records
 // another project, and with project.ErrLifecycleBusy while another create
-// or delete runs.
+// or delete runs. The project gets a connection on each shared key that is
+// shared with all projects (Spec 093).
 func CreateProject(ctx context.Context, cfg *config.Config, registry project.Registry, in project.CreateInput) (project.Project, error) {
 	var created project.Project
 	err := withLifecycleLock(ctx, cfg, func(held func() error) error {
@@ -91,6 +114,13 @@ func createProject(
 	if err == nil {
 		err = prepareProjectDirs(paths.DAGsDir, unrecorded, created)
 	}
+	if err == nil {
+		err = shareKeysWithAll(ctx, cfg, registry, created.Name, held)
+		if err != nil {
+			// Only the records this create wrote go; a restore's stay.
+			err = errors.Join(err, removeProjectRecords(unrecorded, created))
+		}
+	}
 	if err != nil {
 		// The entry goes by its own ID, so no project made since under
 		// the name is touched.
@@ -112,11 +142,18 @@ func prepareProjectDirs(dagsDir string, recordDirs []string, p project.Project) 
 	record := projectrecord.Record{ID: p.ID, Name: p.Name}
 	for i, dir := range recordDirs {
 		if err := projectrecord.Write(dir, record); err != nil {
-			for _, written := range recordDirs[:i] {
-				err = errors.Join(err, projectrecord.Remove(written, record))
-			}
-			return err
+			return errors.Join(err, removeProjectRecords(recordDirs[:i], p))
 		}
 	}
 	return nil
+}
+
+// removeProjectRecords removes the record of p from each of dirs.
+func removeProjectRecords(dirs []string, p project.Project) error {
+	record := projectrecord.Record{ID: p.ID, Name: p.Name}
+	var errs []error
+	for _, dir := range dirs {
+		errs = append(errs, projectrecord.Remove(dir, record))
+	}
+	return errors.Join(errs...)
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React, { createContext, useContext } from 'react';
@@ -42,6 +42,13 @@ export const ProjectContext = createContext<ProjectContextValue>({
 
 export function useProjects(): ProjectContextValue {
   return useContext(ProjectContext);
+}
+
+/** The display name of the selected project, or '' while projects are off. */
+export function useProjectLabel(): string {
+  const { enabled, projects, project } = useProjects();
+  if (!enabled) return '';
+  return findProject(projects, project)?.displayName || project;
 }
 
 const PageLeaveGuardContext = createContext<LeaveGuard>((leave) => leave());

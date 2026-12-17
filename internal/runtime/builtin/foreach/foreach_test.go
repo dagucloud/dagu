@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package foreach
@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -97,6 +95,16 @@ func TestSummarizeKeepsOnlyAMaskedRead(t *testing.T) {
 	require.Error(t, timedOut.err)
 	assert.NotErrorIs(t, timedOut.err, context.DeadlineExceeded)
 	assert.EqualError(t, timedOut.err, "all 1 item bodies failed; first error: deadline")
+
+	unsettled := errors.Join(context.DeadlineExceeded, runtimeexec.Unsettled(errors.New("unconfirmed press")))
+	unsettledOutcome := summarize([]itemResult{
+		{Status: ir.NodeFailed.String(), Error: "exit status 1"},
+		{Status: ir.NodeFailed.String(), Error: unsettled.Error(), err: unsettled},
+	}, nil)
+	require.Error(t, unsettledOutcome.err)
+	assert.True(t, runtimeexec.IsUnsettled(unsettledOutcome.err))
+	assert.NotErrorIs(t, unsettledOutcome.err, context.DeadlineExceeded)
+	assert.EqualError(t, unsettledOutcome.err, "all 2 item bodies failed; first error: exit status 1")
 }
 
 // A run without a log directory keeps body logs in a scratch directory that
@@ -124,26 +132,26 @@ func TestRunItemRemovesScratchLogDir(t *testing.T) {
 	assert.Empty(t, leftover, "the scratch log directory should be removed")
 }
 
-// abortingExecutor stands for a body step whose end stops the run.
-type abortingExecutor struct{}
-
-func (abortingExecutor) SetStdout(io.Writer)  {}
-func (abortingExecutor) SetStderr(io.Writer)  {}
-func (abortingExecutor) Kill(os.Signal) error { return nil }
-func (abortingExecutor) Run(context.Context) error {
-	return fmt.Errorf("end: %w", untrusted.ErrRunAborted)
-}
-
 // failingWriter refuses every write.
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
-// A failed write of the aggregate does not hide that a body stopped its run.
-func TestRunAbortedSurvivesFailedAggregate(t *testing.T) {
-	executorType := "test-foreach-run-aborted"
+// unsettledBodyExecutor stands for a body step that failed unsettled.
+type unsettledBodyExecutor struct{}
+
+func (unsettledBodyExecutor) SetStdout(io.Writer)  {}
+func (unsettledBodyExecutor) SetStderr(io.Writer)  {}
+func (unsettledBodyExecutor) Kill(os.Signal) error { return nil }
+func (unsettledBodyExecutor) Run(context.Context) error {
+	return runtimeexec.Unsettled(errors.New("unconfirmed press"))
+}
+
+// A failed write of the aggregate does not hide that a body failed unsettled.
+func TestUnsettledSurvivesFailedAggregate(t *testing.T) {
+	executorType := "test-foreach-unsettled"
 	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-		return abortingExecutor{}, nil
+		return unsettledBodyExecutor{}, nil
 	}, nil, registry.ExecutorCapabilities{})
 	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
 
@@ -151,14 +159,15 @@ func TestRunAbortedSurvivesFailedAggregate(t *testing.T) {
 		Name: "each",
 		Foreach: &ir.ForeachConfig{
 			Items: []any{"a"},
-			Steps: []ir.Step{{Name: "agent", ID: "agent", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}},
+			Steps: []ir.Step{{Name: "act", ID: "act", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}},
 		},
 	}}
 	e.SetStdout(failingWriter{})
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "", runtime.WithDAGRunLogDir(t.TempDir()))
 
 	err := e.Run(ctx)
-	require.ErrorIs(t, err, untrusted.ErrRunAborted)
+	require.Error(t, err)
+	assert.True(t, runtimeexec.IsUnsettled(err))
 	assert.ErrorContains(t, err, "disk full")
 }
 

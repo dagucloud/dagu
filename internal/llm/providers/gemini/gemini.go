@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package gemini provides an LLM provider implementation for Google's Gemini API.
@@ -22,7 +22,6 @@ const (
 	// Endpoint format: /models/{model}:generateContent
 	generateContentPath = "/models/%s:generateContent"
 	streamContentPath   = "/models/%s:streamGenerateContent"
-	streamPrefix        = "data: "
 )
 
 func init() {
@@ -513,12 +512,11 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		// Gemini streaming uses SSE format with "data: " prefix
-		if !strings.HasPrefix(line, streamPrefix) {
+		// Gemini streaming uses SSE format
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 
 		var chunk generateContentResponse
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
@@ -549,7 +547,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 
 			// Check for completion
 			if candidate.FinishReason != "" && candidate.FinishReason != "UNSPECIFIED" {
-				events <- llm.StreamEvent{Done: true, Usage: usage}
+				events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: candidate.FinishReason}
 				return
 			}
 		}

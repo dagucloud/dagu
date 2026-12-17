@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file_test
@@ -263,4 +263,31 @@ func TestLibraryDAGRepositorySymlinks(t *testing.T) {
 	assert.ElementsMatch(t, []string{"alias", sampleDAG}, names)
 	require.Len(t, issues, 1)
 	assert.Contains(t, issues[0], "escape")
+}
+
+// The a2a folder of a project's DAG directory holds publishing files that
+// the project's Git sync writes, so it is not a DAG folder there; in the
+// library it is an ordinary folder.
+func TestA2AFolderSkippedOnlyInProjects(t *testing.T) {
+	ctx := context.Background()
+	cfg, _ := libraryConfig(t, true)
+	cfg.DAGDiscovery.Recursive = true
+	stores := openProject(t, cfg, persisfile.NewServerStores(cfg), "weather")
+	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "a2a", "agent.yaml"))
+	writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "a2a", "shared.yaml"))
+
+	ids := func(repo *persis.DAGRepository) []string {
+		result, _, err := repo.List(ctx, persis.DAGListOptions{})
+		require.NoError(t, err)
+		var out []string
+		for _, item := range result.Items {
+			out = append(out, item.ID)
+		}
+		return out
+	}
+	assert.NotContains(t, ids(stores.DAGRepository), "agent")
+
+	repo, err := stores.LibraryDAGRepository()
+	require.NoError(t, err)
+	assert.Contains(t, ids(repo), "shared")
 }

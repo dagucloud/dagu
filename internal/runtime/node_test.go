@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -876,6 +876,38 @@ func TestNodeBuildSubDAGRuns(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 				assert.Len(t, runs, tt.expectCount)
+			}
+		})
+	}
+}
+
+func TestBuildSubDAGRunsPreservesLargeJSONIntegers(t *testing.T) {
+	t.Parallel()
+
+	for _, params := range []string{"", "ID=${ITEM}"} {
+		t.Run(params, func(t *testing.T) {
+			ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "test-run", "test.log")
+			env := runtime.GetEnv(ctx)
+			env.Scope = env.Scope.WithEntry("IDS", `[9007199254740992,9007199254740993]`, cmnvalue.EnvSourceStepEnv)
+			ctx = runtime.WithEnv(ctx, env)
+
+			subDAG := &ir.SubDAG{Name: "sub-dag", Params: params}
+			step := ir.Step{
+				Name:     "process-ids",
+				Parallel: &ir.ParallelConfig{Variable: "${IDS}"},
+				SubDAG:   subDAG,
+			}
+			runs, err := runtime.NewNode(step, runtime.NodeState{}).BuildSubDAGRuns(ctx, subDAG)
+			require.NoError(t, err)
+			require.Len(t, runs, 2, "distinct integer IDs must not coalesce into one child run")
+			assert.NotEqual(t, runs[0].DAGRunID, runs[1].DAGRunID)
+			for i, id := range []string{"9007199254740992", "9007199254740993"} {
+				if params == "" {
+					assert.Equal(t, id, runs[i].Params)
+				} else {
+					assert.Equal(t, "ID="+id, runs[i].Params)
+					assert.Equal(t, id, runs[i].ParallelItem)
+				}
 			}
 		})
 	}

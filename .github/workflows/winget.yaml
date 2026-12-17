@@ -133,7 +133,13 @@ jobs:
           if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ne $env:WINGETCREATE_SHA256) {
             throw "wingetcreate.exe does not match WINGETCREATE_SHA256."
           }
-          & $exe submit --no-open --prtitle "Dagu.Dagu version $version" $manifests.FullName
+          # winget-pkgs titles a package's first submission apart from an
+          # update; a failed lookup still submits, as an update.
+          Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/d/Dagu/Dagu" `
+            -Headers @{ Authorization = "Bearer $env:WINGET_CREATE_GITHUB_TOKEN" } `
+            -SkipHttpErrorCheck -StatusCodeVariable status | Out-Null
+          $title = if ($status -eq 404) { "New package: Dagu.Dagu version $version" } else { "Update: Dagu.Dagu to $version" }
+          & $exe submit --no-open --prtitle $title $manifests.FullName
           if ($LASTEXITCODE -ne 0) {
             throw "wingetcreate submit failed with exit code $LASTEXITCODE."
           }

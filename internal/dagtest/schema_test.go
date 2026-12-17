@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest
@@ -96,6 +96,11 @@ func TestSchemaRejects(t *testing.T) {
 		{name: "ParamNotScalar", yaml: "{params: {list: [a]}, cases: [" + valid + "]}"},
 		{name: "EnvNotMap", yaml: "{env: [A=1], cases: [" + valid + "]}"},
 		{name: "RealNotList", yaml: "{real: build, cases: [" + valid + "]}"},
+		{name: "ChildrenNotMap", yaml: "{cases: [{name: c, children: [call], expect: {status: succeeded}}]}"},
+		{name: "ChildNotMap", yaml: "{cases: [{name: c, children: {call: real}, expect: {status: succeeded}}]}"},
+		{name: "ChildDefaultMock", yaml: "{cases: [{name: c, children: {call: {default_mock: {}}}, expect: {status: succeeded}}]}"},
+		{name: "ChildUnknownMockField", yaml: "{cases: [{name: c, children: {call: {mocks: {a: {retries: 1}}}}, expect: {status: succeeded}}]}"},
+		{name: "ChildRealNotList", yaml: "{cases: [{name: c, children: {call: {real: a}}, expect: {status: succeeded}}]}"},
 		{name: "CaseNotMap", yaml: "{cases: [a case]}"},
 		{name: "ExitCodeNotInteger", yaml: `{mocks: {build: {exit_code: "0"}}, cases: [` + valid + "]}"},
 		{name: "StdoutNotString", yaml: "{mocks: {build: {stdout: 1}}, cases: [" + valid + "]}"},
@@ -146,6 +151,7 @@ func TestSchemaFields(t *testing.T) {
 	}{
 		{fileSpec{}, root},
 		{caseSpec{}, root.Definitions["case"]},
+		{childSpec{}, root.Definitions["childCase"]},
 		{resultSpec{}, root.Definitions["result"]},
 		{reviewSpec{}, root.Definitions["review"]},
 		{streamSpec{}, root.Definitions["stream"]},

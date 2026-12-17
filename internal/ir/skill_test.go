@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -17,7 +17,7 @@ func TestSkillEntries(t *testing.T) {
 	skills := func(names ...string) *LLMConfig {
 		cfg := &LLMConfig{}
 		for _, name := range names {
-			cfg.Skills = append(cfg.Skills, SkillEntry{Name: name, Body: name + " body"})
+			cfg.Skills = append(cfg.Skills, SkillEntry{Name: name, Description: name + " description"})
 		}
 		return cfg
 	}
@@ -36,7 +36,7 @@ func TestSkillEntries(t *testing.T) {
 	var names []string
 	for _, entry := range SkillEntries(dag, other) {
 		names = append(names, entry.Name)
-		assert.Equal(t, entry.Name+" body", entry.Body)
+		assert.Equal(t, entry.Name+" description", entry.Description)
 	}
 	assert.Equal(t, []string{"dag", "foreach", "handler", "local", "other", "step", "tone"}, names)
 	assert.Nil(t, SkillEntries(&DAG{Steps: []Step{{}}}, nil))

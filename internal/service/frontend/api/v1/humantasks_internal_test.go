@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -135,7 +135,7 @@ func TestHumanTaskInputMiddlewareParsesPushBackInput(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, response.Code)
 
 	rejected := humanTaskInputMiddleware("/api/v1")(
-		WithRemoteNode(nil, "/api/v1")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})),
+		withRemoteNode(nil, "/api/v1", nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})),
 	)
 	request = httptest.NewRequest(
 		http.MethodPost,
@@ -232,7 +232,7 @@ func TestHumanTaskInputMiddlewareRejectsOversizedBody(t *testing.T) {
 func TestHumanTaskInputMiddlewareValidatesBeforeRemoteProxy(t *testing.T) {
 	t.Parallel()
 	handler := humanTaskInputMiddleware("/api/v1")(
-		WithRemoteNode(nil, "/api/v1")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})),
+		withRemoteNode(nil, "/api/v1", nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})),
 	)
 	request := httptest.NewRequest(
 		http.MethodPost,

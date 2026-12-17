@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package gemini
@@ -749,4 +749,25 @@ func TestStreamResponse_Error(t *testing.T) {
 	assert.True(t, got[1].Done)
 	require.ErrorContains(t, got[1].Error, "upstream overloaded")
 	assert.True(t, llm.IsRetryable(got[1].Error))
+}
+
+func TestStreamResponse_PreservesFinishReason(t *testing.T) {
+	t.Parallel()
+
+	stream := "data: {\"candidates\":[{\"content\":{\"parts\":[],\"role\":\"model\"},\"finishReason\":\"MAX_TOKENS\"}]}\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var doneEvent *llm.StreamEvent
+	for event := range events {
+		require.NoError(t, event.Error)
+		if event.Done {
+			e := event
+			doneEvent = &e
+		}
+	}
+	require.NotNil(t, doneEvent)
+	assert.Equal(t, "MAX_TOKENS", doneEvent.FinishReason)
 }

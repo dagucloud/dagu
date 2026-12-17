@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package terminal_test
@@ -284,7 +284,9 @@ func closeTerminalConn(t *testing.T, conn *websocket.Conn) {
 	t.Helper()
 
 	err := conn.Close(websocket.StatusNormalClosure, "client closed")
-	if runtime.GOOS == "windows" && errors.Is(err, context.DeadlineExceeded) {
+	// Windows has no PTY, so the server may already have closed the socket
+	// because the shell did not start.
+	if runtime.GOOS == "windows" && (errors.Is(err, context.DeadlineExceeded) || websocket.CloseStatus(err) == websocket.StatusInternalError) {
 		return
 	}
 	require.NoError(t, err)

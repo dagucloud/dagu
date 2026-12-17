@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
@@ -29,12 +30,28 @@ type catalog struct {
 	entries []*indexv1.DAGIndexEntry
 	byStem  map[string]*indexv1.DAGIndexEntry
 	errors  []string
+	// conflictedStems holds the stems of the entries left out because
+	// another entry has the same file name or DAG name.
+	conflictedStems map[string]struct{}
 	// skippedLinks holds the stems of file symlinks that discovery passed
 	// over because they lead out of the DAG directory.
 	skippedLinks map[string]struct{}
 }
 
+// catalogKey names a store's catalog in a DAG lookup scope.
+type catalogKey struct {
+	store              *Store
+	includeSearchPaths bool
+}
+
+// loadCatalog lists the store's DAGs, once per DAG lookup scope of ctx.
 func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*catalog, error) {
+	return persis.SharedDAGLookup(ctx, catalogKey{store, includeSearchPaths}, func() (*catalog, error) {
+		return store.scanCatalog(ctx, includeSearchPaths)
+	})
+}
+
+func (store *Store) scanCatalog(ctx context.Context, includeSearchPaths bool) (*catalog, error) {
 	scannedAt := time.Now()
 	recorded, err := store.recordedInPlace(ctx)
 	if err != nil {
@@ -42,9 +59,11 @@ func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*
 	}
 	inPlace, inPlaceErrors := store.filesInPlace(recorded)
 	scan, err := Discover(store.baseDir, store.discoveryOptions(store.recursive))
-	// A project whose files run in place has DAGs before its DAG directory
-	// exists, as migration leaves it, and none while those files are absent.
-	if errors.Is(err, fs.ErrNotExist) && len(recorded) > 0 {
+	// A project's DAG directory may not exist: migration leaves a project
+	// whose files run in place without one, and a missing project has lost
+	// its own. Such a project has only its files that run in place, and no
+	// DAG while those are absent.
+	if errors.Is(err, fs.ErrNotExist) && store.project != nil {
 		scan, err = DiscoveryResult{}, nil
 	}
 	if err != nil {
@@ -68,6 +87,11 @@ func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*
 		}
 		for _, searchPath := range store.searchPaths[1:] {
 			altScan, err := Discover(searchPath, store.discoveryOptions(store.recursive))
+			// A search directory that does not exist, such as a library
+			// directory never created, holds no DAGs.
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -294,8 +318,9 @@ func (store *Store) resolvedBaseConfig() string {
 
 func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConflicts bool) *catalog {
 	result := &catalog{
-		byStem:       make(map[string]*indexv1.DAGIndexEntry),
-		skippedLinks: make(map[string]struct{}),
+		byStem:          make(map[string]*indexv1.DAGIndexEntry),
+		conflictedStems: make(map[string]struct{}),
+		skippedLinks:    make(map[string]struct{}),
 	}
 
 	stemGroups := make(map[string][]string)
@@ -337,6 +362,7 @@ func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConfl
 
 	for _, entry := range entries {
 		if _, excluded := conflicted[entry.FilePath]; excluded {
+			result.conflictedStems[entryStem(entry)] = struct{}{}
 			continue
 		}
 		result.entries = append(result.entries, entry)
@@ -358,6 +384,17 @@ func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConfl
 	}
 	sort.Strings(result.errors)
 	return result
+}
+
+// conflicted reports whether stem matches a stem of conflictedStems. The
+// match ignores case, since a file system may.
+func (c *catalog) conflicted(stem string) bool {
+	for name := range c.conflictedStems {
+		if strings.EqualFold(name, stem) {
+			return true
+		}
+	}
+	return false
 }
 
 func entryStem(entry *indexv1.DAGIndexEntry) string {

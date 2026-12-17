@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -396,7 +396,20 @@ describe('ContinuousPanel', () => {
     expect(second.length).toBeGreaterThan(0);
   });
 
-  it('lists the events of a bucket after a click on it', () => {
+  // A mouse release reaches the chart as a mouse event; a pen or a touch
+  // ends with a pointerup.
+  it.each([
+    [
+      'pen',
+      (svg: SVGElement, clientX: number) =>
+        fireEvent.pointerUp(svg, { clientX, pointerId: 1 }),
+    ],
+    [
+      'mouse',
+      (svg: SVGElement, clientX: number) =>
+        fireEvent.mouseUp(svg, { button: 0, clientX }),
+    ],
+  ])('lists the events of a bucket after a %s click on it', (type, release) => {
     h.responses = {
       [AVAIL]: availability,
       [SAMPLES]: samples(300),
@@ -406,8 +419,13 @@ describe('ContinuousPanel', () => {
     const svg = screen.getByTestId('continuous-chart').querySelector('svg')!;
     svg.getBoundingClientRect = () =>
       ({ left: 0, top: 0, width: 572, height: 96 }) as DOMRect;
-    fireEvent.pointerDown(svg, { clientX: plotEnd(svg), pointerId: 1 });
-    fireEvent.pointerUp(svg, { clientX: plotEnd(svg), pointerId: 1 });
+    fireEvent.pointerDown(svg, {
+      pointerType: type,
+      pointerId: 1,
+      button: 0,
+      clientX: plotEnd(svg),
+    });
+    release(svg, plotEnd(svg));
     const call = h.calls
       .filter((c) => c.path === EVENTS)
       .find((c) => c.query.from !== undefined)!;
@@ -503,6 +521,32 @@ describe('ContinuousPanel', () => {
       vi.advanceTimersByTime(1_000);
     });
     expect(keys().size).toBe(2);
+    expect(lastSamples().window).toHaveProperty('to');
+  });
+
+  // Chrome on Linux can give the moves of a mouse drag another pointer ID
+  // than its press: the chart follows the mouse events across the page, and
+  // the pan goes on outside it.
+  it('pans with a mouse drag that leaves the chart', () => {
+    h.responses = {
+      [AVAIL]: availability,
+      [SAMPLES]: samples(300),
+      [EVENTS]: events,
+    };
+    renderPanel();
+    const svg = screen.getByTestId('continuous-chart').querySelector('svg')!;
+    fireEvent.pointerDown(svg, {
+      pointerType: 'mouse',
+      pointerId: 1,
+      button: 0,
+      clientX: 300,
+    });
+    fireEvent.pointerLeave(svg, { pointerType: 'mouse', pointerId: 1 });
+    fireEvent.mouseMove(document.body, { clientX: 380, clientY: 400 });
+    fireEvent.mouseUp(document.body, { button: 0, clientX: 380 });
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
     expect(lastSamples().window).toHaveProperty('to');
   });
 

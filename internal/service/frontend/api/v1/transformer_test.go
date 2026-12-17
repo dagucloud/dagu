@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -192,6 +192,37 @@ func TestToDAGRunDetailsIncludesConnectionCause(t *testing.T) {
 
 	assert.Equal(t, &[]string{"work-google", "work-slack"}, details.Nodes[0].ConnectionCause)
 	assert.Nil(t, details.Nodes[1].ConnectionCause)
+}
+
+// A run's detail shows the connections of a step's mcp_servers and the
+// counts of its MCP calls, and leaves them out for a step without them.
+func TestToDAGRunDetailsIncludesMCPRecord(t *testing.T) {
+	t.Parallel()
+	details := ToDAGRunDetails(ir.DAGRunStatus{
+		Name: "test-dag", DAGRunID: "run-1",
+		Nodes: []*ir.Node{
+			{
+				Step: ir.Step{Name: "triage"},
+				MCPConnections: []ir.NodeMCPConnection{
+					{Name: "docs", Account: "ops@example.com", LastOutcome: "approval_required"},
+					{Name: "tracker", Failure: ir.ConnectionNeedsAttention},
+				},
+				MCPCalls:   3,
+				MCPRefused: 1,
+			},
+			{Step: ir.Step{Name: "copy"}},
+		},
+	})
+
+	assert.Equal(t, &[]openapi.NodeMCPConnection{
+		{Name: "docs", Account: ptrOf("ops@example.com"), LastOutcome: ptrOf("approval_required")},
+		{Name: "tracker", Failure: ptrOf(openapi.NodeMCPConnectionFailureNeedsAttention)},
+	}, details.Nodes[0].McpConnections)
+	assert.Equal(t, ptrOf(3), details.Nodes[0].McpCalls)
+	assert.Equal(t, ptrOf(1), details.Nodes[0].McpRefused)
+	assert.Nil(t, details.Nodes[1].McpConnections)
+	assert.Nil(t, details.Nodes[1].McpCalls)
+	assert.Nil(t, details.Nodes[1].McpRefused)
 }
 
 // A step's usage counts what the tools it ran reported, and names a tool

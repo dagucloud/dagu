@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec110_desktop_mode
@@ -163,8 +163,10 @@ func TestDesktopServiceProfileWithoutMarker(t *testing.T) {
 
 	service, _ := install.startDesktopService(t, env)
 
+	awaitAPI(t, service, port)
 	var h health
-	require.Equal(t, http.StatusOK, call(t, http.MethodGet, awaitAPI(t, service, port)+"/health", nil, &h))
+	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
+	require.Equal(t, http.StatusOK, send(t, socket, http.MethodGet, socketOrigin+"/api/v1/health", "", nil, &h))
 	assert.Equal(t, p.id(t), h.ProfileID)
 }
 

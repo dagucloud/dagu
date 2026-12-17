@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -23,7 +23,14 @@ vi.mock('@/hooks/useNavigationSections', () => ({
       {
         key: 'monitor',
         label: 'Monitor',
-        items: [{ to: '/audit-logs', text: 'Audit Logs', icon: null }],
+        items: [
+          {
+            to: '/event-logs',
+            text: 'Events',
+            icon: null,
+            subpages: [{ to: '/audit-logs', text: 'Audit Logs', icon: null }],
+          },
+        ],
       },
     ],
   }),
@@ -85,6 +92,30 @@ beforeEach(() => {
 });
 
 describe('CommandPalette', () => {
+  it('uses the desktop binding instead of Cmd+K after a remap', async () => {
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      paletteShortcut: {
+        keys: 'Meta+P',
+        label: '⌘P',
+        matches: (event: KeyboardEvent) => event.metaKey && event.key === 'p',
+      },
+    });
+    try {
+      renderPalette();
+      fireEvent.keyDown(window, { key: 'k', metaKey: true });
+      await loadLazy(() => import('../CommandPaletteDialog'));
+      expect(screen.queryByRole('combobox')).toBeNull();
+      fireEvent.keyDown(window, { key: 'p', metaKey: true });
+      expect(
+        await screen.findByRole('combobox', { name: 'Command palette' })
+      ).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('opens with Ctrl+K and jumps to a workflow', async () => {
     renderPalette();
 
@@ -103,6 +134,7 @@ describe('CommandPalette', () => {
     );
   });
 
+  // A page that the sidebar leaves to its hub page is still listed.
   it('filters pages and offers a content search for the query', async () => {
     renderPalette();
 
@@ -122,6 +154,30 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
       '/search?q=audit'
     );
+  });
+
+  // The workflows found for the text before stay listed while the server
+  // searches the new text, narrowed to it at once, so the list does not
+  // empty and refill as the text changes.
+  it('narrows the workflows it has to the text typed', async () => {
+    useQueryMock.mockReturnValue({
+      data: {
+        dags: [
+          { fileName: 'etl-daily.yaml', dag: { name: 'etl-daily' } },
+          { fileName: 'weekly-report.yaml', dag: { name: 'Weekly Report' } },
+        ],
+      },
+      isLoading: false,
+    });
+    renderPalette();
+
+    const input = await openPalette();
+    fireEvent.change(input, { target: { value: 'REP' } });
+
+    expect(screen.getByRole('option', { name: /Weekly Report/ })).toBeVisible();
+    expect(
+      screen.queryByRole('option', { name: /etl-daily/ })
+    ).not.toBeInTheDocument();
   });
 
   it('leaves Ctrl+K to the code editor when it has focus', () => {

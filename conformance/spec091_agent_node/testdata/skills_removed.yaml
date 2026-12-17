@@ -1,0 +1,14 @@
+working_dir: .
+labels: [workspace=ops]
+steps:
+  - id: remove
+    run: rm -r skills/review-guide
+  - id: review
+    depends: [remove]
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: quiet
+      skills: [review-guide]

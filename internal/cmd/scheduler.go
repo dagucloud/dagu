@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -103,6 +103,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	deps.BackfillStore = ctx.Persistence.BackfillStore
 	deps.WatchStore = ctx.Persistence.WatchStateStore
 	deps.DAGRunLeaseStore = ownLeases(ctx.Persistence.DAGRunLeaseStore, dispatch.ProjectScope{})
+	deps.LeaseReleases = ctx.Persistence.LeaseReleases
 	deps.DispatchTaskStore = ctx.Persistence.DispatchTaskStore
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
 	deps.LicenseManager = ctx.LicenseManager
@@ -155,8 +156,12 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
 		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+	managerOpts, err := projectManagerOptions(ctx.Config, p)
+	if err != nil {
+		return scheduler.Dependencies{}, err
+	}
 	deps.DAGRunManager = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
-		append(projectManagerOptions(ctx.Config, p), runtime.WithLatestStatusAllHistory())...)
+		append(managerOpts, runtime.WithLatestStatusAllHistory())...)
 	deps.DAGRepository = stores.DAGRepository
 	deps.DAGRunRepository = stores.DAGRunRepository
 	deps.QueueStore = stores.QueueStore
@@ -299,7 +304,7 @@ func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, ba
 		filedag.WithChangeMarker(changeMarker, 0),
 		filedag.WatchCalendars(ctx.Config.Paths.CalendarsDir),
 		filedag.SkipDirectories(ctx.Config.DAGDiscovery.SkipDirs),
-		filedag.SkipRoots(ctx.Config.DiscoverySkipRoots()),
+		filedag.SkipRoots(ctx.Config.DiscoverySkipRootsFor(dagsDir)),
 	}, extra...)
 	if watchers != nil {
 		opts = append(opts, filedag.WithWatcher(watchers.Watcher))
@@ -373,8 +378,8 @@ func runScheduler(ctx *Context, _ []string) error {
 
 	ctx.Context = ctx.withRunRegistry(ctx.Context)
 	schedulerCtx := ctx.WithEventSource(eventstore.SourceServiceScheduler)
-	startBrowserReaper(schedulerCtx, ctx.Config.Paths.DataDir, ctx.Persistence.DAGRunRepository)
 	projects := ctx.newProjectStoreCache()
+	startBrowserReaper(schedulerCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, projects))
 	scheduler, err := newScheduler(schedulerCtx, deps, projects)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)

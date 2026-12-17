@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,6 +73,7 @@ type DispatchTaskStore struct {
 	admissionActiveRunStore  dispatch.ActiveDistributedRunStore
 	lastReservationCleanupAt time.Time
 	index                    *dispatchTaskIndex
+	leaseReleased            atomic.Bool
 	transitionLock           func(context.Context, func(context.Context) error) error
 	// mu protects the in-memory index and serializes dispatch transitions;
 	// per-record CompareAndDelete provides cross-process safety.
@@ -199,7 +201,7 @@ func (idx *dispatchTaskIndex) addPending(rec *persis.Record, payload dispatchTas
 	if idx == nil || rec == nil {
 		return
 	}
-	entry := dispatchTaskIndexEntryFromRecord(rec, payload)
+	entry := idx.entryFromRecord(rec, payload)
 	if _, ok := idx.pending[rec.ID]; !ok {
 		idx.insertPendingID(rec.ID)
 	}
@@ -223,7 +225,7 @@ func (idx *dispatchTaskIndex) addClaim(rec *persis.Record, payload dispatchTaskP
 	if idx == nil || rec == nil {
 		return
 	}
-	idx.claims[rec.ID] = dispatchTaskIndexEntryFromRecord(rec, payload)
+	idx.claims[rec.ID] = idx.entryFromRecord(rec, payload)
 	idx.invalidateDerivedState()
 }
 
@@ -247,7 +249,7 @@ func (idx *dispatchTaskIndex) replacePendingWithClaim(pendingID string, claimRec
 		idx.removePendingID(pendingID)
 	}
 	if claimRec != nil {
-		idx.claims[claimRec.ID] = dispatchTaskIndexEntryFromRecord(claimRec, payload)
+		idx.claims[claimRec.ID] = idx.entryFromRecord(claimRec, payload)
 	}
 	idx.invalidateDerivedState()
 }
@@ -261,7 +263,7 @@ func (idx *dispatchTaskIndex) replaceClaimWithPending(claimID string, pendingRec
 		if _, ok := idx.pending[pendingRec.ID]; !ok {
 			idx.insertPendingID(pendingRec.ID)
 		}
-		idx.pending[pendingRec.ID] = dispatchTaskIndexEntryFromRecord(pendingRec, payload)
+		idx.pending[pendingRec.ID] = idx.entryFromRecord(pendingRec, payload)
 	}
 	idx.invalidateDerivedState()
 }
@@ -363,7 +365,7 @@ func (idx *dispatchTaskIndex) hasNoMatch(key string) bool {
 	return ok
 }
 
-func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPayload) dispatchTaskIndexEntry {
+func (idx *dispatchTaskIndex) entryFromRecord(rec *persis.Record, payload dispatchTaskPayload) dispatchTaskIndexEntry {
 	entry := dispatchTaskIndexEntry{
 		id:           rec.ID,
 		taskFileName: payload.TaskFileName,
@@ -539,7 +541,7 @@ func (s *DispatchTaskStore) buildDispatchIndex(ctx context.Context) (*dispatchTa
 		if err != nil {
 			return nil, err
 		}
-		idx.pending[rec.ID] = dispatchTaskIndexEntryFromRecord(rec, payload)
+		idx.pending[rec.ID] = idx.entryFromRecord(rec, payload)
 	}
 	idx.rebuildPendingIDs()
 
@@ -552,9 +554,15 @@ func (s *DispatchTaskStore) buildDispatchIndex(ctx context.Context) (*dispatchTa
 		if err != nil {
 			return nil, err
 		}
-		idx.claims[rec.ID] = dispatchTaskIndexEntryFromRecord(rec, payload)
+		idx.claims[rec.ID] = idx.entryFromRecord(rec, payload)
 	}
 	return idx, nil
+}
+
+// NotifyLeaseRelease asks the next index reader to recheck reservations that
+// another process may have claimed and finished since the last queue pass.
+func (s *DispatchTaskStore) NotifyLeaseRelease() {
+	s.leaseReleased.Store(true)
 }
 
 func (s *DispatchTaskStore) reconcileDispatchIndexIDsIfDue(ctx context.Context, now time.Time) (bool, error) {
@@ -563,6 +571,11 @@ func (s *DispatchTaskStore) reconcileDispatchIndexIDsIfDue(ctx context.Context, 
 			return false, err
 		}
 		return true, nil
+	}
+	// An empty index has no stale reservations. Mark a nonempty index due
+	// so a failed read will be retried by the next reader.
+	if s.leaseReleased.Swap(false) && (len(s.index.pending) > 0 || len(s.index.claims) > 0) {
+		s.index.reconciledAt = time.Time{}
 	}
 	if !s.index.reconcileDue(now) {
 		return false, nil
@@ -759,19 +772,23 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 
 		var claimed *dispatch.ClaimedDispatchTask
 		var stale bool
+		// The closure captures these fields, not claim: a claim larger than
+		// the closure's by-value limit would move to the heap on every call,
+		// an idle one included.
+		workerID, pollerID, owner := claim.WorkerID, claim.PollerID, claim.Owner
 		transition := func(lockCtx context.Context) error {
 			claimToken := uuid.NewString()
 			claimedAt := time.Now().UTC()
-			task, err := applyDispatchTaskClaim(payload.Task, claim.Owner, claimToken)
+			task, err := applyDispatchTaskClaim(payload.Task, owner, claimToken)
 			if err != nil {
 				return err
 			}
 			payload.Task = task
 			payload.ClaimToken = claimToken
 			payload.ClaimedAt = claimedAt.UnixMilli()
-			payload.WorkerID = claim.WorkerID
-			payload.PollerID = claim.PollerID
-			payload.Owner = claim.Owner
+			payload.WorkerID = workerID
+			payload.PollerID = pollerID
+			payload.Owner = owner
 
 			claimRec, err := s.newDispatchRecord(claimDispatchRecordID(claimToken), payload, rec.CreatedAt, claimedAt)
 			if err != nil {
@@ -795,9 +812,9 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 				Task:       cloneDispatchTask(task),
 				ClaimToken: claimToken,
 				ClaimedAt:  claimedAt,
-				WorkerID:   claim.WorkerID,
-				PollerID:   claim.PollerID,
-				Owner:      claim.Owner,
+				WorkerID:   workerID,
+				PollerID:   pollerID,
+				Owner:      owner,
 			}
 			return nil
 		}
@@ -1016,35 +1033,49 @@ func (s *DispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, a
 	return false, nil
 }
 
-// HasProjectTask reports whether a pending, held, or claimed task starts or
-// retries a run of the project with the given ID, a run of its library
-// DAGs included. It reads the shared records, as
+// ProjectTask returns a pending, held, or claimed task that starts or
+// retries a run of the project with the given ID, a run of its library DAGs
+// included, or nil when there is none. It reads the shared records, as
 // [DispatchTaskStore.HasOutstandingAttemptUncached] does.
-func (s *DispatchTaskStore) HasProjectTask(ctx context.Context, projectID string) (bool, error) {
+func (s *DispatchTaskStore) ProjectTask(ctx context.Context, projectID string) (*dispatch.DispatchTask, error) {
 	if projectID == "" {
-		return false, nil
+		return nil, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if err := s.ensureDispatchIndex(ctx); err != nil {
-		return false, err
+		return nil, err
 	}
 	// A second pass sees a record the first missed while it moved between
 	// pending and claims.
 	for range 2 {
 		if _, err := s.reconcileDispatchIndexIDs(ctx, time.Now().UTC()); err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, entries := range []map[string]dispatchTaskIndexEntry{s.index.pending, s.index.claims} {
 			for _, entry := range entries {
-				if entry.project.ID == projectID {
-					return true, nil
+				if entry.project.ID != projectID {
+					continue
+				}
+				rec, err := s.col.Get(ctx, entry.id)
+				if errors.Is(err, persis.ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				payload, err := dispatchTaskPayloadFromRecord(rec)
+				if err != nil {
+					return nil, err
+				}
+				if payload.Task != nil {
+					return cloneDispatchTask(payload.Task), nil
 				}
 			}
 		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 func (s *DispatchTaskStore) indexedOutstandingAttempt(ctx context.Context, attemptKey string) (bool, error) {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -6,8 +6,6 @@ package cmd_test
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
@@ -66,32 +64,6 @@ func TestConfigCommand(t *testing.T) {
 		assert.Contains(t, out, th.Config.Paths.ToolsDir)
 	})
 
-	t.Run("ShowsUntrustedDefaults", func(t *testing.T) {
-		out := runConfigCmd(t)
-		assert.Contains(t, out, "Untrusted (key, value that applies, source):")
-		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+\(on\)\s+not set$`, out)
-		assert.Regexp(t, `(?m)^\s+untrusted\.uid:\s+\(none\)\s+not set$`, out)
-		assert.Regexp(t, `(?m)^\s+untrusted\.gid:\s+\(none\)\s+not set$`, out)
-	})
-
-	t.Run("ShowsUntrustedFromFile", func(t *testing.T) {
-		file := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(file, []byte("untrusted:\n  isolation: off\n"), 0o600))
-
-		out := runConfigCmd(t, "--config", file)
-		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+off\s+file$`, out)
-		assert.Regexp(t, `(?m)^\s+untrusted\.uid:\s+\(none\)\s+not set$`, out)
-	})
-
-	// The file sets the default value: the source is the file.
-	t.Run("ShowsUntrustedIsolationOnFromFile", func(t *testing.T) {
-		file := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(file, []byte("untrusted:\n  isolation: on\n"), 0o600))
-
-		out := runConfigCmd(t, "--config", file)
-		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+on\s+file$`, out)
-	})
-
 	t.Run("ValuesTable", func(t *testing.T) {
 		t.Setenv("DAGU_HOST", "0.0.0.0")
 
@@ -100,6 +72,9 @@ func TestConfigCommand(t *testing.T) {
 		assert.Regexp(t, `(?m)^host\s+0\.0\.0\.0\s+env:DAGU_HOST$`, out)
 		assert.Regexp(t, `(?m)^agent_tools\.max_tools\s+64\s+default$`, out)
 		assert.Regexp(t, `(?m)^agent_tools\.tool_result_max_bytes\s+524288\s+default$`, out)
+		assert.Regexp(t, `(?m)^ai\.models_refresh_hours\s+24\s+default$`, out)
+		assert.Regexp(t, `(?m)^ai\.models_timeout_sec\s+20\s+default$`, out)
+		assert.Regexp(t, `(?m)^ai\.require_connections\s+false\s+default$`, out)
 		assert.NotContains(t, out, "DAGs directory:")
 	})
 

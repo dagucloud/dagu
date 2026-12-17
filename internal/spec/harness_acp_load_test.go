@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -62,6 +62,9 @@ harness:
   provider: claude
   model: sonnet
   acp_permission: allow
+  session: base
+  session_config:
+    - model: big
 steps:
   - action: harness.run
     with:
@@ -78,10 +81,12 @@ steps:
 	require.Equal(t, "remote", remote["provider"])
 	require.Equal(t, "allow", remote["acp_permission"])
 	require.NotContains(t, remote, "model")
+	require.NotContains(t, remote, "session")
+	require.Equal(t, []any{map[string]any{"model": "big"}}, remote["session_config"])
 	templated := dag.Steps[1].ExecutorConfig
 	require.Equal(t, "${PROVIDER}", templated.Config["provider"])
 	require.Equal(t, "allow", templated.Config["acp_permission"])
-	require.Equal(t, []string{"acp_permission", "model"}, templated.Metadata[ir.HarnessInheritedOptionsKey])
+	require.Equal(t, []string{"acp_permission", "model", "session", "session_config"}, templated.Metadata[ir.HarnessInheritedOptionsKey])
 	require.NotContains(t, dag.Steps[0].ExecutorConfig.Metadata, ir.HarnessInheritedOptionsKey)
 }
 

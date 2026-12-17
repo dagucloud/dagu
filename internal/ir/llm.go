@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -140,7 +140,7 @@ type LLMConfig struct {
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
 	// ToolEntries lists the tool entries in the order written.
 	ToolEntries []ToolEntry `json:"toolEntries,omitempty"`
-	// Skills lists the skills offered to the model, each with its body.
+	// Skills lists the skills offered to the model.
 	Skills []SkillEntry `json:"skills,omitempty"`
 	// MaxTools limits the number of tools of the effective catalog. Nil
 	// means the limit of the configuration of the process.
@@ -168,6 +168,50 @@ type LLMConfig struct {
 	// MaxFileChars bounds the text of all the Files together, in
 	// characters. Default is DefaultMaxFileChars.
 	MaxFileChars *int `json:"maxFileChars,omitempty"`
+	// MCPServers are the MCP servers of a chat.completion step, in the
+	// order written (Spec 095 "One Key"). Empty, not nil, when the key
+	// holds an empty list, which the snapshot keeps.
+	MCPServers []MCPServer `json:"mcpServers,omitzero"`
+}
+
+// MCPServer is an entry of mcp_servers: one that names an mcp connection,
+// or an inline entry, which names the server in the DAG file (Spec 090
+// "MCP servers").
+type MCPServer struct {
+	// Connection names the mcp connection. It is empty in an inline entry.
+	Connection string `json:"connection,omitempty"`
+	// Name names the server of an inline entry.
+	Name string `json:"name,omitempty"`
+	// URL is the server's URL of an inline entry, as written: it can hold
+	// a reference, which the step resolves when it starts.
+	URL string `json:"url,omitempty"`
+	// Headers are the headers of an inline entry, keyed by lower-case
+	// name, with their values as written.
+	Headers map[string]string `json:"headers,omitempty"`
+	// Tools are the tools that the step offers. Nil offers every tool of
+	// the server's catalog, and an empty list offers none.
+	Tools []string `json:"tools"`
+	// Unattended are the tools that run without a person.
+	Unattended []string `json:"unattended,omitempty"`
+}
+
+// Inline reports whether s is an inline entry.
+func (s MCPServer) Inline() bool { return s.URL != "" }
+
+// ServerName returns the name of the server: its connection, or the name
+// of an inline entry.
+func (s MCPServer) ServerName() string {
+	if s.Inline() {
+		return s.Name
+	}
+	return s.Connection
+}
+
+// ToolName returns the name that the MCP gateway gives tool, a tool of the
+// server: <server>__<tool>, with each character outside [A-Za-z0-9_-]
+// replaced by an underscore (Spec 095 "Tool Names").
+func (s MCPServer) ToolName(tool string) string {
+	return toolName(s.ServerName() + "__" + tool)
 }
 
 // DefaultMaxFileChars bounds the text of a chat step's files when the step

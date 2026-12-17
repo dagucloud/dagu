@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '@/api/v1/schema';
@@ -234,6 +234,10 @@ export function AuditEntryDetailsDrawer({
                 fields={[
                   { label: 'Username', value: entry.username },
                   { label: 'User ID', value: entry.userId },
+                  // Only entries of actions in a project have one.
+                  ...(entry.project
+                    ? [{ label: 'Project', value: entry.project }]
+                    : []),
                   { label: 'Workspace', value: entry.workspace },
                   { label: 'IP address', value: entry.ipAddress },
                   { label: 'Credential type', value: entry.credentialType },

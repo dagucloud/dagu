@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler_test
@@ -453,18 +453,11 @@ func TestQueueProcessorWaitsForConnectionConsumerWorker(t *testing.T) {
 // A run of a DAG whose chat.completion or harness.run step uses a model
 // connection waits while only a worker of an older release, which runs
 // every other consumer but not model, is ready, and goes to a worker of
-// this release (Spec 094 "Version Check"). An untrusted harness step takes
-// the DAG's llm.connection, which a provider that is a reference does only
-// when it resolves, so its DAG declares no connection. A CLI whose adapter
-// is not implemented yet fails at set-up on that worker.
+// this release (Spec 094 "Version Check"). A CLI whose adapter is not
+// implemented yet fails at set-up on that worker.
 func TestQueueProcessorModelConnectionRun(t *testing.T) {
 	t.Parallel()
 
-	untrustedHarness := func(dag *ir.DAG, provider string) {
-		dag.LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
-		dag.Steps[0].Untrusted = true
-		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": provider}}
-	}
 	for name, useConnection := range map[string]func(*ir.DAG){
 		"Chat": func(dag *ir.DAG) {
 			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: ir.ExecutorTypeChat}
@@ -472,10 +465,11 @@ func TestQueueProcessorModelConnectionRun(t *testing.T) {
 			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
 		},
 		"Harness": func(dag *ir.DAG) {
-			untrustedHarness(dag, "opencode")
+			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{
+				"provider": "opencode", "connection": "anthropic-main", "model": "claude-sonnet-4-6",
+			}}
 			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
 		},
-		"HarnessProviderReference": func(dag *ir.DAG) { untrustedHarness(dag, "${CLI}") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -514,8 +508,8 @@ func TestQueueProcessorModelConnectionRun(t *testing.T) {
 // only workers that do not run that CLI's adapter are ready, such as those
 // of an earlier release, and goes only to a worker that reports the CLI's
 // consumer (Spec 094 "Version Check"). A worker that runs the claude adapter
-// alone gets no codex run, and one that runs the claude and codex adapters
-// gets no opencode run.
+// alone gets no codex run, one that runs the claude and codex adapters gets
+// no opencode run, and one that runs those three gets no pi run.
 func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 	t.Parallel()
 
@@ -525,8 +519,10 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 	}
 	for provider, olderConsumers := range map[string][]string{
 		"claude":   older,
-		"codex":    append(slices.Clone(older), spec.ConnectionConsumerModelClaude),
-		"opencode": append(slices.Clone(older), spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex),
+		"codex":    append(slices.Clone(older), "model.claude"),
+		"opencode": append(slices.Clone(older), "model.claude", "model.codex"),
+		"pi": append(slices.Clone(older), "model.claude", "model.codex",
+			"model.opencode"),
 	} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
@@ -534,9 +530,9 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
 			f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
 				scheduler.WithWorkerHeartbeatStore(heartbeats))
-			f.dag.LLM = &ir.LLMConfig{Connection: "model-main", Model: "m"}
-			f.dag.Steps[0].Untrusted = true
-			f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": provider}}
+			f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{
+				"provider": provider, "connection": "model-main", "model": "m",
+			}}
 			f.dag.Connections = []ir.ConnectionRef{{Name: "model-main"}}
 			f.enqueueRun("waiting-run", nil)
 			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
@@ -559,6 +555,46 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 			require.Equal(t, int32(1), dispatcher.callCount.Load())
 		})
 	}
+}
+
+// A run of a DAG with an agent.run step on a model connection waits under
+// the agent.run conditions while the only ready worker runs every other
+// consumer of the run but not agent.run, as a worker of an earlier release
+// does, and goes to a worker that runs agent.run (Spec 091).
+func TestQueueProcessorAgentRunWaitsForAgentRunWorker(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &queueConditionDispatcher{}
+	heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+	f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+		scheduler.WithWorkerHeartbeatStore(heartbeats))
+	f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{
+		"provider": "claude", "connection": "model-main", "model": "m",
+	}}
+	f.dag.Steps[0].AgentRun = &ir.AgentRun{Provider: "claude", Connection: "model-main", Model: "m", Prompt: "Review."}
+	f.dag.Connections = []ir.ConnectionRef{{Name: "model-main"}}
+	f.enqueueRun("waiting-run", nil)
+	older := slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+		return spec.IsAgentRunConsumer(consumer)
+	})
+	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+		ConnectionTokens: true, ConnectionConsumers: older,
+	}))
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	requireQueuedConditions(t, f.readStatus("waiting-run"),
+		expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoAgentRunWorkerRunnableMessage},
+		expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoAgentRunWorkerReadyMessage},
+	)
+	require.Zero(t, dispatcher.callCount.Load())
+
+	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+		ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	}))
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	require.Equal(t, int32(1), dispatcher.callCount.Load())
 }
 
 func TestQueueProcessorWaitsForFreshWorkerBeforeDispatch(t *testing.T) {
@@ -1701,9 +1737,11 @@ func (s *queueConditionDispatchTaskStore) HasOutstandingAttemptUncached(ctx cont
 	return s.HasOutstandingAttempt(ctx, attemptKey, 0)
 }
 
-func (*queueConditionDispatchTaskStore) HasProjectTask(context.Context, string) (bool, error) {
-	return false, nil
+func (*queueConditionDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+	return nil, nil
 }
+
+func (*queueConditionDispatchTaskStore) NotifyLeaseRelease() {}
 
 func (s *queueConditionDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil

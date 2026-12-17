@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -108,7 +108,14 @@ func deriveExternalSchemaParamDefs(root *jsonschema.Schema, defaults map[string]
 	return paramDefs, true
 }
 
+// errParamSchemaUnread is the error of params resolved against a schema that
+// the load did not read, as with WithoutSchemaFetch.
+var errParamSchemaUnread = errors.New("the params schema was not read, so params cannot be resolved against it")
+
 func resolveExternalSchemaEntries(plan *dagParamPlan, rawParams string, paramsList []string) ([]dagParamEntry, error) {
+	if plan.schema == nil {
+		return nil, errParamSchemaUnread
+	}
 	overridePairs, err := parseOverridePairs(rawParams, paramsList)
 	if err != nil {
 		return nil, err
@@ -131,6 +138,11 @@ func resolveExternalSchemaEntries(plan *dagParamPlan, rawParams string, paramsLi
 		if pair.Name == "" {
 			return nil, fmt.Errorf("positional parameters are not supported for schema-backed params")
 		}
+	}
+	if err := plan.rejectUndeclaredParams(overridePairs); err != nil {
+		return nil, err
+	}
+	for _, pair := range overridePairs {
 		value, err := coerceSchemaPairValue(pair.Name, pair.Value, plan.schemaProperties[pair.Name], true)
 		if err != nil {
 			return nil, err

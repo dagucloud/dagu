@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ChevronDown, ChevronUp, Maximize2, X } from 'lucide-react';
@@ -28,15 +28,22 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
+import { LogTabs } from './pages/event-logs/LogTabs';
 import { AppBarContext } from './contexts/AppBarContext';
 import {
   ProjectProvider,
   useProjects,
   useRequestProject,
 } from './contexts/ProjectContext';
+import { ProjectLinkGate } from './components/project/ProjectLinkGate';
 import { ProjectLinkSync } from './components/project/ProjectLinkSync';
-import { AuthProvider, useCanAccessGitSync } from './contexts/AuthContext';
-import { Config, ConfigContext } from './contexts/ConfigContext';
+import {
+  AuthProvider,
+  useCanAccessGitSync,
+  useCanManageAPIKeys,
+  useIsAdmin,
+} from './contexts/AuthContext';
+import { Config, ConfigContext, useConfig } from './contexts/ConfigContext';
 import { useHasFeature, useLicense } from './hooks/useLicense';
 import { SchemaProvider } from './contexts/SchemaContext';
 import { SearchStateProvider } from './contexts/SearchStateContext';
@@ -87,6 +94,12 @@ import { I18nText } from '@/i18n/I18nText';
 
 const AdministrationPage = React.lazy(() => import('./pages/administration'));
 const APIKeysPage = React.lazy(() => import('./pages/api-keys'));
+const ServiceAccountsPage = React.lazy(
+  () => import('./pages/service-accounts')
+);
+const ServiceAccountPage = React.lazy(
+  () => import('./pages/service-accounts/ServiceAccountPage')
+);
 const APIDocsPage = React.lazy(() => import('./pages/api-docs'));
 const ArtifactsPage = React.lazy(() => import('./pages/artifacts'));
 const AuditLogsPage = React.lazy(() => import('./pages/audit-logs'));
@@ -134,6 +147,8 @@ const MigrationReportPage = React.lazy(
 );
 const LibraryPage = React.lazy(() => import('./pages/library'));
 const LibraryDAGPage = React.lazy(() => import('./pages/library/dag'));
+const SkillsPage = React.lazy(() => import('./pages/skills'));
+const SkillPage = React.lazy(() => import('./pages/skills/skill'));
 const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
@@ -175,6 +190,7 @@ const STATIC_PAGE_TITLES = new Set([
   'Queues',
   'Remote Nodes',
   'Search',
+  'Service Accounts',
   'System Status',
   'Terminal',
   'Timeline',
@@ -305,6 +321,70 @@ function GitSyncElement({
   if (projectsOn && !loaded) return null;
   if (!canAccess) return <Navigate to="/" replace />;
   return children;
+}
+
+/**
+ * Adds the remote nodes kept on the server to the node selector, which
+ * otherwise offers those of the server configuration. Only an admin can
+ * list them, so nothing is read for anyone else.
+ */
+function RemoteNodeNames(): null {
+  const config = useConfig();
+  const isAdmin = useIsAdmin();
+  const { setRemoteNodes } = React.useContext(AppBarContext);
+
+  React.useEffect(() => {
+    if (!isAdmin || isDesktopSession()) {
+      return;
+    }
+
+    const fetchRemoteNodeNames = async () => {
+      try {
+        const token = getAuthToken();
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+        const response = await fetchWithTimeout(
+          `${config.apiURL}/remote-nodes?remoteNode=local`,
+          { headers }
+        );
+        if (!response.ok) return;
+        const data = await response.json();
+        const nodes: { name: string }[] = data.remoteNodes || [];
+        if (nodes.length > 0) {
+          const names = [
+            'local',
+            ...nodes.map((n: { name: string }) => n.name),
+          ];
+          setRemoteNodes([...new Set(names)]);
+        }
+      } catch {
+        // Silently fall back to template-provided nodes
+      }
+    };
+    fetchRemoteNodeNames();
+  }, [config.apiURL, isAdmin, setRemoteNodes]);
+
+  return null;
+}
+
+/**
+ * Guards the API keys and service accounts pages: admins, and while projects
+ * are on, managers of a project, who manage the keys and accounts limited to
+ * the projects they manage.
+ */
+function APIKeysElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement | null {
+  const { enabled: projectsOn, loaded } = useProjects();
+  const canManage = useCanManageAPIKeys();
+  if (canManage) return children;
+  // The roles in projects decide once the list answers.
+  if (projectsOn && !loaded) return null;
+  return <Navigate to="/" replace />;
 }
 
 type RoleElementProps = {
@@ -511,7 +591,7 @@ function LazyRoutes({
     <LazyRouteErrorBoundary>
       <React.Suspense fallback={<RouteFallback />}>
         <div className="contents" inert={overlay?.isOpen || undefined}>
-          {routes}
+          <ProjectLinkGate location={shown}>{routes}</ProjectLinkGate>
         </div>
       </React.Suspense>
     </LazyRouteErrorBoundary>
@@ -718,21 +798,23 @@ function WorkflowOverlayHost(): React.ReactElement | null {
             <LayoutChromeContext.Provider value={null}>
               <LazyRouteErrorBoundary>
                 <React.Suspense fallback={<RouteFallback />}>
-                  <Routes
-                    key={project}
-                    location={isOpen ? location : shown.panel}
-                  >
-                    <Route
-                      path="/dags/:fileName/:tab"
-                      element={<DAGDetails />}
-                    />
-                    <Route path="/dags/:fileName/" element={<DAGDetails />} />
-                    {/* From the click until the URL names the workflow. */}
-                    <Route
-                      path="*"
-                      element={<OverlayLoading target={overlay.target} />}
-                    />
-                  </Routes>
+                  <ProjectLinkGate location={isOpen ? location : shown.panel}>
+                    <Routes
+                      key={project}
+                      location={isOpen ? location : shown.panel}
+                    >
+                      <Route
+                        path="/dags/:fileName/:tab"
+                        element={<DAGDetails />}
+                      />
+                      <Route path="/dags/:fileName/" element={<DAGDetails />} />
+                      {/* From the click until the URL names the workflow. */}
+                      <Route
+                        path="*"
+                        element={<OverlayLoading target={overlay.target} />}
+                      />
+                    </Routes>
+                  </ProjectLinkGate>
                 </React.Suspense>
               </LazyRouteErrorBoundary>
             </LayoutChromeContext.Provider>
@@ -941,45 +1023,13 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
     ]
   );
 
-  // Fetch remote node names from the API on mount so the dropdown
-  // includes store-sourced nodes (not just config-sourced ones from the template).
   React.useEffect(() => {
-    if (!canFetchAuthenticatedResources || desktopSession) {
-      return;
-    }
-
-    const fetchRemoteNodeNames = async () => {
-      try {
-        const token = getAuthToken();
-        const headers: Record<string, string> = { Accept: 'application/json' };
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-        }
-        const response = await fetchWithTimeout(
-          `${config.apiURL}/remote-nodes?remoteNode=local`,
-          { headers }
-        );
-        if (!response.ok) return;
-        const data = await response.json();
-        const nodes: { name: string }[] = data.remoteNodes || [];
-        if (nodes.length > 0) {
-          const names = [
-            'local',
-            ...nodes.map((n: { name: string }) => n.name),
-          ];
-          setRemoteNodes([...new Set(names)]);
-        }
-      } catch {
-        // Silently fall back to template-provided nodes
-      }
-    };
-    fetchRemoteNodeNames();
-  }, [canFetchAuthenticatedResources, config.apiURL, desktopSession]);
-
-  React.useEffect(() => {
-    return addAuthSessionListener((change) => {
+    const unsubscribe = addAuthSessionListener((change) => {
       setAuthToken(change.token);
     });
+    // An external login can store its token before this effect subscribes.
+    setAuthToken(getAuthToken());
+    return unsubscribe;
   }, []);
 
   React.useEffect(() => {
@@ -1064,6 +1114,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
               initialLicense={initialConfig.license}
             >
               <AuthProvider>
+                <RemoteNodeNames />
                 <SearchStateProvider>
                   <SchemaProvider>
                     <ErrorModalProvider>
@@ -1233,6 +1284,14 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             }
                                           />
                                           <Route
+                                            path="/skills"
+                                            element={<SkillsPage />}
+                                          />
+                                          <Route
+                                            path="/skills/:name"
+                                            element={<SkillPage />}
+                                          />
+                                          <Route
                                             path="/artifacts"
                                             element={<ArtifactsPage />}
                                           />
@@ -1309,9 +1368,25 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/api-keys"
                                             element={
-                                              <AdminElement>
+                                              <APIKeysElement>
                                                 <APIKeysPage />
-                                              </AdminElement>
+                                              </APIKeysElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/service-accounts"
+                                            element={
+                                              <APIKeysElement>
+                                                <ServiceAccountsPage />
+                                              </APIKeysElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/service-accounts/:serviceAccountId"
+                                            element={
+                                              <APIKeysElement>
+                                                <ServiceAccountPage />
+                                              </APIKeysElement>
                                             }
                                           />
                                           <Route
@@ -1351,7 +1426,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/event-logs"
                                             element={
                                               <ManagerElement>
-                                                <EventLogsPage />
+                                                <LogTabs>
+                                                  <EventLogsPage />
+                                                </LogTabs>
                                               </ManagerElement>
                                             }
                                           />
@@ -1359,9 +1436,11 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/audit-logs"
                                             element={
                                               <ManagerElement>
-                                                <LicensedRoute feature="audit">
-                                                  <AuditLogsPage />
-                                                </LicensedRoute>
+                                                <LogTabs>
+                                                  <LicensedRoute feature="audit">
+                                                    <AuditLogsPage />
+                                                  </LicensedRoute>
+                                                </LogTabs>
                                               </ManagerElement>
                                             }
                                           />

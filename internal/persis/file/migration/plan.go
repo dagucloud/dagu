@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -32,6 +32,7 @@ func versionPlanner(
 		3: workspaceMovePlanner(cfg, sameFileSystem, held),
 		4: workspaceSettingsPlanner(cfg, held),
 		5: serverQueuesPlanner(cfg, held),
+		6: connectionsPlanner(cfg),
 	}
 	return func(ctx context.Context, version int) ([]move, error) {
 		plan, ok := planners[version]

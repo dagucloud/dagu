@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -12,9 +12,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -129,7 +131,17 @@ var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 // out. A directory or file that discovery cannot read is an error, so the
 // DAGs in it are not left unchecked.
 func (c *Context) dagFilesIn(dir string) ([]foundFile, error) {
-	scan, err := filedag.Discover(dir, dagDiscoveryOptions(c.Config))
+	opts := dagDiscoveryOptions(c.Config)
+	// Ownership is of files, so ask about a file the directory would hold.
+	owner, err := c.inProjectOf(filepath.Join(dir, ".dagu-owner-probe.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	// A project's Git sync writes publishing files to <dir>/a2a.
+	if owner.projectStores != nil && !strings.EqualFold(owner.project.Name, project.DefaultName) {
+		opts.SkipRoots = c.Config.DiscoverySkipRootsFor(owner.projectStores.Paths.DAGsDir)
+	}
+	scan, err := filedag.Discover(dir, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +195,9 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 		child, err := repository.GetDetails(c, call.dag, persis.DAGLoadOptions{AllowBuildErrors: true})
 		switch {
 		case errors.Is(err, persis.ErrDAGNotFound):
+			if elsewhere := c.childElsewhere(call, filepath.Dir(dag.Location), err); elsewhere != nil {
+				errs = append(errs, elsewhere)
+			}
 		case err != nil:
 			errs = append(errs, fmt.Errorf("step %s: child DAG %s: %w", call.step, call.dag, err))
 		case child.Location != "":
@@ -190,6 +205,78 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 		}
 	}
 	return files, errs
+}
+
+// childrenElsewhere returns the error of each child DAG that dag calls by
+// the path of another project's file, as childElsewhere does. It returns
+// nil while projects are off.
+func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
+	calls := slices.DeleteFunc(childDAGCalls(dag), func(call childDAGCall) bool {
+		return !strings.ContainsAny(call.dag, `/\`)
+	})
+	if !c.Config.ProjectsEnabled || len(calls) == 0 {
+		return nil
+	}
+	dir := filepath.Dir(dag.Location)
+	repository, err := c.dagRepository(dagRepositoryConfig{SearchPaths: []string{dir}})
+	if err != nil {
+		return []error{err}
+	}
+	var errs []error
+	for _, call := range calls {
+		_, err := repository.GetDetails(c, call.dag, persis.DAGLoadOptions{AllowBuildErrors: true})
+		if elsewhere := c.childElsewhere(call, dir, err); elsewhere != nil {
+			errs = append(errs, elsewhere)
+		}
+	}
+	return errs
+}
+
+// childElsewhere returns the error a run fails with when its step calls,
+// from the caller's directory callerDir, a child DAG by the path of
+// another project's file, which the project's lookup refused with
+// lookupErr. It returns nil for any other child, as a name, which the
+// project may yet have, or a file that exists nowhere yet.
+func (c *Context) childElsewhere(call childDAGCall, callerDir string, lookupErr error) error {
+	if !c.Config.ProjectsEnabled || !errors.Is(lookupErr, persis.ErrDAGNotFound) ||
+		!strings.ContainsAny(call.dag, `/\`) {
+		return nil
+	}
+	// A relative path is looked up from the caller's directory, then from
+	// its project's DAG directory, as the run looks it up.
+	file := dagFileIn(call.dag, callerDir)
+	if file == "" {
+		file = dagFileIn(call.dag, c.projectPaths().DAGsDir)
+	}
+	if file == "" {
+		return nil
+	}
+	owner, err := c.projectOf(file)
+	if err != nil || owner == "" || strings.EqualFold(owner, c.project.Name) {
+		return nil
+	}
+	return fmt.Errorf("step %s: child DAG %s: %w", call.step, call.dag, lookupErr)
+}
+
+// dagFileIn returns the existing DAG file that the path target names
+// relative to dir: target when it ends in .yaml or .yml, else target with
+// .yaml, then with .yml, as the lookup of a dag.run target tries them. A
+// test file is no DAG. It returns "" when none exists.
+func dagFileIn(target, dir string) string {
+	file := target
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(dir, file)
+	}
+	candidates := []string{file + ".yaml", file + ".yml"}
+	if fileutil.IsYAMLFile(file) {
+		candidates = []string{file}
+	}
+	for _, candidate := range candidates {
+		if fileutil.IsFile(candidate) && !spec.IsTestFile(candidate) {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // childDAGCall is a child DAG that a step starts or enqueues.

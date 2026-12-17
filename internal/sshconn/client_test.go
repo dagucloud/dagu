@@ -1,11 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sshconn
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -106,27 +105,6 @@ func TestDefaultIfEmpty(t *testing.T) {
 	}
 }
 
-func TestGetDefaultSSHKeys(t *testing.T) {
-	t.Parallel()
-
-	keys := getDefaultSSHKeys()
-
-	// Should return 4 default key paths
-	assert.Len(t, keys, 4)
-
-	// All paths should contain .ssh directory
-	for _, key := range keys {
-		assert.Contains(t, key, ".ssh")
-	}
-
-	// Should contain the standard key names
-	keyNames := strings.Join(keys, ",")
-	assert.Contains(t, keyNames, "id_rsa")
-	assert.Contains(t, keyNames, "id_ecdsa")
-	assert.Contains(t, keyNames, "id_ed25519")
-	assert.Contains(t, keyNames, "id_dsa")
-}
-
 func TestGetHostKeyCallback_InsecureMode(t *testing.T) {
 	t.Parallel()
 
@@ -137,67 +115,4 @@ func TestGetHostKeyCallback_InsecureMode(t *testing.T) {
 
 	// The callback should accept any host key (insecure mode)
 	// We can't easily test the callback itself, but we verify it's not nil
-}
-
-func TestSelectSSHAuthMethod_Password(t *testing.T) {
-	t.Parallel()
-
-	cfg := &Config{
-		Password: "testpassword",
-	}
-
-	authMethod, err := selectSSHAuthMethod(context.Background(), cfg.SSHAuth)
-	require.NoError(t, err)
-	require.NotNil(t, authMethod)
-}
-
-func TestSelectSSHAuthMethod_NoAuth(t *testing.T) {
-	t.Parallel()
-
-	// Skip if default SSH keys exist on the system
-	if findDefaultSSHKey() != "" {
-		t.Skip("Skipping: default SSH keys found on system")
-	}
-
-	// No key, no password, and no default keys exist
-	cfg := &Config{
-		// Empty - no auth method specified
-	}
-
-	_, err := selectSSHAuthMethod(context.Background(), cfg.SSHAuth)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no SSH key specified")
-}
-
-func TestSelectBastionAuthMethod_Password(t *testing.T) {
-	t.Parallel()
-
-	bastion := &BastionConfig{
-		Host:     "bastion.example.com",
-		User:     "bastionuser",
-		Password: "bastionpass",
-	}
-
-	authMethod, err := selectBastionAuthMethod(context.Background(), bastion.SSHAuth)
-	require.NoError(t, err)
-	require.NotNil(t, authMethod)
-}
-
-func TestSelectBastionAuthMethod_NoAuth(t *testing.T) {
-	t.Parallel()
-
-	// Skip if default SSH keys exist on the system
-	if findDefaultSSHKey() != "" {
-		t.Skip("Skipping: default SSH keys found on system")
-	}
-
-	bastion := &BastionConfig{
-		Host: "bastion.example.com",
-		User: "bastionuser",
-		// No key, no password
-	}
-
-	_, err := selectBastionAuthMethod(context.Background(), bastion.SSHAuth)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no authentication method available for bastion")
 }

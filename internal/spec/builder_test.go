@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -3847,6 +3847,444 @@ steps:
 		_, err := spec.LoadYAML(context.Background(), []byte(yaml))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `prompt_flag is only valid when prompt_mode is flag`)
+	})
+}
+
+// A harness.run step of claude takes mcp_servers: the entries become the
+// step's MCP servers and never a CLI flag. A provider given by a reference is
+// checked when the step starts.
+func TestHarnessMCPServers(t *testing.T) {
+	t.Parallel()
+
+	for name, provider := range map[string]string{"Claude": "claude", "ProviderReference": "${PROVIDER}"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dag, err := spec.LoadYAML(context.Background(), []byte(`
+params:
+  - PROVIDER: claude
+steps:
+  - action: harness.run
+    with:
+      provider: "`+provider+`"
+      prompt: Review this repository
+      mcp_servers:
+        - docs
+        - connection: tracker
+          tools: [search]
+          unattended: [search]
+`))
+			require.NoError(t, err)
+			step := dag.Steps[0]
+			want := []ir.MCPServer{
+				{Connection: "docs"},
+				{Connection: "tracker", Tools: []string{"search"}, Unattended: []string{"search"}},
+			}
+			assert.Equal(t, want, step.HarnessMCPServers)
+			assert.Equal(t, want, step.MCPServers())
+			assert.NotContains(t, step.ExecutorConfig.Config, "mcp_servers")
+		})
+	}
+}
+
+// A child handler that overrides a base handler with mcp_servers keeps the
+// base list when it has no key, and replaces it with its own list, an empty
+// one included.
+func TestHarnessMCPServersInheritedHandler(t *testing.T) {
+	t.Parallel()
+
+	const base = `
+handler_on:
+  exit:
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Summarize the run
+      mcp_servers: [github]
+`
+	for name, tc := range map[string]struct {
+		servers string
+		want    []ir.MCPServer
+	}{
+		"Inherited": {want: []ir.MCPServer{{Connection: "github"}}},
+		"Own":       {servers: "      mcp_servers: [docs]\n", want: []ir.MCPServer{{Connection: "docs"}}},
+		"Cleared":   {servers: "      mcp_servers: []\n", want: []ir.MCPServer{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			child := "handler_on:\n  exit:\n    action: harness.run\n    with:\n      provider: claude\n      prompt: Report\n" +
+				tc.servers + "steps:\n  - run: echo done\n"
+			dag, err := spec.Load(context.Background(), createTempYAMLFile(t, child), spec.WithBaseConfig(createTempYAMLFile(t, base)))
+			require.NoError(t, err)
+			require.NotNil(t, dag.HandlerOn.Exit)
+			assert.Equal(t, tc.want, dag.HandlerOn.Exit.HarnessMCPServers)
+		})
+	}
+}
+
+// TestHarnessMCPServersRefused covers each attempt of a harness.run step with
+// mcp_servers that cannot reach the MCP gateway, or could change the CLI's
+// MCP servers or tool permissions, and mcp_servers outside the step itself.
+// The inherited values hold a dummy credential that the error must not
+// print.
+func TestHarnessMCPServersRefused(t *testing.T) {
+	t.Parallel()
+
+	const secret = "dummy-secret"
+	tests := []struct {
+		name  string
+		yaml  string
+		field string
+		want  string
+	}{
+		{
+			name:  "NoAdapter",
+			field: "with.provider",
+			want:  `harness provider "amp" cannot use mcp_servers: Dagu has no MCP adapter for amp`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: amp
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "CustomHarnessOptionFlag",
+			field: "with.provider",
+			want:  `harness provider "gemini" cannot use mcp_servers: Dagu has no MCP adapter for gemini`,
+			yaml: `
+harnesses:
+  gemini:
+    binary: gemini
+    option_flags:
+      mcp_servers: --allowed-mcp-server-names
+steps:
+  - action: harness.run
+    with:
+      provider: gemini
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "RemoteACP",
+			field: "with.provider",
+			want:  `a remote ACP agent cannot reach the MCP gateway`,
+			yaml: `
+harnesses:
+  remote:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example.com/acp
+    cwd: /work
+steps:
+  - action: harness.run
+    with:
+      provider: remote
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "FallbackWithoutAdapter",
+			field: "with.fallback[0].provider",
+			want:  `harness provider "codex" cannot use mcp_servers in this version of Dagu yet`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+      fallback:
+        - provider: codex
+`,
+		},
+		{
+			name:  "Container",
+			field: "container",
+			want:  ir.ErrHarnessMCPContainer.Error(),
+			yaml: `
+steps:
+  - action: harness.run
+    container: {image: alpine}
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "AllowedToolsSnakeCase",
+			field: "with.allowed_tools",
+			want:  `option_conflict: option "allowed_tools"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      allowed_tools: Bash
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "AllowedToolsCamelCase",
+			field: "with.allowedTools",
+			want:  `option_conflict: option "allowedTools"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      allowedTools: Bash
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "MCPConfigWithValue",
+			field: "with.--mcp-config=x",
+			want:  `option_conflict: option "--mcp-config=x"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      "--mcp-config=x": true
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "EndOfOptions",
+			field: "with.--",
+			want:  `option_conflict: option "--"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      "--": true
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "SwitchValue",
+			field: "with.fallback[0].add-dir",
+			want:  `option_conflict: a value of option "add-dir" starts with "-"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+      fallback:
+        - provider: claude
+          add-dir: [src, --dangerously-skip-permissions]
+`,
+		},
+		{
+			name:  "InheritedOption",
+			field: "with.strict-mcp-config",
+			want:  `option_conflict: option "strict-mcp-config"`,
+			yaml: `
+harness:
+  provider: claude
+  strict-mcp-config: false
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "FallbackOption",
+			field: "with.fallback[0].permission_prompt_tool",
+			want:  `option_conflict: option "permission_prompt_tool"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers: [github]
+      fallback:
+        - provider: claude
+          permission_prompt_tool: mcp__other__approve
+`,
+		},
+		{
+			name:  "InStepFallback",
+			field: "with.fallback[0].mcp_servers",
+			want:  "declare mcp_servers on the harness.run step itself",
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      fallback:
+        - provider: claude
+          mcp_servers: [github]
+`,
+		},
+		{
+			name:  "InheritedFromDAGHarness",
+			field: "with.mcp_servers",
+			want:  "declare mcp_servers on the harness.run step itself",
+			yaml: `
+harness:
+  provider: claude
+  api-key: dummy-secret
+  mcp_servers:
+    - url: https://mcp.example.com
+      headers: {Authorization: Bearer dummy-secret}
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`,
+		},
+		{
+			name:  "InheritedFallback",
+			field: "with.fallback[0].mcp_servers",
+			want:  "declare mcp_servers on the harness.run step itself",
+			yaml: `
+harness:
+  provider: claude
+  fallback:
+    - provider: claude
+      api-key: dummy-secret
+      mcp_servers:
+        - url: https://mcp.example.com
+          headers: {Authorization: Bearer dummy-secret}
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`,
+		},
+		{
+			name:  "Null",
+			field: "with.mcp_servers",
+			want:  "mcp_servers must be a list of entries, got null",
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      mcp_servers:
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+			assert.Contains(t, err.Error(), tt.field)
+			assert.NotContains(t, err.Error(), secret)
+		})
+	}
+
+	// Only the steps and handlers that the concrete DAG keeps are refused: a
+	// base harness action that the child replaces, or a base handler that a
+	// sub-DAG run skips, does not stop it.
+	const base = `
+harness:
+  provider: claude
+  mcp_servers: [github]
+handler_on:
+  exit:
+    action: harness.run
+    with:
+      prompt: Summarize the run
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+`
+	commandOnly := `
+steps:
+  - run: echo hello
+`
+	baseTests := []struct {
+		name  string
+		child string
+		opts  []spec.LoadOption
+		field string
+	}{
+		{
+			name:  "BaseActionsDiscarded",
+			child: commandOnly,
+			opts:  []spec.LoadOption{spec.WithSkipBaseHandlers()},
+		},
+		{
+			name:  "BaseStepRetained",
+			child: "description: inherits the base steps\n",
+			opts:  []spec.LoadOption{spec.WithSkipBaseHandlers()},
+			field: ".with.mcp_servers",
+		},
+		{
+			name:  "BaseHandlerRetained",
+			child: commandOnly,
+			field: "handler_on.exit.with.mcp_servers",
+		},
+	}
+	for _, tt := range baseTests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := append([]spec.LoadOption{spec.WithBaseConfig(createTempYAMLFile(t, base))}, tt.opts...)
+			_, err := spec.Load(context.Background(), createTempYAMLFile(t, tt.child), opts...)
+			if tt.field == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "declare mcp_servers on the harness.run step itself")
+			assert.Contains(t, err.Error(), tt.field)
+		})
+	}
+
+	// Only the reserved spelling is the key: mcp-servers stays the author's
+	// own CLI flag, as does a key that option_flags maps.
+	t.Run("RawFlagSpellingsLoad", func(t *testing.T) {
+		t.Parallel()
+
+		dag, err := spec.LoadYAML(context.Background(), []byte(`
+harnesses:
+  team-agent:
+    binary: team-agent
+    option_flags:
+      mcp-servers: --tag
+harness:
+  provider: claude
+  mcp-servers: inherited
+steps:
+  - action: harness.run
+    with:
+      prompt: Review this repository
+  - action: harness.run
+    with:
+      provider: team-agent
+      prompt: Review this repository
+      mcp-servers: release
+`))
+		require.NoError(t, err)
+		require.Len(t, dag.Steps, 2)
+		assert.Equal(t, "inherited", dag.Steps[0].ExecutorConfig.Config["mcp-servers"])
+		assert.Equal(t, "release", dag.Steps[1].ExecutorConfig.Config["mcp-servers"])
 	})
 }
 

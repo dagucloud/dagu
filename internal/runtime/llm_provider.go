@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -196,8 +196,7 @@ func coalesceSlice[T any](override, fallback []T) []T {
 // MaskSecretsForProvider replaces secret values in messages with a mask before
 // they leave for an external model. Fields such as an LLM system prompt are
 // resolved against the runtime scope, so a reference to a secret becomes the
-// secret itself; only the copy sent to the provider is masked, and the run's own
-// transcript keeps the resolved text.
+// secret itself. The transcript that the run saves is masked separately.
 func MaskSecretsForProvider(ctx context.Context, msgs []ir.LLMMessage) []ir.LLMMessage {
 	rCtx := GetDAGContext(ctx)
 	if rCtx.EnvScope == nil {

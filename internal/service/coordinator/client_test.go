@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -442,6 +442,28 @@ actions:
 		var defErr *dispatch.DefinitionError
 		assert.NotErrorAs(t, err, &defErr)
 	})
+
+	// The queue a run was admitted to replaces the queue field, so a template
+	// that would resolve to an invalid name does not fail the run.
+	t.Run("AdmittedQueueReplacesQueueTemplate", func(t *testing.T) {
+		t.Parallel()
+
+		client := coordinator.New(&mockServiceMonitor{}, coordinator.DefaultConfig())
+		err := client.Dispatch(context.Background(), dispatch.DispatchRequest{
+			Task: &dispatch.DispatchTask{
+				DAGRunID:   "run-123",
+				Target:     "test-dag",
+				Operation:  dispatch.DispatchOperationRetry,
+				QueueName:  "manual",
+				Params:     "DEVICE_ID=rack1/dev3",
+				Definition: "name: test-dag\nparams:\n  DEVICE_ID: d1\nqueue: \"bench-${params.DEVICE_ID}\"\nsteps:\n  - name: s1\n    command: echo hello\n",
+			},
+		})
+
+		require.Error(t, err)
+		var defErr *dispatch.DefinitionError
+		assert.NotErrorAs(t, err, &defErr)
+	})
 }
 
 // Worker registration can complete after the first availability snapshot.
@@ -600,7 +622,7 @@ func TestClientDispatchChecksTheSkillsOfTheTask(t *testing.T) {
       prompt: hi
       skills: [tone]
 `
-	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
 	tests := []struct {
 		name string
 		task dispatch.DispatchTask
@@ -834,6 +856,34 @@ func TestClientSendsNoProjectCallToRefusedCoordinator(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Zero(t, olderStatusCalls.Load())
+}
+
+// A client for a worker's attempt of another project names that attempt in
+// its run status reads, so the coordinator can check the caller's lease.
+func TestClientInAttemptSendsCallerWithStatusRead(t *testing.T) {
+	t.Parallel()
+
+	callers := make(chan *coordinatorv1.CallerAttempt, 1)
+	service := &mockCoordinatorService{
+		getRunStatusFunc: func(_ context.Context, req *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			callers <- req.GetCaller()
+			return &coordinatorv1.GetDAGRunStatusResponse{}, nil
+		},
+	}
+	registry, err := coordinator.NewStaticRegistry(startMockServers(t, service))
+	require.NoError(t, err)
+	run := coordinator.WorkerAttempt{
+		WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Project: dispatch.ProjectScope{ID: "weather"},
+	}
+	client := coordinator.InAttempt(coordinator.New(registry, coordinator.DefaultConfig()), run)
+
+	_, err = client.GetDAGRunStatus(guardedContext(t), "forecast", "run-1", nil)
+	require.NoError(t, err)
+	caller := <-callers
+	require.NotNil(t, caller)
+	assert.Equal(t, "worker-1", caller.GetWorkerId())
+	assert.Equal(t, "key-1", caller.GetAttemptKey())
+	assert.Equal(t, "attempt-1", caller.GetAttemptId())
 }
 
 // startMockServers serves each of services and returns their addresses.
@@ -1083,8 +1133,44 @@ func TestClientGetWorkers_PartialFailureStillReturnsWorkers(t *testing.T) {
 	require.Error(t, err)
 	require.Len(t, workers, 1)
 	assert.Equal(t, "worker-1", workers[0].WorkerId)
-	assert.ErrorContains(t, err, "partial failure getting workers")
+	assert.ErrorIs(t, err, coordinator.ErrPartialWorkers)
 	assert.ErrorContains(t, err, "coordinator unavailable")
+}
+
+// A coordinator that refuses the server says what to change, so one that
+// cannot be reached, read after it, does not hide the refusal.
+func TestClientGetWorkers_KeepsRefusalOverUnreachable(t *testing.T) {
+	t.Parallel()
+
+	answers := make([]error, 2)
+	services := make([]*mockCoordinatorService, len(answers))
+	for i := range services {
+		services[i] = &mockCoordinatorService{
+			getWorkersFunc: func(context.Context, *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+				return nil, answers[i]
+			},
+		}
+	}
+	addresses := startMockServers(t, services...)
+	// The client reads coordinators in address order: the refusal first.
+	first := 0
+	if addresses[1] < addresses[0] {
+		first = 1
+	}
+	answers[first] = status.Error(codes.Unauthenticated, "peer token required")
+	answers[1-first] = status.Error(codes.Unavailable, "coordinator unavailable")
+
+	monitor := &mockServiceMonitor{}
+	for i, address := range addresses {
+		host, port := parseHostPort(address)
+		monitor.members = append(monitor.members, serviceregistry.HostInfo{
+			ID: fmt.Sprintf("coord-%d", i), Host: host, Port: port, Status: serviceregistry.ServiceStatusActive,
+		})
+	}
+
+	_, err := coordinator.New(monitor, coordinator.DefaultConfig()).GetWorkers(guardedContext(t))
+	require.Error(t, err)
+	assert.Equal(t, codes.Unauthenticated, status.Code(err))
 }
 
 // stateMutationTestTimeout bounds the one call of a state mutation. The mock
@@ -2065,6 +2151,41 @@ func TestClientHeartbeatFailsOverAfterHealthCheckStalls(t *testing.T) {
 	require.NotNil(t, resp)
 	assert.Equal(t, int32(2), healthServer.calls.Load())
 	assert.Equal(t, int32(1), heartbeatCalls.Load())
+}
+
+// A stalled health check of one coordinator takes only its share of the
+// call's deadline, so the call still reaches the next one.
+func TestClientStatusFailsOverAfterHealthCheckStalls(t *testing.T) {
+	t.Parallel()
+
+	healthServer := &stallFirstHealthCheckServer{}
+	mockCoord := &mockCoordinatorService{
+		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
+			return &coordinatorv1.GetDAGRunStatusResponse{Found: true}, nil
+		},
+	}
+	firstServer, firstAddr := startMockServerWithHealth(t, mockCoord, healthServer)
+	defer firstServer.Stop()
+	secondServer, secondAddr := startMockServerWithHealth(t, mockCoord, healthServer)
+	defer secondServer.Stop()
+
+	firstHost, firstPort := parseHostPort(firstAddr)
+	secondHost, secondPort := parseHostPort(secondAddr)
+	monitor := &mockServiceMonitor{
+		members: []serviceregistry.HostInfo{
+			{ID: "coord-a", Host: firstHost, Port: firstPort, Status: serviceregistry.ServiceStatusActive},
+			{ID: "coord-b", Host: secondHost, Port: secondPort, Status: serviceregistry.ServiceStatusActive},
+		},
+	}
+	client := coordinator.New(monitor, coordinator.DefaultConfig())
+	connectMembers(t, client, monitor.members)
+
+	ctx, cancel := context.WithTimeout(t.Context(), failoverHeartbeatTimeout)
+	defer cancel()
+	result, err := client.GetDAGRunStatus(ctx, "dag", "run-1", nil)
+	require.NoError(t, err)
+	assert.True(t, result.Found)
+	assert.Equal(t, int32(2), healthServer.calls.Load())
 }
 
 func TestClientRPCFailuresPreserveActiveLogStream(t *testing.T) {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -686,7 +686,7 @@ func TestEvalConditions_CommandCheckInterrupted(t *testing.T) {
 
 	t.Run("DirectCanceledMidCommand", func(t *testing.T) {
 		script := filepath.Join(t.TempDir(), "sleep.sh")
-		require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nsleep 30\n"), 0o755))
+		writeExecutable(t, script, "#!/bin/sh\nsleep 30\n")
 
 		ctx, cancel := context.WithCancel(newTestContext())
 		go func() {

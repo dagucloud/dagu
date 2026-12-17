@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -66,8 +66,9 @@ func hideConnectionRoutes(mountedAPIPath string) func(http.Handler) http.Handler
 }
 
 // isConnectionPath reports whether path, under mountedAPIPath, is that of
-// a connection endpoint: its first segment is oauth-apps or connections,
-// or starts with connection-, or it is the notification connection's.
+// a connection endpoint: its first segment is oauth-apps, connections, or
+// model-choices, or starts with connection-, or it is the notification
+// connection's.
 func isConnectionPath(path, mountedAPIPath string) bool {
 	relative, ok := strings.CutPrefix(path, strings.TrimSuffix(mountedAPIPath, "/"))
 	if !ok {
@@ -78,7 +79,7 @@ func isConnectionPath(path, mountedAPIPath string) bool {
 		return true
 	}
 	root, _, _ := strings.Cut(relative, "/")
-	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
+	return root == "oauth-apps" || root == "connections" || root == "model-choices" || strings.HasPrefix(root, "connection-")
 }
 
 // ConnectionsEnabled reports whether the experimental_connections switch
@@ -87,12 +88,18 @@ func (a *API) ConnectionsEnabled() bool {
 	return a.config != nil && a.config.ConnectionsEnabled
 }
 
-// ListConnections lists the connections of one workspace.
+// ListConnections lists the connections of one workspace. Those who may
+// list tools also see the stored catalog of each mcp connection.
 func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRequestObject) (api.ListConnectionsResponseObject, error) {
 	ws, err := a.connectionWorkspace(ctx, request.Params.Workspace, auth.Role.IsSet)
 	if err != nil {
 		return nil, err
 	}
+	role, _, err := a.effectiveRoleForWorkspace(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	listsTools := role.CanWrite() && a.toolCatalog != nil
 	conns, err := a.connectionStore.List(ctx, ws)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list connections: %w", err)
@@ -113,13 +120,34 @@ func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRe
 		resp.Pagination = &page
 	}
 	for _, conn := range conns {
-		item, err := a.connectionResponse(ctx, conn)
+		item, state, err := a.connectionResponseState(ctx, conn)
 		if err != nil {
 			return nil, err
+		}
+		if listsTools && conn.Provider == connection.ProviderMCP && state != nil {
+			item.Catalog = a.catalogSummary(ctx, conn, state.Generation)
 		}
 		resp.Connections = append(resp.Connections, item)
 	}
 	return resp, nil
+}
+
+// catalogSummary returns what the list shows of the stored catalog of
+// conn, an mcp connection whose credential is of generation, or nil when
+// the catalog cannot be read. It sends nothing to the MCP server.
+func (a *API) catalogSummary(ctx context.Context, conn *connection.Connection, generation int64) *api.ConnectionCatalogSummary {
+	summary, err := a.toolCatalog.Summarize(ctx, conn, generation)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the stored tool catalog of a connection", tag.Name(conn.Name), tag.Error(err))
+		return nil
+	}
+	resp := &api.ConnectionCatalogSummary{Error: ptrOf(summary.Error)}
+	if summary.Listed {
+		// A catalog of no tools still has its count.
+		resp.ToolCount = &summary.Tools
+		resp.ListedAt = ptrOf(summary.ListedAt)
+	}
+	return resp
 }
 
 // CreateConnection creates a pending connection on an existing app.
@@ -132,11 +160,20 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
 	}
+	if body.Grant != nil && *body.Grant == api.CreateConnectionRequestGrantStatic {
+		return a.createStatic(ctx, ws, body)
+	}
+	if body.Token != nil || body.Headers != nil {
+		return nil, badConnectionRequest("token and headers are taken only with the grant static")
+	}
 	if body.Provider != nil {
+		if *body.Provider == api.CreateConnectionRequestProviderMcp {
+			return nil, badConnectionRequest("provider mcp is given only with the grant static; an OAuth mcp connection is created from resource")
+		}
 		return a.createModel(ctx, ws, body)
 	}
 	if hasModelFields(body) {
-		return nil, badConnectionRequest("preset, protocols, allowedModels, and key are taken only with provider model")
+		return nil, badConnectionRequest("preset, protocols, modelsUrl, allowedModels, and key are taken only with provider model")
 	}
 	grant := connection.GrantAuthorizationCode
 	if body.Grant != nil {
@@ -320,6 +357,9 @@ func (a *API) connectionApp(ctx context.Context, body *api.CreateConnectionReque
 	if app.Provider == connection.ProviderMCP {
 		return nil, badConnectionRequest("An mcp connection needs resource, the URL of its MCP server")
 	}
+	if app.Provider.HoldsModelKey() {
+		return nil, errSharedKeyConnection
+	}
 	if err := connectableApp(app, grant); err != nil {
 		return nil, err
 	}
@@ -352,6 +392,16 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
 	}
+	if conn.Grant == connection.GrantStatic {
+		resp, err := a.updateStaticConnection(ctx, conn, body)
+		if err != nil {
+			return nil, err
+		}
+		return api.UpdateConnection200JSONResponse(resp), nil
+	}
+	if body.Resource != nil || body.Token != nil || body.Headers != nil {
+		return nil, badConnectionRequest("resource, token, and headers are changed only on a static mcp connection")
+	}
 	if conn.Provider.HoldsModelKey() {
 		resp, err := a.updateModelConnection(ctx, conn, body)
 		if err != nil {
@@ -359,8 +409,8 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 		}
 		return api.UpdateConnection200JSONResponse(resp), nil
 	}
-	if body.Protocols != nil || body.AllowedModels != nil || body.Key != nil {
-		return nil, badConnectionRequest("protocols, allowedModels, and key are taken only for a model connection")
+	if body.Protocols != nil || body.ModelsUrl != nil || body.AllowedModels != nil || body.Key != nil {
+		return nil, badConnectionRequest("protocols, modelsUrl, allowedModels, and key are taken only for a model connection")
 	}
 	// Both checks run against the record the update replaces, so a change
 	// that lands first, or a connection created again under the name, is
@@ -371,6 +421,7 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 			return connection.ErrNotFound
 		}
 		rescoped = c.Grant == connection.GrantClientCredentials && body.Scopes != nil && !slices.Equal(c.Scopes, *body.Scopes)
+		requested := c.RequestedScopes()
 		if body.AllowTokenExport != nil && *body.AllowTokenExport != c.AllowTokenExport {
 			if err := a.requireAdmin(ctx); err != nil {
 				return err
@@ -392,6 +443,15 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 		}
 		if body.AllowTokenExport != nil {
 			c.AllowTokenExport = *body.AllowTokenExport
+		}
+		// A connection that Dagu Cloud holds asks for the scopes of its
+		// services' access, and a token asked for other scopes no longer
+		// serves it. Dagu Cloud grants them on the server's license, so
+		// only an admin changes them, as with a client credentials app.
+		if c.Provider.CloudHeld() && !slices.Equal(requested, c.RequestedScopes()) {
+			if err := a.requireAdmin(ctx); err != nil {
+				return err
+			}
 		}
 		return validateConnectionFields(c)
 	})
@@ -481,19 +541,7 @@ func (a *API) removeConnection(ctx context.Context, conn *connection.Connection)
 	if app, err := a.connectionStore.GetApp(ctx, conn.App); err == nil && app.Kind == connection.AppKindDCR {
 		a.deleteDCRApp(ctx, app)
 	}
-	a.attentionChanged()
 	return nil
-}
-
-// attentionChanged reads the connections again at the next count, and
-// wakes the attention topic, after a change that records no connection
-// event: a removal, or new tokens of a connection that was already
-// connected, which may move its refresh token expiry.
-func (a *API) attentionChanged() {
-	a.attention.invalidate()
-	if a.connectionChanged != nil {
-		a.connectionChanged()
-	}
 }
 
 // AuditRevocation writes the outcome of a refresh token revocation, which
@@ -517,6 +565,10 @@ func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 // owns connections. Either would orphan them, and a workspace created later
 // under the old name would inherit them.
 func (a *API) requireNoConnections(ctx context.Context, workspaceName string) error {
+	// While projects are on, a workspace owns no connection.
+	if a.connectionProject() != "" {
+		return nil
+	}
 	store := a.connectionStore
 	if store == nil && a.storedConnections != nil {
 		var err error
@@ -548,7 +600,7 @@ func (a *API) requireNoConnections(ctx context.Context, workspaceName string) er
 // requireWorkspaceExists refuses a connection in a workspace that does not
 // exist, which a workspace created later under that name would inherit.
 func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) error {
-	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil {
+	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil || a.connectionProject() != "" {
 		return nil
 	}
 	_, err := a.workspaceStore.GetByName(ctx, workspaceName)
@@ -565,9 +617,11 @@ func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) 
 	return nil
 }
 
-// connectionWorkspace returns the workspace that raw names, once the caller
-// is found to have a role there that allowed accepts. A caller without
-// access to the workspace finds no connection.
+// connectionWorkspace returns the owner of the connections that raw names,
+// once the caller is found to have a role there that allowed accepts: the
+// workspace raw names, or, while projects are on, the project the API
+// serves, whose connections take no workspace. A caller without access to
+// the owner finds no connection.
 func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func(auth.Role) bool) (string, error) {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return "", errConnectionsUnavailable
@@ -575,6 +629,12 @@ func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func
 	ws, err := parseConnectionWorkspace(raw)
 	if err != nil {
 		return "", err
+	}
+	if project := a.connectionProject(); project != "" {
+		if ws != secretpkg.GlobalWorkspace {
+			return "", badConnectionRequest("a project's connection takes no workspace")
+		}
+		ws = project
 	}
 	role, ok, err := a.effectiveRoleForWorkspace(ctx, ws)
 	if err != nil {
@@ -607,11 +667,32 @@ func (a *API) getConnection(ctx context.Context, name string, rawWorkspace *stri
 // connectionResponse reads conn's token state and returns what the API
 // shows of conn, which holds no secret.
 func (a *API) connectionResponse(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
+	resp, _, err := a.connectionResponseState(ctx, conn)
+	return resp, err
+}
+
+// connectionResponseState is connectionResponse that also returns the
+// token state it read, or nil when the connection shows as broken.
+func (a *API) connectionResponseState(ctx context.Context, conn *connection.Connection) (api.Connection, *connection.TokenState, error) {
 	state, err := storedTokenState(ctx, a.connectionStore, conn)
 	if err != nil {
-		return api.Connection{}, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
+		return api.Connection{}, nil, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
 	}
-	return toConnectionResponse(conn, state), nil
+	if incompleteStatic(conn, state) {
+		state = nil
+	}
+	resp := toConnectionResponse(conn, state)
+	if conn.Workspace != "" && conn.Workspace == a.connectionProject() {
+		resp.Workspace = globalConnectionWorkspace
+	}
+	return resp, state, nil
+}
+
+// connectionProject returns the project whose connections the API serves
+// while projects are on, or "" while they are off, when workspaces own
+// connections.
+func (a *API) connectionProject() string {
+	return a.dagRunMgr.Project()
 }
 
 // storedTokenState returns conn's own token state, or nil when it has none:
@@ -660,6 +741,7 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 		resp.Services[i] = api.ConnectionService{Name: svc.Name, Access: api.ConnectionAccess(svc.Access), MissingScopes: []string{}}
 	}
 	setModelFields(&resp, conn, state)
+	setStaticFields(&resp, conn, state)
 	if state == nil {
 		return resp
 	}
@@ -670,11 +752,22 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 	resp.RefreshTokenConfigured = state.RefreshToken != ""
 	resp.RefreshTokenExpiresAt = ptrOf(state.RefreshTokenExpiresAt)
 	resp.RefreshedAt = ptrOf(state.RefreshedAt)
+	resp.Generation = ptrOf(state.Generation)
 	// A connection that never connected has no grant to lack scopes in.
-	if state.Status != connection.TokenStatusPending {
+	// Dagu Cloud grants a connection it holds the access of its GitHub
+	// App, which reports write without read and which no reconnect in
+	// Dagu changes, so Dagu Cloud's refusal of a token says what is
+	// missing instead.
+	if state.Status != connection.TokenStatusPending && !conn.Provider.CloudHeld() {
 		for i, svc := range conn.Services {
 			resp.Services[i].MissingScopes = nonNil(conn.MissingScopes(svc, state.GrantedScopes))
 		}
+	}
+	// A rejected shared key stands for the status of each connection on it.
+	if sharedKeyRejected(conn) {
+		shared := conn.Model.SharedKey
+		resp.Status = api.ConnectionStatusNeedsReconnect
+		resp.StatusReason = new(fmt.Sprintf("shared key %q: %s", shared.Name, shared.StatusReason))
 	}
 	return resp
 }
@@ -734,10 +827,10 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 		if app.Endpoints == nil || app.Endpoints.Device == "" {
 			return badConnectionRequest(fmt.Sprintf("OAuth app %q names no deviceUrl, which the %s grant needs", app.Name, grant))
 		}
-	case connection.GrantServiceAccount:
-		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
 	case connection.GrantAPIKey, connection.GrantNone:
 		return badConnectionRequest(fmt.Sprintf("The %s grant is only for a model connection, which takes provider model and no app", grant))
+	case connection.GrantStatic:
+		return badConnectionRequest(fmt.Sprintf("The %s grant is only for an mcp connection, which takes resource and no app", grant))
 	default:
 		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))
 	}

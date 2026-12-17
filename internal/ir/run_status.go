@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -125,6 +125,26 @@ func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 			NoProjectWorkerReadyMessage, checkedAt),
 	}
 }
+
+// NoAgentRunWorkerConditions are the conditions a run of a DAG with an
+// agent.run step on a model connection waits under when its matching workers
+// run every other consumer of its connections but not agent.run, as a worker
+// of an older release does. The scheduler's queue and the coordinator write
+// the same pair.
+func NoAgentRunWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoAgentRunWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoAgentRunWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoAgentRunWorkerConditions.
+const (
+	NoAgentRunWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker runs agent.run. Upgrade the matching workers."
+	NoAgentRunWorkerReadyMessage    = "No healthy matching worker runs agent.run. Upgrade the matching workers."
+)
 
 // Messages of NoProjectWorkerConditions.
 const (
@@ -281,6 +301,11 @@ type DAGRunStatus struct {
 	// TriggerSubject names the external subject that owns the run, such as an
 	// A2A task. Later attempts keep it.
 	TriggerSubject *TriggerSubject `json:"triggerSubject,omitempty"`
+	// A2AContextID is the contextId of the run's A2A task: the one the client
+	// sent, else the run ID. Later attempts keep it.
+	A2AContextID string `json:"a2aContextId,omitempty"`
+	// A2AContextKey identifies the authenticated A2A context. Later attempts keep it.
+	A2AContextKey string `json:"a2aContextKey,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
 	RetryDisabled  bool   `json:"retryDisabled,omitempty"`
@@ -388,10 +413,13 @@ type ReusedInput struct {
 	Changes []StepChange `json:"changes,omitempty"`
 }
 
-// ResumeAdmission identifies one checkpoint's queue publication. Admitted
-// means its item was durably published, not that execution has started or
-// succeeded. It is retained after dequeue so a repeated completion cannot
-// recreate an item already accepted by a dispatcher.
+// ResumeAdmission identifies one checkpoint's queue publication. The publisher
+// records ID when marking the run Queued, before the queue item becomes
+// visible, and writes nothing further to the run's status after hand-off.
+// Admitted is set by the dispatcher before dispatching or removing the item
+// (or by older publishers before this change); it records acknowledgement, not
+// that execution has started or succeeded, and is retained after dequeue so a
+// repeated completion cannot recreate an item already accepted by a dispatcher.
 type ResumeAdmission struct {
 	ID       string `json:"id"`
 	Admitted bool   `json:"admitted,omitempty"`
@@ -557,9 +585,14 @@ func (st *DAGRunStatus) ConnectionCause() []string {
 		if node == nil || node.Status != NodeFailed {
 			continue
 		}
-		cause := node.ConnectionCause
+		cause := slices.Clone(node.ConnectionCause)
 		if node.Connection != nil && node.Connection.Failure == ConnectionNeedsAttention {
-			cause = append(slices.Clone(cause), node.Connection.Name)
+			cause = append(cause, node.Connection.Name)
+		}
+		for _, conn := range node.MCPConnections {
+			if conn.Failure == ConnectionNeedsAttention {
+				cause = append(cause, conn.Name)
+			}
 		}
 		if len(cause) == 0 {
 			return nil
@@ -716,6 +749,36 @@ func (st *DAGRunStatus) handlerNodes() []handlerNode {
 		{canonicalAbortHandlerName, st.OnAbort},
 		{"onWait", st.OnWait},
 	}
+}
+
+// HasUnsettledFailure reports whether any failed or aborted node in the run
+// recorded an unsettled failure. Automatic DAG-level retries skip such runs so
+// an unconfirmed action is not repeated without a person checking first.
+func (st *DAGRunStatus) HasUnsettledFailure() bool {
+	if st == nil {
+		return false
+	}
+	if slices.ContainsFunc(st.Nodes, isUnsettledFailureNode) {
+		return true
+	}
+	for _, h := range st.handlerNodes() {
+		if isUnsettledFailureNode(h.node) {
+			return true
+		}
+	}
+	return false
+}
+
+// AwaitsAutoRetry reports whether the failed run has DAG-level automatic
+// retries left that will still run: a run with an unsettled failure has
+// none, whatever its retry count.
+func (st *DAGRunStatus) AwaitsAutoRetry() bool {
+	return st != nil && st.Status == Failed &&
+		st.AutoRetryCount < st.AutoRetryLimit && !st.HasUnsettledFailure()
+}
+
+func isUnsettledFailureNode(node *Node) bool {
+	return node != nil && node.Unsettled && (node.Status == NodeFailed || node.Status == NodeAborted)
 }
 
 func normalizeAbortHandlerLookup(name string) string {

@@ -1,2 +1,4 @@
+params:
+  - DIR
 steps:
   - action: noop

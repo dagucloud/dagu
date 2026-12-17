@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -30,6 +30,7 @@ vi.mock('@/hooks/api', async () => {
 });
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageProfiles: () => true,
+  useCanExecuteForWorkspace: () => true,
   useIsAdmin: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({

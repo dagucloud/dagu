@@ -1,11 +1,13 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
+import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -41,9 +43,6 @@ export const baseJapanese = {
   'Incident routing': 'インシデントルーティング',
   'Open and resolve incidents when workflows fail.':
     'ワークフローの失敗に応じてインシデントを作成・解決します。',
-  'More API keys': 'APIキー数の拡張',
-  'Create API keys beyond the Community limit of two.':
-    'Communityの上限である2個を超えてAPIキーを作成できます。',
   'License status updated.': 'ライセンス状態を更新しました。',
   Included: '利用可能',
   'Setup guide': '設定ガイド',
@@ -78,6 +77,8 @@ export const baseJapanese = {
     'ローカルコマンドのチャネルを変更・テストできるのは管理者だけです。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'このサーバーはローカルコマンドを実行しません。このチャネルに送信するには permissions.write_dags と permissions.run_dags を有効にしてください。',
+  'Set the rules of the selected project.':
+    '選択したプロジェクトのルールを設定します。',
   'Set Global defaults and workspace overrides.':
     'グローバルのデフォルトとワークスペースの個別設定を設定します。',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -110,6 +111,8 @@ export const baseJapanese = {
     'このサーバーがワークフローの通知を送る先とタイミングを設定します。',
   'Applies to': '適用範囲',
   'Global defaults': 'グローバルのデフォルト',
+  'Used unless a workflow has its own rules.':
+    'ワークフローに個別のルールがない場合に適用されます。',
   'Used unless a workspace or workflow has its own rules.':
     'ワークスペースやワークフローに個別のルールがない場合に適用されます。',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -159,6 +162,7 @@ export const baseJapanese = {
     'チャネルごとに1つのルールを設定できます。通知先ごとに複数のイベントを選択できます。',
   'All changes saved': 'すべての変更を保存済み',
   'Rules take effect after saving.': 'ルールは保存後に適用されます。',
+  'Project rules saved': 'プロジェクトのルールを保存しました',
   'Global rules saved': 'グローバルのルールを保存しました',
   'Workspace rules saved': 'ワークスペースのルールを保存しました',
   'Workspace now inherits Global rules':
@@ -233,7 +237,7 @@ export const baseJapanese = {
   '(more available)': '(さらに表示可能)',
   '(optional) can be used as an idempotency key.':
     '（任意）は、冪等性キーとして使用できます。',
-  '(Parent)': '(親)',
+  main: 'メイン DAG',
   '(Running)': '(実行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未グループ化)',
@@ -395,8 +399,6 @@ export const baseJapanese = {
     'リクエストがこの Webhook に認証する方法を選択してください。HMAC を有効にすると、呼び出し元は',
   'Choose visible columns and arrange their display order.':
     '表示する列を選択し、表示順序を並べ替えます。',
-  Cleanup: 'クリーンアップ',
-  'Cleanup Missing Items': '欠落項目のクリーンアップ',
   Clear: 'クリア',
   'Clear all': 'すべてクリア',
   'Clear all filters': 'すべてのフィルターをクリア',
@@ -433,8 +435,6 @@ export const baseJapanese = {
   'Commit Message': 'コミットメッセージ',
   community: 'コミュニティ',
   'Community Edition': 'コミュニティエディション',
-  'Community installs can manage up to 2 API keys.':
-    'コミュニティ版では最大2つのAPIキーを管理できます。',
   'Complete task': 'タスクを完了',
   completed: '完了',
   'Page not found': 'ページが見つかりません',
@@ -487,6 +487,8 @@ export const baseJapanese = {
   Connection: '接続',
   'Connection disabled': '接続が無効',
   Connections: '接続',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    '接続は一度設定され、その後プロジェクトまたはワークフローのインシデントルーティングによって選択されます。',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     '接続は一度設定され、その後グローバル、ワークスペース、またはワークフローのインシデントルーティングによって選択されます。',
   'console.dagu.sh': 'console.dagu.sh',
@@ -507,6 +509,8 @@ export const baseJapanese = {
   Create: '作成',
   'Create a channel before adding notification routes.':
     '通知ルートを追加する前にチャネルを作成します。',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にプロジェクトです。',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にワークスペース、最後にグローバルです。',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -591,6 +595,8 @@ export const baseJapanese = {
   'Default Layer': 'デフォルトレイヤー',
   'Default only': 'デフォルトのみ',
   'Default profile': 'デフォルトプロファイル',
+  'Default route for workflows without workflow overrides.':
+    'ワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default route for workflows without workspace or workflow overrides.':
     'ワークスペースまたはワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default sender': 'デフォルトの送信者',
@@ -603,15 +609,10 @@ export const baseJapanese = {
   'Delete (': '削除 (',
   'Delete all missing': 'すべての欠落アイテムを削除',
   'Delete all missing items': 'すべての欠落項目を削除',
-  'Delete all missing items from remote repository':
-    'リモートリポジトリからすべての欠落アイテムを削除',
   'Delete destination': '送信先を削除',
   'Delete entry': 'エントリを削除',
-  'Delete from remote': 'リモートから削除',
-  'Delete from Remote': 'リモートから削除',
   'Delete incident connection': 'インシデント接続を削除',
   'Delete incident connection?': 'インシデント接続を削除しますか？',
-  'Delete missing': '欠落アイテムを削除',
   'Delete profile': 'プロファイルを削除',
   'Delete remote node': 'リモートノードを削除',
   'Delete request accepted': '削除リクエストが受け入れられました',
@@ -656,7 +657,6 @@ export const baseJapanese = {
   'Discard & Reload': '破棄して再読み込み',
   'Discard & Reload:': '破棄して再読み込み：',
   'Discard changes': '変更を破棄',
-  'Discard Changes': '変更を破棄',
   'Discard local changes to': 'のローカル変更を破棄します',
   'Disk Usage': 'ディスク使用量',
   'Dismiss license expiry notification': 'ライセンス期限切れ通知を閉じる',
@@ -694,6 +694,8 @@ export const baseJapanese = {
   'Edit workflow': 'ワークフローを編集',
   Edited: '編集済み',
   'Effective Inherited Routes': '有効な継承ルート',
+  'Effective order is workflow, then project.':
+    '有効な順序はワークフロー、プロジェクトの順です。',
   'Effective order is workflow, workspace, then Global.':
     '有効な順序はワークフロー、ワークスペース、グローバルの順です。',
   'Eligible steps execute and replace their materializations only after success.':
@@ -711,8 +713,6 @@ export const baseJapanese = {
   Enqueue: 'キューに追加',
   'Enqueue workflow': 'ワークフローをキューに追加',
   'Enqueuing...': 'キューに追加中...',
-  'Enter a commit message for this change.':
-    'この変更のコミットメッセージを入力してください。',
   'Enter a new path for the Wiki page.':
     'Wiki ページの新しいパスを入力してください。',
   'Enter a path for the new Wiki page. Use / for directories.':
@@ -757,8 +757,6 @@ export const baseJapanese = {
   'Execution history was not found.': '実行履歴が見つかりませんでした。',
   'Execution:': '実行:',
   Executions: '実行',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    '既存のキーは有効のままですが、追加のキーが失効するかライセンスが設定されるまで、新しいキーの作成はブロックされます。',
   'Existing open incidents still resolve when the workflow recovers.':
     'ワークフローが回復すると、既存の未解決インシデントも解決されます。',
   'exit codes:': '終了コード:',
@@ -800,7 +798,6 @@ export const baseJapanese = {
   'Filter by Run ID...': 'Run ID で絞り込み...',
   'Filter by tags': 'タグで絞り込み',
   'Filter by workflow name...': 'ワークフロー名で絞り込み...',
-  'Filter items by status': 'ステータスでアイテムを絞り込み',
   'Filter outputs by key or value...': 'キーまたは値で出力を絞り込み...',
   Filters: 'フィルター',
   'Final failures open incidents. Later successful runs resolve them.':
@@ -812,9 +809,7 @@ export const baseJapanese = {
   'Fit to screen': '画面に合わせる',
   'Folders first': 'フォルダを優先',
   'Force move (override conflicts)': '強制移動（競合を上書き）',
-  'Force publish (override conflict)': '強制公開（競合を上書き）',
   Forget: '忘れる',
-  'Forget Sync Item': '同期アイテムを忘れる',
   Format: '形式',
   from: 'から',
   From: '送信元',
@@ -831,9 +826,15 @@ export const baseJapanese = {
   'Full view': '全画面表示',
   'Generate HMAC': 'HMAC を生成',
   'Git Sync': 'Git 同期',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git 同期により、ワークフロー定義と Wiki ページをリモートの Git リポジトリと同期できます。サーバー設定で構成してください。',
   Global: 'グローバル',
+  '{project} project defaults inherited by its workflows':
+    '{project} プロジェクトのワークフローに継承されるデフォルト',
+  'Choose where the {project} project sends workflow updates, and when.':
+    '{project} プロジェクトがワークフローの通知を送る先とタイミングを設定します。',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    '{project} プロジェクトの実行で使用される環境プロファイルとシークレット参照を管理します。',
+  'The secret ref belongs to project {project}.':
+    'このシークレット参照はプロジェクト {project} に属します。',
   'Global defaults inherited by all workflows':
     'すべてのワークフローに継承されるグローバルデフォルト',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -932,10 +933,10 @@ export const baseJapanese = {
   'Interval (days per row)': '間隔（行あたり日数）',
   'is available as': 'は',
   item: 'アイテム',
-  Item: '項目',
   'items? This cannot be undone.': '項目？これは元に戻せません。',
   Iteration: 'イテレーション',
   'Jump to line:': '行へジャンプ:',
+  'DAG list': 'DAG 一覧',
   'Keep Token and Add HMAC': 'トークンを保持し HMAC を追加',
   'Keep your changes (you may overwrite external changes when saving)':
     '変更を保持する（保存時に外部の変更を上書きする可能性があります）',
@@ -946,7 +947,6 @@ export const baseJapanese = {
   'Last 7 days': '過去 7 日間',
   'Last Run': '最終実行',
   'Last secret rotation:': '最終シークレットローテーション:',
-  'Last Sync': '最終同期',
   'Last Triggered': '最終トリガー',
   'Last triggered:': '最終トリガー:',
   'Last updated:': '最終更新日:',
@@ -1146,6 +1146,8 @@ export const baseJapanese = {
   'No path information available': 'パス情報が利用できません',
   'No profile': 'プロファイルなし',
   'No profiles found.': 'プロファイルが見つかりません。',
+  'No project roles': 'プロジェクトのロールなし',
+  'No workspace roles': 'ワークスペースのロールなし',
   'No queued items in this queue.':
     'このキューにキューイングされた項目はありません。',
   'No remote nodes configured': 'リモートノードが設定されていません',
@@ -1187,7 +1189,6 @@ export const baseJapanese = {
   'Terminal is turned off': 'ターミナルは無効です',
   'Set {setting} on the server to enable it.':
     'サーバーで {setting} を設定すると有効になります。',
-  'Git sync is not configured': 'Git 同期は設定されていません',
   'No active queues': 'アクティブなキューはありません',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     'サーバー設定で定義したキューと、実行中または待機中の実行があるキューがここに表示されます。',
@@ -1314,6 +1315,7 @@ export const baseJapanese = {
   Overview: '概要',
   'Overview views': '概要ビュー',
   'Owner User ID': 'オーナーユーザー ID',
+  "Limited by the owner's access": 'オーナーの権限で制限',
   Page: 'ページ',
   'Page 1': '1 ページ目',
   'page to activate one.': 'ページでアクティベートしてください。',
@@ -1386,8 +1388,6 @@ export const baseJapanese = {
   'Provider Ref': 'プロバイダー参照',
   Public: 'パブリック',
   Publish: '公開',
-  'Publishing...': '公開中...',
-  Push: 'プッシュ',
   Queue: 'キュー',
   'Queue name is missing.': 'キュー名がありません。',
   queued: 'キュー済み',
@@ -1486,6 +1486,41 @@ export const baseJapanese = {
   'Edit this field in YAML': 'このフィールドは YAML で編集してください',
   Text: 'テキスト',
   'Key/value': 'キー/値',
+  Fields: 'フィールド',
+  'Not in the inputs of {tool}': '{tool} の入力にない引数',
+  'Remove {key}': '{key} を削除',
+  '{tool} lists no inputs.': '{tool} には入力がありません。',
+  'Choose a server': 'サーバーを選択',
+  'Search servers': 'サーバーを検索',
+  Servers: 'サーバー',
+  'No matching servers': '一致するサーバーがありません',
+  'Unknown server': '不明なサーバー',
+  'Not used by this connection': 'この接続では使われません',
+  'Tools not listed': 'ツールを一覧できません',
+  'Clear the server': 'サーバーをクリア',
+  'Choose a tool': 'ツールを選択',
+  'Search tools': 'ツールを検索',
+  'No matching tools': '一致するツールがありません',
+  'Unknown tool': '不明なツール',
+  Destructive: '破壊的',
+  "Couldn't list the tools of this connection.":
+    'この接続のツールを一覧できませんでした。',
+  "Couldn't list the tools of {server}: {error}":
+    '{server} のツールを一覧できませんでした: {error}',
+  "Couldn't list the tools: {error}": 'ツールを一覧できませんでした: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'JSON として正しくありません',
+  'Expected type: {types}': '想定される型: {types}',
+  'The schema of this input is too large to show as fields.':
+    'この入力のスキーマは大きすぎるため、フィールドとして表示できません。',
+  'This tool has too many inputs to show all of them as fields.':
+    'このツールは入力が多すぎるため、すべてをフィールドとして表示できません。',
+  'A reference is sent as text.': '参照はテキストとして送られます。',
+  'Add an argument': '引数を追加',
+  'Argument name': '引数名',
+  'This connection needs a server.': 'この接続にはサーバーの指定が必要です。',
+  'Several servers list {tool}. Choose a server.':
+    '複数のサーバーに {tool} があります。サーバーを選択してください。',
   'Step YAML': 'ステップの YAML',
   'Line {line}, column {column}: {message}': '{line} 行 {column} 列: {message}',
   'Schema warnings': 'スキーマの警告',
@@ -1494,8 +1529,127 @@ export const baseJapanese = {
   'Other keys': 'その他のキー',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'このアクションのパラメーターにはフォームがありません。YAML セクションで編集してください。',
+  'Choose a connection': '接続を選択',
+  'Search connections': '接続を検索',
+  'No matching connections': '一致する接続がありません',
+  'No connection that this field can use yet.':
+    'このフィールドで使える接続はまだありません。',
+  'Unknown connection': '不明な接続',
+  'Not for this field': 'このフィールドでは使えません',
+  'Use the name {name}': '名前 {name} を使う',
+  'Clear the connection': '接続をクリア',
+  'Open the connection to fix it': '接続を開いて修正する',
+  'Open connection': '接続を開く',
+  'Open connection {name}': '接続 {name} を開く',
+  '{name} was added but is not listed yet.':
+    '{name} を追加しましたが、まだ一覧にありません。',
+  '{name} was added but is not connected yet.':
+    '{name} を追加しましたが、まだ接続していません。',
+  'Only a manager of this workspace adds or reconnects connections.':
+    '接続の追加と再接続は、このワークスペースのマネージャーだけが行えます。',
+  'Only a manager of this project adds or reconnects connections.':
+    '接続の追加と再接続は、このプロジェクトのマネージャーだけが行えます。',
+  "Couldn't load the connections.": '接続を読み込めませんでした。',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',
+  'Project default ({name})': 'プロジェクトの既定 ({name})',
+  "The CLI's own sign-in": 'CLI 自身のサインイン',
+  "No connection: the step's provider settings":
+    '接続なし: ステップのプロバイダー設定',
+  'Project default model ({model})': 'プロジェクトの既定モデル ({model})',
+  'Choose a model': 'モデルを選択',
+  'Search models': 'モデルを検索',
+  'No matching models': '一致するモデルがありません',
+  'Clear the model': 'モデルをクリア',
+  'Loading models…': 'モデルを読み込み中…',
+  '{connection} does not allow the model {model}.':
+    '{connection} はモデル {model} を許可していません。',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} は {connection} のモデルではありません。{closest} ですか？',
+  '{model} has no effort level {effort} on {connection}.':
+    '{connection} の {model} にはエフォートレベル {effort} がありません。',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    'プロバイダーが {connection} のキーを拒否しました。マネージャーは接続ページでキーをローテーションできます。',
+  'Agent CLI': 'エージェント CLI',
+  Model: 'モデル',
+  Effort: '推論の強さ',
+  "Couldn't load the model choices.": 'モデルの候補を読み込めませんでした。',
+  'Each entry of the model list names its own connection.':
+    'モデルリストの各エントリーが自身の接続を指定します。',
+  'MCP servers': 'MCP サーバー',
+  'Add an MCP server': 'MCP サーバーを追加',
+  'Run without a person': '人の確認なしで実行',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    'このバージョンの Dagu では、{action} ステップは MCP サーバーを使えません。',
+  'Edit this in YAML': 'YAML で編集してください',
+  'Entry {number}': 'エントリー {number}',
+  'DAG tools': 'DAG ツール',
+  'Add a DAG': 'DAG を追加',
+  'Search DAGs': 'DAG を検索',
+  'No matching DAGs': '一致する DAG がありません',
+  'Loading DAGs…': 'DAG を読み込み中…',
+  "Couldn't load the DAGs.": 'DAG を読み込めませんでした。',
+  'Type to find more DAGs.': '入力すると他の DAG を検索できます。',
+  'Set by the model': 'モデルが設定',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'tools のリスト形式は非推奨です。ここで変更すると dags に書き換えます。',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    'これらの DAG ツールはアンカー、エイリアスまたはマージキーで YAML を共有しています。YAML で編集してください。',
+  'This agent CLI cannot use MCP servers.':
+    'このエージェント CLI は MCP サーバーを使えません。',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    'これらの MCP サーバーはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
+  'System message': 'システムメッセージ',
+  Skills: 'スキル',
+  'Add a skill': 'スキルを追加',
+  'Search skills': 'スキルを検索',
+  'Skill name': 'スキル名',
+  'No matching skills': '一致するスキルがありません',
+  'Loading skills…': 'スキルを読み込み中…',
+  'A step can use at most {max} skills.':
+    '1 つのステップで使えるスキルは最大 {max} 個です。',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    'これらのスキルはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
+  Limits: '制限',
+  Options: 'オプション',
+  Output: '出力',
+  'Built-in': '組み込み',
+  'Built-in tools': '組み込みツール',
+  'Read files of the workspace.': 'ワークスペースのファイルを読む。',
+  'Write files of the workspace.': 'ワークスペースのファイルを書く。',
+  'Replace one exact text in a file.':
+    'ファイル内の 1 つのテキストをそのまま置き換える。',
+  'Search files by content and by name.': '内容と名前でファイルを検索する。',
+  'Run the shell commands that the patterns allow.':
+    'パターンが許可するシェルコマンドを実行する。',
+  'Allowed commands': '許可するコマンド',
+  'Denied commands': '拒否するコマンド',
+  'New allowed command': '新しい許可コマンド',
+  'New denied command': '新しい拒否コマンド',
+  'Add allowed command': '許可コマンドを追加',
+  'Add denied command': '拒否コマンドを追加',
+  '* matches every command. Write a command prefix.':
+    '* はすべてのコマンドに一致します。コマンドの接頭辞を書いてください。',
+  'Add an allowed command before a denied one.':
+    '拒否コマンドの前に許可コマンドを追加してください。',
+  'Remove the denied commands before the last allowed one.':
+    '最後の許可コマンドを削除する前に、拒否コマンドを削除してください。',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    'パターンはコマンドの接頭辞です。末尾の * は任意の引数を表します。拒否パターンは許可パターンより優先されます。',
+  'Choose an agent CLI to pick its built-in tools.':
+    '組み込みツールを選ぶには、エージェント CLI を選んでください。',
+  'The agent CLI {provider} has no built-in tools.':
+    'エージェント CLI {provider} には組み込みツールがありません。',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    'これらの組み込みツールはアンカーまたはエイリアスで YAML を共有しています。YAML で編集してください。',
+  'Require a specific output format': '出力形式を指定する',
+  'The answer takes the shape of a JSON schema, written as YAML.':
+    '回答は YAML で書かれた JSON スキーマの形になります。',
+  'Output format': '出力形式',
+  'The output format must be a YAML mapping.':
+    '出力形式は YAML のマッピングにしてください。',
+  'Edit the anchors and aliases of the output format in YAML.':
+    '出力形式のアンカーとエイリアスは YAML で編集してください。',
   Routes: 'ルート',
   'Add entry': 'エントリを追加',
   Targets: 'ターゲット',
@@ -1642,6 +1796,8 @@ export const baseJapanese = {
   'This step name is not valid.': 'このステップ名は無効です。',
   'This dependency makes a cycle.': 'この依存関係は循環になります。',
   'The step YAML is not valid.': 'ステップの YAML が無効です。',
+  'This key has an anchor. Rename it in the YAML.':
+    'このキーにはアンカーがあります。YAML で名前を変更してください。',
   'A handler cannot be duplicated.': 'ハンドラーは複製できません。',
   Undo: '元に戻す',
   Redo: 'やり直す',
@@ -1653,6 +1809,13 @@ export const baseJapanese = {
   File: 'ファイル',
   Form: 'フォーム',
   'Add a step': 'ステップを追加',
+  'No model': 'モデルなし',
+  'Model: {model}': 'モデル: {model}',
+  'Add a tool to {step}': '{step} にツールを追加',
+  'Add a skill to {step}': '{step} にスキルを追加',
+  'Tools of {step}': '{step} のツール',
+  'Skills of {step}': '{step} のスキル',
+  'From the llm block of the DAG': 'DAG の llm ブロックから',
   'Search for an action': 'アクションを検索',
   'Recently used': '最近使用',
   Popular: '人気',
@@ -1670,7 +1833,6 @@ export const baseJapanese = {
     'どのステップを実行するかはエージェントが選ぶため、ステップに順序はありません。',
   'Hide YAML': 'YAML を隠す',
   Handlers: 'ハンドラー',
-  Document: 'ドキュメント',
   'Export graph': 'グラフをエクスポート',
   'Convert steps': 'ステップを変換',
   'Run only the step {name} now? Its command runs for real.':
@@ -1695,10 +1857,10 @@ export const baseJapanese = {
   Remove: '削除',
   'Remove this run from the queue': 'この実行をキューから削除',
   'Remove incident connection': 'インシデント接続を削除',
-  'Remove missing items from sync tracking':
-    '同期トラッキングから欠落項目を削除',
   'Remove the license from this machine and return to community mode.':
     'このマシンからライセンスを削除し、コミュニティモードに戻ります。',
+  'Remove this workflow override and inherit the project notification rules?':
+    'このワークフローのオーバーライドを削除し、プロジェクトの通知ルールを継承しますか？',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'このワークフローのオーバーライドを削除し、ワークスペースまたはグローバルの通知ルールを継承しますか？',
   Rename: '名前の変更',
@@ -1868,9 +2030,7 @@ export const baseJapanese = {
   Search: '検索',
   'Search by ID or labels...': 'ID またはラベルで検索...',
   'Search workflows...': 'ワークフローを検索...',
-  'Search git sync items': 'Git 同期項目を検索',
   'Search in loaded lines...': '読み込まれた行を検索...',
-  'Search items...': '項目を検索...',
   'Search queues...': 'キューを検索...',
   'Search scope': '検索スコープ',
   'Search text...': 'テキストを検索...',
@@ -1898,7 +2058,6 @@ export const baseJapanese = {
   'Select an artifact': '成果物を選択',
   'Select at least one event before saving.':
     '保存する前にイベントを1つ以上選択してください。',
-  'Select attribution': '帰属を選択',
   'Select channel': 'チャネルを選択',
   'Select connection': '接続を選択',
   'Select one workspace in the sidebar.':
@@ -1909,7 +2068,6 @@ export const baseJapanese = {
   selected: '選択済み',
   'selected DAG run': '選択された DAG 実行',
   'Selected workspaces': '選択されたワークスペース',
-  'Selected:': '選択済み:',
   'Send Incidents To': 'インシデントの送信先',
   'Send notifications when this workflow is':
     'このワークフローが～の場合に通知を送信',
@@ -1919,7 +2077,10 @@ export const baseJapanese = {
   'Server Status': 'サーバー状態',
   Service: 'サービス',
   'Service account': 'サービスアカウント',
-  'Service Account Name': 'サービスアカウント名',
+  Owner: 'オーナー',
+  'Select a service account': 'サービスアカウントを選択',
+  'New service account': '新しいサービスアカウント',
+  "The key uses the account's access:": 'キーはアカウントの権限を使います:',
   Services: 'サービス',
   Session: 'セッション',
   'Session scope:': 'セッションスコープ:',
@@ -2078,7 +2239,6 @@ export const baseJapanese = {
     'このタブを開いた後でページが変更された可能性があります。最新バージョンを使用するには再読み込みしてください。',
   'The refresh token must have been granted with offline access and the https://mail.google.com/ scope.':
     'リフレッシュトークンは、オフラインアクセスと https://mail.google.com/ スコープで付与されていなければなりません。',
-  'The remote file was deleted.': 'リモートファイルは削除されました。',
   'The selected workflow definition files will be removed.':
     '選択されたワークフロー定義ファイルが削除されます。',
   'The step failed without an error message.':
@@ -2097,6 +2257,8 @@ export const baseJapanese = {
     'このワークフローは選択されたワークスペースにはありません。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'このワークフローのオーバーライドには宛先がありません。オーバーライドが存在する間、継承されたルールは使用されません。',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'このワークフローのオーバーライドは、今後の実行でプロジェクトのルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'このワークフローのオーバーライドは、今後の実行でワークスペースおよびグローバルルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This DAG uses': 'この DAG は',
@@ -2219,7 +2381,6 @@ export const baseJapanese = {
   'View artifacts': '成果物を表示',
   'View DAG': 'DAG の表示',
   'View workflow definition': 'ワークフロー定義を表示',
-  'View diff': '差分を表示',
   'View license status and activate a Dagu license or trial key.':
     'ライセンスのステータスを表示し、Dagu ライセンスまたはトライアルキーを有効化します。',
   'View mode': '表示モード',
@@ -2419,7 +2580,6 @@ export const baseJapanese = {
     '{name} を削除しますか？この操作は元に戻せません。',
   'Are you sure you want to delete the webhook for "{name}"? Any applications using this token will immediately lose access.':
     '「{name}」の Webhook を削除しますか？このトークンを使用するアプリケーションは直ちにアクセスできなくなります。',
-  'Cleaning up...': 'クリーンアップ中...',
   delete: '削除',
   retry: '再試行',
   reschedule: '再スケジュール',
@@ -2449,6 +2609,7 @@ export const baseJapanese = {
   '{title} column': '{title}列',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} の上書き設定をグローバル既定値に重ねて適用',
+  '{project} project': '{project} プロジェクト',
   '{workspace} workspace': '{workspace} ワークスペース',
   '{workspace} override': '{workspace} の上書き設定',
   'Actions for {name}': '{name} のアクション',
@@ -2478,7 +2639,6 @@ export const baseJapanese = {
   'Dequeue {count} Run': 'DAG 実行を {count} 件キューから削除',
   'Dequeue {count} Runs': 'DAG 実行を {count} 件キューから削除',
   'Environment variable is supplied by a run': '環境変数は実行時に指定されます',
-  'Every {count} seconds': '{count} 秒ごと',
   executable: '実行可能',
   'Full access including user management':
     'ユーザー管理を含むすべてのアクセス権',
@@ -2498,12 +2658,7 @@ export const baseJapanese = {
     '複数実行：サブ DAG 実行 {count} 件',
   'Multiple executions: {visible} of {total} sub DAG runs':
     '複数実行：サブ DAG 実行 {total} 件中 {visible} 件',
-  'No {type}': '{type}はありません',
   'No Wiki pages found': 'Wiki ページが見つかりません',
-  'No {type} matching "{query}"': '「{query}」に一致する{type}はありません',
-  'No {type} with {status} status': 'ステータスが{status}の{type}はありません',
-  'No {type} with {status} status matching "{query}"':
-    'ステータスが{status}で「{query}」に一致する{type}はありません',
   Operator: 'オペレーター',
   operator: 'オペレーター',
   'Output name is not declared': '出力名が宣言されていません',
@@ -2528,12 +2683,13 @@ export const baseJapanese = {
   'Script: {name}': 'スクリプト：{name}',
   'Secret configured': 'シークレット設定済み',
   'Secret configured ({preview})': 'シークレット設定済み（{preview}）',
-  'Select all {type}': 'すべての{type}を選択',
   'Select {name} {runId}': '{name} {runId} を選択',
   'Step references its own output': 'ステップが自身の出力を参照しています',
   'Sibling Properties ({count})': '同階層のプロパティ（{count}）',
   'Step id does not exist': 'ステップ ID が存在しません',
   'Supporting files': '補助ファイル',
+  'A2A publishing file': 'A2A公開ファイル',
+  'A2A publishing files': 'A2A公開ファイル',
   synced: '同期済み',
   viewer: '閲覧者',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2568,7 +2724,6 @@ export const baseJapanese = {
   '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
     'このワークスペーススコープにアクセスできる全員から「{name}」を削除します。ランには影響しません。',
   attachment: '添付ファイル',
-  attachments: '添付ファイル',
   calendar: 'カレンダー',
   calendars: 'カレンダー',
   'Audit ID': '監査 ID',
@@ -2582,9 +2737,6 @@ export const baseJapanese = {
   missing: '欠落',
   'Resource type': 'リソースタイプ',
   Review: 'レビュー',
-  'supporting file': '補助ファイル',
-  'supporting files': '補助ファイル',
-  Unpublished: '未公開',
   wiki: 'Wiki',
   'Wiki page': 'Wiki ページ',
   'Wiki page management is not available on this server.':
@@ -2628,8 +2780,6 @@ export const baseJapanese = {
   'Auto-refresh is disabled after loading older events':
     '古いイベントを読み込んだ後、自動更新は無効になります',
   'Write permission required': '書き込み権限が必要です',
-  'Push disabled in read-only mode': '読み取り専用モードではプッシュできません',
-  'Publish {count} selected': '選択した {count} 件を公開',
   'Your Dagu {license} has expired. Features will be disabled on {date}. Please {action}.':
     'Dagu の{license}は期限切れです。{date}に機能が無効になります。{action}してください。',
   'Your Dagu {license} {expiry}! Please {action} to keep licensed features.':
@@ -2702,6 +2852,7 @@ export const baseJapanese = {
   'Retrying steps': '再試行中のステップ',
   'Failed steps': '失敗したステップ',
   'Partial Success': '一部成功',
+  '{project} project rules': '{project} プロジェクトのルール',
   'Global rules': 'グローバルルール',
   '{workspace} workspace rules': '{workspace} のワークスペースルール',
   'No events': 'イベントなし',
@@ -2750,9 +2901,7 @@ export const baseJapanese = {
   'Delete {count} sync item': '同期項目を {count} 件削除',
   'Delete {count} sync items': '同期項目を {count} 件削除',
   'Update {item}': '{item} を更新',
-  'Batch update': '一括更新',
   'Publish {item}': '{item} を公開',
-  'Delete {count} selected': '選択した {count} 件を削除',
   'Leave blank to keep existing routing key':
     '既存のルーティングキーを維持するには空欄のままにしてください',
   'Paste routing key': 'ルーティングキーを貼り付け',
@@ -2994,10 +3143,6 @@ export const baseJapanese = {
   'Connect and start trial': '接続してトライアルを開始',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console はこのサーバーの監視を停止し、無料枠は他のサーバーで使えるようになります。',
-  'The Free plan supports up to 2 API keys.':
-    '無料プランでは最大2つのAPIキーを管理できます。',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    '既存のキーは有効のままです。キーを 1 つ失効させると新しいキーを作成できます。Team または Pro に移行すると上限がなくなります。',
   'Public URL': '公開 URL',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     'Dagu Cloud を通じて、GitHub や Stripe などインターネット上のサービスから Webhook を受け取ります。このサーバーがオフラインの間、配信は Dagu Cloud で最大 7 日間待機します。',
@@ -3151,11 +3296,14 @@ export const baseJapanese = {
     'YAML でステップを定義します。各ステップはコマンドを 1 つ実行します。',
   'Open Workflows': 'ワークフローを開く',
   'Scheduling guide': 'スケジュールのガイド',
+  'Sync workflows with Git': 'Git でワークフローを同期',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    'DAG と Wiki ページを GitHub などの Git リポジトリに置きます。変更をプルし、ここでの編集をコミットとして公開できます。',
+  'Set up Git sync': 'Git 同期を設定',
   'Connect an account': 'アカウントを接続',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',
   'Open Connections': '接続を開く',
-  'Connect an MCP client': 'MCP クライアントを接続する',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     '同梱のサンプルは不安定な API 呼び出しを再現します。1 回目は失敗し、自動リトライで成功します。',
   'Open the sample': 'サンプルを開く',
@@ -3168,11 +3316,8 @@ export const baseJapanese = {
     'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     'このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    'Claude Code など、このサーバーに届くクライアントが API キーで接続します。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     'ChatGPT などどこにあるクライアントも、Dagu Cloud 経由で OAuth で接続します。ポートの開放もパブリック IP も不要です。',
-  'Create an API key': 'API キーを作成',
   'Set up remote MCP': 'リモート MCP を設定',
   'Create a workflow': 'ワークフローを作成',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3235,6 +3380,8 @@ export const baseJapanese = {
     'これらのワークスペース設定は適用されなくなり、一部のワークスペースに限定されたユーザーと API キーは閲覧者になります。',
   'Have feedback? Comment on the GitHub issue.':
     'ご意見は GitHub の issue にコメントしてください。',
+  'Remote nodes are under review.': 'リモートノードは見直し中です。',
+  'Tell us how you use them.': '使い方を教えてください。',
   'Base config': 'ベース設定',
   'Profile entry': 'プロファイルのエントリ',
   'Notification route': '通知ルート',
@@ -3425,6 +3572,9 @@ export const baseJapanese = {
   'Key secret': '鍵のシークレット',
   'Password secret': 'パスワードのシークレット',
   'Passphrase secret': 'パスフレーズのシークレット',
+  'Signs in with': 'サインイン方法',
+  'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects':
+    '接続するホストの ~/.ssh にある既定の鍵、次に ssh-agent の鍵',
   'Host key': 'ホスト鍵',
   'Strict checking': '厳密な検証',
   'Off: any key is accepted': 'オフ：どの鍵も受け入れます',
@@ -3433,6 +3583,57 @@ export const baseJapanese = {
   "Couldn't load node labels.": 'ノードのラベルを読み込めませんでした。',
   'Dagu restarted. Reload to continue.':
     'Dagu が再起動しました。続行するには再読み込みしてください。',
+  'The service account or key no longer exists, or you no longer manage it.':
+    'サービスアカウントまたはキーが存在しないか、管理できなくなりました。',
+  'A service account with this name already exists.':
+    '同じ名前のサービスアカウントがすでに存在します。',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    'サービスアカウントが持てるキーは10個までです。別のキーを作成するには、既存のキーを削除してください。',
+  'An API key with this name already exists.':
+    '同じ名前のAPIキーがすでに存在します。',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    'サーバー全体のロール、ワークスペースの権限、または管理していないプロジェクトの権限をサービスアカウントに与えられるのは管理者だけです。',
+  'The request failed.': 'リクエストに失敗しました。',
+  'Edit service account': 'サービスアカウントを編集',
+  'Create service account': 'サービスアカウントを作成',
+  'Create account': 'アカウントを作成',
+  'Service Accounts': 'サービスアカウント',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    '自動化のためのIDです。アカウントが権限を持ち、そのキーは呼び出し元がそのアカウントであることを証明します。',
+  'Loading service accounts...': 'サービスアカウントを読み込み中...',
+  'No service accounts found. Create one to get started.':
+    'サービスアカウントがありません。作成して始めましょう。',
+  'Failed to load service accounts': 'サービスアカウントを読み込めませんでした',
+  'Failed to load the service account':
+    'サービスアカウントを読み込めませんでした',
+  'This account has no keys.': 'このアカウントにはキーがありません。',
+  'Disable service account': 'サービスアカウントを無効化',
+  'Delete service account': 'サービスアカウントを削除',
+  'Delete API key': 'APIキーを削除',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    '「{name}」を無効にしますか？アカウントを再び有効にするまで、そのキーは使えません。',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    '「{name}」とそのキーを削除しますか？そのキーを使っているものはすぐにアクセスできなくなります。',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    'キー「{name}」を削除しますか？このキーを使っているものはすぐにアクセスできなくなります。アカウントとほかのキーは残ります。',
+  'Select at least one accepted surface':
+    '許可されたサーフェスを1つ以上選択してください',
+  'Select at least one workspace': 'ワークスペースを1つ以上選択してください',
+  'Rotate API Key': 'API キーをローテーション',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    '「{name}」と同じインターフェース（{surfaces}）のキーを作成します。古いキーが期限切れになるまで、両方のキーが使えます。',
+  'Old key expires': '古いキーの有効期限',
+  'Pick a time in the future for the old key to expire.':
+    '古いキーの有効期限には未来の日時を選んでください。',
+  'The old key cannot expire later than it already does.':
+    '古いキーの有効期限を、現在の有効期限より後にはできません。',
+  'The old key has expired. Create a new key instead.':
+    '旧キーは期限切れです。代わりに新しいキーを作成してください。',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    '古いキーに有効期限を設定できませんでした。以前の有効期限のままです。新しいキーに切り替えたら削除してください。',
+  'No expiry': '期限なし',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    '旧キーの有効期限を設定した応答が返りませんでした。期限が設定されたかどうかは分かりません。旧キーを確認し、新しいキーに切り替えたら削除してください。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
@@ -3441,6 +3642,7 @@ export const japanese = {
   ...workspaceMessages.ja,
   ...backfillMessages.ja,
   ...addWorkerMessages.ja,
+  ...mcpClientMessages.ja,
   ...nodeTestMessages.ja,
   ...workerNodeMessages.ja,
   ...workerAdminMessages.ja,
@@ -3448,6 +3650,7 @@ export const japanese = {
   ...connectionMessages.ja,
   ...projectMessages.ja,
   ...libraryMessages.ja,
+  ...skillMessages.ja,
   ...gitSyncMessages.ja,
   ...baseJapanese,
 } as const satisfies Record<StaticMessage, string>;

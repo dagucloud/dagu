@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package backfill plans and tracks runs of a DAG's past schedule slots.
@@ -243,7 +243,7 @@ func (r *slotRun) coversNearest() bool {
 	case ir.TriggerTypeScheduler, ir.TriggerTypeCatchUp, ir.TriggerTypeBackfill:
 		return r.schedule != ""
 	case ir.TriggerTypeUnknown, ir.TriggerTypeManual, ir.TriggerTypeWebhook, ir.TriggerTypeSubDAG,
-		ir.TriggerTypeRetry, ir.TriggerTypeFile, ir.TriggerTypeRestart:
+		ir.TriggerTypeRetry, ir.TriggerTypeFile, ir.TriggerTypeRestart, ir.TriggerTypeA2A:
 		return false
 	}
 	return false

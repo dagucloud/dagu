@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 syntax = "proto3";
@@ -131,6 +131,23 @@ service CoordinatorService {
   // invite: at once when the worker is not connected, and once the runs it
   // holds end when it is. It takes the peer token.
   rpc RemoveWorker (RemoveWorkerRequest) returns (RemoveWorkerResponse);
+
+  // FetchSkillFiles sends every file of a skill that a step of the caller's
+  // attempt names, as the skills directory of the run's project holds it
+  // now (Spec 091). It sends no file when the skill has a version that the
+  // request names.
+  rpc FetchSkillFiles (FetchSkillFilesRequest) returns (stream SkillFileChunk);
+
+  // ListMCPTools answers one page of the tools of an mcp connection that a
+  // step of the caller's attempt names in mcp_servers: those that every step
+  // of the name offers, with every stored value removed (Spec 095 "On a
+  // Worker").
+  rpc ListMCPTools (ListMCPToolsRequest) returns (ListMCPToolsResponse);
+
+  // CallMCPTool sends one tool call of such a step to the connection's MCP
+  // server and answers the result, with every stored value removed, or
+  // only checks the connection. No message carries a credential.
+  rpc CallMCPTool (CallMCPToolRequest) returns (CallMCPToolResponse);
 }
 
 // Request message for polling a task.
@@ -150,6 +167,8 @@ message PollRequest {
   // worker that sends none claims only tasks of the default project's own
   // DAGs.
   bool projects = 6;
+  reserved 7;
+  reserved "sandbox_mode";
 }
 
 // Response message for polling a task.
@@ -267,6 +286,20 @@ message Task {
   // Skills that the steps of the definition list, as JSON: the snapshot the
   // run received when it was admitted. Empty when no step lists a skill.
   string skills_json = 53;
+  reserved 54;
+  reserved "needs_sandbox";
+  // Values of the secrets of the parent run that params, passed_envs or
+  // previous_status carry. The child masks each, and its agent.run steps
+  // never get one.
+  repeated string parent_secrets = 55;
+  // Set by a coordinator that runs agent.run on a worker (Spec 091) on each
+  // task that it hands to a worker. A worker refuses the agent.run steps of
+  // a task without it.
+  bool agent_run = 56;
+  // Set by a coordinator that serves the MCP gateway of steps on workers
+  // (Spec 095) on each task that it hands to a worker. A worker fails the
+  // steps with mcp_servers of a task without it when they start.
+  bool mcp_gateway = 57;
 }
 
 // ProjectScope addresses the runs of one project: those of its own DAGs, or
@@ -308,6 +341,7 @@ message GetWorkersRequest {
 // Response message for getting workers.
 message GetWorkersResponse {
   repeated WorkerInfo workers = 1;
+  bool projects = 2; // As PollResponse.projects
 }
 
 // Information about a worker and its pollers.
@@ -376,6 +410,8 @@ message HeartbeatRequest {
   HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
   repeated string connection_consumers = 9; // As PollRequest.connection_consumers
   bool projects = 10; // As PollRequest.projects
+  reserved 11;
+  reserved "sandbox_mode";
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -506,6 +542,9 @@ message ReportStatusRequest {
 message ReportStatusResponse {
   bool accepted = 1;
   string error = 2;
+  // The attempt ID of the status the coordinator saved, when accepted.
+  // Coordinators that predate it leave it empty.
+  string saved_attempt_id = 3;
 }
 
 // Full DAG run status (JSON-serialized execution.DAGRunStatus).
@@ -545,6 +584,8 @@ enum LogStreamType {
   LOG_STREAM_TYPE_STDOUT = 1;
   LOG_STREAM_TYPE_STDERR = 2;
   LOG_STREAM_TYPE_SCHEDULER = 3;  // Scheduler/DAG run log
+  // Stream file of an agent.run step, kept next to its stdout log.
+  LOG_STREAM_TYPE_AGENT_STREAM = 4;
 }
 
 // Response message for log streaming.
@@ -631,6 +672,8 @@ message GetDAGRunStatusRequest {
   string root_dag_run_name = 3;
   string root_dag_run_id = 4;
   ProjectScope project = 5;
+  // The attempt the call acts for; unset on a call that acts for none.
+  CallerAttempt caller = 6;
 }
 
 // Response message for getting DAG run status.
@@ -809,6 +852,12 @@ message ResolveConnectionTokenRequest {
   // Task.claim_token of the attempt, which only the worker the attempt was
   // dispatched to received. A worker on the peer token must send it.
   string claim_token = 10;
+  // With check_only, answer the binding of the DAG's llm.connection that
+  // harness.run attempts naming no connection can take, without admitting
+  // the DAG's other uses of it. A check without it answers that binding
+  // only when the DAG declares the connection for no other use. No token
+  // request is answered for that use.
+  bool inherited = 11;
 }
 
 message ResolveConnectionTokenResponse {
@@ -828,6 +877,7 @@ message ConnectionBinding {
   bool allow_token_export = 5;     // A connection secret may export the token
   string account = 6;              // Account the connection acts as; empty before its first connect and in a check-only answer
   repeated string model_protocols = 7; // Protocols a model connection serves; empty for other providers
+  string grant = 8;                    // Grant of a connection that the DAG names only in mcp_servers; empty otherwise
 }
 
 message RelayClientMessage {
@@ -1129,4 +1179,113 @@ enum WorkerRemovalState {
   // runs it holds end.
   WORKER_REMOVAL_STATE_REMOVING = 1;
   WORKER_REMOVAL_STATE_REMOVED = 2;  // The certificate is revoked
+}
+
+// Request message for the files of a skill. The identity fields are those
+// of RelayOpen.
+message FetchSkillFilesRequest {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
+  string claim_token = 4;  // Empty when the worker certificate proves the dispatch
+  string dag_name = 5;     // The attempt's DAG or a local DAG of its file
+  string step_name = 6;    // The step that names the skill
+  string skill_name = 7;
+  // The versions that the worker holds: raw SHA-256 digests, concatenated,
+  // at most 64.
+  bytes skill_hashes = 8;
+  // The versions of skill_hashes also name the files with an execute bit.
+  // A worker without it names a version by the hash of the skill alone.
+  bool execute_bit_versions = 9;
+}
+
+// One part of the files of a skill. A chunk with a path starts the file of
+// that path and size; its data and that of the chunks without a path that
+// follow are the content of the file, in order, until it has its size. When
+// the skill has a version that the worker holds, the stream is one chunk
+// with held_hash alone.
+message SkillFileChunk {
+  string path = 1;  // Relative to the skill folder, with / separators
+  int64 size = 2;
+  bytes data = 3;   // At most 65536 bytes
+  string held_hash = 4;  // The version that the worker holds and the skill has now
+  bool executable = 5;   // The file has an execute bit; set with path
+}
+
+// MCPCaller names the step of an attempt dispatched to the calling worker
+// that uses the MCP gateway.
+message MCPCaller {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
+  string claim_token = 4;  // Empty when the worker certificate proves the dispatch
+  string dag_name = 5;     // The attempt's DAG
+  string step_name = 6;
+}
+
+// MCPGatewayError is an outcome of Spec 095 Errors that refused or failed a
+// listing or a call. Its message names no endpoint and holds no stored
+// value.
+message MCPGatewayError {
+  string outcome = 1;
+  string message = 2;
+  // The valid Retry-After of a rate_limited answer, masked, as the agent may
+  // see it; empty otherwise.
+  string retry_after = 3;
+  // Time from the answer until that Retry-After passes, at least 0.
+  int64 retry_after_ms = 4;
+  // Set when the server may have received the tools/call of a failed call.
+  bool dispatched = 5;
+}
+
+message ListMCPToolsRequest {
+  MCPCaller caller = 1;
+  string connection = 2;
+  string cursor = 3;  // next_cursor of the previous page; empty for the first
+}
+
+// ListMCPToolsResponse is one page of at most 4 MiB, all fields included.
+// Every page of a listing comes from one catalog of one credential
+// generation.
+message ListMCPToolsResponse {
+  MCPGatewayError error = 1;  // Set alone when the listing failed
+  repeated MCPTool tools = 2;
+  string next_cursor = 3;     // Empty on the last page
+  // Set alone when the catalog changed since the cursor's page: the listing
+  // starts again from the first page.
+  bool restart = 4;
+  string connection_id = 5;   // ID of the connection that the catalog belongs to
+  int64 generation = 6;       // Credential generation of the catalog
+  int64 age_ms = 7;           // Age of the catalog when the page was answered
+  string account = 8;         // Account the connection acts as
+}
+
+message MCPTool {
+  string name = 1;
+  string description = 2;
+  bytes input_schema = 3;  // JSON
+  bytes annotations = 4;   // JSON; empty for none
+  string hash = 5;         // Of the description, input schema, and annotations
+  bool unattended = 6;     // Every step of the name lets it run unattended
+}
+
+// CallMCPToolRequest is at most 1 MiB.
+message CallMCPToolRequest {
+  MCPCaller caller = 1;
+  string connection = 2;
+  string connection_id = 3;  // From the listing that the attempt started with
+  int64 generation = 4;      // From the listing that the attempt started with
+  string tool = 5;           // The tool's name on the server
+  bytes arguments = 6;       // A JSON object
+  // Set to check only that the connection and its generation still hold, as
+  // before a call; tool and arguments are then empty, and nothing is sent.
+  bool check_only = 7;
+}
+
+// CallMCPToolResponse is at most 8 MiB.
+message CallMCPToolResponse {
+  MCPGatewayError error = 1;    // Set alone when the call was refused or failed
+  string text = 2;              // Text content, and a line for each other item
+  bytes structured_content = 3; // JSON; empty for none
+  bool is_error = 4;            // The server answered with a tool error
 }

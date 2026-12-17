@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
@@ -152,9 +153,6 @@ type step struct {
 
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `yaml:"secrets,omitempty"`
-	// Untrusted marks a step that runs code that an agent wrote or controls
-	// (Spec 103).
-	Untrusted *bool `yaml:"untrusted,omitempty"`
 
 	// Router configuration (type: router)
 	// Value is the expression to evaluate for routing
@@ -168,6 +166,9 @@ type step struct {
 	parsedOutputCached bool
 	outputsSet         bool
 	inputsSet          bool
+	// outputSchemaSet reports that the step has the key output_schema, null
+	// included.
+	outputSchemaSet bool
 	// stepDefaults holds the defaults applied to the step, or nil.
 	stepDefaults *defaults
 }
@@ -375,6 +376,9 @@ type llmConfig struct {
 	// MaxFileChars bounds the text of all the Files together, in characters
 	// (default: 1,000,000).
 	MaxFileChars *int `yaml:"max_file_chars,omitempty"`
+	// MCPServers names the MCP servers of a chat.completion step. The
+	// loader parses the raw value.
+	MCPServers any `yaml:"mcp_servers,omitempty"`
 }
 
 // llmMessage defines a message in the LLM session.
@@ -672,7 +676,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	actionErrs, stop := runStepActionStages(ctx, s, result)
 	errs = append(errs, actionErrs...)
 	if stop {
-		return nil, refuseFailedAgentRun(errs, agentRun)
+		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
 
 	// Final validators run after the executor type is determined
@@ -697,7 +701,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	deriveCapturedStepOutputs(result)
 
 	if len(errs) > 0 {
-		return nil, refuseFailedAgentRun(errs, agentRun)
+		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
 
 	return result, nil
@@ -1220,9 +1224,10 @@ var stdoutOutputsConfigFields = map[string]struct{}{
 var declaredOutputNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 var declaredOutputFields = map[string]struct{}{
-	"name": {},
-	"type": {},
-	"path": {},
+	"name":    {},
+	"type":    {},
+	"path":    {},
+	"display": {},
 }
 
 func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
@@ -1301,10 +1306,23 @@ func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
 			outputType = ""
 		}
 
+		var display string
+		if rawDisplay, ok := obj["display"]; ok {
+			str, ok := rawDisplay.(string)
+			if !ok || str != ir.StepDeclaredOutputDisplayLink {
+				return nil, fmt.Errorf("outputs[%d]: display must be %q", idx, ir.StepDeclaredOutputDisplayLink)
+			}
+			if outputType != ir.StepDeclaredOutputTypeString {
+				return nil, fmt.Errorf("outputs[%d]: display requires a string value output", idx)
+			}
+			display = str
+		}
+
 		result = append(result, ir.StepOutputDeclaration{
-			Name: name,
-			Type: outputType,
-			Path: outputPath,
+			Name:    name,
+			Type:    outputType,
+			Path:    outputPath,
+			Display: display,
 		})
 	}
 	return result, nil
@@ -2228,6 +2246,26 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 			stepConfig = maps.Clone(stepConfig)
 			delete(stepConfig, "prompt_files")
 		}
+		if raw, ok := stepConfig[ir.HarnessMCPServersKey]; ok && result.AgentRun == nil {
+			field := s.executorConfigFieldName() + "." + ir.HarnessMCPServersKey
+			if raw == nil {
+				return ir.NewValidationError(field, nil, fmt.Errorf("%s must be a list of entries, got null", ir.HarnessMCPServersKey))
+			}
+			servers, err := parseMCPServers(raw, field)
+			if err != nil {
+				return err
+			}
+			result.HarnessMCPServers = servers
+			stepConfig = maps.Clone(stepConfig)
+			delete(stepConfig, ir.HarnessMCPServersKey)
+		}
+		if raw, ok := stepConfig["skills"]; ok && result.AgentRun == nil {
+			skills, err := parseHarnessSkillEntries(ctx.buildContext, raw, s.executorConfigFieldName()+".skills")
+			if err != nil {
+				return err
+			}
+			result.HarnessSkills = skills
+		}
 	}
 	maps.Copy(result.ExecutorConfig.Config, stepConfig)
 
@@ -2388,7 +2426,7 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 	if effectiveProvider == "" && dagHarness != nil {
 		effectiveProvider = harnessProviderName(dagHarness.Config)
 	}
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		stepConfig = ir.NormalizeBuiltinHarnessFlagKeys(stepConfig)
 	}
 
@@ -2403,16 +2441,21 @@ func mergeHarnessConfig(dagHarness *ir.HarnessConfig, defs ir.HarnessDefinitions
 
 	def := defs[effectiveProvider]
 	dagConfig := dagHarness.Config
-	if ir.IsEffectiveBuiltinCLIHarnessProvider(effectiveProvider, defs) {
+	if agentcli.Resolve(effectiveProvider, defs).CLI != nil {
 		dagConfig = ir.NormalizeBuiltinHarnessFlagKeys(dagConfig)
 	}
 	// Remote ACP agents accept no CLI options, so DAG-level options meant for
 	// other providers are not inherited.
 	remoteACP := def != nil && def.IsRemote()
+	// A DAG-level session would make every ACP step load the same session.
+	acpStep := def != nil && def.Protocol == ir.HarnessProtocolACP
 
 	var inherited []string
 	for key, value := range dagConfig {
-		if remoteACP && key != "provider" && key != "acp_permission" {
+		if remoteACP && key != "provider" && key != "acp_permission" && key != "session_config" {
+			continue
+		}
+		if acpStep && key == "session" {
 			continue
 		}
 		if _, exists := merged[key]; !exists {
@@ -2942,6 +2985,10 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LL
 	if err := validateToolLimits(cfg); err != nil {
 		return nil, err
 	}
+	mcpServers, err := parseMCPServers(cfg.MCPServers, "llm.mcp_servers")
+	if err != nil {
+		return nil, err
+	}
 
 	return &ir.LLMConfig{
 		Provider:          cfg.Provider,
@@ -2963,6 +3010,7 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig, dagLLM *ir.LLMConfig) (*ir.LL
 		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
 		Files:             cfg.Files.Values(),
 		MaxFileChars:      cfg.MaxFileChars,
+		MCPServers:        mcpServers,
 
 		MaxTools:           cfg.MaxTools,
 		ToolResultMaxBytes: cfg.ToolResultMaxBytes,

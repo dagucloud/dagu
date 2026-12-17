@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -765,6 +765,7 @@ function FlowView<N extends FlowNode, E extends FlowEdge>({
     () =>
       nodes.map((node) => ({
         id: node.id,
+        type: node.type,
         x: node.position.x,
         y: node.position.y,
         width: node.width,

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -91,10 +91,6 @@ const (
 	// restartNotStartedTimeout is how long a run may stay queued or not started
 	// before the scanner checks whether anything will still start it.
 	restartNotStartedTimeout = runtime.ServiceRunStartTimeout
-
-	// restartRecentRuns is how many recent runs of a DAG are searched for the run
-	// that ended last.
-	restartRecentRuns = 10
 )
 
 // errRestartQueuesDisabled says a service DAG gets no run: its runs go through

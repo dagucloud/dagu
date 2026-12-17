@@ -1,11 +1,17 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
+import {
+  connectionNamePattern,
+  type ConnectionUse,
+} from '@/features/dags/components/dag-editor/connectionSchema';
 import type { JSONSchema } from '../../contracts';
 import { getActionWithSchema } from '../withSchema';
 import { buildUiSchema, isStringMap } from '../widgets';
+import { connectionUiSchema } from '../widgets/ConnectionField';
 import { schemaSample } from './fixtures';
+import { realSchema } from './realSchema';
 
 describe('isStringMap', () => {
   it.each<[JSONSchema, boolean]>([
@@ -77,5 +83,30 @@ describe('buildUiSchema', () => {
         },
       })
     ).toEqual({ message: { 'ui:widget': 'textarea' } });
+  });
+});
+
+describe.skipIf(!realSchema)('buildUiSchema of a connection field', () => {
+  // Read in the tests alone: a skipped suite's body still runs when the
+  // tests are collected, without the schema.
+  const pattern = () => connectionNamePattern(realSchema!)!;
+  const withOf = (action: string) =>
+    getActionWithSchema(realSchema!, action, [])!;
+
+  // The config of the field tells what the connection serves, as the YAML
+  // completion and the server read it.
+  it.each<[string, ConnectionUse]>([
+    ['http.request', 'token'],
+    ['mcp.call', 'mcp'],
+    ['chat.completion', 'model'],
+    ['agent.run', 'model'],
+  ])('picks the connection of %s for its %s use', (action, use) => {
+    expect(buildUiSchema(withOf(action), pattern()).connection).toEqual(
+      connectionUiSchema(use)
+    );
+  });
+
+  it('leaves the field as text without the pattern', () => {
+    expect(buildUiSchema(withOf('http.request')).connection).toBeUndefined();
   });
 });

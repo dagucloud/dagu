@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -73,16 +73,18 @@ type resourceWatcher struct {
 
 // NewHTTPHandler returns a Streamable HTTP MCP handler backed by the Dagu API.
 // Clients on protocol revision 2026-07-28 or later are served without a
-// session; clients on earlier revisions initialize one. Open event streams
-// carry periodic SSE comments so proxies keep them open.
+// session; clients on earlier revisions initialize one. A session ends after
+// an hour with no request in flight; an open event stream counts as one. Open
+// event streams carry periodic SSE comments so proxies keep them open.
 func NewHTTPHandler(api *frontendapi.API) http.Handler {
-	return newHTTPHandler(NewServer(api), sseHeartbeatInterval)
+	return newHTTPHandler(NewServer(api), sseHeartbeatInterval, sessionIdleTimeout)
 }
 
-// newHTTPHandler serves server to clients of every protocol revision and
-// writes an SSE comment on open event streams every heartbeat.
-func newHTTPHandler(server *mcpsdk.Server, heartbeat time.Duration) http.Handler {
-	sessions := newSessionHandler(server)
+// newHTTPHandler serves server to clients of every protocol revision, writes
+// an SSE comment on open event streams every heartbeat, and ends a session
+// once none of its requests has been in flight for idle.
+func newHTTPHandler(server *mcpsdk.Server, heartbeat, idle time.Duration) http.Handler {
+	sessions := withSessionIdleTimeout(newSessionHandler(server), server, idle)
 	sessionless := newSessionlessHandler(server)
 	return withSSEHeartbeat(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every request of a sessionless revision names it in this header. A
@@ -207,14 +209,14 @@ func newServer(api *frontendapi.API, remote *remoteCalls) *mcpsdk.Server {
 
 type changeInput struct {
 	Mode      string `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
-	Type      string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, or Wiki change type."`
-	Name      string `json:"name,omitempty" jsonschema:"DAG name for DAG changes."`
+	Type      string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, Wiki, or skill change type."`
+	Name      string `json:"name,omitempty" jsonschema:"DAG name for DAG changes, or skill name for skill changes."`
 	NewName   string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
 	Spec      string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
 	Profile   string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
 	Workspace string `json:"workspace,omitempty" jsonschema:"Wiki workspace for Wiki changes: default or a named workspace."`
-	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes."`
-	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page."`
+	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
+	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
 	NewPath   string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
 	Project   string `json:"project,omitempty" jsonschema:"Project of the change while projects are on. Defaults to default."`
 	// space is the part of the wiki a Wiki change addresses.
@@ -1339,6 +1341,40 @@ func (svc *Service) unsubscribe(ctx context.Context, req *mcpsdk.UnsubscribeRequ
 	return nil
 }
 
+// keepConnectedSessions drops the watcher's sessions that ended without
+// unsubscribing, and stops the watcher when none is left. A session that ends
+// leaves the server's session list, as it leaves the SDK's own subscriptions.
+// It reports whether the watcher still has a session to notify.
+func (svc *Service) keepConnectedSessions(uri string, id uint64) bool {
+	if svc.server == nil {
+		return true
+	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	watcher, ok := svc.watchers[uri]
+	if !ok || watcher.id != id {
+		// The last subscriber unsubscribed and stopped this watcher.
+		return false
+	}
+	// A session joins the server's list when it connects, before it can
+	// subscribe, so every subscriber still connected is listed here.
+	connected := make(map[*mcpsdk.ServerSession]struct{})
+	for session := range svc.server.Sessions() {
+		connected[session] = struct{}{}
+	}
+	for session := range watcher.sessions {
+		if _, ok := connected[session]; !ok {
+			delete(watcher.sessions, session)
+		}
+	}
+	if len(watcher.sessions) > 0 {
+		return true
+	}
+	watcher.cancel()
+	delete(svc.watchers, uri)
+	return false
+}
+
 // watchState tracks whether the current waiting checkpoint has already been
 // announced, so a checkpoint notifies once rather than once per poll.
 type watchState struct {
@@ -1383,6 +1419,9 @@ func (svc *Service) watchRunResource(ctx context.Context, uri string, id uint64)
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !svc.keepConnectedSessions(uri, id) {
+				return
+			}
 			status, err := svc.runStatus(ctx, uri)
 			if err != nil {
 				consecutiveErrors++

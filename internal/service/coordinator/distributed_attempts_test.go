@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -366,4 +366,48 @@ func TestAttemptOwnershipTaskClaimFallsBackToConfiguredOwner(t *testing.T) {
 	lease, err := leaseStore.Get(ctx, task.AttemptKey)
 	require.NoError(t, err)
 	assert.Equal(t, owner, lease.Owner)
+}
+
+// A scheduler woken by a lease's removal must find the attempt's admission
+// slot free. The active-run record holds an expired reservation's slot.
+func TestDeleteTrackingRemovesLeaseLast(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	dir := t.TempDir()
+	tasks, leases, active := newTestDispatchAdmissionTaskStore(dir)
+	scheduler, _, _ := newTestDispatchAdmissionTaskStore(dir)
+	const expired = time.Millisecond
+	ref := ir.NewDAGRunRef("test-dag", "stale")
+	slot, err := tasks.ReserveAdmission(ctx, dispatch.DispatchAdmissionRequest{
+		QueueName: "queue", MaxConcurrency: 1, DAGRun: ref,
+		AttemptID: "a", AttemptKey: "stale-key", StaleThreshold: expired,
+	})
+	require.NoError(t, err)
+	require.True(t, slot.Reserved)
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: "stale-key", AttemptID: "a", DAGRun: ref, WorkerID: "worker-1", QueueName: "queue",
+	}))
+	require.NoError(t, active.Upsert(ctx, dispatch.ActiveDistributedRun{
+		AttemptKey: "stale-key", AttemptID: "a", DAGRun: ref, WorkerID: "worker-1", Status: ir.Running,
+	}))
+	time.Sleep(10 * expired)
+
+	// A separate scheduler can try to reserve the slot the instant the file disappears.
+	var next *dispatch.DispatchAdmissionDecision
+	ownership := newAttemptOwnership(attemptOwnershipConfig{
+		LeaseStore: hookedLeaseStore{DAGRunLeaseStore: leases, afterDelete: func() {
+			var reserveErr error
+			next, reserveErr = scheduler.ReserveAdmission(ctx, dispatch.DispatchAdmissionRequest{
+				QueueName: "queue", MaxConcurrency: 1, DAGRun: ir.NewDAGRunRef(ref.Name, "waiting"),
+				AttemptID: "b", AttemptKey: "waiting-key", StaleThreshold: expired,
+			})
+			require.NoError(t, reserveErr)
+		}},
+		ActiveRunStore: active,
+	})
+	ownership.deleteTracking(ctx, ctx, ref, "stale-key", "lease", "active run")
+
+	require.NotNil(t, next)
+	require.True(t, next.Reserved, "lease removal woke a full queue: %s", next.Reason)
 }

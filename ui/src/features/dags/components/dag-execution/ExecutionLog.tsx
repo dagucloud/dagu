@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -250,9 +250,10 @@ function ExecutionLog({
     ? subDAGQuery
     : dagRunQuery;
 
-  // Transform SSE data to match LogWithPagination interface
+  // Don't copy this object. The effect below would see a new value on every
+  // render and loop forever.
   const sseLogData: LogWithPagination | null =
-    useSSE && sseResult.data ? { ...sseResult.data.schedulerLog } : null;
+    useSSE && sseResult.data ? sseResult.data.schedulerLog : null;
 
   // The live end of the log: the bottom when the oldest line is at the top,
   // the top when the newest line is.

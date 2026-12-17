@@ -91,6 +91,27 @@ describe('UpdateBanner', () => {
     ).not.toBeInTheDocument();
   });
 
+  // In the Dagu Desktop window, a button has the app update itself.
+  it('updates Dagu Desktop from its window', async () => {
+    const updateApp = vi.fn(() => Promise.resolve());
+    window.daguDesktop = {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      updateApp,
+    } as unknown as NonNullable<typeof window.daguDesktop>;
+    try {
+      renderBanner({ installMethod: 'desktop', upgradeCommand: '' });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Update now' }));
+      expect(updateApp).toHaveBeenCalledOnce();
+      expect(
+        screen.queryByText(/Update from Dagu Desktop/)
+      ).not.toBeInTheDocument();
+    } finally {
+      delete window.daguDesktop;
+    }
+  });
+
   it('renders nothing when Dagu is up to date', () => {
     const { container } = renderBanner({ updateAvailable: false });
 

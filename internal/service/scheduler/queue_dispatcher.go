@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	osexec "os/exec"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -81,11 +82,21 @@ type queueDispatcher struct {
 }
 
 type queueDispatchBatch struct {
+	queueScanOutcome
 	items                 []queuedomain.QueuedItemData
 	maxConcurrency        int
 	aliveCount            int
 	nonAdmissionOccupancy int
-	retryScan             bool
+}
+
+// queueScanOutcome is what a scan of queued items finds besides the runs
+// that can start now.
+type queueScanOutcome struct {
+	// retryScan reports that the scan needs a retry although the queue does
+	// not change.
+	retryScan bool
+	// waitsForWorker reports a run held until an eligible worker registers.
+	waitsForWorker bool
 }
 
 type queueCapacityAvailability uint8
@@ -104,6 +115,17 @@ type queueCapacityGeneration struct {
 	inflightCount            int
 	outstandingDispatchCount int
 	availability             queueCapacityAvailability
+}
+
+// freeSlots returns how many more runs the queue admits.
+func (c queueCapacityGeneration) freeSlots() int {
+	return c.maxConcurrency - c.localAliveCount - c.distributedAliveCount - c.inflightCount - c.outstandingDispatchCount
+}
+
+// holders returns how many runs hold a slot, leaving out the dispatches of
+// the current pass.
+func (c queueCapacityGeneration) holders() int {
+	return c.localAliveCount + c.distributedAliveCount + c.outstandingDispatchCount
 }
 
 type queueCapacitySnapshot struct {
@@ -279,6 +301,20 @@ var (
 			status:        dagRunConditionStatusFalse,
 			reason:        queuedConditionReasonNoMatchingWorker,
 			message:       ir.NoConnectionWorkerReadyMessage,
+		},
+	}
+	noAgentRunWorkerConditionDefs = []queuedConditionDef{
+		{
+			conditionType: dagRunConditionRunnable,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoAgentRunWorkerRunnableMessage,
+		},
+		{
+			conditionType: dagRunConditionWorkerReady,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoAgentRunWorkerReadyMessage,
 		},
 	}
 	noProjectWorkerConditionDefs = []queuedConditionDef{
@@ -681,7 +717,7 @@ func (d *queueDispatcher) selectDispatchBatch(
 
 	aliveCount := capacity.localAliveCount + capacity.distributedAliveCount
 	nonAdmissionOccupancy := capacity.localAliveCount + capacity.inflightCount
-	freeSlots := capacity.maxConcurrency - aliveCount - capacity.inflightCount - capacity.outstandingDispatchCount
+	freeSlots := capacity.freeSlots()
 
 	logger.Debug(ctx, "Queue capacity check",
 		tag.MaxConcurrency(capacity.maxConcurrency),
@@ -699,22 +735,22 @@ func (d *queueDispatcher) selectDispatchBatch(
 		return queueDispatchBatch{}, nil
 	}
 
-	runnableItems, retryScan, err := d.selectRunnableQueueItemsInQueue(ctx, queueName, items, freeSlots, workerSnapshot)
+	runnableItems, outcome, err := d.selectRunnableQueueItemsInQueue(ctx, queueName, items, freeSlots, workerSnapshot)
 	if err != nil {
 		logger.Error(ctx, "Failed to select runnable queue items", tag.Error(err), tag.Queue(queueName))
 		return queueDispatchBatch{}, fmt.Errorf("select runnable queue items: %w", err)
 	}
 	if len(runnableItems) == 0 {
 		logger.Debug(ctx, "No queue items eligible for a new dispatch attempt")
-		return queueDispatchBatch{retryScan: retryScan}, nil
+		return queueDispatchBatch{queueScanOutcome: outcome}, nil
 	}
 
 	return queueDispatchBatch{
+		queueScanOutcome:      outcome,
 		items:                 runnableItems,
 		maxConcurrency:        capacity.maxConcurrency,
 		aliveCount:            aliveCount,
 		nonAdmissionOccupancy: nonAdmissionOccupancy,
-		retryScan:             retryScan,
 	}, nil
 }
 
@@ -768,8 +804,7 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	item queuedomain.QueuedItemData,
 	queueName string,
 	batch queueDispatchBatch,
-	incInflight,
-	decInflight func(),
+	q *queue,
 	slot *admittedSlot,
 ) bool {
 	// The slot is freed once the run ends, or at once when none launched
@@ -924,8 +959,8 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	if d.admissionClosed() {
 		return false
 	}
-	incInflight()
-	defer decInflight()
+	q.incInflight()
+	defer q.decInflight()
 
 	if d.dagExecutor.distributedRun(ctx, dag, status) {
 		token, reserved := d.reserveDistributedAdmission(ctx, queueName, runRef, attempt, dispatchAdmissionInput{
@@ -948,11 +983,14 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	var execDoneErr error
 	waited = true
 	slot.wait()
+	q.incRunning()
 	go func() {
 		// A run that never started wakes the usual pass, not one at once.
 		wake := d.runEnded
 		defer func() { wake() }()
 		defer slot.free()
+		// Runs first, so the pass the run's end wakes no longer counts it.
+		defer q.decRunning()
 		err := d.dagExecutor.ExecuteDAG(ctx, dag, dispatch.DispatchOperationRetry, runID, status, status.TriggerType, status.ScheduleTime)
 		execDoneErr = err
 		close(execDoneCh)
@@ -1068,7 +1106,6 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 	conditionStage *queuedConditionStage,
 ) (bool, error) {
 	launchedAt := time.Now()
-	defer d.wakeUp()
 
 	err := d.executeDistributedHandoff(ctx, dag, runID, dagStatus, admissionReservationToken)
 	if err != nil {
@@ -1507,19 +1544,21 @@ func (d *queueDispatcher) selectRunnableQueueItems(
 	return runnable, err
 }
 
+// selectRunnableQueueItemsInQueue returns up to freeSlots items that can
+// start now, and what the scan found besides.
 func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 	ctx context.Context,
 	queueName string,
 	items []queuedomain.QueuedItemData,
 	freeSlots int,
 	workerSnapshot *workerHeartbeatSnapshot,
-) ([]queuedomain.QueuedItemData, bool, error) {
+) ([]queuedomain.QueuedItemData, queueScanOutcome, error) {
+	var outcome queueScanOutcome
 	if freeSlots <= 0 {
-		return nil, false, nil
+		return nil, outcome, nil
 	}
 
 	runnable := make([]queuedomain.QueuedItemData, 0, min(freeSlots, len(items)))
-	retryScan := false
 	var conditionStages []*queuedConditionStage
 	defer func() {
 		flushQueuedConditionStages(ctx, conditionStages)
@@ -1544,13 +1583,13 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 		runRef, err := item.Data()
 		if err != nil {
 			logger.Error(ctx, "Failed to get item data while selecting runnable queue items", tag.Error(err))
-			retryScan = true
+			outcome.retryScan = true
 			continue
 		}
 		if d.dispatchAdmissionStore == nil && d.dispatchTaskStore != nil {
 			reserved, err := d.hasOutstandingDispatchReservation(ctx, *runRef)
 			if err != nil {
-				return nil, retryScan, err
+				return nil, outcome, err
 			}
 			if reserved {
 				conditionStage := d.newQueuedConditionStageFromItem(ctx, queueName, item)
@@ -1570,7 +1609,7 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 					conditionStages = append(conditionStages, conditionStage)
 				}
 				heldByExecutable++
-				retryScan = true
+				outcome.retryScan = true
 				continue
 			}
 		}
@@ -1580,6 +1619,7 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 				ctx, queueName, item, *runRef, workerSnapshot, recordCondition,
 			)
 			if !eligible {
+				outcome.waitsForWorker = true
 				if conditionStage != nil {
 					conditionStages = append(conditionStages, conditionStage)
 				}
@@ -1589,7 +1629,7 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 		runnable = append(runnable, item)
 	}
 
-	return runnable, retryScan, nil
+	return runnable, outcome, nil
 }
 
 // queueItemHeldByMissingExecutable reports whether the item is a queued local
@@ -1701,12 +1741,14 @@ func workerAvailableInSnapshot(
 	otherProject bool,
 ) (bool, []queuedConditionDef) {
 	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, "", false)
-	var consumers []string
-	if dag.DeclaresConnections() {
-		consumers = spec.ConnectionConsumers(dag)
-	}
+	consumers := spec.ConnectionConsumers(dag)
+	// The consumers other than agent.run tell a worker that lacks only
+	// agent.run from one that lacks more.
+	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
+		return spec.IsAgentRunConsumer(consumer)
+	})
 	healthyWorkers := 0
-	tooOld, withoutProjects := false, false
+	tooOld, withoutAgentRun, withoutProjects := false, false, false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
@@ -1716,9 +1758,14 @@ func workerAvailableInSnapshot(
 			continue
 		}
 		// Only a worker that runs each connection consumer of the DAG runs
-		// it, and only one with projects runs another project's run.
+		// it, and only one with projects runs another project's run, as only
+		// such a worker claims it.
 		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
-			tooOld = true
+			if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, others) {
+				withoutAgentRun = true
+			} else {
+				tooOld = true
+			}
 			continue
 		}
 		if otherProject && !record.Projects {
@@ -1730,6 +1777,8 @@ func workerAvailableInSnapshot(
 	switch {
 	case withoutProjects:
 		return false, noProjectWorkerConditionDefs
+	case withoutAgentRun:
+		return false, noAgentRunWorkerConditionDefs
 	case tooOld:
 		return false, noConnectionWorkerConditionDefs
 	case healthyWorkers == 0 && len(dag.WorkerSelector) == 0 && targetWorkerID == "":
@@ -1759,6 +1808,9 @@ func queuedDispatchCondition(err error) []queuedConditionDef {
 	if isNoConnectionWorker(err) {
 		return noConnectionWorkerConditionDefs
 	}
+	if isNoAgentRunWorker(err) {
+		return noAgentRunWorkerConditionDefs
+	}
 	if isNoMatchingWorker(err) {
 		return noMatchingWorkerConditionDefs
 	}
@@ -1786,6 +1838,12 @@ func isNoProjectWorker(err error) bool {
 // declares connections when no matching worker supports them.
 func isNoConnectionWorker(err error) bool {
 	return strings.Contains(errorMessage(err), "the DAG declares connections, which no matching worker supports")
+}
+
+// isNoAgentRunWorker reports the coordinator's refusal of a DAG with an
+// agent.run step when no matching worker runs agent.run.
+func isNoAgentRunWorker(err error) bool {
+	return strings.Contains(errorMessage(err), "no worker runs agent.run")
 }
 
 func isNoAvailableWorker(err error) bool {
@@ -1855,7 +1913,7 @@ func isWorkerNodeUnreachable(err error) bool {
 	message := errorMessage(err)
 	return strings.Contains(message, `worker node "`) &&
 		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
-			isNoProjectWorker(err))
+			isNoProjectWorker(err) || isNoAgentRunWorker(err))
 }
 
 func errorMessage(err error) string {

@@ -293,7 +293,7 @@ own, which reads the default project's base config first
 | Setting | A project's DAG uses |
 | --- | --- |
 | Secret | The project's secret of that name |
-| Profile | The project's defaults, then the selected profile. A profile named by a run resolves in the project |
+| Profile | The project's defaults, then the selected profile: the run's, else its DAG's default, else the project's default, which migration takes from the workspace's. A profile named by a run resolves in the project |
 | Notification routes | The project's routes, which send to server-wide channels |
 | Incident policies | The DAG's policy, then the project's, the DAG's inheriting the project's as in v2 |
 
@@ -382,6 +382,9 @@ with the old one's.
   `/profiles/_global/*` paths and the `?workspace=` parameter are removed.
   A client that wrote v2's global entries there gets an error instead of
   writing only the default project's.
+- A project's routes, policies, and profile defaults are at
+  `/notification-routes/project`, `/incident-policies/project`, and
+  `/profiles/_defaults/*`, each with `project`.
 - Local runs start their child process with `--project`. `DAGU_HOME` stays the
   server root, so the child still reads `config.yaml`.
 - Every step that runs on the server runs with `DAGU_PROJECT` set to its
@@ -579,8 +582,10 @@ new project, and its runs stay in the old one.
 ### UI
 
 - The workspace selector becomes a project selector. It lists the projects
-  the user can see by display name, and appears only when the user can see
-  more than one. A single-project install looks as it does today.
+  the user can see by display name. A user who is not an admin sees it only
+  when they can see more than one, so a single-project install looks to
+  them as it does today. An admin always sees it, with items to create a
+  project and to open the projects page.
 - After v3.0, the selector also offers All projects for the run list,
   failures, and the dashboard, so a person on call for several projects
   finds every failure in one place. It shows only the projects the user can
@@ -909,12 +914,13 @@ Cost grows with the number of projects, so an idle project adds little.
 - **Server-wide queues.** Admitting a run reads the queue's store in
   `<data_dir>/server/` ([Scheduler](#scheduler)), so its cost does not
   grow with the number of projects.
-- **Dagu Cloud reports.** A connected server's reporter reads each
-  project's new run events once per report
-  ([RFC 002](002-dagu-cloud-connector.md#cadence)): every 60 seconds, and
-  at most every 5 seconds while runs change. 100 projects add about two
-  reads a second, and at most 20. A server that is not connected reads
-  nothing.
+- **Dagu Cloud reports.** A connected server that reports runs reads each
+  project's new run events every 5 seconds while Dagu Cloud accepts its
+  reports, so a failed run is reported within 5 seconds
+  ([RFC 002](002-dagu-cloud-connector.md#cadence)): 100 projects add about
+  20 reads a second. It reads each project's scheduler state, queues, and
+  processes at most once a minute: 100 projects add about 400 file reads a
+  minute. A server that is not connected reads nothing.
 - **Size.** The project ID adds 36 bytes to each dispatch task, lease,
   status report, and audit entry. A run record gains nothing, since its
   directory places it in its project.
@@ -1051,7 +1057,8 @@ Criteria 23 and 24 apply from the release that ships the feature.
     which reads the default project's base config first.
 20. A display name takes any text up to 200 characters, and changing it
     moves nothing.
-21. A user who can see one project sees no project selector.
+21. A user who is not an admin and can see one project sees no project
+    selector. An admin always sees it and can create a project from it.
 22. Every user can read library DAGs on the Library page, and only admins
     change them.
 23. Moving a DAG to another project keeps its runs, logs, and state, and

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package file creates file-backed dependencies for the frontend service.
@@ -13,8 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
@@ -27,6 +29,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -41,6 +45,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -114,6 +119,7 @@ func initStores(
 		}
 	}
 
+	stores.DefaultGitSync = project.GitSyncStore
 	if cfg.ProjectsEnabled {
 		stores.Projects = projectregistry.New(cfg.Paths.DataDir)
 	}
@@ -298,7 +304,7 @@ func initEncryptedStores(
 
 	if cfg.ConnectionsEnabled {
 		connectEvents := &frontend.ConnectEvents{}
-		connections, connectEngine, err := newConnectEngine(cfg, server, encryptor, connectEvents, stores)
+		connections, connectEngine, err := newConnectEngine(ctx, cfg, server, encryptor, connectEvents, stores)
 		if err != nil {
 			logger.Warn(ctx, "Failed to create connect engine", tag.Error(err))
 		} else {
@@ -338,48 +344,107 @@ func initEncryptedStores(
 	}
 }
 
-// newConnectEngine returns the server's connection store and an engine
-// that runs connect sessions over it and reports to events. Providers
-// register as they are added. It sets the process's one tool catalog
-// reader, which the engine's probes save through, in stores. The status
-// changes that the server's broker, engine, and API make are recorded in
-// the event store and audit log of stores.
+// connectionEventsOf returns the service that receives the status changes
+// of the connections that owner holds. While projects are on, those of a
+// project other than the default one go to that project's store, where
+// its notification monitor sends them through its routes. The rest, and
+// the changes of apps and of the notification connection, go to server,
+// the default project's.
+func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner string) *eventstore.Service {
+	if server == nil || !cfg.ProjectsEnabled || owner == "" || strings.EqualFold(owner, project.DefaultName) {
+		return server
+	}
+	paths, err := persisfile.ProjectStorePaths(cfg, owner)
+	if err != nil {
+		slog.Default().Warn("Failed to find the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		return nil
+	}
+	store, err := fileeventstore.New(paths.EventStoreDir)
+	if err != nil {
+		slog.Default().Warn("Failed to open the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		return nil
+	}
+	return eventstore.New(store)
+}
+
+// newConnectEngine returns the server's connection store, which reports
+// each status change and removal to events, and an engine that runs
+// connect sessions over it and reports to events. Providers register as
+// they are added. It sets the process's one tool catalog reader, which the
+// engine's probes save through, and its one model catalog reader, whose
+// reads end with ctx, in stores. The status changes that the server's
+// broker, engine, and API make are recorded in the event store and audit
+// log of stores.
 func newConnectEngine(
+	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
 	encryptor *crypto.Encryptor,
 	events *frontend.ConnectEvents,
 	stores *frontend.Stores,
 ) (connection.Store, *connect.Engine, error) {
-	connections, err := server.ConnectionStore()
+	stored, err := server.ConnectionStore()
 	if err != nil {
 		return nil, nil, err
 	}
+	// The server's brokers, engine, and API all write through this store,
+	// so it sees each change that the server makes.
+	connections := connection.WatchStatus(stored, events.Changed)
+	serverEvents := stores.Event
 	recorder := statusevent.New(statusevent.Config{
-		Store:  func() (connection.Store, error) { return connections, nil },
-		Events: stores.Event,
+		Store: func() (connection.Store, error) { return connections, nil },
+		Events: func(owner string) *eventstore.Service {
+			return connectionEventsOf(cfg, serverEvents, owner)
+		},
 		Audit:  auditOpener(stores.Audit),
 		Source: eventstore.Source{Service: eventstore.SourceServiceServer},
 	})
 	stores.RecordConnectionStatus = recorder.Record
+	cloud, err := cloudconn.ForServer(server.LicenseStore(ctx), cfg.License.CloudURL)
+	if err != nil {
+		logger.Warn(ctx, "Connections that Dagu Cloud holds are unavailable", tag.Error(err))
+	}
+	stores.Cloud = cloud
 	// The server runs long, so its broker caches no token: a reconnect or
 	// a status change reaches the next request.
 	tokens, err := broker.New(broker.Config{
 		Store:          connections,
 		Locks:          server.ConnectionLocks(),
 		OnStatusChange: recorder.Record,
+		Cloud:          stores.Cloud,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
+	stores.ConnectionTokens = tokens
 	stores.NotificationConnections, err = mailauth.NewNotificationConnections(connections, server.ConnectionLocks(), recorder.Record)
 	if err != nil {
 		return nil, nil, err
 	}
+	static := toolcatalog.NewStaticMCPLister(tokens, mcpprobe.New(nil))
 	catalog, err := toolcatalog.New(toolcatalog.Config{
-		Store:  connections,
-		Locks:  server.ConnectionCatalogLocks(),
-		Lister: toolcatalog.NewMCPLister(tokens, nil),
+		Store:           connections,
+		Locks:           server.ConnectionCatalogLocks(),
+		Lister:          toolcatalog.NewMCPLister(tokens, nil),
+		Static:          static,
+		ConnectionLocks: server.ConnectionLocks(),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	models, err := aigateway.NewModelsReader(tokens)
+	if err != nil {
+		return nil, nil, err
+	}
+	refreshAge, readTimeout := cfg.AI.ModelCatalog()
+	stores.ModelCatalog, err = modelcatalog.New(modelcatalog.Config{
+		Context:      ctx,
+		Store:        connections,
+		Locks:        server.ConnectionLocks(),
+		CatalogLocks: server.ConnectionCatalogLocks(),
+		Fetcher:      models,
+		RefreshAge:   refreshAge,
+		ReadTimeout:  readTimeout,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -406,6 +471,7 @@ func newConnectEngine(
 		return nil, nil, err
 	}
 	stores.ToolCatalog = catalog
+	stores.StaticMCP = static
 	return connections, engine, nil
 }
 
@@ -490,9 +556,12 @@ func newBuiltinAuth(
 		TokenSecret: tokenSecret,
 		TokenTTL:    cfg.Server.Auth.Builtin.Token.TTL,
 	},
-		authservice.WithAPIKeyStore(apiKeyStore),
+		authservice.WithAPIKeyStore(apiKeyStore, server.ServiceAccountStore()),
 		authservice.WithWebhookStore(webhookStore),
 	)
+	if err := authSvc.SyncServiceAccounts(ctx); err != nil {
+		return builtinAuth{}, fmt.Errorf("failed to sync the service accounts of API keys: %w", err)
+	}
 
 	count, err := authSvc.CountUsers(ctx)
 	if err != nil {

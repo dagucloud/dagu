@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
@@ -42,6 +42,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -548,12 +549,11 @@ func peerCredentials(t *testing.T) (credentials.TransportCredentials, *x509.Cert
 func (r roundServers) address(c roundCoordinator) string {
 	t := r.t
 	t.Helper()
+	if c.kind == "unreachable" {
+		return nettest.RefusedAddr
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	if c.kind == "unreachable" {
-		require.NoError(t, listener.Close())
-		return listener.Addr().String()
-	}
 	var opts []grpc.ServerOption
 	switch c.kind {
 	case "answer", "silent":
@@ -631,7 +631,7 @@ func TestEnrollRoundPrecedence(t *testing.T) {
 		{name: "H2COnlyBeforeUnreachable", a: roundH2COnly, b: roundUnreachable, wantRetry: noTLSA},
 		{name: "OwnTLSBeforeUnreachable", a: roundOwnTLS, b: roundUnreachable, wantRetry: ownA},
 		{name: "LastH2COnly", a: roundH2COnly, b: roundH2COnly, wantRetry: noTLSB},
-		{name: "LastUnreachable", a: roundUnreachable, b: roundUnreachable, wantRetry: unreachable},
+		{name: "BothUnreachable", a: roundUnreachable, b: roundUnreachable, wantRetry: unreachable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			addrA, addrB := servers.address(tc.a), servers.address(tc.b)

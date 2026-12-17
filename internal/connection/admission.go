@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -28,7 +28,7 @@ var ErrDisabled = errors.New("connections are not enabled; set experimental_conn
 // An empty workspace is that of DAGs without a workspace label, whose
 // connections are in secret.GlobalWorkspace. No other workspace falls back
 // to it.
-func Admit(ctx context.Context, store Store, workspace, name string, consumers, servers, origins []string) error {
+func Admit(ctx context.Context, store Store, workspace, name string, consumers []Consumer, servers, origins []string) error {
 	key := Key{Workspace: secret.NormalizeWorkspace(workspace), Name: name}
 	conn, err := store.Get(ctx, key)
 	if errors.Is(err, ErrNotFound) {
@@ -52,15 +52,28 @@ func Admit(ctx context.Context, store Store, workspace, name string, consumers, 
 // ErrModelConnection for any other consumer, or none, and with
 // ErrProtocolMismatch for a model consumer that it serves no protocol of.
 // A connection of another provider fails with ErrNotModelConnection for a
-// model consumer.
+// model consumer. A static mcp connection takes only mcp_servers: it fails
+// with ErrStaticConnection for any other consumer, or none. mcp_servers
+// takes only an mcp connection. A connection that Dagu Cloud holds serves
+// git sync and no run.
 //
 // Admit reads c's app from store only for the agent check, and reads no
 // token: a connection that is pending, needs reconnecting, or uses an
 // invalid app passes, and fails when a step asks for its token.
-func (c *Connection) Admit(ctx context.Context, store Store, consumers, servers, origins []string) error {
+func (c *Connection) Admit(ctx context.Context, store Store, consumers []Consumer, servers, origins []string) error {
 	name := c.Name
+	// Dagu Cloud hands out such a connection's tokens to git sync alone.
+	if c.Provider.CloudHeld() {
+		return fmt.Errorf("connection %q: a %s connection serves only git sync", name, c.Provider)
+	}
+	if c.Grant == GrantStatic {
+		return c.admitStatic(consumers)
+	}
 	if err := c.admitConsumers(consumers); err != nil {
 		return err
+	}
+	if c.Provider != ProviderMCP && slices.ContainsFunc(consumers, isMCPServers) {
+		return fmt.Errorf("connection %q: mcp_servers takes only an %s connection, not one of the provider %s", name, ProviderMCP, c.Provider)
 	}
 	// Model consumers name no server and send to no URL of their own.
 	if c.Provider.HoldsModelKey() {
@@ -121,8 +134,7 @@ func (c *Connection) admitURL(raw string) error {
 
 // needsAgent reports whether calling service as an MCP server through c
 // needs an app with Agent set: a preset with an MCP server, of a provider
-// that needs the agent flag, on a connection that signs in a user. A
-// service account needs no agent flag.
+// that needs the agent flag, on a connection that signs in a user.
 func (c *Connection) needsAgent(service string) bool {
 	if !c.Provider.needsAgentFlag() || !c.Grant.signsInUser() {
 		return false

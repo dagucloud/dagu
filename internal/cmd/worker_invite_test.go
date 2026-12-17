@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -619,6 +619,19 @@ func TestWorkerInviteConfiguredCoordinators(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, testInvite)
 	assert.Len(t, fake.createRequests(), 1)
+}
+
+// A service registry with no coordinator, as on a server host whose shell
+// lacks the service's DAGU_HOME, is named in the error with the remedy.
+func TestWorkerInviteNoCoordinator(t *testing.T) {
+	t.Parallel()
+
+	home := configHome(t, "")
+
+	_, _, err := runWorkerInvite(t, home, "--address", testInviteAddress)
+
+	require.EqualError(t, err, "no coordinator found in "+filepath.Join(home, "data", "service-registry")+
+		": run this as the coordinator's user with its DAGU_HOME, or set worker.coordinators and the coordinators' peer.token")
 }
 
 // A worker.coordinators that holds no usable address fails, and the

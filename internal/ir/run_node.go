@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -92,29 +92,33 @@ type BuildExecution struct {
 
 // Node represents a DAG step with its execution state for persistence
 type Node struct {
-	Step                Step                 `json:"step,omitzero"`
-	PreconditionResults []ConditionResult    `json:"-"`
-	Stdout              string               `json:"stdout"` // standard output log file path
-	Stderr              string               `json:"stderr"` // standard error log file path
-	WorkingDir          string               `json:"workingDir,omitempty"`
-	StartedAt           string               `json:"startedAt"`
-	FinishedAt          string               `json:"finishedAt"`
-	Status              NodeStatus           `json:"status"`
-	RetriedAt           string               `json:"retriedAt,omitempty"`
-	RetryCount          int                  `json:"retryCount,omitempty"`
-	DoneCount           int                  `json:"doneCount,omitempty"`
-	Repeated            bool                 `json:"repeated,omitempty"`   // indicates if the node has been repeated
-	Continuous          bool                 `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
-	SkippedByRetry      bool                 `json:"skippedByRetry,omitempty"`
-	Error               string               `json:"error,omitempty"`
-	StatusDetails       []NodeStatusDetail   `json:"statusDetails,omitempty"`
-	Build               *BuildExecution      `json:"build,omitempty"`
-	SubRuns             []SubDAGRun          `json:"children,omitempty"`
-	SubRunsRepeated     []SubDAGRun          `json:"childrenRepeated,omitempty"` // repeated sub DAG runs
-	OutputVariables     *collections.SyncMap `json:"outputVariables,omitempty"`
-	OutputValue         *string              `json:"outputValue,omitempty"`
-	OutputsValue        *string              `json:"outputsValue,omitempty"`
-	StepOutputsValue    *string              `json:"stepOutputsValue,omitempty"`
+	Step                Step              `json:"step,omitzero"`
+	PreconditionResults []ConditionResult `json:"-"`
+	Stdout              string            `json:"stdout"` // standard output log file path
+	Stderr              string            `json:"stderr"` // standard error log file path
+	WorkingDir          string            `json:"workingDir,omitempty"`
+	StartedAt           string            `json:"startedAt"`
+	FinishedAt          string            `json:"finishedAt"`
+	Status              NodeStatus        `json:"status"`
+	RetriedAt           string            `json:"retriedAt,omitempty"`
+	RetryCount          int               `json:"retryCount,omitempty"`
+	DoneCount           int               `json:"doneCount,omitempty"`
+	Repeated            bool              `json:"repeated,omitempty"`   // indicates if the node has been repeated
+	Continuous          bool              `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
+	SkippedByRetry      bool              `json:"skippedByRetry,omitempty"`
+	Error               string            `json:"error,omitempty"`
+	// Unsettled records that the node failed after an attempt that may have
+	// changed something outside Dagu without confirming it, so automatic
+	// retries skip the run while manual retries remain available.
+	Unsettled        bool                 `json:"unsettled,omitempty"`
+	StatusDetails    []NodeStatusDetail   `json:"statusDetails,omitempty"`
+	Build            *BuildExecution      `json:"build,omitempty"`
+	SubRuns          []SubDAGRun          `json:"children,omitempty"`
+	SubRunsRepeated  []SubDAGRun          `json:"childrenRepeated,omitempty"` // repeated sub DAG runs
+	OutputVariables  *collections.SyncMap `json:"outputVariables,omitempty"`
+	OutputValue      *string              `json:"outputValue,omitempty"`
+	OutputsValue     *string              `json:"outputsValue,omitempty"`
+	StepOutputsValue *string              `json:"stepOutputsValue,omitempty"`
 	// MaskedOutputs records which of the outputs above secret masking changed,
 	// so a retry does not feed the masked text to a step as if it were the value.
 	MaskedOutputs  *MaskedOutputs  `json:"maskedOutputs,omitempty"`
@@ -180,6 +184,15 @@ type Node struct {
 	// sub-DAG runs of the step's latest attempt, when each failed run had
 	// one, as DAGRunStatus.ConnectionCause gives it.
 	ConnectionCause []string `json:"connectionCause,omitempty"`
+	// MCPConnections are the connections of the step's mcp_servers in its
+	// latest attempt, in the order of mcp_servers.
+	MCPConnections []NodeMCPConnection `json:"mcpConnections,omitempty"`
+	// MCPCalls counts the calls of the MCP gateway in the step's latest
+	// attempt, refused calls included.
+	MCPCalls int `json:"mcpCalls,omitempty"`
+	// MCPRefused counts the calls of the latest attempt that the MCP
+	// gateway did not send to a server.
+	MCPRefused int `json:"mcpRefused,omitempty"`
 	// StdoutStart and StderrStart are the sizes of Stdout and Stderr when the
 	// latest execution started, in the status of the process that ran it. A
 	// stored status does not hold them.
@@ -211,6 +224,21 @@ func (c *NodeConnection) Clone() *NodeConnection {
 	}
 	clone := *c
 	return &clone
+}
+
+// NodeMCPConnection is a connection of a step's mcp_servers (Spec 107
+// §Run Records).
+type NodeMCPConnection struct {
+	Name string `json:"name"`
+	// Account is the account the connection acts as, such as an email
+	// address. It is empty when unknown.
+	Account string `json:"account,omitempty"`
+	// LastOutcome is the outcome of the latest call to the connection in
+	// the attempt, ok or an error of Spec 095, and empty before a call.
+	LastOutcome string `json:"lastOutcome,omitempty"`
+	// Failure is set when the attempt failed at its start because the
+	// connection could hand out no credential.
+	Failure ConnectionFailure `json:"failure,omitempty"`
 }
 
 // ConnectionFailure is why a connection handed a step no token. Either
@@ -251,6 +279,12 @@ func (m *MaskedOutputs) HasVariable(name string) bool {
 // HasCaptured reports whether the captured output is masked.
 func (m *MaskedOutputs) HasCaptured() bool {
 	return m != nil && m.Captured
+}
+
+// HasPublished reports whether the published output is masked. Every name is
+// masked when the published names cannot be trusted.
+func (m *MaskedOutputs) HasPublished(name string) bool {
+	return m != nil && (m.AllPublished || slices.Contains(m.Published, name))
 }
 
 // Clone returns a copy of m.

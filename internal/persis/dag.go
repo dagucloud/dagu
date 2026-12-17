@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -46,7 +46,10 @@ type DAGDefinition struct {
 	ID string
 	// SourcePath is the optional path where the definition was authored.
 	SourcePath string
-	Source     []byte
+	// EntryPath is the optional path a lookup found, before links are
+	// followed to SourcePath.
+	EntryPath string
+	Source    []byte
 }
 
 // DAGListItem contains a stable storage identity, metadata, and suspension state.
@@ -69,6 +72,10 @@ type DAGDefinitionStore interface {
 	Create(ctx context.Context, id string, source []byte) error
 	Delete(ctx context.Context, id string) error
 	Get(ctx context.Context, id string) (DAGDefinition, error)
+	// GetSaved is Get that never scans the DAG directories or writes the
+	// listing it saved: a DAG that only a new listing would find is not
+	// found.
+	GetSaved(ctx context.Context, id string) (DAGDefinition, error)
 	Update(ctx context.Context, id string, source []byte) error
 	// UpdateIfMatch is Update for a source that is still the one with the
 	// SHA-256 expectedSHA256, in hex. Otherwise it writes nothing and returns an
@@ -76,6 +83,12 @@ type DAGDefinitionStore interface {
 	// process that shares the store.
 	UpdateIfMatch(ctx context.Context, id, expectedSHA256 string, source []byte) error
 	Rename(ctx context.Context, oldID, newID string) error
+	// WithFileLocks runs fn while holding the write lock of each DAG file at
+	// paths, which a file that does not exist yet has too. Every write of the
+	// store to one of the files waits until fn returns, in every process that
+	// shares the store, so fn can check a file and then write or remove it
+	// itself. fn returns soon: a lock held too long is taken over.
+	WithFileLocks(ctx context.Context, paths []string, fn func() error) error
 	GetMetadata(ctx context.Context, id string) (*ir.DAG, error)
 	// MetadataByIDs returns the metadata of each DAG that an id names, by id.
 	// An id that names no DAG, or a DAG whose metadata cannot be read, is
@@ -110,6 +123,9 @@ type DAGDefinitionStore interface {
 type DAGLoadOptions struct {
 	// AllowBuildErrors returns a partially built DAG with its build errors attached.
 	AllowBuildErrors bool
+	// WithoutSchemaFetch leaves unread a params schema that a path or a URL
+	// names; see spec.WithoutSchemaFetch.
+	WithoutSchemaFetch bool
 }
 
 // DAGRepositoryOptions configures DAG specification loading.

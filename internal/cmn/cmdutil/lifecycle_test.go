@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmdutil
@@ -38,6 +38,23 @@ func TestManagedProcessForceStopTerminatesCommand(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("managed process did not exit after force stop")
+	}
+}
+
+// A stop that races the exit of the process, as when the process's own
+// context already ended it, finds no process group and still succeeds.
+func TestManagedProcessStopAfterExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("process groups are a Unix concept")
+	}
+	proc, err := StartManagedProcess(exec.Command("true"))
+	require.NoError(t, err)
+	defer func() { _ = proc.Release() }()
+	require.NoError(t, proc.Wait())
+
+	for _, intent := range []TerminationIntent{ForceTermination(), GracefulTermination(nil)} {
+		_, err := proc.Stop(StopRequest{Intent: intent, Reason: StopReasonCancel})
+		require.NoError(t, err)
 	}
 }
 

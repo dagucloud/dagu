@@ -7,6 +7,7 @@ import {
   useMemo,
 } from 'react';
 import { useUserPreferences, type Locale } from '@/contexts/UserPreference';
+import { desktopBridge } from '@/lib/desktopSession';
 import {
   translate,
   type TranslationKey,
@@ -51,12 +52,28 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.lang = preferences.locale;
   }, [preferences.locale]);
 
+  // Dagu Desktop shows its menus and notices in the language that the user
+  // picks here.
+  useEffect(() => {
+    const desktop = desktopBridge();
+    if (
+      preferences.localeChosen &&
+      desktop?.setLocale &&
+      desktop.locale !== preferences.locale
+    ) {
+      desktop.setLocale(preferences.locale).catch(() => {});
+    }
+  }, [preferences.locale, preferences.localeChosen]);
+
   const value = useMemo<I18nContextValue>(
     () => ({
       locale: preferences.locale,
       catalogFailed,
       setLocale: (locale) =>
-        startTransition(() => updatePreference('locale', locale)),
+        startTransition(() => {
+          updatePreference('locale', locale);
+          updatePreference('localeChosen', true);
+        }),
       t: (key, values) => translate(preferences.locale, key, values),
       ts: (source, values) =>
         translateStatic(preferences.locale, source, values),

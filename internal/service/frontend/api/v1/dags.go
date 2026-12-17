@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -145,8 +145,14 @@ func (a *API) ValidateDAGSpec(ctx context.Context, request api.ValidateDAGSpecRe
 	return response, err
 }
 
-// ValidateDAGSpecData validates a DAG spec and returns its canonical form.
+// ValidateDAGSpecData validates a DAG spec and returns its canonical form. Only
+// a caller who may write DAGs in the spec's workspace has a spec validated.
 func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*api.ValidateDAGSpec200JSONResponse, *ir.DAG, error) {
+	// Loading a spec reads the files and the environment it names, as a DAG
+	// author does.
+	if err := a.requireWorkspaceWrite(ctx, workspaceNameFromSubmittedSpec(source)); err != nil {
+		return nil, nil, err
+	}
 	dag, err := a.dagRepository.LoadSpec(ctx,
 		[]byte(source),
 		name,
@@ -180,6 +186,7 @@ func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*ap
 		doc = firstDocument([]byte(source))
 	}
 	serverIssues = append(serverIssues, a.connectionIssues(ctx, dag, doc)...)
+	serverIssues = append(serverIssues, a.requiredConnectionIssues(dag)...)
 	serverIssues = append(serverIssues, a.oauthBlockIssues(doc)...)
 
 	response := &api.ValidateDAGSpec200JSONResponse{
@@ -219,6 +226,9 @@ func (a *API) CreateNewDAG(ctx context.Context, request api.CreateNewDAGRequestO
 	var yamlSpec []byte
 	var workspaceName string
 	if request.Body.Spec != nil && strings.TrimSpace(*request.Body.Spec) != "" {
+		if err := a.requireDAGWriteForWorkspace(ctx, workspaceNameFromSubmittedSpec(*request.Body.Spec)); err != nil {
+			return nil, err
+		}
 		dag, err := a.dagRepository.LoadSpec(ctx,
 			[]byte(*request.Body.Spec),
 			request.Body.Name,
@@ -275,7 +285,7 @@ func (a *API) CreateNewDAG(ctx context.Context, request api.CreateNewDAGRequestO
 }
 
 func (a *API) DeleteDAG(ctx context.Context, request api.DeleteDAGRequestObject) (api.DeleteDAGResponseObject, error) {
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return nil, errDAGWritesDisabled
 	}
 	dag, err := a.dagRepository.GetDetails(ctx, request.FileName, persis.DAGLoadOptions{AllowBuildErrors: true})
@@ -388,6 +398,7 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 		Errors:                errs,
 		Warnings:              dag.BuildWarnings,
 		ValueReferenceNotices: valueReferenceNotices,
+		ReferenceScope:        a.readableReferenceScope(ctx, buildReferenceScope(dag)),
 	}, nil
 }
 
@@ -415,17 +426,14 @@ func toAPIValueReferenceNotices(notices []cmnvalue.ValueReferenceNotice) []api.V
 }
 
 func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecRequestObject) (api.UpdateDAGSpecResponseObject, error) {
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return nil, errDAGWritesDisabled
 	}
 	currentDAG, err := a.dagRepository.GetDetails(ctx, request.FileName, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err != nil {
 		return nil, err
 	}
-	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(currentDAG)); err != nil {
-		return nil, err
-	}
-	if err := a.requireLibraryWrite(ctx, request.FileName, currentDAG); err != nil {
+	if err := a.requireDAGEdit(ctx, request.FileName, currentDAG); err != nil {
 		return nil, err
 	}
 	expected := request.Body.ExpectedSha256
@@ -495,6 +503,16 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 	}, nil
 }
 
+// requireDAGEdit allows a change to the definition of dag, the DAG called
+// name: DAG write permission in its workspace, which a read-only Git sync
+// blocks, and an admin for a library DAG.
+func (a *API) requireDAGEdit(ctx context.Context, name string, dag *ir.DAG) error {
+	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
+		return err
+	}
+	return a.requireLibraryWrite(ctx, name, dag)
+}
+
 // specConflict answers a save of a spec that changed since the client read it.
 func specConflict(fileName, expected, actual string) api.UpdateDAGSpec409JSONResponse {
 	return api.UpdateDAGSpec409JSONResponse{
@@ -510,7 +528,7 @@ func specSHA256(spec string) string {
 }
 
 func (a *API) RenameDAG(ctx context.Context, request api.RenameDAGRequestObject) (api.RenameDAGResponseObject, error) {
-	if a.dagWritesDisabled {
+	if a.dagWritesDisabled.Load() {
 		return nil, errDAGWritesDisabled
 	}
 	if err := ir.ValidateDAGName(request.Body.NewFileName); err != nil {
@@ -635,7 +653,9 @@ func (a *API) buildDAGRunHistoryResponse(
 		recentHistory = append(recentHistory, *status)
 		// History rows leave out the counts of node runs, which cost a file
 		// read per step with nodes in each row. Run details carry them.
-		dagRuns = append(dagRuns, toDAGRunDetails(*status, toNode))
+		details := toDAGRunDetails(*status, toNode)
+		a.resolveHumanTaskResumePending(ctx, dag, nil, status, &details)
+		dagRuns = append(dagRuns, details)
 	}
 
 	response := api.GetDAGDAGRunHistory200JSONResponse{
@@ -724,9 +744,12 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 		return api.GetDAGDetails200JSONResponse{}, fmt.Errorf("failed to read suspension state for DAG %s: %w", fileName, err)
 	}
 
+	latestRun := ToDAGRunDetails(dagStatus)
+	a.resolveHumanTaskResumePending(ctx, dag, nil, &dagStatus, &latestRun)
+
 	return api.GetDAGDetails200JSONResponse{
 		Dag:          details,
-		LatestDAGRun: ToDAGRunDetails(dagStatus),
+		LatestDAGRun: latestRun,
 		Suspended:    suspended,
 		Pinned:       a.isDAGPinned(ctx, fileName),
 		LocalDags:    localDAGs,
@@ -744,12 +767,31 @@ func (a *API) redactDAGEnvValues(ctx context.Context, details *api.DAGDetails) {
 	if details == nil || details.Env == nil || a.requireDeveloperInScope(ctx) == nil {
 		return
 	}
-	redacted := make([]string, len(*details.Env))
-	for i, entry := range *details.Env {
-		name, _, _ := strings.Cut(entry, "=")
-		redacted[i] = name + "=" + config.MaskedValue
-	}
+	redacted := maskEnvValues(*details.Env)
 	details.Env = &redacted
+}
+
+// readableReferenceScope returns scope without const values below the
+// developer role: a DAG inherits the consts of the global base config, which
+// only developers and above may read.
+func (a *API) readableReferenceScope(ctx context.Context, scope *api.ReferenceScope) *api.ReferenceScope {
+	if scope == nil || a.requireDeveloperInScope(ctx) == nil {
+		return scope
+	}
+	for i := range scope.Consts {
+		scope.Consts[i].DefaultValue = nil
+	}
+	return scope
+}
+
+// maskEnvValues returns env with each value replaced by the mask.
+func maskEnvValues(env []string) []string {
+	masked := make([]string, len(env))
+	for i, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		masked[i] = name + "=" + config.MaskedValue
+	}
+	return masked
 }
 
 func (a *API) buildDAGEditorHints(ctx context.Context, dag *ir.DAG, fileName string) *api.DAGEditorHints {
@@ -1277,12 +1319,6 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		}
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
@@ -1319,6 +1355,7 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			workerSelector: workerSelector,
 			slot:           slot,
 		}); err != nil {
@@ -1331,6 +1368,7 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		labels:         labels,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
+		singleton:      singleton,
 		workerSelector: workerSelector,
 		targetNodes:    targetNodes,
 		slot:           slot,
@@ -1439,12 +1477,6 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		}
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
@@ -1469,6 +1501,7 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		labels:         labels,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
+		singleton:      singleton,
 		workerSelector: workerSelector,
 		targetNodes:    targetNodes,
 	}); err != nil {
@@ -1504,8 +1537,10 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		return nil, err
 	}
 
+	dagRunDetails := ToDAGRunDetails(*dagStatus)
+	a.resolveHumanTaskResumePending(ctx, dag, nil, dagStatus, &dagRunDetails)
 	return api.ExecuteDAGSync200JSONResponse{
-		DagRun: ToDAGRunDetails(*dagStatus),
+		DagRun: dagRunDetails,
 	}, nil
 }
 
@@ -1587,6 +1622,7 @@ type manualStart struct {
 	labels       string
 	profileName  string
 	noReuse      bool
+	singleton    bool
 	// workerSelector is the request's override, already applied to the DAG;
 	// it travels to the start subprocess, which reloads the DAG from its file.
 	workerSelector map[string]string
@@ -1607,6 +1643,7 @@ func (a *API) startDAGRun(ctx context.Context, dag *ir.DAG, req manualStart) (*l
 		labels:         req.labels,
 		profileName:    req.profileName,
 		noReuse:        req.noReuse,
+		singleton:      req.singleton,
 		workerSelector: req.workerSelector,
 		targetNodes:    req.targetNodes,
 		scheduleTime:   req.slot.scheduleTimeOrEmpty(),
@@ -1727,6 +1764,7 @@ type startDAGRunOptions struct {
 	labels       string
 	profileName  string
 	noReuse      bool
+	singleton    bool
 	// workerSelector is a per-run override, passed to the start subprocess.
 	workerSelector map[string]string
 	// targetNodes is the run's node list, passed to the start subprocess.
@@ -1964,6 +2002,13 @@ func (a *API) startDAGRunWithOptions(ctx context.Context, dag *ir.DAG, opts star
 		}
 	}
 
+	// The check reads the queue resolved from the run's params.
+	if opts.singleton {
+		if err := a.checkSingletonRunning(ctx, dag); err != nil {
+			return nil, err
+		}
+	}
+
 	return a.startPreparedDAGRunWithOptions(ctx, dag, opts, opts.params)
 }
 
@@ -2085,7 +2130,7 @@ func fileMissing(path string) bool {
 	if path == "" {
 		return true
 	}
-	_, err := os.Stat(path)
+	_, err := os.Stat(path) // #nosec G703 -- callers pass the location of a loaded DAG, not request input.
 	return errors.Is(err, os.ErrNotExist)
 }
 
@@ -2124,10 +2169,6 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 		}
 	}
 
-	if request.Body.Queue != nil && *request.Body.Queue != "" {
-		dag.Queue = *request.Body.Queue
-	}
-
 	nameOverride := strings.TrimSpace(valueOf(request.Body.DagName))
 	if nameOverride != "" {
 		if err := ir.ValidateDAGName(nameOverride); err != nil {
@@ -2161,14 +2202,6 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 	}
 
 	singleton := valueOf(request.Body.Singleton)
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-		if err := a.checkSingletonQueued(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
 
 	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
 		return nil, err
@@ -2194,6 +2227,8 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 		params:         valueOf(request.Body.Params),
 		dagRunID:       dagRunId,
 		nameOverride:   nameOverride,
+		queueOverride:  valueOf(request.Body.Queue),
+		singleton:      singleton,
 		triggerType:    ir.TriggerTypeManual,
 		labels:         labels,
 		profileName:    profileName,
@@ -2234,14 +2269,16 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 
 // enqueueRequest is what an enqueue asks for one queued run.
 type enqueueRequest struct {
-	params       string
-	dagRunID     string
-	nameOverride string
-	triggerType  ir.TriggerType
-	labels       string
-	profileName  string
-	noReuse      bool
-	definitionID string
+	params        string
+	dagRunID      string
+	nameOverride  string
+	queueOverride string
+	singleton     bool
+	triggerType   ir.TriggerType
+	labels        string
+	profileName   string
+	noReuse       bool
+	definitionID  string
 	// workerSelector is the request's override, already applied to the DAG;
 	// it travels to the enqueue subprocess, which reloads the DAG from its file.
 	workerSelector map[string]string
@@ -2258,8 +2295,9 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 		return err
 	}
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
-		BaseConfig: a.config.Paths.BaseConfig,
-		DAGsDir:    a.config.Paths.DAGsDir,
+		BaseConfig:    a.config.Paths.BaseConfig,
+		DAGsDir:       a.config.Paths.DAGsDir,
+		QueueOverride: req.queueOverride,
 	})
 	if err != nil {
 		return &Error{
@@ -2284,6 +2322,16 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message:    err.Error(),
+		}
+	}
+
+	// The checks read the queue resolved from the run's params.
+	if req.singleton {
+		if err := a.checkSingletonRunning(ctx, dag); err != nil {
+			return err
+		}
+		if err := a.checkSingletonQueued(ctx, dag); err != nil {
+			return err
 		}
 	}
 

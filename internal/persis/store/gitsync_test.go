@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -82,12 +82,26 @@ func TestGitSyncStoreOtherKey(t *testing.T) {
 	assert.Empty(t, got.Auth.Token)
 }
 
+// Without the key, settings without credentials still save, and stored
+// credentials, which cannot be read, are kept: no save replaces them.
 func TestGitSyncStoreWithoutKey(t *testing.T) {
 	t.Parallel()
-	s := store.NewGitSyncStore(file.NewCollection(t.TempDir()), nil)
+	dir := t.TempDir()
+	s := store.NewGitSyncStore(file.NewCollection(dir), nil)
 	err := s.Save(t.Context(), &gitsync.Config{Enabled: true, Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: "t"}})
 	require.Error(t, err)
 	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}))
+
+	keyed := store.NewGitSyncStore(file.NewCollection(dir), newTestEncryptor(t))
+	require.NoError(t, keyed.Save(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: "github.com/acme/dags",
+		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: "secret"},
+	}))
+	require.Error(t, s.Save(t.Context(), &gitsync.Config{Repository: "github.com/acme/dags", Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken}}))
+	got, err := keyed.Get(t.Context())
+	require.NoError(t, err)
+	assert.True(t, got.Enabled)
+	assert.Equal(t, "secret", got.Auth.Token)
 }
 
 // A repository URL that carries credentials is refused, since the URL is
@@ -95,7 +109,7 @@ func TestGitSyncStoreWithoutKey(t *testing.T) {
 func TestGitSyncStoreRefusesURLCredentials(t *testing.T) {
 	t.Parallel()
 	s := store.NewGitSyncStore(file.NewCollection(t.TempDir()), newTestEncryptor(t))
-	for _, repo := range []string{"https://user:secret@github.com/acme/dags.git", "https://token@github.com/acme/dags.git", "user:secret@github.com/acme/dags", "https://user:%zz@github.com/acme/dags", "x:dummy@github.com/acme/dags", "ssh://git:secret@github.com/acme/dags.git", "ssh://git:sec/ret@github.com/acme/dags.git"} {
+	for _, repo := range []string{"https://user:secret@github.com/acme/dags.git", "https://token@github.com/acme/dags.git", "user:secret@github.com/acme/dags", "https://user:%zz@github.com/acme/dags", "x:dummy@github.com/acme/dags", "ssh://git:secret@github.com/acme/dags.git", "ssh://git:sec/ret@github.com/acme/dags.git", "secret@git.example.com:8443/acme/dags", "secret@git.example.com:/acme/dags"} {
 		err := s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: repo})
 		var validation *gitsync.ValidationError
 		require.ErrorAs(t, err, &validation, repo)
@@ -103,5 +117,7 @@ func TestGitSyncStoreRefusesURLCredentials(t *testing.T) {
 	}
 	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "git@github.com:acme/dags.git"}))
 	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "ssh://git@github.com/acme/dags.git"}))
+	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "deploy@git.example.com:acme/dags.git"}))
+	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "file:///srv/git/dags.git"}))
 	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: `C:\repos\dags`}), "a local path is no URL")
 }

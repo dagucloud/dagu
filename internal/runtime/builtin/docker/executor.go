@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package docker
@@ -208,7 +208,7 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 
 	// If no commands, run with empty command (use image default)
 	if len(e.step.Commands) == 0 {
-		exitCode, err := cli.Exec(ctx, nil, e.stdout, e.stderr, execOpts)
+		exitCode, err := cli.Exec(ctx, nil, nil, e.stdout, e.stderr, execOpts)
 		e.setExitCode(exitCode)
 		if err != nil && tw.Tail() != "" {
 			return fmt.Errorf("%w\nrecent stderr (tail):\n%s", err, tw.Tail())
@@ -226,7 +226,7 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := cli.Exec(ctx, cmd, e.stdout, e.stderr, execOpts)
+		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, execOpts)
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -251,7 +251,7 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter) error {
 	// If no step-level commands, use container.command (StartCmd) if specified
 	if len(e.step.Commands) == 0 {
-		exitCode, err := e.container.Run(ctx, e.cfg.StartCmd, e.stdout, e.stderr)
+		exitCode, err := e.container.Run(ctx, e.cfg.StartCmd, nil, e.stdout, e.stderr)
 		e.setExitCode(exitCode)
 		if err != nil {
 			logger.Error(ctx, "Docker executor: Run completed with error", slog.Any("error", err))
@@ -271,7 +271,7 @@ func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter)
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := e.container.Run(ctx, cmd, e.stdout, e.stderr)
+		exitCode, err := e.container.Run(ctx, cmd, nil, e.stdout, e.stderr)
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -315,7 +315,7 @@ func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter)
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := e.container.Exec(ctx, cmd, e.stdout, e.stderr, nativeExecOptions())
+		exitCode, err := e.container.Exec(ctx, cmd, nil, e.stdout, e.stderr, nativeExecOptions())
 		e.setExitCode(exitCode)
 
 		if err != nil {

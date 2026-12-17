@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package gitsync
@@ -155,6 +155,9 @@ func repositoryHostKey(repo string) string {
 	if err != nil {
 		return strings.ToLower(repo)
 	}
+	if ep.Protocol == "file" {
+		return localRepositoryKey(ep.Path)
+	}
 	host := ep.Host
 	if ep.Protocol == "ssh" && sshConfig != nil {
 		if hostName := sshConfig.Get(ep.Host, "Hostname"); hostName != "" {
@@ -173,7 +176,7 @@ func repositoryHostKey(repo string) string {
 // without the password of any other URL, and, for a URL that does not
 // parse, without all that may be user information.
 func DisplayURL(repo string) string {
-	if strings.HasPrefix(repo, "git@") {
+	if IsSCPLike(repo) {
 		// An scp-like URL names an SSH user and no password.
 		return repo
 	}
@@ -224,6 +227,16 @@ func redactCredentials(err error, cfg *Config) error {
 	return &redactedError{msg: msg, err: err}
 }
 
+// redactToken returns text without token, raw or as the HTTP basic
+// credentials it is sent as with user.
+func redactToken(text, user, token string) string {
+	if token == "" {
+		return text
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
+	return strings.ReplaceAll(strings.ReplaceAll(text, basic, "REDACTED"), token, "REDACTED")
+}
+
 // urlUserinfo matches the scheme of a URL in a text and all of the URL up
 // to its last "@", where its user information may end: in a URL that does
 // not parse, it may hold a "/".
@@ -245,10 +258,7 @@ var urlParseError = regexp.MustCompile(`parse "([^"]*@[^"]*)"`)
 // name a repository URL that has since changed.
 func redactCredentialText(text string, cfg *Config) string {
 	text = redactRepoCredentials(text, cfg.Repository)
-	if token := cfg.Auth.Token; token != "" {
-		basic := base64.StdEncoding.EncodeToString([]byte(tokenAuthUser + ":" + token))
-		text = strings.ReplaceAll(strings.ReplaceAll(text, basic, "REDACTED"), token, "REDACTED")
-	}
+	text = redactToken(text, tokenAuthUser, cfg.Auth.Token)
 	if m := urlParseError.FindStringSubmatch(text); m != nil {
 		return "the repository URL is not a valid Git URL: " + DisplayURL(m[1])
 	}
@@ -265,7 +275,7 @@ func redactCredentialText(text string, cfg *Config) string {
 // redactRepoCredentials returns text without the credentials that repo
 // carries, as redactCredentialText describes.
 func redactRepoCredentials(text, repo string) string {
-	if strings.HasPrefix(repo, "git@") {
+	if IsSCPLike(repo) {
 		return text
 	}
 	full := repo

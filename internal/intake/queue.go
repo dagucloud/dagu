@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intake
@@ -57,6 +57,10 @@ type QueueRequest struct {
 	// every later attempt.
 	TriggerSubject *ir.TriggerSubject
 	RetryDisabled  bool
+	// A2AContextID is the A2A contextId of an A2A run.
+	A2AContextID string
+	// A2AContextKey is the authenticated context key of an A2A run.
+	A2AContextKey string
 	// TargetNodes narrows the run's steps with nodes to the nodes it names.
 	TargetNodes []string
 	// BoundWorker is the worker node the run is bound to (BoundWorker), or
@@ -164,7 +168,7 @@ func (r QueueRequest) validate() error {
 	if r.DAGRunID == "" {
 		return fmt.Errorf("dag-run ID is required")
 	}
-	return nil
+	return ir.ValidateQueueName(r.queueName())
 }
 
 func (r QueueRequest) now() time.Time {
@@ -216,6 +220,8 @@ func queuedStatus(req QueueRequest, dagRun ir.DAGRunRef, attemptID, logFile, arc
 		ir.WithBackfillID(req.BackfillID),
 		ir.WithTriggerSubject(req.TriggerSubject),
 		ir.WithRetryDisabled(req.RetryDisabled),
+		ir.WithA2AContextID(req.A2AContextID),
+		ir.WithA2AContextKey(req.A2AContextKey),
 		ir.WithTargetNodes(req.TargetNodes),
 		ir.WithBoundWorker(req.BoundWorker),
 	}

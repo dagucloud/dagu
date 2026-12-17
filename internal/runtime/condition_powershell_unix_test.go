@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build !windows
@@ -35,7 +35,7 @@ func TestEvalConditions_PowerShellImportsCoreModules(t *testing.T) {
 			// The fake PowerShell records the command it was given.
 			shell := filepath.Join(t.TempDir(), "powershell")
 			script := "#!/bin/sh\nfor arg; do last=$arg; done\nprintf '%s' \"$last\" > \"$0.command\"\n"
-			require.NoError(t, os.WriteFile(shell, []byte(script), 0o700))
+			writeExecutable(t, shell, script)
 
 			require.NoError(t, evalConditions(newTestContext(), []string{shell}, []*ir.Condition{{Condition: tc.check}}))
 			got, err := os.ReadFile(shell + ".command")

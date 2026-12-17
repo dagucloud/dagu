@@ -1,11 +1,14 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Release builds run without a console window on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod i18n;
+mod notify;
 #[cfg(feature = "probe")]
 mod probe;
+mod runs;
 mod service;
 mod startup;
 #[cfg(unix)]

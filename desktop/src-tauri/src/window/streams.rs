@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The stream adapter: server-sent events, WebSockets, and streamed
@@ -640,7 +640,7 @@ fn write_messages(mut writer: WebSocket<Socket>, outgoing: Receiver<Outgoing>) {
 
 /// Reads the event stream format, a line at a time.
 #[derive(Default)]
-struct EventParser {
+pub(super) struct EventParser {
     name: String,
     data: String,
     /// The last event ID buffer, which lasts across events.
@@ -650,7 +650,7 @@ struct EventParser {
 impl EventParser {
     /// Takes line, without its end, and returns the event that it
     /// dispatches.
-    fn line(&mut self, line: &str) -> Option<StreamEvent> {
+    pub(super) fn line(&mut self, line: &str) -> Option<StreamEvent> {
         if line.is_empty() {
             return self.dispatch();
         }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
@@ -201,6 +201,9 @@ function ProjectsMade({
                 <TableHead className="w-[120px]">
                   {ts('Files that run in place')}
                 </TableHead>
+                <TableHead className="w-[180px]">
+                  {ts('Settings from the workspace')}
+                </TableHead>
                 <TableHead>{ts('Base config, in the order read')}</TableHead>
                 <TableHead>{ts('State directory')}</TableHead>
               </TableRow>
@@ -222,6 +225,9 @@ function ProjectsMade({
                   </TableCell>
                   <TableCell>{project.files.length}</TableCell>
                   <TableCell className="whitespace-normal">
+                    <OwnSettings project={project} />
+                  </TableCell>
+                  <TableCell className="whitespace-normal">
                     <BaseConfigCell project={project} />
                   </TableCell>
                   <TableCell className="whitespace-normal">
@@ -234,6 +240,41 @@ function ProjectsMade({
         </div>
       )}
     </div>
+  );
+}
+
+/** The workspace's own settings that moved into the project, by kind. */
+function OwnSettings({
+  project,
+}: {
+  project: ReportProject;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const settings: [number, string][] = [
+    [project.secrets, ts('Secrets: {count}', { count: project.secrets })],
+    [
+      project.profileDefaults,
+      ts('Profile defaults: {count}', { count: project.profileDefaults }),
+    ],
+    [
+      project.notificationRoutes,
+      ts('Notification routes: {count}', { count: project.notificationRoutes }),
+    ],
+    [
+      project.incidentPolicies,
+      ts('Incident policies: {count}', { count: project.incidentPolicies }),
+    ],
+  ];
+  const moved = settings.filter(([count]) => count > 0);
+  if (moved.length === 0) {
+    return <span className="text-muted-foreground">{ts('None')}</span>;
+  }
+  return (
+    <ul className="space-y-0.5">
+      {moved.map(([, text]) => (
+        <li key={text}>{text}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -304,13 +345,13 @@ function StateMoves({ moves }: { moves: Report['moves'] }): React.ReactElement {
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-medium">
-        {ts('State of the default project that moved: {count}', {
+        {ts('State that moved into projects: {count}', {
           count: moves.length,
         })}
       </h3>
       {moves.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {ts('Nothing of the default project’s state needed to move.')}
+          {ts('No state needed to move.')}
         </p>
       ) : (
         <ul className="card-obsidian divide-y divide-border text-xs">
@@ -331,6 +372,9 @@ function StateMoves({ moves }: { moves: Report['moves'] }): React.ReactElement {
                     {move.stays.join(', ')}
                   </span>
                 </div>
+              )}
+              {move.note && (
+                <div className="text-muted-foreground">{move.note}</div>
               )}
             </li>
           ))}

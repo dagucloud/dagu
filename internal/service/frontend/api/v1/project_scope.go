@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -380,6 +380,12 @@ func projectNotFound(name string) *Error {
 // called name and the addressed project has no such DAG, an error that
 // names the projects the caller can see that have one.
 func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) error {
+	return a.dagNotFoundInProjectBy(ctx, name, err, hasDAG)
+}
+
+// dagNotFoundInProjectBy is dagNotFoundInProject that asks has whether a
+// project's DAGs hold the DAG called name.
+func (a *API) dagNotFoundInProjectBy(ctx context.Context, name string, err error, has func(context.Context, *persis.DAGRepository, string) bool) error {
 	if err == nil || name == "" || inLibraryScope(ctx) {
 		return err
 	}
@@ -387,7 +393,7 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 		return err
 	}
 	scope, ok := projectScopeFrom(ctx)
-	if !ok || hasDAG(ctx, a.dagRepository, name) {
+	if !ok || has(ctx, a.dagRepository, name) {
 		return err
 	}
 	user, callerErr := a.projectCaller(ctx)
@@ -403,15 +409,19 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 		if access.Project.ID == scope.Project.ID {
 			continue
 		}
-		if dags, ok := a.projectDAGs(access.Project); ok && hasDAG(ctx, dags, name) {
+		if dags, ok := a.projectDAGs(access.Project); ok && has(ctx, dags, name) {
 			others = append(others, access.Project.Name)
 		}
 	}
-	message := fmt.Sprintf("DAG %s not found in project %s", name, scope.Project.Name)
-	if len(others) > 0 {
-		message += "; projects with a DAG of that name: " + strings.Join(others, ", ")
+	notFound := &Error{
+		HTTPStatus: http.StatusNotFound,
+		Code:       api.ErrorCodeNotFound,
+		Message:    project.DAGNotFoundMessage(name, scope.Project.Name, others),
 	}
-	return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: message}
+	if len(others) > 0 {
+		notFound.Details = map[string]any{"projects": others}
+	}
+	return notFound
 }
 
 // errProjectSettingsUnreadable is what a check of checkProjects returns when

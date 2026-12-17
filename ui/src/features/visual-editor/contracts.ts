@@ -1,14 +1,19 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import type { components, Status } from '@/api/v1/schema';
+import type { CliProvider } from '@/lib/cliProviders';
 import type { RepeatPolicyView } from '@/components/ui/repeat-summary';
 import type { JSONSchema } from '@/lib/schema-utils';
 import type { AliveState } from './launchers/alive';
 import type { LauncherId, LauncherState } from './launchers/model';
 import type { InputProvenance } from './run/inputProvenance';
 import type { SourceOption } from './run/runSourceOptions';
+import type {
+  EditorConnectionHint,
+  EditorConnections,
+} from '@/features/dags/components/dag-editor/connectionSchema';
 import type { EditorCustomActionHint } from '@/features/dags/components/dag-editor/customActionSchema';
 
 export type ApiDAGDetails = components['schemas']['DAGDetails'];
@@ -18,7 +23,12 @@ export type ValidationIssue = components['schemas']['ValidationIssue'];
 export type ReferenceScope = components['schemas']['ReferenceScope'];
 export type StepOutputs = components['schemas']['StepOutputs'];
 export type NodeStatus = components['schemas']['NodeStatus'];
-export type { JSONSchema, EditorCustomActionHint };
+export type {
+  JSONSchema,
+  EditorConnectionHint,
+  EditorConnections,
+  EditorCustomActionHint,
+};
 
 /** "steps[3]" (normalized top-level order, as the server numbers steps) or "handler_on.failure". */
 export type StepKey = string;
@@ -92,6 +102,8 @@ export interface DagDocModel {
   dagType: DagType;
   /** True when document 0 has a DAG-level `llm` block, which steps inherit. */
   hasLLM: boolean;
+  /** The DAG-level keys that model steps inherit, when document 0 has any. */
+  modelDefaults?: ModelDefaults;
   stepsForm: StepsForm;
   steps: StepView[];
   handlers: StepView[];
@@ -101,6 +113,31 @@ export interface DagDocModel {
    * that reads the tree of the text reads this text.
    */
   sanitizedText?: string;
+}
+
+/**
+ * The DAG-level keys of a document that its model steps take when they name
+ * none (Spec 093 Keys).
+ */
+export interface ModelDefaults {
+  /**
+   * The `llm` block: its literal `connection` and single `model`, and
+   * whether it sets `provider` or a model list, which replace a connection
+   * of the base config. `block` is the whole block as plain values.
+   */
+  llm?: {
+    connection?: string;
+    model?: string;
+    replacesConnection: boolean;
+    block?: Record<string, unknown>;
+  };
+  /** The literal `provider`, `connection`, and `model` of the `harness` block. */
+  harness?: { provider?: string; connection?: string; model?: string };
+  /**
+   * The names of the custom harnesses of `harnesses`, without those set to
+   * null, which restore a built-in CLI.
+   */
+  harnesses?: string[];
 }
 
 export interface NewStep {
@@ -132,7 +169,45 @@ export type DagEditOp =
       path: (string | number)[];
       value: unknown;
     } // value undefined removes the key
+  /**
+   * Sets or removes several fields of a step as one edit, as `setStepField`
+   * does each: the text changes only when every field applies. A removed
+   * field that the step lacks is skipped.
+   */
+  | {
+      kind: 'setStepFields';
+      step: StepKey;
+      fields: { path: (string | number)[]; value: unknown }[];
+    }
+  /** Renames the map key at the end of `path`; its value, place and comments stay. */
+  | {
+      kind: 'renameStepField';
+      step: StepKey;
+      path: (string | number)[];
+      name: string;
+      /** A new value, set in the same edit as the rename. */
+      value?: unknown;
+    }
   | { kind: 'replaceStepYaml'; step: StepKey; yaml: string }
+  /** Sets one field of a step to the node of `yaml`, with its comments. */
+  | {
+      kind: 'setStepFieldYaml';
+      step: StepKey;
+      path: (string | number)[];
+      yaml: string;
+    }
+  /**
+   * Rewrites the deprecated list form of `with.tools`, a list of DAG names,
+   * to entries of `with.dags` in the same order, in front of the entries
+   * that `dags` holds, then sets or removes `fields` as `setStepFields`
+   * does, in one edit. Each name keeps its node, with its quotes and
+   * comments.
+   */
+  | {
+      kind: 'convertToolsListForm';
+      step: StepKey;
+      fields: { path: (string | number)[]; value: unknown }[];
+    }
   | {
       kind: 'setRouteTargets';
       step: StepKey;
@@ -181,6 +256,7 @@ export type EditErrorCode =
   | 'handlerStep'
   | 'restartConflict'
   | 'invalidValue'
+  | 'anchoredKey'
   | 'noop';
 export type EditResult =
   | { ok: true; text: string; edits: TextEdit[]; select?: StepKey }
@@ -279,6 +355,7 @@ export interface ReferenceInputProps {
   id?: string;
   'aria-label'?: string;
   'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
   onBlur?(): void;
   /** Called for a key that the open list does not use. */
   onKeyDown?(event: KeyboardEvent): void;
@@ -374,9 +451,13 @@ export interface CanvasGraphInput {
   details?: ApiDAGDetails;
   issues: IssueGroups;
   overlay?: RunOverlay;
+  /** The built-in CLIs, which the slots of agent steps read; undefined while unknown. */
+  clis?: CliProvider[];
 }
 export type CanvasCommand =
-  | { kind: 'openInspector'; step: StepKey }
+  // `focus` is a field path relative to the step (`with.model`): the form
+  // opens on it in place of the YAML.
+  | { kind: 'openInspector'; step: StepKey; focus?: string }
   | { kind: 'runStep'; step: StepKey }
   | { kind: 'showRun'; step: StepKey }
   | { kind: 'rename'; step: StepKey }
@@ -733,6 +814,8 @@ export interface StepInspectorProps {
   schema: JSONSchema; // dereferenced DAG schema from SchemaContext
   catalog: ActionCatalogEntry[];
   customActions: EditorCustomActionHint[];
+  /** The connections that the connection fields offer. Absent: they take text. */
+  connections?: EditorConnections;
   candidates: ReferenceCandidate[];
   /** The references of a field of the step YAML, by its path below the step entry. */
   candidatesAtPath?(path: string[]): ReferenceCandidate[];

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package statusevent_test
@@ -72,7 +72,7 @@ func TestRecord(t *testing.T) {
 	require.NoError(t, err)
 	recorder := statusevent.New(statusevent.Config{
 		Store:  func() (connection.Store, error) { return store, nil },
-		Events: eventService,
+		Events: func(string) *eventstore.Service { return eventService },
 		Audit:  func() (audit.Store, error) { return auditStore, nil },
 		Source: eventstore.Source{Service: eventstore.SourceServiceCLI, Instance: "test"},
 	})
@@ -144,7 +144,7 @@ func TestRecordWithoutStore(t *testing.T) {
 	require.NoError(t, err)
 	recorder := statusevent.New(statusevent.Config{
 		Store:  func() (connection.Store, error) { return nil, errors.New("store unavailable") },
-		Events: eventService,
+		Events: func(string) *eventstore.Service { return eventService },
 		Audit:  func() (audit.Store, error) { return auditStore, nil },
 	})
 
@@ -173,7 +173,7 @@ func TestRecordKeyRejected(t *testing.T) {
 	events, err := fileeventstore.New(filepath.Join(t.TempDir(), "events"))
 	require.NoError(t, err)
 	eventService := eventstore.New(events)
-	recorder := statusevent.New(statusevent.Config{Events: eventService})
+	recorder := statusevent.New(statusevent.Config{Events: func(string) *eventstore.Service { return eventService }})
 
 	recorder.Record(ctx, broker.StatusChange{
 		Connection: connection.Key{Workspace: "ops", Name: "anthropic-main"}, ConnectionID: "conn-1",
@@ -191,4 +191,25 @@ func TestRecordKeyRejected(t *testing.T) {
 		Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "anthropic-main"}},
 		Status:      "needs_reconnect", Reason: "the provider rejected the key (401)", KeyRejected: true,
 	}, change)
+}
+
+// A connect that ends a rejection through a rotation's pending status
+// records one connection.restored event.
+func TestRecordRestored(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	events, err := fileeventstore.New(filepath.Join(t.TempDir(), "events"))
+	require.NoError(t, err)
+	eventService := eventstore.New(events)
+	recorder := statusevent.New(statusevent.Config{Events: func(string) *eventstore.Service { return eventService }})
+
+	recorder.Record(ctx, broker.StatusChange{
+		Connection: connection.Key{Workspace: "ops", Name: "docs"}, ConnectionID: "conn-1",
+		ConnectionFrom: connection.TokenStatusPending, ConnectionTo: connection.TokenStatusConnected, Restored: true,
+	})
+
+	recorded, _, err := eventService.ReadNotificationEvents(ctx, eventstore.DAGRunCursor{})
+	require.NoError(t, err)
+	require.Len(t, recorded, 1)
+	assert.Equal(t, eventstore.TypeConnectionRestored, recorded[0].Type)
 }

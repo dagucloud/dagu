@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Page } from '@playwright/test';
@@ -65,7 +65,11 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
     .getByRole('link', { name: 'Plan & features', exact: true })
     .filter({ hasText: /^(Community|Team plan)$/ });
   await expect(badge).toHaveText('Community');
-  await sidebar.getByRole('link', { name: 'Settings' }).click();
+  await sidebar.getByRole('link', { name: 'Administration' }).click();
+  await page
+    .getByRole('main')
+    .getByRole('link', { name: /^Plan & features/ })
+    .click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(
     page.getByRole('region', { name: 'Connect to Dagu Cloud' })
@@ -88,7 +92,7 @@ test('shows activation, benefits, and deactivation on desktop and mobile', async
   await page.getByRole('button', { name: 'Activate', exact: true }).click();
   await expect(badge).toHaveText('Team plan');
   await expect(page.getByText('License activated.')).toBeVisible();
-  await expect(page.getByText('Included', { exact: true })).toHaveCount(5);
+  await expect(page.getByText('Included', { exact: true })).toHaveCount(4);
   await expect(page.getByRole('link', { name: 'Setup guide' })).toHaveAttribute(
     'href',
     'https://docs.dagu.sh/server-admin/authentication/oidc'
@@ -422,7 +426,9 @@ test('gives non-admins status and administrator guidance', async ({ page }) => {
     page.getByRole('link', { name: 'Start free trial' })
   ).toHaveCount(0);
   const sidebar = page.getByTestId('app-sidebar');
-  await expect(sidebar.getByRole('link', { name: 'Settings' })).toHaveCount(0);
+  await expect(
+    sidebar.getByRole('link', { name: 'Administration' })
+  ).toHaveCount(0);
   await sidebar.getByRole('button', { name: 'Plan & features' }).click();
   await expect(page.getByRole('menu')).toContainText('Community');
   await expect(page.getByRole('menu')).toContainText(guidance);

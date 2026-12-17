@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package anthropic provides an LLM provider implementation for Anthropic's Claude API.
@@ -22,7 +22,6 @@ const (
 	providerName               = "anthropic"
 	defaultMessagesPath        = "/v1/messages"
 	anthropicAPIVersion        = "2023-06-01"
-	streamPrefix               = "data: "
 	anthropicWebSearchToolType = "web_search_20260209"
 
 	// Thinking types: a fixed token budget, or adaptive thinking whose depth
@@ -495,11 +494,10 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		}
 
 		// Anthropic uses event/data format
-		if !strings.HasPrefix(line, streamPrefix) {
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 
 		var event streamEvent
 		if err := json.Unmarshal([]byte(data), &event); err != nil {

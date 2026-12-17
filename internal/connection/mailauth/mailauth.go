@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package mailauth signs in to IMAP and SMTP servers with a connection's
@@ -80,9 +80,6 @@ func Accepts(provider connection.Provider) bool {
 func refuseProvider(provider connection.Provider) error {
 	if provider.HoldsModelKey() {
 		return connection.ErrModelConnection
-	}
-	if provider.TokenPerResource() {
-		return fmt.Errorf("mail cannot use a %s connection yet", provider.Label())
 	}
 	if provider.ResourceBound() {
 		return fmt.Errorf("mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", provider)

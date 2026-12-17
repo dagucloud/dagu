@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -61,6 +61,9 @@ type caseOptions struct {
 	// slot is the schedule slot of the run, and dates the dates it resolves.
 	slot  runSlot
 	dates []ir.DateValue
+	// children holds the scripted child DAG of each calling step by step
+	// name, built once so a retry or resume continues its results.
+	children stepmock.Children
 }
 
 // testCase is one run of a DAG that keeps its run history, logs, artifacts,
@@ -267,6 +270,9 @@ func (c *testCase) hasRealSteps() bool {
 // interrupts the attempt.
 func (c *testCase) runAgent(ag *agent.Agent, logFile *os.File) error {
 	agentCtx := c.ctx.WithContext(c.ctx.Context)
+	if c.opts.children != nil {
+		agentCtx = c.ctx.WithContext(stepmock.WithChildren(c.ctx.Context, c.opts.children))
+	}
 	agentCtx.LogToFile(logFile)
 	stop := context.AfterFunc(agentCtx, func() {
 		ag.Signal(context.WithoutCancel(agentCtx), os.Interrupt)
@@ -549,7 +555,7 @@ func (c *testCase) close() error {
 
 // inCaseDir returns a copy of c whose stores keep their records in dir. The
 // DAGs, the base config, and the other inputs of a run stay where they are
-// configured.
+// configured. Its child DAGs run in this process, never on a worker.
 func (c *Context) inCaseDir(dir string) (*Context, error) {
 	cfg := *c.Config
 	cfg.Paths = casePaths(c.Config.Paths, dir)
@@ -559,15 +565,19 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 		return nil, err
 	}
 	persistence := newPersistence(server, stores)
+	managerOpts, err := projectManagerOptions(&cfg, c.project)
+	if err != nil {
+		return nil, err
+	}
 
 	clone := *c
 	clone.Context = config.WithConfig(c.Context, &cfg)
 	clone.Config = &cfg
+	clone.localChildren = true
 	// The case's log file is its only log output.
 	clone.Quiet = true
 	clone.Persistence = persistence
-	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, &cfg,
-		projectManagerOptions(&cfg, c.project)...)
+	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, &cfg, managerOpts...)
 	clone.serverStores = server
 	clone.projectStores = stores
 	clone.settings = stores.ProjectSettings

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -16,10 +16,12 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/backfill"
+	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -95,14 +97,12 @@ var (
 
 // Backfill creates the 'backfill' command group.
 func Backfill() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "backfill",
 		Short: "Run a scheduled DAG for past schedule slots",
 		Long: `A backfill runs a DAG once for each past slot of its schedule that needs
 a run, oldest first. Each run gets its slot's scheduled time and window.
 The scheduler starts the runs through the DAG's queue.`,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(backfillStartCommand())
 	cmd.AddCommand(backfillLsCommand())
@@ -563,6 +563,16 @@ func runBackfillStart(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// An omitted --profile is the DAG's default, the profile the scheduler
+	// runs that schedule under. An explicit flag still overrides it. The
+	// request records the resolved name so the dispatcher uses it.
+	if strings.TrimSpace(opts.request.Profile) == "" {
+		profileName, err := backfillDefaultProfile(ctx, dag)
+		if err != nil {
+			return err
+		}
+		opts.request.Profile = profileName
+	}
 	sched := backfill.SlotSchedule{Schedules: dag.Schedule, Profile: strings.TrimSpace(opts.request.Profile), Location: ctx.Config.Core.Location}
 	planReq, options, err := opts.request.Resolve(dag, sched, ctx.Config.Scheduler.BackfillMaxSlots, time.Now())
 	if err != nil {
@@ -655,11 +665,67 @@ func parseBackfillStartFlags(ctx *Context) (backfillStartOptions, error) {
 	return opts, nil
 }
 
+// backfillDefaultProfile resolves the profile a backfill uses when
+// --profile is omitted, the same way the scheduler chooses a DAG's default.
+func backfillDefaultProfile(ctx *Context, dag *ir.DAG) (string, error) {
+	if ctx == nil || ctx.settings == nil || dag == nil {
+		return "", nil
+	}
+	settings, err := ctx.settings.DAGSettingsStore()
+	if err != nil {
+		return "", fmt.Errorf("resolve the DAG's profile: %w", err)
+	}
+	workspaceName, err := backfillWorkspaceName(dag)
+	if err != nil {
+		return "", fmt.Errorf("resolve the DAG's profile: %w", err)
+	}
+	// While projects are on, a workspace chooses no DAG's default profile.
+	if ctx.Config != nil && ctx.Config.ProjectsEnabled {
+		workspaceName = ""
+	}
+	profileName, err := dagsettings.ResolveProfile(
+		ctx, settings, ctx.settings.ProfileStore(ctx), backfillDefinitionID(dag), workspaceName,
+	)
+	if err != nil {
+		return "", fmt.Errorf("resolve the DAG's profile: %w", err)
+	}
+	return profileName, nil
+}
+
+// backfillDefinitionID is the identity the scheduler stores a DAG's settings
+// under: the file name without its extension.
+func backfillDefinitionID(dag *ir.DAG) string {
+	if dag == nil {
+		return ""
+	}
+	if id := dag.FileName(); id != "" {
+		return id
+	}
+	return dag.Name
+}
+
+func backfillWorkspaceName(dag *ir.DAG) (string, error) {
+	if dag == nil {
+		return "", nil
+	}
+	name, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+	switch state {
+	case workspace.WorkspaceLabelValid:
+		return name, nil
+	case workspace.WorkspaceLabelMissing:
+		return "", nil
+	case workspace.WorkspaceLabelInvalid:
+		return "", errors.New("invalid workspace label")
+	default:
+		return "", nil
+	}
+}
+
 func loadBackfillDAG(ctx *Context, name string) (*ir.DAG, error) {
-	dag, err := spec.Load(ctx, name, append(ctx.projectLoadOptions(),
+	dag, err := ctx.loadDAGArg(name,
 		spec.WithoutEval(),
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),
-	)...)
+	)
 	if err != nil {
 		return nil, err
 	}

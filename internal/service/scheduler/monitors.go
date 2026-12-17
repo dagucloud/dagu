@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -17,7 +17,7 @@ import (
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 )
 
-func newNotificationMonitor(cfg *config.Config, deps Dependencies, projectName string) *chatbridge.NotificationMonitor {
+func newNotificationMonitor(cfg *config.Config, deps Dependencies, projectName string, displayName func() string) *chatbridge.NotificationMonitor {
 	if deps.NotificationStore == nil || deps.NotificationState == nil {
 		return nil
 	}
@@ -27,7 +27,8 @@ func newNotificationMonitor(cfg *config.Config, deps Dependencies, projectName s
 	}
 	service := newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
 		notificationservice.WithConnections(deps.NotificationConnections),
-		notificationservice.WithProject(projectName))
+		notificationservice.WithProject(projectName),
+		notificationservice.WithProjectDisplayName(displayName))
 	return chatbridge.NewNotificationMonitor(
 		deps.EventService,
 		deps.NotificationState,
@@ -57,7 +58,7 @@ func newNotificationService(
 	return notificationservice.New(store, dagRepository, append(base, opts...)...)
 }
 
-func newIncidentMonitor(cfg *config.Config, deps Dependencies, projectName string) *chatbridge.NotificationMonitor {
+func newIncidentMonitor(cfg *config.Config, deps Dependencies, projectID, projectName string) *chatbridge.NotificationMonitor {
 	if deps.IncidentStore == nil || deps.IncidentState == nil {
 		return nil
 	}
@@ -76,7 +77,7 @@ func newIncidentMonitor(cfg *config.Config, deps Dependencies, projectName strin
 		}),
 		incidentservice.WithPublicURL(cfg.Server.PublicURL),
 		incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
-		incidentservice.WithProject(projectName),
+		incidentservice.WithProject(projectID, projectName),
 	)
 	monitorConfig := chatbridge.DefaultNotificationMonitorConfig()
 	monitorConfig.UrgentWindow = time.Second

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +25,7 @@ import (
 	"golang.org/x/oauth2"
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -31,6 +35,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -319,8 +325,8 @@ func TestCreateOAuthAppFromClientFile(t *testing.T) {
 
 	web, err := create(clientFile("web", "https://dagu.example.com/oauth/callback"), nil)
 	require.NoError(t, err)
-	assert.Equal(t, apigen.OAuthClientTypeWeb, web.ClientType)
-	assert.Equal(t, "client-1.apps.googleusercontent.com", web.ClientId)
+	assert.Equal(t, apigen.OAuthClientTypeWeb, *web.ClientType)
+	assert.Equal(t, "client-1.apps.googleusercontent.com", *web.ClientId)
 	assert.True(t, web.ClientSecretConfigured)
 	assert.NotContains(t, mustJSON(t, web), testClientSecret)
 	stored, err := f.store.GetApp(t.Context(), web.Id)
@@ -329,7 +335,7 @@ func TestCreateOAuthAppFromClientFile(t *testing.T) {
 
 	desktop, err := create(clientFile("installed", "http://localhost"), nil)
 	require.NoError(t, err)
-	assert.Equal(t, apigen.OAuthClientTypeDesktop, desktop.ClientType)
+	assert.Equal(t, apigen.OAuthClientTypeDesktop, *desktop.ClientType)
 
 	_, err = create(clientFile("web", "https://other.example.com/oauth/callback"), nil)
 	requireStatus(t, http.StatusBadRequest, err)
@@ -351,6 +357,23 @@ func TestCreateOAuthAppProviders(t *testing.T) {
 		resp, err := f.api.CreateOAuthApp(f.admin(), apigen.CreateOAuthAppRequestObject{Body: body})
 		requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CreateOAuthApp201JSONResponse](resp, err))
 	}
+}
+
+// The API takes no provider microsoft and no service_account client type,
+// and refuses each as it refuses any other unknown provider or client type.
+func TestCreateOAuthAppRefusesRemovedValues(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true })
+	token := getAdminToken(t, server)
+	post := func(change map[string]any, status int) {
+		t.Helper()
+		body := map[string]any{"name": "Google", "provider": "google", "clientId": "client-id", "clientSecret": testClientSecret, "clientType": "web"}
+		maps.Copy(body, change)
+		server.Client().Post("/api/v1/oauth-apps", body).WithBearerToken(token).ExpectStatus(status).Send(t)
+	}
+	post(nil, http.StatusCreated)
+	post(map[string]any{"provider": "microsoft"}, http.StatusBadRequest)
+	post(map[string]any{"clientType": "service_account"}, http.StatusBadRequest)
 }
 
 // A workspace that owns connections cannot be deleted or renamed, since a
@@ -460,7 +483,10 @@ func TestCreateConnectionValidation(t *testing.T) {
 }
 
 type connectionsFixture struct {
-	api        *apiv1.API
+	api *apiv1.API
+	// store is under the one that the API, the engine, and the broker
+	// write through, so a write to it reports no change, as a write of
+	// another process does not.
 	store      connection.Store
 	workspaces workspace.Store
 	provider   *fakeGoogle
@@ -469,9 +495,21 @@ type connectionsFixture struct {
 	dataDir    string
 	// states is the connect engine's store.
 	states *failingStates
+	// changes counts the status changes and removals that the API, the
+	// engine, and the broker made.
+	changes atomic.Int32
 }
 
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
+	t.Helper()
+	return newConnectionsFixtureWith(t, false, opts...)
+}
+
+// newConnectionsFixtureWith is newConnectionsFixture whose API, with
+// readsModels, reads the model catalogs of model connections from their
+// providers. Only a test whose providers are local servers asks for it,
+// since a create or a key change starts a read in the background.
+func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
 	dataDir := t.TempDir()
 	cfg := &config.Config{
@@ -487,17 +525,28 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	enc, err := stores.Encryptor()
 	require.NoError(t, err)
 
-	tokens, err := broker.New(broker.Config{Store: store, Locks: stores.ConnectionLocks()})
+	// As in the server, each change reported reads the connections again
+	// at the next count.
+	var f *connectionsFixture
+	watched := connection.WatchStatus(store, func() {
+		f.changes.Add(1)
+		f.api.ConnectionsChanged()
+	})
+	tokens, err := broker.New(broker.Config{Store: watched, Locks: stores.ConnectionLocks()})
 	require.NoError(t, err)
-	catalog, err := toolcatalog.New(toolcatalog.Config{Store: store, Locks: stores.ConnectionCatalogLocks(), Lister: toolcatalog.NewMCPLister(tokens, nil)})
+	static := toolcatalog.NewStaticMCPLister(tokens, mcpprobe.New(httptestRoots()))
+	catalog, err := toolcatalog.New(toolcatalog.Config{
+		Store: watched, Locks: stores.ConnectionCatalogLocks(), Lister: toolcatalog.NewMCPLister(tokens, nil),
+		Static: static, ConnectionLocks: stores.ConnectionLocks(),
+	})
 	require.NoError(t, err)
 	googleProvider, err := google.New(google.Config{Catalog: catalog})
 	require.NoError(t, err)
 
-	f := &connectionsFixture{
+	f = &connectionsFixture{
 		store: store, workspaces: workspaces, provider: &fakeGoogle{Provider: googleProvider},
 		tokens: &failingTokens{Source: tokens}, audit: &recordingAuditStore{}, dataDir: dataDir,
-		states: &failingStates{Store: store},
+		states: &failingStates{Store: watched},
 	}
 	engine, err := connect.New(connect.Config{
 		Store:     f.states,
@@ -509,14 +558,25 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 			connection.ProviderOAuth2: generic.New(),
 			connection.ProviderMCP:    mcpauth.New(),
 		},
-		OnRevoke: func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
+		OnRevoke:    func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
+		StaticProbe: mcpprobe.New(httptestRoots()),
 	})
 	require.NoError(t, err)
 	opts = append([]apiv1.APIOption{
-		apiv1.WithConnections(store, engine, catalog),
+		apiv1.WithConnections(watched, engine, catalog, static),
 		apiv1.WithWorkspaceStore(workspaces),
 		apiv1.WithAuditService(audit.New(f.audit)),
 	}, opts...)
+	if readsModels {
+		models, err := aigateway.NewModelsReader(tokens)
+		require.NoError(t, err)
+		modelCatalog, err := modelcatalog.New(modelcatalog.Config{
+			Store: watched, Locks: stores.ConnectionLocks(), CatalogLocks: stores.ConnectionCatalogLocks(), Fetcher: models,
+			RefreshAge: 24 * time.Hour, ReadTimeout: 30 * time.Second,
+		})
+		require.NoError(t, err)
+		opts = append(opts, apiv1.WithModelCatalog(modelCatalog))
+	}
 	f.api = apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
 	require.NoError(t, workspaces.Create(t.Context(), workspace.NewWorkspace("ops", "")))
 	return f
@@ -624,12 +684,23 @@ func (s *failingTokens) Token(ctx context.Context, conn *connection.Connection, 
 // fails with err once it is set.
 type failingStates struct {
 	connection.Store
+	// mu guards err, which a server handler may set.
+	mu  sync.Mutex
 	err error
 }
 
+func (s *failingStates) fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
+}
+
 func (s *failingStates) UpdateTokenState(ctx context.Context, conn *connection.Connection, fn func(*connection.TokenState) error) (*connection.TokenState, error) {
-	if err := s.err; err != nil {
-		s.err = nil
+	s.mu.Lock()
+	err := s.err
+	s.err = nil
+	s.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	return s.Store.UpdateTokenState(ctx, conn, fn)
@@ -690,8 +761,7 @@ func auditActions(store *recordingAuditStore) []string {
 // read the connections again.
 func TestConnectionAttention(t *testing.T) {
 	t.Parallel()
-	removed := 0
-	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { removed++ }))
+	f := newConnectionsFixture(t)
 	admin := f.admin()
 	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 	app := f.createApp(t, admin)
@@ -731,7 +801,7 @@ func TestConnectionAttention(t *testing.T) {
 
 	delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](delResp, err))
-	assert.Equal(t, 1, removed)
+	assert.Equal(t, int32(1), f.changes.Load())
 	assert.Equal(t, apigen.ConnectionAttention{
 		NeedsReconnect: 1, Workspaces: []string{"dev"},
 		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 1}),
@@ -875,6 +945,14 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			_, err := f.api.DeleteOAuthApp(ctx, apigen.DeleteOAuthAppRequestObject{AppId: missing})
 			return err
 		}},
+		{"ShareOAuthApp", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ShareOAuthApp(ctx, apigen.ShareOAuthAppRequestObject{AppId: missing, Body: &apigen.ShareOAuthAppRequest{All: new(true)}})
+			return err
+		}},
+		{"ListOAuthAppShares", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ListOAuthAppShares(ctx, apigen.ListOAuthAppSharesRequestObject{AppId: missing})
+			return err
+		}},
 		{"ListConnections", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.ListConnections(ctx, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: ops}})
 			return err
@@ -983,6 +1061,14 @@ func TestConnectionEndpointRoles(t *testing.T) {
 		}},
 		{"ListConnectionTools", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.ListConnectionTools(ctx, apigen.ListConnectionToolsRequestObject{Name: missing, Params: apigen.ListConnectionToolsParams{Workspace: ops}})
+			return err
+		}},
+		{"GetConnectionModels", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.GetConnectionModels(ctx, apigen.GetConnectionModelsRequestObject{Name: missing, Params: apigen.GetConnectionModelsParams{Workspace: ops}})
+			return err
+		}},
+		{"ReloadConnectionModels", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ReloadConnectionModels(ctx, apigen.ReloadConnectionModelsRequestObject{Name: missing, Params: apigen.ReloadConnectionModelsParams{Workspace: ops}})
 			return err
 		}},
 		{"CallConnectionTool", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {

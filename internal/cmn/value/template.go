@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
@@ -40,6 +40,8 @@ var supportedBuiltinContextBindings = map[string]struct{}{
 	"context.step.repeat_index":             {},
 	"context.trigger.type":                  {},
 	"context.trigger.actor":                 {},
+	"context.a2a.context_id":                {},
+	"context.a2a.context_key":               {},
 	"context.paths.log_file":                {},
 	"context.paths.work_dir":                {},
 	"context.paths.artifacts_dir":           {},

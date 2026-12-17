@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components } from '@/api/v1/schema';
@@ -27,7 +27,7 @@ import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import React, { useState } from 'react';
-import { Field } from './inventories/FormField';
+import { CredentialsHint, Field } from './inventories/FormField';
 import {
   addNode,
   type ChangeRefusal,
@@ -235,6 +235,7 @@ export function AddNodeDialog({
               onChange={(e) => set('user')(e.target.value)}
             />
           </Field>
+          <CredentialsHint />
           <Field label="Key file">
             <Input
               placeholder="~/.ssh/id_ed25519"

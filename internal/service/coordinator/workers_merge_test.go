@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -64,7 +64,7 @@ func TestClientGetWorkers_KeepsNewerFields(t *testing.T) {
 			t.Parallel()
 			members := make([]serviceregistry.HostInfo, len(kinds))
 			for i, listener := range sortedListeners(t, len(kinds)) {
-				members[i] = kinds[i](t, listener)
+				members[i] = kinds[i](t, listener, i == len(kinds)-1)
 			}
 			client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 			t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
@@ -95,7 +95,7 @@ func TestClientGetWorkers_RemovingFollowsCertificate(t *testing.T) {
 			t.Parallel()
 			members := make([]serviceregistry.HostInfo, len(kinds))
 			for i, listener := range sortedListeners(t, len(kinds)) {
-				members[i] = kinds[i](t, listener)
+				members[i] = kinds[i](t, listener, i == len(kinds)-1)
 			}
 			client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 			t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
@@ -125,7 +125,7 @@ func TestClientGetWorkers_CertificateFieldsStayWithCertificate(t *testing.T) {
 			t.Parallel()
 			members := make([]serviceregistry.HostInfo, len(kinds))
 			for i, listener := range sortedListeners(t, len(kinds)) {
-				members[i] = kinds[i](t, listener)
+				members[i] = kinds[i](t, listener, i == len(kinds)-1)
 			}
 			client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 			t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
@@ -159,7 +159,7 @@ func TestClientGetWorkers_KeepsInviteOfSameCertificate(t *testing.T) {
 			t.Parallel()
 			members := make([]serviceregistry.HostInfo, len(kinds))
 			for i, listener := range sortedListeners(t, len(kinds)) {
-				members[i] = kinds[i](t, listener)
+				members[i] = kinds[i](t, listener, i == len(kinds)-1)
 			}
 			client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 			t.Cleanup(func() { _ = client.Cleanup(context.Background()) })

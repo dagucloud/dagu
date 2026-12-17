@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useMemo } from 'react';
@@ -11,8 +11,9 @@ import {
   useNodeBoxes,
   type EdgeProps,
   type CurveSegment,
+  type NodeBox,
 } from '../engine';
-import type { CanvasFlowEdge } from '../types';
+import { SUB_NODE_TYPES, type CanvasFlowEdge } from '../types';
 
 export interface EdgeCurve {
   path: string;
@@ -31,6 +32,20 @@ export interface EdgeCurve {
     'in' | 'trunk' | 'out',
     { path: string; x: number; y: number }
   > | null;
+}
+
+// The boxes that an edge goes around, once for each set of boxes that all
+// the edges share. The layout keeps the edges clear of the room of the
+// sub-nodes, so the edges leave them out.
+const obstaclesOf = new WeakMap<readonly NodeBox[], readonly NodeBox[]>();
+
+function obstacles(boxes: readonly NodeBox[]): readonly NodeBox[] {
+  let list = obstaclesOf.get(boxes);
+  if (!list) {
+    list = boxes.filter((box) => !SUB_NODE_TYPES.has(box.type));
+    obstaclesOf.set(boxes, list);
+  }
+  return list;
 }
 
 /**
@@ -56,7 +71,7 @@ export function useEdgeCurve({
   | 'sourcePosition'
   | 'targetPosition'
 >): EdgeCurve {
-  const boxes = useNodeBoxes();
+  const boxes = obstacles(useNodeBoxes());
   const sourceId = data?.edge.source;
   const targetId = data?.edge.target;
   const waypoints = data?.waypoints;

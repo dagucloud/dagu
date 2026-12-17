@@ -7,8 +7,9 @@ name: Desktop
 # installs, upgrades, and removes.
 # Builds start from scratch: a Rust cache per target would evict the Go
 # caches that share the repository's cache quota.
-# Outside pull requests, the macos-signed job also builds a signed and
-# notarized DMG.
+# A manual run also builds a signed and notarized DMG in the macos-signed
+# job. Pushes to main run nothing: a pull request runs the bundles under
+# full-ci, and the release workflow builds and signs the installers.
 on:
   pull_request:
     types:
@@ -24,18 +25,10 @@ on:
       # decides whether the service admits runs.
       - internal/launcher/job_*.go
       - internal/cmd/run_isolation.go
+      # Writes the notices of dagu that the bundles carry.
+      - scripts/notices/**
       - .github/workflows/desktop.yaml
-      - .github/actions/macos-signing/**
-  push:
-    branches:
-      - main
-    paths:
-      - desktop/**
-      # The installer check runs the bundled dagu, whose run isolation
-      # decides whether the service admits runs.
-      - internal/launcher/job_*.go
-      - internal/cmd/run_isolation.go
-      - .github/workflows/desktop.yaml
+      - .github/actions/desktop-notices/**
       - .github/actions/macos-signing/**
   workflow_dispatch:
 
@@ -43,7 +36,7 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
 
 concurrency:
   # A run started by any label but full-ci skips every job, and its own
@@ -86,6 +79,12 @@ jobs:
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             rust-targets: x86_64-unknown-linux-gnu
+            arch: amd64
+          - name: Linux arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            rust-targets: aarch64-unknown-linux-gnu
+            arch: arm64
     defaults:
       run:
         shell: bash
@@ -95,12 +94,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # libfuse2 and xvfb run the AppImage for the service check.
+      # libfuse2 and xvfb run the AppImage for the service check. As on a
+      # desktop, polkit lets the app turn on lingering, and the user bus
+      # and GNOME Keyring give the service a keychain.
       - name: Install the Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2 xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2 xvfb \
+            policykit-1 dbus-user-session gnome-keyring
 
       # The toolchain comes from desktop/rust-toolchain.toml.
       - name: Install Rust
@@ -163,6 +165,18 @@ jobs:
           fi
           echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
 
+      - name: Write the notices of dagu
+        if: runner.os != 'Windows'
+        run: |
+          sh scripts/notices/generate.sh ui ui "$RUNNER_TEMP/web-ui-notices.txt"
+          sh scripts/notices/generate.sh dagu "$DAGU_BINARY" "$RUNNER_TEMP/web-ui-notices.txt" "$RUNNER_TEMP/dagu-notices.txt"
+          echo "DAGU_NOTICES=$RUNNER_TEMP/dagu-notices.txt" >> "$GITHUB_ENV"
+
+      # The Windows installer carries no notices yet.
+      - name: Write the third-party notices
+        if: runner.os != 'Windows'
+        uses: ./.github/actions/desktop-notices
+
       - name: Set up Go
         if: runner.os == 'Windows'
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
@@ -196,6 +210,18 @@ jobs:
         working-directory: desktop/src-tauri
         run: cargo test --locked
 
+      # The AppImage carries libraries that linuxdeploy copies from the
+      # runner. A first bundle shows which, so that the notices that the
+      # next one carries cover them.
+      - name: Add the AppImage libraries to the notices
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          pnpm exec tauri build --ci --target "$TARGET" -- --locked
+          sh packaging/linux/appimage-notices.sh "src-tauri/target/$TARGET/release/bundle/appimage/Dagu Desktop.AppDir"
+
       - name: Bundle
         working-directory: desktop
         env:
@@ -210,7 +236,8 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: sh packaging/macos/check-service.sh "src-tauri/target/$TARGET/release/bundle/macos/Dagu Desktop.app"
 
-      # Enables a systemd user unit, which only a hosted runner may do.
+      # Enables a systemd user unit and lingering, which only a hosted
+      # runner may do.
       - name: Check the background service
         if: runner.os == 'Linux'
         working-directory: desktop
@@ -235,6 +262,7 @@ jobs:
         working-directory: desktop
         env:
           TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
         run: |
           GOBIN="$RUNNER_TEMP/bin" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
           PATH="$RUNNER_TEMP/bin:$PATH"
@@ -354,6 +382,15 @@ jobs:
           done
           lipo -create -output "$RUNNER_TEMP/dagu" "$RUNNER_TEMP/dagu-arm64" "$RUNNER_TEMP/dagu-amd64"
           echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
+
+      - name: Write the notices of dagu
+        run: |
+          sh scripts/notices/generate.sh ui ui "$RUNNER_TEMP/web-ui-notices.txt"
+          sh scripts/notices/generate.sh dagu "$DAGU_BINARY" "$RUNNER_TEMP/web-ui-notices.txt" "$RUNNER_TEMP/dagu-notices.txt"
+          echo "DAGU_NOTICES=$RUNNER_TEMP/dagu-notices.txt" >> "$GITHUB_ENV"
+
+      - name: Write the third-party notices
+        uses: ./.github/actions/desktop-notices
 
       - name: Prepare signing
         uses: ./.github/actions/macos-signing

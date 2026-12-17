@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browserhost_test
@@ -23,6 +23,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -183,9 +184,8 @@ const (
 	fakeUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.0.0 Safari/537.36"
 )
 
-// unreachableURL is a DevTools URL nothing can listen on. A port freed by a
-// closed server is not used, since a concurrent test may bind it again.
-const unreachableURL = "http://127.0.0.1:0"
+// unreachableURL is a DevTools URL that refuses connections.
+const unreachableURL = "http://" + nettest.RefusedAddr
 
 func TestStoreRoundTrip(t *testing.T) {
 	t.Parallel()

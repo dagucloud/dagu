@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway_test
@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 const realKey = "sk-real-0123456789-SECRET"
@@ -31,6 +31,7 @@ type fakeSource struct {
 	mu        sync.Mutex
 	endpoints map[connection.Protocol]connection.ModelEndpoint
 	key       string
+	modelsURL string
 	readErr   error
 	// rejected holds the generation of each ModelKeyRejected call.
 	rejected []int64
@@ -44,7 +45,9 @@ func (f *fakeSource) ModelKey(context.Context, *connection.Connection) (broker.M
 	if f.readErr != nil {
 		return broker.ModelKey{}, f.readErr
 	}
-	return broker.ModelKey{Credential: connection.ModelCredential{Key: f.key, Endpoints: f.endpoints}, Generation: testGeneration}, nil
+	return broker.ModelKey{Credential: connection.ModelCredential{
+		Key: f.key, Endpoints: f.endpoints, ModelsURL: connection.CustomModelsURL{URL: f.modelsURL},
+	}, Generation: testGeneration}, nil
 }
 
 func (f *fakeSource) ModelKeyRejected(_ context.Context, _ *connection.Connection, generation int64) error {
@@ -349,7 +352,12 @@ func TestDo_TLSVerificationIsOn(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
 	defer upstream.Close()
 	src := sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
-	g := newGateway(t, src, testLimits(), nil)
+	// The handshake fails at once on the unknown certificate; a short connect
+	// timeout on a busy runner would report a timeout in its place.
+	limits := testLimits()
+	limits.ConnectTimeout = time.Minute
+	limits.TotalTimeout = time.Minute
+	g := newGateway(t, src, limits, nil)
 	failure := failureOnly(g.Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
@@ -591,11 +599,7 @@ func TestDo_Timeouts(t *testing.T) {
 
 func TestDo_UpstreamErrorHidesTheAddress(t *testing.T) {
 	t.Parallel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-	src := sourceFor("http://"+addr, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
+	src := sourceFor("http://"+nettest.RefusedAddr, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey)
 	failure := failureOnly(newGateway(t, src, testLimits(), nil).Do(context.Background(), request("/v1/messages", `{}`), &recSink{}))
 	require.NotNil(t, failure)
 	assert.Equal(t, aigateway.ReasonUpstreamError, failure.Reason)
@@ -801,6 +805,8 @@ func TestErrorBody(t *testing.T) {
 	assert.JSONEq(t, `{"type":"error","error":{"type":"dagu_relay_error","message":"path_not_allowed: no"}}`, string(body))
 	_, body = aigateway.ErrorBody(connection.ProtocolOpenAIChat, aigateway.Fail(aigateway.ReasonPathNotAllowed, "no"))
 	assert.JSONEq(t, `{"error":{"message":"path_not_allowed: no","type":"dagu_relay_error","code":"path_not_allowed"}}`, string(body))
+	_, body = aigateway.ErrorBody(connection.ProtocolGeminiGenerateContent, aigateway.Fail(aigateway.ReasonPathNotAllowed, "no"))
+	assert.JSONEq(t, `{"error":{"code":404,"message":"path_not_allowed: no","status":"NOT_FOUND"}}`, string(body))
 }
 
 // failureOnly returns the failure of a call of Do.

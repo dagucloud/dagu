@@ -53,6 +53,8 @@ export const messages = {
     'common.deleteWorkspaceConfirm':
       'Are you sure you want to delete this workspace? This action cannot be undone.',
     'common.project': 'Project',
+    'common.newProject': 'New project…',
+    'common.manageProjects': 'Manage projects',
     'common.projectsFailed': 'Projects failed to load: {message}',
     'common.noProjects':
       'You have no role in any project. Ask an administrator for one.',
@@ -61,6 +63,7 @@ export const messages = {
     'common.serverWideRole': 'Server-wide role',
     'common.serverWideRoleHint': 'Applies to every project.',
     'common.noServerWideRole': 'None, project roles only',
+    'common.projectRolesOnly': 'Project roles only',
     'common.projectRoles': 'Project roles',
     'common.noProjectRoles': 'No role in a single project.',
     'common.needRole':
@@ -89,6 +92,10 @@ export const messages = {
     'navigation.dagRuns': 'All runs',
     'navigation.queues': 'Queues',
     'navigation.artifacts': 'Artifacts',
+    'navigation.resources': 'Resources',
+    'navigation.pinPage': 'Pin {page}',
+    'navigation.unpinPage': 'Unpin {page}',
+    'navigation.manageSkills': 'Manage skills',
     'navigation.monitor': 'Monitor',
     'navigation.systemStatus': 'System Status',
     'navigation.events': 'Events',
@@ -122,9 +129,11 @@ export const messages = {
     'navigation.access': 'Access',
     'navigation.users': 'Users',
     'navigation.apiKeys': 'API Keys',
+    'navigation.serviceAccounts': 'Service Accounts',
     'navigation.projects': 'Projects',
     'navigation.migrationReport': 'Migration report',
     'navigation.library': 'Library',
+    'navigation.skills': 'Skills',
     'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Remote node',
     'navigation.remoteNodes': 'Remote Nodes',
@@ -165,6 +174,8 @@ export const messages = {
     'administration.projectsDescription':
       'Create and delete projects, and change their display names.',
     'administration.apiKeysDescription': 'Issue access tokens for automation.',
+    'administration.serviceAccountsDescription':
+      'Give automation its own identity, access, and keys.',
     'administration.profilesDescription':
       'Manage environment profiles and DAG secret refs.',
     'integrations.connectionsDescription':
@@ -173,6 +184,9 @@ export const messages = {
       'Trigger workflows from external systems.',
     'integrations.apiReferenceDescription':
       'Explore authenticated REST API endpoints.',
+    'integrations.aiAgents': 'AI agents',
+    'integrations.aiAgentsDescription':
+      'Connect Claude Code, Codex, Cursor, and other agents over MCP.',
     'theme.select': 'Theme',
     'theme.light': 'Light',
     'theme.dark': 'Dark',
@@ -256,12 +270,15 @@ export const messages = {
     'common.deleteWorkspace': '删除工作区',
     'common.deleteWorkspaceConfirm': '确定要删除此工作区吗？此操作无法撤销。',
     'common.project': '项目',
+    'common.newProject': '新建项目…',
+    'common.manageProjects': '管理项目',
     'common.projectsFailed': '项目加载失败：{message}',
     'common.noProjects': '您在任何项目中都没有角色。请向管理员申请。',
     'common.projectNotFound': '项目“{project}”不存在，或您在其中没有角色。',
     'common.serverWideRole': '服务器级角色',
     'common.serverWideRoleHint': '适用于所有项目。',
     'common.noServerWideRole': '无，仅项目角色',
+    'common.projectRolesOnly': '仅项目角色',
     'common.projectRoles': '项目角色',
     'common.noProjectRoles': '没有单个项目中的角色。',
     'common.needRole': '请选择服务器级角色，或至少一个项目中的角色。',
@@ -289,6 +306,10 @@ export const messages = {
     'navigation.dagRuns': '所有运行',
     'navigation.queues': '队列',
     'navigation.artifacts': '产物',
+    'navigation.resources': '资源',
+    'navigation.pinPage': '固定{page}',
+    'navigation.unpinPage': '取消固定{page}',
+    'navigation.manageSkills': '管理技能',
     'navigation.monitor': '监控',
     'navigation.systemStatus': '系统状态',
     'navigation.events': '事件',
@@ -320,9 +341,11 @@ export const messages = {
     'navigation.access': '访问控制',
     'navigation.users': '用户',
     'navigation.apiKeys': 'API 密钥',
+    'navigation.serviceAccounts': '服务账号',
     'navigation.projects': '项目',
     'navigation.migrationReport': '迁移报告',
     'navigation.library': '工作流库',
+    'navigation.skills': '技能',
     'navigation.infrastructure': '基础设施',
     'navigation.remoteNode': '远程节点',
     'navigation.remoteNodes': '远程节点',
@@ -358,12 +381,17 @@ export const messages = {
     'administration.usersDescription': '管理账户和角色。',
     'administration.projectsDescription': '创建和删除项目，并更改其显示名称。',
     'administration.apiKeysDescription': '为自动化签发访问令牌。',
+    'administration.serviceAccountsDescription':
+      '为自动化提供独立的身份、权限和密钥。',
     'administration.profilesDescription': '管理环境配置和 DAG 密钥引用。',
     'integrations.connectionsDescription':
       '登录 Google 等账号，供 DAG 按名称使用。',
     'integrations.webhooksDescription': '从外部系统触发工作流。',
     'integrations.apiReferenceDescription':
       '浏览需要身份认证的 REST API 端点。',
+    'integrations.aiAgents': 'AI 智能体',
+    'integrations.aiAgentsDescription':
+      '通过 MCP 连接 Claude Code、Codex、Cursor 等智能体。',
     'theme.select': '主题',
     'theme.light': '浅色',
     'theme.dark': '深色',
@@ -448,6 +476,8 @@ export const messages = {
     'common.deleteWorkspaceConfirm':
       'このワークスペースを削除しますか？この操作は取り消せません。',
     'common.project': 'プロジェクト',
+    'common.newProject': '新しいプロジェクト…',
+    'common.manageProjects': 'プロジェクトを管理',
     'common.projectsFailed': 'プロジェクトを読み込めませんでした: {message}',
     'common.noProjects':
       'どのプロジェクトにもロールがありません。管理者に依頼してください。',
@@ -456,6 +486,7 @@ export const messages = {
     'common.serverWideRole': 'サーバー全体のロール',
     'common.serverWideRoleHint': 'すべてのプロジェクトに適用されます。',
     'common.noServerWideRole': 'なし（プロジェクトのロールのみ）',
+    'common.projectRolesOnly': 'プロジェクトのロールのみ',
     'common.projectRoles': 'プロジェクトのロール',
     'common.noProjectRoles': '個別のプロジェクトでのロールはありません。',
     'common.needRole':
@@ -485,6 +516,10 @@ export const messages = {
     'navigation.dagRuns': 'すべての実行',
     'navigation.queues': 'キュー',
     'navigation.artifacts': '成果物',
+    'navigation.resources': 'リソース',
+    'navigation.pinPage': '{page}をピン留め',
+    'navigation.unpinPage': '{page}のピン留めを解除',
+    'navigation.manageSkills': 'スキルを管理',
     'navigation.monitor': '監視',
     'navigation.systemStatus': 'システムステータス',
     'navigation.events': 'イベント',
@@ -508,7 +543,7 @@ export const messages = {
     'navigation.integrations': 'インテグレーション',
     'navigation.webhooks': 'Webhook',
     'navigation.apiReference': 'API リファレンス',
-    'navigation.profilesSecrets': 'プロファイルとシークレット',
+    'navigation.profilesSecrets': '環境とシークレット',
     'navigation.administration': '管理',
     'navigation.settings': 'システム設定',
     'navigation.configure': '設定',
@@ -517,9 +552,11 @@ export const messages = {
     'navigation.access': 'アクセス',
     'navigation.users': 'ユーザー',
     'navigation.apiKeys': 'API キー',
+    'navigation.serviceAccounts': 'サービスアカウント',
     'navigation.projects': 'プロジェクト',
     'navigation.migrationReport': '移行レポート',
     'navigation.library': 'ライブラリ',
+    'navigation.skills': 'スキル',
     'navigation.infrastructure': 'インフラストラクチャ',
     'navigation.remoteNode': 'リモートノード',
     'navigation.remoteNodes': 'リモートノード',
@@ -559,6 +596,8 @@ export const messages = {
       'プロジェクトを作成・削除し、表示名を変更します。',
     'administration.apiKeysDescription':
       '自動化用のアクセストークンを発行します。',
+    'administration.serviceAccountsDescription':
+      '自動化に専用の ID、権限、キーを与えます。',
     'administration.profilesDescription':
       '環境プロファイルと DAG シークレット参照を管理します。',
     'integrations.connectionsDescription':
@@ -567,6 +606,9 @@ export const messages = {
       '外部システムからワークフローを起動します。',
     'integrations.apiReferenceDescription':
       '認証済み REST API エンドポイントを確認します。',
+    'integrations.aiAgents': 'AI エージェント',
+    'integrations.aiAgentsDescription':
+      'Claude Code、Codex、Cursor などのエージェントを MCP で接続します。',
     'theme.select': 'テーマ',
     'theme.light': 'ライト',
     'theme.dark': 'ダーク',
@@ -651,6 +693,8 @@ export const messages = {
     'common.deleteWorkspaceConfirm':
       'Diesen Arbeitsbereich wirklich löschen? Das lässt sich nicht rückgängig machen.',
     'common.project': 'Projekt',
+    'common.newProject': 'Neues Projekt…',
+    'common.manageProjects': 'Projekte verwalten',
     'common.projectsFailed': 'Projekte konnten nicht geladen werden: {message}',
     'common.noProjects':
       'Sie haben in keinem Projekt eine Rolle. Bitten Sie einen Administrator darum.',
@@ -659,6 +703,7 @@ export const messages = {
     'common.serverWideRole': 'Serverweite Rolle',
     'common.serverWideRoleHint': 'Gilt für jedes Projekt.',
     'common.noServerWideRole': 'Keine, nur Projektrollen',
+    'common.projectRolesOnly': 'Nur Projektrollen',
     'common.projectRoles': 'Projektrollen',
     'common.noProjectRoles': 'Keine Rolle in einem einzelnen Projekt.',
     'common.needRole':
@@ -688,6 +733,10 @@ export const messages = {
     'navigation.dagRuns': 'Alle Läufe',
     'navigation.queues': 'Warteschlangen',
     'navigation.artifacts': 'Artefakte',
+    'navigation.resources': 'Ressourcen',
+    'navigation.pinPage': '{page} anheften',
+    'navigation.unpinPage': '{page} lösen',
+    'navigation.manageSkills': 'Skills verwalten',
     'navigation.monitor': 'Überwachung',
     'navigation.systemStatus': 'Systemstatus',
     'navigation.events': 'Ereignisse',
@@ -721,9 +770,11 @@ export const messages = {
     'navigation.access': 'Zugriff',
     'navigation.users': 'Benutzer',
     'navigation.apiKeys': 'API-Schlüssel',
+    'navigation.serviceAccounts': 'Dienstkonten',
     'navigation.projects': 'Projekte',
     'navigation.migrationReport': 'Migrationsbericht',
     'navigation.library': 'Bibliothek',
+    'navigation.skills': 'Skills',
     'navigation.infrastructure': 'Infrastruktur',
     'navigation.remoteNode': 'Entfernter Knoten',
     'navigation.remoteNodes': 'Entfernte Knoten',
@@ -766,6 +817,8 @@ export const messages = {
       'Projekte anlegen und löschen und ihre Anzeigenamen ändern.',
     'administration.apiKeysDescription':
       'Zugriffstoken für Automatisierung ausstellen.',
+    'administration.serviceAccountsDescription':
+      'Automatisierung eine eigene Identität, Berechtigungen und Schlüssel geben.',
     'administration.profilesDescription':
       'Umgebungsprofile und Geheimnis-Verweise der DAGs verwalten.',
     'integrations.connectionsDescription':
@@ -774,6 +827,9 @@ export const messages = {
       'Abläufe von externen Systemen auslösen.',
     'integrations.apiReferenceDescription':
       'Angemeldete REST-API-Endpunkte erkunden.',
+    'integrations.aiAgents': 'KI-Agenten',
+    'integrations.aiAgentsDescription':
+      'Claude Code, Codex, Cursor und andere Agenten über MCP verbinden.',
     'theme.select': 'Darstellung',
     'theme.light': 'Hell',
     'theme.dark': 'Dunkel',
@@ -858,6 +914,8 @@ export const messages = {
     'common.deleteWorkspaceConfirm':
       'Voulez-vous vraiment supprimer cet espace de travail\u00a0? Cette action est irréversible.',
     'common.project': 'Projet',
+    'common.newProject': 'Nouveau projet…',
+    'common.manageProjects': 'Gérer les projets',
     'common.projectsFailed':
       'Impossible de charger les projets\u00a0: {message}',
     'common.noProjects':
@@ -867,6 +925,7 @@ export const messages = {
     'common.serverWideRole': 'Rôle sur tout le serveur',
     'common.serverWideRoleHint': 'S’applique à chaque projet.',
     'common.noServerWideRole': 'Aucun, rôles de projet seulement',
+    'common.projectRolesOnly': 'Rôles de projet seulement',
     'common.projectRoles': 'Rôles de projet',
     'common.noProjectRoles': 'Aucun rôle dans un projet en particulier.',
     'common.needRole':
@@ -897,6 +956,10 @@ export const messages = {
     'navigation.dagRuns': 'Toutes les exécutions',
     'navigation.queues': 'Files d’attente',
     'navigation.artifacts': 'Artefacts',
+    'navigation.resources': 'Ressources',
+    'navigation.pinPage': 'Épingler {page}',
+    'navigation.unpinPage': 'Détacher {page}',
+    'navigation.manageSkills': 'Gérer les compétences',
     'navigation.monitor': 'Supervision',
     'navigation.systemStatus': 'État du système',
     'navigation.events': 'Événements',
@@ -930,9 +993,11 @@ export const messages = {
     'navigation.access': 'Accès',
     'navigation.users': 'Utilisateurs',
     'navigation.apiKeys': 'Clés d’API',
+    'navigation.serviceAccounts': 'Comptes de service',
     'navigation.projects': 'Projets',
     'navigation.migrationReport': 'Rapport de migration',
     'navigation.library': 'Bibliothèque',
+    'navigation.skills': 'Compétences',
     'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Nœud distant',
     'navigation.remoteNodes': 'Nœuds distants',
@@ -981,6 +1046,8 @@ export const messages = {
       'Créer et supprimer des projets, et modifier leur nom d’affichage.',
     'administration.apiKeysDescription':
       'Émettre des jetons d’accès pour l’automatisation.',
+    'administration.serviceAccountsDescription':
+      'Donner à l’automatisation sa propre identité, ses accès et ses clés.',
     'administration.profilesDescription':
       'Gérer les profils d’environnement et les références de secrets des DAG.',
     'integrations.connectionsDescription':
@@ -989,6 +1056,9 @@ export const messages = {
       'Déclencher des workflows depuis des systèmes externes.',
     'integrations.apiReferenceDescription':
       'Explorer les points de terminaison authentifiés de l’API REST.',
+    'integrations.aiAgents': 'Agents IA',
+    'integrations.aiAgentsDescription':
+      'Connecter Claude Code, Codex, Cursor et d’autres agents via MCP.',
     'theme.select': 'Thème',
     'theme.light': 'Clair',
     'theme.dark': 'Sombre',

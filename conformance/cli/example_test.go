@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cli_test
@@ -76,16 +76,19 @@ func TestExampleStarterNamesConnection(t *testing.T) {
 	dagu.RunWithEnv(connectionsOn, "example", "1", "--connection", "ops-api").ExpectNonZeroExitCode()
 }
 
+// connectionsOff is the environment that turns experimental_connections off.
+var connectionsOff = []string{"DAGU_EXPERIMENTAL_CONNECTIONS=false"}
+
 // While it is off, the list has no starter DAG and the flag is unknown.
 func TestExampleStarterHiddenWhileOff(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
-	list := dagu.Run("example")
+	list := dagu.RunWithEnv(connectionsOff, "example")
 	list.ExpectExitCode(0)
 	require.NotContains(t, list.Stdout(), "connection-mcp-call")
-	dagu.Run("example", "connection-mcp-call").ExpectNonZeroExitCode()
-	dagu.Run("example", "1", "--connection", "ops-api").ExpectNonZeroExitCode()
+	dagu.RunWithEnv(connectionsOff, "example", "connection-mcp-call").ExpectNonZeroExitCode()
+	dagu.RunWithEnv(connectionsOff, "example", "1", "--connection", "ops-api").ExpectNonZeroExitCode()
 }
 
 func TestExampleRejectsUnknownID(t *testing.T) {

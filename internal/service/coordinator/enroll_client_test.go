@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -7,7 +7,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"net"
 	"testing"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -90,7 +90,7 @@ func TestEnrollClientRefusesCoordinator(t *testing.T) {
 	}
 	t.Run("Unreachable", func(t *testing.T) {
 		t.Parallel()
-		_, err := coordinator.Enroll(t.Context(), enrollConfig(t, invite), fmt.Sprintf("127.0.0.1:%d", closedPort(t)), enrollRequest(t, invite, newWorkerKey(t)))
+		_, err := coordinator.Enroll(t.Context(), enrollConfig(t, invite), nettest.RefusedAddr, enrollRequest(t, invite, newWorkerKey(t)))
 		assert.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
 		assert.NotErrorIs(t, err, coordinator.ErrNoBuiltinTLS)
 	})
@@ -130,14 +130,4 @@ func TestInviteDigest(t *testing.T) {
 	last := first[len(first)-1]
 	_, ok = coordinator.ParseInvite(first[:len(first)-1] + string(last^1))
 	assert.False(t, ok)
-}
-
-// closedPort returns a loopback port that nothing listens on.
-func closedPort(t *testing.T) int {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := listener.Addr().(*net.TCPAddr).Port
-	require.NoError(t, listener.Close())
-	return port
 }

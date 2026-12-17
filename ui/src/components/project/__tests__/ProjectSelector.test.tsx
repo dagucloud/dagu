@@ -1,12 +1,13 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectState, UserRole } from '@/api/v1/schema';
+import { useIsAdmin } from '@/contexts/AuthContext';
 import {
   useLeaveGuardHost,
   type LeaveGuard,
@@ -19,10 +20,17 @@ import type { Project } from '@/lib/project';
 import { ProjectSelector } from '../ProjectSelector';
 
 const clientGET = vi.hoisted(() => vi.fn());
+const clientPOST = vi.hoisted(() => vi.fn());
 
 vi.mock('@/hooks/api', () => ({
-  useClient: () => ({ GET: clientGET }),
+  useClient: () => ({ GET: clientGET, POST: clientPOST }),
 }));
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useIsAdmin: vi.fn(),
+}));
+
+const useIsAdminMock = vi.mocked(useIsAdmin);
 
 function project(name: string, displayName: string): Project {
   return {
@@ -36,6 +44,7 @@ function project(name: string, displayName: string): Project {
 
 const OPS = project('ops', 'Operations');
 const INFRA = project('infra', 'Infrastructure Team');
+const PAYMENTS = project('payments-team', 'Payments Team');
 
 function Location(): React.ReactElement {
   const location = useLocation();
@@ -60,7 +69,8 @@ function DraftPage({ guard }: { guard: LeaveGuard }): null {
 function renderSelector(
   path: string,
   overrides: Partial<ProjectContextValue> = {},
-  guard?: LeaveGuard
+  guard?: LeaveGuard,
+  collapsed = false
 ) {
   const selectProject = vi.fn();
   const value: ProjectContextValue = {
@@ -76,7 +86,7 @@ function renderSelector(
   render(
     <MemoryRouter initialEntries={[path]}>
       <ProjectProvider value={value}>
-        <ProjectSelector />
+        <ProjectSelector collapsed={collapsed} />
         <Location />
         {guard && <DraftPage guard={guard} />}
       </ProjectProvider>
@@ -95,17 +105,120 @@ function location(): string {
   return screen.getByTestId('location').textContent ?? '';
 }
 
+// Holds the list as the app does: reading it again after a create finds
+// the new project.
+function ProjectsHost({
+  selectProject,
+  children,
+}: {
+  selectProject: (name: string) => void;
+  children: React.ReactNode;
+}): React.ReactElement {
+  const [projects, setProjects] = React.useState([OPS]);
+  const value: ProjectContextValue = {
+    enabled: true,
+    projects,
+    loaded: true,
+    error: null,
+    project: 'ops',
+    selectProject,
+    refresh: () => setProjects([OPS, PAYMENTS]),
+  };
+  return <ProjectProvider value={value}>{children}</ProjectProvider>;
+}
+
 describe('ProjectSelector', () => {
   beforeEach(() => {
     clientGET.mockReset();
     clientGET.mockResolvedValue({ response: { status: 200 } });
+    clientPOST.mockReset();
+    useIsAdminMock.mockReturnValue(false);
   });
 
-  it('shows nothing to a user who sees one project', () => {
+  it('shows nothing to a non-admin who sees one project', () => {
     renderSelector('/dags', { projects: [OPS] });
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
+  // An admin creates and manages projects from the selector, so it shows
+  // while the install has only one.
+  it('offers an admin who sees one project to create and manage projects', async () => {
+    useIsAdminMock.mockReturnValue(true);
+    renderSelector('/dags', { projects: [OPS] });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Project' }));
+    expect(
+      screen.getAllByRole('option').map((option) => option.textContent)
+    ).toEqual(['Operations', 'New project…', 'Manage projects']);
+
+    await user.click(screen.getByRole('option', { name: 'Manage projects' }));
+    await waitFor(() => expect(location()).toBe('/projects'));
+  });
+
+  it('asks a page with a draft before it opens the projects page', async () => {
+    useIsAdminMock.mockReturnValue(true);
+    const guard = vi.fn<LeaveGuard>();
+    renderSelector('/dags/etl', { projects: [OPS] }, guard);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Project' }));
+    await user.click(screen.getByRole('option', { name: 'Manage projects' }));
+
+    await waitFor(() => expect(guard).toHaveBeenCalledTimes(1));
+    expect(location()).toBe('/dags/etl');
+    // The user accepts that the draft is lost.
+    act(() => guard.mock.calls[0]![0]());
+    expect(location()).toBe('/projects');
+  });
+
+  // A closed selector picks the next match of a typed letter at once; the
+  // list opened and closed after it runs nothing either.
+  it('runs no admin item from a letter typed on the closed selector', async () => {
+    useIsAdminMock.mockReturnValue(true);
+    renderSelector('/dags', { projects: [OPS] });
+    const selector = screen.getByRole('combobox', { name: 'Project' });
+    selector.focus();
+    const user = userEvent.setup();
+    await user.keyboard('m');
+    await user.click(selector);
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(selector).toHaveFocus());
+    expect(location()).toBe('/dags');
+  });
+
+  it('switches to a project created from the selector', async () => {
+    useIsAdminMock.mockReturnValue(true);
+    clientPOST.mockResolvedValue({ data: PAYMENTS });
+    const selectProject = vi.fn();
+    render(
+      <MemoryRouter initialEntries={['/dags']}>
+        <ProjectsHost selectProject={selectProject}>
+          <ProjectSelector />
+          <Location />
+        </ProjectsHost>
+      </MemoryRouter>
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Project' }));
+    await user.click(screen.getByRole('option', { name: 'New project…' }));
+    // The dialog keeps the focus that the closing list gives back.
+    const displayName = await screen.findByLabelText('Display name');
+    await waitFor(() => expect(displayName).toHaveFocus());
+    await user.keyboard('Payments Team');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
+
+    expect(clientPOST).toHaveBeenCalledWith('/projects', {
+      params: { query: { remoteNode: 'local' } },
+      body: { name: 'payments-team', displayName: 'Payments Team' },
+    });
+    await waitFor(() =>
+      expect(selectProject).toHaveBeenCalledWith('payments-team')
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(location()).toBe('/dags');
+  });
+
+  // A non-admin's list holds the projects alone.
   it('lists the projects by display name', async () => {
     renderSelector('/dags');
     expect(screen.getByRole('combobox', { name: 'Project' })).toHaveTextContent(
@@ -116,6 +229,43 @@ describe('ProjectSelector', () => {
     expect(
       screen.getAllByRole('option').map((option) => option.textContent)
     ).toEqual(['Operations', 'Infrastructure Team']);
+  });
+
+  // The icon rail has no room for the name: it shows the initials of the
+  // project, names it in the tooltip, and opens the list.
+  it('shows the initials of the project in the icon rail', async () => {
+    const { selectProject } = renderSelector(
+      '/dags',
+      { project: 'infra' },
+      undefined,
+      true
+    );
+    const selector = screen.getByRole('combobox', { name: 'Project' });
+    expect(selector).toHaveTextContent(/^IT$/);
+    expect(selector).toHaveAttribute('title', 'Infrastructure Team');
+
+    await choose('Operations');
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('ops'));
+  });
+
+  // A vowel sign or a separate accent stays with its letter, a letter that
+  // is two in upper case still gives two, and a leading emoji is no word.
+  it.each([
+    ['Operations', 'OP'],
+    ['किरण', 'किर'],
+    ['ßeta', 'SS'],
+    ['E\u0301quipe Production', 'E\u0301P'],
+    ['\u2699\ufe0f Infrastructure Team', 'IT'],
+  ])('shows %s as %s in the icon rail', (name, letters) => {
+    renderSelector(
+      '/dags',
+      { projects: [project('ops', name), INFRA] },
+      undefined,
+      true
+    );
+    expect(screen.getByRole('combobox', { name: 'Project' }).textContent).toBe(
+      letters
+    );
   });
 
   it('keeps a workflow page that the other project has', async () => {
@@ -129,7 +279,7 @@ describe('ProjectSelector', () => {
         query: { remoteNode: 'local', project: 'infra' },
       },
     });
-    expect(location()).toBe('/dags/etl/spec');
+    expect(location()).toBe('/dags/etl/spec?project=infra');
   });
 
   // The sidebar shows local; the page reads the workflow on edge.
@@ -137,7 +287,9 @@ describe('ProjectSelector', () => {
     renderSelector('/dags/etl?remoteNode=edge&run=r1');
     await choose('Infrastructure Team');
 
-    await waitFor(() => expect(location()).toBe('/dags/etl?remoteNode=edge'));
+    await waitFor(() =>
+      expect(location()).toBe('/dags/etl?remoteNode=edge&project=infra')
+    );
     expect(clientGET).toHaveBeenCalledWith('/dags/{fileName}', {
       params: {
         path: { fileName: 'etl' },
@@ -190,14 +342,14 @@ describe('ProjectSelector', () => {
     await choose('Infrastructure Team');
 
     await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
-    expect(location()).toBe('/dags');
+    await waitFor(() => expect(location()).toBe('/dags'));
   });
 
   it('leaves the log of a run for its workflow', async () => {
     renderSelector('/dags/etl/dagRun-log');
     await choose('Infrastructure Team');
 
-    await waitFor(() => expect(location()).toBe('/dags/etl'));
+    await waitFor(() => expect(location()).toBe('/dags/etl?project=infra'));
   });
 
   // A wiki link may end in .md; the page is named without it.
@@ -211,7 +363,53 @@ describe('ProjectSelector', () => {
         query: { remoteNode: 'local', project: 'infra', path: 'ops/deploy' },
       },
     });
-    expect(location()).toBe('/wiki/ops/deploy.md');
+    expect(location()).toBe('/wiki/ops/deploy.md?project=infra');
+  });
+
+  it('shows the queue list when the other project lacks the queue', async () => {
+    clientGET.mockResolvedValue({ response: { status: 404 } });
+    const { selectProject } = renderSelector('/queues/auction');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    expect(clientGET).toHaveBeenCalledWith('/queues/{name}', {
+      params: {
+        path: { name: 'auction' },
+        query: { remoteNode: 'local', project: 'infra' },
+      },
+    });
+    await waitFor(() => expect(location()).toBe('/queues'));
+  });
+
+  // A queue defined in config.yaml serves every project.
+  it('keeps a queue page that the other project has', async () => {
+    const { selectProject } = renderSelector('/queues/shared');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    await waitFor(() => expect(location()).toBe('/queues/shared?project=infra'));
+  });
+
+  it('shows the connection list when the other project lacks the connection', async () => {
+    clientGET.mockResolvedValue({ response: { status: 404 } });
+    renderSelector('/connections/tracker');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/connections'));
+    expect(clientGET).toHaveBeenCalledWith('/connections/{name}', {
+      params: {
+        path: { name: 'tracker' },
+        query: { remoteNode: 'local', project: 'infra' },
+      },
+    });
+  });
+
+  it('shows the overview instead of a saved view of the project shown before', async () => {
+    renderSelector('/views/v1');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/'));
+    expect(clientGET).not.toHaveBeenCalled();
   });
 
   it('shows the run list instead of a run of the project shown before', async () => {
@@ -222,11 +420,15 @@ describe('ProjectSelector', () => {
     expect(clientGET).not.toHaveBeenCalled();
   });
 
-  it('keeps a list page and its filters, but not the project of a link', async () => {
+  // A link's project names the new one: the one shown before would be
+  // selected again.
+  it('keeps a list page and its filters, and names the new project in a link', async () => {
     renderSelector('/dag-runs?status=4&project=ops');
     await choose('Infrastructure Team');
 
-    await waitFor(() => expect(location()).toBe('/dag-runs?status=4'));
+    await waitFor(() =>
+      expect(location()).toBe('/dag-runs?status=4&project=infra')
+    );
   });
 
   it('says why a user sees no project', () => {

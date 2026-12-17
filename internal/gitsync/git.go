@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package gitsync
@@ -11,9 +11,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-git/go-git/v5"
@@ -25,14 +27,22 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	cryptossh "golang.org/x/crypto/ssh"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/sshconn"
 )
 
 // GitClient provides Git operations using go-git.
 type GitClient struct {
 	cfg      *Config
 	repoPath string
-	repo     *git.Repository
-	mu       sync.Mutex
+	// tokens hands out the tokens of AuthTypeConnection, or is nil.
+	tokens TokenSource
+	// sentToken is the token of AuthTypeConnection last sent, which errors
+	// leave out, as they leave out the configured token.
+	sentToken atomic.Pointer[string]
+	repo      *git.Repository
+	mu        sync.Mutex
 }
 
 // TrackedFile describes a regular file at HEAD.
@@ -58,8 +68,17 @@ func NewGitClient(cfg *Config, repoPath string) *GitClient {
 // anything.
 const tokenAuthUser = "git"
 
-// getAuth returns the appropriate authentication method based on config.
-func (c *GitClient) getAuth() (transport.AuthMethod, error) {
+// connectionAuthUser is the user name GitHub takes with an app's
+// installation token.
+const connectionAuthUser = "x-access-token"
+
+// defaultSSHUser is the user an SSH key authenticates as when the
+// repository names none.
+const defaultSSHUser = "git"
+
+// getAuth returns the appropriate authentication method based on config. A
+// request it makes to ssh-agent ends when ctx does.
+func (c *GitClient) getAuth(ctx context.Context) (transport.AuthMethod, error) {
 	switch c.cfg.Auth.Type {
 	case AuthTypeToken:
 		if c.cfg.Auth.Token == "" {
@@ -70,9 +89,24 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 			Password: c.cfg.Auth.Token,
 		}, nil
 
+	case AuthTypeConnection:
+		if c.tokens == nil {
+			return nil, errors.New("git sync cannot use connections in this process")
+		}
+		repository, err := connection.GitHubRepositoryOfURL(c.cfg.Repository)
+		if err != nil {
+			return nil, err
+		}
+		token, err := c.tokens(ctx, c.cfg.Auth.Connection, repository)
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: %w", c.cfg.Auth.Connection, err)
+		}
+		c.sentToken.Store(&token)
+		return &http.BasicAuth{Username: connectionAuthUser, Password: token}, nil
+
 	case AuthTypeSSH:
 		if c.cfg.Auth.SSHKey != "" {
-			auth, err := newPublicKeys("git", []byte(c.cfg.Auth.SSHKey), c.cfg.Auth.SSHPassphrase)
+			auth, err := newPublicKeys(c.sshUser(), []byte(c.cfg.Auth.SSHKey), c.cfg.Auth.SSHPassphrase)
 			if err != nil {
 				return nil, fmt.Errorf("failed to load SSH key: %w", err)
 			}
@@ -81,11 +115,12 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 		if c.cfg.Auth.SSHKeyPath == "" {
 			return nil, &ValidationError{Field: "auth.sshKeyPath", Message: "SSH key path is required for SSH auth"}
 		}
-		auth, err := newPublicKeysFromFile("git", c.cfg.Auth.SSHKeyPath, c.cfg.Auth.SSHPassphrase)
+		signer, err := sshconn.KeyFileSigner(ctx, c.cfg.Auth.SSHKeyPath, c.cfg.Auth.SSHPassphrase)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load SSH key: %w", err)
 		}
-		return auth, nil
+		// No host key callback: go-git's transport checks known_hosts.
+		return &ssh.PublicKeys{User: c.sshUser(), Signer: signer}, nil
 
 	default:
 		// No auth
@@ -93,18 +128,9 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 	}
 }
 
-// TODO: Delete this local key loader after go-git resolves the known_hosts regression.
-// See https://github.com/go-git/go-git/issues/1551.
-func newPublicKeysFromFile(user, keyPath, passphrase string) (*ssh.PublicKeys, error) {
-	// Leave host-key verification unset; go-git's transport owns known_hosts handling.
-	key, err := os.ReadFile(keyPath) // #nosec G304 -- SSH key path is explicit Git Sync configuration.
-	if err != nil {
-		return nil, err
-	}
-	return newPublicKeys(user, key, passphrase)
-}
-
-// newPublicKeys parses key, a PEM private key, as the SSH key of user.
+// newPublicKeys parses key, a PEM private key, as the SSH key of user. Key
+// content never names a key in ssh-agent, as a key file may: any project can
+// set it, and the agent's keys are the server's.
 func newPublicKeys(user string, key []byte, passphrase string) (*ssh.PublicKeys, error) {
 	var (
 		signer cryptossh.Signer
@@ -135,12 +161,50 @@ func (c *GitClient) normalizeRepoURL() string {
 	return "https://" + repo + ".git"
 }
 
-// isFullURL checks if the string is already a complete Git URL.
+// isFullURL reports whether s is a repository that a clone takes as it is:
+// a URL with a scheme, a path on this machine, or an scp-like SSH address.
+// Any other repository is a host and path, such as github.com/org/repo,
+// reached over HTTPS.
 func (c *GitClient) isFullURL(s string) bool {
-	return strings.HasPrefix(s, "https://") ||
-		strings.HasPrefix(s, "http://") ||
-		strings.HasPrefix(s, "git@") ||
-		strings.HasPrefix(s, "ssh://")
+	return urlScheme.MatchString(s) || filepath.IsAbs(s) || IsSCPLike(s)
+}
+
+// urlScheme matches a repository URL that names its scheme.
+var urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+// IsSCPLike reports whether repo is an scp-like SSH address,
+// user@host:path, such as git@github.com:org/repo.git or
+// deploy@git.example.com:org/repo.git, which names an SSH user and no
+// password. Any address of the user git is one. For another user, a user
+// with a password, as in oauth2:token@host:path, and a host followed by a
+// port or a slash, as in token@host:8443/org/repo, make a host and path
+// reached over HTTPS instead.
+func IsSCPLike(repo string) bool {
+	if urlScheme.MatchString(repo) {
+		return false
+	}
+	ep, err := transport.NewEndpoint(repo)
+	if err != nil || ep.Protocol != "ssh" || ep.User == "" {
+		return false
+	}
+	if strings.HasPrefix(repo, defaultSSHUser+"@") {
+		return true
+	}
+	return !strings.Contains(ep.User, ":") && !httpsPath.MatchString(ep.Path)
+}
+
+// httpsPath matches what follows the host of a host and path reached over
+// HTTPS: a port, possibly empty, and the path, as in host:8443/org/repo or
+// host:/org/repo.
+var httpsPath = regexp.MustCompile(`^[0-9]*/`)
+
+// sshUser returns the user an SSH key authenticates as: the one the
+// repository names, else defaultSSHUser.
+func (c *GitClient) sshUser() string {
+	if ep, err := transport.NewEndpoint(c.normalizeRepoURL()); err == nil && ep.User != "" {
+		return ep.User
+	}
+	return defaultSSHUser
 }
 
 // Clone clones the repository.
@@ -148,7 +212,7 @@ func (c *GitClient) Clone(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	auth, err := c.getAuth()
+	auth, err := c.getAuth(ctx)
 	if err != nil {
 		return err
 	}
@@ -192,13 +256,13 @@ func (c *GitClient) Open() error {
 // clone. It refuses when the clone's origin is not the configured
 // repository, so no credential goes to a repository the configuration no
 // longer names.
-func (c *GitClient) remoteAuth() (transport.AuthMethod, error) {
+func (c *GitClient) remoteAuth(ctx context.Context) (transport.AuthMethod, error) {
 	if c.repo != nil {
 		if err := c.checkOrigin(); err != nil {
 			return nil, err
 		}
 	}
-	return c.getAuth()
+	return c.getAuth(ctx)
 }
 
 // checkOrigin returns an error when the clone has an origin that is not the
@@ -235,7 +299,7 @@ func (c *GitClient) Fetch(ctx context.Context) error {
 		return err
 	}
 
-	auth, err := c.remoteAuth()
+	auth, err := c.remoteAuth(ctx)
 	if err != nil {
 		return err
 	}
@@ -264,7 +328,7 @@ func (c *GitClient) Pull(ctx context.Context) (*PullResult, error) {
 		return nil, fmt.Errorf("failed to get worktree: %w", err)
 	}
 
-	auth, err := c.remoteAuth()
+	auth, err := c.remoteAuth(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -668,7 +732,7 @@ func (c *GitClient) Push(ctx context.Context) error {
 		return ErrPushDisabled
 	}
 
-	auth, err := c.remoteAuth()
+	auth, err := c.remoteAuth(ctx)
 	if err != nil {
 		return err
 	}
@@ -890,8 +954,8 @@ func (c *GitClient) GetFileSizeAtCommit(filePath, commitHash string) (int64, err
 }
 
 // TestConnection tests the connection to the remote repository.
-func (c *GitClient) TestConnection(_ context.Context) error {
-	auth, err := c.getAuth()
+func (c *GitClient) TestConnection(ctx context.Context) error {
+	auth, err := c.getAuth(ctx)
 	if err != nil {
 		return err
 	}
@@ -1023,5 +1087,11 @@ func (c *GitClient) wrapAuthError(err error, operation string) error {
 	if err == transport.ErrAuthenticationRequired {
 		return ErrAuthFailed
 	}
-	return &NetworkError{Operation: operation, Cause: redactCredentials(err, c.cfg)}
+	cause := redactCredentials(err, c.cfg)
+	if token := c.sentToken.Load(); token != nil {
+		if msg := redactToken(cause.Error(), connectionAuthUser, *token); msg != cause.Error() {
+			cause = &redactedError{msg: msg, err: err}
+		}
+	}
+	return &NetworkError{Operation: operation, Cause: cause}
 }

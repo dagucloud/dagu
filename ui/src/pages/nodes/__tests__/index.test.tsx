@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components } from '@/api/v1/schema';
@@ -297,6 +297,21 @@ describe('NodesPage', () => {
     expect(drawer).toHaveTextContent('/etc/dagu/keys/db');
     expect(drawer).toHaveTextContent('ssh/db');
     expect(drawer).toHaveTextContent('Off: any key is accepted');
+  });
+
+  it('says how a node without a key or password signs in', () => {
+    respond({
+      nodes: {
+        data: { nodes: [node({ auth: {} })], pagination: pages(1, 1) },
+      },
+    });
+    renderPage();
+
+    fireEvent.click(screen.getByText('web01'));
+
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects'
+    );
   });
 
   it('tells a user without inventories how to import one, or create one', () => {

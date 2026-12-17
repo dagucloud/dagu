@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -136,7 +136,7 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 			if action.Question != "" {
 				if answer, ok := askUserAnswer(answered, answeredState.HumanTaskInput); ok {
 					state.RecordAnswer(action.Question, limitAgentObservation(
-						answer, dag.AgentObservationMaxBytes()))
+						maskRunSecrets(agentCtx, answer), dag.AgentObservationMaxBytes()))
 				}
 			}
 		}
@@ -378,10 +378,16 @@ func (r *Runner) askUser(
 		ctx, question, cmnvalue.WorkflowField("ask_user.question")); rerr == nil {
 		question = resolved
 	}
+	// The question is shown to a person and kept in the run status and the
+	// agent state. Masking can make different questions read the same, so a
+	// question that held a secret records no answer and is always asked.
+	masked := maskRunSecrets(ctx, question)
+	reusable := masked == question
+	question = masked
 
 	// Hold the agent to an answer it already has, rather than putting the
 	// same question to a person twice.
-	if prior, ok := state.PriorAnswer(question); ok {
+	if prior, ok := state.PriorAnswer(question); ok && reusable {
 		state.Append(toolResult(ctx, decision.ToolCallID, fmt.Sprintf(
 			"You already asked this and were told: %s", prior)))
 		return false, nil
@@ -411,12 +417,15 @@ func (r *Runner) askUser(
 	})
 	r.report(ctx, progressCh, node)
 
-	state.SetPendingBatch([]agentloop.PendingAction{{
+	pending := agentloop.PendingAction{
 		ToolCallID: decision.ToolCallID,
 		ToolName:   decision.ToolName,
 		Step:       ir.AskUserStepName,
-		Question:   question,
-	}})
+	}
+	if reusable {
+		pending.Question = question
+	}
+	state.SetPendingBatch([]agentloop.PendingAction{pending})
 	return true, nil
 }
 
@@ -618,7 +627,7 @@ func (r *Runner) persistAgent(ctx context.Context, node *Node, state *agentloop.
 	} else {
 		node.SetAgentState(raw)
 	}
-	node.SetChatMessages(state.Messages())
+	node.recordChatMessages(state.Messages())
 	r.saveChatMessages(ctx, node)
 	r.report(ctx, progressCh, node)
 }
@@ -734,7 +743,7 @@ func childRunSummary(ctx context.Context, childRunID string, outputsReported boo
 		if outputs := childOutputs(status.Nodes); len(outputs) > 0 {
 			sb.WriteString("outputs:\n")
 			for _, key := range slices.Sorted(maps.Keys(outputs)) {
-				fmt.Fprintf(&sb, "  %s=%s\n", key, stringutil.TruncUTF8Bytes(outputs[key], 2000))
+				fmt.Fprintf(&sb, "  %s=%s\n", key, stringutil.TruncUTF8Bytes(maskRunSecrets(ctx, outputs[key]), 2000))
 			}
 		}
 	}

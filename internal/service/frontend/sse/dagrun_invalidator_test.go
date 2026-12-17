@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -682,26 +682,28 @@ func TestHandleDAGRunEventsTellsTheChangedRuns(t *testing.T) {
 	require.Equal(t, []string{"", "", "", "d.yaml"}, files)
 }
 
-// A batch with a lifecycle event of a root run wakes the change feed. A batch
-// with no event, or with only updates that keep the state of runs or only
-// sub-DAG runs, does not.
+// A batch with a lifecycle event of a root run wakes the change feed and the
+// notices of runs. A batch with no event, or with only updates that
+// keep the state of runs or only sub-DAG runs, does not.
 func TestHandleDAGRunEventsWakesRunChanges(t *testing.T) {
 	t.Parallel()
 
-	const topic = "dagrunchanges:all"
-	mux, refreshes := countingTopics(t, TopicTypeDAGRunChanges, topic)
+	for _, topicType := range []TopicType{TopicTypeDAGRunChanges, TopicTypeDAGRunNotices} {
+		topic := string(topicType) + ":all"
+		mux, refreshes := countingTopics(t, topicType, topic)
 
-	for _, events := range [][]*eventstore.Event{
-		nil,
-		{runEvent(eventstore.TypeDAGRunUpdated, ir.Running, "a", "r1", "")},
-		{runEvent(eventstore.TypeDAGRunRunning, ir.Running, "child", "c1", "a")},
-	} {
-		handleDAGRunEvents(defaultRunWakes(mux), events, nil, nil)
+		for _, events := range [][]*eventstore.Event{
+			nil,
+			{runEvent(eventstore.TypeDAGRunUpdated, ir.Running, "a", "r1", "")},
+			{runEvent(eventstore.TypeDAGRunRunning, ir.Running, "child", "c1", "a")},
+		} {
+			handleDAGRunEvents(defaultRunWakes(mux), events, nil, nil)
+		}
+		require.Never(t, func() bool { return refreshes(topic) != 0 }, 200*time.Millisecond, 20*time.Millisecond, topic)
+
+		handleDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", "")}, nil, nil)
+		require.Eventually(t, func() bool { return refreshes(topic) == 1 }, time.Second, 10*time.Millisecond, topic)
 	}
-	require.Never(t, func() bool { return refreshes(topic) != 0 }, 200*time.Millisecond, 20*time.Millisecond)
-
-	handleDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", "")}, nil, nil)
-	require.Eventually(t, func() bool { return refreshes(topic) == 1 }, time.Second, 10*time.Millisecond)
 }
 
 // A batch of connection events tells of a change once, and the run
@@ -740,16 +742,18 @@ func TestInvalidatorWakesConnectionAttention(t *testing.T) {
 	t.Cleanup(cancel)
 	StartDAGRunEventInvalidation(ctx, "", service, mux, nil, nil, func() { told.Add(1) }, nil, 10*time.Millisecond)
 
+	// The start of the cursor tells of a change and wakes the topic, so the
+	// counts are taken once it started, and an event must raise both.
+	require.Eventually(t, func() bool { return told.Load() > 0 }, 2*time.Second, 10*time.Millisecond)
+	toldBefore, refreshesBefore := told.Load(), refreshes(topic)
+
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
 	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}}
-	// The invalidator starts at the head of the store, so an event recorded
-	// before it bootstraps is not read; record until one is.
+	require.NoError(t, service.Emit(context.Background(),
+		eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now())))
 	require.Eventually(t, func() bool {
-		require.NoError(t, service.Emit(context.Background(),
-			eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now())))
-		return refreshes(topic) > 0
-	}, 2*time.Second, 50*time.Millisecond)
-	require.Positive(t, told.Load())
+		return told.Load() > toldBefore && refreshes(topic) > refreshesBefore
+	}, 2*time.Second, 10*time.Millisecond)
 }
 
 // The run events of a scope start in the background, so a slow event store
@@ -793,6 +797,28 @@ func TestLateCursorWakesRunTopics(t *testing.T) {
 
 	close(release)
 	require.Eventually(t, func() bool { return refreshes(topic) > before }, 5*time.Second, 10*time.Millisecond)
+}
+
+// A watch starts at the head of its event store, so a connection event
+// recorded while no stream watched is never read; once the cursor starts,
+// the counts are read again and the badge that showed them refetches.
+func TestLateCursorTellsConnectionChange(t *testing.T) {
+	t.Parallel()
+
+	const topic = "connectionattention:all"
+	mux, refreshes := countingTopics(t, TopicTypeConnectionAttention, topic)
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	release := make(chan struct{})
+	var told atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	StartDAGRunEventInvalidation(ctx, "", eventstore.New(slowHeadStore{store, release}), mux, nil, nil, func() { told.Add(1) }, nil, time.Hour)
+	before := refreshes(topic)
+	require.Zero(t, told.Load())
+
+	close(release)
+	require.Eventually(t, func() bool { return told.Load() == 1 && refreshes(topic) > before }, 5*time.Second, 10*time.Millisecond)
 }
 
 // slowHeadStore is an event store whose head is read once release closes,

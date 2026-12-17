@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -189,6 +189,13 @@ var (
 		name:      "sub-run-id",
 		shorthand: "s",
 		usage:     "Sub dag-run ID for checking the status of a nested dag-run (requires --run-id)",
+	}
+
+	statusFormatFlag = commandLineFlag{
+		name:         "format",
+		shorthand:    "f",
+		defaultValue: "text",
+		usage:        "Output format: text (default) or json",
 	}
 
 	dagRunFlagDequeue = commandLineFlag{

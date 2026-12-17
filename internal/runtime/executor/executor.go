@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
@@ -161,6 +161,9 @@ type RunParams struct {
 	// TargetWorkerID names the worker the child run runs on: the worker node
 	// it is bound to.
 	TargetWorkerID string
+	// ConfirmRecord asks the runner to confirm the record of the child run,
+	// as SubWorkflowRequest.ConfirmRecord states.
+	ConfirmRecord bool
 }
 
 // ChatMessageHandler is an interface for executors that handle chat session messages.
@@ -240,14 +243,6 @@ type SkillDefinitionProvider interface {
 	GetSkillDefinitions() []ir.SkillDefinition
 }
 
-// UntrustedRunner is implemented by executors that can run an untrusted step
-// (Spec 103). Such an executor starts each process of the step through
-// untrusted.StartManagedProcess, which applies the rules of an untrusted step.
-// The runtime refuses an untrusted step whose executor does not implement it.
-type UntrustedRunner interface {
-	RunsUntrusted()
-}
-
 // OutputsProvider is implemented by executors that publish DAG/action outputs.
 type OutputsProvider interface {
 	GetOutputs() map[string]any
@@ -277,6 +272,12 @@ type NamedOutputsPublisher interface {
 	// NamedOutputs returns the value of each named output, by name, that a
 	// successful execution publishes.
 	NamedOutputs() map[string]any
+}
+
+// StdoutLogAware is implemented by executors that keep a file next to the
+// stdout log of their step, which a step and a handler both have.
+type StdoutLogAware interface {
+	SetStdoutLog(path string)
 }
 
 // SecretMaskerAware is implemented by executors that learn secret values

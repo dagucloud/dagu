@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intg_test
@@ -17,7 +17,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -451,8 +450,7 @@ func waitForApprovalStepWaitingStatus(
 ) *ir.DAGRunStatus {
 	t.Helper()
 
-	h := intgharness.New(t, server.Helper)
-	return h.Run(ir.NewDAGRunRef(dagName, dagRunID), "").RequireStatusMatchWithin("approval step should reach waiting status", intgTestTimeout(15*time.Second), func(status *ir.DAGRunStatus) bool {
+	return waitForRunProgress(t, server, ir.NewDAGRunRef(dagName, dagRunID), "approval step should reach waiting status", func(status *ir.DAGRunStatus) bool {
 		if status.Status != ir.Waiting {
 			return false
 		}
@@ -475,8 +473,57 @@ func waitForDAGRunStatus(
 ) *ir.DAGRunStatus {
 	t.Helper()
 
-	h := intgharness.New(t, server.Helper)
-	return h.Run(ir.NewDAGRunRef(dagName, dagRunID), "").RequireStatusWithin(expected, intgTestTimeout(15*time.Second))
+	return waitForRunProgress(t, server, ir.NewDAGRunRef(dagName, dagRunID), "run should reach status "+expected.String(), func(status *ir.DAGRunStatus) bool {
+		return status.Status == expected
+	})
+}
+
+// waitForRunProgress waits until match accepts the saved status of the run.
+// A start, push-back, or approval answers before the run's process has
+// started, which on a loaded Windows runner can take most of a wait budget,
+// so the budget counts from the run's last change rather than from the
+// call: the wait fails once the run stops changing.
+func waitForRunProgress(t *testing.T, server test.Server, ref ir.DAGRunRef, label string, match func(*ir.DAGRunStatus) bool) *ir.DAGRunStatus {
+	t.Helper()
+
+	budget := intgTestTimeout(15 * time.Second)
+	deadline := time.Now().Add(budget)
+	last := "no saved status"
+	for {
+		if status, ok := savedRunStatus(server, ref); ok {
+			if match(status) {
+				return status
+			}
+			if progress := runProgress(status); progress != last {
+				last, deadline = progress, time.Now().Add(budget)
+			}
+		}
+		if time.Now().After(deadline) {
+			require.FailNowf(t, label, "the run did not change for %s; last seen: %s", budget, last)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// savedRunStatus reads the run's saved status as it is, without the repair
+// of a stale running status that the run manager's read makes.
+func savedRunStatus(server test.Server, ref ir.DAGRunRef) (*ir.DAGRunStatus, bool) {
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
+	if err != nil {
+		return nil, false
+	}
+	status, err := attempt.ReadStatus(server.Context)
+	return status, err == nil
+}
+
+// runProgress describes how far the run has got: its status and the status
+// and approval iteration of each step.
+func runProgress(status *ir.DAGRunStatus) string {
+	parts := []string{status.Status.String()}
+	for _, node := range status.Nodes {
+		parts = append(parts, fmt.Sprintf("%s=%s#%d", node.Step.Name, node.Status, node.ApprovalIteration))
+	}
+	return strings.Join(parts, " ")
 }
 
 func nodeByName(t *testing.T, status *ir.DAGRunStatus, stepName string) *ir.Node {

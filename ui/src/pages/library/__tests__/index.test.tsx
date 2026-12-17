@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor } from '@testing-library/react';
@@ -82,6 +82,29 @@ describe('LibraryPage', () => {
     expect(screen.getByText('Loads the ledger')).toBeVisible();
     expect(screen.getByText('team=data')).toBeVisible();
     expect(screen.getByText('steps: invalid')).toBeVisible();
+  });
+
+  // No project schedules a library DAG, as dagu validate warns.
+  it('warns that the schedule of a library DAG never starts a run', () => {
+    answer({
+      data: {
+        dags: [
+          dagFile('score', {
+            dag: { name: 'score', schedule: [{ expression: '0 * * * *' }] },
+          }),
+          dagFile('etl'),
+        ],
+        errors: [],
+        pagination: { totalPages: 1 },
+      },
+    });
+    renderPage();
+
+    expect(
+      screen.getAllByText(
+        'Library DAGs are not scheduled, so the schedule of this DAG never starts a run.'
+      )
+    ).toHaveLength(1);
   });
 
   it('searches the library by name', async () => {

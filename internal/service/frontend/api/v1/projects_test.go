@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -135,6 +135,34 @@ func TestProjects(t *testing.T) {
 		ExpectStatus(http.StatusNoContent).
 		Send(t)
 	assert.NotContains(t, listAPIKeyNames(t, server, adminToken), "payments-viewer")
+}
+
+// The server that creates or restores a project serves it from the next
+// request on, without waiting for its next check of the registry.
+func TestProjectServedOnceCreated(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t)
+	adminToken := getAdminToken(t, server)
+
+	server.Client().Post("/api/v1/projects", api.CreateProjectRequest{Name: "ops"}).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusCreated).
+		Send(t)
+	server.Client().Get("/api/v1/dags?project=ops").
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).
+		Send(t)
+
+	stateDir := filepath.Join(server.Config.Paths.DataDir, "projects", "intraday")
+	require.NoError(t, projectrecord.Write(stateDir, projectrecord.Record{ID: "an-intraday-id", Name: "intraday"}))
+	server.Client().Post("/api/v1/projects/unattached/intraday/restore", nil).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).
+		Send(t)
+	server.Client().Get("/api/v1/dags?project=intraday").
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).
+		Send(t)
 }
 
 // TestProjectsOff proves that /projects answers as a path that does not

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -47,6 +47,11 @@ vi.mock('@/hooks/api', () => ({
   useClient: () => mocks.client,
   useQuery: mocks.useQuery,
 }));
+// These tests read no connections; useEditorConnections has its own suite.
+vi.mock('../useEditorConnections', async () => {
+  const { NO_CONNECTIONS } = await import('../connectionSchema');
+  return { useEditorConnections: () => NO_CONNECTIONS };
+});
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => true,
 }));
@@ -469,7 +474,10 @@ describe('DAGSpec compact notices: issues', () => {
       ] as React.ComponentProps<typeof DAGSpec>['localDags'],
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
     await settle();
 
     const panel = openIssues(screen.getByTestId('details-canvas'));
@@ -486,7 +494,10 @@ describe('DAGSpec compact notices: issues', () => {
       ] as React.ComponentProps<typeof DAGSpec>['localDags'],
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'broken' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'broken' }));
     await settle();
 
     expect(screen.queryByTestId('details-canvas')).not.toBeInTheDocument();
@@ -980,7 +991,10 @@ describe('DAGSpec compact notices: sub-runs of a child workflow', () => {
     });
     // The parent tab shows the run itself: no notice there.
     expect(screen.queryByText(/ran this workflow/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
     await settle();
     return onStepCommand;
   }

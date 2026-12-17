@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package state
@@ -466,6 +466,11 @@ func (e *executorImpl) resolveScope() (dagrun.StateScope, string, error) {
 		scope = dagrun.StateScopeDAG
 	}
 	namespace := strings.TrimSpace(e.cfg.Namespace)
+	// Reserve the A2A binding so a missing authenticated key cannot become
+	// a shared namespace. Other reference-shaped namespace data stays valid.
+	if cmnvalue.HasReferenceToPath(namespace, "context.a2a.context_key") {
+		return "", "", fmt.Errorf("%w: namespace contains an unresolved reference: context.a2a.context_key", errConfig)
+	}
 	switch scope {
 	case dagrun.StateScopeDAG:
 		if namespace == "" {

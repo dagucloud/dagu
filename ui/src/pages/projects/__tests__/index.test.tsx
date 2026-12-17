@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, within } from '@testing-library/react';
@@ -98,6 +98,37 @@ describe('ProjectsPage', () => {
     expect(cells.getByText(/Its DAG directory is gone/)).toBeVisible();
     // An install with no report shows no notice of one.
     expect(screen.queryByText('Migration report')).toBeNull();
+  });
+
+  // A fresh install records a report with no workspace and nothing to do,
+  // which the page leaves out.
+  it('shows no notice of a report with no workspaces and nothing to do', () => {
+    answer(
+      { data: { projects: [project('default', 'Default')] } },
+      { data: { projects: [], moves: [], attention: [] } }
+    );
+    renderPage();
+
+    expect(screen.getByText('Default')).toBeVisible();
+    expect(screen.queryByText('Migration report')).toBeNull();
+  });
+
+  // An upgrade without workspaces still moved the default project's state,
+  // which the report lists.
+  it('points to a report that lists moves', () => {
+    answer(
+      { data: { projects: [project('default', 'Default')] } },
+      {
+        data: {
+          projects: [],
+          moves: [{ from: '/old', to: '/new' }],
+          attention: [],
+        },
+      }
+    );
+    renderPage();
+
+    expect(screen.getByRole('link', { name: 'Open report' })).toBeVisible();
   });
 
   it('points to the migration report with what needs attention', () => {

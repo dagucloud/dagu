@@ -1,0 +1,12 @@
+harnesses:
+  my-cli:
+    binary: my-agent
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: my-cli
+      prompt: hi
+      mcp_servers:
+        - name: docs
+          url: http://127.0.0.1:1/mcp

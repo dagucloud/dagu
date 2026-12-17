@@ -1,14 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { isTextEntryTarget } from '@/features/visual-editor/canvas/useCanvasKeymap';
+import {
+  isTextEntryTarget,
+  OPEN_DIALOG_SELECTOR,
+} from '@/features/visual-editor/canvas/useCanvasKeymap';
 
 /** Open layers that own Esc themselves (Radix dialogs and menus). */
-export const ESC_OWNER_SELECTOR = [
-  '[role="dialog"][data-state="open"]',
-  '[role="alertdialog"][data-state="open"]',
-  '[role="menu"]',
-].join(', ');
+export const ESC_OWNER_SELECTOR = [OPEN_DIALOG_SELECTOR, '[role="menu"]'].join(
+  ', '
+);
 
 /**
  * Tells if an Esc press is left to the workspace layers: no handler took

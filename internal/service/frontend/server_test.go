@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -6,6 +6,7 @@ package frontend
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,8 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v2/internal/remotenode"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -572,6 +575,55 @@ func TestSchedulerStateWake(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 }
 
+// A remote node streams DAG details as its stored credential, so the caller's
+// role decides whether their env values are masked.
+func TestSetupSSERouteRedactsRemoteDAGEnv(t *testing.T) {
+	t.Parallel()
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "id: 1\nevent: message\ndata: {\"topic\":\"dag:demo\",\"payload\":{\"dag\":{\"env\":[\"TOKEN=secret\"]}}}\n\n")
+	}))
+	t.Cleanup(remote.Close)
+	for _, test := range []struct {
+		role authmodel.Role
+		want string
+	}{
+		{role: authmodel.RoleViewer, want: "TOKEN=" + config.MaskedValue},
+		{role: authmodel.RoleDeveloper, want: "TOKEN=secret"},
+	} {
+		t.Run(string(test.role), func(t *testing.T) {
+			t.Parallel()
+			cfg := &config.Config{}
+			cfg.Server.Auth.Mode = config.AuthModeBuiltin
+			authService := authservice.New(nil, authservice.Config{})
+			srv := &Server{
+				config:             cfg,
+				apiV1:              apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, nil, nil, apiv1.WithAuthService(authService)),
+				authService:        authService,
+				remoteNodeResolver: remotenode.NewResolver([]config.RemoteNode{{Name: "edge", APIBaseURL: remote.URL}}, nil),
+				socketUser: func(context.Context, string) (*authmodel.User, string, error) {
+					return &authmodel.User{ID: "u1", Role: test.role, WorkspaceAccess: authmodel.AllWorkspaceAccess()}, "generation", nil
+				},
+			}
+			router := chi.NewMux()
+			srv.setupSSERoute(testContext(t), router, "/api/v1")
+			t.Cleanup(func() {
+				if srv.appStream != nil {
+					srv.appStream.Shutdown()
+				}
+				srv.sseMultiplexer.Shutdown()
+			})
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?remoteNode=edge&topic=dag:demo", nil)
+			request = request.WithContext(context.WithValue(request.Context(), http.LocalAddrContextKey, &net.UnixAddr{Name: "dagu.sock", Net: "unix"}))
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), test.want)
+		})
+	}
+}
+
 func TestSetupSSERouteDoesNotExposeAppStreamEndpoint(t *testing.T) {
 	t.Parallel()
 
@@ -1040,7 +1092,7 @@ func TestLocalURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, localURL(tt.addr, tt.useTLS, tt.basePath))
+			assert.Equal(t, tt.want, LocalURL(tt.addr, tt.useTLS, tt.basePath))
 		})
 	}
 }
@@ -1335,6 +1387,14 @@ func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 	assert.Contains(t, body, topicEvent("dagrunchanges:all"))
 }
 
+// The run events alone fill the notices of runs, so a server without them
+// refuses the topic.
+func TestRunNoticesTopicNeedsTheEventService(t *testing.T) {
+	t.Parallel()
+	body := firstTopicEvent(t, &Server{apiV1: &apiv1.API{}}, "dagrunnotices:all")
+	assert.Contains(t, body, `"code":"unsupported_topic"`)
+}
+
 // While connections are off, the connection attention topic is refused as a
 // topic of an unknown type is.
 func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {
@@ -1352,6 +1412,55 @@ func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {
 	body := stream(true, "connectionattention:all")
 	assert.NotContains(t, body, "unsupported_topic")
 	assert.Contains(t, body, topicEvent("connectionattention:all"))
+}
+
+// A change that the server's connection store reports wakes the attention
+// topic once the SSE route is set up, so the topic reads the count again.
+func TestConnectionChangeWakesAttentionTopic(t *testing.T) {
+	t.Parallel()
+	rootDir := t.TempDir()
+	srv := &Server{
+		config: &config.Config{
+			Paths: config.PathsConfig{
+				DAGsDir:         filepath.Join(rootDir, "dags"),
+				SuspendFlagsDir: filepath.Join(rootDir, "flags"),
+				DAGRunsDir:      filepath.Join(rootDir, "dag-runs"),
+				QueueDir:        filepath.Join(rootDir, "queue"),
+			},
+			ConnectionsEnabled: true,
+		},
+		apiV1:         &apiv1.API{},
+		eventService:  eventstore.New(nil),
+		connectEvents: &ConnectEvents{},
+	}
+	srv.setupSSERoute(testContext(t), chi.NewMux(), "/api/v1")
+	t.Cleanup(func() {
+		if srv.appStream != nil {
+			srv.appStream.Shutdown()
+		}
+		srv.sseMultiplexer.Shutdown()
+	})
+	srv.sseMultiplexer.SetMinInterval(sse.TopicTypeConnectionAttention, 0)
+	var fetches atomic.Int64
+	srv.sseMultiplexer.RegisterFetcher(sse.TopicTypeConnectionAttention, func(context.Context, string) (any, error) {
+		return map[string]any{"fetches": fetches.Add(1)}, nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?topic="+url.QueryEscape("connectionattention:all"), nil)
+		sse.NewMultiplexHandler(srv.sseMultiplexer, nil, nil).HandleStream(httptest.NewRecorder(), req.WithContext(ctx))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	require.Eventually(t, func() bool { return fetches.Load() == 1 }, time.Second, 10*time.Millisecond)
+
+	srv.connectEvents.Changed()
+	require.Eventually(t, func() bool { return fetches.Load() == 2 }, 3*time.Second, 10*time.Millisecond)
 }
 
 // A reset of the stream of app events tells of files, not of runs: the change

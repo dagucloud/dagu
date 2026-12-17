@@ -89,11 +89,10 @@ It must not be treated as product behavior until implementation catches up.
 | [088: Node Inventory](088-node-inventory.md) | Partially implemented |
 | [089: Node Targeting](089-node-targeting.md) | Partially implemented |
 | [090: Agent Tools](090-agent-tools.md) | Partially implemented |
-| [091: Agent Node](091-agent-node.md) | Not implemented |
-| [092: Agent Workers](092-agent-workers.md) | Not implemented |
-| [093: Model Connections](093-model-connections.md) | Not implemented |
-| [094: Model Gateway](094-ai-gateway.md) | Not implemented |
-| [095: MCP Servers](095-mcp-servers.md) | Not implemented |
+| [091: Agent Node](091-agent-node.md) | Partially implemented |
+| [093: Model Connections](093-model-connections.md) | Partially implemented |
+| [094: Model Gateway](094-ai-gateway.md) | Partially implemented |
+| [095: MCP Servers](095-mcp-servers.md) | Partially implemented |
 | [096: Skills](096-skills.md) | Partially implemented |
 | [097: Derived Dates](097-derived-dates.md) | Implemented |
 | [098: MCP Call Action](098-mcp-call.md) | Implemented |
@@ -101,14 +100,15 @@ It must not be treated as product behavior until implementation catches up.
 | [100: Service Run History](100-service-run-history.md) | Implemented |
 | [101: Workflow Tests](101-workflow-tests.md) | Implemented |
 | [102: Projects](102-projects.md) | Not implemented |
-| [103: Untrusted Steps and Step Secrets](103-untrusted-steps.md) | Partially implemented |
-| [104: References to Agent Output](104-agent-output.md) | Not implemented |
+| [103: Step Secrets](103-step-secrets.md) | Partially implemented |
 | [105: Egress Proxy](105-egress-proxy.md) | Partially implemented |
 | [106: DAG Outputs](106-dag-outputs.md) | Implemented |
 | [107: Connections](107-connections.md) | Partially implemented |
 | [108: Peer Transport and Worker Invites](108-peer-transport.md) | Partially implemented |
 | [109: Login Shell PATH](109-login-shell-path.md) | Implemented |
 | [110: Desktop Mode](110-desktop-mode.md) | Partially implemented |
+| [111: A2A Agents (Inbound)](111-a2a-agents.md) | Implemented |
+| [112: API Keys and Service Accounts](112-api-keys-and-service-accounts.md) | Implemented |
 
 **Writing guidelines:**
 

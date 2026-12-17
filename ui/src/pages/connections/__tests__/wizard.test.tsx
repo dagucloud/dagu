@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -24,6 +24,7 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
 
+type Connection = components['schemas']['Connection'];
 type OAuthApp = components['schemas']['OAuthApp'];
 type Handler = (init: { params?: unknown; body?: unknown }) => unknown;
 
@@ -161,12 +162,17 @@ function routes(apps: OAuthApp[], redirects = [CALLBACK, ...DESKTOP_ONLY]) {
           preset('drive', ['drive.googleapis.com', 'drivemcp.googleapis.com']),
         ],
       },
-      otherProvider(ConnectionProviderName.microsoft, false),
       otherProvider(ConnectionProviderName.mcp),
       otherProvider(ConnectionProviderName.oauth2),
     ],
   });
   mocks.routes['GET /oauth-apps'] = () => ({ apps });
+}
+
+/** Answers the create of a connection, and its page, with record. */
+function created(record: Connection) {
+  mocks.routes['POST /connections'] = () => record;
+  mocks.routes['GET /connections/{name}'] = () => record;
 }
 
 /** A provider without presets, as the server lists it. */
@@ -204,9 +210,6 @@ async function throughAgents(user: ReturnType<typeof userEvent.setup>) {
     await screen.findByRole('button', { name: 'New connection' })
   );
   const dialog = await screen.findByRole('dialog');
-  expect(
-    within(dialog).getByRole('button', { name: /Microsoft 365/ })
-  ).toBeDisabled();
   await user.click(
     within(dialog).getByRole('button', { name: /Google Workspace/ })
   );
@@ -273,8 +276,7 @@ describe('NewConnectionDialog', () => {
       app({}),
       app({ id: 'std', name: 'Google standard', agent: false }),
     ]);
-    mocks.routes['POST /connections'] = () => ({});
-    mocks.routes['GET /connections/{name}'] = () => ({
+    created({
       name: 'work',
       workspace: 'ops',
       provider: ConnectionProviderName.google,
@@ -443,9 +445,10 @@ describe('NewConnectionDialog', () => {
     expect(
       within(dialog).getByText(/already has a connection named work/)
     ).toBeVisible();
-    expect(
-      within(dialog).getByRole('link', { name: 'Open it' })
-    ).toHaveAttribute('href', '/connections/work?workspace=ops');
+    // The connection opens in a new tab, so the wizard and its page stay.
+    const open = within(dialog).getByRole('link', { name: 'Open it' });
+    expect(open).toHaveAttribute('href', '/connections/work?workspace=ops');
+    expect(open).toHaveAttribute('target', '_blank');
     expect(within(dialog).getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 
@@ -526,9 +529,9 @@ async function fill(
   await user.paste(text);
 }
 
-/** The page of the connection the OAuth2 wizard creates. */
+/** The connection the OAuth2 wizard creates, and its page. */
 function createdConnectionRoute(grant: ConnectionGrant) {
-  mocks.routes['GET /connections/{name}'] = () => ({
+  created({
     name: 'work',
     workspace: 'ops',
     provider: ConnectionProviderName.oauth2,
@@ -781,7 +784,6 @@ describe('OAuth2 wizard', () => {
     routes([
       oauth2App({ endpoints: { tokenUrl: 'https://auth.example.com/token' } }),
     ]);
-    mocks.routes['POST /connections'] = () => ({});
     createdConnectionRoute(ConnectionGrant.client_credentials);
 
     const dialog = await openOAuth2Wizard(user);
@@ -881,7 +883,6 @@ describe('OAuth2 wizard', () => {
         endpoints: { tokenUrl: 'https://auth.example.com/token' },
       }),
     ]);
-    mocks.routes['POST /connections'] = () => ({});
     createdConnectionRoute(ConnectionGrant.authorization_code);
 
     const dialog = await openOAuth2Wizard(user);
@@ -920,7 +921,6 @@ describe('OAuth2 wizard', () => {
       },
     });
     routes([device]);
-    mocks.routes['POST /connections'] = () => ({});
     createdConnectionRoute(ConnectionGrant.device_code);
     mocks.routes['GET /oauth-apps/{appId}'] = () => device;
 
@@ -961,9 +961,9 @@ function mcpApp(overrides: Partial<OAuthApp> = {}): OAuthApp {
   });
 }
 
-/** The page of the connection the MCP wizard creates. */
-function createdMCPRoute() {
-  mocks.routes['GET /connections/{name}'] = () => ({
+/** The connection the MCP wizard creates, and its page. */
+function createdMCPRoute(): Connection {
+  const record: Connection = {
     name: 'linear',
     workspace: 'ops',
     provider: ConnectionProviderName.mcp,
@@ -979,9 +979,11 @@ function createdMCPRoute() {
     refreshTokenConfigured: false,
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-01T00:00:00Z',
-  });
+  };
+  created(record);
   mocks.routes['GET /oauth-apps/{appId}'] = () =>
     mcpApp({ id: 'cimd-1', kind: OAuthAppKind.cimd });
+  return record;
 }
 
 async function openMCPWizard(user: ReturnType<typeof userEvent.setup>) {
@@ -1018,7 +1020,6 @@ describe('MCP wizard', () => {
   it('creates a connection from an HTTPS URL', async () => {
     const user = userEvent.setup();
     routes([]);
-    mocks.routes['POST /connections'] = () => ({});
     createdMCPRoute();
 
     const dialog = await openMCPWizard(user);
@@ -1055,7 +1056,6 @@ describe('MCP wizard', () => {
   it('sends the chosen client kind and scopes', async () => {
     const user = userEvent.setup();
     routes([]);
-    mocks.routes['POST /connections'] = () => ({});
     createdMCPRoute();
 
     const dialog = await openMCPWizard(user);
@@ -1105,7 +1105,6 @@ describe('MCP wizard', () => {
       ],
       DESKTOP_ONLY
     );
-    mocks.routes['POST /connections'] = () => ({});
     createdMCPRoute();
 
     const dialog = await openMCPWizard(user);
@@ -1143,11 +1142,11 @@ describe('MCP wizard', () => {
     routes([]);
     const refusal =
       'authorization server https://auth.example.com takes no Client ID Metadata Document.';
+    const record = createdMCPRoute();
     mocks.routes['POST /connections'] = ({ body }) =>
       (body as { client?: string }).client === 'cimd'
         ? new ApiFailure(400, { code: 'bad_request', message: refusal })
-        : {};
-    createdMCPRoute();
+        : record;
 
     const dialog = await openMCPWizard(user);
     await advanced(user, dialog);

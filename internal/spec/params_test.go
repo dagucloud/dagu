@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -708,25 +708,11 @@ func TestOverrideParams(t *testing.T) {
 		override := []paramPair{
 			{Name: "foo", Value: "overridden"},
 		}
-		require.NoError(t, overrideParams(&params, override))
+		overrideParams(&params, override)
 		assert.Equal(t, []paramPair{
 			{Name: "foo", Value: "overridden"},
 			{Name: "bar", Value: "keep"},
 		}, params)
-	})
-
-	t.Run("RejectsUnknownNamedParam", func(t *testing.T) {
-		t.Parallel()
-		params := []paramPair{
-			{Name: "foo", Value: "bar"},
-		}
-		override := []paramPair{
-			{Name: "baz", Value: "qux"},
-		}
-		err := overrideParams(&params, override)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), `"baz"`)
-		assert.Contains(t, err.Error(), "accepted parameters are: foo")
 	})
 
 	t.Run("OverrideByPosition", func(t *testing.T) {
@@ -738,7 +724,7 @@ func TestOverrideParams(t *testing.T) {
 		override := []paramPair{
 			{Name: "", Value: "new-first"},
 		}
-		require.NoError(t, overrideParams(&params, override))
+		overrideParams(&params, override)
 		assert.Equal(t, []paramPair{
 			{Name: "", Value: "new-first"},
 			{Name: "", Value: "second"},
@@ -754,7 +740,7 @@ func TestOverrideParams(t *testing.T) {
 			{Name: "", Value: "new-first"},
 			{Name: "", Value: "new-second"},
 		}
-		require.NoError(t, overrideParams(&params, override))
+		overrideParams(&params, override)
 		assert.Equal(t, []paramPair{
 			{Name: "", Value: "new-first"},
 			{Name: "", Value: "new-second"},
@@ -766,7 +752,7 @@ func TestOverrideParams(t *testing.T) {
 		params := []paramPair{
 			{Name: "foo", Value: "bar"},
 		}
-		require.NoError(t, overrideParams(&params, []paramPair{}))
+		overrideParams(&params, []paramPair{})
 		assert.Equal(t, []paramPair{
 			{Name: "foo", Value: "bar"},
 		}, params)
@@ -778,23 +764,10 @@ func TestOverrideParams(t *testing.T) {
 		override := []paramPair{
 			{Name: "foo", Value: "bar"},
 		}
-		require.NoError(t, overrideParams(&params, override))
+		overrideParams(&params, override)
 		assert.Equal(t, []paramPair{
 			{Name: "foo", Value: "bar"},
 		}, params)
-	})
-
-	t.Run("PositionalOnlyDefaultsAcceptNamedOverrides", func(t *testing.T) {
-		t.Parallel()
-		params := []paramPair{
-			{Name: "", Value: "val1"},
-			{Name: "", Value: "val2"},
-		}
-		override := []paramPair{
-			{Name: "foo", Value: "bar"},
-		}
-		require.NoError(t, overrideParams(&params, override))
-		assert.Len(t, params, 3)
 	})
 }
 

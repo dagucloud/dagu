@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -221,6 +221,29 @@ func TestProjectParam_MCPWiki(t *testing.T) {
 	})
 	require.True(t, failed)
 	assert.Equal(t, "workspace", output["field"])
+}
+
+// Skill changes and reads address the skills of a project's DAG directory.
+func TestProjectParam_MCPSkills(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	session := connectMCP(t, server, token)
+
+	output, failed := callMCP(t, session, "dagu_change", map[string]any{
+		"mode": "apply", "type": "upsert_skill", "project": "infra", "name": "restart",
+		"content": "---\nname: restart\ndescription: Restart a service safely.\n---\nDrain first.\n",
+	})
+	require.False(t, failed, output)
+	assert.Equal(t, "infra", output["project"])
+	paths, err := server.Config.ProjectPaths("infra")
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(paths.DAGsDir, "skills", "restart", "SKILL.md"))
+
+	read := readMCP(t, session, map[string]any{"target": "skill", "project": "infra", "name": "restart"})
+	assert.Contains(t, read["data"].(map[string]any)["content"], "Drain first.")
+	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "skill", "name": "restart"})
+	require.True(t, failed)
+	assert.Equal(t, "resource_not_found", output["code"])
 }
 
 // A page of a v2 workspace in the default project is written and read by

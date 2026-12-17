@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -103,8 +103,9 @@ type Scheduler struct {
 	queueStore          queuedomain.QueueStore
 	procRepository      processRepository
 	config              *config.Config
-	lease               *lockLease // Renews dirLock while this instance is active
+	lease               atomic.Pointer[lockLease] // Renews dirLock while this instance is active
 	lockLost            atomic.Pointer[error]
+	lockOwnerLost       func() error // Loss of the lock a unit runs under, which the scheduler it runs in holds
 	fenceExit           func(error)
 	fenceExitAfter      time.Duration
 	drainTimeout        time.Duration // Wait for started runs before stopping them
@@ -121,6 +122,7 @@ type Scheduler struct {
 	libraryRuns         libraryRuns
 	instanceID          string          // Unique instance identifier for service registry
 	queueProcessor      *QueueProcessor // Processor for queued DAG runs
+	leaseReleases       dispatch.LeaseReleaseWatcher
 	queueWatcher        queuedomain.QueueWatcher
 	retryScanner        *RetryScanner // DAG-level retry scanner
 	planner             *TickPlanner  // Unified scheduling decision module
@@ -205,6 +207,9 @@ type Dependencies struct {
 	RestartBackoffStore schedulerstate.RestartBackoffStore
 	// PeriodStore records the time no scheduler ran. Nil records none.
 	PeriodStore schedulerstate.PeriodStore
+	// LeaseReleases wakes the queues when a run on a worker ends. Nil
+	// leaves them to the periodic queue passes.
+	LeaseReleases dispatch.LeaseReleaseWatcher
 	// BackfillStore holds the backfills the scheduler runs. Nil runs none.
 	BackfillStore        backfill.Store
 	DAGRunLeaseStore     dispatch.DAGRunLeaseStore
@@ -276,12 +281,18 @@ type startupState struct {
 
 // New constructs a Scheduler from its configuration and dependencies.
 func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
-	scheduler, err := newWithScope(cfg, deps, configScope(cfg))
+	sc := configScope(cfg)
+	// The units, made below, hear the registry for every project.
+	var units *projectUnits
+	if deps.Projects != nil {
+		sc.displayName = func() string { return units.displayNameOf(project.DefaultName)() }
+	}
+	scheduler, err := newWithScope(cfg, deps, sc)
 	if err != nil {
 		return nil, err
 	}
 	if deps.Projects != nil && deps.OpenProject != nil {
-		scheduler.units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
+		units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
 			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
 				unitDeps, err := deps.OpenProject(ctx, p, stores)
 				if err != nil {
@@ -289,6 +300,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 				}
 				return scheduler.newUnit(cfg, p, stores, unitDeps, dirless)
 			})
+		scheduler.units = units
 		if scheduler.publicWebhooks != nil {
 			every := newProjectWebhooks(scheduler)
 			scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, every, every)
@@ -336,15 +348,16 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		if deps.NotificationStore != nil {
 			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
 				notificationservice.WithConnections(deps.NotificationConnections),
-				notificationservice.WithProject(scheduler.projectName()))
+				notificationservice.WithProject(scheduler.projectName()),
+				notificationservice.WithProjectDisplayName(sc.displayName))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}
 	}
 	scheduler.events = deps.EventService
 	if deps.EventService != nil {
-		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName())
-		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, scheduler.projectName())
+		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName(), sc.displayName)
+		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.projectID, scheduler.projectName())
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
@@ -358,6 +371,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	scheduler.libraryRuns = libraryRuns{dagRunRepository: deps.LibraryDAGRunRepository, procRepository: deps.LibraryProcRepository}
 	scheduler.dagExecutor.nodes = deps.Nodes
 	scheduler.queueProcessor.dagRunLeaseStore = deps.DAGRunLeaseStore
+	scheduler.leaseReleases = deps.LeaseReleases
 	scheduler.queueProcessor.dispatchTaskStore = deps.DispatchTaskStore
 	scheduler.queueProcessor.dispatchAdmissionStore = dispatchAdmissionStoreFromTaskStore(deps.DispatchTaskStore)
 	scheduler.queueProcessor.dispatchScope = dispatch.ProjectScope{ID: sc.projectID}
@@ -525,16 +539,14 @@ func newScheduler(
 		Restart: func(ctx context.Context, entry DAGEntry, scheduleTime time.Time) error {
 			return dagExecutor.Restart(ctx, entry, scheduleTime)
 		},
-		Clock:           defaultClock,
-		Location:        timeLoc,
-		SlotSeed:        sc.slotSeed,
-		Events:          eventCh,
-		ProfileResolver: profileResolver,
-		QueuesEnabled:   queuesEnabled,
-		Enqueue:         enqueueFunc,
-		HasGlobalQueue: func(dag *ir.DAG) bool {
-			return cfg.FindQueueConfig(dag.ProcGroup()) != nil
-		},
+		Clock:             defaultClock,
+		Location:          timeLoc,
+		SlotSeed:          sc.slotSeed,
+		Events:            eventCh,
+		ProfileResolver:   profileResolver,
+		QueuesEnabled:     queuesEnabled,
+		Enqueue:           enqueueFunc,
+		HasGlobalQueue:    hasGlobalQueue(cfg, sc),
 		IsQueued:          isQueued,
 		RunExists:         runExists,
 		RecordSkippedSlot: dagRunRepository.RecordSkippedSlot,
@@ -558,7 +570,7 @@ func newScheduler(
 		IsQueued:        isQueued,
 		GetLatestStatus: allHistory.ReadLatestStatus,
 		RecentRuns: func(ctx context.Context, dag *ir.DAG) ([]ir.DAGRunStatus, error) {
-			return dagRunRepository.RecentStatuses(ctx, dag.Name, restartRecentRuns)
+			return dagRunRepository.RecentStatuses(ctx, dag.Name, ir.RestartRecentRuns)
 		},
 		IsStopRequested: func(ctx context.Context, dag *ir.DAG, runID string) (bool, error) {
 			return IsStopRequested(ctx, dagRunRepository, dag, runID)
@@ -634,6 +646,7 @@ func newScheduler(
 		Enqueue:     s.enqueueFileRun,
 		Clock:       func() time.Time { return s.clock() },
 	})
+	s.planner.cfg.BeforeFlush = s.renewLeaseBeforeFlush
 	return s, nil
 }
 
@@ -945,7 +958,7 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		return nil
 	}
 
-	s.lease = lease
+	s.lease.Store(lease)
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -966,6 +979,14 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	}
 
 	s.updateServiceStatus(ctx, serviceregistry.ServiceStatusActive, "Failed to update status to active", "Updated scheduler status to active")
+	if s.leaseReleases != nil && s.queueProcessor.dagExecutor.coordinatorCli != nil {
+		stop, err := s.leaseReleases.WatchReleases(ctx, s.leaseReleased)
+		if err != nil {
+			logger.Warn(ctx, "Cannot watch run leases, relying on periodic queue passes", tag.Error(err))
+		} else {
+			defer stop()
+		}
+	}
 	if err := s.startUnit(ctx, &wg, &state); err != nil {
 		if errors.Is(err, context.Canceled) && s.stopping() {
 			return nil
@@ -993,6 +1014,30 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	wg.Wait()
 
 	return nil
+}
+
+// The lease directory is shared across projects. Once the file is gone,
+// only processors with queued work need to recheck their capacity.
+func (s *Scheduler) leaseReleased() {
+	// All projects share the dispatch store. Invalidate cached reservations
+	// before waking any processor, including the shared queues.
+	if tasks := s.queueProcessor.dispatchTaskStore; tasks != nil {
+		tasks.NotifyLeaseRelease()
+	}
+	wake := func(p *QueueProcessor) {
+		if p.hasQueuedWork.Load() {
+			p.leaseReleased()
+		}
+	}
+	wake(s.queueProcessor)
+	if s.serverQueues != nil {
+		wake(s.serverQueues.processor)
+	}
+	if s.units != nil {
+		for _, u := range s.units.current() {
+			wake(u.scheduler.queueProcessor)
+		}
+	}
 }
 
 // startUnit starts what schedules the scheduler's project, after the
@@ -1035,6 +1080,12 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 	if err := s.planner.Init(ctx, entries); err != nil {
 		logger.Error(ctx, "Failed to initialize tick planner", tag.Error(err))
 	}
+	// Init saves no state once the lock is lost, and the planner must not
+	// start then: its periodic saves would overwrite the state of the
+	// instance that holds the lock.
+	if lost := s.lockOwnerLostError(); lost != nil {
+		return lost
+	}
 
 	s.planner.Start(ctx)
 	state.plannerStarted = true
@@ -1051,6 +1102,10 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 
 	wg.Go(func() {
 		s.startRestartScanner(ctx)
+	})
+
+	wg.Go(func() {
+		s.startRetentionSweeper(ctx)
 	})
 
 	wg.Go(func() {
@@ -1214,9 +1269,36 @@ func (s *Scheduler) endRelayConnection() {
 }
 
 func (s *Scheduler) startHeartbeat(ctx context.Context) {
-	if err := s.lease.run(ctx, s.quit); err != nil {
+	if err := s.lease.Load().run(ctx, s.quit); err != nil {
 		s.selfFence(ctx, err)
 	}
+}
+
+// startRetentionSweeper removes the DAG runs past the server's retention
+// until the scheduler stops. It does nothing while the retention is unset.
+func (s *Scheduler) startRetentionSweeper(ctx context.Context) {
+	retentionDays := s.config.DAGRuns.RetentionDays
+	if retentionDays <= 0 {
+		return
+	}
+
+	logger.Info(ctx, "Started DAG run retention sweeper",
+		tag.Interval(retentionSweepInterval),
+		slog.Duration("delay", retentionSweepDelay),
+		slog.Int("retention_days", retentionDays),
+	)
+	sweepCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go func() {
+		select {
+		case <-s.quit:
+			cancel()
+		case <-sweepCtx.Done():
+		}
+	}()
+
+	newRetentionSweeper(s.dagRunRepository, s.entryReader.Entries).run(sweepCtx)
 }
 
 func (s *Scheduler) startRetryScanner(ctx context.Context) {
@@ -1261,6 +1343,26 @@ func hasFreshLease(leases dispatch.DAGRunLeaseStore, staleAfter time.Duration) I
 			}
 		}
 		return false, nil
+	}
+}
+
+// hasGlobalQueue reports whether the queue a scheduled run is admitted to is
+// configured. A queue that reads values names that queue only once the run's
+// params resolve.
+func hasGlobalQueue(cfg *config.Config, sc scope) HasGlobalQueueFunc {
+	return func(ctx context.Context, dag *ir.DAG, params string) (bool, error) {
+		if !dag.QueuePerRun() {
+			return cfg.FindQueueConfig(dag.ProcGroup()) != nil, nil
+		}
+		// Without a configured queue, no run is admitted to one.
+		if !cfg.Queues.Enabled || len(cfg.Queues.Config) == 0 {
+			return false, nil
+		}
+		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.workspaceBaseConfigDir, sc.dagsDir)
+		if err != nil {
+			return false, fmt.Errorf("resolve the queue of the run: %w", err)
+		}
+		return cfg.FindQueueConfig(resolved.ProcGroup()) != nil, nil
 	}
 }
 
@@ -1439,9 +1541,13 @@ func (s *Scheduler) heldTicksUnit(ctx context.Context, since time.Time) (process
 
 // leaseExpired reports whether the scheduler must not dispatch, because another
 // instance may already be active. It catches a process that was paused long
-// enough to lose its lease and has not yet noticed.
+// enough to lose its lease and has not yet noticed, and one that abandoned
+// its lock and has not yet stopped.
 func (s *Scheduler) leaseExpired(ctx context.Context) bool {
-	if s.lease == nil || !s.lease.expired() {
+	if s.lockLostError() != nil {
+		return true
+	}
+	if lease := s.lease.Load(); lease == nil || !lease.expired() {
 		return false
 	}
 	logger.Warn(ctx, "Skipping scheduler tick: scheduler lock lease expired")

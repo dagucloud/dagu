@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agentloop_test
@@ -6,6 +6,8 @@ package agentloop_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -443,8 +445,14 @@ func TestParamString_SurvivesTheChildParser(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			dag, err := spec.LoadYAML(t.Context(),
-				[]byte("steps:\n  - name: a\n    run: echo hi\n"),
+			var yaml strings.Builder
+			yaml.WriteString("params:\n")
+			for _, name := range slices.Sorted(maps.Keys(tt.args)) {
+				yaml.WriteString("  - " + name + ": \"\"\n")
+			}
+			yaml.WriteString("steps:\n  - name: a\n    run: echo hi\n")
+
+			dag, err := spec.LoadYAML(t.Context(), []byte(yaml.String()),
 				spec.WithParams(agentloop.ParamString(tt.args)))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, dag.Params)
@@ -585,8 +593,8 @@ func TestPlanner_RefusesUndeclaredArgs(t *testing.T) {
 
 // TestPlanner_MasksTheOutboundCopy covers an outbound leak. The system prompt and
 // task descriptions are resolved against the run scope, so a reference to a
-// secret becomes the secret itself. Only the copy sent to the model is masked;
-// the run keeps its transcript readable.
+// secret becomes the secret itself. The planner masks only the copy sent to the
+// model; the runner masks the transcript it saves.
 func TestPlanner_MasksTheOutboundCopy(t *testing.T) {
 	t.Parallel()
 
@@ -620,7 +628,7 @@ func TestPlanner_MasksTheOutboundCopy(t *testing.T) {
 		assert.NotContains(t, m.Content, "super-secret", "the model must not receive the raw value")
 	}
 	assert.Contains(t, transcriptOf(state), "super-secret",
-		"the run's own transcript keeps the resolved text")
+		"the planner leaves the agent state to the runner's masking")
 }
 
 func transcriptOf(s *agentloop.State) string {

@@ -1,0 +1,15 @@
+working_dir: .
+labels: [workspace=ops]
+params: [SCENARIO]
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    stderr: review.err
+    # 77 is selected too: retry_policy still never retries auth_required.
+    retry_policy: { limit: 1, interval_sec: 0, exit_code: [3, 75, 77] }
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: ${SCENARIO}

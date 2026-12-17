@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -117,6 +117,19 @@ func TestDefaultFunctionsExposeInitialWorkspacesJSON(t *testing.T) {
 	assert.True(t, workspaces[0].CreatedAt.Equal(createdAt))
 	require.NotNil(t, workspaces[0].UpdatedAt)
 	assert.True(t, workspaces[0].UpdatedAt.Equal(updatedAt))
+}
+
+// A page reports whether git sync is on as it is when the page renders,
+// so a save of its settings shows without a restart.
+func TestDefaultFunctionsExposeCurrentGitSync(t *testing.T) {
+	t.Parallel()
+	on := false
+	funcs := defaultFunctions(&funcsConfig{GitSyncEnabled: func() bool { return on }})
+	enabled, ok := funcs["gitSyncEnabled"].(func() string)
+	require.True(t, ok)
+	assert.Equal(t, "false", enabled())
+	on = true
+	assert.Equal(t, "true", enabled())
 }
 
 func TestDefaultFunctionsExposeLicensedTrustedProxyLogin(t *testing.T) {

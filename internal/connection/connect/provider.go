@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connect
@@ -150,7 +150,6 @@ type Identity struct {
 	// AccountID is the provider's immutable ID for the account.
 	AccountID string
 	// VouchedEmail is the email address the provider vouches for: one it
-	// reports as verified, or one in the tenant the app names. It is empty
-	// when the provider vouches for none.
+	// reports as verified. It is empty when the provider vouches for none.
 	VouchedEmail string
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -340,12 +341,14 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		WorkerSelector:    cloneWorkerSelector(e.effectiveWorkerSelector()),
 		ExternalStepRetry: e.externalStepRetry,
 		PassedEnv:         runParams.PassedEnv,
+		ParentSecrets:     runSecretValues(rCtx),
 		ScheduleTime:      rCtx.ScheduleTime,
 		ScheduleWindow:    rCtx.ScheduleWindow,
 		Node:              runParams.Node,
 		TargetWorkerID:    runParams.TargetWorkerID,
 		NodeStep:          e.nodeStep,
 		TargetNodes:       rCtx.TargetNodes,
+		ConfirmRecord:     runParams.ConfirmRecord,
 	}
 	if e.workspaceSeed != nil {
 		req.Workspace = &SubWorkflowWorkspace{
@@ -354,6 +357,22 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		}
 	}
 	return req
+}
+
+// runSecretValues returns the value of each secret of the run of rCtx, the
+// values that it only masks included, sorted and once each.
+func runSecretValues(rCtx runctx.Context) []string {
+	if rCtx.EnvScope == nil {
+		return nil
+	}
+	var values []string
+	for _, value := range rCtx.EnvScope.AllSecrets() {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	slices.Sort(values)
+	return slices.Compact(values)
 }
 
 func (e *SubDAGExecutor) trackRun(runID string, cancel context.CancelFunc) {

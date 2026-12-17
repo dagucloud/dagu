@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -33,12 +33,28 @@ export type WebSocketLike = Pick<
 /** What became of a file that Dagu Desktop saves. */
 export type SaveOutcome = 'saved' | 'cancelled';
 
+/** An MCP client whose configuration Dagu Desktop writes. */
+export interface DesktopMCPClient {
+  id: string;
+  name: string;
+  /** The name of the API key that the app creates for the client. */
+  keyName: string;
+  /** Whether the client has run in the user's account, so the app can set it up. */
+  found: boolean;
+}
+
 /**
  * The bridge that Dagu Desktop defines as `window.daguDesktop` before the
  * UI loads; it makes the page a desktop session. Each method sends a
  * request for url, a URL on the page's origin, with headers.
  */
 export interface DesktopBridge {
+  /** A custom command palette binding, when the user has set one. */
+  readonly paletteShortcut?: {
+    keys: string;
+    label: string;
+    matches(event: KeyboardEvent): boolean;
+  };
   /** Opens a server-sent event stream that behaves as an EventSource. */
   openEventSource(
     url: string,
@@ -68,6 +84,31 @@ export interface DesktopBridge {
   ): Promise<SaveOutcome>;
   /** Saves data in a file that the user picks, named filename by default. */
   saveFile(data: Blob, filename: string): Promise<SaveOutcome>;
+  /**
+   * The language of the app's own text, which the page starts with until
+   * the user picks one. An app older than the language bridge has none.
+   */
+  readonly locale?: string;
+  /** Tells the app the language that the user picked, for its menus. */
+  setLocale?(locale: string): Promise<void>;
+  /**
+   * Updates the app as its menu does: it restarts with a downloaded update,
+   * or checks for one and tells the user in a dialog.
+   */
+  updateApp?(): Promise<void>;
+  /**
+   * The MCP clients that the app sets up. An app that sets up none, as on
+   * Windows, or one older than MCP setup in the window, has neither this
+   * nor setUpMCPClient.
+   */
+  mcpClients?(): Promise<DesktopMCPClient[]>;
+  /**
+   * Creates an API key with role for the client and writes the client's
+   * configuration with it, as Settings does. The key never reaches the
+   * page. It resolves with what to tell the user and rejects with why it
+   * failed.
+   */
+  setUpMCPClient?(client: string, role: string): Promise<string>;
 }
 
 declare global {

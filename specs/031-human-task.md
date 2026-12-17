@@ -526,31 +526,34 @@ asynchronous behavior as any other queued DAG-run.
 ### Interrupted Resume Admission
 
 With the built-in queue store, new checkpoint resumes record a durable
-admission identity when changing the latest attempt from `waiting` to `queued`.
-The identity belongs to that exact attempt and retry generation. Queue
-publication uses one deterministic item for the identity, followed by an
-acknowledgement in the attempt's status.
-Acknowledgement records publication, not successful dispatch or execution.
+admission identity when changing the latest attempt from `waiting` to `queued`,
+before any queue item becomes visible. The identity belongs to that exact
+attempt and retry generation. Queue publication creates and indexes one
+deterministic item for the identity and writes nothing further to the attempt's
+status or files after the item becomes visible.
 
-If the completing process stops after the `queued` transition and before
-publication is acknowledged, repeating the identical completion or requesting
-resume finishes that same admission. It does not rewrite the completion input,
-outputs, actor, or completion time. Concurrent requests converge on one queue
-item, including when the original process wrote the item before stopping.
-Recovery works after reopening the stores; an abandoned filesystem lock may
-need to expire before a retry succeeds.
+If the completing process stops after the `queued` transition and before the
+item is durably queued and discoverable, repeating the identical completion or
+requesting resume finishes that same admission. It does not rewrite the
+completion input, outputs, actor, or completion time. Concurrent requests
+converge on one queue item, including when the original process wrote the item
+before stopping. Recovery works after reopening the stores; an abandoned
+filesystem lock may need to expire before a retry succeeds.
 
-A dispatcher acknowledges an existing item before dispatching or removing it.
-An acknowledged item remains eligible for normal dispatch and retries of a
-failed launch. Repeating completion does not recreate an acknowledged item
-after dispatch consumes it, even if a distributed handoff has left the source
-attempt `queued`. A later attempt, a different admission generation, or a run
-that has left `queued` cannot be revived by an older recovery request.
+A dispatcher acknowledges an existing item in the attempt's status before
+dispatching or removing it. Acknowledgement records that the dispatcher has
+accepted the item, not successful dispatch or execution. An acknowledged item
+remains eligible for normal dispatch and retries of a failed launch. Repeating
+completion does not recreate an acknowledged item after dispatch consumes it,
+even if a distributed handoff has left the source attempt `queued`. A later
+attempt, a different admission generation, or a run that has left `queued`
+cannot be revived by an older recovery request.
 
 The same publication recovery applies to a repeated identical push-back and
 to a resume request for its pending checkpoint. Synchronous publication errors
 still retain the stored completion or push-back and report failure; rollback
-cannot undo an admission another request has already acknowledged.
+cannot undo an admission whose queue item already exists or that a dispatcher
+has already acknowledged.
 
 This recovery contract applies to admissions written with a durable identity
 and requires completing clients and schedulers that implement it. Upgrade all

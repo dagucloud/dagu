@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The fixture of the probe: a profile that Dagu Desktop records in the
@@ -121,7 +121,7 @@ impl Fixture {
             .bind_desktop_user(DesktopRoute::Setup, USERNAME, &password)
             .map_err(|refusal| format!("Cannot set up the desktop user: {}", refusal.message))?;
         settings::update(&settings_file, |settings| {
-            settings::set_desktop_user(settings, &binding.store_id, &binding.user_id);
+            settings::set_desktop_user(settings, &binding.store_id, &binding.user_id, true);
             true
         })
         .map_err(|err| failed("write", &settings_file, err))?;

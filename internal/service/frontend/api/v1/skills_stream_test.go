@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -31,7 +31,7 @@ func TestSkillFileStreamAborts(t *testing.T) {
 	body, err := sk.Open("assets/a.bin")
 	require.NoError(t, err)
 
-	response := &skillFileResponse{ctx: t.Context(), body: body, size: 4, filename: "a.bin", etag: `"` + sk.Hash + `"`}
+	response := &skillFileResponse{ctx: t.Context(), body: body, size: 4, filename: "a.bin", hash: sk.Hash}
 	w := httptest.NewRecorder()
 	require.PanicsWithValue(t, http.ErrAbortHandler, func() { _ = response.VisitGetSkillFileResponse(w) })
 	require.Equal(t, http.StatusOK, w.Code)

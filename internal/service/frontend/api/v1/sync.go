@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -103,6 +103,13 @@ func (a *API) requireSyncPull(ctx context.Context) error {
 func internalError(err error) *Error {
 	if apiErr, ok := errors.AsType[*Error](err); ok {
 		return apiErr
+	}
+	if errors.Is(err, gitsync.ErrNotEnabled) {
+		return &Error{
+			Code:       api.ErrorCodeInternalError,
+			Message:    "git sync is off: an admin sets its repository and turns it on in the git sync settings",
+			HTTPStatus: http.StatusServiceUnavailable,
+		}
 	}
 	return &Error{
 		Code:       api.ErrorCodeInternalError,
@@ -294,7 +301,8 @@ func (a *API) GetSyncConfig(ctx context.Context, _ api.GetSyncConfigRequestObjec
 		return nil, err
 	}
 	if a.syncService == nil {
-		return api.GetSyncConfig200JSONResponse{Enabled: false}, nil
+		// A server built without a sync service has only config.yaml's.
+		return api.GetSyncConfig200JSONResponse{Enabled: false, Source: api.SyncConfigResponseSourceConfig}, nil
 	}
 
 	cfg, err := a.syncService.GetConfig(ctx)
@@ -398,7 +406,7 @@ func (a *API) UpdateSyncConfig(ctx context.Context, req api.UpdateSyncConfigRequ
 				HTTPStatus: http.StatusBadRequest,
 			}
 		}
-		return nil
+		return a.checkGitSyncConnection(ctx, cfg)
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*gitsync.ValidationError](err); ok {
@@ -832,7 +840,7 @@ func toAPISyncStatus(s gitsync.SyncStatus) api.SyncStatus {
 
 func syncItemFilePath(itemID string, kind gitsync.SyncItemKind, fileExtension string) string {
 	switch kind {
-	case gitsync.SyncItemKindFile:
+	case gitsync.SyncItemKindFile, gitsync.SyncItemKindSkill:
 		return itemID
 	case gitsync.SyncItemKindWikiPageAsset:
 		// Asset IDs already carry their extension.
@@ -842,7 +850,7 @@ func syncItemFilePath(itemID string, kind gitsync.SyncItemKind, fileExtension st
 			return itemID + fileExtension
 		}
 		return itemID + ".md"
-	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar:
+	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar, gitsync.SyncItemKindA2APublishing:
 	}
 	if strings.EqualFold(fileExtension, ".yml") {
 		return itemID + ".yml"
@@ -901,6 +909,10 @@ func toAPISyncItemKind(kind gitsync.SyncItemKind) api.SyncItemKind {
 		return api.SyncItemKindDoc
 	case gitsync.SyncItemKindCalendar:
 		return api.SyncItemKindCalendar
+	case gitsync.SyncItemKindA2APublishing:
+		return api.SyncItemKindA2aPublishing
+	case gitsync.SyncItemKindSkill:
+		return api.SyncItemKindSkill
 	case gitsync.SyncItemKindDAG:
 	}
 	return api.SyncItemKindDag
@@ -951,20 +963,31 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 		sshKeyPath = ptrOf("[configured]")
 	}
 
+	source := api.SyncConfigResponseSourceSettings
+	if cfg.FromConfigFile {
+		source = api.SyncConfigResponseSourceConfig
+	}
+	// Settings without an authentication type sync without credentials.
+	var auth *api.SyncAuthConfig
+	if cfg.Auth.Type != "" {
+		auth = &api.SyncAuthConfig{
+			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
+			Connection:       ptrOf(cfg.Auth.Connection),
+			SshKeyPath:       sshKeyPath,
+			TokenSet:         new(cfg.Auth.Token != ""),
+			SshKeySet:        new(cfg.Auth.SSHKey != ""),
+			SshPassphraseSet: new(cfg.Auth.SSHPassphrase != ""),
+		}
+	}
 	return api.SyncConfigResponse{
+		Source:      source,
 		Enabled:     cfg.Enabled,
 		Repository:  ptrOf(gitsync.DisplayURL(cfg.Repository)),
 		Branch:      ptrOf(cfg.Branch),
 		Path:        ptrOf(cfg.Path),
 		PushEnabled: ptrOf(cfg.PushEnabled),
 		// Credentials are never returned, only whether each is set.
-		Auth: &api.SyncAuthConfig{
-			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
-			SshKeyPath:       sshKeyPath,
-			TokenSet:         new(cfg.Auth.Token != ""),
-			SshKeySet:        new(cfg.Auth.SSHKey != ""),
-			SshPassphraseSet: new(cfg.Auth.SSHPassphrase != ""),
-		},
+		Auth: auth,
 		AutoSync: &api.SyncAutoSyncConfig{
 			Enabled:   cfg.AutoSync.Enabled,
 			OnStartup: cfg.AutoSync.OnStartup,
@@ -999,6 +1022,9 @@ func applyConfigUpdates(cfg *gitsync.Config, body *api.UpdateSyncConfigJSONReque
 	}
 	if body.Auth != nil {
 		cfg.Auth.Type = string(body.Auth.Type)
+		if body.Auth.Connection != nil {
+			cfg.Auth.Connection = *body.Auth.Connection
+		}
 		if body.Auth.Token != nil {
 			cfg.Auth.Token = *body.Auth.Token
 		}

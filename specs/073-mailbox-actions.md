@@ -49,7 +49,7 @@ case-insensitively; other base entries remain.
 | `username` | No | Login name for password authentication and the user in `XOAUTH2`. Defaults to the address. |
 | `password` | Exactly one of `password`, `oauth`, or `connection` | Password or app password. |
 | `oauth` | Exactly one of `password`, `oauth`, or `connection` | OAuth credentials, below. |
-| `connection` | Exactly one of `password`, `oauth`, or `connection` | Experimental. A literal connection name, below. |
+| `connection` | Exactly one of `password`, `oauth`, or `connection` | A literal connection name, below. |
 
 Provider defaults:
 
@@ -101,8 +101,9 @@ provider returns; the configured token stays in effect.
 
 `connection` names a connection ([Spec 107](107-connections.md)) in the run's
 workspace, whose access token signs in with SASL `XOAUTH2` to the account's IMAP
-and SMTP servers. It needs `experimental_connections: true`; otherwise a step
-that uses the account fails, saying connections are not enabled. Such an account:
+and SMTP servers. While `experimental_connections: false` turns connections
+off, a step that uses the account fails, saying connections are not enabled.
+Such an account:
 
 - Uses IMAP and SMTP, also with `provider: google`; the provider only sets the
   default servers.
@@ -116,7 +117,7 @@ that uses the account fails, saying connections are not enabled. Such an account
   still the stored one, and signs in again.
 
 The step records the connection in its node status when `with.mailbox` is a
-literal address. A `microsoft` connection is not supported yet.
+literal address.
 
 ### Gmail API accounts
 

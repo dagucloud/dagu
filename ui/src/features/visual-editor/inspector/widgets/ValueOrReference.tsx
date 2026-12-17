@@ -1,17 +1,28 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { FieldProps, RJSFSchema } from '@rjsf/utils';
+import { getUiOptions, type FieldProps, type RJSFSchema } from '@rjsf/utils';
 import { useState, type ReactElement } from 'react';
 import { AutocompleteInput } from '@/components/ui/autocomplete-input';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { ReferenceInput } from '@/features/visual-editor/references';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { cn } from '@/lib/utils';
+import { formRevision, useOutsideChange } from './formRevision';
 import { contextCandidates } from './ReferenceTextWidget';
 
 export type ScalarKind = 'integer' | 'number' | 'boolean';
+
+/** A value that a schema lists in its `enum`. */
+type Choice = string | number | boolean;
+
+const SCALAR_KINDS: readonly string[] = ['integer', 'number', 'boolean'];
+
+// The look of the other inputs of the form: one height, radius and inset.
+export const SELECT_CLASS =
+  'h-7 w-full min-w-0 rounded-md border border-input bg-card px-2 text-xs font-normal text-foreground shadow-sm transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-50';
 
 function branchTypes(schema: RJSFSchema): string[] {
   const branches = (schema.oneOf ?? schema.anyOf ?? []) as RJSFSchema[];
@@ -66,11 +77,125 @@ export function suggestedValues(schema: RJSFSchema): string[] | null {
   return [...new Set(values)];
 }
 
-function FieldLabel({
+/**
+ * How the value of a scalar field is entered: one of the values that its
+ * schema lists, its scalar type, or the scalar branch of its union with a
+ * string.
+ */
+function valueKind(schema: RJSFSchema): ScalarKind | 'choice' {
+  if (Array.isArray(schema.enum)) {
+    return 'choice';
+  }
+  if (typeof schema.type === 'string' && SCALAR_KINDS.includes(schema.type)) {
+    return schema.type as ScalarKind;
+  }
+  return scalarUnionKind(schema) ?? 'integer';
+}
+
+function isChoice(value: unknown): value is Choice {
+  return (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  );
+}
+
+function listedValues(schema: RJSFSchema): Choice[] {
+  return (schema.enum ?? []).filter(isChoice);
+}
+
+// The option of a value that the list lacks; the others are indexes.
+const KEPT_CHOICE = 'kept';
+
+/**
+ * The mode of a field that takes its value in several ways (`ModeToggle`).
+ * It starts as derive gives it for the value, and `pick` sets the user's
+ * choice. A value from outside the form (`useOutsideChange`), as by undo,
+ * an edit of the YAML or a refresh, gives the derived mode again, whether
+ * the field has the focus or not. The field's own edits keep the mode, in
+ * whatever form rjsf stores them.
+ */
+export function useValueMode<M extends string>(
+  value: unknown,
+  revision: number,
+  derive: (value: unknown) => M
+): { mode: M; pick: (mode: M) => void } {
+  const outside = useOutsideChange(value, revision);
+  const [mode, setMode] = useState(() => derive(value));
+  if (outside && derive(value) !== mode) {
+    setMode(derive(value));
+  }
+  return { mode, pick: setMode };
+}
+
+/**
+ * The buttons that switch a field between the ways it takes its value, each
+ * a mode and its text.
+ */
+export function ModeToggle<M extends string>({
+  modes,
+  mode,
+  disabled,
+  className,
+  onChange,
+}: {
+  modes: readonly (readonly [M, string])[];
+  mode: M;
+  disabled: boolean;
+  className?: string;
+  // A property, not a method: a method's parameter is bivariant and lets
+  // TypeScript widen M to string at the callers.
+  onChange: (mode: M) => void;
+}): ReactElement {
+  return (
+    <div
+      className={cn(
+        'flex overflow-hidden rounded border border-border',
+        className
+      )}
+      role="group"
+    >
+      {modes.map(([target, text]) => (
+        <button
+          key={target}
+          type="button"
+          aria-pressed={mode === target}
+          disabled={disabled}
+          onClick={() => onChange(target)}
+          className={cn(
+            'h-6 px-2 text-xs',
+            mode === target
+              ? 'bg-muted font-medium text-foreground'
+              : 'text-muted-foreground'
+          )}
+        >
+          <I18nText text={text} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The label of a field: its `ui:title`, its schema's title, or its name. */
+export function fieldTitle({
+  schema,
+  name,
+  uiSchema,
+}: Pick<FieldProps, 'schema' | 'name' | 'uiSchema'>): string {
+  return getUiOptions(uiSchema).title ?? schema.title ?? name;
+}
+
+/**
+ * The label and description of a field that renders its own. id, when
+ * given, names the label's text, for an `aria-labelledby`.
+ */
+export function FieldLabel({
+  id,
   label,
   required,
   description,
 }: {
+  id?: string;
   label: string;
   required?: boolean;
   description?: string;
@@ -78,7 +203,7 @@ function FieldLabel({
   return (
     <>
       <div className="text-xs font-medium text-foreground">
-        {label}
+        <span id={id}>{label}</span>
         {required ? <span className="text-destructive"> *</span> : null}
       </div>
       {description ? (
@@ -88,11 +213,34 @@ function FieldLabel({
   );
 }
 
+const VALUE_MODES = [
+  ['value', 'Value'],
+  ['reference', 'Reference'],
+] as const;
+
+/**
+ * The `ui:options` key of a field whose reference reaches its reader as
+ * text, as an argument of an MCP tool does: the field says so.
+ */
+export const REFERENCE_AS_TEXT_OPTION = 'referenceAsText';
+
+/** Says that a reference is sent as text, under a field that takes one. */
+export function ReferenceAsTextNote(): ReactElement {
+  return (
+    <p className="text-xs text-muted-foreground">
+      <I18nText text="A reference is sent as text." />
+    </p>
+  );
+}
+
 /**
  * rjsf field for a scalar that also takes a `${...}` reference: a toggle
- * between "Value" (a number input or a switch) and "Reference" (a
- * `ReferenceInput`). The start mode follows the current value: a string
- * is a reference. A mode change sends nothing until the user enters a value.
+ * between "Value" (a number input, a switch, or a list of the values that
+ * the schema lists) and "Reference" (a `ReferenceInput`). The scalar is the
+ * schema's type, or the scalar branch of its union with a string. The mode
+ * follows the value (`useValueMode`): a string is a reference, unless it is
+ * a listed value. A value that the list lacks shows as its own choice. A
+ * mode change sends nothing until the user enters a value.
  */
 export function ValueOrReferenceField(props: FieldProps): ReactElement {
   const {
@@ -102,34 +250,31 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
     disabled,
     readonly,
     schema,
+    uiSchema,
     name,
     required,
     registry,
   } = props;
-  const kind = scalarUnionKind(schema) ?? 'integer';
-  const [mode, setMode] = useState<'value' | 'reference'>(
-    typeof formData === 'string' ? 'reference' : 'value'
+  const { ts } = useI18n();
+  const kind = valueKind(schema);
+  const choices = kind === 'choice' ? listedValues(schema) : [];
+  const { mode, pick } = useValueMode<'value' | 'reference'>(
+    formData,
+    formRevision(registry.formContext),
+    (value) => {
+      if (kind === 'choice') {
+        return value === undefined ||
+          value === null ||
+          choices.includes(value as Choice)
+          ? 'value'
+          : 'reference';
+      }
+      return typeof value === 'string' ? 'reference' : 'value';
+    }
   );
   const locked = Boolean(disabled || readonly);
   const label = schema.title ?? name;
   const send = (value: unknown) => onChange(value, fieldPathId.path);
-
-  const toggle = (target: 'value' | 'reference', text: string) => (
-    <button
-      type="button"
-      aria-pressed={mode === target}
-      disabled={locked}
-      onClick={() => setMode(target)}
-      className={cn(
-        'h-6 px-2 text-xs',
-        mode === target
-          ? 'bg-muted font-medium text-foreground'
-          : 'text-muted-foreground'
-      )}
-    >
-      <I18nText text={text} />
-    </button>
-  );
 
   let input: ReactElement;
   if (mode === 'reference') {
@@ -142,6 +287,35 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
         disabled={locked}
         onChange={(text) => send(text === '' ? undefined : text)}
       />
+    );
+  } else if (kind === 'choice') {
+    const index = choices.indexOf(formData as Choice);
+    const kept = index < 0 && isChoice(formData) ? String(formData) : undefined;
+    input = (
+      <select
+        id={fieldPathId.$id}
+        aria-label={label}
+        className={SELECT_CLASS}
+        value={
+          index < 0 ? (kept === undefined ? '' : KEPT_CHOICE) : String(index)
+        }
+        disabled={locked}
+        onChange={(event) => {
+          const picked = event.target.value;
+          if (picked === KEPT_CHOICE) return;
+          send(picked === '' ? undefined : choices[Number(picked)]);
+        }}
+      >
+        <option value="">{ts('Not set')}</option>
+        {kept === undefined ? null : (
+          <option value={KEPT_CHOICE}>{kept}</option>
+        )}
+        {choices.map((choice, position) => (
+          <option key={position} value={String(position)}>
+            {String(choice)}
+          </option>
+        ))}
+      </select>
     );
   } else if (kind === 'boolean') {
     input = (
@@ -182,15 +356,18 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
         description={schema.description}
       />
       <div className="flex items-center gap-1">
-        <div
-          className="flex overflow-hidden rounded border border-border"
-          role="group"
-        >
-          {toggle('value', 'Value')}
-          {toggle('reference', 'Reference')}
-        </div>
+        <ModeToggle
+          modes={VALUE_MODES}
+          mode={mode}
+          disabled={locked}
+          onChange={pick}
+        />
         <div className="min-w-0 flex-1">{input}</div>
       </div>
+      {mode === 'reference' &&
+      getUiOptions(uiSchema)[REFERENCE_AS_TEXT_OPTION] === true ? (
+        <ReferenceAsTextNote />
+      ) : null}
     </div>
   );
 }
@@ -259,10 +436,9 @@ export function SuggestedTextField(props: FieldProps): ReactElement {
     disabled,
     readonly,
     schema,
-    name,
     required,
   } = props;
-  const label = schema.title ?? name;
+  const label = fieldTitle(props);
   return (
     <div className="space-y-1">
       <FieldLabel

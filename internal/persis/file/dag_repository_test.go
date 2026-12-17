@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file_test
@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -640,5 +639,5 @@ steps:
 	require.NoError(t, err)
 	require.Len(t, dag.Steps[0].LLM.Skills, 1)
 	assert.Equal(t, "support", dag.Steps[0].LLM.Skills[0].Name)
-	assert.Equal(t, "Be kind.", strings.TrimSpace(dag.Steps[0].LLM.Skills[0].Body))
+	assert.Equal(t, "Support rules", dag.Steps[0].LLM.Skills[0].Description)
 }

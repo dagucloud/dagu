@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -39,7 +39,7 @@ const (
 	historyOpenRetry = 30 * time.Second
 
 	// historySeenRuns is how many ended runs of a DAG the history remembers, to
-	// not record a run twice. It is more than restartRecentRuns.
+	// not record a run twice. It is more than ir.RestartRecentRuns.
 	historySeenRuns = 64
 
 	// historyMessageBytes is the longest message of a sample.

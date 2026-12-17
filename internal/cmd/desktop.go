@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -260,7 +260,7 @@ func profileEligibility(cfg *config.Config, users func() ([]*auth.User, error)) 
 	switch {
 	case len(list) == 0:
 		return desktopEligibility{Verdict: desktopVerdictWindow, Reason: "setup"}, nil
-	case slices.ContainsFunc(list, isPasswordAdmin):
+	case slices.ContainsFunc(list, (*auth.User).IsPasswordAdmin):
 		return desktopEligibility{Verdict: desktopVerdictWindow, Reason: "password-admin"}, nil
 	case server.Auth.Proxy.Enabled:
 		return ineligibleProfile("proxy-only", "This profile signs in only through a trusted proxy"), nil
@@ -271,10 +271,4 @@ func profileEligibility(cfg *config.Config, users func() ([]*auth.User, error)) 
 
 func ineligibleProfile(reason, message string) desktopEligibility {
 	return desktopEligibility{Verdict: desktopVerdictNone, Reason: reason, Message: message}
-}
-
-// isPasswordAdmin reports whether user is an enabled administrator who signs
-// in with a password.
-func isPasswordAdmin(user *auth.User) bool {
-	return user.Role == auth.RoleAdmin && !user.IsDisabled && user.CanUsePassword() && user.PasswordHash != ""
 }

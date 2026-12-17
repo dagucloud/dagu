@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intake
@@ -53,6 +53,28 @@ func TestEnqueueRunWritesQueuedStatusBeforeQueuePublish(t *testing.T) {
 	assert.Equal(t, "ops/daily", f.attempt.status.DefinitionID)
 	assert.Equal(t, f.attempt.status.Log, queued.LogFile)
 	assert.Equal(t, f.attempt.status.ArchiveDir, queued.ArtifactDir)
+}
+
+func TestEnqueueRunAllowsDefaultQueueWithConsecutiveDotsInDAGName(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.dag.Name = "foo..bar"
+
+	queued, err := EnqueueRun(f.ctx, QueueRequest{
+		DAGRunRepository: f.dagRunRepository,
+		QueueStore:       f.queueStore,
+		DAG:              f.dag,
+		DAGRunID:         "run-dots",
+		LogBaseDir:       f.logDir,
+		ArtifactBaseDir:  f.artifactDir,
+		Now:              fixedQueueNow,
+	})
+
+	require.NoError(t, err)
+	require.NotNil(t, queued)
+	assert.Equal(t, "foo..bar", queued.QueueName)
+	assert.True(t, f.queueStore.enqueued)
 }
 
 // A backfill run records its backfill and waits behind every other run of

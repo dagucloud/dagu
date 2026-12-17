@@ -1,0 +1,29 @@
+# The fake CLI records the names of its variables and its PATH. The DAG
+# declares the secret TOKEN and sets a DAGU_ variable in its env. The step
+# capture puts the value of TOKEN in its output: variable LEAKED, and the
+# step plain an ordinary value in PLAIN.
+working_dir: .
+labels: [workspace=ops]
+llm:
+  connection: anthropic-main
+  model: claude-sonnet-4-6
+secrets:
+  - name: TOKEN
+    provider: env
+    key: SPEC091_TOKEN
+env:
+  - DAGU_SPEC091_MARKER: "1"
+steps:
+  - id: capture
+    run: printf '%s' "$TOKEN"
+    output: LEAKED
+  - id: plain
+    depends: [capture]
+    run: printf 'kept'
+    output: PLAIN
+  - id: review
+    depends: [plain]
+    action: agent.run
+    with:
+      provider: claude
+      prompt: quiet

@@ -1,0 +1,9 @@
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: codex
+      model: gpt-5
+      prompt: hi
+      tools:
+        builtin: { write: true, edit: true, shell: { allow: [ls] } }

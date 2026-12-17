@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -166,9 +166,6 @@ func normalizeStepExecutionRaw(raw map[string]any, registry *customStepTypeRegis
 	}
 
 	if err := normalizeActionStep(normalized, raw, registry); err != nil {
-		if action, _ := raw["action"].(string); strings.TrimSpace(action) == agentRunAction {
-			return nil, ir.ErrorList{err, agentRunRefusal()}
-		}
 		return nil, err
 	}
 	return normalized, nil
@@ -959,12 +956,11 @@ func normalizeRouterAction(normalized map[string]any, with map[string]any) error
 	if err != nil {
 		return err
 	}
+	delete(with, "value")
+	delete(with, "routes")
 	normalized["value"] = value
 	normalized["routes"] = cloneAny(routes)
-	delete(normalized, "with")
-	normalized["type"] = "router"
-	delete(normalized, "action")
-	return nil
+	return finishAction(normalized, ir.ExecutorTypeRouter, with)
 }
 
 func normalizeChatAction(normalized map[string]any, with map[string]any) error {

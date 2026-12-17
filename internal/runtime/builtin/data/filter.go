@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package data
@@ -506,13 +506,20 @@ func parseNumber(text string) (float64, bool) {
 	if len(matches) == 0 {
 		return 0, false
 	}
-	total, end, chained := 0.0, -1, false
+	total, end, chained, sign := 0.0, -1, false, 1.0
 	for i, m := range matches {
-		// A part continues the number only right after a part with a unit.
-		if i > 0 && (!chained || m[0] != end) {
+		part := s[m[2]:m[3]]
+		// A part continues the number only right after a part with a unit,
+		// and has no sign of its own: 3万-5万 is a range, not 30000-50000.
+		if i > 0 && (!chained || m[0] != end || strings.HasPrefix(part, "-")) {
 			break
 		}
-		n, err := strconv.ParseFloat(strings.ReplaceAll(s[m[2]:m[3]], ",", ""), 64)
+		// The sign of the first part is the sign of the whole number, so
+		// -1億2,000万 reads as -120000000.
+		if rest, ok := strings.CutPrefix(part, "-"); ok {
+			sign, part = -1, rest
+		}
+		n, err := strconv.ParseFloat(strings.ReplaceAll(part, ",", ""), 64)
 		if err != nil {
 			return 0, false
 		}
@@ -522,7 +529,7 @@ func parseNumber(text string) (float64, bool) {
 		}
 		total, end = total+n, m[1]
 	}
-	return total, true
+	return sign * total, true
 }
 
 func numberOf(value any) (float64, bool) {

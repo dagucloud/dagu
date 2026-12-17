@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -38,8 +38,9 @@ type stepSecretFixture struct {
 
 // newStepSecretFixture makes a running attempt of a DAG with step scope. The
 // step push lists the secret and runs, the step other has no list, the step
-// verify is untrusted, the step done lists the secret and succeeded, and the
-// step review lists the secret and waits for an approval. runStartSecrets names the secrets that a DAG-level field reads.
+// verify is an agent.run step, the step done lists the secret and succeeded,
+// and the step review lists the secret and waits for an approval.
+// runStartSecrets names the secrets that a DAG-level field reads.
 func newStepSecretFixture(t *testing.T, runStartSecrets ...string) *stepSecretFixture {
 	t.Helper()
 	return newStepSecretFixtureOf(t, func(dag *ir.DAG) { dag.RunStartSecrets = runStartSecrets })
@@ -76,7 +77,7 @@ func newStepSecretFixtureOf(t *testing.T, edit func(*ir.DAG)) *stepSecretFixture
 		Steps: []ir.Step{
 			{Name: "push", Secrets: []string{"GIT_TOKEN"}},
 			{Name: "other"},
-			{Name: "verify", Untrusted: true},
+			{Name: "verify", AgentRun: &ir.AgentRun{Provider: "claude"}},
 			{Name: "done", Secrets: []string{"GIT_TOKEN"}},
 			{Name: "review", Secrets: []string{"GIT_TOKEN"}},
 		},
@@ -167,7 +168,7 @@ func TestStepSecretAuthorization(t *testing.T) {
 	}{
 		{"no step", "", []string{`secret "GIT_TOKEN"`, "only to a step that lists it"}},
 		{"step without the list", "other", []string{`step "other"`, `secret "GIT_TOKEN"`, "does not list"}},
-		{"untrusted step", "verify", []string{`step "verify"`, "does not list"}},
+		{"agent.run step", "verify", []string{`step "verify"`, "does not list"}},
 		{"step of no DAG", "missing", []string{`step "missing"`, "has no such step"}},
 		{"finished step", "done", []string{`step "done"`, "final status succeeded"}},
 	} {

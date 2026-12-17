@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -101,6 +101,7 @@ func newDAGRunRepository(
 	return persis.NewDAGRunRepository(store, workDirs, persis.DAGRunRepositoryOptions{
 		LatestStatusToday: options.LatestStatusToday,
 		Location:          cfg.Core.Location,
+		RetentionDays:     cfg.DAGRuns.RetentionDays,
 		RemovalEnqueuer:   options.RemovalEnqueuer,
 		EphemeralStore:    ephemeralStore,
 		SlotIndex:         slots,

@@ -1,4 +1,6 @@
 # yaml-language-server: $schema=oapi_20241018_mod.json
+# Copyright The Dagu Authors
+# SPDX-License-Identifier: MIT
 openapi: "3.0.0"
 info:
   version: "1.0.0"
@@ -8,8 +10,8 @@ info:
     url: "https://dagu.sh"
   description: API for controlling and monitoring Dagu server.
   license:
-    name: "GPL-3.0"
-    url: "https://github.com/dagucloud/dagu/blob/main/LICENSE.md"
+    name: "MIT"
+    url: "https://opensource.org/license/mit"
 
 servers:
   - url: "{schema}://{host}/api/v1"
@@ -41,6 +43,8 @@ tags:
     description: "User management operations (CRUD, password management)"
   - name: "api-keys"
     description: "API key management operations (admin only)"
+  - name: "service-accounts"
+    description: "Service account management operations"
   - name: "webhooks"
     description: "Webhook endpoints for triggering DAG execution"
   - name: "notifications"
@@ -239,6 +243,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not served here"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /desktop/administrators:
+    get:
+      summary: "List the administrators that bind accepts"
+      description: |
+        Lists the usernames of the enabled administrators who sign in with a password, whom
+        bind accepts, so that Dagu Desktop can name them when it asks for one. The desktop
+        service serves it on the local socket only, under builtin authentication; elsewhere
+        it answers 404.
+      operationId: "desktopAdministrators"
+      tags:
+        - "auth"
+      security: []
+      responses:
+        "200":
+          description: "The administrators, sorted by username"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopAdministrators"
         "404":
           description: "Not served here"
           content:
@@ -688,7 +724,7 @@ paths:
 
     post:
       summary: "Create API key"
-      description: "Full key returned only in this response. Community edition installs can create up to 2 API keys."
+      description: "Full key returned only in this response."
       operationId: "createAPIKey"
       tags:
         - "api-keys"
@@ -718,7 +754,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role or community API key limit reached"
+          description: "Requires admin role"
           content:
             application/json:
               schema:
@@ -823,7 +859,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Name already exists"
+          description: "Name already exists, or a change to the access or service account name of a key whose account holds other keys"
           content:
             application/json:
               schema:
@@ -871,6 +907,393 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  # Service accounts. An admin manages every account. While projects are on,
+  # a manager of a project also manages each account whose only roles are
+  # grants on projects the caller manages; any other account is not found.
+  /service-accounts:
+    get:
+      summary: "List service accounts"
+      description: "Returns the service accounts the caller manages, by name, each with its key count and the latest use of any of its keys."
+      operationId: "listServiceAccounts"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "List of service accounts"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountsListResponse"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    post:
+      summary: "Create service account"
+      description: "Creates an enabled service account with no keys."
+      operationId: "createServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceAccountRequest"
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller may not create an account with this access"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Name already exists, ignoring case"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /service-accounts/{serviceAccountId}:
+    get:
+      summary: "Get service account"
+      description: "Returns a service account with its keys, oldest first."
+      operationId: "getServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "Service account details"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountDetailsResponse"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    patch:
+      summary: "Update service account"
+      description: "Changes the name, description, access, or disabled state. Fields left out stay as they are. A disabled account's keys fail to authenticate."
+      operationId: "updateServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/RemoteNode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateServiceAccountRequest"
+      responses:
+        "200":
+          description: "Updated service account"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccountResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller may not give the account this access"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Name already exists, ignoring case"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    delete:
+      summary: "Delete service account"
+      description: "Deletes the service account and its keys."
+      operationId: "deleteServiceAccount"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "204":
+          description: "Service account deleted"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /service-accounts/{serviceAccountId}/keys:
+    post:
+      summary: "Create service account key"
+      description: "Creates a key that runs as the account. The full key is returned only in this response. An account holds at most 10 keys."
+      operationId: "createServiceAccountKey"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/RemoteNode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceAccountKeyRequest"
+      responses:
+        "201":
+          description: "Created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateAPIKeyResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Key name already exists, or the account holds 10 keys"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /service-accounts/{serviceAccountId}/keys/{keyId}:
+    patch:
+      summary: "Update service account key"
+      description: "Changes a key's name, description, allowed surfaces, or expiry. Fields left out stay as they are."
+      operationId: "updateServiceAccountKey"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/APIKeyId"
+        - $ref: "#/components/parameters/RemoteNode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateServiceAccountKeyRequest"
+      responses:
+        "200":
+          description: "Updated key"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIKeyResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, not a key of the account, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Key name already exists"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    delete:
+      summary: "Delete service account key"
+      description: "Deletes a key of the account. The account and its other keys stay."
+      operationId: "deleteServiceAccountKey"
+      tags:
+        - "service-accounts"
+      parameters:
+        - $ref: "#/components/parameters/ServiceAccountId"
+        - $ref: "#/components/parameters/APIKeyId"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "204":
+          description: "Key deleted"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role, or the manager role in a project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Not found, not a key of the account, or not managed by the caller"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /workers:
     get:
       summary: "List distributed workers"
@@ -887,12 +1310,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkersListResponse"
-        "503":
-          description: "Coordinator service unavailable"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
         default:
           description: "Generic error response"
           content:
@@ -1293,6 +1710,8 @@ paths:
       summary: "Validate a DAG specification"
       description: |
         Validates a DAG YAML specification without persisting any changes.
+        Requires the right to write DAGs in the workspace of the spec, since
+        loading a spec reads the files and environment it names.
 
         Returns separate lists of validation errors and non-fatal warnings.
         When the spec can be partially parsed,
@@ -2660,6 +3079,8 @@ paths:
                     description: "Passive value-reference notices produced while loading this spec. These notices are not persisted."
                     items:
                       $ref: "#/components/schemas/ValueReferenceNotice"
+                  referenceScope:
+                    $ref: "#/components/schemas/ReferenceScope"
                 required:
                   - spec
                   - errors
@@ -3386,6 +3807,46 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dag-run-notices:
+    get:
+      summary: "List the latest changes of runs to notify of"
+      description: |
+        Lists the latest changes of root runs that this server read from the
+        run events: when a run is queued, starts, waits for approval, or ends.
+        It keeps the latest 100 in memory, so a read reads no runs, and a
+        server that starts holds none. A client tells the user of the
+        changes with a later `changedAt` than the last one it saw. The
+        `dagrunnotices:all` topic of the stream gives the same list as runs
+        change. Runs of service DAGs are left out. While projects are on, the
+        list is of the project that `project` names. While they are off, a
+        change is listed when the caller can see the run, by the workspace
+        label of the run.
+      operationId: "getDAGRunNotices"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+      responses:
+        "200":
+          description: "A successful response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DAGRunNotices"
+        "501":
+          description: "The server does not run the event store, which alone tells of the changes"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dag-runs:
     get:
       summary: "List all DAG-runs"
@@ -3945,6 +4406,8 @@ paths:
                     description: "The DAG spec in YAML format"
                   type:
                     $ref: "#/components/schemas/DAGType"
+                  referenceScope:
+                    $ref: "#/components/schemas/ReferenceScope"
                 required:
                   - spec
         "404":
@@ -7969,7 +8432,7 @@ paths:
 
     post:
       summary: "Create incident provider"
-      description: "Creates an incident provider. Secret values are accepted in the request but are never returned. Developer, manager, or admin only."
+      description: "Creates an incident provider. Secret values are accepted in the request but are never returned. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise."
       operationId: "createIncidentProvider"
       tags:
         - "incidents"
@@ -8050,7 +8513,7 @@ paths:
 
     put:
       summary: "Update incident provider"
-      description: "Replaces an incident provider. Existing secret values are preserved when omitted. Developer, manager, or admin only."
+      description: "Replaces an incident provider. Existing secret values are preserved when omitted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise."
       operationId: "updateIncidentProvider"
       tags:
         - "incidents"
@@ -8101,7 +8564,7 @@ paths:
 
     delete:
       summary: "Delete incident provider"
-      description: "Deletes an incident provider. Providers referenced by incident routing cannot be deleted."
+      description: "Deletes an incident provider. Providers referenced by incident routing cannot be deleted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise."
       operationId: "deleteIncidentProvider"
       tags:
         - "incidents"
@@ -8143,7 +8606,7 @@ paths:
   /incident-providers/{providerId}/test:
     post:
       summary: "Send a test incident"
-      description: "Sends a test trigger and resolve event to one incident provider. Developer, manager, or admin only."
+      description: "Sends a test trigger and resolve event to one incident provider. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise."
       operationId: "testIncidentProvider"
       tags:
         - "incidents"
@@ -9580,7 +10043,7 @@ paths:
             type: string
         - name: surface
           in: query
-          description: "Filter by accepted credential surface (e.g., mcp, rest_api)"
+          description: "Filter by accepted credential surface (e.g., mcp, rest_api, a2a)"
           required: false
           schema:
             type: string
@@ -9903,7 +10366,7 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update Git sync configuration"
-      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits."
+      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are kept and applied the same way, unless git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them: then a change is refused with 409. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits."
       operationId: "updateSyncConfig"
       tags:
         - "sync"
@@ -9924,11 +10387,91 @@ paths:
               schema:
                 $ref: "#/components/schemas/SyncConfigResponse"
         "409":
-          description: "The project would take over a path where the default project has unpublished edits to files git_sync syncs; the error names them"
+          description: "git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's settings, or the project would take over a path where the default project has unpublished edits to files git_sync syncs; the error says which"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sync/github-accounts:
+    get:
+      summary: "List GitHub accounts for git sync"
+      description: "Lists the GitHub accounts that Dagu Cloud's GitHub App reaches for this server's workspace, each with the name of the project's connection to it, if any. Only an admin may. cloudConnected is false, with no accounts, while the server is not connected to Dagu Cloud."
+      operationId: "listSyncGitHubAccounts"
+      tags:
+        - "sync"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+      responses:
+        "200":
+          description: "The accounts"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncGitHubAccounts"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sync/github-accounts/{accountId}/repositories:
+    get:
+      summary: "List the repositories of a GitHub account"
+      description: "Lists the repositories that Dagu Cloud's GitHub App reaches in the account, up to 1,000. Only an admin may."
+      operationId: "listSyncGitHubRepositories"
+      tags:
+        - "sync"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/GitHubAccountID"
+      responses:
+        "200":
+          description: "The repositories"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncGitHubRepositories"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sync/github-accounts/{accountId}/connection:
+    post:
+      summary: "Add a GitHub account to the project"
+      description: "Adds the account to the project as a GitHub connection that Dagu Cloud holds, named github-<login>, or returns the project's connection to it. write raises the connection's repository access to write, which pushing needs; nothing lowers it. Only an admin may. The change is audited."
+      operationId: "connectSyncGitHubAccount"
+      tags:
+        - "sync"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/GitHubAccountID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncGitHubConnectionRequest"
+      responses:
+        "200":
+          description: "The project's connection to the account"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncGitHubConnection"
         default:
           description: "Unexpected error"
           content:
@@ -10382,12 +10925,13 @@ paths:
   /skills:
     get:
       summary: "List skills"
-      description: "Lists the skill folders of the DAGs directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it."
+      description: "Lists the skill folders of the project's DAG directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it."
       operationId: "listSkills"
       tags:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Skills"
@@ -10428,6 +10972,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -10503,6 +11048,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
       responses:
         "200":
@@ -10550,6 +11096,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - name: If-Match
           in: header
@@ -10640,6 +11187,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - name: If-Match
           in: header
@@ -10699,6 +11247,100 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /skills/{name}/import:
+    post:
+      summary: "Validate or import a complete skill"
+      description: "Supply every file, including SKILL.md. If-None-Match: * requires a new name. If-Match requires the current skill hash and replaces the whole folder, removing files absent from the input. A dry run validates the same files and precondition without publishing them. Requires developer role or above."
+      operationId: "importSkill"
+      tags:
+        - "skills"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/SkillName"
+        - name: If-Match
+          in: header
+          schema:
+            type: string
+        - name: If-None-Match
+          in: header
+          schema:
+            type: string
+        - name: dryRun
+          in: query
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 256
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [path, content]
+                    properties:
+                      path:
+                        type: string
+                        description: "File path relative to the skill folder"
+                        maxLength: 512
+                      content:
+                        type: string
+                        format: byte
+                        description: "Base64-encoded file bytes, at most 4 MiB per file and 16 MiB per skill before encoding"
+      responses:
+        "200":
+          description: "The validated or saved skill"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillWriteResult"
+        "400":
+          description: "Invalid name, path or skill contents"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillError"
+        "403":
+          description: "Requires developer role or above"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The skill exists, changed or cannot be replaced safely"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillError"
+        "413":
+          description: "Request exceeds 24 MiB"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428":
+          description: "Missing precondition"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /skills/{name}/download:
     get:
       summary: "Download one skill as a ZIP"
@@ -10708,6 +11350,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
       responses:
         "200":
@@ -10766,6 +11409,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
       responses:
@@ -10830,6 +11474,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
         - name: If-Match
@@ -10917,6 +11562,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
         - name: If-Match
@@ -13715,6 +14361,7 @@ paths:
         - "views"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of views"
@@ -13742,6 +14389,7 @@ paths:
         - "views"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -13793,6 +14441,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "View"
@@ -13830,6 +14479,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -13885,6 +14535,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "View deleted"
@@ -15195,7 +15846,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     post:
       summary: "Create an OAuth app"
-      description: "Registers an OAuth client from its fields, or from the client file the provider issued, such as a Google client JSON. Needs admin."
+      description: "Registers an OAuth client from its fields, or from the client file the provider issued, such as a Google client JSON. With provider model, creates a shared key: one model API key, with its preset, protocols, and models URL, that Share attaches to projects. Needs admin."
       operationId: "createOAuthApp"
       tags:
         - "connections"
@@ -15238,7 +15889,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     patch:
       summary: "Change an OAuth app"
-      description: "Changes the fields given. A blank client secret keeps the stored one. A new client ID or secret sets the status back to ok. The client type of an app in use cannot change. Needs admin."
+      description: "Changes the fields given. A blank client secret keeps the stored one. A new client ID or secret sets the status back to ok. The client type of an app in use cannot change. A shared key takes name, protocols, modelsUrl, and key: a key rotates it while connections use it, sets it back to ok, and reaches every connection on it from its next request; a blank key keeps the stored one, and a new or changed base URL or models URL needs key in the same request. Needs admin."
       operationId: "updateOAuthApp"
       tags:
         - "connections"
@@ -15269,12 +15920,53 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /oauth-apps/{appId}/shares:
+    parameters:
+      - $ref: "#/components/parameters/OAuthAppId"
+      - $ref: "#/components/parameters/RemoteNode"
+    get:
+      summary: "List where a shared key is shared"
+      description: "Returns the projects that have a connection on the shared key, and whether the key is shared with all projects. While projects are off, the names are workspaces, global for DAGs without a workspace label. Needs admin."
+      operationId: "listOAuthAppShares"
+      tags:
+        - "connections"
+      responses:
+        "200":
+          description: "Where the shared key is shared"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthAppShares"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+    post:
+      summary: "Share a shared key with projects"
+      description: "Creates, in each project given, or with all in every project, a model connection of the shared key's name with the grant api_key on the key. With all, each project created later gets one too. The connection is connected at once, holds no key, and takes the key's preset, protocols, and models URL. A project with a connection of that name, also one on the key, refuses the whole request with 409, naming each such project, and a project that does not exist refuses it with 400. While projects are off, the names are workspaces, global for DAGs without a workspace label, and all is refused. Needs admin."
+      operationId: "shareOAuthApp"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShareOAuthAppRequest"
+      responses:
+        "200":
+          description: "The projects that got a connection"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareOAuthAppResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
   /notification-settings/connection:
     parameters:
       - $ref: "#/components/parameters/RemoteNode"
     get:
       summary: "Get the notification connection"
-      description: "Experimental: needs experimental_connections. Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings."
+      description: "Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings."
       operationId: "getNotificationConnection"
       tags:
         - "notifications"
@@ -15450,6 +16142,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
       responses:
@@ -15470,6 +16163,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15497,6 +16191,8 @@ paths:
       operationId: "getConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection"
@@ -15508,10 +16204,12 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     patch:
       summary: "Change a connection's metadata"
-      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, allowedModels, and key: a key rotates the stored one, and the key, base URLs, and auth forms change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413."
+      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413."
       operationId: "updateConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15533,6 +16231,8 @@ paths:
       operationId: "deleteConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Connection removed"
@@ -15542,12 +16242,13 @@ paths:
   /connection-attention:
     get:
       summary: "Count the connections that need attention"
-      description: "Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body."
+      description: "Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. While projects are on, it counts the connections of the project. The navigation badge reads it, and the connectionattention SSE topic streams the same body."
       operationId: "getConnectionAttention"
       tags:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connections that need attention"
@@ -15574,6 +16275,67 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ConnectionProviderListResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /cli-providers:
+    get:
+      summary: "List the built-in CLI providers"
+      description: "Lists the built-in CLIs that harness.run runs, each also a provider of agent.run (Spec 091), with what a step of each one takes: the model protocols and effort levels of its adapter, its built-in tools, and the keys of agent.run whose capability it has. The list is fixed for the build of the server, and the response reads no file. Needs a signed-in user."
+      operationId: "listCliProviders"
+      tags:
+        - "dags"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The built-in CLI providers"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CliProviderListResponse"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /model-choices:
+    get:
+      summary: "List the model choices of a step"
+      description: "Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, or of its workspace while projects are off, with the models of each one's stored catalog, the aliases of the consumer's CLI, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It reads the stored catalogs only and starts no read of a catalog, however old. No response holds key data or a base URL. A DAG that the project lacks or that the caller cannot see is refused with 404, and a dag that is not a DAG name, or a consumer that is neither chat.completion nor a CLI with an adapter, with 400. Needs the role that edits the DAG and reads the connections of its project."
+      operationId: "listModelChoices"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - name: dag
+          in: query
+          required: true
+          description: "The name of the DAG whose step picks a model."
+          schema:
+            type: string
+        - name: consumer
+          in: query
+          required: true
+          description: "What uses the connection: chat.completion, or the built-in CLI of an agent.run or harness.run step, which needs a model adapter (GET /cli-providers)."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The model choices"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelChoiceListResponse"
         default:
           $ref: "#/components/responses/ConnectionError"
 
@@ -15613,6 +16375,8 @@ paths:
       operationId: "startConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: false
         content:
@@ -15636,6 +16400,7 @@ paths:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionSession"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Session status"
@@ -15653,6 +16418,7 @@ paths:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionSession"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Session cancelled"
@@ -15670,6 +16436,8 @@ paths:
       operationId: "completeConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15693,6 +16461,8 @@ paths:
       operationId: "confirmConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15720,6 +16490,8 @@ paths:
       operationId: "fetchConnectionToken"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection connected"
@@ -15741,6 +16513,8 @@ paths:
       operationId: "importConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15764,10 +16538,12 @@ paths:
       - $ref: "#/components/parameters/RemoteNode"
     post:
       summary: "Test a connection"
-      description: "Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. Needs developer or above in the workspace."
+      description: "Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. Needs developer or above in the workspace."
       operationId: "testConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "One result per service"
@@ -15775,6 +16551,52 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ConnectionTestResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/models:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    get:
+      summary: "Read a model connection's model catalog"
+      description: "Returns the stored catalog and calls no provider. When its last good read is older than ai.models_refresh_hours (24 by default; 0 never), or missing, and no read of this server process failed in the last 60 seconds, a read starts in the background, and a later request returns its result. A connection that is not a model connection, or has no models URL, is refused with 400. Needs developer or above in the workspace."
+      operationId: "getConnectionModels"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
+      responses:
+        "200":
+          description: "The catalog"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelCatalog"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/models/reload:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Read a model connection's models now"
+      description: "Reads the models from the provider with the connection's key and returns the catalog it saved. A read in flight in this server process is joined instead; another server process that shares the data directory reads after it. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read, its waits included, ends within ai.models_timeout_sec and 5 seconds more, 25 seconds by default, and the request runs to its end even when the client leaves. A read that a rotation overtakes saves nothing and reads again with the new key. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited once, before the answer, with whether its read was good. Needs developer or above in the workspace."
+      operationId: "reloadConnectionModels"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
+      responses:
+        "200":
+          description: "The catalog after the read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelCatalog"
         default:
           $ref: "#/components/responses/ConnectionError"
 
@@ -15790,6 +16612,7 @@ paths:
       tags:
         - "connections"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: server
           in: query
           description: "The service whose tools to list. Omitted, every MCP service of the connection."
@@ -15822,6 +16645,8 @@ paths:
       operationId: "callConnectionTool"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15854,6 +16679,8 @@ paths:
       operationId: "answerConnectionToolCall"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -16387,6 +17214,15 @@ components:
         type: string
         minLength: 1
 
+    ServiceAccountId:
+      name: serviceAccountId
+      in: path
+      description: unique identifier of the service account
+      required: true
+      schema:
+        type: string
+        minLength: 1
+
     WebhookProfileTokenId:
       name: tokenId
       in: path
@@ -16442,6 +17278,14 @@ components:
       in: query
       description: "Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does."
       required: false
+      schema:
+        type: string
+
+    GitHubAccountID:
+      name: accountId
+      in: path
+      description: "A GitHub account's numeric ID, as listSyncGitHubAccounts returns it"
+      required: true
       schema:
         type: string
 
@@ -16682,7 +17526,7 @@ components:
     ConnectionWorkspace:
       name: workspace
       in: query
-      description: "The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name."
+      description: "The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it."
       required: false
       schema:
         type: string
@@ -17027,6 +17871,12 @@ components:
         workspace:
           type: string
           description: "Canonical workspace for filtering"
+        projectId:
+          type: string
+          description: "ID of the project the action was in, for an action in a project"
+        project:
+          type: string
+          description: "Name of that project when the action happened"
         credentialId:
           type: string
           description: "Credential ID used for the request"
@@ -18414,7 +19264,7 @@ components:
           description: "Short error message"
         details:
           type: object
-          description: "Additional error details"
+          description: "Additional error details. A 404 on a DAG path for a DAG that the addressed project lacks has projects, the names of the projects the caller can see that have a DAG of that name, when there is one."
       required:
         - code
         - message
@@ -19055,7 +19905,7 @@ components:
             - $ref: "#/components/schemas/NotificationSMTPOAuthSettingsInput"
         connection:
           type: boolean
-          description: "Experimental: needs experimental_connections. Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts."
+          description: "Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts."
         from:
           type: string
           description: "Default sender address for notification email channels"
@@ -20184,7 +21034,7 @@ components:
 
     HealthResponse:
       type: object
-      description: "Response object for the health check endpoint"
+      description: "Response object for the health check endpoint. instanceId, profileId, scheduler, activeScheduler, admission, and admissionReason describe the server process, and only a request on the local socket of the server, which the OS limits to its user, gets them"
       properties:
         status:
           type: string
@@ -20471,6 +21321,9 @@ components:
         workspace:
           type: string
           description: "Workspace the DAG belongs to, if any"
+        project:
+          type: string
+          description: "Project the DAG belongs to, while projects are on"
         via:
           type: string
           description: "The calendar the DAG names, when it uses this calendar through includes"
@@ -20799,6 +21652,7 @@ components:
         - "file"
         - "restart"
         - "backfill"
+        - "a2a"
 
     RestartPolicy:
       type: string
@@ -21456,6 +22310,9 @@ components:
           type: string
         value:
           type: string
+        link:
+          type: boolean
+          description: "True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation."
         truncated:
           type: boolean
           description: "True when the value was cut."
@@ -21770,6 +22627,35 @@ components:
         - since
         - readAt
         - changes
+
+    DAGRunNotices:
+      type: object
+      description: "The latest changes of root runs, the newest first"
+      properties:
+        changes:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/DAGRunNotice"
+      required:
+        - changes
+
+    DAGRunNotice:
+      type: object
+      description: "A change of a root run: queued, started, waiting for approval, or ended"
+      properties:
+        changedAt:
+          type: integer
+          format: int64
+          description: "When the server read the change, as Unix milliseconds. Each change has a later time than the one before it, also across restarts of the server while its clock does not go back."
+        run:
+          $ref: "#/components/schemas/DAGRunActivityRun"
+        workspace:
+          type: string
+          description: "The workspace of the run's DAG, from its `workspace` label; absent when the DAG has none"
+      required:
+        - changedAt
+        - run
 
     DAGRunChange:
       type: object
@@ -22619,6 +23505,17 @@ components:
           description: "Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run is in the step's workspace and failed on a connection that needs attention"
           items:
             type: string
+        mcpConnections:
+          type: array
+          description: "The connections of the step's mcp_servers in its latest attempt, in the order of mcp_servers"
+          items:
+            $ref: "#/components/schemas/NodeMCPConnection"
+        mcpCalls:
+          type: integer
+          description: "Calls of the MCP gateway in the step's latest attempt, refused calls included"
+        mcpRefused:
+          type: integer
+          description: "Calls of the step's latest attempt that the MCP gateway did not send to a server"
       required:
         - step
         - stdout
@@ -22756,6 +23653,28 @@ components:
         failure:
           type: string
           description: "Why the connection handed the step no token. Both values need the connection reconnected; needs_attention also sent connection.needs_attention"
+          enum:
+            - reconnect_required
+            - needs_attention
+      required:
+        - name
+
+    NodeMCPConnection:
+      type: object
+      description: "A connection of a step's mcp_servers"
+      properties:
+        name:
+          type: string
+          description: "Name of the connection"
+        account:
+          type: string
+          description: "Account the connection acts as, such as an email address; empty when unknown"
+        lastOutcome:
+          type: string
+          description: "Outcome of the latest call to the connection in the attempt: ok, or an error of the MCP gateway such as approval_required. Absent before a call"
+        failure:
+          type: string
+          description: "Why the connection failed the start of the attempt. Both values need the connection reconnected; needs_attention also sent connection.needs_attention"
           enum:
             - reconnect_required
             - needs_attention
@@ -22996,6 +23915,11 @@ components:
             - string
             - json
           description: "Output value type. JSON outputs must contain valid JSON text."
+        display:
+          type: string
+          enum:
+            - link
+          description: "Optional presentation hint for string value outputs only, not JSON or path outputs."
         path:
           type: string
           description: "Regular-file path published atomically by a build step"
@@ -24324,7 +25248,7 @@ components:
 
     WorkersListResponse:
       type: object
-      description: "Response object for listing distributed workers"
+      description: "Response object for listing distributed workers. errorReason says why no coordinator listed the workers, as no_coordinator when none is configured, running, or reachable. It is absent when one listed them, also when another failed."
       properties:
         workers:
           type: array
@@ -24336,6 +25260,8 @@ components:
           description: "List of errors encountered during the request"
           items:
             type: string
+        errorReason:
+          $ref: "#/components/schemas/WorkerAccessReason"
       required:
         - workers
         - errors
@@ -24508,7 +25434,7 @@ components:
     WorkerAccessReason:
       type: string
       description: |
-        Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
+        Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, or why no coordinator listed the workers, in the workers list's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
         - own_certificates: the coordinator uses peer.cert_file and peer.key_file, so it has no built-in CA.
         - ca_unavailable: the coordinator could not create or read its generated CA.
         - peer_token_missing: the server has no peer token. Set peer.token.
@@ -24727,6 +25653,9 @@ components:
           $ref: "#/components/schemas/DAGName"
         parentDagRunId:
           $ref: "#/components/schemas/DAGRunId"
+        project:
+          type: string
+          description: "The name of the project whose run the task runs. Set while projects are on; the list then leaves out the tasks of the projects the caller cannot see."
       required:
         - dagRunId
         - dagName
@@ -25121,6 +26050,18 @@ components:
       required:
         - username
         - password
+
+    DesktopAdministrators:
+      type: object
+      description: "The administrators that a desktop bind accepts"
+      properties:
+        usernames:
+          type: array
+          items:
+            type: string
+          description: "Usernames of the enabled administrators who sign in with a password"
+      required:
+        - usernames
 
     DesktopUserBinding:
       type: object
@@ -25536,6 +26477,8 @@ components:
           $ref: "#/components/schemas/WorkspaceAccess"
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
+        effectiveAccess:
+          $ref: "#/components/schemas/APIKeyAccess"
         allowedSurfaces:
           type: array
           minItems: 1
@@ -25543,7 +26486,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25582,6 +26525,13 @@ components:
           format: date-time
           nullable: true
           description: "Last authentication timestamp"
+        expiresAt:
+          type: string
+          format: date-time
+          description: "Time from which the key fails as an unknown key. Absent means the key never expires."
+        expired:
+          type: boolean
+          description: "True from expiresAt on. An expired key stays listed until it is deleted."
       required:
         - id
         - name
@@ -25593,6 +26543,20 @@ components:
         - createdAt
         - updatedAt
         - createdBy
+
+    APIKeyAccess:
+      type: object
+      description: "Access of a user's API key under its owner's current access: in the server, each workspace, and each project, the lower of the key's role and the owner's, and no role where either has none. Present only on a user's key whose owner exists, is enabled, and can be read."
+      properties:
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+      required:
+        - role
+        - workspaceAccess
 
     APIKeyResponse:
       type: object
@@ -25640,7 +26604,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25651,6 +26615,10 @@ components:
         serviceAccountName:
           type: string
           description: "Service-account display name when attributionClass is service_account"
+        expiresAt:
+          type: string
+          format: date-time
+          description: "Time from which the key fails. Must be in the future. Absent means the key never expires."
       required:
         - name
         - role
@@ -25696,7 +26664,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25707,6 +26675,196 @@ components:
         serviceAccountName:
           type: string
           description: "Service-account display name when attributionClass is service_account"
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
+
+    ServiceAccount:
+      type: object
+      description: "An identity that holds API keys. Its access applies to every request made with any of its keys."
+      properties:
+        id:
+          type: string
+          description: "Unique identifier. Never changes."
+        name:
+          type: string
+          description: "Unique name, ignoring case"
+        description:
+          type: string
+          description: "Purpose description"
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+        disabled:
+          type: boolean
+          description: "True stops every key of the account"
+        keyCount:
+          type: integer
+          description: "Number of keys the account holds"
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: "Latest use of any key of the account"
+        createdAt:
+          type: string
+          format: date-time
+          description: "Creation timestamp"
+        createdBy:
+          type: string
+          description: "Creator user ID"
+        updatedAt:
+          type: string
+          format: date-time
+          description: "Last update timestamp"
+      required:
+        - id
+        - name
+        - role
+        - workspaceAccess
+        - disabled
+        - keyCount
+        - createdAt
+        - createdBy
+        - updatedAt
+
+    ServiceAccountResponse:
+      type: object
+      description: "Service account response"
+      properties:
+        serviceAccount:
+          $ref: "#/components/schemas/ServiceAccount"
+      required:
+        - serviceAccount
+
+    ServiceAccountDetailsResponse:
+      type: object
+      description: "Service account with its keys"
+      properties:
+        serviceAccount:
+          $ref: "#/components/schemas/ServiceAccount"
+        apiKeys:
+          type: array
+          description: "Keys of the account, oldest first"
+          items:
+            $ref: "#/components/schemas/APIKey"
+      required:
+        - serviceAccount
+        - apiKeys
+
+    ServiceAccountsListResponse:
+      type: object
+      description: "List of service accounts"
+      properties:
+        serviceAccounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceAccount"
+      required:
+        - serviceAccounts
+
+    CreateServiceAccountRequest:
+      type: object
+      description: "Create service account request"
+      properties:
+        name:
+          type: string
+          description: "1 to 64 characters after trimming spaces. Unique, ignoring case."
+        description:
+          type: string
+          maxLength: 500
+          description: "Purpose description"
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+      required:
+        - name
+        - role
+
+    UpdateServiceAccountRequest:
+      type: object
+      description: "Update service account request. Fields left out stay as they are."
+      properties:
+        name:
+          type: string
+          description: "1 to 64 characters after trimming spaces. Unique, ignoring case."
+        description:
+          type: string
+          maxLength: 500
+          description: "New description"
+        role:
+          $ref: "#/components/schemas/UserRole"
+        workspaceAccess:
+          $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
+        disabled:
+          type: boolean
+          description: "True stops every key of the account; false restores them"
+
+    CreateServiceAccountKeyRequest:
+      type: object
+      description: "Create service account key request. The key runs as the account and has its access."
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: "Human-readable name, unique across all keys"
+        description:
+          type: string
+          maxLength: 500
+          description: "Purpose description"
+        allowedSurfaces:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: "Interfaces where this API key may be accepted"
+          items:
+            type: string
+            enum: [rest_api, mcp, a2a]
+        expiresAt:
+          type: string
+          format: date-time
+          description: "Time from which the key fails. Must be in the future. Absent means the key never expires."
+      required:
+        - name
+        - allowedSurfaces
+
+    UpdateServiceAccountKeyRequest:
+      type: object
+      description: "Update service account key request. Fields left out stay as they are."
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: "New name"
+        description:
+          type: string
+          maxLength: 500
+          description: "New description"
+        allowedSurfaces:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: "Interfaces where this API key may be accepted"
+          items:
+            type: string
+            enum: [rest_api, mcp, a2a]
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
 
     SuccessResponse:
       type: object
@@ -25748,6 +26906,8 @@ components:
         - doc-asset
         - file
         - calendar
+        - a2a-publishing
+        - skill
 
     SyncItem:
       type: object
@@ -26057,6 +27217,100 @@ components:
       required:
         - success
 
+    SyncGitHubAccounts:
+      type: object
+      required:
+        - cloudConnected
+        - accounts
+      properties:
+        cloudConnected:
+          type: boolean
+          description: "Whether the server is connected to Dagu Cloud"
+        consoleUrl:
+          type: string
+          description: "Dagu Console's page that links GitHub accounts to the workspace, present while the server is connected to Dagu Cloud"
+        installUrl:
+          type: string
+          description: "Dagu Console's address that starts linking a GitHub account to the workspace on GitHub, present while the server is connected to Dagu Cloud"
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncGitHubAccount"
+
+    SyncGitHubAccount:
+      type: object
+      required:
+        - accountId
+        - login
+        - status
+      properties:
+        accountId:
+          type: string
+          description: "The GitHub account's numeric ID"
+        login:
+          type: string
+        status:
+          type: string
+          enum:
+            - connected
+            - needs_reconnect
+        statusReason:
+          type: string
+        connection:
+          type: string
+          description: "The name of the project's connection to the account, if it has one"
+        configureUrl:
+          type: string
+          description: "GitHub's page where the account's owner chooses the repositories that Dagu Cloud's GitHub App reaches, when Dagu Cloud names it"
+
+    SyncGitHubRepositories:
+      type: object
+      required:
+        - repositories
+      properties:
+        repositories:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncGitHubRepository"
+
+    SyncGitHubRepository:
+      type: object
+      required:
+        - fullName
+        - url
+        - defaultBranch
+        - private
+      properties:
+        fullName:
+          type: string
+          description: "owner/name"
+        url:
+          type: string
+          description: "The HTTPS URL that git sync takes as its repository"
+        defaultBranch:
+          type: string
+        private:
+          type: boolean
+
+    SyncGitHubConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - write
+      properties:
+        write:
+          type: boolean
+          description: "Whether the connection must be able to push"
+
+    SyncGitHubConnection:
+      type: object
+      required:
+        - connection
+      properties:
+        connection:
+          type: string
+          description: "The name of the project's connection to the account"
+
     SyncAuthConfig:
       type: object
       description: "Git authentication configuration"
@@ -26066,16 +27320,20 @@ components:
           enum:
             - token
             - ssh
+            - connection
+        connection:
+          type: string
+          description: "For type connection: the name of the project's GitHub connection, whose tokens Dagu Cloud hands out for the repository, which is then https://github.com/owner/name."
         token:
           type: string
           description: "Personal access token (write-only). An empty string clears it."
           writeOnly: true
         sshKeyPath:
           type: string
-          description: "Path to SSH private key on the server. Only the default project's git sync reads a key file; another project takes sshKey."
+          description: "Path to SSH private key on the server, or to the public key (.pub) of a key that the server's ssh-agent holds. Only git_sync in config.yaml names a key file; an update takes sshKey, and refuses a key path."
         sshKey:
           type: string
-          description: "SSH private key in PEM form (write-only). An empty string clears it."
+          description: "SSH private key in PEM form (write-only). Unlike a key file, it never names a key in ssh-agent. An empty string clears it."
           writeOnly: true
         sshPassphrase:
           type: string
@@ -26149,6 +27407,13 @@ components:
           items:
             type: string
           description: "What a save that succeeded left undone, such as files of the default project that git_sync synced in a path the project took over and that could not be removed. Absent when there is none."
+        source:
+          type: string
+          x-go-type-skip-optional-pointer: true
+          enum:
+            - config
+            - settings
+          description: "Where the settings come from: config when git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set them, which the API then does not change; settings when the UI or API set them. Absent from a remote node older than the field, whose default project's settings come from its config.yaml."
       required:
         - enabled
 
@@ -26630,31 +27895,29 @@ components:
 
     ConnectionProviderName:
       type: string
+      description: "github is a GitHub account that Dagu Cloud holds; git sync adds it to a project."
       enum:
         - google
-        - microsoft
         - oauth2
         - mcp
         - model
+        - github
 
     OAuthClientType:
       type: string
-      description: "web for the server callback, desktop for loopback and paste, public for a client without a secret, and service_account for a service account key."
+      description: "web for the server callback, desktop for loopback and paste, and public for a client without a secret."
       enum:
         - web
         - desktop
         - public
-        - service_account
 
     OAuthApp:
       type: object
+      description: "An OAuth client, or, with provider model, a shared key: one model API key that connections in several projects use. A shared key has no kind, client type, client ID, or endpoints, and shows its key only as keySet and keyUpdatedAt."
       required:
         - id
         - name
         - provider
-        - kind
-        - clientId
-        - clientType
         - agent
         - pkce
         - status
@@ -26670,13 +27933,14 @@ components:
           $ref: "#/components/schemas/ConnectionProviderName"
         kind:
           type: string
-          description: "byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server."
+          description: "Absent for a shared key. byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server."
           enum:
             - byo
             - cimd
             - dcr
         clientId:
           type: string
+          description: "Absent for a shared key."
         clientType:
           $ref: "#/components/schemas/OAuthClientType"
         callbackUri:
@@ -26685,8 +27949,6 @@ components:
         agent:
           type: boolean
           description: "True when an admin attests that the client is set up for use by an AI-powered agent."
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26696,8 +27958,26 @@ components:
           $ref: "#/components/schemas/OAuthTokenAuth"
         authorizationParams:
           $ref: "#/components/schemas/OAuthAuthorizationParams"
+        preset:
+          type: string
+          description: "Shared key only: the preset ID, or custom."
+        protocols:
+          type: object
+          description: "Shared key only: each protocol the key serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it."
+          additionalProperties:
+            $ref: "#/components/schemas/ModelProtocol"
+        modelsUrl:
+          $ref: "#/components/schemas/ModelsUrl"
+        keySet:
+          type: boolean
+          description: "Shared key only: whether it holds a key. No response holds the key or a value derived from it."
+        keyUpdatedAt:
+          type: string
+          format: date-time
+          description: "Shared key only: when the key was set."
         status:
           type: string
+          description: "invalid for a shared key whose provider answered 401 to its key, until a rotation."
           enum:
             - ok
             - invalid
@@ -26764,12 +28044,12 @@ components:
           type: string
         provider:
           type: string
-          description: "An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes."
+          description: "An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes. A model app is a shared key, which takes preset, protocols, modelsUrl, and key, and none of the fields of a client. Its name is a connection name, since Share names its connections after it."
           enum:
             - google
-            - microsoft
             - oauth2
             - mcp
+            - model
         clientFile:
           type: string
           writeOnly: true
@@ -26783,8 +28063,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26794,6 +28072,20 @@ components:
           $ref: "#/components/schemas/OAuthTokenAuth"
         authorizationParams:
           $ref: "#/components/schemas/OAuthAuthorizationParams"
+        preset:
+          type: string
+          description: "Shared key only, and required: a preset ID, or custom."
+        protocols:
+          type: object
+          description: "Shared key only: the protocols the key serves. Defaults to every protocol of the preset with its defaults; custom names each."
+          additionalProperties:
+            $ref: "#/components/schemas/ModelProtocolRequest"
+        modelsUrl:
+          $ref: "#/components/schemas/ModelsUrlRequest"
+        key:
+          type: string
+          writeOnly: true
+          description: "Shared key only, and required: the API key. No response shows it."
 
     UpdateOAuthAppRequest:
       type: object
@@ -26811,8 +28103,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26821,6 +28111,58 @@ components:
           $ref: "#/components/schemas/OAuthTokenAuth"
         authorizationParams:
           $ref: "#/components/schemas/OAuthAuthorizationParams"
+        protocols:
+          type: object
+          description: "Shared key only: replaces the protocols the key serves."
+          additionalProperties:
+            $ref: "#/components/schemas/ModelProtocolRequest"
+        modelsUrl:
+          $ref: "#/components/schemas/ModelsUrlRequest"
+        key:
+          type: string
+          writeOnly: true
+          description: "Shared key only: rotates the key. A blank value keeps the stored one."
+
+    ShareOAuthAppRequest:
+      type: object
+      description: "Either projects or all."
+      additionalProperties: false
+      properties:
+        projects:
+          type: array
+          description: "The projects that get a connection on the shared key. While projects are off, workspaces, global for DAGs without a workspace label."
+          minItems: 1
+          items:
+            type: string
+        all:
+          type: boolean
+          description: "Shares the key with every project, and with each project created later. Only while projects are on."
+
+    OAuthAppShares:
+      type: object
+      required:
+        - all
+        - projects
+      properties:
+        all:
+          type: boolean
+          description: "The key is shared with every project, and with each project created later."
+        projects:
+          type: array
+          description: "The projects that have a connection on the key, sorted."
+          items:
+            type: string
+
+    ShareOAuthAppResponse:
+      type: object
+      required:
+        - projects
+      properties:
+        projects:
+          type: array
+          description: "The projects given whose connection on the shared key the request created."
+          items:
+            type: string
 
     ConnectionAccess:
       type: string
@@ -26864,7 +28206,6 @@ components:
         - workspace
         - provider
         - app
-        - grant
         - services
         - scopes
         - boundHosts
@@ -26879,22 +28220,39 @@ components:
           type: string
         workspace:
           type: string
-          description: "global for the connections of DAGs without a workspace label, otherwise the workspace name."
+          description: "global for the connections of DAGs without a workspace label, otherwise the workspace name. While projects are on, global for every connection of the project."
         provider:
           $ref: "#/components/schemas/ConnectionProviderName"
         app:
           type: string
-          description: "The ID of the OAuth app. Empty for a model connection."
+          description: "The ID of the OAuth app, or of the shared key of a model connection. Empty for a model connection with its own key or none, and for a static mcp connection."
+        sharedKey:
+          type: string
+          description: "model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect."
         grant:
           type: string
-          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model."
+          x-go-type-skip-optional-pointer: true
+          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. Absent for a github connection, whose grant Dagu Cloud holds."
           enum:
             - authorization_code
             - device_code
             - client_credentials
-            - service_account
             - api_key
             - none
+            - static
+        host:
+          type: string
+          description: "static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it."
+        tokenSet:
+          type: boolean
+          description: "static mcp only: whether the connection holds a token. No response holds the token or a value derived from it."
+        headers:
+          type: array
+          description: "static mcp only: the name of each header the connection sends. No response holds a value or a value derived from it."
+          items:
+            $ref: "#/components/schemas/ConnectionHeader"
+        catalog:
+          $ref: "#/components/schemas/ConnectionCatalogSummary"
         preset:
           type: string
           description: "model only: the preset ID, or custom."
@@ -26903,6 +28261,8 @@ components:
           description: "model only: each protocol the connection serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it."
           additionalProperties:
             $ref: "#/components/schemas/ModelProtocol"
+        modelsUrl:
+          $ref: "#/components/schemas/ModelsUrl"
         allowedModels:
           type: array
           description: "model only: the model IDs that requests may name. Empty allows every model."
@@ -26931,7 +28291,7 @@ components:
             type: string
         resource:
           type: string
-          description: "mcp only: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it."
+          description: "mcp only, and absent for a static mcp connection: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it."
         allowTokenExport:
           type: boolean
         status:
@@ -26958,6 +28318,10 @@ components:
         refreshedAt:
           type: string
           format: date-time
+        generation:
+          type: integer
+          format: int64
+          description: "Increases each time the connection's credential is replaced, as by a connect, a reconnect, or a rotation. Absent before the connection has a credential."
         createdAt:
           type: string
           format: date-time
@@ -26965,11 +28329,41 @@ components:
           type: string
           format: date-time
 
+    ConnectionCatalogSummary:
+      type: object
+      description: "mcp only, in GET /connections, for developer or above in the workspace: the tool catalog that GET /connections/{name}/tools serves, as stored for the connection's current credential. It is read without a request to the MCP server."
+      properties:
+        toolCount:
+          type: integer
+          description: "The number of tools of the stored catalog. Absent when none is stored, as before the first listing or after a rotation."
+        listedAt:
+          type: string
+          format: date-time
+          description: "When the stored catalog was listed."
+        error:
+          type: string
+          description: "Why the last listing of the catalog failed, while this server process holds the failure, for 30 seconds: a fixed text of the outcome for a static connection, and one fixed text for an OAuth connection, which holds no text of the server."
+
+    ConnectionHeader:
+      type: object
+      required:
+        - name
+        - updatedAt
+      properties:
+        name:
+          type: string
+          description: "The header's name, in lower case."
+        updatedAt:
+          type: string
+          format: date-time
+          description: "When the connection's values were last set."
+
     ModelAuth:
       type: string
-      description: "The header that carries a model connection's key: x-api-key, or Authorization with bearer."
+      description: "The header that carries a model connection's key: x-api-key, x-goog-api-key, or Authorization with bearer."
       enum:
         - x-api-key
+        - x-goog-api-key
         - bearer
 
     ModelProtocol:
@@ -26993,6 +28387,83 @@ components:
           description: "Defaults to the preset's base URL. https with no user information, query, or fragment; a local-model preset and custom also take http."
         auth:
           $ref: "#/components/schemas/ModelAuth"
+
+    ModelsUrl:
+      type: object
+      description: "custom only: the models URL, absent when the connection has none, so it has no catalog. The rest of the URL can hold a secret, so no response shows it."
+      required:
+        - origin
+        - protocol
+      properties:
+        origin:
+          type: string
+          description: "The scheme and host of the models URL."
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+
+    ModelsUrlRequest:
+      type: object
+      description: "custom only: where a read of the models goes, and the protocol of the connection whose auth and response form the read uses. Without one, the connection has no catalog. On a change it replaces the stored one, and a blank url removes it; omitted, the stored one stays. A new or changed URL of a connection that holds a key needs key in the same request. The protocol must be one that the connection serves, also after a change of protocols."
+      additionalProperties: false
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          description: "https, or http, with no user information, query, or fragment. Only its origin is shown back, since the rest can hold a secret."
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+
+    ModelCatalog:
+      type: object
+      description: "The models that a model connection's provider lists. It holds no secret."
+      required:
+        - models
+        - truncated
+      properties:
+        models:
+          type: array
+          description: "The models of the last good read, in the provider's order. Empty before one."
+          items:
+            $ref: "#/components/schemas/CatalogModel"
+        truncated:
+          type: boolean
+          description: "True when the last good read stopped at 5000 models or 10 pages."
+        refreshedAt:
+          type: string
+          format: date-time
+          description: "When the last good read ended. Absent before one."
+        error:
+          type: string
+          description: "Why the last read failed. Absent when it succeeded."
+        errorAt:
+          type: string
+          format: date-time
+          description: "When the failed read of error ended."
+
+    CatalogModel:
+      type: object
+      required:
+        - id
+        - efforts
+      properties:
+        id:
+          type: string
+          description: "The model ID as the provider gives it."
+        displayName:
+          type: string
+          description: "The provider's name for people. Absent when it gives none."
+        efforts:
+          type: array
+          description: "The effort levels the model supports, from the lowest. Empty when the provider gives none, as an OpenAI catalog does."
+          items:
+            type: string
+            enum:
+              - low
+              - medium
+              - high
+              - xhigh
+              - max
 
     ConnectionAttention:
       type: object
@@ -27088,17 +28559,20 @@ components:
           description: "Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit."
         provider:
           type: string
-          description: "Only model, which makes a model connection with no app. Other connections take the provider of their app."
+          description: "model, which makes a model connection with no app, or mcp, only with the grant static. Other connections take the provider of their app."
           enum:
             - model
+            - mcp
         preset:
           type: string
           description: "model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes."
         protocols:
           type: object
-          description: "model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, or openai-responses. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any."
+          description: "model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, openai-responses, or gemini-generate-content. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any."
           additionalProperties:
             $ref: "#/components/schemas/ModelProtocolRequest"
+        modelsUrl:
+          $ref: "#/components/schemas/ModelsUrlRequest"
         allowedModels:
           type: array
           description: "model only: the model IDs that requests may name, matched exactly. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character."
@@ -27110,10 +28584,20 @@ components:
           description: "model only: the API key, required for the api_key grant and refused for none. It is stored encrypted and never returned. At most 8192 bytes of UTF-8 with no control character."
         app:
           type: string
-          description: "The ID of the OAuth app. The connection takes its provider. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone."
+          description: "The ID of the OAuth app. The connection takes its provider. A shared key, an app of the provider model, is refused: only its Share attaches it to a project. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone."
         resource:
           type: string
-          description: "The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs."
+          description: "The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. With the grant static, it may have a query, and it is stored encrypted, since past its host it can hold a secret; no response shows more than its host."
+        token:
+          type: string
+          writeOnly: true
+          description: "static mcp only: a token sent as authorization Bearer, stored encrypted and never returned. Blank is no token. Not taken with a header authorization. At most 8192 bytes of UTF-8 with no control character."
+        headers:
+          type: object
+          writeOnly: true
+          description: "static mcp only: at most 16 headers, each a name and a write-only value, stored encrypted and never returned. A name matches ^[A-Za-z][A-Za-z0-9-]{0,63}$, is kept in lower case, differs from the others by more than case, and is not host, content-length, content-type, accept, accept-encoding, content-encoding, mcp-session-id, mcp-protocol-version, or a hop-by-hop header. A value is not empty, has no control character, and has at most 8192 bytes."
+          additionalProperties:
+            type: string
         client:
           type: string
           description: "With resource and without app: the kind of client to use. cimd uses this server's Client ID Metadata Document, which the authorization server must be able to fetch from this server's public URL. dcr registers a client for this connection alone (RFC 7591). Omitted, the server picks cimd when the authorization server takes it and this server has a public HTTPS URL, else dcr."
@@ -27122,13 +28606,14 @@ components:
             - dcr
         grant:
           type: string
-          description: "Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key."
+          description: "Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key. static makes an mcp connection with resource and a fixed token, headers, or neither, and no app; the create lists its tools at once, which sets connected, or pending with the error."
           enum:
             - authorization_code
             - device_code
             - client_credentials
             - api_key
             - none
+            - static
         services:
           type: array
           x-go-type-skip-optional-pointer: true
@@ -27204,6 +28689,8 @@ components:
           description: "model only: the full set of protocols the connection serves from now on; a protocol left out is removed. Omitted, the stored protocols stay. An entry without baseUrl or auth takes the preset's default, not the stored value, so an auth-only change of a protocol with a custom base URL repeats that URL. An empty map resets the connection to every protocol of the preset, with the preset's defaults. A new or changed base URL of a connection that holds a key needs key in the same request."
           additionalProperties:
             $ref: "#/components/schemas/ModelProtocolRequest"
+        modelsUrl:
+          $ref: "#/components/schemas/ModelsUrlRequest"
         allowedModels:
           type: array
           description: "model only: replaces the allowed model IDs. Empty allows every model."
@@ -27213,6 +28700,19 @@ components:
           type: string
           writeOnly: true
           description: "model only: a new API key, which replaces the stored one and sets the status connected. Blank keeps the stored key."
+        resource:
+          type: string
+          description: "static mcp only: a new URL of the MCP server. On a connection that holds a token or headers, a new URL needs token or headers in the same request."
+        token:
+          type: string
+          writeOnly: true
+          description: "static mcp only: with headers, the whole new set of values, which replaces the stored set and lists the tools again; a value the new set lacks is deleted. A blank token alone keeps the stored values, as a blank secret does on every PATCH; to remove the token, send headers, or an empty headers object for no values. Rules as on create."
+        headers:
+          type: object
+          writeOnly: true
+          description: "static mcp only: with token, the whole new set of values; an empty object, without token, removes every value. Rules as on create."
+          additionalProperties:
+            type: string
         services:
           type: array
           items:
@@ -27323,6 +28823,245 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConnectionPreset"
+        modelPresets:
+          type: array
+          description: "model only: the presets a create request's preset takes, in the order a client offers them, custom last."
+          items:
+            $ref: "#/components/schemas/ModelPreset"
+
+    ModelPreset:
+      type: object
+      required:
+        - name
+        - local
+        - protocols
+      properties:
+        name:
+          type: string
+        local:
+          type: boolean
+          description: "True for a local-model preset, which takes http base URLs and the grant none. custom also takes http base URLs."
+        protocols:
+          type: array
+          description: "The protocols the preset serves, each with its defaults. A connection may leave some out, and takes no other. custom serves every protocol and has no defaults."
+          items:
+            $ref: "#/components/schemas/ModelPresetProtocol"
+
+    ModelPresetProtocol:
+      type: object
+      required:
+        - protocol
+        - hasModelsUrl
+      properties:
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+        baseUrl:
+          type: string
+          description: "The default base URL. Absent when the person gives one."
+        auth:
+          $ref: "#/components/schemas/ModelAuth"
+        hasModelsUrl:
+          type: boolean
+          description: "True for the protocol whose base URL and auth a read of the models uses. A connection that leaves it out has no models URL. At most one protocol of a preset has one."
+
+    ModelProtocolName:
+      type: string
+      description: "The form of a model API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, or the Gemini API's generateContent."
+      enum:
+        - anthropic-messages
+        - openai-chat
+        - openai-responses
+        - gemini-generate-content
+
+    EffortLevel:
+      type: string
+      description: "An effort level of a model step, from low to max."
+      enum:
+        - low
+        - medium
+        - high
+        - xhigh
+        - max
+
+    CliProviderListResponse:
+      type: object
+      required:
+        - providers
+      properties:
+        providers:
+          type: array
+          description: "The built-in CLIs, sorted by name."
+          items:
+            $ref: "#/components/schemas/CliProvider"
+
+    CliProvider:
+      type: object
+      description: "A built-in CLI of harness.run, which is also a provider of agent.run (Spec 091)."
+      required:
+        - name
+        - binary
+        - agentRun
+        - protocols
+        - agentRunKeys
+        - builtinTools
+      properties:
+        name:
+          type: string
+          description: "The provider name that a step gives the CLI."
+        binary:
+          type: string
+          description: "The program that a step of the CLI runs."
+        agentRun:
+          $ref: "#/components/schemas/CliAgentRun"
+        protocols:
+          type: array
+          description: "The protocols that the model adapter of the CLI accepts, in the order it prefers them (Spec 093 \"Choosing the Protocol\"). Empty for a CLI with no adapter, which runs on its own sign-in."
+          items:
+            $ref: "#/components/schemas/CliProtocol"
+        agentRunKeys:
+          type: array
+          description: "The keys of an agent.run step that need a capability of the provider and that the CLI has (Spec 091 \"Capabilities\"): keys of with, and the step key output_schema. mcp_servers is among them when the CLI reaches the MCP gateway."
+          items:
+            type: string
+        builtinTools:
+          type: array
+          description: "The built-in tools that an agent.run step of the CLI can turn on, in the order read, write, edit, search, shell (Spec 091 \"Built-in tools\"). Empty for a CLI that has none, or that cannot turn its own tools off."
+          items:
+            $ref: "#/components/schemas/CliBuiltinTool"
+
+    CliAgentRun:
+      type: string
+      description: "How agent.run runs the CLI: driven, as its section of Spec 091 states, or as a text agent, whose stdout is the result."
+      enum:
+        - driven
+        - text
+
+    CliProtocol:
+      type: object
+      required:
+        - protocol
+        - efforts
+      properties:
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+        efforts:
+          type: array
+          description: "The effort levels that the CLI accepts on a model connection of this protocol, from the lowest. Empty for a CLI that takes none."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
+
+    CliBuiltinTool:
+      type: object
+      required:
+        - name
+        - together
+      properties:
+        name:
+          $ref: "#/components/schemas/BuiltinToolName"
+        together:
+          type: array
+          description: "The other tools that the CLI turns on only together with this one, so a step that names this tool names them too."
+          items:
+            $ref: "#/components/schemas/BuiltinToolName"
+
+    BuiltinToolName:
+      type: string
+      description: "A built-in tool of an agent.run step (Spec 090 \"The builtin category\")."
+      enum:
+        - read
+        - write
+        - edit
+        - search
+        - shell
+
+    ModelChoiceListResponse:
+      type: object
+      required:
+        - efforts
+        - aliases
+        - connections
+      properties:
+        llmConnection:
+          type: string
+          description: "The connection that the DAG's llm block names, from the DAG or the project's base config. Absent when it names none."
+        llmModel:
+          type: string
+          description: "The model of the llm block when it names one model and llmConnection. Absent otherwise."
+        efforts:
+          type: array
+          description: "The effort levels the consumer accepts on any of its protocols, from the lowest, as validation checks a step whose connection it does not read. A connection that the step can use lists those of its protocol. Empty for chat.completion, which takes thinking instead."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
+        aliases:
+          type: array
+          description: "The model aliases that the CLI's adapter lists, such as sonnet for claude. A step's model takes one, which passes to the CLI unchanged. Empty for chat.completion and for a CLI without aliases."
+          items:
+            type: string
+        connections:
+          type: array
+          description: "The model connections, ordered by name."
+          items:
+            $ref: "#/components/schemas/ModelChoice"
+
+    ModelChoice:
+      type: object
+      required:
+        - name
+        - preset
+        - allowedModels
+        - efforts
+        - models
+        - truncated
+      properties:
+        name:
+          type: string
+        preset:
+          type: string
+        protocol:
+          $ref: "#/components/schemas/ModelProtocolName"
+        disabledReason:
+          type: string
+          description: "Why the step cannot use the connection, such as a protocol_mismatch. Absent when it can, and then protocol is the protocol it uses."
+        allowedModels:
+          type: array
+          description: "The model IDs that requests may name. Empty allows every model."
+          items:
+            type: string
+        efforts:
+          type: array
+          description: "The effort levels that the consumer accepts on protocol, from the lowest. Empty when the step cannot use the connection, and for chat.completion."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
+        models:
+          type: array
+          description: "The models of the stored catalog, in the provider's order. Empty for a connection with no models URL, or before a good read."
+          items:
+            $ref: "#/components/schemas/ModelChoiceModel"
+        truncated:
+          type: boolean
+          description: "True when the catalog's last good read stopped at its limit, so models may lack a model the provider serves."
+        refreshedAt:
+          type: string
+          format: date-time
+          description: "When the catalog's last good read ended. Absent before one."
+
+    ModelChoiceModel:
+      type: object
+      required:
+        - id
+        - efforts
+      properties:
+        id:
+          type: string
+          description: "The model ID, which a step's model takes."
+        displayName:
+          type: string
+          description: "The provider's name for people. Absent when it gives none."
+        efforts:
+          type: array
+          description: "The effort levels that both the consumer, on the protocol of the connection, and the model accept, from the lowest. The consumer's levels when the catalog gives none for the model."
+          items:
+            $ref: "#/components/schemas/EffortLevel"
 
     ConnectionProviderListResponse:
       type: object
@@ -27929,7 +29668,7 @@ components:
       properties:
         keyPath:
           type: string
-          description: "Path of the private key, read on the host that opens the connection"
+          description: "Path of the private key, or of the public key of a key that ssh-agent holds, read on the host that opens the connection"
         keySecret:
           type: string
           description: "Secret reference of the private key"
@@ -28620,7 +30359,7 @@ components:
             $ref: "#/components/schemas/MigrationReportProject"
         moves:
           type: array
-          description: "The paths of the default project's state that moved"
+          description: "The paths of v2's state that moved into projects"
           items:
             $ref: "#/components/schemas/MigrationReportMove"
         attention:
@@ -28642,6 +30381,10 @@ components:
         - logDir
         - artifactDir
         - runWorkDir
+        - secrets
+        - profileDefaults
+        - notificationRoutes
+        - incidentPolicies
       properties:
         name:
           type: string
@@ -28676,6 +30419,18 @@ components:
         runWorkDir:
           type: string
           description: "The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        secrets:
+          type: integer
+          description: "The number of the workspace's own secrets that moved into the project"
+        profileDefaults:
+          type: integer
+          description: "The number of the workspace's own profile defaults that moved into the project"
+        notificationRoutes:
+          type: integer
+          description: "The number of the workspace's own notification routes that moved into the project"
+        incidentPolicies:
+          type: integer
+          description: "The number of the workspace's own incident policies that moved into the project"
 
     MigrationReportMove:
       type: object
@@ -28692,6 +30447,9 @@ components:
           description: "The directories in from that stayed where they were, such as the admin logs in the log directory"
           items:
             type: string
+        note:
+          type: string
+          description: "What happened to the entries after the move, as when those of each workspace moved on to its project"
 
     MigrationAttentionGroup:
       type: object

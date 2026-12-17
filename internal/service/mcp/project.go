@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -340,7 +340,7 @@ var readProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type": "string",
 		"description": projectFieldDescription + " dag_search and wiki_search without project search every project you can see, and each result names its project. " +
-			"Not taken by references, reference, workbook, connections, and connection.",
+			"Not taken by references, reference, and workbook.",
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
@@ -348,7 +348,7 @@ var readProjectFields = map[string]any{
 	},
 	readFieldWorkspace: map[string]any{
 		"type":        "string",
-		"description": "For connections and connection: global (when omitted) or a workspace name; default is not accepted. Wiki and DAG search targets take project instead.",
+		"description": "Not used while projects are on: Wiki, DAG search, and connection targets take project instead.",
 	},
 }
 
@@ -362,8 +362,8 @@ var changeProjectFields = map[string]any{
 	changeFieldWorkspace: nil,
 	changeFieldType: map[string]any{
 		"type":        "string",
-		"enum":        []string{changeTypeUpsertDAG, changeTypeRenameDAG, changeTypeDeleteDAG, changeTypeSetDAGProfile, changeTypeClearDAGProfile, changeTypeUpsertWikiPage, changeTypeRenameWikiPage, changeTypeDeleteWikiPage},
-		"description": "Change type. Defaults to upsert_dag. mode, type, and project are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. Any other field is rejected for that change type.",
+		"enum":        []string{changeTypeUpsertDAG, changeTypeRenameDAG, changeTypeDeleteDAG, changeTypeSetDAGProfile, changeTypeClearDAGProfile, changeTypeUpsertWikiPage, changeTypeRenameWikiPage, changeTypeDeleteWikiPage, changeTypeUpsertSkill, changeTypeDeleteSkill, changeTypeUpsertSkillFile, changeTypeDeleteSkillFile},
+		"description": "Change type. Defaults to upsert_dag. mode, type, and project are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type.",
 	},
 }
 
@@ -413,10 +413,10 @@ func projectsToolDescription(projects bool, tool string) string {
 	}
 	switch tool {
 	case toolRead:
-		return " Projects are on: DAGs, runs, and Wiki pages belong to a project. Pass project to read one; it defaults to default. " +
+		return " Projects are on: DAGs, runs, Wiki pages, and skills belong to a project. Pass project to read one; it defaults to default. " +
 			"dag_search and wiki_search without project search every project you can see. Wiki URIs are dagu://wiki/{project}/{path}, and DAG and run URIs take ?project=<name>."
 	case toolChange:
-		return " Projects are on: each change addresses the DAGs or Wiki of project, which defaults to default."
+		return " Projects are on: each change addresses the DAGs, Wiki, or skills of project, which defaults to default."
 	default:
 		return " Projects are on: each action addresses the DAGs and runs of project, which defaults to default."
 	}
@@ -438,12 +438,12 @@ const projectsReferenceText = `
 
 Projects:
 
-Projects are on. DAGs, runs, and Wiki pages belong to a project, and the fields below override what this reference says about workspace for them.
+Projects are on. DAGs, runs, Wiki pages, and skills belong to a project, and the fields below override what this reference says about workspace for them.
 
-- project: a project name, matched without regard to case. Defaults to default. A project you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, connections, and connection; dagu_change for every change type; dagu_execute for every action except add_worker.
+- project: a project name, matched without regard to case. Defaults to default. A project you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, and workbook; dagu_change for every change type; dagu_execute for every action except add_worker.
 - library: true addresses the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
 - dag_search and wiki_search without project search every project you can see, a few at a time, in project name order; each result names its project. With project, they search that project alone. A cursor continues only the search that made it.
-- workspace does not apply to Wiki targets, Wiki changes, or dag_search. A page of a v2 workspace in the default project is addressed by its path, such as ops/runbook.
+- workspace does not apply to Wiki targets, Wiki changes, dag_search, connections, or connection. A project owns its connections. A page of a v2 workspace in the default project is addressed by its path, such as ops/runbook.
 - Wiki URIs are dagu://wiki/{project} and dagu://wiki/{project}/{path}; dagu://wiki lists the default project's Wiki. DAG and run URIs name their project with ?project=<name>, and library=true for library DAGs. Every URI a result returns carries them, so it reads back the same project.
 - A DAG the project lacks is not found, and the error names the projects you can see that have a DAG of that name.
 `

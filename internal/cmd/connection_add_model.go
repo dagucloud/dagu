@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -58,10 +58,11 @@ use without seeing it.
 --preset names the provider. The connection serves every protocol of the
 preset with the preset's base URL and auth form. --base-url and --auth,
 each PROTOCOL=VALUE and repeated, set a protocol's base URL or auth form,
-x-api-key or bearer. Once either names a protocol, the connection serves
-only the protocols they name, and each takes the preset's default for
-what is not set. The protocols are anthropic-messages, openai-chat, and
-openai-responses.
+x-api-key, x-goog-api-key, or bearer. Once either names a protocol, the
+connection serves only the protocols they name, and each takes the
+preset's default for what is not set. The protocols are
+anthropic-messages, openai-chat, openai-responses, and
+gemini-generate-content.
 
 The key is read from the first line of stdin with --key-stdin, or asked
 for without echo on a terminal. No flag takes the key as a value. --no-key
@@ -121,7 +122,8 @@ func modelAddRequestOf(ctx *Context, args []string) (modelAddRequest, error) {
 	for protocol, form := range auths {
 		auth := api.ModelAuth(strings.TrimSpace(form))
 		if !auth.Valid() {
-			return req, fmt.Errorf("--%s %s: the form must be %s or %s", connectionAuthFlag.name, protocol, api.ModelAuthXApiKey, api.ModelAuthBearer)
+			return req, fmt.Errorf("--%s %s: the form must be %s, %s, or %s", connectionAuthFlag.name, protocol,
+				api.ModelAuthXApiKey, api.ModelAuthXGoogApiKey, api.ModelAuthBearer)
 		}
 		req.auths[protocol] = auth
 	}
@@ -186,7 +188,7 @@ func (c *connectionCLI) addModel(ctx context.Context, req modelAddRequest) error
 		}
 		body.Grant, body.Key = new(api.CreateConnectionRequestGrantApiKey), &key
 	}
-	conn, err := c.client.createConnection(ctx, c.workspace, body)
+	conn, err := c.client.createConnection(ctx, c.owner, body)
 	if err != nil {
 		return err
 	}
@@ -245,12 +247,16 @@ func allowedModels(conn *api.Connection) string {
 	return strings.Join(*conn.AllowedModels, ", ")
 }
 
-// modelKeyState says whether a model connection holds a key, and when it
-// was set.
+// modelKeyState says whether a model connection holds a key, or uses a
+// shared key, and when it was set.
 func modelKeyState(conn *api.Connection) string {
 	switch {
 	case conn.Grant == api.ConnectionGrantNone:
 		return "none, for a local model"
+	case conn.SharedKey != nil && conn.KeyUpdatedAt != nil:
+		return fmt.Sprintf("shared key %s, set at %s", *conn.SharedKey, formatConnectionTime(conn.KeyUpdatedAt))
+	case conn.SharedKey != nil:
+		return "shared key " + *conn.SharedKey
 	case conn.KeySet == nil || !*conn.KeySet:
 		return "not set"
 	case conn.KeyUpdatedAt == nil:

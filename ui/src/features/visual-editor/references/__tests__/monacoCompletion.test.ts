@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -411,6 +411,10 @@ describe('computeReferenceCompletions', () => {
       ['step timeout', 'steps:\n  - timeout_sec: ${\n    run: a\n'],
       ['handler name', 'handler_on:\n  exit:\n    name: ${\n    run: a\n'],
       ['output name', 'steps:\n  - run: a\n    outputs:\n      - name: ${\n'],
+      [
+        'output display',
+        'steps:\n  - run: a\n    outputs:\n      - name: a\n        display: ${\n',
+      ],
       [
         'foreach alias',
         'steps:\n  - foreach:\n      as: ${\n      items: [a]\n',

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -365,17 +365,24 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 	return labels, err
 }
 
-// v2Workspaces returns the names of the v2 workspaces, sorted.
+// v2Workspaces returns the names of the v2 workspaces, sorted, and none
+// when their directory cannot be read.
 func v2Workspaces(ctx context.Context, cfg *config.Config) ([]string, error) {
 	if cfg.Paths.WorkspacesDir == "" {
 		return nil, nil
 	}
+	var list []*workspace.Workspace
 	store, err := persisfile.NewServerStores(cfg).WorkspaceStore()
-	if err != nil {
-		return nil, fmt.Errorf("read the workspaces: %w", err)
+	if err == nil {
+		list, err = store.List(ctx)
 	}
-	list, err := store.List(ctx)
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		// v2 ran as this user, so it could not read them either.
+		logger.Warn(ctx, "Migrating without the v2 workspaces, whose directory cannot be read",
+			tag.Dir(cfg.Paths.WorkspacesDir), tag.Error(err))
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("read the workspaces: %w", err)
 	}
 	names := make([]string, 0, len(list))
@@ -591,8 +598,8 @@ func rawLabels(raw any) [][2]string {
 }
 
 // registerWorkspaces registers the project of plan for each workspace, with
-// the records of its DAGs and files, and records it in each of its state
-// directories.
+// the records of its DAGs and files, makes its DAG directory where it can, and
+// records it in each of its state directories.
 func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspacePlan) error {
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	fileOwner := fileStateOwners(plan.dags)
@@ -616,6 +623,15 @@ func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspaceP
 		paths, err := cfg.ProjectPaths(p.Name)
 		if err != nil {
 			return err
+		}
+		// As a created project does, it gets its DAG directory, so DAGs can
+		// be added to it and it is not missing without a file in place. Its
+		// files run in place without it, so a directory that cannot be made
+		// does not stop the upgrade.
+		if err := fileutil.MkdirAll(paths.DAGsDir, dirPerm); err != nil {
+			logger.Warn(ctx, "Could not make the DAG directory of a project made from a workspace; "+
+				"its files still run in place, and DAGs can be added to it once the directory exists",
+				tag.Name(p.Name), tag.Dir(paths.DAGsDir), tag.Error(err))
 		}
 		for _, dir := range paths.RecordDirs {
 			if err := projectrecord.Write(dir, projectrecord.Record{ID: p.ID, Name: p.Name}); err != nil {

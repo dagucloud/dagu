@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -410,16 +410,53 @@ func TestProjectWikiInDAGDirectory(t *testing.T) {
 	assert.Equal(t, []string{"home"}, flatIDs(t, f.defaultWiki(t)))
 }
 
+// A project without its DAG directory, such as a missing one, has a wiki
+// with no pages, so its wiki page and searches of every project answer. A
+// write fails rather than make the directory again.
 func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
 	weather, err := f.registry.Create(t.Context(), project.CreateInput{Name: "weather"})
 	require.NoError(t, err)
+	store := f.wikis.projectStore(weather)
+	ctx := t.Context()
 
-	_, err = f.wikis.storeOf(t.Context(), weather)
-	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.Empty(t, flatIDs(t, store))
+	tree, err := store.List(ctx, wiki.ListPagesOptions{Page: 1, PerPage: 100})
+	require.NoError(t, err)
+	assert.Empty(t, tree.Items)
+	found, err := store.SearchCursor(ctx, wiki.SearchPagesOptions{Query: "needle", Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, found.Items)
+	_, err = store.Get(ctx, "home")
+	assert.ErrorIs(t, err, wiki.ErrPageNotFound)
+
+	require.ErrorIs(t, store.Create(ctx, "home", "text"), os.ErrNotExist)
 	assert.NoDirExists(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather"))
+}
+
+// A project whose DAG directory goes away after its wiki was opened, as
+// when it is renamed while the server runs, has no pages either, and a
+// write does not make the directory again.
+func TestProjectWikiAfterDAGDirectoryGoes(t *testing.T) {
+	t.Parallel()
+
+	f := newWikiFixture(t)
+	weather, err := f.registry.Create(t.Context(), project.CreateInput{Name: "weather"})
+	require.NoError(t, err)
+	dir := filepath.Join(f.cfg.Paths.ProjectsDir, "weather")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	store := f.wikis.projectStore(weather)
+	ctx := t.Context()
+	require.NoError(t, store.Create(ctx, "forecast", "text"))
+	require.NoError(t, os.RemoveAll(dir))
+
+	assert.Empty(t, flatIDs(t, store))
+	_, err = store.Get(ctx, "forecast")
+	assert.ErrorIs(t, err, wiki.ErrPageNotFound)
+	require.ErrorIs(t, store.Create(ctx, "home", "text"), os.ErrNotExist)
+	assert.NoDirExists(t, dir)
 }
 
 // TestWikiLinksResolveInPageProject links home in the default project to
@@ -589,7 +626,7 @@ func TestDeleteRemovesWikiHistory(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md")))
 
 	lifecycle := newProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg), f.registry, f.wikis, nil, nil)
-	_, err := lifecycle.Delete(ctx, "ops", nil)
+	_, _, err := lifecycle.Delete(ctx, "ops", nil)
 	require.NoError(t, err)
 
 	f.wikis.checkedAt = time.Time{}
@@ -617,7 +654,7 @@ func TestCLIDeleteSettlesHistoryWithoutWikiDir(t *testing.T) {
 
 	lifecycle, err := NewProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg))
 	require.NoError(t, err)
-	_, err = lifecycle.Delete(ctx, "ops", nil)
+	_, _, err = lifecycle.Delete(ctx, "ops", nil)
 	require.NoError(t, err)
 
 	shared, err := newWikiStore(f.cfg)
@@ -642,7 +679,7 @@ func TestCLIDeleteChecksWikiMadeLater(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "ops"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md"), []byte("v1"), 0o600))
 
-	_, err = lifecycle.Delete(ctx, "ops", nil)
+	_, _, err = lifecycle.Delete(ctx, "ops", nil)
 	require.ErrorIs(t, err, project.ErrDeleteRefused)
 }
 

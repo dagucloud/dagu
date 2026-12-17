@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agenttools
@@ -19,18 +19,36 @@ import (
 // tool load_skill when the step has a skill. It returns nil when the step
 // offers no tool and no skill.
 func BuildToolRegistry(ctx context.Context, cfg *ir.LLMConfig) (*ToolRegistry, error) {
+	return buildToolRegistry(ctx, cfg, EntryPath, false)
+}
+
+// BuildAgentToolRegistry builds the effective catalog of the tool bridge of an
+// agent.run step from the entries of its key dags, with the tools load_skill
+// and read_skill_file for skills, the skills that the bridge serves. The
+// limits come from the configuration. Each tool DAG also gets the checks of a
+// tool DAG of agent.run. It returns nil when the step has no entry and no
+// such skill.
+func BuildAgentToolRegistry(ctx context.Context, entries []ir.ToolEntry, skills []ir.SkillEntry) (*ToolRegistry, error) {
+	return buildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: entries, Skills: skills}, func(_ ir.ToolEntry, index int) string {
+		return fmt.Sprintf("with.dags[%d]", index)
+	}, true)
+}
+
+// buildToolRegistry builds a catalog whose errors name each entry by path.
+func buildToolRegistry(ctx context.Context, cfg *ir.LLMConfig, path func(ir.ToolEntry, int) string, agent bool) (*ToolRegistry, error) {
 	if cfg == nil || (!cfg.HasTools() && !cfg.HasSkills()) {
 		return nil, nil
 	}
 	b := &catalogBuilder{
-		ctx: ctx,
+		ctx:   ctx,
+		agent: agent,
 		registry: &ToolRegistry{
 			tools:    make(map[string]*toolInfo),
 			dagNames: make(map[string]string),
 		},
 	}
 	for i, entry := range cfg.ToolEntries {
-		if err := b.add(entry, EntryPath(entry, i)); err != nil {
+		if err := b.add(entry, path(entry, i)); err != nil {
 			return nil, err
 		}
 	}
@@ -56,7 +74,9 @@ func EntryPath(entry ir.ToolEntry, index int) string {
 }
 
 type catalogBuilder struct {
-	ctx      context.Context
+	ctx context.Context
+	// agent is set for the catalog of an agent.run step.
+	agent    bool
 	registry *ToolRegistry
 }
 
@@ -71,9 +91,14 @@ func (b *catalogBuilder) add(entry ir.ToolEntry, path string) error {
 }
 
 func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
-	dag, err := loadToolDAG(b.ctx, entry.DAG)
+	dag, local, err := loadToolDAG(b.ctx, entry.DAG)
 	if err != nil {
 		return err
+	}
+	if b.agent {
+		if err := checkAgentToolFile(b.ctx, dag, local); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	name := entry.ToolName()
 	if entry.NameFromDAG && dag.Name != "" {
@@ -91,8 +116,10 @@ func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkModelInputs(b.ctx, dag, visible); err != nil {
-		return err
+	if b.agent {
+		if err := checkAgentToolDAG(b.ctx, dag); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
 	}
 
 	description := dag.Description

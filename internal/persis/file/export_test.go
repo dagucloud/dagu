@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -30,4 +30,13 @@ func SetLifecycleLockWait(t *testing.T, wait time.Duration) {
 	prev := lifecycleLockWait
 	lifecycleLockWait = wait
 	t.Cleanup(func() { lifecycleLockWait = prev })
+}
+
+// VisitRecordIDs calls visit with the ID of each record that a listing of
+// prefix reaches, in the order it reaches them.
+func (c *Collection) VisitRecordIDs(prefix string, visit func(id string)) error {
+	return c.walkRecords(prefix, func(_, _, id string) error {
+		visit(id)
+		return nil
+	})
 }

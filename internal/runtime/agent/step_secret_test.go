@@ -1,13 +1,20 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent_test
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
@@ -100,4 +107,92 @@ func TestAgentResolvesSecretAtRunStart(t *testing.T) {
 
 	require.Equal(t, []string{"REG"}, resolver.runStarts)
 	assert.NotContains(t, dag.ReadOutputs(t)["response"], stepSecretValue)
+}
+
+// A child run masks each secret value of its parent run that reaches it, such
+// as a value that the parent passed in its params (Spec 103).
+func TestAgentMasksParentSecrets(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the steps use a POSIX shell")
+	}
+	const parentValue = "parent-value-xyz789"
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+env:
+  - TOKEN: `+parentValue+`
+steps:
+  - name: main
+    run: echo "token ${TOKEN}"
+    output: RESPONSE
+`)
+	dag.Agent(test.WithAgentOptions(agent.Options{ParentSecrets: []string{parentValue}})).RunSuccess(t)
+
+	response := dag.ReadOutputs(t)["response"]
+	assert.NotContains(t, response, parentValue)
+	assert.Contains(t, response, "*******")
+}
+
+// The status that the socket of a running run serves holds no secret value
+// of the run in any field, such as the params of a child run or the working
+// directory: another process of the Dagu user can read the socket (Spec 103).
+func TestAgentSocketMasksSecrets(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the steps use a POSIX shell")
+	}
+	const secret = "s0ck3t-value-xyz789"
+	th := test.Setup(t)
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started file"), filepath.Join(dir, "release file")
+	workDir := filepath.Join(t.TempDir(), "work-"+secret)
+	require.NoError(t, os.MkdirAll(workDir, 0o750))
+	// The child waits for the release file for about 30 seconds at most:
+	// 600 rounds of 50 ms, with no shell variable for Dagu to expand.
+	wait := fmt.Sprintf(`printf started > %s
+for a in 0 1 2 3 4 5 6 7 8 9; do for b in 0 1 2 3 4 5 6 7 8 9; do for c in 0 1 2 3 4 5; do
+  [ -f %s ] && exit 0
+  sleep 0.05
+done; done; done
+`, test.PosixQuote(started), test.PosixQuote(release))
+	th.CreateDAGFile(t, th.Config.Paths.DAGsDir, "socket-child", fmt.Appendf(nil, `
+params:
+  - TOKEN: default
+steps:
+  - name: wait
+    run: %q
+`, wait))
+	parent := th.DAG(t, fmt.Sprintf(`
+working_dir: %q
+steps:
+  - name: child
+    action: dag.run
+    with:
+      dag: socket-child
+      params:
+        TOKEN: %s
+`, workDir, secret))
+
+	a := parent.Agent(test.WithAgentOptions(agent.Options{ParentSecrets: []string{secret}}))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.RunSuccess(t)
+	}()
+	t.Cleanup(func() {
+		_ = os.WriteFile(release, []byte("ok"), 0o600)
+		<-done
+	})
+
+	// The socket serves the run once it has started.
+	waitForTestFile(t, started, 2*time.Minute)
+	var body string
+	require.Eventually(t, func() bool {
+		rw := mockResponseWriter{}
+		a.HandleHTTP(th.Context)(&rw, &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/status"}})
+		body = rw.body
+		return rw.status == http.StatusOK && strings.Contains(body, `"children"`) && strings.Contains(body, `"workingDir"`)
+	}, 30*time.Second, 50*time.Millisecond)
+	assert.NotContains(t, body, secret)
+	assert.Contains(t, body, "*******")
 }

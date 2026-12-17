@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -69,7 +69,9 @@ function usePredictedRedirect(connection: Connection, open: boolean) {
     })
   );
   if (!providers || !app) return { app, redirect: undefined, known: false };
-  const redirect = signInRedirect(app.clientType, providers.redirects);
+  const redirect = app.clientType
+    ? signInRedirect(app.clientType, providers.redirects)
+    : undefined;
   // The server redirects a web app to the localhost callback it recorded
   // (Spec 107, Localhost Callbacks), not to the one at this page's origin.
   if (
@@ -95,6 +97,7 @@ function usePredictedRedirect(connection: Connection, open: boolean) {
 export function ConnectDialog({
   connection,
   open,
+  starters = true,
   onClose,
   onConnected,
   onReplaced,
@@ -102,6 +105,11 @@ export function ConnectDialog({
 }: {
   connection: Connection;
   open: boolean;
+  /**
+   * Whether Done offers the starter DAGs that name the connection. A DAG's
+   * editor offers none, since creating one opens another DAG.
+   */
+  starters?: boolean;
   onClose: () => void;
   onConnected: () => void;
   /** Called once the connection is added again with another client. */
@@ -205,7 +213,9 @@ export function ConnectDialog({
                 <CheckCircle2 className="h-4 w-4" />
                 {ts('{name} is connected.', { name: connection.name })}
               </p>
-              {!notification && <StarterDAGs connection={connection} />}
+              {starters && !notification && (
+                <StarterDAGs connection={connection} />
+              )}
             </>
           ) : (
             <>

@@ -1,11 +1,13 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
+import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -40,9 +42,6 @@ export const baseChinese = {
   'Incident routing': '事件路由',
   'Open and resolve incidents when workflows fail.':
     '在工作流失败时创建并处理事件。',
-  'More API keys': '更多 API 密钥',
-  'Create API keys beyond the Community limit of two.':
-    '创建超过社区版两个上限的 API 密钥。',
   'License status updated.': '许可证状态已更新。',
   Included: '已包含',
   'Setup guide': '设置指南',
@@ -76,6 +75,7 @@ export const baseChinese = {
     '只有管理员可以更改或测试本地命令通道。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     '此服务器不运行本地命令。启用 permissions.write_dags 和 permissions.run_dags 后才能向此通道发送通知。',
+  'Set the rules of the selected project.': '设置所选项目的规则。',
   'Set Global defaults and workspace overrides.':
     '设置全局默认规则和工作区覆盖规则。',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -107,6 +107,7 @@ export const baseChinese = {
     '选择此服务器将工作流通知发送到哪里，以及何时发送。',
   'Applies to': '适用范围',
   'Global defaults': '全局默认规则',
+  'Used unless a workflow has its own rules.': '工作流未配置独立规则时使用。',
   'Used unless a workspace or workflow has its own rules.':
     '工作区或工作流未配置独立规则时使用。',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -155,6 +156,7 @@ export const baseChinese = {
     '每个通道一条规则，可为每个目标选择多个事件。',
   'All changes saved': '所有更改已保存',
   'Rules take effect after saving.': '规则将在保存后生效。',
+  'Project rules saved': '项目规则已保存',
   'Global rules saved': '全局规则已保存',
   'Workspace rules saved': '工作区规则已保存',
   'Workspace now inherits Global rules': '工作区现已继承全局规则',
@@ -223,7 +225,7 @@ export const baseChinese = {
   '(estimated)': '(预估)',
   '(more available)': '(还有更多)',
   '(optional) can be used as an idempotency key.': '（可选）可用作幂等性键。',
-  '(Parent)': '(父级)',
+  main: '主 DAG',
   '(Running)': '(运行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未分组)',
@@ -384,8 +386,6 @@ export const baseChinese = {
     '选择请求如何向此 Webhook 进行身份验证。如果启用 HMAC，调用者必须发送',
   'Choose visible columns and arrange their display order.':
     '选择可见列并调整显示顺序。',
-  Cleanup: '清理',
-  'Cleanup Missing Items': '清理缺失项',
   Clear: '清除',
   'Clear all': '清除全部',
   'Clear all filters': '清除所有筛选',
@@ -421,8 +421,6 @@ export const baseChinese = {
   'Commit Message': '提交信息',
   community: '社区',
   'Community Edition': '社区版',
-  'Community installs can manage up to 2 API keys.':
-    '社区版最多可管理 2 个 API 密钥。',
   'Complete task': '完成任务',
   completed: '已完成',
   'Page not found': '页面不存在',
@@ -472,6 +470,8 @@ export const baseChinese = {
   Connection: '连接',
   'Connection disabled': '连接已禁用',
   Connections: '连接',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    '连接只需配置一次，随后通过项目或工作流事件路由进行选择。',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     '连接只需配置一次，随后通过全局、工作区或工作流事件路由进行选择。',
   'console.dagu.sh': 'console.dagu.sh',
@@ -492,6 +492,8 @@ export const baseChinese = {
   Create: '创建',
   'Create a channel before adding notification routes.':
     '在添加通知路由之前，请先创建频道。',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    '仅当此工作流需要不同的事件或目标时，才创建工作流覆盖。生效顺序为工作流，然后是项目。',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     '仅当此工作流需要不同的事件或目标时，才创建工作流覆盖。生效顺序为工作流，然后是工作区，最后是全局。',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -575,6 +577,8 @@ export const baseChinese = {
   'Default Layer': '默认层',
   'Default only': '仅默认',
   'Default profile': '默认配置文件',
+  'Default route for workflows without workflow overrides.':
+    '没有工作流覆盖的工作流的默认路由。',
   'Default route for workflows without workspace or workflow overrides.':
     '没有工作区或工作流覆盖的工作流的默认路由。',
   'Default sender': '默认发件人',
@@ -586,14 +590,10 @@ export const baseChinese = {
   'Delete (': '删除 (',
   'Delete all missing': '删除所有缺失项',
   'Delete all missing items': '删除所有缺失项',
-  'Delete all missing items from remote repository': '从远程仓库删除所有缺失项',
   'Delete destination': '删除目标',
   'Delete entry': '删除条目',
-  'Delete from remote': '从远程删除',
-  'Delete from Remote': '从远程删除',
   'Delete incident connection': '删除事件连接',
   'Delete incident connection?': '删除事件连接？',
-  'Delete missing': '删除缺失项',
   'Delete profile': '删除配置文件',
   'Delete remote node': '删除远程节点',
   'Delete request accepted': '删除请求已接受',
@@ -637,7 +637,6 @@ export const baseChinese = {
   'Discard & Reload': '丢弃并重载',
   'Discard & Reload:': '丢弃并重载：',
   'Discard changes': '放弃更改',
-  'Discard Changes': '放弃更改',
   'Discard local changes to': '放弃对',
   'Disk Usage': '磁盘使用',
   'Dismiss license expiry notification': '关闭许可证过期通知',
@@ -673,6 +672,8 @@ export const baseChinese = {
   'Edit workflow': '编辑工作流',
   Edited: '已编辑',
   'Effective Inherited Routes': '生效的继承路由',
+  'Effective order is workflow, then project.':
+    '生效顺序为工作流，然后是项目。',
   'Effective order is workflow, workspace, then Global.':
     '生效顺序为工作流、工作区，然后是全局。',
   'Eligible steps execute and replace their materializations only after success.':
@@ -690,7 +691,6 @@ export const baseChinese = {
   Enqueue: '入队',
   'Enqueue workflow': '将工作流加入队列',
   'Enqueuing...': '正在加入队列...',
-  'Enter a commit message for this change.': '请输入此更改的提交信息。',
   'Enter a new path for the Wiki page.': '请输入 Wiki 页面的新路径。',
   'Enter a path for the new Wiki page. Use / for directories.':
     '请输入新 Wiki 页面的路径。目录请使用 /。',
@@ -733,8 +733,6 @@ export const baseChinese = {
   'Execution history was not found.': '未找到执行历史。',
   'Execution:': '执行:',
   Executions: '执行',
-  'Existing keys remain active, but new key creation is blocked until extra keys are revoked or a license is configured.':
-    '现有密钥保持有效，但在撤销额外密钥或配置许可证之前，新密钥的创建将被阻止。',
   'Existing open incidents still resolve when the workflow recovers.':
     '当工作流恢复时，现有的未解决事件仍会解决。',
   'exit codes:': '退出代码:',
@@ -775,7 +773,6 @@ export const baseChinese = {
   'Filter by Run ID...': '按运行 ID 筛选...',
   'Filter by tags': '按标签筛选',
   'Filter by workflow name...': '按工作流名称筛选...',
-  'Filter items by status': '按状态筛选项目',
   'Filter outputs by key or value...': '按键或值筛选输出...',
   Filters: '筛选器',
   'Final failures open incidents. Later successful runs resolve them.':
@@ -787,9 +784,7 @@ export const baseChinese = {
   'Fit to screen': '适应屏幕',
   'Folders first': '文件夹优先',
   'Force move (override conflicts)': '强制移动（覆盖冲突）',
-  'Force publish (override conflict)': '强制发布（覆盖冲突）',
   Forget: '忽略',
-  'Forget Sync Item': '忘记同步项',
   Format: '格式',
   from: '来自',
   From: '发件人',
@@ -806,9 +801,15 @@ export const baseChinese = {
   'Full view': '完整视图',
   'Generate HMAC': '生成 HMAC',
   'Git Sync': 'Git 同步',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git 同步允许您将工作流定义和 Wiki 页面与远程 Git 仓库进行同步。请在服务器设置中进行配置。',
   Global: '全局',
+  '{project} project defaults inherited by its workflows':
+    '{project} 项目的默认设置，由其工作流继承',
+  'Choose where the {project} project sends workflow updates, and when.':
+    '选择 {project} 项目将工作流通知发送到哪里，以及何时发送。',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    '管理 {project} 项目中的运行使用的环境配置文件和密钥引用。',
+  'The secret ref belongs to project {project}.':
+    '该密钥引用属于项目 {project}。',
   'Global defaults inherited by all workflows': '所有工作流继承的全局默认值',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
     '默认应用全局规则。仅当配置了工作区和工作流设置时，它们才会覆盖全局规则。',
@@ -904,10 +905,10 @@ export const baseChinese = {
   'Interval (days per row)': '间隔（每行天数）',
   'is available as': '可作为',
   item: '项',
-  Item: '项目',
   'items? This cannot be undone.': '项？此操作无法撤销。',
   Iteration: '迭代',
   'Jump to line:': '跳转到行：',
+  'DAG list': 'DAG 列表',
   'Keep Token and Add HMAC': '保留令牌并添加 HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     '保留更改（保存时可能会覆盖外部更改）',
@@ -918,7 +919,6 @@ export const baseChinese = {
   'Last 7 days': '最近 7 天',
   'Last Run': '上次运行',
   'Last secret rotation:': '上次密钥轮换:',
-  'Last Sync': '上次同步',
   'Last Triggered': '上次触发',
   'Last triggered:': '最后触发:',
   'Last updated:': '最后更新：',
@@ -1100,6 +1100,8 @@ export const baseChinese = {
   'No path information available': '无可用路径信息',
   'No profile': '无配置',
   'No profiles found.': '未找到配置文件。',
+  'No project roles': '无项目角色',
+  'No workspace roles': '无工作区角色',
   'No queued items in this queue.': '此队列中没有排队项。',
   'No remote nodes configured': '未配置远程节点',
   'No running, retrying, or failed steps at the moment.':
@@ -1139,7 +1141,6 @@ export const baseChinese = {
   'Terminal is turned off': '终端已关闭',
   'Set {setting} on the server to enable it.':
     '在服务器上设置 {setting} 即可启用。',
-  'Git sync is not configured': '未配置 Git 同步',
   'No active queues': '没有活跃的队列',
   'Queues defined in the server configuration appear here, along with any queue that has running or waiting runs.':
     '服务器配置中定义的队列，以及有运行中或等待中运行的队列，会显示在这里。',
@@ -1261,6 +1262,7 @@ export const baseChinese = {
   Overview: '概览',
   'Overview views': '概览视图',
   'Owner User ID': '所有者用户 ID',
+  "Limited by the owner's access": '受所有者权限限制',
   Page: '页',
   'Page 1': '第 1 页',
   'page to activate one.': '页面以激活。',
@@ -1333,8 +1335,6 @@ export const baseChinese = {
   'Provider Ref': '提供商引用',
   Public: '公开',
   Publish: '发布',
-  'Publishing...': '发布中...',
-  Push: '推送',
   Queue: '队列',
   'Queue name is missing.': '缺少队列名称。',
   queued: '排队中',
@@ -1433,6 +1433,40 @@ export const baseChinese = {
   'Edit this field in YAML': '请在 YAML 中编辑此字段',
   Text: '文本',
   'Key/value': '键/值',
+  Fields: '字段',
+  'Not in the inputs of {tool}': '不在 {tool} 的输入中',
+  'Remove {key}': '删除 {key}',
+  '{tool} lists no inputs.': '{tool} 没有输入。',
+  'Choose a server': '选择服务器',
+  'Search servers': '搜索服务器',
+  Servers: '服务器',
+  'No matching servers': '没有匹配的服务器',
+  'Unknown server': '未知服务器',
+  'Not used by this connection': '此连接不使用',
+  'Tools not listed': '未列出工具',
+  'Clear the server': '清除服务器',
+  'Choose a tool': '选择工具',
+  'Search tools': '搜索工具',
+  'No matching tools': '没有匹配的工具',
+  'Unknown tool': '未知工具',
+  Destructive: '破坏性',
+  "Couldn't list the tools of this connection.": '无法列出此连接的工具。',
+  "Couldn't list the tools of {server}: {error}":
+    '无法列出 {server} 的工具：{error}',
+  "Couldn't list the tools: {error}": '无法列出工具：{error}',
+  JSON: 'JSON',
+  'Not valid JSON': '不是有效的 JSON',
+  'Expected type: {types}': '预期类型：{types}',
+  'The schema of this input is too large to show as fields.':
+    '此输入的模式过大，无法显示为字段。',
+  'This tool has too many inputs to show all of them as fields.':
+    '此工具的输入过多，无法全部显示为字段。',
+  'A reference is sent as text.': '引用以文本形式发送。',
+  'Add an argument': '添加参数',
+  'Argument name': '参数名',
+  'This connection needs a server.': '此连接需要指定服务器。',
+  'Several servers list {tool}. Choose a server.':
+    '多个服务器都列出了 {tool}。请选择一个服务器。',
   'Step YAML': '步骤 YAML',
   'Line {line}, column {column}: {message}':
     '第 {line} 行，第 {column} 列：{message}',
@@ -1441,7 +1475,120 @@ export const baseChinese = {
   'Other keys': '其他键',
   'No form for the parameters of this action. Edit them in the YAML section.':
     '此动作的参数没有表单。请在 YAML 部分中编辑。',
+  'Choose a connection': '选择连接',
+  'Search connections': '搜索连接',
+  'No matching connections': '没有匹配的连接',
+  'No connection that this field can use yet.': '还没有此字段可用的连接。',
+  'Unknown connection': '未知连接',
+  'Not for this field': '不适用于此字段',
+  'Use the name {name}': '使用名称 {name}',
+  'Clear the connection': '清除连接',
+  'Open the connection to fix it': '打开连接以修复',
+  'Open connection': '打开连接',
+  'Open connection {name}': '打开连接 {name}',
+  '{name} was added but is not listed yet.':
+    '已添加 {name}，但尚未出现在列表中。',
+  '{name} was added but is not connected yet.': '已添加 {name}，但尚未连接。',
+  'Only a manager of this workspace adds or reconnects connections.':
+    '只有此工作区的管理者可以添加或重新连接连接。',
+  'Only a manager of this project adds or reconnects connections.':
+    '只有此项目的管理者可以添加或重新连接连接。',
+  "Couldn't load the connections.": '无法加载连接。',
   'Edit the other fields in YAML': '请在 YAML 中编辑其他字段',
+  'Project default ({name})': '项目默认值 ({name})',
+  "The CLI's own sign-in": 'CLI 自己的登录',
+  "No connection: the step's provider settings": '无连接：步骤自己的提供商设置',
+  'Project default model ({model})': '项目默认模型 ({model})',
+  'Choose a model': '选择模型',
+  'Search models': '搜索模型',
+  'No matching models': '没有匹配的模型',
+  'Clear the model': '清除模型',
+  'Loading models…': '正在加载模型…',
+  '{connection} does not allow the model {model}.':
+    '{connection} 不允许模型 {model}。',
+  '{model} is not a model of {connection}. Did you mean {closest}?':
+    '{model} 不是 {connection} 的模型。您是指 {closest} 吗？',
+  '{model} has no effort level {effort} on {connection}.':
+    '{connection} 上的 {model} 没有推理强度 {effort}。',
+  'The provider rejected the key of {connection}. A manager can rotate it on the Connections page.':
+    '提供商拒绝了 {connection} 的密钥。管理员可以在“连接”页面轮换密钥。',
+  'Agent CLI': '智能体 CLI',
+  Model: '模型',
+  Effort: '推理强度',
+  "Couldn't load the model choices.": '无法加载模型选项。',
+  'Each entry of the model list names its own connection.':
+    '模型列表的每个条目各自指定连接。',
+  'MCP servers': 'MCP 服务器',
+  'Add an MCP server': '添加 MCP 服务器',
+  'Run without a person': '无需人工确认即可运行',
+  '{action} steps cannot use MCP servers in this version of Dagu.':
+    '此版本的 Dagu 中，{action} 步骤无法使用 MCP 服务器。',
+  'Edit this in YAML': '请在 YAML 中编辑',
+  'Entry {number}': '条目 {number}',
+  'DAG tools': 'DAG 工具',
+  'Add a DAG': '添加 DAG',
+  'Search DAGs': '搜索 DAG',
+  'No matching DAGs': '没有匹配的 DAG',
+  'Loading DAGs…': '正在加载 DAG…',
+  "Couldn't load the DAGs.": '无法加载 DAG。',
+  'Type to find more DAGs.': '输入以查找更多 DAG。',
+  'Set by the model': '由模型设置',
+  'The list form of tools is deprecated. A change here rewrites it as dags.':
+    'tools 的列表形式已弃用。在此处修改会将其改写为 dags。',
+  'These DAG tools share YAML through an anchor, alias or merge key. Edit them in YAML.':
+    '这些 DAG 工具通过锚点、别名或合并键共享 YAML。请在 YAML 中编辑。',
+  'This agent CLI cannot use MCP servers.':
+    '此智能体 CLI 不能使用 MCP 服务器。',
+  'These MCP servers share YAML through an anchor or alias. Edit them in YAML.':
+    '这些 MCP 服务器通过锚点或别名共享 YAML。请在 YAML 中编辑。',
+  'System message': '系统消息',
+  Skills: '技能',
+  'Add a skill': '添加技能',
+  'Search skills': '搜索技能',
+  'Skill name': '技能名称',
+  'No matching skills': '没有匹配的技能',
+  'Loading skills…': '正在加载技能…',
+  'A step can use at most {max} skills.': '一个步骤最多可以使用 {max} 个技能。',
+  'These skills share YAML through an anchor or alias. Edit them in YAML.':
+    '这些技能通过锚点或别名共享 YAML。请在 YAML 中编辑。',
+  Limits: '限制',
+  Options: '选项',
+  Output: '输出',
+  'Built-in': '内置',
+  'Built-in tools': '内置工具',
+  'Read files of the workspace.': '读取工作区的文件。',
+  'Write files of the workspace.': '写入工作区的文件。',
+  'Replace one exact text in a file.': '替换文件中的一段确切文本。',
+  'Search files by content and by name.': '按内容和名称搜索文件。',
+  'Run the shell commands that the patterns allow.':
+    '运行模式允许的 shell 命令。',
+  'Allowed commands': '允许的命令',
+  'Denied commands': '禁止的命令',
+  'New allowed command': '新的允许命令',
+  'New denied command': '新的禁止命令',
+  'Add allowed command': '添加允许命令',
+  'Add denied command': '添加禁止命令',
+  '* matches every command. Write a command prefix.':
+    '* 会匹配所有命令。请写一个命令前缀。',
+  'Add an allowed command before a denied one.':
+    '请先添加允许命令，再添加禁止命令。',
+  'Remove the denied commands before the last allowed one.':
+    '请先删除禁止命令，再删除最后一个允许命令。',
+  'A pattern is a command prefix. A final * means any arguments. A deny pattern wins over an allow pattern.':
+    '模式是命令前缀。末尾的 * 表示任意参数。禁止模式优先于允许模式。',
+  'Choose an agent CLI to pick its built-in tools.':
+    '请选择智能体 CLI 以选择其内置工具。',
+  'The agent CLI {provider} has no built-in tools.':
+    '智能体 CLI {provider} 没有内置工具。',
+  'These built-in tools share YAML through an anchor or alias. Edit them in YAML.':
+    '这些内置工具通过锚点或别名共享 YAML。请在 YAML 中编辑。',
+  'Require a specific output format': '要求特定的输出格式',
+  'The answer takes the shape of a JSON schema, written as YAML.':
+    '回答采用以 YAML 编写的 JSON Schema 的结构。',
+  'Output format': '输出格式',
+  'The output format must be a YAML mapping.': '输出格式必须是 YAML 映射。',
+  'Edit the anchors and aliases of the output format in YAML.':
+    '请在 YAML 中编辑输出格式的锚点和别名。',
   Routes: '路由',
   'Add entry': '添加条目',
   Targets: '目标',
@@ -1583,6 +1730,8 @@ export const baseChinese = {
   'This step name is not valid.': '此步骤名称无效。',
   'This dependency makes a cycle.': '此依赖关系会形成循环。',
   'The step YAML is not valid.': '步骤 YAML 无效。',
+  'This key has an anchor. Rename it in the YAML.':
+    '此键带有锚点。请在 YAML 中重命名。',
   'A handler cannot be duplicated.': '无法复制处理器。',
   Undo: '撤销',
   Redo: '重做',
@@ -1594,6 +1743,13 @@ export const baseChinese = {
   File: '文件',
   Form: '表单',
   'Add a step': '添加步骤',
+  'No model': '无模型',
+  'Model: {model}': '模型：{model}',
+  'Add a tool to {step}': '为 {step} 添加工具',
+  'Add a skill to {step}': '为 {step} 添加技能',
+  'Tools of {step}': '{step} 的工具',
+  'Skills of {step}': '{step} 的技能',
+  'From the llm block of the DAG': '来自 DAG 的 llm 块',
   'Search for an action': '搜索操作',
   'Recently used': '最近使用',
   Popular: '常用',
@@ -1611,7 +1767,6 @@ export const baseChinese = {
     '由智能体选择运行哪个步骤，因此步骤没有顺序。',
   'Hide YAML': '隐藏 YAML',
   Handlers: '处理器',
-  Document: '文档',
   'Export graph': '导出图',
   'Convert steps': '转换步骤',
   'Run only the step {name} now? Its command runs for real.':
@@ -1635,9 +1790,10 @@ export const baseChinese = {
   Remove: '移除',
   'Remove this run from the queue': '从队列中移除此运行',
   'Remove incident connection': '移除事件连接',
-  'Remove missing items from sync tracking': '从同步跟踪中移除缺失项',
   'Remove the license from this machine and return to community mode.':
     '从此机器移除许可证并返回社区模式。',
+  'Remove this workflow override and inherit the project notification rules?':
+    '移除此工作流覆盖并继承项目通知规则？',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     '移除此工作流覆盖并继承工作区或全局通知规则？',
   Rename: '重命名',
@@ -1799,9 +1955,7 @@ export const baseChinese = {
   Search: '搜索',
   'Search by ID or labels...': '按 ID 或标签搜索...',
   'Search workflows...': '搜索工作流...',
-  'Search git sync items': '搜索 Git 同步项',
   'Search in loaded lines...': '在已加载的行中搜索...',
-  'Search items...': '搜索项目...',
   'Search queues...': '搜索队列...',
   'Search scope': '搜索范围',
   'Search text...': '搜索文本...',
@@ -1823,7 +1977,6 @@ export const baseChinese = {
   'Select an action to inspect its configuration.': '选择操作以检查其配置。',
   'Select an artifact': '选择产物',
   'Select at least one event before saving.': '保存前请至少选择一个事件。',
-  'Select attribution': '选择归属',
   'Select channel': '选择频道',
   'Select connection': '选择连接',
   'Select one workspace in the sidebar.': '请在侧边栏中选择一个工作区。',
@@ -1833,7 +1986,6 @@ export const baseChinese = {
   selected: '已选择',
   'selected DAG run': '所选 DAG 运行',
   'Selected workspaces': '已选工作区',
-  'Selected:': '已选中:',
   'Send Incidents To': '发送事件至',
   'Send notifications when this workflow is':
     '当此工作流处于以下状态时发送通知',
@@ -1843,7 +1995,10 @@ export const baseChinese = {
   'Server Status': '服务器状态',
   Service: '服务',
   'Service account': '服务账号',
-  'Service Account Name': '服务账户名称',
+  Owner: '所有者',
+  'Select a service account': '选择服务账号',
+  'New service account': '新建服务账号',
+  "The key uses the account's access:": '密钥使用该账号的权限：',
   Services: '服务',
   Session: '会话',
   'Session scope:': '会话范围:',
@@ -2000,7 +2155,6 @@ export const baseChinese = {
     '页面可能在此标签页打开后已更改。请重新加载以使用最新版本。',
   'The refresh token must have been granted with offline access and the https://mail.google.com/ scope.':
     '刷新令牌必须具有离线访问权限和 https://mail.google.com/ 范围。',
-  'The remote file was deleted.': '远程文件已被删除。',
   'The selected workflow definition files will be removed.':
     '选中的工作流定义文件将被删除。',
   'The step failed without an error message.': '步骤失败，无错误消息。',
@@ -2017,6 +2171,8 @@ export const baseChinese = {
     '此工作流不在所选工作区中。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     '此工作流覆盖没有目标。在覆盖存在期间，继承的规则不会被使用。',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    '此工作流覆盖将替换未来运行的项目规则。发送测试以立即验证投递。',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     '此工作流覆盖将替换未来运行的工作区和全局规则。发送测试以立即验证投递。',
   'This DAG uses': '此 DAG 使用',
@@ -2135,7 +2291,6 @@ export const baseChinese = {
   'View artifacts': '查看产物',
   'View DAG': '查看 DAG',
   'View workflow definition': '查看工作流定义',
-  'View diff': '查看差异',
   'View license status and activate a Dagu license or trial key.':
     '查看许可证状态并激活 Dagu 许可证或试用密钥。',
   'View mode': '查看模式',
@@ -2329,7 +2484,6 @@ export const baseChinese = {
     '确定要删除{name}吗？此操作无法撤销。',
   'Are you sure you want to delete the webhook for "{name}"? Any applications using this token will immediately lose access.':
     '确定要删除“{name}”的 Webhook 吗？使用此令牌的应用程序将立即失去访问权限。',
-  'Cleaning up...': '清理中...',
   delete: '删除',
   retry: '重试',
   reschedule: '重新调度',
@@ -2359,6 +2513,7 @@ export const baseChinese = {
   '{title} column': '{title}列',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} 的覆盖配置叠加在全局默认值之上',
+  '{project} project': '{project} 项目',
   '{workspace} workspace': '{workspace} 工作区',
   '{workspace} override': '{workspace} 覆盖配置',
   'Actions for {name}': '{name} 的操作',
@@ -2388,7 +2543,6 @@ export const baseChinese = {
   'Dequeue {count} Run': '将 {count} 个 DAG 运行出队',
   'Dequeue {count} Runs': '将 {count} 个 DAG 运行出队',
   'Environment variable is supplied by a run': '环境变量由运行提供',
-  'Every {count} seconds': '每 {count} 秒',
   executable: '可执行',
   'Full access including user management': '完全访问权限，包括用户管理',
   'Individual secrets that workflows reference with {reference}.':
@@ -2407,12 +2561,7 @@ export const baseChinese = {
     '多次执行：{count} 个子 DAG 运行',
   'Multiple executions: {visible} of {total} sub DAG runs':
     '多次执行：显示 {total} 个子 DAG 运行中的 {visible} 个',
-  'No {type}': '没有{type}',
   'No Wiki pages found': '未找到 Wiki 页面',
-  'No {type} matching "{query}"': '没有匹配“{query}”的{type}',
-  'No {type} with {status} status': '没有状态为{status}的{type}',
-  'No {type} with {status} status matching "{query}"':
-    '没有状态为{status}且匹配“{query}”的{type}',
   Operator: '操作员',
   operator: '操作员',
   'Output name is not declared': '输出名称未声明',
@@ -2435,12 +2584,13 @@ export const baseChinese = {
   'Script: {name}': '脚本：{name}',
   'Secret configured': '密钥已配置',
   'Secret configured ({preview})': '密钥已配置（{preview}）',
-  'Select all {type}': '选择所有{type}',
   'Select {name} {runId}': '选择 {name} {runId}',
   'Step references its own output': '步骤引用了自己的输出',
   'Sibling Properties ({count})': '同级属性（{count}）',
   'Step id does not exist': '步骤 ID 不存在',
   'Supporting files': '支持文件',
+  'A2A publishing file': 'A2A 发布文件',
+  'A2A publishing files': 'A2A 发布文件',
   synced: '已同步',
   viewer: '查看者',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2472,7 +2622,6 @@ export const baseChinese = {
   '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
     '将为有权访问此工作区范围的所有人移除“{name}”。运行不受影响。',
   attachment: '附件',
-  attachments: '附件',
   calendar: '日历',
   calendars: '日历',
   'Audit ID': '审计 ID',
@@ -2486,9 +2635,6 @@ export const baseChinese = {
   missing: '缺失',
   'Resource type': '资源类型',
   Review: '审核',
-  'supporting file': '支持文件',
-  'supporting files': '支持文件',
-  Unpublished: '未发布',
   wiki: 'Wiki',
   'Wiki page': 'Wiki 页面',
   'Wiki page management is not available on this server.':
@@ -2530,8 +2676,6 @@ export const baseChinese = {
   'Auto-refresh is disabled after loading older events':
     '加载较早事件后，自动刷新已禁用',
   'Write permission required': '需要写入权限',
-  'Push disabled in read-only mode': '只读模式下已禁用推送',
-  'Publish {count} selected': '发布选中的 {count} 项',
   'Your Dagu {license} has expired. Features will be disabled on {date}. Please {action}.':
     '您的 Dagu {license}已过期。功能将于 {date} 停用。请{action}。',
   'Your Dagu {license} {expiry}! Please {action} to keep licensed features.':
@@ -2601,6 +2745,7 @@ export const baseChinese = {
   'Retrying steps': '重试中的步骤',
   'Failed steps': '失败的步骤',
   'Partial Success': '部分成功',
+  '{project} project rules': '{project} 项目规则',
   'Global rules': '全局规则',
   '{workspace} workspace rules': '{workspace} 工作区规则',
   'No events': '无事件',
@@ -2649,9 +2794,7 @@ export const baseChinese = {
   'Delete {count} sync item': '删除 {count} 个同步项',
   'Delete {count} sync items': '删除 {count} 个同步项',
   'Update {item}': '更新 {item}',
-  'Batch update': '批量更新',
   'Publish {item}': '发布 {item}',
-  'Delete {count} selected': '删除选中的 {count} 项',
   'Leave blank to keep existing routing key': '留空以保留现有路由密钥',
   'Paste routing key': '粘贴路由密钥',
   'Leave blank to keep existing webhook URL': '留空以保留现有 Webhook URL',
@@ -2883,10 +3026,6 @@ export const baseChinese = {
   'Connect and start trial': '连接并开始试用',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console 将停止监控此服务器，其免费名额可供其他服务器使用。',
-  'The Free plan supports up to 2 API keys.':
-    '免费套餐最多支持 2 个 API 密钥。',
-  'Existing keys remain active. Revoke a key to create another, or move to Team or Pro to remove the limit.':
-    '现有密钥保持有效。撤销一个密钥即可创建新密钥，或升级到 Team 或 Pro 以取消此限制。',
   'Public URL': '公共 URL',
   'Receive webhooks from services on the internet, such as GitHub or Stripe, through Dagu Cloud. Deliveries wait there for up to 7 days while this server is offline.':
     '通过 Dagu Cloud 接收来自互联网服务（如 GitHub 或 Stripe）的 Webhook。此服务器离线时，投递会在 Dagu Cloud 中等待最多 7 天。',
@@ -3032,11 +3171,14 @@ export const baseChinese = {
     '用 YAML 定义步骤，每个步骤运行一条命令。',
   'Open Workflows': '打开工作流',
   'Scheduling guide': '计划指南',
+  'Sync workflows with Git': '用 Git 同步工作流',
+  'Keep DAGs and Wiki pages in a Git repository, such as one on GitHub: pull changes from it, and publish edits made here as commits.':
+    '将 DAG 和 Wiki 页面保存在 Git 仓库中（例如 GitHub 上的仓库）：从中拉取更改，并将在这里所做的编辑作为提交发布。',
+  'Set up Git sync': '设置 Git 同步',
   'Connect an account': '连接账户',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',
   'Open Connections': '打开连接',
-  'Connect an MCP client': '连接 MCP 客户端',
   'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
     '内置示例模拟一个不稳定的 API 调用：第一次失败，自动重试后成功。',
   'Open the sample': '打开示例',
@@ -3049,11 +3191,8 @@ export const baseChinese = {
     '从外部监控此服务器，在其宕机或工作流失败时发出通知。',
   'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
     '此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook。',
-  'Clients that can reach this server, such as Claude Code, connect with an API key.':
-    '能访问此服务器的客户端（如 Claude Code）使用 API 密钥连接。',
   'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
     '任何位置的客户端（如 ChatGPT）都可通过 Dagu Cloud 以 OAuth 连接。无需开放端口或公网 IP。',
-  'Create an API key': '创建 API 密钥',
   'Set up remote MCP': '设置远程 MCP',
   'Create a workflow': '创建工作流',
   "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
@@ -3114,6 +3253,8 @@ export const baseChinese = {
     '这些工作区设置将不再生效，仅限于部分工作区的用户和 API 密钥将变为查看者。',
   'Have feedback? Comment on the GitHub issue.':
     '有反馈？请在 GitHub issue 中评论。',
+  'Remote nodes are under review.': '远程节点正在重新评估中。',
+  'Tell us how you use them.': '请告诉我们您如何使用它们。',
   'Base config': '基础配置',
   'Profile entry': '配置条目',
   'Notification route': '通知路由',
@@ -3297,6 +3438,9 @@ export const baseChinese = {
   'Key secret': '密钥的 Secret',
   'Password secret': '密码的 Secret',
   'Passphrase secret': '口令的 Secret',
+  'Signs in with': '登录方式',
+  'Default keys in ~/.ssh, then the keys in ssh-agent, of the host that connects':
+    '发起连接的主机上 ~/.ssh 中的默认密钥，然后是 ssh-agent 中的密钥',
   'Host key': '主机密钥',
   'Strict checking': '严格检查',
   'Off: any key is accepted': '关闭：接受任何密钥',
@@ -3304,6 +3448,53 @@ export const baseChinese = {
   "Couldn't load inventories.": '无法加载清单。',
   "Couldn't load node labels.": '无法加载节点标签。',
   'Dagu restarted. Reload to continue.': 'Dagu 已重新启动。请重新加载以继续。',
+  'The service account or key no longer exists, or you no longer manage it.':
+    '服务账号或密钥已不存在，或你已无法管理它。',
+  'A service account with this name already exists.': '已存在同名的服务账号。',
+  'A service account holds at most 10 keys. Delete one of its keys to create another.':
+    '一个服务账号最多有 10 个密钥。请先删除一个密钥再创建新的。',
+  'An API key with this name already exists.': '已存在同名的 API 密钥。',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
+    '只有管理员可以为服务账号授予全局角色、工作区权限或你不管理的项目的权限。',
+  'The request failed.': '请求失败。',
+  'Edit service account': '编辑服务账号',
+  'Create service account': '创建服务账号',
+  'Create account': '创建账号',
+  'Service Accounts': '服务账号',
+  'Identities for automation. An account holds the access; its keys prove the caller is the account.':
+    '用于自动化的身份。账号持有权限，其密钥证明调用方就是该账号。',
+  'Loading service accounts...': '正在加载服务账号...',
+  'No service accounts found. Create one to get started.':
+    '没有服务账号。创建一个即可开始。',
+  'Failed to load service accounts': '无法加载服务账号',
+  'Failed to load the service account': '无法加载该服务账号',
+  'This account has no keys.': '此账号没有密钥。',
+  'Disable service account': '停用服务账号',
+  'Delete service account': '删除服务账号',
+  'Delete API key': '删除 API 密钥',
+  'Disable "{name}"? Its keys stop working until the account is enabled again.':
+    '停用“{name}”？在重新启用该账号之前，它的密钥都无法使用。',
+  'Delete "{name}" and its keys? Anything using its keys loses access at once.':
+    '删除“{name}”及其密钥？使用这些密钥的程序将立即失去访问权限。',
+  'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.':
+    '删除密钥“{name}”？使用它的程序将立即失去访问权限。账号及其其他密钥保留。',
+  'Select at least one accepted surface': '请至少选择一个允许的接口',
+  'Select at least one workspace': '请至少选择一个工作区',
+  'Rotate API Key': '轮换 API 密钥',
+  'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
+    '创建一个与“{name}”接口相同的密钥：{surfaces}。在旧密钥到期前，两个密钥都可使用。',
+  'Old key expires': '旧密钥到期时间',
+  'Pick a time in the future for the old key to expire.':
+    '请为旧密钥选择一个将来的到期时间。',
+  'The old key cannot expire later than it already does.':
+    '旧密钥的到期时间不能晚于当前的到期时间。',
+  'The old key has expired. Create a new key instead.':
+    '旧密钥已过期。请改为创建新密钥。',
+  'The old key was not set to expire. It keeps its previous expiry. Delete it once the new key is in use.':
+    '未能为旧密钥设置到期时间，它保留原来的到期设置。新密钥投入使用后，请删除旧密钥。',
+  'No expiry': '永不过期',
+  "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
+    '设置旧密钥过期时间时没有收到响应，因此无法确定它是否会过期。请检查旧密钥，并在新密钥投入使用后将其删除。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
@@ -3312,6 +3503,7 @@ export const chinese = {
   ...workspaceMessages['zh-CN'],
   ...backfillMessages['zh-CN'],
   ...addWorkerMessages['zh-CN'],
+  ...mcpClientMessages['zh-CN'],
   ...nodeTestMessages['zh-CN'],
   ...workerNodeMessages['zh-CN'],
   ...workerAdminMessages['zh-CN'],
@@ -3319,6 +3511,7 @@ export const chinese = {
   ...connectionMessages['zh-CN'],
   ...projectMessages['zh-CN'],
   ...libraryMessages['zh-CN'],
+  ...skillMessages['zh-CN'],
   ...gitSyncMessages['zh-CN'],
   ...baseChinese,
 } as const satisfies Record<StaticMessage, string>;

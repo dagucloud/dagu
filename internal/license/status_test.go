@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package license
@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 func TestStatusFor(t *testing.T) {
@@ -137,7 +139,7 @@ func TestManagerStatusIdentity_ConsoleActivationFile(t *testing.T) {
 	t.Setenv("DAGU_LICENSE_FILE", "")
 
 	// The unreachable console makes the startup check-in fail.
-	m := NewManager(ManagerConfig{LicenseDir: t.TempDir(), CloudURL: "http://127.0.0.1:0"}, pub, store, nil)
+	m := NewManager(ManagerConfig{LicenseDir: t.TempDir(), CloudURL: "http://" + nettest.RefusedAddr}, pub, store, nil)
 	t.Cleanup(func() { stopWithTimeout(t, m, 5*time.Second) })
 
 	require.NoError(t, m.Start(context.Background()))

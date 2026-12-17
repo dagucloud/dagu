@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What pages of the window may reach: their own origin, and other pages
@@ -7,12 +7,14 @@
 
 use std::ffi::OsStr;
 use std::io;
+use std::path::Path;
 use std::thread;
 
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
 use tauri::{AppHandle, Url};
 
 use super::{TITLE, is_window_url};
+use crate::i18n::{t, tf};
 
 /// The Content-Security-Policy of every page: fetches, images, fonts,
 /// frames, and workers stay on the window's origin, and only Tauri's IPC,
@@ -32,9 +34,6 @@ pub(super) const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
     style-src 'self' 'unsafe-inline'; \
     img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; \
     object-src 'none'; base-uri 'self'; form-action 'self'";
-
-const OPEN: &str = "Open";
-const CANCEL: &str = "Cancel";
 
 /// Where a page may go.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,10 +80,11 @@ pub(super) fn is_api_route(path: &str, api_path: &str, routes: &[&str]) -> bool 
 /// when the user agrees.
 pub(super) fn offer_browser(app: &AppHandle, url: &Url) {
     let url = url.to_string();
-    let message = format!("Open this page in your browser?\n\n{url}");
-    let buttons = MessageButtons::OkCancelCustom(OPEN.to_owned(), CANCEL.to_owned());
+    let message = tf("policy.openInBrowser", &[("url", &url)]);
+    let buttons =
+        MessageButtons::OkCancelCustom(t("policy.open").to_owned(), t("dialog.cancel").to_owned());
     ask(app, message, buttons, move |result| {
-        if chose(&result, OPEN)
+        if chose(&result, t("policy.open"))
             && let Err(err) = open(&url)
         {
             eprintln!("Dagu Desktop: cannot open the browser: {err}");
@@ -133,6 +133,36 @@ pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
     run_opener(std::process::Command::new("xdg-open").arg(target.as_ref()))
+}
+
+/// Shows path, an absolute path, in the file manager: selected in Finder on
+/// macOS, else the folder itself or the folder that holds the file. A path
+/// that does not exist yet shows the nearest folder above it that does,
+/// or the file that stands in its way.
+pub(crate) fn reveal(path: &Path) -> io::Result<()> {
+    match path.ancestors().find(|found| found.exists()) {
+        // Opening a file would launch it.
+        Some(found) if found == path || !found.is_dir() => select(found),
+        Some(folder) => open(folder),
+        None => Err(io::Error::from(io::ErrorKind::NotFound)),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn select(path: &Path) -> io::Result<()> {
+    run_opener(
+        std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(path),
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn select(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(folder) if !path.is_dir() => open(folder),
+        _ => open(path),
+    }
 }
 
 #[cfg(unix)]

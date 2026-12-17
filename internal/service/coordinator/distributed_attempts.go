@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -537,8 +537,10 @@ func (o *attemptOwnership) deleteTracking(
 	leaseMessage string,
 	activeRunMessage string,
 ) {
-	o.deleteLease(ctx, storeCtx, dagRun, attemptKey, leaseMessage)
+	// Removing the lease wakes the scheduler, and the active-run record
+	// keeps the attempt's admission slot, so the record goes first.
 	o.deleteActiveRun(ctx, storeCtx, dagRun, attemptKey, activeRunMessage)
+	o.deleteLease(ctx, storeCtx, dagRun, attemptKey, leaseMessage)
 }
 
 func (o *attemptOwnership) deleteLease(
