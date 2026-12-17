@@ -133,7 +133,7 @@ func setDiagnosisTimestamp(info map[string]any, key, value string) {
 // diagnosisAutoRetry returns nil when the available steps cannot establish
 // whether an unsettled failure blocks an otherwise pending auto-retry.
 func diagnosisAutoRetry(run *ir.DAGRunStatus, complete, unsettled bool) *bool {
-	if run.Status != ir.Failed || run.AutoRetryCount >= run.AutoRetryLimit || unsettled {
+	if run.RetryDisabled || run.Status != ir.Failed || run.AutoRetryCount >= run.AutoRetryLimit || unsettled {
 		return new(false)
 	}
 	if complete {
@@ -394,6 +394,10 @@ func (d *runDiagnosis) failure(path []map[string]any, node *ir.Node, reason stri
 		if exitCode, ok := runtime.ParseExitCodeFromError(diagnosisExecutionError(node.Error)); ok {
 			entry["exitCode"] = exitCode
 		}
+	}
+	if node.Stderr == node.Stdout {
+		entry["stderr"] = map[string]any{"available": false}
+		return
 	}
 	entry["stderr"] = summarizeDiagnosisStderr(node.Stderr)
 }

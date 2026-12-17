@@ -330,6 +330,45 @@ func createStatuslessRunDir(t testing.TB, baseDir, dagName string, ts time.Time,
 	return filepath.Join(runDir, filedagrun.JSONLStatusFile)
 }
 
+func TestReadOnlyLatestSkipsStalePointerAndEmptyRun(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := t.TempDir()
+	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	repo := newFileRepository(base, persis.DAGRunRepositoryOptions{
+		LatestStatusToday: true, Location: time.UTC, Now: func() time.Time { return now },
+	})
+	dag := &ir.DAG{Name: "stale"}
+	write := func(id string, at time.Time) {
+		t.Helper()
+		attempt, err := repo.CreateAttempt(ctx, dag, at, id, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: id, AttemptID: attempt.ID(), Status: ir.Succeeded}))
+		require.NoError(t, attempt.Close(ctx))
+	}
+	write("older", now.Add(-time.Hour))
+	pointer := filedagrun.LatestAttemptPointerPathForTest(filepath.Join(base, dag.Name, "dag-runs"))
+	stale, err := os.ReadFile(pointer)
+	require.NoError(t, err)
+	write("newer", now)
+	require.NoError(t, os.WriteFile(pointer, stale, 0o600))
+	createStatuslessRunDir(t, base, dag.Name, now.Add(time.Minute), "empty")
+	for _, all := range []bool{false, true} {
+		selected, err := repo.LatestAttempt(ctx, dag.Name, persis.DAGRunLatestAttemptOptions{ReadOnly: true, AllHistory: all})
+		require.NoError(t, err)
+		status, err := selected.ReadStatus(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "newer", status.DAGRunID)
+	}
+	unchanged, err := os.ReadFile(pointer)
+	require.NoError(t, err)
+	require.Equal(t, stale, unchanged)
+	now = now.AddDate(0, 0, 1)
+	_, err = repo.LatestAttempt(ctx, dag.Name, persis.DAGRunLatestAttemptOptions{ReadOnly: true})
+	require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+}
+
 func TestReadOnlyLatestDoesNotRefreshPointer(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

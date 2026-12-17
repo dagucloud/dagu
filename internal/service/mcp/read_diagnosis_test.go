@@ -216,12 +216,14 @@ func TestDiagnoseAutoRetry(t *testing.T) {
 		name      string
 		steps     int
 		limit     int
+		disabled  bool
 		unsettled bool
 		pending   bool
 		blocked   string
 	}{
 		{name: "exact step limit with unsettled failure", steps: 4096, limit: 2, unsettled: true, blocked: "run_not_active"},
 		{name: "no retry budget", steps: 1, blocked: "run_not_active"},
+		{name: "disabled with budget", steps: 1, disabled: true, limit: 2, blocked: "run_not_active"},
 		{name: "pending retry", steps: 1, limit: 2, pending: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -230,7 +232,7 @@ func TestDiagnoseAutoRetry(t *testing.T) {
 			nodes := make([]*ir.Node, tc.steps)
 			nodes[tc.steps-1] = &ir.Node{Step: ir.Step{Name: "last"}, Status: ir.NodeFailed, Unsettled: tc.unsettled}
 			f.write(t, ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, Status: ir.Failed,
-				AutoRetryLimit: tc.limit, Nodes: nodes}, false)
+				AutoRetryLimit: tc.limit, RetryDisabled: tc.disabled, Nodes: nodes}, false)
 
 			data := f.diagnose(t, root)
 			require.Equal(t, false, data["truncated"])

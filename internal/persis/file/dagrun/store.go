@@ -475,32 +475,30 @@ func (store *Store) RecentStatuses(ctx context.Context, dagName string, itemLimi
 func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatestAttemptQuery) (dagrun.Attempt, error) {
 	root := store.dataRoot(query.Name)
 
-	if !query.NotBefore.IsZero() {
+	// A writer can miss the pointer lock. Diagnosis must consult saved runs
+	// even when the pointer still names a valid older attempt.
+	if !query.ReadOnly {
 		if attempt, err := root.latestAttemptFromPointer(ctx, store.cache, query.NotBefore); err == nil {
 			return attempt, nil
 		}
-
-		attempt, err := store.latestAttemptAfter(ctx, root, query.NotBefore, query.ReadOnly)
-		if err != nil {
-			return nil, err
-		}
-		return attempt, nil
 	}
+	return store.latestAttemptAfter(ctx, root, query.NotBefore, query.ReadOnly)
+}
 
-	if attempt, err := root.latestAttemptFromPointer(ctx, store.cache, persis.TimeInUTC{}); err == nil {
-		return attempt, nil
-	}
-
+func (store *Store) latestAttemptAfter(ctx context.Context, root DataRoot, cutoff persis.TimeInUTC, readOnly bool) (*Attempt, error) {
 	runs, err := root.Latest(ctx, latestAttemptLookback)
 	if err != nil {
 		return nil, err
 	}
-	if len(runs) == 0 {
+	if len(runs) == 0 || runs[0].timestamp.Before(cutoff.Time) {
 		return nil, dagrun.ErrDAGRunIDNotFound
 	}
 	// A run without a visible attempt, such as one whose creation was cut
 	// short, does not hide the runs before it.
 	for _, run := range runs {
+		if run.timestamp.Before(cutoff.Time) {
+			break
+		}
 		attempt, err := run.LatestAttempt(ctx, store.cache)
 		if errors.Is(err, dagrun.ErrNoStatusData) {
 			continue
@@ -508,30 +506,12 @@ func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatest
 		if err != nil {
 			return nil, err
 		}
-		if !query.ReadOnly {
+		if !readOnly {
 			store.refreshLatestPointer(ctx, attempt)
 		}
 		return attempt, nil
 	}
 	return nil, dagrun.ErrNoStatusData
-}
-
-// latestAttemptAfter lists root for its newest run created at or after cutoff
-// and updates the pointer to its newest attempt for ordinary lookups.
-func (store *Store) latestAttemptAfter(ctx context.Context, root DataRoot, cutoff persis.TimeInUTC, readOnly bool) (*Attempt, error) {
-	exec, err := root.LatestAfter(ctx, cutoff)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get latest after: %w", err)
-	}
-
-	attempt, err := exec.LatestAttempt(ctx, store.cache)
-	if err != nil {
-		return nil, err
-	}
-	if !readOnly {
-		store.refreshLatestPointer(ctx, attempt)
-	}
-	return attempt, nil
 }
 
 func (*Store) refreshLatestPointer(ctx context.Context, attempt *Attempt) {
