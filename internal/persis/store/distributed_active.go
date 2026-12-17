@@ -76,14 +76,12 @@ func (s *ActiveDistributedRunStore) Upsert(ctx context.Context, record dispatch.
 	})
 }
 
-func (s *ActiveDistributedRunStore) Delete(ctx context.Context, attemptKey string) error {
+// DeleteForExecution removes the active record only for the ending execution.
+func (s *ActiveDistributedRunStore) DeleteForExecution(ctx context.Context, attemptKey, queuedAt string) error {
 	if attemptKey == "" {
 		return nil
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return s.col.Delete(ctx, distributedRecordKey(attemptKey))
+	return deleteDistributedExecution(ctx, s.col, attemptKey, queuedAt)
 }
 
 func (s *ActiveDistributedRunStore) Get(ctx context.Context, attemptKey string) (*dispatch.ActiveDistributedRun, error) {

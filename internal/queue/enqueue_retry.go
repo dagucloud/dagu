@@ -79,6 +79,9 @@ type EnqueueRetryOptions struct {
 	// RootCheckpoint, when set, fences admission to the root state that owns
 	// this child retry.
 	RootCheckpoint *ir.DAGRunStatus
+	// AdmissionGuard checks related checkpoints under the run tree lock
+	// before this retry is admitted. It must not acquire that lock again.
+	AdmissionGuard func(context.Context, *ir.DAGRunStatus) error
 	// Resume preserves partially succeeded nodes and completed manual gates in
 	// a checkpoint resume. Ordinary retries leave this false.
 	Resume bool
@@ -287,6 +290,11 @@ func prepareRetry(
 				status.RestorationPending != latest.RestorationPending) {
 				return ErrRetryStaleLatest
 			}
+			if opts.AdmissionGuard != nil {
+				if err := opts.AdmissionGuard(ctx, latest); err != nil {
+					return err
+				}
+			}
 			// The caller's status may be a summary without the attribute or nodes.
 			if err := CheckRetryable(latest); err != nil {
 				return err
@@ -309,6 +317,7 @@ func prepareRetry(
 			latest.TriggerType = ir.TriggerTypeRetry
 			latest.Resume = opts.Resume
 			latest.RestorationPending = latest.RestorationPending || opts.Restore
+			latest.RestorationReplay = nil
 			latest.ResumeAdmission = nil
 			if recoverable {
 				latest.ResumeAdmission = &ir.ResumeAdmission{ID: uuid.NewString()}
@@ -397,6 +406,7 @@ func rollbackQueuedRetry(
 			latest.TriggerActor = original.TriggerActor
 			latest.Resume = original.Resume
 			latest.RestorationPending = original.RestorationPending
+			latest.RestorationReplay = original.RestorationReplay
 			latest.ResumeAdmission = original.ResumeAdmission
 			latest.AutoRetryCount = original.AutoRetryCount
 			latest.Root = original.Root

@@ -23,6 +23,55 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRestorationFencesClosingWriter(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"root", "child"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			repo := persis.NewDAGRunRepository(NewStore(dir), NewWorkDirStore(filepath.Join(dir, "work"), dir), persis.DAGRunRepositoryOptions{})
+			root := ir.NewDAGRunRef("root", "root-run")
+			run := root
+			attempt, err := repo.CreateAttempt(ctx, &ir.DAG{Name: root.Name}, time.Now(), root.ID, persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			if name == "child" {
+				run = ir.NewDAGRunRef("child", "child-run")
+				attempt, err = repo.CreateAttempt(ctx, &ir.DAG{Name: run.Name}, time.Now(), run.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+				require.NoError(t, err)
+			}
+			require.NoError(t, attempt.Open(ctx))
+			t.Cleanup(func() { _ = attempt.Close(ctx) })
+			st := ir.DAGRunStatus{Name: run.Name, DAGRunID: run.ID, Root: root, AttemptID: attempt.ID(), Status: ir.Running}
+			require.NoError(t, attempt.Write(ctx, st))
+			st.Status = ir.Failed
+			st.Nodes = []*ir.Node{{Status: ir.NodeFailed}}
+			require.NoError(t, attempt.Write(ctx, st))
+			restore := func() bool {
+				t.Helper()
+				_, swapped, err := repo.CompareAndSwapLatestAttemptStatus(ctx, run, st.AttemptID, ir.Failed, func(current *ir.DAGRunStatus) error {
+					current.RestorationPending = true
+					current.Nodes[0].Status = ir.NodeSucceeded
+					current.Nodes[0].Restoration = &ir.StepRestoration{AttemptID: st.AttemptID, Reason: "verified"}
+					return nil
+				}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root})
+				require.NoError(t, err)
+				return swapped
+			}
+			// Even with no live heartbeat, an open terminal writer can
+			// still append its final status and compact the file on Close.
+			require.False(t, restore())
+			require.NoError(t, attempt.Write(ctx, st))
+			require.NoError(t, attempt.Close(ctx))
+			require.True(t, restore())
+			saved, err := attempt.ReadStatusUncached(ctx)
+			require.NoError(t, err)
+			require.True(t, saved.RestorationPending)
+			require.Equal(t, ir.NodeSucceeded, saved.Nodes[0].Status)
+			require.Equal(t, "verified", saved.Nodes[0].Restoration.Reason)
+		})
+	}
+}
+
 func TestStoreWritesCurrentDAGRunFileCompatibilityLayout(t *testing.T) {
 	t.Parallel()
 

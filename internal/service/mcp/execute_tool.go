@@ -649,14 +649,18 @@ func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *e
 			input.Reason, parseErr = executeStringField(field, value)
 		case executeFieldAttemptID:
 			input.AttemptID, parseErr = executeStringField(field, value)
-		case executeFieldRootAttemptID, executeFieldStdout:
+		case executeFieldRootAttemptID:
+			var id string
+			id, parseErr = executeStringField(field, value)
+			if id != "" {
+				input.RootAttemptID = &id
+			}
+		case executeFieldStdout:
 			var str string
 			if err := json.Unmarshal(value, &str); err != nil {
 				parseErr = executeInputError("Field "+field+" must be a string.", field)
-			} else if field == executeFieldStdout {
-				input.Stdout = &str
 			} else {
-				input.RootAttemptID = &str
+				input.Stdout = &str
 			}
 		case executeFieldResume:
 			input.Resume, parseErr = executeBoolField(field, value)
@@ -869,7 +873,9 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 			return executeInputError("attemptId is required for restore.", executeFieldAttemptID)
 		case input.Reason == "":
 			return executeInputError("reason is required for restore.", executeFieldReason)
-		case input.SubDAGRunID != "" && (input.RootAttemptID == nil || strings.TrimSpace(*input.RootAttemptID) == ""):
+		case input.DAGRunID == "latest":
+			return executeInputError("restore requires a concrete dagRunId.", executeFieldDAGRunID)
+		case input.SubDAGRunID != "" && input.RootAttemptID == nil:
 			return executeInputError("rootAttemptId is required when restoring a child step.", executeFieldRootAttemptID)
 		}
 	} else {

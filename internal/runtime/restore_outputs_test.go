@@ -10,6 +10,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRestoreStepOutputsLegacyVariableWhitespace(t *testing.T) {
+	t.Parallel()
+
+	const value = `{"artifact":"recovered"}`
+	stdout := " \t" + value + "\r\n"
+	captured := &ir.Node{Step: ir.Step{Output: "RESULT", OutputSchema: map[string]any{"type": "object"}}}
+	require.NoError(t, RestoreStepOutputs(t.Context(), &ir.DAG{}, captured, nil, &stdout))
+	got, ok := captured.OutputVariables.Load("RESULT")
+	require.True(t, ok)
+	require.Equal(t, "RESULT="+value, got)
+
+	explicit := &ir.Node{Step: ir.Step{Output: "RESULT"}}
+	require.NoError(t, RestoreStepOutputs(t.Context(), &ir.DAG{}, explicit, map[string]string{"RESULT": stdout}, nil))
+	got, ok = explicit.OutputVariables.Load("RESULT")
+	require.True(t, ok)
+	require.Equal(t, "RESULT="+stdout, got)
+	require.Equal(t, stdout, *explicit.OutputValue)
+}
+
 func TestRestoreStepOutputs(t *testing.T) {
 	t.Parallel()
 	node := &ir.Node{Step: ir.Step{

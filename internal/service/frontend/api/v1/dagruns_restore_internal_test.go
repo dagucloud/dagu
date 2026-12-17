@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
@@ -131,6 +132,107 @@ func TestConcurrentRestorationResume(t *testing.T) {
 	}
 }
 
+func TestRestoreReplayUncertainDispatch(t *testing.T) {
+	t.Parallel()
+	for _, nested := range []bool{false, true} {
+		name := "root"
+		if nested {
+			name = "nested"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newRestorePathFixture(t, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			// An independently saved restoration must not be able to take
+			// over the route of an unconfirmed dispatch.
+			_, swapped, err := f.api.dagRunRepository.CompareAndSwapLatestAttemptStatus(ctx, f.root, f.rootAttempt.ID(), ir.Failed,
+				func(current *ir.DAGRunStatus) error {
+					current.Nodes = append(current.Nodes, &ir.Node{Step: ir.Step{Name: "other"}, Status: ir.NodeFailed})
+					return nil
+				}, persis.DAGRunCompareAndSwapOptions{})
+			require.NoError(t, err)
+			require.True(t, swapped)
+			other := &api.RestoreStepRequest{AttemptId: f.rootAttempt.ID(), Reason: f.body.Reason}
+			_, err = f.api.restoreStep(ctx, f.root, "", "other", other)
+			require.NoError(t, err)
+			other.Resume = ptrOf(true)
+			childID, step := f.leafID, "broken"
+			body := *f.body
+			if !nested {
+				childID, step = "", "call"
+				body.AttemptId, body.RootAttemptId = f.rootAttempt.ID(), nil
+			}
+			body.Resume = ptrOf(true)
+			audits := &restAuditStore{}
+			f.api.auditService = audit.New(audits)
+			var first *dispatch.DispatchTask
+			calls := 0
+			f.api.coordinatorCli = &replayDispatcher{dispatch: func(rpc context.Context, task *dispatch.DispatchTask) error {
+				calls++
+				require.LessOrEqual(t, calls, 3)
+				deadline, ok := rpc.Deadline()
+				require.True(t, ok)
+				limit, _ := ctx.Deadline()
+				require.False(t, deadline.After(limit))
+				if calls == 1 {
+					first = task
+					return status.Error(codes.Internal, "failed to list workers")
+				}
+				require.Equal(t, first.RetryPath, task.RetryPath)
+				require.Equal(t, first.PreviousStatus.QueuedAt, task.PreviousStatus.QueuedAt)
+				require.Equal(t, first.PreviousStatus.AttemptID, task.PreviousStatus.AttemptID)
+				if calls == 2 {
+					// A refusal to replay does not disprove the first handoff.
+					return status.Error(codes.FailedPrecondition, "worker offline")
+				}
+				// A second client must not dispatch during the replay either.
+				_, err := f.api.restoreStep(ctx, f.root, childID, step, &body)
+				var conflict *Error
+				require.ErrorAs(t, err, &conflict)
+				require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
+				return nil
+			}}
+			for range 2 {
+				_, err := f.api.restoreStep(ctx, f.root, childID, step, &body)
+				var unavailable *Error
+				require.ErrorAs(t, err, &unavailable)
+				require.Equal(t, http.StatusServiceUnavailable, unavailable.HTTPStatus)
+				require.Equal(t, true, unavailable.Details["restorationStored"])
+				require.Equal(t, true, unavailable.Details["resumeUnconfirmed"])
+				root, err := f.rootAttempt.ReadStatusUncached(ctx)
+				require.NoError(t, err)
+				require.Equal(t, ir.Queued, root.Status)
+				require.Equal(t, first.PreviousStatus.QueuedAt, root.QueuedAt)
+				// A configuration change must not publish this direct handoff
+				// to the local queue.
+				f.api.config.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: f.root.Name, MaxActiveRuns: 1}}}
+			}
+			_, err = f.api.restoreStep(ctx, f.root, "", "other", other)
+			var conflict *Error
+			require.ErrorAs(t, err, &conflict)
+			require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
+			result, err := f.api.restoreStep(ctx, f.root, childID, step, &body)
+			require.NoError(t, err)
+			require.True(t, result.Resumed)
+			_, err = f.api.restoreStep(ctx, f.root, childID, step, &body)
+			require.ErrorAs(t, err, &conflict)
+			require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
+			require.Equal(t, 3, calls)
+			require.Len(t, audits.entries, 2)
+			require.Equal(t, "dag_step_restore_resume", audits.entries[1].Action)
+		})
+	}
+}
+
+type replayDispatcher struct {
+	stubCoordinatorClient
+	dispatch func(context.Context, *dispatch.DispatchTask) error
+}
+
+func (d *replayDispatcher) Dispatch(ctx context.Context, req dispatch.DispatchRequest) error {
+	return d.dispatch(ctx, req.Task)
+}
+
 type blockingRestorationDispatcher struct {
 	stubCoordinatorClient
 	entered chan *dispatch.DispatchTask
@@ -147,6 +249,41 @@ func (d *blockingRestorationDispatcher) Dispatch(ctx context.Context, req dispat
 	}
 }
 
+func TestRestoreResumePermissions(t *testing.T) {
+	t.Parallel()
+	for _, child := range []bool{false, true} {
+		f := newRestorePathFixture(t, nil)
+		env := newExternalTestEnv(t, "allowed runs.retry workflow:default/restore_root#root-run")
+		f.api.externalAuthz = env.api.externalAuthz
+		f.api.admission = new(intake.Gate)
+		f.api.admission.Close("service draining")
+		body := *f.body
+		body.Resume = ptrOf(true)
+		target, childID, step := f.leaf, f.leafID, "broken"
+		if !child {
+			target, childID, step = f.rootAttempt, "", "call"
+			body.AttemptId, body.RootAttemptId = target.ID(), nil
+		}
+
+		_, err := f.api.restoreStep(asSubject("denied"), f.root, childID, step, &body)
+		require.ErrorIs(t, err, errExternalDenied)
+		_, err = f.api.restoreStep(asSubject("allowed"), f.root, childID, step, &body)
+		require.ErrorContains(t, err, "service draining")
+		before, err := target.ReadStatusUncached(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, ir.NodeFailed, before.Nodes[0].Status)
+		require.Nil(t, before.Nodes[0].Restoration)
+
+		body.Resume = nil
+		_, err = f.api.restoreStep(asSubject("denied"), f.root, childID, step, &body)
+		require.NoError(t, err)
+		after, err := target.ReadStatusUncached(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, after.Nodes[0].Restoration)
+		require.Equal(t, "denied", after.Nodes[0].Restoration.ByID)
+	}
+}
+
 func TestRestoreRequiresAncestorExecute(t *testing.T) {
 	t.Parallel()
 	f := newRestorePathFixture(t, nil)
@@ -158,7 +295,7 @@ func TestRestoreRequiresAncestorExecute(t *testing.T) {
 			{Workspace: "middle", Role: auth.RoleViewer},
 		}},
 	}
-	ctx := auth.WithUser(t.Context(), caller)
+	ctx := auth.WithUser(asSubject("external"), caller)
 	_, err := f.api.restoreStep(ctx, f.root, f.leafID, "broken", f.body)
 	require.ErrorIs(t, err, errInsufficientPermissions)
 	leaf, err := f.leaf.ReadStatusUncached(ctx)
@@ -172,8 +309,70 @@ func TestRestoreRequiresAncestorExecute(t *testing.T) {
 	require.Equal(t, caller.ID, leaf.Nodes[0].Restoration.ByID)
 }
 
+func TestRestoreRechecksAncestorCalls(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		admission bool
+		rootCall  bool
+	}{
+		{name: "middle before child save"},
+		{name: "root before child save", rootCall: true},
+		{name: "middle before root admission", admission: true},
+		{name: "root before root admission", admission: true, rootCall: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRestorePathFixture(t, nil)
+			ctx := t.Context()
+			ancestor, childID := f.rootAttempt, ""
+			if !tc.rootCall {
+				childID = "middle-run"
+				var err error
+				ancestor, err = f.api.dagRunRepository.FindSubAttempt(ctx, f.root, childID)
+				require.NoError(t, err)
+			}
+			// Complete the ancestor immediately before the store acquires
+			// the lock for the child save or root admission.
+			f.store.beforeSwap = func(run ir.DAGRunRef) {
+				if (run == f.root) != tc.admission {
+					return
+				}
+				f.store.beforeSwap = nil
+				body := *f.body
+				body.AttemptId = ancestor.ID()
+				if tc.rootCall {
+					body.RootAttemptId = nil
+				}
+				_, err := f.api.restoreStep(ctx, f.root, childID, "call", &body)
+				require.NoError(t, err)
+			}
+			body := *f.body
+			body.Resume = ptrOf(true)
+			_, err := f.api.restoreStep(ctx, f.root, f.leafID, "broken", &body)
+			var conflict *Error
+			require.ErrorAs(t, err, &conflict)
+			require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
+			root, err := f.rootAttempt.ReadStatusUncached(ctx)
+			require.NoError(t, err)
+			require.Equal(t, ir.Failed, root.Status)
+			saved, err := ancestor.ReadStatusUncached(ctx)
+			require.NoError(t, err)
+			require.Equal(t, ir.NodeSucceeded, saved.Nodes[0].Status)
+			leaf, err := f.leaf.ReadStatusUncached(ctx)
+			require.NoError(t, err)
+			if tc.admission {
+				require.Equal(t, true, conflict.Details["restorationStored"])
+				require.Equal(t, ir.NodeSucceeded, leaf.Nodes[0].Status)
+			} else {
+				require.Equal(t, ir.NodeFailed, leaf.Nodes[0].Status)
+			}
+		})
+	}
+}
+
 type restorePathFixture struct {
 	api         *API
+	store       *restoreRollbackStore
 	root        ir.DAGRunRef
 	rootAttempt dagrun.Attempt
 	leaf        dagrun.Attempt
@@ -184,7 +383,7 @@ type restorePathFixture struct {
 func newRestorePathFixture(t *testing.T, rollbackErr error) restorePathFixture {
 	t.Helper()
 	dir := t.TempDir()
-	store := restoreRollbackStore{DAGRunStore: filedagrun.NewStore(dir), rollbackErr: rollbackErr}
+	store := &restoreRollbackStore{DAGRunStore: filedagrun.NewStore(dir), rollbackErr: rollbackErr}
 	repo := persis.NewDAGRunRepository(store, filedagrun.NewWorkDirStore(filepath.Join(dir, "work"), dir), persis.DAGRunRepositoryOptions{})
 	root := ir.NewDAGRunRef("restore_root", "root-run")
 	middle := ir.NewDAGRunRef("restore_middle", "middle-run")
@@ -224,7 +423,7 @@ func newRestorePathFixture(t *testing.T, rollbackErr error) restorePathFixture {
 			config:           &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}},
 			dagRunRepository: repo, defaultExecMode: config.ExecutionModeLocal,
 		},
-		root: root, rootAttempt: rootAttempt, leaf: leafAttempt, leafID: leaf.ID,
+		store: store, root: root, rootAttempt: rootAttempt, leaf: leafAttempt, leafID: leaf.ID,
 		body: &api.RestoreStepRequest{AttemptId: leafAttempt.ID(), RootAttemptId: ptrOf(rootAttempt.ID()), Reason: "Verified result"},
 	}
 }
@@ -232,9 +431,13 @@ func newRestorePathFixture(t *testing.T, rollbackErr error) restorePathFixture {
 type restoreRollbackStore struct {
 	persis.DAGRunStore
 	rollbackErr error
+	beforeSwap  func(ir.DAGRunRef)
 }
 
 func (s restoreRollbackStore) CompareAndSwapLatestAttemptStatus(ctx context.Context, req persis.DAGRunCompareAndSwapStatusRequest) (*ir.DAGRunStatus, bool, error) {
+	if s.beforeSwap != nil {
+		s.beforeSwap(req.DAGRun)
+	}
 	if s.rollbackErr != nil && req.ExpectedStatus == ir.Queued {
 		return nil, false, s.rollbackErr
 	}

@@ -3518,7 +3518,19 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		activeLease, leaseMissing, validationErr = h.validateStatusLease(ctx, req.WorkerId, dagRunStatus)
 		if validationErr != nil {
 			if status.Code(validationErr) == codes.FailedPrecondition {
-				return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: status.Convert(validationErr).Message()}, nil
+				reason := status.Convert(validationErr).Message()
+				if reason == remoteAttemptRejectedLeaseInactive && isSubDAGStatus(dagRunStatus) {
+					// Without the root lease, only the stored child can identify
+					// the certificate of its last execution.
+					_, child, err := h.resolveLatestAttempt(ctx, dagRunStatus.Name, dagRunStatus.DAGRunID, dagRunStatus.Root)
+					if err == nil && child.RestorationPending && child.Status.IsTerminal() {
+						reason = remoteAttemptRejectedManualAction
+						if !h.callerIs(ctx, child.CertificateID) {
+							reason = remoteAttemptRejectedSuperseded
+						}
+					}
+				}
+				return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: reason}, nil
 			}
 			return nil, validationErr
 		}
@@ -3559,12 +3571,12 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			if err := h.transformArtifactPaths(ctx, bootstrappedAttempt, nil, dagRunStatus); err != nil {
 				return nil, status.Error(codes.Internal, "failed to resolve artifact path: "+err.Error())
 			}
-			recordRunOutputs(ctx, bootstrappedAttempt, dagRunStatus)
 			if err := bootstrappedAttempt.Write(ctx, *dagRunStatus); err != nil {
 				h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, bootstrappedAttempt.ID())
 				return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
 			}
 
+			recordRunOutputs(ctx, bootstrappedAttempt, dagRunStatus)
 			h.persistChatMessages(ctx, bootstrappedAttempt, dagRunStatus)
 
 			h.syncReportedStatus(ctx, h.attemptOwnership(), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
@@ -3601,14 +3613,23 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	if profileErr != nil {
 		return nil, status.Error(codes.Internal, "failed to reconcile runtime profile: "+profileErr.Error())
 	}
-	claimDigest, claimVerified := reportRestorationClaim(ctx, latestStatus, activeLease)
-	if !claimVerified {
+	claim, err := h.reportRestorationClaim(ctx, latestStatus, dagRunStatus, activeLease)
+	if errors.Is(err, errManualActionCheckpointChange) {
 		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, remoteAttemptRejectedManualAction)
 		return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: remoteAttemptRejectedManualAction}, nil
 	}
-	dagRunStatus.RestorationClaimDigest = claimDigest
-	if claimDigest != "" {
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to resolve restoration claim: "+err.Error())
+	}
+	if claim.replay {
+		return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: latestStatus.AttemptID}, nil
+	}
+	dagRunStatus.RestorationClaimDigest = claim.digest
+	if claim.digest != "" {
 		dagRunStatus.QueuedAt = latestStatus.QueuedAt
+		if claim.root != nil {
+			dagRunStatus.QueuedAt = claim.root.QueuedAt
+		}
 		if latestStatus.RestorationPending && dagRunStatus.Status == ir.Failed && len(dagRunStatus.Nodes) == 0 {
 			// A worker that failed before creating a plan has no nodes to
 			// report. Keep the checkpoint available for the next resume.
@@ -3616,7 +3637,8 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		}
 	}
 	accepted, rejectReason := ownership.statusDecision(ctx, latestStatus, dagRunStatus, statusDecisionOptions{
-		RestorationClaimVerified: claimDigest != "",
+		RestorationClaimVerified: claim.digest != "",
+		InlineRestoration:        claim.root != nil,
 		CancellationRequested:    h.sameAttemptCancellationRequested(ctx, latestAttempt, latestStatus, dagRunStatus),
 		ClaimKey:                 dagRunStatus.EffectiveClaimKey(),
 	})
@@ -3672,27 +3694,33 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// the terminal checkpoint. Use the same storage lock as the restoration.
 	if dagRunStatus.Status == ir.Waiting || latestStatus.Status.IsTerminal() || protectedQueuedClaim(latestStatus) {
 		expectedKey := dagRunStatus.AttemptKey
-		if protectedQueuedClaim(latestStatus) {
+		if protectedQueuedClaim(latestStatus) || claim.root != nil {
 			// Older checkpoints may lack the key the coordinator just assigned.
 			expectedKey = latestStatus.AttemptKey
+		}
+		expectedID := latestAttempt.ID()
+		if isSubDAGStatus(latestStatus) && latestStatus.AttemptID != "" {
+			// The inline worker's saved attempt ID can differ from its directory ID.
+			expectedID = latestStatus.AttemptID
 		}
 		h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, latestAttempt.ID())
 		persisted, swapped, err := h.stores(ctx).DAGRunRepository.CompareAndSwapLatestAttemptStatus(
 			ctx,
 			dagRunStatus.DAGRun(),
-			latestAttempt.ID(),
+			expectedID,
 			latestStatus.Status,
 			func(current *ir.DAGRunStatus) error {
-				digest, verified := reportRestorationClaim(ctx, current, activeLease)
-				if !verified || digest != claimDigest ||
-					(dagRunStatus.RestorationPending && !latestStatus.SameExecutionCheckpoint(current)) ||
+				if current.RestorationPending != latestStatus.RestorationPending ||
+					current.RestorationClaimDigest != latestStatus.RestorationClaimDigest ||
+					(claim.digest != "" && !latestStatus.SameExecutionCheckpoint(current)) ||
 					(dagRunStatus.Status == ir.Waiting && !preservesCompletedManualActions(current, dagRunStatus)) {
 					return errManualActionCheckpointChange
 				}
-				recordRunOutputs(ctx, latestAttempt, dagRunStatus)
 				*current = *dagRunStatus
 				return nil
-			}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: dagRunStatus.Root, ExpectedAttemptKey: expectedKey},
+			}, persis.DAGRunCompareAndSwapOptions{
+				RootDAGRun: dagRunStatus.Root, RootCheckpoint: claim.root, ExpectedAttemptKey: expectedKey,
+			},
 		)
 		if errors.Is(err, errManualActionCheckpointChange) {
 			logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, remoteAttemptRejectedManualAction)
@@ -3717,14 +3745,13 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to get/open latest attempt: "+err.Error())
 		}
-		recordRunOutputs(ctx, attempt, dagRunStatus)
 		if err := attempt.Write(ctx, *dagRunStatus); err != nil {
 			h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, attempt.ID())
 			return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
 		}
 	}
 
-	// Persist chat messages for each node.
+	recordRunOutputs(ctx, attempt, dagRunStatus)
 	h.persistChatMessages(ctx, attempt, dagRunStatus)
 
 	h.syncReportedStatus(ctx, ownership, req.WorkerId, dagRunStatus, attempt.ID())
@@ -4639,7 +4666,7 @@ func (h *Handler) dropTrackingIfStillMissing(
 	ctx context.Context,
 	ownership *attemptOwnership,
 	dagRun ir.DAGRunRef,
-	attemptKey string,
+	attemptKey, queuedAt string,
 	reason string,
 	leaseMessage string,
 	activeRunMessage string,
@@ -4653,7 +4680,7 @@ func (h *Handler) dropTrackingIfStillMissing(
 		tag.AttemptKey(attemptKey),
 		tag.Reason(reason),
 	)
-	ownership.deleteTracking(ctx, context.WithoutCancel(ctx), dagRun, attemptKey, leaseMessage, activeRunMessage)
+	ownership.deleteTracking(ctx, context.WithoutCancel(ctx), dagRun, attemptKey, queuedAt, leaseMessage, activeRunMessage)
 }
 
 func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease, now time.Time) {
@@ -4678,7 +4705,7 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 	case errors.Is(err, dagrun.ErrDAGRunIDNotFound),
 		errors.Is(err, dagrun.ErrNoStatusData),
 		errors.Is(err, dagrun.ErrCorruptedStatusData):
-		h.dropTrackingIfStillMissing(ctx, ownership, lease.DAGRun, lease.AttemptKey, cancelReasonRunMissing,
+		h.dropTrackingIfStillMissing(ctx, ownership, lease.DAGRun, lease.AttemptKey, lease.RestorationQueuedAt, cancelReasonRunMissing,
 			"Failed to delete distributed lease for missing leased run",
 			"Failed to delete active distributed run for missing leased run",
 		)
@@ -4702,7 +4729,7 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 	}
 
 	if runStatus == nil {
-		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey,
+		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey, lease.RestorationQueuedAt,
 			"Failed to delete distributed lease for empty leased status",
 			"Failed to delete active distributed run for empty leased status",
 		)
@@ -4711,7 +4738,7 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 
 	workerID, ok := remoteWorkerID(runStatus, lease.WorkerID)
 	if !ok || !dispatch.LeaseIdentityMatchesStatus(&lease, runStatus, attemptID) {
-		h.dropTrackingIfStillMissing(ctx, ownership, lease.DAGRun, lease.AttemptKey, cancelReasonOtherAttempt,
+		h.dropTrackingIfStillMissing(ctx, ownership, lease.DAGRun, lease.AttemptKey, lease.RestorationQueuedAt, cancelReasonOtherAttempt,
 			"Failed to delete superseded distributed lease",
 			"Failed to delete superseded active distributed run",
 		)
@@ -4726,13 +4753,13 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 			return
 		}
 	case ir.Failed, ir.Aborted, ir.Succeeded, ir.PartiallySucceeded, ir.Waiting, ir.Rejected:
-		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey,
+		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey, lease.RestorationQueuedAt,
 			"Failed to delete inactive distributed lease",
 			"Failed to delete inactive active distributed run",
 		)
 		return
 	default:
-		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey,
+		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey, lease.RestorationQueuedAt,
 			"Failed to delete unknown-state distributed lease",
 			"Failed to delete unknown-state active distributed run",
 		)
@@ -4766,7 +4793,7 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 		return
 	}
 	if reconciledStatus.AttemptID != attemptID || reconciledStatus.Status.IsTerminal() {
-		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey,
+		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey, lease.RestorationQueuedAt,
 			"Failed to delete superseded distributed lease after reconciliation",
 			"Failed to delete superseded active distributed run after reconciliation",
 		)
@@ -4806,7 +4833,7 @@ func (h *Handler) repairStaleRun(
 	if err == nil && repaired {
 		// The lease goes in the same critical section as the failure, so a
 		// run heartbeat never finds the failed run still leased.
-		h.attemptOwnership().deleteTracking(ctx, repairCtx, status.DAGRun(), attemptKey,
+		h.attemptOwnership().deleteTracking(ctx, repairCtx, status.DAGRun(), attemptKey, status.QueuedAt,
 			"Failed to delete stale distributed lease after confirmed failure",
 			"Failed to delete active distributed run after confirmed failure",
 		)
@@ -4875,7 +4902,7 @@ func (h *Handler) reconcileRemoteStatuses(ctx context.Context, now time.Time) {
 			continue
 		}
 		if reconciledStatus.AttemptID != leaseState.attemptID || reconciledStatus.Status.IsTerminal() {
-			ownership.deleteTracking(ctx, context.WithoutCancel(ctx), status.DAGRun(), leaseState.attemptKey,
+			ownership.deleteTracking(ctx, context.WithoutCancel(ctx), status.DAGRun(), leaseState.attemptKey, status.QueuedAt,
 				"Failed to delete superseded orphaned distributed lease after reconciliation",
 				"Failed to delete superseded orphaned active distributed run after reconciliation",
 			)
@@ -4913,7 +4940,7 @@ func (h *Handler) reconcileActiveRuns(ctx context.Context, now time.Time) {
 		case errors.Is(err, dagrun.ErrDAGRunIDNotFound),
 			errors.Is(err, dagrun.ErrNoStatusData),
 			errors.Is(err, dagrun.ErrCorruptedStatusData):
-			h.dropTrackingIfStillMissing(ctx, ownership, record.DAGRun, record.AttemptKey, cancelReasonRunMissing,
+			h.dropTrackingIfStillMissing(ctx, ownership, record.DAGRun, record.AttemptKey, record.RestorationQueuedAt, cancelReasonRunMissing,
 				"Failed to delete distributed lease for missing indexed run",
 				"Failed to delete active distributed run for missing indexed run",
 			)
@@ -4930,7 +4957,7 @@ func (h *Handler) reconcileActiveRuns(ctx context.Context, now time.Time) {
 
 		workerID, ok := remoteWorkerID(runStatus, record.WorkerID)
 		if !ok || !ownership.indexedRunMatchesStatus(record, runStatus) {
-			h.dropTrackingIfStillMissing(ctx, ownership, record.DAGRun, record.AttemptKey, cancelReasonOtherAttempt,
+			h.dropTrackingIfStillMissing(ctx, ownership, record.DAGRun, record.AttemptKey, record.RestorationQueuedAt, cancelReasonOtherAttempt,
 				"Failed to delete superseded distributed lease from active index",
 				"Failed to delete superseded active distributed run",
 			)
@@ -4982,7 +5009,7 @@ func (h *Handler) reconcileActiveRuns(ctx context.Context, now time.Time) {
 			continue
 		}
 		if reconciledStatus.AttemptID != record.AttemptID || reconciledStatus.Status.IsTerminal() {
-			ownership.deleteTracking(ctx, context.WithoutCancel(ctx), record.DAGRun, record.AttemptKey,
+			ownership.deleteTracking(ctx, context.WithoutCancel(ctx), record.DAGRun, record.AttemptKey, record.RestorationQueuedAt,
 				"Failed to delete superseded indexed distributed lease after reconciliation",
 				"Failed to delete superseded indexed active distributed run after reconciliation",
 			)
@@ -5060,6 +5087,7 @@ func (h *Handler) failLeasedRun(
 		status.Root,
 		attemptID,
 		attemptKey,
+		status.QueuedAt,
 		reason,
 		status.Status,
 	)
@@ -5095,6 +5123,7 @@ func (h *Handler) failCurrentRemoteAttempt(
 	root ir.DAGRunRef,
 	attemptID string,
 	attemptKey string,
+	queuedAt string,
 	reason string,
 	expectedStatuses ...ir.Status,
 ) {
@@ -5113,24 +5142,10 @@ func (h *Handler) failCurrentRemoteAttempt(
 	h.closeCachedAttemptForRun(ctx, storeCtx, dagRun.ID, attemptID)
 
 	mutate := func(status *ir.DAGRunStatus) error {
-		finishedAt := time.Now()
-		finishedAtStr := stringutil.FormatTime(finishedAt)
-		status.Status = ir.Failed
-		status.FinishedAt = finishedAtStr
-		status.Error = reason
-		for i, node := range status.Nodes {
-			if node == nil {
-				continue
-			}
-			switch node.Status {
-			case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
-				status.Nodes[i].Status = ir.NodeFailed
-				status.Nodes[i].FinishedAt = finishedAtStr
-				status.Nodes[i].Error = reason
-			case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
-				// Keep terminal node results intact when the run is failed due to lease loss.
-			}
+		if status.QueuedAt != queuedAt {
+			return errDispatchSuperseded
 		}
+		runtime.MarkActiveStatusFailed(status, reason, time.Now())
 		return nil
 	}
 
@@ -5148,6 +5163,9 @@ func (h *Handler) failCurrentRemoteAttempt(
 			expectedStatus,
 			mutate, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root, ExpectedAttemptKey: attemptKey},
 		)
+		if errors.Is(err, errDispatchSuperseded) {
+			return
+		}
 		if err != nil {
 			logger.Error(ctx, "Failed to fail stale distributed run",
 				tag.RunID(dagRun.ID),
@@ -5162,14 +5180,14 @@ func (h *Handler) failCurrentRemoteAttempt(
 	}
 
 	if status == nil {
-		h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey,
+		h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey, queuedAt,
 			"Failed to delete orphaned distributed lease",
 			"Failed to delete orphaned active distributed run",
 		)
 		return
 	}
 	if status.AttemptID != attemptID || status.Status.IsTerminal() {
-		h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey,
+		h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey, queuedAt,
 			"Failed to delete superseded distributed lease",
 			"Failed to delete superseded active distributed run",
 		)
@@ -5187,7 +5205,7 @@ func (h *Handler) failCurrentRemoteAttempt(
 			)
 		}
 	}
-	h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey,
+	h.attemptOwnership().deleteTracking(ctx, storeCtx, dagRun, attemptKey, queuedAt,
 		"Failed to delete stale distributed lease after failure",
 		"Failed to delete active distributed run after failure",
 	)

@@ -171,20 +171,28 @@ func (s *DAGRunLeaseStore) Delete(ctx context.Context, attemptKey string) error 
 
 // DeleteForExecution removes a lease unless a later protected enqueue owns it.
 func (s *DAGRunLeaseStore) DeleteForExecution(ctx context.Context, attemptKey, queuedAt string) error {
+	return deleteDistributedExecution(ctx, s.col, attemptKey, queuedAt)
+}
+
+// Both tracking records carry the same queue generation. On a conflict,
+// check the replacement's generation before trying to delete it.
+func deleteDistributedExecution(ctx context.Context, col persis.Collection, attemptKey, queuedAt string) error {
 	id := distributedRecordKey(attemptKey)
 	err := retryConflict(ctx, func(ctx context.Context) error {
-		rec, err := s.col.Get(ctx, id)
+		rec, err := col.Get(ctx, id)
 		if err != nil {
 			return err
 		}
-		var lease dispatch.DAGRunLease
-		if err := persis.Decode(rec, &lease); err != nil {
+		var execution struct {
+			RestorationQueuedAt string `json:"restorationQueuedAt"`
+		}
+		if err := persis.Decode(rec, &execution); err != nil {
 			return err
 		}
-		if lease.RestorationQueuedAt != "" && lease.RestorationQueuedAt != queuedAt {
+		if execution.RestorationQueuedAt != "" && execution.RestorationQueuedAt != queuedAt {
 			return nil
 		}
-		return s.col.CompareAndDelete(ctx, rec)
+		return col.CompareAndDelete(ctx, rec)
 	})
 	if errors.Is(err, persis.ErrNotFound) {
 		return nil

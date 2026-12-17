@@ -283,6 +283,43 @@ func TestAttempt_WriteFollowsCompactionByOtherAttempt(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, status.Status)
 }
 
+func TestAttempt_StaleSizeCompactionPreservesRestoration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	file := filepath.Join(createTempDir(t), JSONLStatusFile)
+	runner, err := NewAttempt(file, nil)
+	require.NoError(t, err)
+	require.NoError(t, runner.Open(ctx))
+	t.Cleanup(func() { _ = runner.Close(ctx) })
+	previous := createTestStatus(ir.Running)
+	require.NoError(t, runner.Write(ctx, previous))
+
+	// The runner pauses after appending, before compacting from memory.
+	other, err := NewAttempt(file, nil)
+	require.NoError(t, err)
+	require.NoError(t, other.Open(ctx))
+	restored := createTestStatus(ir.Failed)
+	restored.RestorationPending = true
+	restored.Nodes[0].Status = ir.NodeSucceeded
+	restored.Nodes[0].Restoration = &ir.StepRestoration{Reason: "verified"}
+	require.NoError(t, other.Write(ctx, restored))
+	require.NoError(t, other.Close(ctx))
+
+	runner.mu.Lock()
+	err = runner.compactStatusLocked(ctx, &previous)
+	runner.mu.Unlock()
+	require.NoError(t, err)
+	// A delayed terminal write from that execution must not follow
+	// the replacement file and erase the restoration either.
+	previous.Status = ir.Failed
+	require.ErrorIs(t, runner.Write(ctx, previous), ErrWriteFailed)
+	require.NoError(t, runner.Close(ctx))
+	saved, err := ParseStatusFile(file)
+	require.NoError(t, err)
+	require.True(t, saved.RestorationPending)
+	require.Equal(t, "verified", saved.Nodes[0].Restoration.Reason)
+}
+
 // A run that ends without closing its status file can leave it ending in change
 // records. Reading rebuilds the newest status, and compaction leaves it as the
 // one full record, which a second compaction does not replace.

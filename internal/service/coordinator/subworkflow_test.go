@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -39,6 +41,7 @@ func TestSubWorkflowRunnerFactoryDoesNotCleanInjectedDispatcher(t *testing.T) {
 
 type borrowedDispatcher struct {
 	cleanupCalls int
+	checkpoint   *ir.DAGRunStatus
 }
 
 func (*borrowedDispatcher) Dispatch(context.Context, dispatch.DispatchRequest) error {
@@ -50,12 +53,15 @@ func (d *borrowedDispatcher) Cleanup(context.Context) error {
 	return nil
 }
 
-func (*borrowedDispatcher) GetDAGRunStatus(
-	context.Context,
-	string,
-	string,
-	*ir.DAGRunRef,
+func (d *borrowedDispatcher) GetDAGRunStatus(
+	_ context.Context,
+	name string,
+	id string,
+	root *ir.DAGRunRef,
 ) (*dispatch.DAGRunStatusResult, error) {
+	if s := d.checkpoint; s != nil && s.Name == name && s.DAGRunID == id && root != nil && s.Root == *root {
+		return &dispatch.DAGRunStatusResult{Found: true, Status: s}, nil
+	}
 	return &dispatch.DAGRunStatusResult{}, nil
 }
 
@@ -133,6 +139,44 @@ func TestSubWorkflowRunnerConfirmsRecordOnWorker(t *testing.T) {
 	result, pushed = run(retries, true, saves)
 	require.Equal(t, ir.Queued, pushed[len(pushed)-1].Status, "the child waits for a retry by its parent")
 	assert.Empty(t, result.AttemptID, "a queued child has no final status")
+}
+
+func TestSubWorkflowRunnerRestoresInlineChildOnWorker(t *testing.T) {
+	t.Parallel()
+	th := test.Setup(t)
+	root := ir.NewDAGRunRef("worker-root", "root-run")
+	child := th.DAG(t, `name: child
+steps:
+  - name: restored
+    run: exit 1
+  - name: next
+    run: echo done
+`)
+	saved := ir.InitialStatus(child.DAG)
+	saved.Root, saved.Parent = root, root
+	saved.DAGRunID, saved.AttemptID = "child-run", "saved-attempt"
+	saved.Status, saved.RestorationPending = ir.Failed, true
+	saved.Nodes[0].Status = ir.NodeSucceeded
+	saved.Nodes[1].Status = ir.NodeFailed
+	coord := &workerCoordinator{
+		borrowedDispatcher: borrowedDispatcher{checkpoint: &saved},
+		answer:             func(s ir.DAGRunStatus) (string, error) { return s.AttemptID, nil },
+	}
+	factory := coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
+		Dispatcher: coord, StatusPusher: coord, WorkerID: "worker-1",
+		DAGRunMgr: th.DAGRunMgr, DAGRepository: th.DAGRepository,
+	})
+	ctx := runctx.WithContext(th.Context, runctx.Context{RetryPath: dagrun.RetryPath{
+		Hops: []dagrun.RetryHop{{Step: "child", RunID: saved.DAGRunID}}, Leaf: dagrun.RetryLeafRestore,
+	}})
+	runner, err := factory(ctx)
+	require.NoError(t, err)
+	result, err := runner.Run(ctx, runtimeexec.SubWorkflowRequest{
+		DAG: child.DAG, RootDAGRun: root, ParentDAGRun: root, RunID: saved.DAGRunID, ConfirmRecord: true,
+	})
+	require.NoError(t, err, "the worker must not rerun the restored step")
+	require.Equal(t, ir.Succeeded, result.Status)
+	require.Equal(t, saved.AttemptID, result.AttemptID)
 }
 
 // workerCoordinator stands in for the coordinator of a worker: it answers

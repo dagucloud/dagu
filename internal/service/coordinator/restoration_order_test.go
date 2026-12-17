@@ -25,6 +25,7 @@ type restorationClaimFixture struct {
 	attempt    *mockAttempt
 	leases     dispatch.DAGRunLeaseStore
 	checkpoint ir.DAGRunStatus
+	retryPath  string
 }
 
 func newRestorationClaimFixture(t *testing.T) restorationClaimFixture {
@@ -65,7 +66,7 @@ func (f *restorationClaimFixture) enqueue(t *testing.T, checkpoint ir.DAGRunStat
 	require.NoError(t, err)
 	_, err = f.handler.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: &coordinatorv1.Task{
 		Operation: coordinatorv1.Operation_OPERATION_RETRY, Target: checkpoint.Name,
-		DagRunId: checkpoint.DAGRunID, Definition: definition, PreviousStatus: body,
+		DagRunId: checkpoint.DAGRunID, Definition: definition, PreviousStatus: body, RetryPath: f.retryPath,
 	}})
 	require.NoError(t, err)
 }
@@ -138,8 +139,160 @@ func TestRestorationFailureBeforePlan(t *testing.T) {
 			require.True(t, saved.MatchesStepRestoration(saved.Nodes[0].Restoration))
 			require.Equal(t, active.Reason, saved.Nodes[0].Restoration.Reason)
 			require.False(t, saved.MatchesStepRestoration(saved.Nodes[1].Restoration))
+
+			replay := &coordinatorv1.ReportStatusRequest{WorkerId: restorationWorker, Status: payload}
+			f.attempt.writeError = context.Canceled
+			result, err = f.handler.ReportStatus(ctx, replay)
+			require.NoError(t, err)
+			require.True(t, result.Accepted, result.Error)
+			require.Equal(t, saved.AttemptID, result.SavedAttemptId)
+			older := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimMetadataKey, "older-claim"))
+			result, err = f.handler.ReportStatus(older, replay)
+			require.NoError(t, err)
+			require.False(t, result.Accepted)
+			replacement := *saved
+			replacement.Nodes = []*ir.Node{{Step: ir.Step{Name: "no-output"}, Status: ir.NodeFailed}}
+			replay.Status, err = convert.DAGRunStatusToProto(&replacement)
+			require.NoError(t, err)
+			result, err = f.handler.ReportStatus(ctx, replay)
+			require.NoError(t, err)
+			require.False(t, result.Accepted)
+			after, err := f.attempt.ReadStatusUncached(ctx)
+			require.NoError(t, err)
+			require.Equal(t, saved, after)
 		})
 	}
+}
+
+func TestRestoredChildReportsUnderRootClaim(t *testing.T) {
+	t.Parallel()
+	f := newRestorationClaimFixture(t)
+	f.retryPath = `{"hops":[{"step":"call","runId":"parent-1"},{"step":"child","runId":"child-1"}],"leaf":"restore"}`
+	f.enqueue(t, f.checkpoint)
+	task := f.poll(t)
+	require.True(t, f.ack(t, task).Accepted)
+	root := f.checkpoint.DAGRun()
+	report := func(run ir.DAGRunStatus, token string) *coordinatorv1.ReportStatusResponse {
+		t.Helper()
+		run.WorkerID = restorationWorker
+		run.ClaimKey = task.AttemptKey
+		payload, err := convert.DAGRunStatusToProto(&run)
+		require.NoError(t, err)
+		ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimMetadataKey, token))
+		resp, err := f.handler.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{WorkerId: restorationWorker, Status: payload})
+		require.NoError(t, err)
+		return resp
+	}
+	started := f.checkpoint
+	started.Status, started.AttemptKey = ir.Running, task.AttemptKey
+	require.True(t, report(started, task.ClaimToken).Accepted)
+	parent := ir.DAGRunStatus{
+		Name: "parent", DAGRunID: "parent-1", AttemptID: "parent-attempt", AttemptKey: "parent-key",
+		Root: root, Parent: root, Status: ir.Failed,
+	}
+	f.runs.addSubAttempt(root, parent.DAGRunID, &parent)
+	parentProgress := parent
+	parentProgress.Status = ir.Running
+	require.True(t, report(parentProgress, task.ClaimToken).Accepted)
+	child := ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-1", AttemptID: "child-attempt", AttemptKey: "child-key",
+		Root: root, Parent: parent.DAGRun(), Status: ir.Failed, RestorationPending: true,
+		FinishedAt: f.checkpoint.FinishedAt,
+		Nodes:      []*ir.Node{{Step: ir.Step{Name: "restored"}, Status: ir.NodeSucceeded}},
+	}
+	attempt := f.runs.addSubAttempt(root, child.DAGRunID, &child)
+	progress := child
+	progress.Status = ir.Running
+	progress.FinishedAt = ""
+	progress.Nodes = append(progress.Nodes, &ir.Node{Step: ir.Step{Name: "next"}, Status: ir.NodeRunning})
+	sibling := child
+	sibling.DAGRunID = "other-child"
+	f.runs.addSubAttempt(root, sibling.DAGRunID, &sibling)
+	siblingProgress := progress
+	siblingProgress.DAGRunID = sibling.DAGRunID
+	require.False(t, report(siblingProgress, task.ClaimToken).Accepted)
+	require.False(t, report(progress, "earlier-claim").Accepted)
+	accepted := report(progress, task.ClaimToken)
+	require.True(t, accepted.Accepted, accepted.Error)
+	require.Equal(t, child.AttemptID, accepted.SavedAttemptId)
+	saved, err := attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	require.False(t, saved.RestorationPending)
+	require.NotEmpty(t, saved.RestorationClaimDigest)
+	require.Equal(t, f.checkpoint.QueuedAt, saved.QueuedAt)
+	require.Equal(t, ir.Running, saved.Status)
+	require.Equal(t, ir.NodeRunning, saved.Nodes[1].Status)
+
+	progress.Status = ir.Succeeded
+	require.False(t, report(progress, "earlier-claim").Accepted)
+	require.True(t, report(progress, task.ClaimToken).Accepted)
+	_, err = f.leases.Get(t.Context(), task.AttemptKey)
+	require.NoError(t, err, "finishing the child must not release the root claim")
+}
+
+func TestRestoredChildWithoutRootLease(t *testing.T) {
+	t.Parallel()
+	f := newRemovalFixture(t)
+	a, b := f.enroll(t, "worker-a"), f.enroll(t, "worker-b")
+	root := ir.NewDAGRunRef("root", "root-run")
+	child := ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-run", AttemptID: "child-attempt", AttemptKey: "child-key",
+		Root: root, ClaimKey: "root-key", Status: ir.Failed, RestorationPending: true, CertificateID: a.certID,
+	}
+	f.runs.addSubAttempt(root, child.DAGRunID, &child)
+	incoming := child
+	incoming.Status = ir.Running
+	payload, err := convert.DAGRunStatusToProto(&incoming)
+	require.NoError(t, err)
+	req := &coordinatorv1.ReportStatusRequest{WorkerId: a.id, Status: payload}
+	for _, tc := range []struct {
+		caller removalWorker
+		reason string
+	}{
+		{a, remoteAttemptRejectedManualAction},
+		{b, remoteAttemptRejectedSuperseded},
+	} {
+		result, err := f.h.ReportStatus(tc.caller.ctx, req)
+		require.NoError(t, err)
+		require.False(t, result.Accepted)
+		require.Equal(t, tc.reason, result.Error)
+	}
+}
+
+func TestRestorationTrackingIgnoresPreviousExecution(t *testing.T) {
+	t.Parallel()
+	f := newRestorationClaimFixture(t)
+	ctx := t.Context()
+	active := newTestActiveDistributedRunStore(t.TempDir())
+	f.handler.activeDistributedRunStore = active
+	f.enqueue(t, f.checkpoint)
+	task := f.poll(t)
+	require.True(t, f.ack(t, task).Accepted)
+	ownership := f.handler.attemptOwnership()
+	status := f.checkpoint
+	status.AttemptKey = task.AttemptKey
+	ended := status
+	ended.Status = ir.Failed
+	ended.QueuedAt = "2025-01-01T00:00:00Z"
+	for _, state := range []ir.Status{ir.Queued, ir.Running} {
+		if state == ir.Running {
+			status.Status = state
+			status.RestorationPending = false
+			status.RestorationClaimDigest = "current-claim"
+			ownership.syncFromStatus(ctx, restorationWorker, &status, status.AttemptID)
+		}
+		ownership.syncFromStatus(ctx, restorationWorker, &ended, ended.AttemptID)
+		record, err := active.Get(ctx, task.AttemptKey)
+		require.NoError(t, err)
+		require.Equal(t, state, record.Status)
+		require.Equal(t, status.QueuedAt, record.RestorationQueuedAt)
+		_, err = f.leases.Get(ctx, task.AttemptKey)
+		require.NoError(t, err)
+	}
+	status.Status = ir.Succeeded
+	ownership.syncFromStatus(ctx, restorationWorker, &status, status.AttemptID)
+	_, err := active.Get(ctx, task.AttemptKey)
+	require.ErrorIs(t, err, dispatch.ErrActiveRunNotFound)
 }
 
 func TestRestorationRejectsOldClaim(t *testing.T) {

@@ -4727,9 +4727,11 @@ func (a *API) resumeWaitingDAGRun(ctx context.Context, ref ir.DAGRunRef, status 
 	return a.launchResumeWithRollback(ctx, dag, admission.Status, ref.ID, admission, dagrun.RetryPath{}, "")
 }
 
+var errRestoreDispatchUnknown = errors.New("restoration dispatch outcome unknown")
+
 func (a *API) launchResumeWithRollback(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, runID string, admission retryAdmission, path dagrun.RetryPath, owner string) error {
 	if err := a.resumeManagedAttempt(ctx, dag, status, runID, admission, path, owner); err != nil {
-		if status.RestorationPending && coordinator.DispatchOutcomeUnknown(err) {
+		if errors.Is(err, errRestoreDispatchUnknown) {
 			return err
 		}
 		if rollbackErr := admission.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
@@ -5008,7 +5010,10 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 		}
 		task := executor.CreateTask(dag.Name, string(dag.YamlData), dispatch.DispatchOperationRetry, runID, options...)
 		if err := a.coordinatorCli.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
-			if worker != "" && (!status.RestorationPending || !coordinator.DispatchOutcomeUnknown(err)) {
+			if status.RestorationPending && coordinator.DispatchOutcomeUnknown(err) {
+				return fmt.Errorf("%w: %w", errRestoreDispatchUnknown, err)
+			}
+			if worker != "" {
 				err = workerDispatchError(err)
 			}
 			return fmt.Errorf("dispatch managed-agent resume: %w", err)
@@ -5016,6 +5021,11 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 		return nil
 	}
 
+	// A replay has no fresh admission to roll back. Only the coordinator
+	// can deduplicate it against the original task or worker lease.
+	if admission == nil && status.RestorationPending {
+		return errors.New("cannot replay a distributed restoration locally")
+	}
 	prepared, err := a.prepareRetryDAGForSubprocess(ctx, dag, status)
 	if err != nil {
 		return fmt.Errorf("prepare DAG retry env: %w", err)

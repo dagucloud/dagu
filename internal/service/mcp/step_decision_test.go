@@ -385,6 +385,19 @@ func TestRemoteViewerCannotDecide(t *testing.T) {
 	require.Equal(t, ir.NodeWaiting, fixture.node(t, "gate_b").Status)
 }
 
+func TestRestoreIdentifiers(t *testing.T) {
+	t.Parallel()
+	raw := json.RawMessage(`{"action":"restore","name":"example","dagRunId":"run","subDAGRunId":"child","attemptId":"attempt","rootAttemptId":" root ","stepName":"work","reason":"verified","stdout":" 42 "}`)
+	input, err := parseExecuteToolInput(raw, false)
+	require.Nil(t, err)
+	require.NotNil(t, input.RootAttemptID)
+	require.Equal(t, "root", *input.RootAttemptID)
+	require.Equal(t, " 42 ", *input.Stdout)
+	_, err = parseExecuteToolInput(json.RawMessage(`{"action":"restore","name":"example","dagRunId":"latest","attemptId":"attempt","stepName":"work","reason":"verified"}`), false)
+	require.NotNil(t, err)
+	require.Contains(t, err.Message, "concrete dagRunId")
+}
+
 func TestRestoreStepAction(t *testing.T) {
 	t.Parallel()
 	fixture := newDecisionFixture(t, frontendapi.WithAuthService(viewerAuth{}))
@@ -406,7 +419,7 @@ func TestRestoreStepAction(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, swapped)
 
-	args := map[string]any{"action": "restore", "stepName": "build", "attemptId": "stale",
+	args := map[string]any{"action": "restore", "stepName": "build", "attemptId": "stale", "rootAttemptId": "  ",
 		"reason": "Verified externally", "outputs": map[string]string{"RESULT": "value"}}
 	failed, result := fixture.decide(t, ctx, args)
 	require.True(t, failed)

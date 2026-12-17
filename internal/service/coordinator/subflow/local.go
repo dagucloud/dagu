@@ -56,6 +56,7 @@ type Local struct {
 	profileResolver          func(*ir.DAG) profilepkg.RuntimeResolver
 	serviceRegistry          serviceregistry.ServiceRegistry
 	statusPusher             runtime.StatusPusher
+	statusSource             dispatch.Dispatcher
 	logWriterFactory         runctx.LogWriterFactory
 	artifactFinalizer        runtime.ArtifactFinalizer
 	subWorkflowRunnerFactory rtagent.SubWorkflowRunnerFactory
@@ -191,10 +192,12 @@ func WithLocalServiceRegistry(registry serviceregistry.ServiceRegistry) LocalOpt
 	}
 }
 
-// WithLocalStatusPusher sets the status pusher used by child workflow agents.
-func WithLocalStatusPusher(pusher runtime.StatusPusher) LocalOption {
+// WithLocalStatusPusher sets where inline workers report status and read
+// the checkpoints they resume.
+func WithLocalStatusPusher(pusher runtime.StatusPusher, source dispatch.Dispatcher) LocalOption {
 	return func(r *Local) {
 		r.statusPusher = pusher
+		r.statusSource = source
 	}
 }
 
@@ -533,6 +536,15 @@ func (r *Local) existingChildStatus(
 	ctx context.Context,
 	req executor.SubWorkflowRequest,
 ) (*ir.DAGRunStatus, error) {
+	if r.statusPusher != nil && r.statusSource != nil {
+		// An isolated worker keeps no child history. Do not start a fresh
+		// run when a restoration explicitly targets a saved invocation.
+		parent, _ := runctx.LookupContext(ctx)
+		path := parent.RetryPath
+		if hop, ok := path.Current(); ok && hop.RunID == req.RunID && path.Leaf == dagrun.RetryLeafRestore {
+			return getFullStatus(ctx, r.statusSource, req)
+		}
+	}
 	if req.RootDAGRun.ID != "" && req.RunID != "" {
 		status, err := r.dagRunMgr.FindSubDAGRunStatus(ctx, req.RootDAGRun, req.RunID)
 		if err == nil {
@@ -659,6 +671,12 @@ func (r *Local) newAgent(
 	opts.WorkerID = r.workerID
 	if opts.StatusPusher == nil {
 		opts.StatusPusher = r.statusPusher
+	}
+	if opts.StatusPusher != nil && opts.RetryTarget != nil &&
+		(opts.RetryTarget.RestorationPending || opts.RetryPath.Leaf == dagrun.RetryLeafRestore) {
+		// An inline worker continues the saved child attempt, not a new
+		// transient attempt named after the child run.
+		opts.AttemptID = opts.RetryTarget.AttemptID
 	}
 	opts.SubWorkflowRunnerFactory = r.subWorkflowRunnerFactory
 	opts.RemoteDAGLoader = r.remoteDAGLoader

@@ -80,7 +80,7 @@ func RestoreStepOutputs(ctx context.Context, dag *ir.DAG, node *ir.Node, outputs
 			return err
 		}
 		if step.Output != "" {
-			n.setVariable(step.Output, *stdout)
+			n.setVariable(step.Output, strings.TrimSpace(*stdout))
 		}
 	} else if step.Output != "" {
 		value, ok := outputs[step.Output]

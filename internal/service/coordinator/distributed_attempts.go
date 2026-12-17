@@ -85,7 +85,8 @@ func (o *attemptOwnership) statusDecision(
 	if latest.RestorationPending && !opts.RestorationClaimVerified {
 		return false, remoteAttemptRejectedManualAction
 	}
-	if !latest.Status.IsTerminal() {
+	// Inline calls on the restoration path resume from terminal checkpoints.
+	if !latest.Status.IsTerminal() || opts.InlineRestoration {
 		return true, ""
 	}
 	claimKey := opts.ClaimKey
@@ -201,6 +202,7 @@ func (h *Handler) pinLeaseProfile(ctx context.Context, lease *dispatch.DAGRunLea
 type statusDecisionOptions struct {
 	CancellationRequested    bool
 	RestorationClaimVerified bool
+	InlineRestoration        bool
 	ClaimKey                 string
 }
 
@@ -234,28 +236,85 @@ func preserveUnstartedRestoration(failed, queued *ir.DAGRunStatus) {
 	}
 }
 
-func reportRestorationClaim(ctx context.Context, current *ir.DAGRunStatus, lease *dispatch.DAGRunLease) (string, bool) {
-	if !current.RestorationPending && current.RestorationClaimDigest == "" {
-		return "", true
+type restorationReportClaim struct {
+	digest string
+	replay bool
+	root   *ir.DAGRunStatus
+}
+
+// Only the leaf has restored nodes. The intermediate calls must also be
+// allowed to move from a terminal status, but never a sibling of that path.
+func inlineRestoration(current *ir.DAGRunStatus, lease *dispatch.DAGRunLease) bool {
+	if !current.Status.IsTerminal() || !isSubDAGStatus(current) || lease == nil ||
+		lease.DAGRun != current.Root || lease.RestorationQueuedAt == "" {
+		return false
+	}
+	if lease.RestorationPath == "" {
+		return current.RestorationPending
+	}
+	path, err := dagrun.ParseRetryPath(lease.RestorationPath)
+	if err != nil || path.Leaf != dagrun.RetryLeafRestore {
+		return false
+	}
+	for i, hop := range path.Hops {
+		if hop.RunID == current.DAGRunID {
+			return i < len(path.Hops)-1 || current.RestorationPending
+		}
+	}
+	return false
+}
+
+func (h *Handler) reportRestorationClaim(ctx context.Context, current, incoming *ir.DAGRunStatus, lease *dispatch.DAGRunLease) (restorationReportClaim, error) {
+	inline := inlineRestoration(current, lease)
+	if !current.RestorationPending && current.RestorationClaimDigest == "" && !inline {
+		return restorationReportClaim{}, nil
 	}
 	tokens := metadata.ValueFromIncomingContext(ctx, ReportClaimMetadataKey)
-	if len(tokens) != 1 || tokens[0] == "" {
-		return "", false
+	if len(tokens) != 1 || tokens[0] == "" ||
+		(inline && subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(lease.ClaimToken)) != 1) {
+		return restorationReportClaim{}, errManualActionCheckpointChange
 	}
 	sum := sha256.Sum256([]byte(tokens[0]))
-	digest := hex.EncodeToString(sum[:])
-	if protectedQueuedClaim(current) {
-		if current.QueuedAt != "" && lease != nil && lease.RestorationQueuedAt == current.QueuedAt &&
-			subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(lease.ClaimToken)) == 1 &&
-			digest != current.RestorationClaimDigest {
-			return digest, true
+	claim := restorationReportClaim{digest: hex.EncodeToString(sum[:])}
+	if subtle.ConstantTimeCompare([]byte(claim.digest), []byte(current.RestorationClaimDigest)) == 1 {
+		if protectedQueuedClaim(current) {
+			return restorationReportClaim{}, errManualActionCheckpointChange
 		}
-		return "", false
+		if current.RestorationPending {
+			// A lost reply to a pre-plan failure is an acknowledgement only.
+			// Its empty report must never replace the carried nodes.
+			if current.Status != ir.Failed || incoming.Status != ir.Failed || len(incoming.Nodes) != 0 ||
+				current.FinishedAt != incoming.FinishedAt || current.Error != incoming.Error || !sameAttemptStatus(current, incoming) {
+				return restorationReportClaim{}, errManualActionCheckpointChange
+			}
+			claim.replay = true
+		}
+		return claim, nil
 	}
-	if current.RestorationPending || subtle.ConstantTimeCompare([]byte(digest), []byte(current.RestorationClaimDigest)) != 1 {
-		return "", false
+	if protectedQueuedClaim(current) && lease != nil && current.QueuedAt != "" &&
+		current.QueuedAt == lease.RestorationQueuedAt && subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(lease.ClaimToken)) == 1 {
+		return claim, nil
 	}
-	return digest, true
+
+	// Only the root was queued for an inline restoration. Check its current
+	// execution as well as the lease, and fence that root in the child CAS.
+	if !inline || current.Root != incoming.Root || current.DAGRun() != incoming.DAGRun() {
+		return restorationReportClaim{}, errManualActionCheckpointChange
+	}
+	attempt, root, err := h.resolveLatestAttempt(ctx, current.Root.Name, current.Root.ID, current.Root)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		return restorationReportClaim{}, errManualActionCheckpointChange
+	}
+	if err != nil {
+		return restorationReportClaim{}, err
+	}
+	if !dispatch.LeaseMatchesStatus(lease, root, attempt.ID(), h.clock(), h.staleLeaseThreshold) ||
+		root.Status.IsTerminal() || root.QueuedAt != lease.RestorationQueuedAt ||
+		(!protectedQueuedClaim(root) && root.RestorationClaimDigest != claim.digest) {
+		return restorationReportClaim{}, errManualActionCheckpointChange
+	}
+	claim.root = root
+	return claim, nil
 }
 
 func (o *attemptOwnership) leaseInactive(ctx context.Context, attemptKey string) bool {
@@ -283,44 +342,22 @@ func (o *attemptOwnership) syncFromStatus(
 	status *ir.DAGRunStatus,
 	fallbackAttemptID string,
 ) {
-	o.syncLeaseFromStatus(ctx, workerID, status, fallbackAttemptID)
-	o.syncActiveRunFromStatus(ctx, workerID, status, fallbackAttemptID)
-}
-
-func (o *attemptOwnership) syncLeaseFromStatus(
-	ctx context.Context,
-	workerID string,
-	status *ir.DAGRunStatus,
-	fallbackAttemptID string,
-) {
-	if o.leaseStore == nil || status == nil {
+	if status == nil {
 		return
 	}
-
-	switch status.Status {
-	case ir.Running, ir.NotStarted, ir.Queued:
-		o.upsertLeaseFromStatus(ctx, workerID, status, fallbackAttemptID)
-	case ir.Failed, ir.Aborted, ir.Succeeded,
-		ir.PartiallySucceeded, ir.Waiting, ir.Rejected:
-		attemptKey := dispatch.AttemptKeyForStatus(status, fallbackAttemptID)
-		if attemptKey == "" {
-			return
-		}
-		var err error
-		if store, ok := o.leaseStore.(interface {
-			DeleteForExecution(context.Context, string, string) error
-		}); ok {
-			err = store.DeleteForExecution(ctx, attemptKey, status.QueuedAt)
-		} else {
-			err = o.leaseStore.Delete(ctx, attemptKey)
-		}
-		if err != nil {
-			logger.Warn(ctx, "Failed to delete distributed run lease",
-				tag.RunID(status.DAGRunID),
-				tag.Error(err),
-			)
-		}
+	if status.Status.IsTerminal() || status.Status == ir.Waiting {
+		o.deleteTracking(ctx, ctx, status.DAGRun(), dispatch.AttemptKeyForStatus(status, fallbackAttemptID), status.QueuedAt,
+			"Failed to delete distributed run lease", "Failed to delete active distributed run")
+		return
 	}
+	o.restoreConfirmedFromStatus(ctx, workerID, status, fallbackAttemptID)
+}
+
+func restorationQueuedAt(status *ir.DAGRunStatus) string {
+	if status.RestorationPending || status.RestorationClaimDigest != "" {
+		return status.QueuedAt
+	}
+	return ""
 }
 
 func (o *attemptOwnership) upsertLeaseFromStatus(
@@ -368,15 +405,16 @@ func (o *attemptOwnership) upsertLeaseFromStatus(
 			Name: status.Name,
 			ID:   status.DAGRunID,
 		},
-		Root:            status.Root,
-		AttemptID:       attemptID,
-		ProfileName:     status.ProfileName,
-		QueueName:       queueName,
-		WorkerID:        workerID,
-		Owner:           o.owner,
-		ClaimedAt:       now.UnixMilli(),
-		LastHeartbeatAt: now.UnixMilli(),
-		Project:         scopeOf(ctx),
+		Root:                status.Root,
+		AttemptID:           attemptID,
+		ProfileName:         status.ProfileName,
+		QueueName:           queueName,
+		WorkerID:            workerID,
+		Owner:               o.owner,
+		ClaimedAt:           now.UnixMilli(),
+		LastHeartbeatAt:     now.UnixMilli(),
+		RestorationQueuedAt: restorationQueuedAt(status),
+		Project:             scopeOf(ctx),
 	}
 	// A lease written again names the certificate that accepted the run, so
 	// the worker's later calls for the run pass: the reporting worker's, or
@@ -427,36 +465,6 @@ func (o *attemptOwnership) restoreConfirmedFromStatus(
 	}
 }
 
-func (o *attemptOwnership) syncActiveRunFromStatus(
-	ctx context.Context,
-	workerID string,
-	status *ir.DAGRunStatus,
-	fallbackAttemptID string,
-) {
-	if o.activeRunStore == nil || status == nil {
-		return
-	}
-
-	attemptKey := dispatch.AttemptKeyForStatus(status, fallbackAttemptID)
-	if attemptKey == "" {
-		return
-	}
-
-	switch status.Status {
-	case ir.Running, ir.NotStarted, ir.Queued:
-		o.upsertActiveFromStatus(ctx, status, workerID, fallbackAttemptID)
-	case ir.Failed, ir.Aborted, ir.Succeeded,
-		ir.PartiallySucceeded, ir.Waiting, ir.Rejected:
-		if err := o.activeRunStore.Delete(ctx, attemptKey); err != nil {
-			logger.Warn(ctx, "Failed to delete active distributed run",
-				tag.RunID(status.DAGRunID),
-				tag.AttemptKey(attemptKey),
-				tag.Error(err),
-			)
-		}
-	}
-}
-
 func (o *attemptOwnership) upsertActiveFromStatus(
 	ctx context.Context,
 	runStatus *ir.DAGRunStatus,
@@ -484,14 +492,15 @@ func (o *attemptOwnership) upsertActiveFromStatus(
 	}
 
 	record := dispatch.ActiveDistributedRun{
-		AttemptKey: attemptKey,
-		DAGRun:     runStatus.DAGRun(),
-		Root:       runStatus.Root,
-		AttemptID:  attemptID,
-		WorkerID:   workerID,
-		Status:     runStatus.Status,
-		UpdatedAt:  o.now().UnixMilli(),
-		Project:    scopeOf(ctx),
+		AttemptKey:          attemptKey,
+		DAGRun:              runStatus.DAGRun(),
+		Root:                runStatus.Root,
+		AttemptID:           attemptID,
+		WorkerID:            workerID,
+		Status:              runStatus.Status,
+		UpdatedAt:           o.now().UnixMilli(),
+		RestorationQueuedAt: restorationQueuedAt(runStatus),
+		Project:             scopeOf(ctx),
 	}
 	if err := o.activeRunStore.Upsert(ctx, record); err != nil {
 		logger.Warn(ctx, "Failed to upsert active distributed run",
@@ -513,44 +522,24 @@ func (o *attemptOwnership) recordTaskClaim(
 	lease.CertificateID = certificateID
 	if previous, err := queueDispatchStatusForTask(task); err == nil && protectedQueuedClaim(previous) {
 		lease.RestorationQueuedAt = previous.QueuedAt
+		lease.RestorationPath = task.RetryPath
 	}
 	if err := o.leaseStore.Upsert(ctx, lease); err != nil {
 		return err
 	}
-	o.upsertActiveFromTask(ctx, task, workerID, now)
-	return nil
-}
-
-func (o *attemptOwnership) upsertActiveFromTask(
-	ctx context.Context,
-	task *coordinatorv1.Task,
-	workerID string,
-	now time.Time,
-) {
-	if o.activeRunStore == nil || task == nil || task.AttemptKey == "" {
-		return
+	if o.activeRunStore == nil || !dispatch.IsRemoteWorkerID(workerID) {
+		return nil
 	}
-	if !dispatch.IsRemoteWorkerID(workerID) {
-		return
-	}
-
-	root := ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
-	if root.Zero() {
-		root = ir.DAGRunRef{Name: task.Target, ID: task.DagRunId}
-	}
-
 	record := dispatch.ActiveDistributedRun{
-		AttemptKey: task.AttemptKey,
-		DAGRun: ir.DAGRunRef{
-			Name: task.Target,
-			ID:   task.DagRunId,
-		},
-		Root:      root,
-		AttemptID: task.AttemptId,
-		WorkerID:  workerID,
-		Status:    ir.Queued,
-		UpdatedAt: now.UnixMilli(),
-		Project:   convert.ProtoToProjectScope(task.GetProject()),
+		AttemptKey:          lease.AttemptKey,
+		DAGRun:              lease.DAGRun,
+		Root:                lease.Root,
+		AttemptID:           lease.AttemptID,
+		WorkerID:            workerID,
+		Status:              ir.Queued,
+		UpdatedAt:           lease.ClaimedAt,
+		RestorationQueuedAt: lease.RestorationQueuedAt,
+		Project:             lease.Project,
 	}
 	if err := o.activeRunStore.Upsert(ctx, record); err != nil {
 		logger.Warn(ctx, "Failed to upsert active distributed run from task claim",
@@ -559,6 +548,7 @@ func (o *attemptOwnership) upsertActiveFromTask(
 			tag.Error(err),
 		)
 	}
+	return nil
 }
 
 func (o *attemptOwnership) leaseFromTask(
@@ -606,52 +596,34 @@ func (o *attemptOwnership) deleteTracking(
 	ctx context.Context,
 	storeCtx context.Context,
 	dagRun ir.DAGRunRef,
-	attemptKey string,
+	attemptKey, queuedAt string,
 	leaseMessage string,
 	activeRunMessage string,
 ) {
+	if attemptKey == "" {
+		return
+	}
 	// Removing the lease wakes the scheduler, and the active-run record
 	// keeps the attempt's admission slot, so the record goes first.
-	o.deleteActiveRun(ctx, storeCtx, dagRun, attemptKey, activeRunMessage)
-	o.deleteLease(ctx, storeCtx, dagRun, attemptKey, leaseMessage)
-}
-
-func (o *attemptOwnership) deleteLease(
-	ctx context.Context,
-	storeCtx context.Context,
-	dagRun ir.DAGRunRef,
-	attemptKey string,
-	message string,
-) {
-	if o.leaseStore == nil || attemptKey == "" {
+	if o.activeRunStore != nil {
+		if err := o.activeRunStore.DeleteForExecution(storeCtx, attemptKey, queuedAt); err != nil &&
+			!errors.Is(err, dispatch.ErrActiveRunNotFound) {
+			logger.Warn(ctx, activeRunMessage, tag.RunID(dagRun.ID), tag.AttemptKey(attemptKey), tag.Error(err))
+		}
+	}
+	if o.leaseStore == nil {
 		return
 	}
-	if err := o.leaseStore.Delete(storeCtx, attemptKey); err != nil &&
-		!errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
-		logger.Warn(ctx, message,
-			tag.RunID(dagRun.ID),
-			tag.Error(err),
-		)
+	var err error
+	if store, ok := o.leaseStore.(interface {
+		DeleteForExecution(context.Context, string, string) error
+	}); ok {
+		err = store.DeleteForExecution(storeCtx, attemptKey, queuedAt)
+	} else {
+		err = o.leaseStore.Delete(storeCtx, attemptKey)
 	}
-}
-
-func (o *attemptOwnership) deleteActiveRun(
-	ctx context.Context,
-	storeCtx context.Context,
-	dagRun ir.DAGRunRef,
-	attemptKey string,
-	message string,
-) {
-	if o.activeRunStore == nil || attemptKey == "" {
-		return
-	}
-	if err := o.activeRunStore.Delete(storeCtx, attemptKey); err != nil &&
-		!errors.Is(err, dispatch.ErrActiveRunNotFound) {
-		logger.Warn(ctx, message,
-			tag.RunID(dagRun.ID),
-			tag.AttemptKey(attemptKey),
-			tag.Error(err),
-		)
+	if err != nil && !errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+		logger.Warn(ctx, leaseMessage, tag.RunID(dagRun.ID), tag.Error(err))
 	}
 }
 

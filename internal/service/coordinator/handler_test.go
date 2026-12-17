@@ -441,6 +441,9 @@ func (m *mockDAGRunStore) CompareAndSwapLatestAttemptStatus(
 	if err := req.Mutate(&current); err != nil {
 		return nil, false, err
 	}
+	if attempt.writeError != nil {
+		return nil, false, attempt.writeError
+	}
 	attempt.status = &current
 	attempt.written = true
 	attempt.closed = true
@@ -4450,7 +4453,7 @@ func TestHandler_ZombieDetection(t *testing.T) {
 }
 
 // A run on a worker records its outputs where a local run does, from the
-// nodes of its final status, before that status is written. A status that is
+// nodes of its final status, after that status is committed. A status that is
 // not final records none, and a node reported as null is passed over.
 func TestReportStatusRecordsRunOutputs(t *testing.T) {
 	t.Parallel()
@@ -4493,7 +4496,46 @@ func TestReportStatusRecordsRunOutputs(t *testing.T) {
 		DAGName: "etl", DAGRunID: "run-1", AttemptID: "attempt-1", Status: "succeeded",
 		CompletedAt: "2026-12-12T09:00:00Z", Params: `["day=mon"]`,
 	}, outputs.Metadata)
-	assert.Equal(t, ir.Running, attempt.statusAtOutputs, "outputs come before the final status")
+	assert.Equal(t, ir.Succeeded, attempt.statusAtOutputs, "outputs follow the final status")
+}
+
+func TestReportStatusFailedCommitKeepsPriorOutputs(t *testing.T) {
+	t.Parallel()
+	for _, protected := range []bool{false, true} {
+		t.Run(fmt.Sprintf("protected=%t", protected), func(t *testing.T) {
+			f := newRestorationClaimFixture(t)
+			checkpoint := f.checkpoint
+			checkpoint.RestorationPending = protected
+			f.enqueue(t, checkpoint)
+			task := f.poll(t)
+			require.True(t, f.ack(t, task).Accepted)
+			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimMetadataKey, task.ClaimToken))
+			prior := &ir.DAGRunOutputs{Outputs: map[string]string{"result": "prior"}}
+			require.NoError(t, f.attempt.WriteOutputs(ctx, prior))
+			value := "new"
+			payload, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+				Name: checkpoint.Name, DAGRunID: checkpoint.DAGRunID, AttemptID: task.AttemptId,
+				AttemptKey: task.AttemptKey, Status: ir.Succeeded, WorkerID: restorationWorker,
+				Nodes: []*ir.Node{{Step: ir.Step{Name: "work", Output: "RESULT"}, Status: ir.NodeSucceeded, OutputValue: &value}},
+			})
+			require.NoError(t, err)
+			req := &coordinatorv1.ReportStatusRequest{WorkerId: restorationWorker, Status: payload}
+			f.attempt.writeError = errors.New("checkpoint write failed")
+			_, err = f.handler.ReportStatus(ctx, req)
+			require.Equal(t, codes.Internal, status.Code(err))
+			outputs, err := f.attempt.ReadOutputs(ctx)
+			require.NoError(t, err)
+			require.Equal(t, prior, outputs)
+			f.attempt.writeError = nil
+			resp, err := f.handler.ReportStatus(ctx, req)
+			require.NoError(t, err)
+			require.True(t, resp.Accepted, resp.Error)
+			outputs, err = f.attempt.ReadOutputs(ctx)
+			require.NoError(t, err)
+			require.Equal(t, value, outputs.Outputs["result"])
+			require.Equal(t, ir.Succeeded, f.attempt.statusAtOutputs)
+		})
+	}
 }
 
 func TestHandler_ReportStatus(t *testing.T) {

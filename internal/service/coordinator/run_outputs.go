@@ -15,9 +15,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 )
 
-// recordRunOutputs writes the outputs of a run that a worker reports
-// finished, before its final status is written, as the agent of a local run
-// does. The worker reports its nodes with the run's secrets masked, as it
+// recordRunOutputs publishes a worker's outputs only after its final
+// status has been committed. The worker reports its nodes masked, as it
 // writes them to the status of a local run, so the outputs hold none either.
 // A run whose nodes publish nothing gets no outputs file.
 func recordRunOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) {

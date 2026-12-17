@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -126,6 +127,19 @@ func endsMidLine(path string) bool {
 	return last[0] != '\n'
 }
 
+// atCurrentEnd reports whether the last append still ends the file at target.
+func (w *Writer) atCurrentEnd() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	open, err := w.file.Stat()
+	if err != nil {
+		return false
+	}
+	current, err := os.Stat(w.target)
+	return err == nil && os.SameFile(open, current) && current.Size() == w.end
+}
+
 // prepareAppend readies the open file for the next record. It opens the target
 // again when the path names another file than the open one, as after another
 // writer of the same file compacted it, or when the open file can no longer be
@@ -133,7 +147,7 @@ func endsMidLine(path string) bool {
 // Appends to such a file would reach no reader. A usable open file is kept
 // when the path cannot be read. When another writer appended to the open file,
 // it may have left a partial line, which the next record must not join.
-func (w *Writer) prepareAppend() error {
+func (w *Writer) prepareAppend(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -142,7 +156,20 @@ func (w *Writer) prepareAppend() error {
 	}
 	open, openErr := w.file.Stat()
 	current, err := os.Stat(w.target)
-	if openErr == nil && (err != nil || os.SameFile(open, current)) {
+	same := openErr == nil && err == nil && os.SameFile(open, current)
+	if err == nil && current.Size() > 0 && (!same || current.Size() != w.end) {
+		// A stale execution can still have the file open when another
+		// writer repairs it to Failed and an operator restores that stop.
+		// Do not follow that replacement, even on a repeated write.
+		latest, readErr := readLatestStatus(ctx, w.target)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return readErr
+		}
+		if latest.Status != nil && latest.Status.RestorationPending {
+			return errors.New("status writer superseded by a step restoration")
+		}
+	}
+	if same || (openErr == nil && err != nil) {
 		if open.Size() != w.end {
 			w.endPartialLineLocked()
 			w.end = open.Size()

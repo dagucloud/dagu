@@ -313,6 +313,9 @@ type DAGRunStatus struct {
 	FinishedAt    string `json:"finishedAt,omitempty"`
 	// RestorationPending holds a restored checkpoint for an explicit resume.
 	RestorationPending bool `json:"restorationPending,omitempty"`
+	// RestorationReplay permits another coordinator dispatch of this queued
+	// checkpoint only after the previous dispatch returned an uncertain result.
+	RestorationReplay *RestorationReplay `json:"restorationReplay,omitempty"`
 	// RestorationClaimDigest identifies the worker claim that resumed this attempt.
 	RestorationClaimDigest string `json:"restorationClaimDigest,omitempty"`
 	AutoRetryCount         int    `json:"autoRetryCount,omitempty"`
@@ -780,6 +783,16 @@ func (st *DAGRunStatus) SameExecutionCheckpoint(other *DAGRunStatus) bool {
 		st.AttemptKey == other.AttemptKey && st.Status == other.Status &&
 		st.QueuedAt == other.QueuedAt && st.FinishedAt == other.FinishedAt &&
 		st.RestorationClaimDigest == other.RestorationClaimDigest
+}
+
+// RestorationReplay binds a direct dispatch to the saved step and the exact
+// route to it. A queue-store resume uses ResumeAdmission instead.
+type RestorationReplay struct {
+	QueuedAt   string `json:"queuedAt"`
+	AttemptID  string `json:"attemptId"`
+	Step       string `json:"step"`
+	RestoredAt string `json:"restoredAt"`
+	RetryPath  string `json:"retryPath,omitempty"`
 }
 
 // RestorationCheckpoint identifies one stop within an attempt. Its fields

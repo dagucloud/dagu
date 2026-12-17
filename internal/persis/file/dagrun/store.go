@@ -275,6 +275,11 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 			rootStatus.QueuedAt != guard.QueuedAt {
 			return nil, false, nil
 		}
+		if req.RootGuard != nil {
+			if err := req.RootGuard(rootStatus); err != nil {
+				return nil, false, err
+			}
+		}
 	}
 	if isSubDAG {
 		run, err = run.FindSubDAGRun(ctx, dagRun.ID)
@@ -341,6 +346,9 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	defer func() { _ = attempt.Close(ctx) }()
 
 	if err := attempt.Write(ctx, *status); err != nil {
+		if status.RestorationPending && errors.Is(err, fileutil.ErrLocked) {
+			return nil, false, nil
+		}
 		return nil, false, err
 	}
 	return status, true, nil

@@ -110,7 +110,7 @@ steps:
 	leafID := requireNodeByName(t, middle, "leaf").SubRuns[0].DAGRunID
 	leafFailed := waitForStoredSubDAGRunStatus(t, server, root, leafID, 10*time.Second,
 		func(s *ir.DAGRunStatus) bool { return s.Status == ir.Failed })
-	url := fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/broken/restore", name, root.ID, leafID)
+	url := fmt.Sprintf("/api/v1/dag-runs/%s/latest/sub-dag-runs/%s/steps/broken/restore", name, leafID)
 	body := map[string]any{"attemptId": "stale", "rootAttemptId": rootFailed.AttemptID, "reason": "Reconciled externally", "outputs": map[string]string{"RECOVERED": "recovered"}}
 	server.Client().Post(url, body).ExpectStatus(http.StatusConflict).Send(t)
 	body["attemptId"] = leafFailed.AttemptID
@@ -189,7 +189,7 @@ func TestRestoreOutputContract(t *testing.T) {
 			tc.invalid["attemptId"], tc.invalid["reason"] = run.AttemptID, "Verified replacement"
 			tc.valid["attemptId"], tc.valid["reason"] = run.AttemptID, "Verified replacement"
 			server.Client().Post(url+"/steps/broken/restore", tc.invalid).ExpectStatus(http.StatusBadRequest).Send(t)
-			server.Client().Post(url+"/steps/broken/restore", tc.valid).ExpectStatus(http.StatusOK).Send(t)
+			server.Client().Post("/api/v1/dag-runs/"+name+"/latest/steps/broken/restore", tc.valid).ExpectStatus(http.StatusOK).Send(t)
 			if tc.name == "plain" {
 				var result api.GetDAGRunOutputs200JSONResponse
 				server.Client().Get(url+"/outputs").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &result)

@@ -9,7 +9,8 @@ block restoration of its stopped attempt.
 
 ## REST
 
-Read the current run details to get its `attemptId`. For a step in a child run,
+Read the current run details to get its `attemptId`. REST resolves `latest`
+once and checks the supplied attempt IDs against that run. For a step in a child run,
 read both the child and root run details. Send a POST request to one of these
 paths.
 
@@ -27,7 +28,9 @@ paths.
 ```
 
 Use `rootAttemptId` only on the child route. The caller needs run permission
-for the root, target, and any intervening runs. The reason is required, with a
+for the root, target, and any intervening runs. With external authorization,
+saving requires `runs.update`; `resume: true` also requires `runs.retry` on the
+root and open run admission. The reason is required, with a
 maximum of 2,048 characters. It is recorded with the actor and time in the step's
 `restoration` field and in the audit log when auditing is available.
 
@@ -89,7 +92,7 @@ If the handoff or rollback could not be confirmed, the response contains
 ## MCP
 
 Use `dagu_execute` with `action: "restore"`, the root DAG's `name` and
-`dagRunId`, the `stepName`, and the same request fields as REST. For a child,
+concrete `dagRunId`, the `stepName`, and the same request fields as REST. For a child,
 also pass `subDAGRunId`. Read the current attempt IDs with `dagu_read` before
 restoring. The tool returns `resumed` when it accepts the action and includes
 the restoration and admission flags in error details when available. Set
