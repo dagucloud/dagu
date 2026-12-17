@@ -159,8 +159,7 @@ steps:
 	saved.Nodes[0].Status = ir.NodeSucceeded
 	saved.Nodes[1].Status = ir.NodeFailed
 	coord := &workerCoordinator{
-		borrowedDispatcher: borrowedDispatcher{checkpoint: &saved},
-		answer:             func(s ir.DAGRunStatus) (string, error) { return s.AttemptID, nil },
+		answer: func(s ir.DAGRunStatus) (string, error) { return s.AttemptID, nil },
 	}
 	factory := coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
 		Dispatcher: coord, StatusPusher: coord, WorkerID: "worker-1",
@@ -171,6 +170,21 @@ steps:
 	}})
 	runner, err := factory(ctx)
 	require.NoError(t, err)
+
+	// A parallel call reuses its other results on the same isolated worker.
+	sibling := ir.InitialStatus(child.DAG)
+	sibling.Root, sibling.Parent = root, root
+	sibling.DAGRunID, sibling.Status, sibling.Params = "sibling-run", ir.Succeeded, "ITEM=other"
+	coord.checkpoint = &sibling
+	reused, err := runner.Run(ctx, runtimeexec.SubWorkflowRequest{
+		DAG: child.DAG, RootDAGRun: root, ParentDAGRun: root, RunID: sibling.DAGRunID, Reuse: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, ir.Succeeded, reused.Status)
+	require.Equal(t, sibling.Params, reused.Params)
+	require.Empty(t, coord.pushes())
+
+	coord.checkpoint = &saved
 	result, err := runner.Run(ctx, runtimeexec.SubWorkflowRequest{
 		DAG: child.DAG, RootDAGRun: root, ParentDAGRun: root, RunID: saved.DAGRunID, ConfirmRecord: true,
 	})

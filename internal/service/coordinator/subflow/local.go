@@ -537,11 +537,11 @@ func (r *Local) existingChildStatus(
 	req executor.SubWorkflowRequest,
 ) (*ir.DAGRunStatus, error) {
 	if r.statusPusher != nil && r.statusSource != nil {
-		// An isolated worker keeps no child history. Do not start a fresh
-		// run when a restoration explicitly targets a saved invocation.
+		// An isolated worker keeps no child history. The coordinator holds
+		// both the restored invocation and the parallel siblings to reuse.
 		parent, _ := runctx.LookupContext(ctx)
 		path := parent.RetryPath
-		if hop, ok := path.Current(); ok && hop.RunID == req.RunID && path.Leaf == dagrun.RetryLeafRestore {
+		if hop, ok := path.Current(); ok && path.Leaf == dagrun.RetryLeafRestore && (hop.RunID == req.RunID || req.Reuse) {
 			return getFullStatus(ctx, r.statusSource, req)
 		}
 	}
