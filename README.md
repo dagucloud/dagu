@@ -23,7 +23,7 @@ Dagu turns existing scripts and runbooks into production workflows with scheduli
 
 - Single binary installation.
 - Self-contained: no external DBMS or message broker required.
-- Runs on Linux, macOS, and Windows.
+- Runs on Linux, macOS, and Windows, or as a desktop app (beta).
 - Declarative YAML format for defining DAGs.
 - Run existing shell commands, Docker containers, Kubernetes Jobs, and remote commands over SSH without modifications.
 - Compose reusable Sub-DAGs and run work in parallel with concurrency controls.
@@ -98,6 +98,8 @@ Dagu stores state in local files and reaches production throughput without exter
 ## Quick Start
 
 ### Install
+
+**Dagu Desktop (beta):** app with a tray icon. [macOS](https://dagu.sh/api/desktop-download/macos) · [Windows](https://dagu.sh/api/desktop-download/windows-x64) · [Linux](https://dagu.sh/api/desktop-download/linux-x64) · [Guide](https://docs.dagu.sh/getting-started/installation/desktop)
 
 **macOS/Linux:**
 
@@ -181,7 +183,7 @@ From that folder, run:
 dagu start-all --dags .
 ```
 
-Open http://localhost:8080. On first launch, create the admin account unless a script installer already created one.
+Open http://localhost:8080. On first launch, create the admin account unless a script installer already created one. Dagu Desktop already runs the server.
 
 If an installer set Dagu up as a background service, it is already running (on port 8080 by default), so add workflows from the UI or put `hello.yaml` in its DAGs directory: the one the script installer printed, or `C:\ProgramData\Dagu\dags` for the Windows installer.
 
