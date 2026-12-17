@@ -3518,9 +3518,8 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		if err := queue.CheckRetryable(updated); err != nil {
 			return retryDAGRunResult{}, retryDisabledError(err)
 		}
-		target, err := a.dagRunRepository.FindSubAttempt(ctx, updated.DAGRun(), subDAGRunID)
-		if err != nil || target.ID() != retryValidationStatus.AttemptID {
-			return retryDAGRunResult{}, liveRetryConflict("the child run changed before the retry was scheduled")
+		if err := a.checkLiveRetryTarget(ctx, updated.DAGRun(), subDAGRunID, retryValidationStatus.AttemptID); err != nil {
+			return retryDAGRunResult{}, err
 		}
 		prevStatus = updated
 	}

@@ -142,6 +142,9 @@ func (h *Handler) TransitionLiveRetry(ctx context.Context, req *coordinatorv1.Tr
 		return nil, status.Error(codes.InvalidArgument, "invalid live retry ID")
 	}
 	lease, err := h.dagRunLeaseStore.Get(ctx, offer.GetAttemptKey())
+	if err != nil && !errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+		return nil, status.Error(codes.Unavailable, "failed to read live retry task lease")
+	}
 	if err != nil || !lease.MatchesClaim(offer.GetAttemptKey(), req.GetWorkerId()) ||
 		!h.heldByCaller(ctx, lease) || !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
 		return nil, status.Error(codes.PermissionDenied, "the caller does not hold the live retry task lease")
@@ -174,6 +177,10 @@ func (h *Handler) TransitionLiveRetry(ctx context.Context, req *coordinatorv1.Tr
 		}
 		if err == nil {
 			request, err = inbox.Claim(ctx, root, id, worker, carrier)
+			if err != nil && !errors.Is(err, persis.ErrConflict) && !errors.Is(err, persis.ErrNotFound) &&
+				!errors.Is(err, persis.ErrLiveRetryPickupExpired) {
+				return nil, status.Error(codes.Unavailable, "failed to claim live retry")
+			}
 		}
 		if err == nil {
 			resp.RequestJson, err = json.Marshal(request)

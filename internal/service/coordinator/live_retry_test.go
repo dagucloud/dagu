@@ -71,6 +71,33 @@ func TestLiveRetryProjectScans(t *testing.T) {
 	}
 }
 
+type liveRetryLeaseReads struct {
+	*store.DAGRunLeaseStore
+	readErr error
+}
+
+func (s *liveRetryLeaseReads) Get(ctx context.Context, key string) (*dispatch.DAGRunLease, error) {
+	if s.readErr != nil {
+		return nil, s.readErr
+	}
+	return s.DAGRunLeaseStore.Get(ctx, key)
+}
+
+type liveRetryClaimSync struct {
+	persis.Collection
+	fail bool
+}
+
+func (s *liveRetryClaimSync) CompareAndSwap(ctx context.Context, id string, before, after []byte) error {
+	if err := s.Collection.CompareAndSwap(ctx, id, before, after); err != nil {
+		return err
+	}
+	if s.fail {
+		return errors.New("claim sync failed")
+	}
+	return nil
+}
+
 func TestLiveRetryCarrierAndStop(t *testing.T) {
 	t.Parallel()
 	for _, stopped := range []string{"lease", "root lease", "root", "owner", "carrier"} {
@@ -89,9 +116,8 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 	sibling := ir.NewDAGRunRef("sibling", "sibling")
 	leaf := ir.NewDAGRunRef("leaf", "leaf")
 	dir := t.TempDir()
-	repo := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{
-		LiveRetries: file.NewCollection(filepath.Join(dir, ".live-retries")),
-	})
+	records := &liveRetryClaimSync{Collection: file.NewCollection(filepath.Join(dir, ".live-retries"))}
+	repo := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{LiveRetries: records})
 	write := func(ref, parent ir.DAGRunRef, claimKey string, state ir.Status) string {
 		opts := persis.DAGRunCreateAttemptOptions{}
 		if ref != root {
@@ -124,7 +150,7 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 	nestedID := write(nested, carrier, "carrier-lease", ir.Running)
 	leafID := write(leaf, nested, "", ir.Failed)
 
-	leases := store.NewDAGRunLeaseStore(file.NewCollection(filepath.Join(dir, "leases")))
+	leases := &liveRetryLeaseReads{DAGRunLeaseStore: store.NewDAGRunLeaseStore(file.NewCollection(filepath.Join(dir, "leases")))}
 	now := time.Now().UnixMilli()
 	for _, lease := range []dispatch.DAGRunLease{
 		{DAGRun: sibling, AttemptKey: "sibling-lease", AttemptID: siblingID, StopRequested: true},
@@ -196,6 +222,9 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 
 	require.ErrorContains(t, transition(ctx, local.ID, "sibling-lease", claim), "does not carry")
 	require.ErrorContains(t, transition(ctx, local.ID, "root-lease", claim), "does not carry")
+	records.fail = true
+	require.Equal(t, codes.Unavailable, status.Code(transition(ctx, local.ID, "carrier-lease", claim)))
+	records.fail = false
 	require.NoError(t, transition(ctx, local.ID, "carrier-lease", claim))
 	require.Error(t, transition(ctx, local.ID, "sibling-lease", accept))
 	require.NoError(t, transition(ctx, local.ID, "carrier-lease", accept))
@@ -247,6 +276,10 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 	// rejection or prevent the worker from replaying a lost response.
 	require.NoError(t, transition(ctx, local.ID, "carrier-lease", accept))
 	require.Equal(t, codes.FailedPrecondition, status.Code(transition(ctx, pending.ID, "carrier-lease", confirm)))
+	require.Equal(t, codes.PermissionDenied, status.Code(transition(ctx, local.ID, "missing-lease", confirm)))
+	leases.readErr = errors.New("stale file handle")
+	require.Equal(t, codes.Unavailable, status.Code(transition(ctx, local.ID, "carrier-lease", confirm)))
+	leases.readErr = nil
 	writeFailure := persis.WithWriteGuard(ctx, func() error { return errors.New("storage unavailable") })
 	require.Equal(t, codes.Unavailable, status.Code(transition(writeFailure, local.ID, "carrier-lease", confirm)))
 	require.NoError(t, transition(ctx, local.ID, "carrier-lease", confirm))

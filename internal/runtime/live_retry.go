@@ -107,9 +107,16 @@ func (r *Runner) applyLiveRetry(ctx context.Context, plan *Plan, call liveRetryC
 		r.lastError = nil
 		for _, other := range plan.Nodes() {
 			state := other.State()
-			if state.Status == ir.NodeFailed && plan.inRetrySelection(other) && state.Error != nil {
+			if state.Error == nil {
+				continue
+			}
+			selected := plan.inRetrySelection(other)
+			if state.Status == ir.NodeAborted && (selected || plan.preserveRetryFailures) && !abortedByUpstream(state) {
 				r.lastError = state.Error
 				break
+			}
+			if state.Status == ir.NodeFailed && selected && r.lastError == nil {
+				r.lastError = state.Error
 			}
 		}
 	}

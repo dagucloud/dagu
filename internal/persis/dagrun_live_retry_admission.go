@@ -42,6 +42,7 @@ func (s *LiveRetryInbox) Submit(ctx context.Context, req dagrun.LiveRetry) (rele
 	if err := s.Create(ctx, req); err != nil {
 		// A failed sync may still have published the request.
 		if _, readErr := s.Get(ctx, req.Root, req.ID); errors.Is(readErr, ErrNotFound) {
+			_ = s.records.Delete(ctx, liveRetryOfferPrefix+liveRetryPrefix(req.Root)+req.ID)
 			release()
 		}
 		return nil, err

@@ -852,6 +852,8 @@ func TestRetryDAGRunSchema_StepScopedOptionsRequireStepName(t *testing.T) {
 
 	require.NoError(t, validate(map[string]any{"dagRunId": "run-1"}))
 	require.NoError(t, validate(map[string]any{"dagRunId": "run-1", "stepName": "build"}))
+	require.Error(t, validate(map[string]any{"dagRunId": "run-1", "subDAGRunId": "child"}))
+	require.NoError(t, validate(map[string]any{"dagRunId": "run-1", "subDAGRunId": "child", "stepName": "build"}))
 	require.NoError(t, validate(map[string]any{"dagRunId": "run-1", "includeDownstream": false}))
 	require.NoError(t, validate(map[string]any{"dagRunId": "run-1", "bypassPreconditions": false}))
 	require.NoError(t, validate(map[string]any{

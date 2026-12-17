@@ -115,6 +115,22 @@ func (a *API) retryLiveChild(ctx context.Context, root *ir.DAGRunStatus, path da
 	return liveRetryConflict(previousReason)
 }
 
+// The coordinator can bootstrap a storage handle with a different ID from
+// the worker's attempt. Compare the two reported statuses on fallback.
+func (a *API) checkLiveRetryTarget(ctx context.Context, root ir.DAGRunRef, child, expected string) error {
+	target, err := a.dagRunRepository.FindSubAttempt(ctx, root, child)
+	if err == nil {
+		status, err := target.ReadStatus(ctx)
+		if err != nil {
+			return err
+		}
+		if status != nil && status.AttemptID == expected {
+			return nil
+		}
+	}
+	return liveRetryConflict("the child run changed before the retry was scheduled")
+}
+
 // Walk the already validated path to select the nearest running ancestor and
 // ensure all intervening invocations can be reused by a targeted retry.
 func (a *API) resolveLiveRetryOwner(ctx context.Context, root *ir.DAGRunStatus, path dagrun.RetryPath) (dagrun.LiveRetry, error) {

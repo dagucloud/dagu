@@ -2071,11 +2071,14 @@ func (r *Runner) isPartialSuccess(ctx context.Context, p *Plan) bool {
 	// Neither an abort preserved by a live retry nor a failure that was
 	// not allowed to continue can be a partial success.
 	for _, node := range p.Nodes() {
-		status := node.State().Status
-		if status == ir.NodeAborted && p.preserveRetryFailures && !p.inRetrySelection(node) {
-			return false
+		state := node.State()
+		if state.Status == ir.NodeAborted {
+			selected := p.inRetrySelection(node)
+			if (!selected && p.preserveRetryFailures) || (selected && state.Error != nil && !abortedByUpstream(state)) {
+				return false
+			}
 		}
-		if status == ir.NodeFailed {
+		if state.Status == ir.NodeFailed {
 			if !node.ShouldContinue(ctx) {
 				// Found a failed node that was NOT allowed to continue
 				// This disqualifies the DAG from being partial success
@@ -2436,8 +2439,10 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 			)
 			node.SetStatus(ir.NodeAborted)
 		} else {
-			// Parent context canceled or other deadline; mark aborted for safety
+			// A sibling can replace lastError and then clear it on live retry.
+			// Retain the deadline on the aborted step for that recomputation.
 			logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
+			node.SetError(execErr)
 			node.SetStatus(ir.NodeAborted)
 		}
 		r.setLastError(execErr)

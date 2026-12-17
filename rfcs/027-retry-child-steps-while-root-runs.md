@@ -133,8 +133,8 @@ step failed or was aborted. The runner:
 
 1. resets the step and those aborted steps to not started;
 2. gives the step its own retry path, separate from the run's;
-3. recomputes the run's error from the steps that are still failed, so the
-   step's earlier failure no longer decides the final status;
+3. recomputes the run's error from remaining failures and independent
+   aborts, including deadline errors recorded on the aborted steps;
 4. starts the step. The reset steps run or abort again when it ends, by the
    usual dependency rules.
 
@@ -205,8 +205,11 @@ claimed request at its decision deadline. Authorization and rejection race
 on the same record. A successful rejection prevents the owner from
 scheduling that request.
 
-The owner authorizes the request just before inserting the retry into its
-execution queue and confirms it after insertion. The same task lease can
+The owner records a unique authorization revision while the request is
+still claimed and publishes `authorized` only after that guarded write
+succeeds durably. A failed revision remains rejectable. Retrying it must
+check the cancellation markers and leases again. The owner inserts the
+retry into its execution queue and confirms it. The same task lease can
 replay the authorization and confirmation if a reply is lost. The runner
 submits the work once.
 
@@ -293,8 +296,11 @@ an ended owner attempt.
 - **Local runs.** One listing of the inbox every 5 seconds per running root
   whose DAG has a `dag.run` step, on the existing stop-check tick. No new
   ticker. Other runs read nothing new. The check stops when the run ends.
-- **Coordinator.** One inbox listing per second, shared by every worker's
-  heartbeat. A heartbeat response grows only while a request for that worker
+- **Coordinator.** At most one listing of pending offers per project per
+  second, shared by worker heartbeats. Each offer adds one timestamp file
+  (about 32 bytes of data) and one request read per scan while deliverable.
+  Claiming or rejecting removes the offer. Retained decisions are not
+  scanned. A heartbeat response grows only while a request for that worker
   is pending.
 - **API.** Per click, reads the statuses on the path. Admission and release
   each read and conditionally update one shared record per root (under
@@ -308,7 +314,8 @@ an ended owner attempt.
   minutes and the next sweep. Each frontend scans each run store's inbox
   and its retired namespaces at startup and once per minute on its
   existing ephemeral run cleanup tick. On the file backend, a sweep lists
-  each namespace once and conditionally deletes each expired record.
+  each namespace once and conditionally deletes each expired record,
+  including abandoned offer pointers after the pickup window.
   The work grows with inbox entries and stops with the frontend. A record
   grows with the length of its retry path. Cleanup does not scan run history.
 - **Upgrade.** No migration, index, or change to persisted run status.
@@ -321,10 +328,11 @@ trust the abort flag. Nothing new is exposed.
 
 ## Compatibility and rollout
 
-| Release | Ships |
-| --- | --- |
-| First | The inbox, local pickup, the coordinator relay, the running-step case, the API, and the UI. |
-| Second | The finished-step case. Until it ships, such a request is rejected: `step "fan_out" has finished; retry after the root DAG-run finishes`. |
+The API and UI support both a running invoking step and a finished
+root-level invoking step whose result no downstream step has consumed.
+The latter can reopen while an unrelated branch keeps the root running.
+If the step that invoked a still-running child has already finished, the
+API rejects the retry: `parent step "fan_out" is no longer running this child`.
 
 - An older root process never lists the inbox. Its requests are rejected
   after 10 seconds.
@@ -356,10 +364,10 @@ trust the abort flag. Nothing new is exposed.
    both accepted. A second retry of the same child while it runs is
    rejected.
 5. A `parallel` step whose retried child succeeds ends `succeeded`.
-6. The issue's example: `fan_out` has finished and `long_branch` is running.
-   In the first release the retry is rejected and names `fan_out`. In the
-   second it is accepted, children `a` and `c` are reused, and the root's
-   status follows the new result of `fan_out`.
+6. The issue's example: the root's `fan_out` has finished, no dependent
+   has used its result, and `long_branch` is running. The retry is
+   accepted, children `a` and `c` are reused, and the root's status
+   follows the new result of `fan_out`.
 7. With a step `report` that depends on `fan_out` and `long_branch`, a
    successful retry of a step in a child of `fan_out` lets `report` run
    after `long_branch` ends.

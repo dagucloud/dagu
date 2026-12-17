@@ -19,6 +19,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLiveRetryFallbackAttempt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := ir.NewDAGRunRef("root", "run")
+	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	_, err := repo.CreateAttempt(ctx, &ir.DAG{Name: root.Name}, time.Now(), root.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	child, err := repo.CreateAttempt(ctx, &ir.DAG{Name: "child"}, time.Now(), "child-run", persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+	require.NoError(t, err)
+	require.NoError(t, child.Open(ctx))
+	require.NoError(t, child.Write(ctx, ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-run", Root: root, Parent: root, AttemptID: "reported", Status: ir.Failed,
+	}))
+	require.NoError(t, child.Close(ctx))
+	server := &API{dagRunRepository: repo}
+	require.NoError(t, server.checkLiveRetryTarget(ctx, root, "child-run", "reported"))
+	var conflict *Error
+	require.ErrorAs(t, server.checkLiveRetryTarget(ctx, root, "child-run", child.ID()), &conflict)
+	require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
+}
+
 func TestLiveRetryDuplicate(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -4,6 +4,7 @@
 package persis
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -11,11 +12,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
+
+const liveRetryOfferPrefix = "pending/"
+
+var ErrLiveRetryPickupExpired = errors.New(dagrun.LiveRetryPickupTimeout)
 
 func (r *DAGRunRepository) LiveRetryInbox() *LiveRetryInbox {
 	if r == nil || r.liveRetries == nil {
@@ -56,7 +62,19 @@ func (s *LiveRetryInbox) Create(ctx context.Context, req dagrun.LiveRetry) error
 	if err != nil {
 		return err
 	}
-	return s.records.Create(ctx, &Record{ID: liveRetryPrefix(req.Root) + req.ID, Data: data})
+	key := liveRetryPrefix(req.Root) + req.ID
+	if req.State == dagrun.LiveRetryPending {
+		// Publish the pointer first. A scan racing creation can miss one
+		// tick, but a claim cannot race ahead of the pointer's creation.
+		deadline, err := req.PickupDeadline.MarshalJSON()
+		if err != nil {
+			return err
+		}
+		if err := s.records.Create(ctx, &Record{ID: liveRetryOfferPrefix + key, Data: deadline}); err != nil {
+			return err
+		}
+	}
+	return s.records.Create(ctx, &Record{ID: key, Data: data})
 }
 
 func (s *LiveRetryInbox) Get(ctx context.Context, root ir.DAGRunRef, id string) (dagrun.LiveRetry, error) {
@@ -115,7 +133,10 @@ func (s *LiveRetryInbox) transition(ctx context.Context, root ir.DAGRunRef, id, 
 		return req, ErrConflict
 	}
 	if req.State == to && req.CarrierAttemptKey == carrier && replayLiveRetryTransition(req, to) {
-		return req, s.replay(ctx, record, req)
+		if to == dagrun.LiveRetryClaimed {
+			_ = s.records.Delete(ctx, liveRetryOfferPrefix+key)
+		}
+		return req, nil
 	}
 	if req.State != from {
 		return req, ErrConflict
@@ -131,7 +152,7 @@ func (s *LiveRetryInbox) transition(ctx context.Context, root ir.DAGRunRef, id, 
 	now := time.Now()
 	if to == dagrun.LiveRetryClaimed {
 		if !now.Before(req.PickupDeadline) {
-			return req, errors.New(dagrun.LiveRetryPickupTimeout)
+			return req, ErrLiveRetryPickupExpired
 		}
 		req.CarrierAttemptKey = carrier
 	}
@@ -144,38 +165,38 @@ func (s *LiveRetryInbox) transition(ctx context.Context, root ir.DAGRunRef, id, 
 	req.State, req.Reason = to, reason
 	err = s.publish(ctx, record, req, check, lock)
 	if errors.Is(err, ErrConflict) && to != dagrun.LiveRetryRejected {
-		current, record, readErr := s.read(ctx, key)
+		current, readErr := s.Get(ctx, root, id)
 		if readErr == nil && current.State == to && current.OwnerWorker == worker &&
 			current.CarrierAttemptKey == carrier && replayLiveRetryTransition(current, to) {
-			return current, s.replay(ctx, record, current)
+			req, err = current, nil
 		}
+	}
+	if err == nil && from == dagrun.LiveRetryPending {
+		_ = s.records.Delete(ctx, liveRetryOfferPrefix+key)
 	}
 	return req, err
 }
 
-func (s *LiveRetryInbox) replay(ctx context.Context, record *Record, req dagrun.LiveRetry) error {
-	if req.State != dagrun.LiveRetryAuthorized {
-		return nil
-	}
-	// A visible authorization may still be waiting for directory sync.
-	// Replay the write durably without repeating the admission decision.
-	return s.publish(ctx, record, req, nil, nil)
-}
-
 func (s *LiveRetryInbox) publish(ctx context.Context, record *Record, req dagrun.LiveRetry, check func(dagrun.LiveRetry) error, lock liveRetryLock) error {
 	to := req.State
-	var revision string
-	if to == dagrun.LiveRetryAuthorized {
-		// A failed writer can withdraw only its own publication, never a
-		// concurrent replay that succeeded for the same worker and carrier.
-		revision = rand.Text()
-	}
-	next, err := json.Marshal(struct {
-		dagrun.LiveRetry
-		Revision string `json:"revision,omitempty"`
-	}{req, revision})
+	next, err := json.Marshal(req)
 	if err != nil {
 		return err
+	}
+	var decision []byte
+	if to == dagrun.LiveRetryAuthorized {
+		// A rename can be visible before its directory sync succeeds. Keep
+		// this guarded write claim-shaped and rejectable. Only its writer
+		// can commit the decision after sync, using this unique revision.
+		decision = next
+		req.State = dagrun.LiveRetryClaimed
+		next, err = json.Marshal(struct {
+			dagrun.LiveRetry
+			Authorization string `json:"authorization"`
+		}{req, rand.Text()})
+		if err != nil {
+			return err
+		}
 	}
 	var unlock func()
 	writeCtx := ctx
@@ -205,7 +226,7 @@ func (s *LiveRetryInbox) publish(ctx context.Context, record *Record, req dagrun
 			}
 			now := time.Now()
 			if to == dagrun.LiveRetryClaimed && !now.Before(req.PickupDeadline) {
-				return errors.New(dagrun.LiveRetryPickupTimeout)
+				return ErrLiveRetryPickupExpired
 			}
 			if to == dagrun.LiveRetryAuthorized && !now.Before(req.DecisionDeadline) {
 				return errors.New(dagrun.LiveRetryOwnerGone)
@@ -217,12 +238,21 @@ func (s *LiveRetryInbox) publish(ctx context.Context, record *Record, req dagrun
 	if unlock != nil {
 		unlock()
 	}
-	if err != nil && to == dagrun.LiveRetryAuthorized && !errors.Is(err, ErrConflict) {
-		// Rename may have succeeded before sync failed. Restore the prior
-		// claim for owner rejection, but never report a failed write as success.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer cancel()
-		_ = s.records.CompareAndSwap(cleanup, record.ID, next, record.Data)
+	if err != nil || decision == nil {
+		return err
+	}
+	// Receipt of the first durable write is the authorization point.
+	// A stale publisher cannot replace a rejection or a newer revision.
+	commit, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	err = s.records.CompareAndSwap(commit, record.ID, next, decision)
+	if err != nil && !errors.Is(err, ErrConflict) {
+		// The guarded revision already synced. If only the announcement's
+		// sync failed, the owner must still enqueue the published decision.
+		current, readErr := s.records.Get(commit, record.ID)
+		if readErr == nil && bytes.Equal(current.Data, decision) {
+			return nil
+		}
 	}
 	return err
 }
@@ -243,7 +273,7 @@ func replayLiveRetryTransition(req dagrun.LiveRetry, to dagrun.LiveRetryState) b
 }
 
 func (s *LiveRetryInbox) Pending(ctx context.Context, root ir.DAGRunRef) ([]dagrun.LiveRetry, error) {
-	q := ListQuery{Prefix: liveRetryPrefix(root)}
+	q := ListQuery{Prefix: liveRetryOfferPrefix + liveRetryPrefix(root)}
 	var pending []dagrun.LiveRetry
 	for {
 		page, err := s.records.List(ctx, q)
@@ -251,12 +281,18 @@ func (s *LiveRetryInbox) Pending(ctx context.Context, root ir.DAGRunRef) ([]dagr
 			return nil, err
 		}
 		for _, record := range page.Records {
-			if time.Since(record.CreatedAt) > liveRetryRetention {
-				_ = s.records.CompareAndDelete(ctx, record)
+			var deadline time.Time
+			if deadline.UnmarshalJSON(record.Data) != nil || !time.Now().Before(deadline) {
 				continue
 			}
-			var req dagrun.LiveRetry
-			if json.Unmarshal(record.Data, &req) == nil && req.State == dagrun.LiveRetryPending && time.Now().Before(req.PickupDeadline) {
+			req, _, err := s.read(ctx, strings.TrimPrefix(record.ID, liveRetryOfferPrefix))
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if req.State == dagrun.LiveRetryPending && time.Now().Before(req.PickupDeadline) {
 				pending = append(pending, req)
 			}
 		}
@@ -277,11 +313,12 @@ func (r *DAGRunRepository) PruneLiveRetries(ctx context.Context, now time.Time) 
 		return nil
 	}
 	cutoff := now.Add(-liveRetryRetention)
+	offerCutoff := now.Add(-dagrun.LiveRetryPickupWindow)
 	var pruneErr error
 	for _, records := range append([]Collection{r.liveRetries}, r.retiredLiveRetries...) {
 		// The file backend scans this namespace for every List and returns
 		// all matches with its default limit.
-		query := ListQuery{Until: &cutoff}
+		query := ListQuery{Until: &offerCutoff}
 		for {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -294,6 +331,9 @@ func (r *DAGRunRepository) PruneLiveRetries(ctx context.Context, now time.Time) 
 			for _, record := range page.Records {
 				if err := ctx.Err(); err != nil {
 					return err
+				}
+				if !record.CreatedAt.Before(cutoff) && !strings.HasPrefix(record.ID, liveRetryOfferPrefix) {
+					continue
 				}
 				if err := records.CompareAndDelete(ctx, record); err != nil &&
 					!errors.Is(err, ErrConflict) && !errors.Is(err, ErrNotFound) {

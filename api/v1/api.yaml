@@ -5011,6 +5011,9 @@ paths:
                   - anyOf:
                       - type: object
                         required:
+                          - subDAGRunId
+                      - type: object
+                        required:
                           - includeDownstream
                         properties:
                           includeDownstream:
