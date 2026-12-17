@@ -186,7 +186,7 @@ func TestACPAgent(_ *testing.T) {
 					server = "other"
 				}
 				send(map[string]any{"jsonrpc": "2.0", "id": "permission-1", "method": "session/request_permission", "params": map[string]any{
-					"sessionId": "test-session",
+					"sessionId": sid,
 					"toolCall": map[string]any{"toolCallId": "tool-1", "title": "mcp__dagu_gateway__docs__search",
 						"_meta": map[string]any{"claudeCode": map[string]any{"mcpServer": map[string]any{"name": server, "source": "session"}}}},
 					"options": []any{
