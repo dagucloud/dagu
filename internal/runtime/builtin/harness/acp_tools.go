@@ -6,6 +6,7 @@ package harness
 import (
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -14,8 +15,13 @@ import (
 
 var _ executor.ToolProgressHandler = (*harnessExecutor)(nil)
 
-// toolSeq numbers tool calls so that an ID is unique within the run's process.
-var toolSeq atomic.Uint64
+// toolSeq numbers tool calls within the process.
+var (
+	toolSeq atomic.Uint64
+	// toolEpoch tells the processes of one run apart: a resumed run restarts
+	// the sequence, and the stream must not mistake its calls for earlier ones.
+	toolEpoch = strconv.FormatInt(time.Now().UnixNano(), 36)
+)
 
 // toolTracker keeps the sanitized state of the latest tool calls of one ACP
 // attempt, for the A2A stream (Spec 111). Only the allowlisted tool_call and
@@ -41,7 +47,7 @@ func (t *toolTracker) update(u acp.SessionUpdate) {
 				t.calls = t.calls[:copy(t.calls, t.calls[1:])]
 			}
 			t.calls = append(t.calls, trackedTool{source: id, ToolProgress: ir.ToolProgress{
-				ID: "tool-" + strconv.FormatUint(toolSeq.Add(1), 10), Kind: "other",
+				ID: "tool-" + toolEpoch + "-" + strconv.FormatUint(toolSeq.Add(1), 10), Kind: "other",
 			}})
 			call = &t.calls[len(t.calls)-1]
 		}

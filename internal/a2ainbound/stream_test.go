@@ -146,3 +146,18 @@ func TestStreamingSendsNoProgressWhileTheRunWaitsForAPerson(t *testing.T) {
 		assert.NotEqual(t, a2a.Text("Running read"), message.Parts[0].Content)
 	}
 }
+
+func TestStreamingSendsLifecycleUpdateBeforeProgress(t *testing.T) {
+	h := newStreamHandler(true, fakeState{status: ir.Queued}, running(tool("tool-1", "read", "in_progress")), fakeState{status: ir.Succeeded})
+
+	events := collect(WithSubject(context.Background(), alice), t, h)
+
+	require.Len(t, events, 4)
+	lifecycle, ok := events[1].(*a2a.TaskStatusUpdateEvent)
+	require.True(t, ok)
+	assert.Nil(t, lifecycle.Status.Message, "the state change comes first")
+	progress, ok := events[2].(*a2a.TaskStatusUpdateEvent)
+	require.True(t, ok)
+	require.NotNil(t, progress.Status.Message, "so the progress message stays the current status")
+	assert.Equal(t, a2a.Text("Running read"), progress.Status.Message.Parts[0].Content)
+}

@@ -649,7 +649,7 @@ steps ignore a DAG-level `container:`. Adapters authenticate beforehand.
 
 ### A2A tool progress
 
-For a run triggered by A2A, the ACP session update handler also records the status of tool calls in the step's node status ([Spec 111](111-a2a-agents.md#tool-progress-stream_progress)): up to 8 snapshots of an opaque ID, a known ACP kind, and a known ACP status, taken only from `tool_call` and `tool_call_update` notifications of the active session. They are persisted with the existing throttled progress notification, add no writes or timers, and are cleared when the step ends. Other runs record nothing. Replayed history and notifications after the turn, such as those of `session/close`, are ignored.
+For an A2A run (one with a stored A2A contextId, which survives a resume), the ACP session update handler also records the status of tool calls in the step's node status ([Spec 111](111-a2a-agents.md#tool-progress-stream_progress)): up to 8 snapshots of an opaque ID, a known ACP kind, and a known ACP status, taken only from `tool_call` and `tool_call_update` notifications of the active session. They are persisted with the existing throttled progress notification, add no writes or timers, and are cleared when the step ends. Other runs record nothing. Replayed history and notifications after the turn, such as those of `session/close`, are ignored.
 
 ### Verification
 

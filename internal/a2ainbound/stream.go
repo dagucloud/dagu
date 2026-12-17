@@ -57,16 +57,6 @@ func (h *Handler) stream(ctx context.Context, runID string, yield func(a2a.Event
 			return
 		}
 		next := BuildTask(run)
-		// Only a running run reports progress, so a waiting or terminal status
-		// message is never replaced by a progress message.
-		if h.entry.StreamProgress && run.Status.Status == ir.Running {
-			for _, parts := range diff.parts(ctx, run.Status) {
-				msg := a2a.NewMessageForTask(a2a.MessageRoleAgent, task, parts...)
-				if !yield(a2a.NewStatusUpdateEvent(task, a2a.TaskStateWorking, msg), nil) {
-					return
-				}
-			}
-		}
 		if next.Status.State != last.State || messageText(next.Status.Message) != messageText(last.Message) {
 			last = next.Status
 			if next.Status.State.Terminal() {
@@ -80,6 +70,17 @@ func (h *Handler) stream(ctx context.Context, runID string, yield func(a2a.Event
 			}
 			if !yield(a2a.NewStatusUpdateEvent(task, next.Status.State, next.Status.Message), nil) || next.Status.State.Terminal() {
 				return
+			}
+		}
+		// Progress follows the lifecycle update, so a state change cannot clear the
+		// progress message just sent. Only a running run reports progress, so a
+		// waiting or terminal status message is never replaced.
+		if h.entry.StreamProgress && run.Status.Status == ir.Running {
+			for _, parts := range diff.parts(ctx, run.Status) {
+				msg := a2a.NewMessageForTask(a2a.MessageRoleAgent, task, parts...)
+				if !yield(a2a.NewStatusUpdateEvent(task, a2a.TaskStateWorking, msg), nil) {
+					return
+				}
 			}
 		}
 		interval = min(interval*2, pollMax)

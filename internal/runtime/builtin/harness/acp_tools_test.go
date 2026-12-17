@@ -100,6 +100,16 @@ func TestToolProgressIsOffWithoutA2ATriggerAndAfterTheTurn(t *testing.T) {
 	assert.Empty(t, tracked.tools.snapshot(), "history replay is ignored")
 }
 
+func TestToolIDsDifferAcrossProcessesOfOneRun(t *testing.T) {
+	c, _ := toolClient(t, true)
+	send(t, c, acp.StartToolCall("a", "A", acp.WithStartStatus(acp.ToolCallStatusInProgress)))
+
+	got := c.tools.snapshot()
+
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0].ID, "tool-"+toolEpoch+"-", "a resumed process has another epoch, so its IDs never repeat")
+}
+
 func TestExecutorReportsNothingOnceTheAttemptEnded(t *testing.T) {
 	c, _ := toolClient(t, true)
 	send(t, c, acp.StartToolCall("a", "A", acp.WithStartStatus(acp.ToolCallStatusInProgress)))

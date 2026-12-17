@@ -88,7 +88,8 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	}()
 	client, releaseClient := e.newACPClient(spool, policy == "allow")
 	defer releaseClient()
-	if runtime.GetDAGContext(ctx).TriggerType == ir.TriggerTypeA2A {
+	// The stored contextId survives a resume, which runs under another trigger.
+	if runtime.GetDAGContext(ctx).A2AContextID != "" {
 		client.tools = &toolTracker{}
 	}
 	client.load = acp.SessionId(session)
