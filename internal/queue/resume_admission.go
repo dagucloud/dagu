@@ -80,6 +80,13 @@ func ensureResumeAdmission(
 				return errors.New("proc group is empty")
 			}
 			if opts.BeforePublish != nil {
+				state, err := store.RetryAdmissionState(ctx, name, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
+				if err != nil {
+					return err
+				}
+				if state == RetryAdmissionIndexed {
+					return errAdmissionPublished
+				}
 				if err := opts.BeforePublish(); err != nil {
 					return err
 				}

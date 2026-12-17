@@ -4514,6 +4514,53 @@ func TestReportStatusRecordsRunOutputs(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, attempt.statusAtOutputs, "outputs follow the final status")
 }
 
+func TestReportStatusStaleWriter(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := newMockDAGRunStore()
+	h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+	t.Cleanup(func() { h.Close(context.Background()) })
+	saved := ir.DAGRunStatus{Name: "etl", DAGRunID: "run", AttemptID: "attempt", Status: ir.Failed, RestorationPending: true}
+	attempt := store.addAttempt(saved.DAGRun(), &saved)
+	// The report read Running before another coordinator saved the restoration.
+	_, err := h.replaceOpenAttempt(ctx, saved.DAGRunID, attempt, saved.AttemptID)
+	require.ErrorIs(t, err, errManualActionCheckpointChange)
+	require.True(t, attempt.WasClosed())
+}
+
+func TestReportStatusDelayedOutputs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := newMockDAGRunStore()
+	h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+	t.Cleanup(func() { h.Close(context.Background()) })
+	previous := ir.DAGRunStatus{
+		Name: "etl", DAGRunID: "run", AttemptID: "attempt", Status: ir.Failed,
+		QueuedAt: "first", FinishedAt: "stop", WorkerHasOutputs: new(true),
+		Nodes: []*ir.Node{{Step: ir.Step{Output: "RESULT"}, OutputValue: new("previous")}},
+	}
+	for _, change := range []string{"queue", "finish", "attempt"} {
+		current := previous
+		switch change {
+		case "queue":
+			current.QueuedAt = "second"
+		case "finish":
+			current.FinishedAt = "later"
+		case "attempt":
+			current.AttemptID = "another"
+		}
+		attempt := store.addAttempt(current.DAGRun(), &current)
+		latest := &ir.DAGRunOutputs{Outputs: map[string]string{"result": "new"}}
+		require.NoError(t, attempt.WriteOutputs(ctx, latest))
+		resp, err := h.publishCommittedReport(ctx, h.attemptOwnership(), "worker", attempt, &previous, nil)
+		require.NoError(t, err)
+		require.False(t, resp.Accepted)
+		outputs, err := attempt.ReadOutputs(ctx)
+		require.NoError(t, err)
+		require.Equal(t, latest, outputs)
+	}
+}
+
 func TestReportStatusFailedCommitKeepsPriorOutputs(t *testing.T) {
 	t.Parallel()
 	for _, protected := range []bool{false, true} {
@@ -4559,8 +4606,11 @@ func TestReportStatusRetriesOutputPublication(t *testing.T) {
 		name      string
 		protected bool
 		prePlan   bool
+		saveOnly  bool
 	}{
 		{name: "ordinary"},
+		{name: "save after failure", saveOnly: true},
+		{name: "save after restored failure", protected: true, saveOnly: true},
 		{name: "restored", protected: true},
 		{name: "pre-plan failure", protected: true, prePlan: true},
 	} {
@@ -4581,6 +4631,10 @@ func TestReportStatusRetriesOutputPublication(t *testing.T) {
 				Name: checkpoint.Name, DAGRunID: checkpoint.DAGRunID, AttemptID: task.AttemptId,
 				AttemptKey: task.AttemptKey, WorkerID: restorationWorker, Status: ir.Succeeded, Nodes: nodes,
 				FinishedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			}
+			if tc.saveOnly {
+				report.Status = ir.Failed
+				report.Nodes = append(report.Nodes, &ir.Node{Step: ir.Step{Name: "recovered"}, Status: ir.NodeFailed})
 			}
 			if tc.prePlan {
 				report.Status, report.Nodes = ir.Failed, nil
@@ -4615,7 +4669,20 @@ func TestReportStatusRetriesOutputPublication(t *testing.T) {
 			// alone, even when the worker's failure report contains no nodes.
 			restarted := NewHandler(HandlerConfig{DAGRunRepository: f.runs.repository, DAGRunLeaseStore: f.leases})
 			t.Cleanup(func() { restarted.Close(context.Background()) })
-			if tc.prePlan {
+			if tc.saveOnly {
+				saved.RestorationPending = true
+				saved.Nodes[1].Status = ir.NodeSucceeded
+				saved.Nodes[1].Restoration = &ir.StepRestoration{AttemptID: saved.AttemptID, Reason: "verified"}
+				require.NoError(t, f.attempt.Write(ctx, *saved))
+				wrong := report
+				wrong.FinishedAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
+				other, err := convert.DAGRunStatusToProto(&wrong)
+				require.NoError(t, err)
+				rejected, err := restarted.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{WorkerId: restorationWorker, Status: other})
+				require.NoError(t, err)
+				require.False(t, rejected.Accepted)
+			}
+			if tc.prePlan || tc.saveOnly {
 				f.attempt.writeError = errors.New("must not rewrite the checkpoint")
 			}
 			_, err = restarted.ReportStatus(ctx, req)

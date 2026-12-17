@@ -41,6 +41,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -3617,7 +3618,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		return nil, status.Error(codes.Internal, "failed to resolve restoration claim: "+err.Error())
 	}
 	if claim.replay {
-		return h.replayRestorationFailure(ctx, ownership, req.WorkerId, latestAttempt, latestStatus)
+		return h.publishCommittedReport(ctx, ownership, req.WorkerId, latestAttempt, latestStatus, nil)
 	}
 	dagRunStatus.RestorationClaimDigest = claim.digest
 	if claim.digest != "" {
@@ -3736,8 +3737,18 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			}, nil
 		}
 		dagRunStatus = persisted
+		if outputs != nil {
+			// Unlike a streaming writer, the CAS closed its attempt and
+			// released the status lock before returning.
+			h.persistChatMessages(ctx, attempt, persisted)
+			h.closeCachedInactiveAttempt(ctx, persisted, attempt)
+			return h.publishCommittedReport(ctx, ownership, req.WorkerId, attempt, persisted, outputs)
+		}
 	} else {
 		attempt, err = h.replaceOpenAttempt(ctx, dagRunStatus.DAGRunID, latestAttempt, latestStatus.AttemptID)
+		if errors.Is(err, errManualActionCheckpointChange) {
+			return &coordinatorv1.ReportStatusResponse{Error: remoteAttemptRejectedManualAction}, nil
+		}
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to get/open latest attempt: "+err.Error())
 		}
@@ -3750,21 +3761,23 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	return h.finishStatusReport(ctx, ownership, req.WorkerId, attempt, dagRunStatus, outputs)
 }
 
-// A coordinator can stop after committing a pre-plan failure but before
-// publishing outputs or releasing its admission. Fence both repairs against
-// a new enqueue of the same attempt. The empty report never replaces nodes.
-func (h *Handler) replayRestorationFailure(
-	ctx context.Context, ownership *attemptOwnership, workerID string, attempt dagrun.Attempt, saved *ir.DAGRunStatus,
+// A retry may reuse the same attempt. Hold the run tree lock from the
+// execution check through output replacement and tracking cleanup.
+func (h *Handler) publishCommittedReport(
+	ctx context.Context, ownership *attemptOwnership, workerID string, attempt dagrun.Attempt, saved *ir.DAGRunStatus, outputs *ir.DAGRunOutputs,
 ) (*coordinatorv1.ReportStatusResponse, error) {
-	replayed := errors.New("committed failure replayed")
+	replayed := errors.New("committed report processed")
 	var resp *coordinatorv1.ReportStatusResponse
 	var publishErr error
 	_, _, err := h.stores(ctx).DAGRunRepository.CompareAndSwapLatestAttemptStatus(
 		ctx, saved.DAGRun(), saved.AttemptID, saved.Status, func(current *ir.DAGRunStatus) error {
-			if !saved.SameExecutionCheckpoint(current) || !current.RestorationPending || current.Error != saved.Error {
+			if !saved.SameExecutionCheckpoint(current) || current.Error != saved.Error || current.DAGRun() != saved.DAGRun() {
 				return errManualActionCheckpointChange
 			}
-			resp, publishErr = acknowledgeStatus(ctx, attempt, current, runOutputs(current))
+			if outputs == nil || current.RestorationPending {
+				outputs = transform.WorkerOutputs(current)
+			}
+			resp, publishErr = acknowledgeStatus(ctx, attempt, current, outputs)
 			h.syncReportedStatus(ctx, ownership, workerID, current, attempt.ID())
 			return replayed // Do not rewrite or normalize the committed checkpoint.
 		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: saved.Root, ExpectedAttemptKey: saved.AttemptKey})
@@ -4304,6 +4317,16 @@ func (h *Handler) replaceOpenAttempt(
 
 	if err := latestAttempt.Open(ctx); err != nil {
 		return nil, err
+	}
+	// An ordinary report may have read the run before a restoration but
+	// opened its writer afterwards. The writer detects changes after Open.
+	current, err := latestAttempt.ReadStatusUncached(ctx)
+	if err != nil || current.RestorationPending {
+		_ = latestAttempt.Close(context.WithoutCancel(ctx))
+		if err != nil {
+			return nil, err
+		}
+		return nil, errManualActionCheckpointChange
 	}
 
 	h.attemptsMu.Lock()

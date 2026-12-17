@@ -39,7 +39,8 @@ as written and JSON-typed outputs as JSON text. Include a string-form `output`
 there too, unless the step declares `output_schema`. With `output_schema`,
 supply the replacement JSON text in `stdout` only; do not repeat the scalar
 `output` in `outputs`. Dagu validates `stdout` against the schema and publishes
-it through the usual stdout channels. Steps with no outputs can omit both fields.
+it through the usual stdout channels. Only steps with neither `output_schema`
+nor declared outputs can omit both fields.
 The DAG's output size limit applies. Path-backed outputs, executor-sourced
 outputs, object-form `output`, and `stdout.outputs` require normal execution.
 Dagu rejects replacement values when the checkpoint has masked outputs or its
@@ -56,8 +57,10 @@ execution resumes, the run keeps its terminal status and the restored step
 shows as successful. REST run outputs and MCP run reads show the restored
 checkpoint's run-level outputs, including when the request only saves it.
 Normal run-order precedence still applies to repeated output keys.
-When a distributed run has finished but its outputs are not yet available,
-the REST outputs route returns `503` and MCP run reads report `outputsError`.
+If a coordinator stops before publishing a worker's outputs, REST and MCP
+recover them from the masked nodes of the same committed execution. If neither
+source is available, the REST outputs route returns `503` and MCP run reads
+report `outputsError`.
 MCP `wait: true` keeps waiting for those outputs within the requested timeout.
 Set `resume: true` to continue from the checkpoint,
 preserving completed steps. A child resume continues the ancestor call steps

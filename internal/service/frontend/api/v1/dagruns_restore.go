@@ -92,18 +92,20 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 	// Resolve the alias once, before checking the attempt and walking children.
 	if root.ID == "latest" {
 		root.ID = rootStatus.DAGRunID
-		if subject, ok := a.externalSubject(ctx); ok {
-			if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionRunsUpdate, externalWorkflow(ctx, root.Name, root.ID)); err != nil {
+	}
+	// MCP calls this handler directly, without REST's strict middleware.
+	if subject, ok := a.externalSubject(ctx); ok {
+		resource := externalWorkflow(ctx, root.Name, root.ID)
+		if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionRunsUpdate, resource); err != nil {
+			return result, externalCheckError(err)
+		}
+		if resume {
+			if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionRunsRetry, resource); err != nil {
 				return result, externalCheckError(err)
 			}
 		}
 	}
-	if resume {
-		if subject, ok := a.externalSubject(ctx); ok {
-			if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionRunsRetry, externalWorkflow(ctx, root.Name, root.ID)); err != nil {
-				return result, externalCheckError(err)
-			}
-		}
+	if resume && (rootStatus.Status != ir.Queued || rootStatus.ResumeAdmission == nil) {
 		if err := a.requireAdmission(); err != nil {
 			return result, err
 		}
@@ -435,8 +437,10 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root, target *
 	if group == "" {
 		group = dag.ProcGroup()
 	}
-	if err := a.requireAdmission(); err != nil {
-		return false, err
+	if root.Status != ir.Queued || root.ResumeAdmission == nil {
+		if err := a.requireAdmission(); err != nil {
+			return false, err
+		}
 	}
 	opts := queue.EnqueueRetryOptions{Processes: a.procRepository, Resume: true, Restore: true, BeforePublish: a.requireAdmission}
 	if len(path.Hops) != 0 {
@@ -528,6 +532,11 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root, target *
 		err = a.launchManagedResume(ctx, dag, root, root.DAGRunID, admission, path, owner, worker)
 		if err != nil && !errors.Is(err, errRestoreDispatchUnknown) {
 			return false, fmt.Errorf("admit restoration resume: %w", rollbackFailedResume(ctx, admission, err))
+		}
+	}
+	if err == nil {
+		if followErr := a.dagRunRepository.FollowRestoration(ctx, root); followErr != nil {
+			return false, followErr
 		}
 	}
 	if root.RestorationReplay == nil {

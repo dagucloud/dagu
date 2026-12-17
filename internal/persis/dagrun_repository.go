@@ -297,13 +297,21 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 		RootGuard:          options.RootGuard,
 		ExpectedStatus:     expectedStatus,
 		Mutate: func(status *ir.DAGRunStatus) error {
+			wasPending := status.ResumeAdmission != nil && !status.ResumeAdmission.Admitted
 			if err := mutate(status); err != nil {
 				return err
 			}
 			ir.NormalizeDAGRunConditions(status)
-			if r.onRetry != nil && !isSubDAG && !ephemeral && !status.Ephemeral &&
-				expectedStatus.IsTerminal() && status.Status.IsActive() {
-				return r.onRetry(ctx, status)
+			if r.onRetry != nil && !isSubDAG && !ephemeral && !status.Ephemeral {
+				// A prepared restoration can still roll back. Acknowledge
+				// the published queue item before reopening its backfill.
+				if status.Status == ir.Queued && status.Resume && status.RestorationPending {
+					if wasPending && status.ResumeAdmission != nil && status.ResumeAdmission.Admitted {
+						return r.FollowRestoration(ctx, status)
+					}
+				} else if expectedStatus.IsTerminal() && status.Status.IsActive() {
+					return r.onRetry(ctx, status)
+				}
 			}
 			return nil
 		},
@@ -315,6 +323,14 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 		r.emitStatusEventAfterSwap(ctx, root, dagRun, expectedStatus, status)
 	}
 	return status, true, nil
+}
+
+// FollowRestoration reopens a backfill only after a restored root is admitted.
+func (r *DAGRunRepository) FollowRestoration(ctx context.Context, status *ir.DAGRunStatus) error {
+	if r.onRetry == nil || status.BackfillID == "" || status.Ephemeral || !status.Parent.Zero() {
+		return nil
+	}
+	return r.onRetry(ctx, status)
 }
 
 // FindAttempt finds the latest visible attempt for a DAG run.

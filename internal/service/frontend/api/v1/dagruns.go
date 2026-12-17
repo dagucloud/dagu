@@ -1340,6 +1340,13 @@ func readAttemptOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.
 	if status != nil && status.WorkerHasOutputs != nil && *status.WorkerHasOutputs {
 		if outputs == nil || outputs.Metadata.AttemptID != status.AttemptID ||
 			outputs.Metadata.QueuedAt != status.QueuedAt || outputs.Metadata.CompletedAt != status.FinishedAt {
+			// The coordinator can stop between the status and output writes.
+			// Only a marked worker report has already-masked output values.
+			if status.Status.IsTerminal() {
+				if recovered := transform.WorkerOutputs(status); recovered != nil {
+					return recovered, nil
+				}
+			}
 			return nil, ErrRunOutputsPending
 		}
 	} else if status != nil && outputs != nil {

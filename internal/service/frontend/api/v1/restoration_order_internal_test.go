@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -132,11 +133,14 @@ func testRestoreQueuedCheckpointReplay(t *testing.T) {
 	stopped, err := f.rootAttempt.ReadStatusUncached(ctx)
 	require.NoError(t, err)
 	body := &api.RestoreStepRequest{AttemptId: stopped.AttemptID, Reason: "verified checkpoint", Resume: ptrOf(true)}
-	for range 2 {
-		result, err := f.api.restoreStep(ctx, f.root, "", stopped.Nodes[0].Step.Name, body)
-		require.NoError(t, err)
-		require.True(t, result.Resumed)
-	}
+	result, err := f.api.restoreStep(ctx, f.root, "", stopped.Nodes[0].Step.Name, body)
+	require.NoError(t, err)
+	require.True(t, result.Resumed)
+	f.api.admission = new(intake.Gate)
+	f.api.admission.Close("draining")
+	result, err = f.api.restoreStep(ctx, f.root, "", stopped.Nodes[0].Step.Name, body)
+	require.NoError(t, err)
+	require.True(t, result.Resumed)
 	current, err := f.rootAttempt.ReadStatusUncached(ctx)
 	require.NoError(t, err)
 	require.Equal(t, ir.Queued, current.Status)

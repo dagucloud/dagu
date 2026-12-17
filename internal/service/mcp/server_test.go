@@ -2165,6 +2165,31 @@ func runOutputs(attemptID string, values map[string]string) *ir.DAGRunOutputs {
 	return &ir.DAGRunOutputs{Metadata: ir.OutputsMetadata{AttemptID: attemptID}, Outputs: values}
 }
 
+func TestWaitForRecoveredWorkerOutputs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newDecisionFixture(t)
+	ref := ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID)
+	_, swapped, err := f.runs.CompareAndSwapLatestAttemptStatus(ctx, ref, f.attemptID, ir.Waiting,
+		func(current *ir.DAGRunStatus) error {
+			current.Status = ir.Failed
+			current.WorkerID = "worker-1"
+			current.WorkerHasOutputs = new(true)
+			current.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			current.Nodes = []*ir.Node{
+				{Step: ir.Step{Name: "build", Output: "RESULT"}, Status: ir.NodeSucceeded, OutputValue: new("***")},
+				{Step: ir.Step{Name: "release"}, Status: ir.NodeFailed},
+			}
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{})
+	require.NoError(t, err)
+	require.True(t, swapped)
+	result := map[string]any{}
+	f.svc.waitForRun(ctx, executeInput{Name: ref.Name, WaitTimeoutSeconds: 1}, ref.ID, result)
+	require.Equal(t, true, result["completed"])
+	require.Equal(t, map[string]string{"result": "***"}, result["run"].(map[string]any)["outputs"])
+}
+
 func TestWaitForCurrentWorkerOutputs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

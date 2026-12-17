@@ -269,6 +269,18 @@ func (h *Handler) reportRestorationClaim(ctx context.Context, current, incoming 
 	if !current.RestorationPending && current.RestorationClaimDigest == "" && !inline {
 		return restorationReportClaim{}, nil
 	}
+	// An operator may have saved a step after the worker committed its
+	// result. Only repair publication from the stored nodes, never from
+	// the resend. A resumed execution must also match its claim below.
+	replayOutputs := current.RestorationPending && current.Status.IsTerminal() &&
+		current.WorkerHasOutputs != nil && *current.WorkerHasOutputs &&
+		current.DAGRun() == incoming.DAGRun() && current.Status == incoming.Status &&
+		current.AttemptID == incoming.AttemptID && current.AttemptKey == incoming.AttemptKey &&
+		current.WorkerID == incoming.WorkerID && current.FinishedAt != "" &&
+		current.FinishedAt == incoming.FinishedAt && current.Error == incoming.Error
+	if replayOutputs && current.RestorationClaimDigest == "" && current.QueuedAt == incoming.QueuedAt && !inline {
+		return restorationReportClaim{replay: true}, nil
+	}
 	tokens := metadata.ValueFromIncomingContext(ctx, ReportClaimMetadataKey)
 	if len(tokens) != 1 || tokens[0] == "" ||
 		(inline && subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(lease.ClaimToken)) != 1) {
@@ -280,7 +292,9 @@ func (h *Handler) reportRestorationClaim(ctx context.Context, current, incoming 
 		if protectedQueuedClaim(current) {
 			return restorationReportClaim{}, errManualActionCheckpointChange
 		}
-		if current.RestorationPending {
+		if replayOutputs {
+			claim.replay = true
+		} else if current.RestorationPending {
 			// A lost reply to a pre-plan failure is an acknowledgement only.
 			// Its empty report must never replace the carried nodes.
 			if current.Status != ir.Failed || incoming.Status != ir.Failed || len(incoming.Nodes) != 0 ||

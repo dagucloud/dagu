@@ -5,13 +5,11 @@ package coordinator
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 )
 
@@ -22,7 +20,7 @@ func prepareWorkerOutputs(status *ir.DAGRunStatus) *ir.DAGRunOutputs {
 	if !status.Status.IsTerminal() {
 		return nil
 	}
-	outputs := runOutputs(status)
+	outputs := transform.WorkerOutputs(status)
 	status.WorkerHasOutputs = new(outputs != nil)
 	return outputs
 }
@@ -37,39 +35,4 @@ func recordRunOutputs(ctx context.Context, attempt dagrun.Attempt, outputs *ir.D
 		return err
 	}
 	return nil
-}
-
-// runOutputs returns the outputs of the finished run of status, or nil when
-// it has none.
-func runOutputs(status *ir.DAGRunStatus) *ir.DAGRunOutputs {
-	nodes := status.NodesInRunOrder()
-	data := make([]runtime.NodeData, 0, len(nodes))
-	for _, node := range nodes {
-		// A report may list a node as null, as the log paths allow too.
-		if node != nil {
-			data = append(data, transform.ToNode(node).NodeData())
-		}
-	}
-	outputs := runtime.RunOutputs(data)
-	if len(outputs) == 0 {
-		return nil
-	}
-	var params string
-	if len(status.ParamsList) > 0 {
-		if encoded, err := json.Marshal(status.ParamsList); err == nil {
-			params = string(encoded)
-		}
-	}
-	return &ir.DAGRunOutputs{
-		Metadata: ir.OutputsMetadata{
-			DAGName:     status.Name,
-			DAGRunID:    status.DAGRunID,
-			AttemptID:   status.AttemptID,
-			Status:      status.Status.String(),
-			CompletedAt: status.FinishedAt,
-			QueuedAt:    status.QueuedAt,
-			Params:      params,
-		},
-		Outputs: outputs,
-	}
 }

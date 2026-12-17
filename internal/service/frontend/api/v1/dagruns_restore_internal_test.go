@@ -339,7 +339,11 @@ func TestRestoreResumePermissions(t *testing.T) {
 	t.Parallel()
 	for _, child := range []bool{false, true} {
 		f := newRestorePathFixture(t, nil)
-		env := newExternalTestEnv(t, "allowed runs.retry workflow:default/restore_root#root-run")
+		env := newExternalTestEnv(t,
+			"allowed runs.update workflow:default/restore_root#root-run",
+			"allowed runs.retry workflow:default/restore_root#root-run",
+			"save runs.update workflow:default/restore_root#root-run",
+			"denied runs.retry workflow:default/restore_root#root-run")
 		f.api.externalAuthz = env.api.externalAuthz
 		f.api.admission = new(intake.Gate)
 		f.api.admission.Close("service draining")
@@ -353,6 +357,8 @@ func TestRestoreResumePermissions(t *testing.T) {
 
 		_, err := f.api.restoreStep(asSubject("denied"), f.root, childID, step, &body)
 		require.ErrorIs(t, err, errExternalDenied)
+		_, err = f.api.restoreStep(asSubject("save"), f.root, childID, step, &body)
+		require.ErrorIs(t, err, errExternalDenied)
 		_, err = f.api.restoreStep(asSubject("allowed"), f.root, childID, step, &body)
 		require.ErrorContains(t, err, "service draining")
 		before, err := target.ReadStatusUncached(t.Context())
@@ -362,11 +368,13 @@ func TestRestoreResumePermissions(t *testing.T) {
 
 		body.Resume = nil
 		_, err = f.api.restoreStep(asSubject("denied"), f.root, childID, step, &body)
+		require.ErrorIs(t, err, errExternalDenied)
+		_, err = f.api.restoreStep(asSubject("save"), f.root, childID, step, &body)
 		require.NoError(t, err)
 		after, err := target.ReadStatusUncached(t.Context())
 		require.NoError(t, err)
 		require.NotNil(t, after.Nodes[0].Restoration)
-		require.Equal(t, "denied", after.Nodes[0].Restoration.ByID)
+		require.Equal(t, "save", after.Nodes[0].Restoration.ByID)
 	}
 }
 
@@ -745,8 +753,14 @@ func TestReadWorkerOutputsForCurrentExecution(t *testing.T) {
 	outputs, err := readAttemptOutputs(ctx, f.rootAttempt, older)
 	require.Nil(t, outputs)
 	require.ErrorContains(t, err, "attempt changed")
-	_, err = readAttemptOutputs(ctx, f.rootAttempt, current)
-	require.ErrorIs(t, err, ErrRunOutputsPending)
+	checkRecovery := func() {
+		t.Helper()
+		recovered, err := readAttemptOutputs(ctx, f.rootAttempt, current)
+		require.NoError(t, err)
+		require.Equal(t, current.QueuedAt, recovered.Metadata.QueuedAt)
+		require.Equal(t, map[string]string{"restored": "replacement"}, recovered.Outputs)
+	}
+	checkRecovery()
 	recorded := &ir.DAGRunOutputs{
 		Metadata: ir.OutputsMetadata{
 			DAGRunID: f.root.ID, DAGName: f.root.Name, AttemptID: current.AttemptID,
@@ -755,12 +769,10 @@ func TestReadWorkerOutputsForCurrentExecution(t *testing.T) {
 		Outputs: map[string]string{"ordinary": "***"},
 	}
 	require.NoError(t, f.rootAttempt.WriteOutputs(ctx, recorded))
-	_, err = readAttemptOutputs(ctx, f.rootAttempt, current)
-	require.ErrorIs(t, err, ErrRunOutputsPending)
+	checkRecovery()
 	recorded.Metadata.QueuedAt, recorded.Metadata.CompletedAt = current.QueuedAt, "prior-finish"
 	require.NoError(t, f.rootAttempt.WriteOutputs(ctx, recorded))
-	_, err = readAttemptOutputs(ctx, f.rootAttempt, current)
-	require.ErrorIs(t, err, ErrRunOutputsPending)
+	checkRecovery()
 	legacy := update("next", nil)
 	_, err = readAttemptOutputs(ctx, f.rootAttempt, legacy)
 	require.ErrorIs(t, err, ErrRunOutputsPending)

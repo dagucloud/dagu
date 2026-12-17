@@ -236,6 +236,9 @@ func EnqueueRetry(
 		}
 	}
 	if enqueueErr == nil {
+		if opts.Restore {
+			return true, dagRunRepository.FollowRestoration(ctx, admission.Status)
+		}
 		return true, nil
 	}
 	if rollbackErr := admission.Rollback(ctx); rollbackErr != nil {
