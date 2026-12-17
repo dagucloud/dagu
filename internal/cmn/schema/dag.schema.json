@@ -5992,7 +5992,8 @@
           "$ref": "#/definitions/harnessExecutorConfig"
         },
         { "required": ["provider"] },
-        { "not": { "required": ["skills"] } }
+        { "not": { "required": ["skills"] } },
+        { "not": { "required": ["session_config"] } }
       ],
       "description": "DAG-level harness defaults. Specify provider plus optional CLI flags and fallback providers."
     },

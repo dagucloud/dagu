@@ -382,6 +382,8 @@ binary, unlike a remote action's schema. It checks:
 - Skills on a fallback entry: `declare skills on the step`. Skills in
   DAG-level `harness:` defaults: `declare skills on each harness.run step
   with with.skills`.
+- `session_config` in DAG-level `harness:` defaults: `declare session_config
+  on each harness.run step with with.session_config`.
 - `with.mcp_servers` that breaks a rule of
   [MCP servers](#mcp-servers), on a provider without an MCP adapter for
   example: `harness provider "amp" cannot use mcp_servers: Dagu has no MCP
@@ -522,7 +524,7 @@ steps:
 
 Supply tokens through workflow environment/secrets settings. Remote steps accept
 `provider`, `fallback`, `acp_permission`, `session`, and `session_config`, not adapter CLI flags. Of the
-DAG-level `harness:` options, remote steps inherit only `acp_permission` and `session_config`, also
+DAG-level `harness:` options, remote steps inherit only `acp_permission`, also
 when a variable selects the provider; options set on the step are still rejected.
 `url` and `cwd` values that reference variables are validated after resolution.
 Headers sent over `ws://` or `http://` to a non-loopback host produce a warning
@@ -628,7 +630,8 @@ loaded one (the replayed history is still discarded), and before the prompt. It 
 not offer, or a boolean option fails the attempt with an error that names the option, before the
 prompt is sent, and never starts a fallback provider. A step without `session_config` sends no `session/set_config_option`. The key is
 an ACP control option like `acp_permission`: it is never an adapter CLI flag of an ACP provider. It is not reserved for CLI providers, which still receive it as
-the option `--session-config` as before; `agent.run` rejects it for them. A DAG-level `harness.session_config` is inherited like `acp_permission`.
+the option `--session-config` as before; `agent.run` rejects it for them. A DAG-level `harness.session_config` is an error, since
+option IDs belong to one agent: declare it on each step.
 Dagu offers no model registry and no legacy `session/set_model` or `session/set_mode`.
 
 A graceful Stop sends `session/cancel` and waits for the agent to end the turn.

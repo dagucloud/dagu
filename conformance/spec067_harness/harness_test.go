@@ -259,6 +259,11 @@ steps:
 			wantStderr: `harness provider "fake_ok" cannot use mcp_servers: Dagu has no MCP adapter for fake_ok`,
 		},
 		{
+			name:       "session_config in DAG-level harness defaults",
+			file:       "invalid_dag_session_config.yaml",
+			wantStderr: "declare session_config on each harness.run step with with.session_config",
+		},
+		{
 			name:       "a harnesses: definition missing binary",
 			file:       "invalid_harness_def_missing_binary.yaml",
 			wantStderr: "binary is required",

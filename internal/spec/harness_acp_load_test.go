@@ -63,8 +63,6 @@ harness:
   model: sonnet
   acp_permission: allow
   session: base
-  session_config:
-    - model: big
 steps:
   - action: harness.run
     with:
@@ -82,12 +80,25 @@ steps:
 	require.Equal(t, "allow", remote["acp_permission"])
 	require.NotContains(t, remote, "model")
 	require.NotContains(t, remote, "session")
-	require.Equal(t, []any{map[string]any{"model": "big"}}, remote["session_config"])
 	templated := dag.Steps[1].ExecutorConfig
 	require.Equal(t, "${PROVIDER}", templated.Config["provider"])
 	require.Equal(t, "allow", templated.Config["acp_permission"])
-	require.Equal(t, []string{"acp_permission", "model", "session", "session_config"}, templated.Metadata[ir.HarnessInheritedOptionsKey])
+	require.Equal(t, []string{"acp_permission", "model", "session"}, templated.Metadata[ir.HarnessInheritedOptionsKey])
 	require.NotContains(t, dag.Steps[0].ExecutorConfig.Metadata, ir.HarnessInheritedOptionsKey)
+}
+
+// TestACPSessionConfigDAGLevel verifies that a DAG-level session_config is
+// rejected, in the DAG and in a base config: its option IDs belong to one agent.
+func TestACPSessionConfigDAGLevel(t *testing.T) {
+	const withConfig = "harness:\n  provider: claude\n  session_config:\n    - model: big\n"
+	const steps = "steps:\n  - action: harness.run\n    with: { prompt: hello }\n"
+
+	_, err := spec.Load(context.Background(), createTempYAMLFile(t, withConfig+steps))
+	require.ErrorContains(t, err, "declare session_config on each harness.run step with with.session_config")
+
+	base := createTempYAMLFile(t, withConfig)
+	_, err = spec.Load(context.Background(), createTempYAMLFile(t, steps), spec.WithBaseConfig(base))
+	require.ErrorContains(t, err, "declare session_config on each harness.run step with with.session_config")
 }
 
 // TestACPRemoteWorkspace verifies that remote-only harness steps, whose agent
