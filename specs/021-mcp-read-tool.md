@@ -233,7 +233,7 @@ before the root directory is known.
 The traversal reads at most 64 child references and inspects at most 4,096
 steps, across at most 12 run levels. `examined` reports traversal counts.
 The store still decodes each saved status snapshot as a whole. Successful
-runs end their branch of the walk. Repeated historical children, detached runs, and individual
+runs and steps end their branch of the walk. Repeated historical children, detached runs, and individual
 `foreach` items are outside the walk. Up to 16 entries are returned in
 each findings array. A failed step can include `exitCode` from its saved
 execution error. An unresolved wrapper omits the exit code because its

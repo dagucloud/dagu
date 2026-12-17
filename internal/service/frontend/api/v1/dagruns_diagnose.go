@@ -202,8 +202,10 @@ func (d *runDiagnosis) visit(ctx context.Context, run *ir.DAGRunStatus, path []m
 				lastProgress = stepProgress
 			}
 		}
-		if len(node.SubRuns) == 0 && node.Status != ir.NodeFailed && node.Status != ir.NodeRejected &&
-			node.Status != ir.NodeAborted && node.Status != ir.NodeRunning {
+		// A successful step's children cannot explain a failure, so reading
+		// them would only spend the child budget.
+		if node.Status == ir.NodeSucceeded || (len(node.SubRuns) == 0 && node.Status != ir.NodeFailed &&
+			node.Status != ir.NodeRejected && node.Status != ir.NodeAborted && node.Status != ir.NodeRunning) {
 			continue
 		}
 		hop := map[string]any{

@@ -193,6 +193,39 @@ func TestDiagnoseAbortedChildOfSkippedStep(t *testing.T) {
 	require.Equal(t, "run_failed", failures[0].(map[string]any)["reason"])
 }
 
+// Children of a successful step cannot explain the run's failure, so they
+// must not use up the child budget before the failing step is reached.
+func TestDiagnoseSucceededStepChildren(t *testing.T) {
+	t.Parallel()
+	f := newDiagnosisFixture(t)
+	root := ir.NewDAGRunRef("pipeline", "root")
+	prepared := make([]ir.SubDAGRun, 64)
+	for i := range prepared {
+		prepared[i] = ir.SubDAGRun{DAGRunID: fmt.Sprintf("prepared-%d", i)}
+	}
+	f.write(t, ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, Status: ir.Failed, Nodes: []*ir.Node{
+		{Step: ir.Step{Name: "prepare"}, Status: ir.NodeSucceeded, SubRuns: prepared},
+		{Step: ir.Step{Name: "process"}, Status: ir.NodeFailed, SubRuns: []ir.SubDAGRun{{DAGRunID: "failed"}}},
+	}}, false)
+	for _, ref := range prepared {
+		f.write(t, ir.DAGRunStatus{Name: "branch", DAGRunID: ref.DAGRunID, Root: root, Parent: root, Status: ir.Succeeded}, false)
+	}
+	f.write(t, ir.DAGRunStatus{Name: "branch", DAGRunID: "failed", Root: root, Parent: root, Status: ir.Failed,
+		Nodes: []*ir.Node{{Step: ir.Step{Name: "work"}, Status: ir.NodeFailed, Error: "exit status 7"}}}, false)
+
+	data := f.diagnose(t, root)
+	require.Equal(t, false, data["truncated"])
+	require.Empty(t, data["gaps"])
+	failures := data["failures"].([]any)
+	require.Len(t, failures, 1)
+	failure := failures[0].(map[string]any)
+	require.Equal(t, float64(7), failure["exitCode"])
+	path := failure["path"].([]any)
+	require.Len(t, path, 2)
+	require.Equal(t, "process", path[0].(map[string]any)["step"])
+	require.Equal(t, "work", path[1].(map[string]any)["step"])
+}
+
 func TestDiagnoseTruncatedSteps(t *testing.T) {
 	t.Parallel()
 	f := newDiagnosisFixture(t)
