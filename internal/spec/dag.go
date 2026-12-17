@@ -3795,6 +3795,10 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	if _, ok := config["skills"]; ok {
 		return nil, ir.NewValidationError("harness.skills", nil, fmt.Errorf("declare skills on each harness.run step with with.skills"))
 	}
+	// ACP config option IDs belong to one agent, so no DAG-wide value fits every step.
+	if _, ok := config["session_config"]; ok {
+		return nil, ir.NewValidationError("harness.session_config", nil, fmt.Errorf("declare session_config on each harness.run step with with.session_config"))
+	}
 	fallbacks, err := extractHarnessFallback(config)
 	if err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)
