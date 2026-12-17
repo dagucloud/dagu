@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // SendStreamingMessage admits a run as SendMessage does and streams its task:
@@ -56,7 +57,9 @@ func (h *Handler) stream(ctx context.Context, runID string, yield func(a2a.Event
 			return
 		}
 		next := BuildTask(run)
-		if h.entry.StreamProgress && !next.Status.State.Terminal() {
+		// Only a running run reports progress, so a waiting or terminal status
+		// message is never replaced by a progress message.
+		if h.entry.StreamProgress && run.Status.Status == ir.Running {
 			for _, parts := range diff.parts(ctx, run.Status) {
 				msg := a2a.NewMessageForTask(a2a.MessageRoleAgent, task, parts...)
 				if !yield(a2a.NewStatusUpdateEvent(task, a2a.TaskStateWorking, msg), nil) {

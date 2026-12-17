@@ -135,3 +135,14 @@ func TestStreamingDropsProgressOfATerminalRun(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, a2a.TaskStateFailed, last.Status.State)
 }
+
+func TestStreamingSendsNoProgressWhileTheRunWaitsForAPerson(t *testing.T) {
+	waiting := fakeState{status: ir.Waiting, node: ir.NodeRunning, tools: []ir.ToolProgress{tool("tool-1", "read", "in_progress")}}
+	h := newStreamHandler(true, fakeState{status: ir.Queued}, waiting, fakeState{status: ir.Succeeded})
+
+	events := collect(WithSubject(context.Background(), alice), t, h)
+
+	for _, message := range workingMessages(events) {
+		assert.NotEqual(t, a2a.Text("Running read"), message.Parts[0].Content)
+	}
+}
