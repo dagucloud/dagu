@@ -1214,6 +1214,14 @@ func buildProviderConfigs(cfg map[string]any, defs ir.HarnessDefinitions) ([]pro
 			}
 			return nil, fmt.Errorf("harness: invalid fallback[%d]: %w", i-1, err)
 		}
+		if resolved.definition == nil || resolved.definition.Protocol != ir.HarnessProtocolACP {
+			// Only an ACP agent takes these as opaque strings; a CLI keeps the coercion of its flags.
+			for _, key := range []string{acpSessionKey, acpSessionConfigKey} {
+				if value, ok := attempts[i][key]; ok {
+					attempts[i][key] = normalizeConfigValue(value)
+				}
+			}
+		}
 		resolved.flags = mergeProviderDefaultConfig(resolved.cli, attempts[i])
 		if managed := resolved.provider().Invocation().Managed; managed != nil {
 			mode, managedErr := managed(resolved.flags)

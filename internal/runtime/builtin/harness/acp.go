@@ -65,6 +65,16 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		}
 		delete(flags, acpSessionConfigKey)
 	}
+	// The session and its options are visible to the agent (Spec 103).
+	secrets := runSecrets(parent)
+	if holdsSecret(session, secrets) {
+		return nil, noFallbackError{errors.New("harness: session holds the value of a secret")}
+	}
+	for _, option := range sessionConfig {
+		if holdsSecret(option.id, secrets) || holdsSecret(option.value, secrets) {
+			return nil, noFallbackError{errors.New("harness: session_config holds the value of a secret")}
+		}
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	spool, err := newStdoutSpool()

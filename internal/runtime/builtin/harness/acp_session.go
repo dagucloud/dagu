@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -72,7 +73,8 @@ func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client 
 		if ctx.Err() != nil {
 			return "", nil, err
 		}
-		return "", nil, noFallbackError{fmt.Errorf("load session %q: %w", client.load, err)}
+		masked := masking.NewValueMasker(runSecrets(ctx)).MaskString(fmt.Sprintf("load session %q: %v", client.load, err))
+		return "", nil, noFallbackError{errors.New(masked)}
 	}
 	return client.load, loaded.ConfigOptions, nil
 }

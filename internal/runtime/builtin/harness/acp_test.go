@@ -19,6 +19,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -405,6 +406,55 @@ func TestACPInheritedSessionDropped(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "prev", string(loaded))
 	}
+}
+
+// A session ID or option value that holds a secret never reaches the agent,
+// and the error does not echo it.
+func TestACPSessionSecret(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cr3t-value"
+	for _, tc := range []struct {
+		name, session string
+		config        any
+	}{
+		{name: "session", session: "id-" + secret},
+		{name: "config", config: []any{map[string]any{"model": secret}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			step, dag := acpSessionStep("config", tc.session)
+			if tc.config != nil {
+				step.ExecutorConfig.Config["session_config"] = tc.config
+			}
+			step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+			dag.WorkingDir = t.TempDir()
+			dag.Name = "harness-test"
+			ctx := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithSecrets([]string{"TOKEN=" + secret}))
+			ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+			exec, err := newHarness(ctx, step)
+			require.NoError(t, err)
+			var out, stderr bytes.Buffer
+			exec.SetStdout(&out)
+			exec.SetStderr(&stderr)
+			err = exec.Run(ctx)
+			require.ErrorContains(t, err, "holds the value of a secret")
+			require.NotContains(t, err.Error(), secret)
+			require.NotContains(t, stderr.String(), "trying fallback")
+			require.NoFileExists(t, filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+		})
+	}
+}
+
+// ACP attempts keep a numeric-looking session verbatim, CLI attempts keep the coercion of their flags.
+func TestSessionCoercionPerProtocol(t *testing.T) {
+	t.Parallel()
+	defs := ir.HarnessDefinitions{"acp": {Protocol: ir.HarnessProtocolACP, Binary: "adapter"}}
+	cfg := map[string]any{"provider": "acp", "session": "001", "fallback": []any{map[string]any{"provider": "claude", "session": "false"}, map[string]any{"provider": "acp", "session": "1.0"}}}
+	configs, err := buildProviderConfigs(cfg, defs)
+	require.NoError(t, err)
+	require.Equal(t, "001", configs[0].flags["session"])
+	require.Equal(t, false, configs[1].flags["session"])
+	require.Equal(t, "1.0", configs[2].flags["session"])
 }
 
 // An invalid session_config must not start a fallback provider.
