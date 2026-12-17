@@ -117,7 +117,7 @@ func TestRestorationFailureBeforePlan(t *testing.T) {
 			task := f.poll(t)
 			require.True(t, f.ack(t, task).Accepted)
 
-			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimTokenMetadata, task.ClaimToken))
+			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimMetadataKey, task.ClaimToken))
 			payload, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
 				Name: checkpoint.Name, DAGRunID: checkpoint.DAGRunID, AttemptID: task.AttemptId,
 				AttemptKey: task.AttemptKey, Status: ir.Failed, WorkerID: restorationWorker,

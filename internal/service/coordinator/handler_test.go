@@ -7566,7 +7566,7 @@ func TestReportRestoredDispatch(t *testing.T) {
 		t.Helper()
 		callCtx := ctx
 		if token != "" {
-			callCtx = metadata.NewIncomingContext(ctx, metadata.Pairs(ReportClaimTokenMetadata, token))
+			callCtx = metadata.NewIncomingContext(ctx, metadata.Pairs(ReportClaimMetadataKey, token))
 		}
 		payload, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
 			Name: ref.Name, DAGRunID: ref.ID, AttemptID: task.AttemptId,

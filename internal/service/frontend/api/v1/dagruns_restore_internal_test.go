@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -56,7 +56,7 @@ func TestConcurrentRestorationResume(t *testing.T) {
 			body := *f.body
 			body.Resume = ptrOf(true)
 			type outcome struct {
-				result v1.RestoreStepResponse
+				result api.RestoreStepResponse
 				err    error
 			}
 			done := make(chan outcome, 1)
@@ -178,7 +178,7 @@ type restorePathFixture struct {
 	rootAttempt dagrun.Attempt
 	leaf        dagrun.Attempt
 	leafID      string
-	body        *v1.RestoreStepRequest
+	body        *api.RestoreStepRequest
 }
 
 func newRestorePathFixture(t *testing.T, rollbackErr error) restorePathFixture {
@@ -225,7 +225,7 @@ func newRestorePathFixture(t *testing.T, rollbackErr error) restorePathFixture {
 			dagRunRepository: repo, defaultExecMode: config.ExecutionModeLocal,
 		},
 		root: root, rootAttempt: rootAttempt, leaf: leafAttempt, leafID: leaf.ID,
-		body: &v1.RestoreStepRequest{AttemptId: leafAttempt.ID(), RootAttemptId: ptrOf(rootAttempt.ID()), Reason: "Verified result"},
+		body: &api.RestoreStepRequest{AttemptId: leafAttempt.ID(), RootAttemptId: ptrOf(rootAttempt.ID()), Reason: "Verified result"},
 	}
 }
 

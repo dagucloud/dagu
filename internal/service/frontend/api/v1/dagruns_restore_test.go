@@ -283,10 +283,10 @@ steps:
 	for _, call := range calls {
 		child := waitForStoredSubDAGRunStatus(t, server, root, call.DAGRunID, 10*time.Second,
 			func(status *ir.DAGRunStatus) bool { return status.Status.IsTerminal() })
-		switch child.Status {
-		case ir.Failed:
+		if child.Status == ir.Failed {
 			broken = child
-		case ir.Succeeded:
+		} else {
+			require.Equal(t, ir.Succeeded, child.Status)
 			successful = child
 		}
 	}

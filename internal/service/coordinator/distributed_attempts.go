@@ -204,8 +204,8 @@ type statusDecisionOptions struct {
 	ClaimKey                 string
 }
 
-// ReportClaimTokenMetadata carries the claim token on a worker status RPC.
-const ReportClaimTokenMetadata = "dagu-report-claim-token"
+// ReportClaimMetadataKey carries the claim token on a worker status RPC.
+const ReportClaimMetadataKey = "dagu-report-claim-token"
 
 // A later retry of a restored attempt still needs a fresh claim because
 // the coordinator can reuse the same attempt ID again.
@@ -238,7 +238,7 @@ func reportRestorationClaim(ctx context.Context, current *ir.DAGRunStatus, lease
 	if !current.RestorationPending && current.RestorationClaimDigest == "" {
 		return "", true
 	}
-	tokens := metadata.ValueFromIncomingContext(ctx, ReportClaimTokenMetadata)
+	tokens := metadata.ValueFromIncomingContext(ctx, ReportClaimMetadataKey)
 	if len(tokens) != 1 || tokens[0] == "" {
 		return "", false
 	}

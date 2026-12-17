@@ -134,7 +134,7 @@ func TestPush(t *testing.T) {
 			reportStatusFunc: func(ctx context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
 				capturedReq = req
 				md, _ := metadata.FromOutgoingContext(ctx)
-				assert.Equal(t, []string{"fixture-token"}, md.Get(coordinator.ReportClaimTokenMetadata))
+				assert.Equal(t, []string{"fixture-token"}, md.Get(coordinator.ReportClaimMetadataKey))
 				assert.NotContains(t, req.Status.JsonData, "fixture-token")
 				return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
 			},

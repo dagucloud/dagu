@@ -126,7 +126,7 @@ func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunSta
 	var resp *coordinatorv1.ReportStatusResponse
 	report := func(ctx context.Context) error {
 		if p.claimToken != "" {
-			ctx = metadata.AppendToOutgoingContext(ctx, coordinator.ReportClaimTokenMetadata, p.claimToken)
+			ctx = metadata.AppendToOutgoingContext(ctx, coordinator.ReportClaimMetadataKey, p.claimToken)
 		}
 		if p.owner.Host != "" {
 			resp, err = p.client.ReportStatusTo(ctx, p.owner, req)

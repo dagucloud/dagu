@@ -5008,7 +5008,7 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 		}
 		task := executor.CreateTask(dag.Name, string(dag.YamlData), dispatch.DispatchOperationRetry, runID, options...)
 		if err := a.coordinatorCli.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
-			if worker != "" && !(status.RestorationPending && coordinator.DispatchOutcomeUnknown(err)) {
+			if worker != "" && (!status.RestorationPending || !coordinator.DispatchOutcomeUnknown(err)) {
 				err = workerDispatchError(err)
 			}
 			return fmt.Errorf("dispatch managed-agent resume: %w", err)

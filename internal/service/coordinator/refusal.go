@@ -90,15 +90,13 @@ func detailReason(st *status.Status) string {
 
 // dispatchOutcomeUnknown identifies RPC failures that can hide an accepted task.
 func dispatchOutcomeUnknown(err error) bool {
-	if _, ok := status.FromError(err); !ok || RefusalReason(err) == reasonDispatchNoWorkers {
+	st, ok := status.FromError(err)
+	if !ok || RefusalReason(err) == reasonDispatchNoWorkers {
 		return false
 	}
-	switch status.Code(err) {
-	case codes.Canceled, codes.DeadlineExceeded, codes.Unavailable, codes.Internal, codes.Unknown:
-		return true
-	default:
-		return false
-	}
+	code := st.Code()
+	return code == codes.Canceled || code == codes.DeadlineExceeded ||
+		code == codes.Unavailable || code == codes.Internal || code == codes.Unknown
 }
 
 type dispatchOutcomeError struct {
@@ -111,8 +109,7 @@ func (e *dispatchOutcomeError) Unwrap() error { return e.cause }
 
 // DispatchOutcomeUnknown reports whether a dispatch response leaves admission uncertain.
 func DispatchOutcomeUnknown(err error) bool {
-	var outcome *dispatchOutcomeError
-	if errors.As(err, &outcome) {
+	if outcome, ok := errors.AsType[*dispatchOutcomeError](err); ok {
 		return outcome.unknown
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

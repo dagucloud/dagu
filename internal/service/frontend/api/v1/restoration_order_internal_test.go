@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -67,11 +67,11 @@ func testRestoreAcrossStops(t *testing.T) {
 			{Step: ir.Step{Name: "later"}, Status: ir.NodeAborted},
 		}
 	})
-	first := &v1.RestoreStepRequest{Reason: "verified first", AttemptId: initial.AttemptID}
-	sameRound := &v1.RestoreStepRequest{Reason: "verified same round", AttemptId: initial.AttemptID}
+	first := &api.RestoreStepRequest{Reason: "verified first", AttemptId: initial.AttemptID}
+	sameRound := &api.RestoreStepRequest{Reason: "verified same round", AttemptId: initial.AttemptID}
 	for _, saved := range []struct {
 		step string
-		body *v1.RestoreStepRequest
+		body *api.RestoreStepRequest
 	}{{"first", first}, {"same-round", sameRound}, {"same-round", sameRound}} {
 		result, err := f.api.restoreStep(ctx, f.root, "", saved.step, saved.body)
 		require.NoError(t, err)
@@ -91,14 +91,14 @@ func testRestoreAcrossStops(t *testing.T) {
 		st.RestorationClaimDigest = "synthetic-second-claim"
 		st.Nodes[2].Status = ir.NodeFailed
 	})
-	later := &v1.RestoreStepRequest{Reason: "verified later", AttemptId: initial.AttemptID}
+	later := &api.RestoreStepRequest{Reason: "verified later", AttemptId: initial.AttemptID}
 	result, err = f.api.restoreStep(ctx, f.root, "", "later", later)
 	require.NoError(t, err)
 	require.False(t, result.Resumed)
 
 	for _, replay := range []struct {
 		step string
-		body *v1.RestoreStepRequest
+		body *api.RestoreStepRequest
 	}{{"first", first}, {"same-round", sameRound}} {
 		replay.body.Resume = ptrOf(true)
 		result, err = f.api.restoreStep(ctx, f.root, "", replay.step, replay.body)
@@ -131,7 +131,7 @@ func testRestoreQueuedCheckpointReplay(t *testing.T) {
 	f.api.auditService = audit.New(audits)
 	stopped, err := f.rootAttempt.ReadStatusUncached(ctx)
 	require.NoError(t, err)
-	body := &v1.RestoreStepRequest{AttemptId: stopped.AttemptID, Reason: "verified checkpoint", Resume: ptrOf(true)}
+	body := &api.RestoreStepRequest{AttemptId: stopped.AttemptID, Reason: "verified checkpoint", Resume: ptrOf(true)}
 	for range 2 {
 		result, err := f.api.restoreStep(ctx, f.root, "", stopped.Nodes[0].Step.Name, body)
 		require.NoError(t, err)
@@ -178,7 +178,7 @@ func TestRestoreDispatchPreflight(t *testing.T) {
 	cfg := coordinator.DefaultConfig()
 	cfg.MaxRetries, cfg.RetryInterval = 1, time.Millisecond
 	client := coordinator.New(registry, cfg)
-	t.Cleanup(func() { client.Cleanup(context.Background()) })
+	t.Cleanup(func() { require.NoError(t, client.Cleanup(context.Background())) })
 	f.api.coordinatorCli = client
 	f.body.Resume = ptrOf(true)
 	_, err = f.api.restoreStep(ctx, f.root, f.leafID, "broken", f.body)
