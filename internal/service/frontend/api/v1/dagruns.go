@@ -1291,8 +1291,7 @@ func (a *API) GetDAGRunDetailsWithOutputsData(ctx context.Context, name, dagRunI
 			return DAGRunDetailsWithOutputs{}, err
 		}
 		result := DAGRunDetailsWithOutputs{Details: details.response}
-		// The outputs file is written before the final status, so a run
-		// with a terminal status has its outputs on disk.
+		// A worker's outputs are published after its terminal status commits.
 		if details.status.Status.IsTerminal() {
 			result.Outputs, result.OutputsErr = readAttemptOutputs(readCtx, details.attempt, details.status,
 				tag.DAG(name),

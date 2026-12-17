@@ -491,9 +491,10 @@ type mockAttempt struct {
 	sharedReads bool
 	// outputs holds the outputs written last, and statusAtOutputs the
 	// status the attempt held when they were written.
-	outputs         *ir.DAGRunOutputs
-	statusAtOutputs ir.Status
-	mu              sync.Mutex
+	outputs           *ir.DAGRunOutputs
+	writeOutputsError error
+	statusAtOutputs   ir.Status
+	mu                sync.Mutex
 }
 
 func (m *mockAttempt) ID() string {
@@ -606,6 +607,9 @@ func (m *mockAttempt) Hidden() bool                 { return false }
 func (m *mockAttempt) WriteOutputs(_ context.Context, outputs *ir.DAGRunOutputs) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.writeOutputsError != nil {
+		return m.writeOutputsError
+	}
 	m.outputs = outputs
 	if m.status != nil {
 		m.statusAtOutputs = m.status.Status
@@ -4534,6 +4538,97 @@ func TestReportStatusFailedCommitKeepsPriorOutputs(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, value, outputs.Outputs["result"])
 			require.Equal(t, ir.Succeeded, f.attempt.statusAtOutputs)
+		})
+	}
+}
+
+func TestReportStatusRetriesOutputPublication(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		protected bool
+		prePlan   bool
+	}{
+		{name: "ordinary"},
+		{name: "restored", protected: true},
+		{name: "pre-plan failure", protected: true, prePlan: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRestorationClaimFixture(t)
+			checkpoint := f.checkpoint
+			checkpoint.RestorationPending = tc.protected
+			value := "committed"
+			nodes := []*ir.Node{{Step: ir.Step{Name: "work", Output: "RESULT"}, Status: ir.NodeSucceeded, OutputValue: &value}}
+			if tc.prePlan {
+				checkpoint.Nodes = nodes
+			}
+			f.enqueue(t, checkpoint)
+			task := f.poll(t)
+			require.True(t, f.ack(t, task).Accepted)
+			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimMetadataKey, task.ClaimToken))
+			report := ir.DAGRunStatus{
+				Name: checkpoint.Name, DAGRunID: checkpoint.DAGRunID, AttemptID: task.AttemptId,
+				AttemptKey: task.AttemptKey, WorkerID: restorationWorker, Status: ir.Succeeded, Nodes: nodes,
+				FinishedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			}
+			if tc.prePlan {
+				report.Status, report.Nodes = ir.Failed, nil
+			}
+			payload, err := convert.DAGRunStatusToProto(&report)
+			require.NoError(t, err)
+			req := &coordinatorv1.ReportStatusRequest{WorkerId: restorationWorker, Status: payload}
+			var prior *ir.DAGRunOutputs
+			if tc.protected {
+				prior = &ir.DAGRunOutputs{Outputs: map[string]string{"result": "prior"}}
+				require.NoError(t, f.attempt.WriteOutputs(ctx, prior))
+			}
+			f.attempt.writeOutputsError = errors.New("output disk full")
+			resp, err := f.handler.ReportStatus(ctx, req)
+			require.Nil(t, resp)
+			require.Equal(t, codes.Unavailable, status.Code(err))
+			saved, err := f.attempt.ReadStatusUncached(ctx)
+			require.NoError(t, err)
+			require.Equal(t, report.Status, saved.Status)
+			require.Equal(t, tc.prePlan, saved.RestorationPending)
+			require.Equal(t, value, *saved.Nodes[0].OutputValue)
+			require.True(t, f.attempt.WasClosed())
+			_, err = f.leases.Get(ctx, task.AttemptKey)
+			require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
+			outputs, err := f.attempt.ReadOutputs(ctx)
+			require.NoError(t, err)
+			require.Equal(t, prior, outputs)
+
+			// A different coordinator must recover from the persisted attempt
+			// alone, even when the worker's failure report contains no nodes.
+			restarted := NewHandler(HandlerConfig{DAGRunRepository: f.runs.repository, DAGRunLeaseStore: f.leases})
+			t.Cleanup(func() { restarted.Close(context.Background()) })
+			if tc.prePlan {
+				f.attempt.writeError = errors.New("must not rewrite the checkpoint")
+			}
+			_, err = restarted.ReportStatus(ctx, req)
+			require.Equal(t, codes.Unavailable, status.Code(err))
+			f.attempt.writeOutputsError = nil
+			if tc.protected {
+				old := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimMetadataKey, "old-claim"))
+				resp, err = restarted.ReportStatus(old, req)
+				require.NoError(t, err)
+				require.False(t, resp.Accepted)
+				outputs, err = f.attempt.ReadOutputs(ctx)
+				require.NoError(t, err)
+				require.Equal(t, prior, outputs)
+			}
+			resp, err = restarted.ReportStatus(ctx, req)
+			require.NoError(t, err)
+			require.True(t, resp.Accepted, resp.Error)
+			require.Equal(t, saved.AttemptID, resp.SavedAttemptId)
+			outputs, err = f.attempt.ReadOutputs(ctx)
+			require.NoError(t, err)
+			require.NotNil(t, outputs)
+			require.Equal(t, value, outputs.Outputs["result"])
+			require.Equal(t, saved.FinishedAt, outputs.Metadata.CompletedAt)
+			current, err := f.attempt.ReadStatusUncached(ctx)
+			require.NoError(t, err)
+			require.Equal(t, saved, current)
 		})
 	}
 }

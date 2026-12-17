@@ -19,18 +19,20 @@ import (
 // status has been committed. The worker reports its nodes masked, as it
 // writes them to the status of a local run, so the outputs hold none either.
 // A run whose nodes publish nothing gets no outputs file.
-func recordRunOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) {
+func recordRunOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {
 	if !status.Status.IsTerminal() {
-		return
+		return nil
 	}
 	outputs := runOutputs(status)
 	if outputs == nil {
-		return
+		return nil
 	}
 	if err := attempt.WriteOutputs(ctx, outputs); err != nil {
 		logger.Error(ctx, "Failed to write the outputs of a run finished on a worker",
 			tag.RunID(status.DAGRunID), tag.AttemptID(attempt.ID()), tag.Error(err))
+		return err
 	}
+	return nil
 }
 
 // runOutputs returns the outputs of the finished run of status, or nil when

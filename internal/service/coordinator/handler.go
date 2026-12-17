@@ -3576,13 +3576,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 				return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
 			}
 
-			recordRunOutputs(ctx, bootstrappedAttempt, dagRunStatus)
-			h.persistChatMessages(ctx, bootstrappedAttempt, dagRunStatus)
-
-			h.syncReportedStatus(ctx, h.attemptOwnership(), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
-			h.closeCachedInactiveAttempt(ctx, dagRunStatus, bootstrappedAttempt)
-
-			return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: dagRunStatus.AttemptID}, nil
+			return h.finishStatusReport(ctx, h.attemptOwnership(), req.WorkerId, bootstrappedAttempt, dagRunStatus)
 		}
 		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
 			logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, nil, remoteAttemptRejectedLeaseInactive)
@@ -3622,7 +3616,16 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		return nil, status.Error(codes.Internal, "failed to resolve restoration claim: "+err.Error())
 	}
 	if claim.replay {
-		return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: latestStatus.AttemptID}, nil
+		// A pre-plan failure has no incoming nodes. Repair publication from
+		// the committed checkpoint without replacing it or releasing a lease.
+		saved, err := latestAttempt.ReadStatusUncached(ctx)
+		if err != nil {
+			return nil, status.Error(codes.Unavailable, "failed to read committed status")
+		}
+		if !latestStatus.SameExecutionCheckpoint(saved) || !saved.RestorationPending {
+			return &coordinatorv1.ReportStatusResponse{Error: remoteAttemptRejectedSuperseded}, nil
+		}
+		return acknowledgeStatus(ctx, latestAttempt, saved)
 	}
 	dagRunStatus.RestorationClaimDigest = claim.digest
 	if claim.digest != "" {
@@ -3751,13 +3754,27 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		}
 	}
 
-	recordRunOutputs(ctx, attempt, dagRunStatus)
-	h.persistChatMessages(ctx, attempt, dagRunStatus)
+	return h.finishStatusReport(ctx, ownership, req.WorkerId, attempt, dagRunStatus)
+}
 
-	h.syncReportedStatus(ctx, ownership, req.WorkerId, dagRunStatus, attempt.ID())
-	h.closeCachedInactiveAttempt(ctx, dagRunStatus, attempt)
+// A failed output write does not undo the committed status. Finish tracking
+// and close the writer even when the worker must redeliver its final report.
+func (h *Handler) finishStatusReport(
+	ctx context.Context, ownership *attemptOwnership, workerID string, attempt dagrun.Attempt, saved *ir.DAGRunStatus,
+) (*coordinatorv1.ReportStatusResponse, error) {
+	resp, err := acknowledgeStatus(ctx, attempt, saved)
+	h.persistChatMessages(ctx, attempt, saved)
+	h.syncReportedStatus(ctx, ownership, workerID, saved, attempt.ID())
+	h.closeCachedInactiveAttempt(ctx, saved, attempt)
+	return resp, err
+}
 
-	return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: dagRunStatus.AttemptID}, nil
+func acknowledgeStatus(ctx context.Context, attempt dagrun.Attempt, saved *ir.DAGRunStatus) (*coordinatorv1.ReportStatusResponse, error) {
+	if err := recordRunOutputs(ctx, attempt, saved); err != nil {
+		// The worker retries terminal delivery on Unavailable.
+		return nil, status.Error(codes.Unavailable, "status saved but run outputs could not be published")
+	}
+	return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: saved.AttemptID}, nil
 }
 
 // Once the status is persisted, finish tracking even if the worker disconnects.
