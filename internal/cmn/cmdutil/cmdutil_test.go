@@ -270,17 +270,17 @@ func TestParsePipedCommand(t *testing.T) {
 			want:  [][]string{{"echo", `hello`, `world`}},
 		},
 		{
-			name:  "SingleQuotedTrailingBackslashBeforePipe",
+			name:  "TrailingBackslashPipe",
 			input: `echo 'C:\' | wc -l`,
 			want:  [][]string{{"echo", `C:\`}, {"wc", "-l"}},
 		},
 		{
-			name:  "SingleQuotedTrailingBackslashBeforeNextArg",
+			name:  "TrailingBackslashArg",
 			input: `echo 'a\' 'b'`,
 			want:  [][]string{{"echo", `a\`, `b`}},
 		},
 		{
-			name:  "SingleQuotedLoneBackslashBeforePipe",
+			name:  "LoneBackslashPipe",
 			input: `grep '\' file.txt | wc -l`,
 			want:  [][]string{{"grep", `\`, "file.txt"}, {"wc", "-l"}},
 		},
