@@ -167,7 +167,9 @@ func TestStreamResponse_PreservesFinishReason(t *testing.T) {
 	assert.Equal(t, "length", doneEvent.FinishReason)
 }
 
-func TestChat_RefusalFallback(t *testing.T) {
+// A refusal is a final, non-retryable error so a step can fall back to its
+// next model; answer text takes precedence over a refusal.
+func TestChat_Refusal(t *testing.T) {
 	t.Parallel()
 
 	server := &llmtest.Server{
@@ -185,17 +187,16 @@ func TestChat_RefusalFallback(t *testing.T) {
 		Messages: []llm.Message{{Role: llm.RoleUser, Content: "test"}},
 	}
 
+	_, err = provider.Chat(context.Background(), req)
+	require.ErrorContains(t, err, "declined the request: I cannot assist with that.")
+	assert.False(t, llm.ShouldRetryRequest(context.Background(), err))
+
 	resp, err := provider.Chat(context.Background(), req)
 	require.NoError(t, err)
-	assert.Equal(t, "I cannot assist with that.", resp.Content)
-	assert.Equal(t, "stop", resp.FinishReason)
-
-	resp2, err := provider.Chat(context.Background(), req)
-	require.NoError(t, err)
-	assert.Equal(t, "Allowed response", resp2.Content)
+	assert.Equal(t, "Allowed response", resp.Content)
 }
 
-func TestStreamResponse_RefusalFallback(t *testing.T) {
+func TestStreamResponse_Refusal(t *testing.T) {
 	t.Parallel()
 
 	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"refusal\":\"I cannot \"}}]}\n\n" +
@@ -207,17 +208,14 @@ func TestStreamResponse_RefusalFallback(t *testing.T) {
 	events := make(chan llm.StreamEvent)
 	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
 
-	var content strings.Builder
-	var doneEvent *llm.StreamEvent
+	var deltas strings.Builder
+	var last llm.StreamEvent
 	for event := range events {
-		require.NoError(t, event.Error)
-		content.WriteString(event.Delta)
-		if event.Done {
-			e := event
-			doneEvent = &e
-		}
+		deltas.WriteString(event.Delta)
+		last = event
 	}
-	require.NotNil(t, doneEvent)
-	assert.Equal(t, "I cannot assist with that.", content.String())
-	assert.Equal(t, "stop", doneEvent.FinishReason)
+	assert.Empty(t, deltas.String())
+	assert.True(t, last.Done)
+	require.ErrorContains(t, last.Error, "declined the request: I cannot assist with that.")
+	assert.False(t, llm.ShouldRetryRequest(context.Background(), last.Error))
 }

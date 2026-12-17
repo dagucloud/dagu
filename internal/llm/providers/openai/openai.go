@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatcontent"
@@ -76,18 +77,17 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	}
 
 	choice := resp.Choices[0]
+	if choice.Message.Content == "" && choice.Message.Refusal != "" {
+		return nil, declined(choice.Message.Refusal)
+	}
 	// Some providers (e.g. Moonshot/KIMI) return reasoning in "reasoning" rather than
 	// "reasoning_content". Prefer "reasoning_content" if both are present.
 	reasoningContent := choice.Message.ReasoningContent
 	if reasoningContent == "" {
 		reasoningContent = choice.Message.Reasoning
 	}
-	content := choice.Message.Content
-	if content == "" {
-		content = choice.Message.Refusal
-	}
 	result := &llm.ChatResponse{
-		Content:          content,
+		Content:          choice.Message.Content,
 		ReasoningContent: reasoningContent,
 		FinishReason:     choice.FinishReason,
 		Usage:            resp.Usage.LLM(),
@@ -257,6 +257,16 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	var usage *llm.Usage
 	var finishReason string
+	// A stream that sends only refusal text ends with that refusal as its
+	// error.
+	var refusal strings.Builder
+	answered := false
+	end := func() llm.StreamEvent {
+		if !answered && refusal.Len() > 0 {
+			return llm.StreamEvent{Error: declined(refusal.String()), Done: true}
+		}
+		return llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+	}
 
 	for scanner.Scan() {
 		select {
@@ -276,7 +286,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 		if data == streamDoneMarker {
-			events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+			events <- end()
 			return
 		}
 
@@ -302,12 +312,11 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			if chunk.Choices[0].FinishReason != "" {
 				finishReason = chunk.Choices[0].FinishReason
 			}
-			delta := chunk.Choices[0].Delta.Content
-			if delta == "" {
-				delta = chunk.Choices[0].Delta.Refusal
-			}
-			if delta != "" {
-				events <- llm.StreamEvent{Delta: delta}
+			if delta := chunk.Choices[0].Delta; delta.Content != "" {
+				answered = true
+				events <- llm.StreamEvent{Delta: delta.Content}
+			} else {
+				refusal.WriteString(delta.Refusal)
 			}
 		}
 	}
@@ -318,7 +327,12 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	}
 
 	// If we get here without [DONE], still signal completion
-	events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+	events <- end()
+}
+
+// declined is the error for a request the model refused to answer.
+func declined(refusal string) error {
+	return fmt.Errorf("%s: the model declined the request: %s", providerName, refusal)
 }
 
 // API request/response types
