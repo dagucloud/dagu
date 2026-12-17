@@ -280,12 +280,12 @@ func TestDiagnoseActionFailure(t *testing.T) {
 				Step:   ir.Step{Name: "action", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeAction}},
 				Status: ir.NodeFailed, Error: tc.actionError, ActionFailureSource: tc.source, SubRuns: []ir.SubDAGRun{{DAGRunID: "child"}},
 			}}}, false)
-			switch tc.childStatus {
-			case ir.Failed:
-				f.write(t, ir.DAGRunStatus{Name: "task", DAGRunID: "child", Root: root, Parent: root, Status: ir.Failed,
-					Nodes: []*ir.Node{{Step: ir.Step{Name: "work"}, Status: ir.NodeFailed, Error: tc.childError}}}, false)
-			case ir.Succeeded:
-				f.write(t, ir.DAGRunStatus{Name: "task", DAGRunID: "child", Root: root, Parent: root, Status: ir.Succeeded}, false)
+			if tc.childStatus != ir.NotStarted {
+				child := ir.DAGRunStatus{Name: "task", DAGRunID: "child", Root: root, Parent: root, Status: tc.childStatus}
+				if tc.childStatus == ir.Failed {
+					child.Nodes = []*ir.Node{{Step: ir.Step{Name: "work"}, Status: ir.NodeFailed, Error: tc.childError}}
+				}
+				f.write(t, child, false)
 			}
 
 			data := f.diagnose(t, root)

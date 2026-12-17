@@ -466,6 +466,8 @@ func (s *DAGRunStatus) MarkInterrupted(reason string, finishedAt time.Time) {
 			node.FinishedAt = s.FinishedAt
 			node.SetErrorText(reason)
 			node.RunInterrupted = true
+		case NodeFailed, NodeAborted, NodeSucceeded, NodeSkipped, NodePartiallySucceeded, NodeRejected:
+			// Preserve the outcome of steps that had already finished.
 		}
 	}
 }
