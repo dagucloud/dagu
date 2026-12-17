@@ -359,7 +359,7 @@ func (att *Attempt) appendStatus(ctx context.Context, status *ir.DAGRunStatus) e
 			return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
 		}
 	}
-	if err := att.writer.prepareAppend(ctx); err != nil {
+	if err := att.writer.prepareAppend(ctx, status); err != nil {
 		return fmt.Errorf("%w: prepare status append: %w", ErrWriteFailed, err)
 	}
 

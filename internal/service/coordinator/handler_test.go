@@ -4523,9 +4523,23 @@ func TestReportStatusStaleWriter(t *testing.T) {
 	saved := ir.DAGRunStatus{Name: "etl", DAGRunID: "run", AttemptID: "attempt", Status: ir.Failed, RestorationPending: true}
 	attempt := store.addAttempt(saved.DAGRun(), &saved)
 	// The report read Running before another coordinator saved the restoration.
-	_, err := h.replaceOpenAttempt(ctx, saved.DAGRunID, attempt, saved.AttemptID)
+	before := saved
+	before.Status, before.RestorationPending = ir.Running, false
+	_, err := h.replaceOpenAttempt(ctx, saved.DAGRunID, attempt, &before)
 	require.ErrorIs(t, err, errManualActionCheckpointChange)
 	require.True(t, attempt.WasClosed())
+
+	// The same attempt can already be running again, with no pending flag.
+	resumed := before
+	resumed.QueuedAt, resumed.RestorationClaimDigest = "next", "claim"
+	attempt = store.addAttempt(resumed.DAGRun(), &resumed)
+	_, err = h.replaceOpenAttempt(ctx, saved.DAGRunID, attempt, &before)
+	require.ErrorIs(t, err, errManualActionCheckpointChange)
+	before.QueuedAt = resumed.QueuedAt
+	_, err = h.replaceOpenAttempt(ctx, saved.DAGRunID, attempt, &before)
+	require.ErrorIs(t, err, errManualActionCheckpointChange)
+	_, err = h.replaceOpenAttempt(ctx, saved.DAGRunID, attempt, &resumed)
+	require.NoError(t, err)
 }
 
 func TestReportStatusDelayedOutputs(t *testing.T) {
@@ -4624,6 +4638,10 @@ func TestReportStatusRetriesOutputPublication(t *testing.T) {
 				checkpoint.Nodes = nodes
 			}
 			f.enqueue(t, checkpoint)
+			if tc.saveOnly {
+				nodes[0].ChatMessages = []ir.LLMMessage{{Role: ir.LLMRoleAssistant, Content: "committed answer"}}
+				f.attempt.writeStepMessagesError = errors.New("transcript unavailable")
+			}
 			task := f.poll(t)
 			require.True(t, f.ack(t, task).Accepted)
 			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimMetadataKey, task.ClaimToken))
@@ -4688,6 +4706,11 @@ func TestReportStatusRetriesOutputPublication(t *testing.T) {
 			_, err = restarted.ReportStatus(ctx, req)
 			require.Equal(t, codes.Unavailable, status.Code(err))
 			f.attempt.writeOutputsError = nil
+			if tc.saveOnly {
+				_, err = restarted.ReportStatus(ctx, req)
+				require.Equal(t, codes.Unavailable, status.Code(err))
+				f.attempt.writeStepMessagesError = nil
+			}
 			if tc.protected {
 				old := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ReportClaimMetadataKey, "old-claim"))
 				resp, err = restarted.ReportStatus(old, req)
@@ -4701,6 +4724,11 @@ func TestReportStatusRetriesOutputPublication(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, resp.Accepted, resp.Error)
 			require.Equal(t, saved.AttemptID, resp.SavedAttemptId)
+			if tc.saveOnly {
+				messages := f.attempt.GetStepMessages("work")
+				require.Len(t, messages, 1)
+				require.Equal(t, "committed answer", messages[0].Content)
+			}
 			outputs, err = f.attempt.ReadOutputs(ctx)
 			require.NoError(t, err)
 			require.NotNil(t, outputs)

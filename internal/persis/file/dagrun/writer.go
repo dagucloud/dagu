@@ -150,7 +150,7 @@ func (w *Writer) atCurrentEnd() bool {
 // Appends to such a file would reach no reader. A usable open file is kept
 // when the path cannot be read. When another writer appended to the open file,
 // it may have left a partial line, which the next record must not join.
-func (w *Writer) prepareAppend(ctx context.Context) error {
+func (w *Writer) prepareAppend(ctx context.Context, incoming *ir.DAGRunStatus) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -171,7 +171,8 @@ func (w *Writer) prepareAppend(ctx context.Context) error {
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			return readErr
 		}
-		if latest.Status != nil && latest.Status.RestorationPending {
+		if saved := latest.Status; saved != nil && (saved.RestorationPending ||
+			saved.RestorationClaimDigest != incoming.RestorationClaimDigest || saved.QueuedAt != incoming.QueuedAt) {
 			return errors.New("status writer superseded by a step restoration")
 		}
 	}

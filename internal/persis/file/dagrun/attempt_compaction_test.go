@@ -324,6 +324,35 @@ func TestRunningWriterCannotOverwriteRestoration(t *testing.T) {
 	require.Equal(t, "verified", saved.Nodes[0].Restoration.Reason)
 }
 
+func TestCachedWriterAfterResume(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	file := filepath.Join(createTempDir(t), JSONLStatusFile)
+	open := func() *Attempt {
+		t.Helper()
+		a, err := NewAttempt(file, nil)
+		require.NoError(t, err)
+		require.NoError(t, a.Open(ctx))
+		t.Cleanup(func() { _ = a.Close(ctx) })
+		return a
+	}
+	old := open()
+	first := createTestStatus(ir.Running)
+	first.QueuedAt = "first"
+	require.NoError(t, old.Write(ctx, first))
+	active := open()
+	resumed := first
+	resumed.QueuedAt, resumed.RestorationClaimDigest = "second", "new-claim"
+	require.NoError(t, active.Write(ctx, resumed))
+	require.ErrorIs(t, old.Write(ctx, first), ErrWriteFailed)
+	resumed.Nodes[0].RetryCount++
+	require.NoError(t, active.Write(ctx, resumed))
+	saved, err := ParseStatusFile(file)
+	require.NoError(t, err)
+	require.Equal(t, resumed.RestorationClaimDigest, saved.RestorationClaimDigest)
+	require.Equal(t, resumed.Nodes[0].RetryCount, saved.Nodes[0].RetryCount)
+}
+
 func TestAttempt_StaleSizeCompactionPreservesRestoration(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

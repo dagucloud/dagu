@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -760,6 +761,9 @@ func TestReadWorkerOutputsForCurrentExecution(t *testing.T) {
 		require.Equal(t, current.QueuedAt, recovered.Metadata.QueuedAt)
 		require.Equal(t, map[string]string{"restored": "replacement"}, recovered.Outputs)
 	}
+	checkRecovery()
+	dir := f.rootAttempt.(interface{ Dir() string }).Dir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, filedagrun.OutputsFile), []byte(`{"outputs":`), 0o600))
 	checkRecovery()
 	recorded := &ir.DAGRunOutputs{
 		Metadata: ir.OutputsMetadata{

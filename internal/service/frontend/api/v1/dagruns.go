@@ -1318,7 +1318,10 @@ func readAttemptOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.
 		outputs, err = attempt.ReadOutputs(ctx)
 		if err != nil {
 			logOutputsError(ctx, "Failed to read outputs", err, runAttrs...)
-			return nil, fmt.Errorf("error reading outputs: %w", err)
+			if status == nil || status.WorkerHasOutputs == nil || !status.Status.IsTerminal() {
+				return nil, fmt.Errorf("error reading outputs: %w", err)
+			}
+			outputs = nil // Recover only after rechecking the saved execution below.
 		}
 	}
 	if status != nil && status.AttemptID != "" &&

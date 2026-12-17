@@ -3708,6 +3708,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			latestStatus.Status,
 			func(current *ir.DAGRunStatus) error {
 				if current.RestorationPending != latestStatus.RestorationPending ||
+					current.QueuedAt != latestStatus.QueuedAt ||
 					current.RestorationClaimDigest != latestStatus.RestorationClaimDigest ||
 					(claim.digest != "" && !latestStatus.SameExecutionCheckpoint(current)) ||
 					(dagRunStatus.Status == ir.Waiting && !preservesCompletedManualActions(current, dagRunStatus)) {
@@ -3740,12 +3741,12 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		if outputs != nil {
 			// Unlike a streaming writer, the CAS closed its attempt and
 			// released the status lock before returning.
-			h.persistChatMessages(ctx, attempt, persisted)
+			_ = h.persistChatMessages(ctx, attempt, persisted)
 			h.closeCachedInactiveAttempt(ctx, persisted, attempt)
 			return h.publishCommittedReport(ctx, ownership, req.WorkerId, attempt, persisted, outputs)
 		}
 	} else {
-		attempt, err = h.replaceOpenAttempt(ctx, dagRunStatus.DAGRunID, latestAttempt, latestStatus.AttemptID)
+		attempt, err = h.replaceOpenAttempt(ctx, dagRunStatus.DAGRunID, latestAttempt, latestStatus)
 		if errors.Is(err, errManualActionCheckpointChange) {
 			return &coordinatorv1.ReportStatusResponse{Error: remoteAttemptRejectedManualAction}, nil
 		}
@@ -3774,6 +3775,13 @@ func (h *Handler) publishCommittedReport(
 			if !saved.SameExecutionCheckpoint(current) || current.Error != saved.Error || current.DAGRun() != saved.DAGRun() {
 				return errManualActionCheckpointChange
 			}
+			if outputs == nil {
+				// Replay the transcript from the saved nodes under the same
+				// generation check as outputs, never from the resent payload.
+				if err := h.persistChatMessages(ctx, attempt, current); err != nil {
+					return err
+				}
+			}
 			if outputs == nil || current.RestorationPending {
 				outputs = transform.WorkerOutputs(current)
 			}
@@ -3796,7 +3804,7 @@ func (h *Handler) finishStatusReport(
 	ctx context.Context, ownership *attemptOwnership, workerID string, attempt dagrun.Attempt, saved *ir.DAGRunStatus, outputs *ir.DAGRunOutputs,
 ) (*coordinatorv1.ReportStatusResponse, error) {
 	resp, err := acknowledgeStatus(ctx, attempt, saved, outputs)
-	h.persistChatMessages(ctx, attempt, saved)
+	_ = h.persistChatMessages(ctx, attempt, saved)
 	h.syncReportedStatus(ctx, ownership, workerID, saved, attempt.ID())
 	h.closeCachedInactiveAttempt(ctx, saved, attempt)
 	return resp, err
@@ -4210,8 +4218,9 @@ func artifactRunTime(status *ir.DAGRunStatus) time.Time {
 }
 
 // persistChatMessages writes chat messages from status to the attempt.
-// Errors are logged but don't fail the status update since messages are auxiliary data.
-func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) {
+// Ordinary reports are best effort. A publication replay can retry failures.
+func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {
+	var writeErr error
 	// Helper to persist messages for a single node
 	persistNode := func(node *ir.Node, fallbackName string) {
 		if node == nil || len(node.ChatMessages) == 0 {
@@ -4223,6 +4232,7 @@ func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attemp
 			stepName = fallbackName
 		}
 		if err := attempt.WriteStepMessages(ctx, stepName, node.ChatMessages); err != nil {
+			writeErr = err
 			logger.Warn(ctx, "Failed to persist chat messages",
 				tag.Step(stepName),
 				tag.Error(err),
@@ -4242,6 +4252,7 @@ func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attemp
 	persistNode(status.OnFailure, "on_failure")
 	persistNode(status.OnAbort, "on_abort")
 	persistNode(status.OnWait, "on_wait")
+	return writeErr
 }
 
 func (h *Handler) getOrOpenRootLocked(ctx context.Context, dagName, dagRunID string) (dagrun.Attempt, error) {
@@ -4292,11 +4303,11 @@ func (h *Handler) replaceOpenAttempt(
 	ctx context.Context,
 	cacheKey string,
 	latestAttempt dagrun.Attempt,
-	expectedAttemptID string,
+	expected *ir.DAGRunStatus,
 ) (dagrun.Attempt, error) {
 	h.attemptsMu.Lock()
 	cachedAttempt, ok := h.openAttempts[h.runKey(ctx, cacheKey)]
-	if ok && cachedAttempt.ID() == expectedAttemptID {
+	if ok && cachedAttempt.ID() == expected.AttemptID {
 		h.attemptsMu.Unlock()
 		return cachedAttempt, nil
 	}
@@ -4321,7 +4332,8 @@ func (h *Handler) replaceOpenAttempt(
 	// An ordinary report may have read the run before a restoration but
 	// opened its writer afterwards. The writer detects changes after Open.
 	current, err := latestAttempt.ReadStatusUncached(ctx)
-	if err != nil || current.RestorationPending {
+	if err != nil || current.RestorationPending || current.QueuedAt != expected.QueuedAt ||
+		current.RestorationClaimDigest != expected.RestorationClaimDigest {
 		_ = latestAttempt.Close(context.WithoutCancel(ctx))
 		if err != nil {
 			return nil, err
