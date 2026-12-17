@@ -5,7 +5,8 @@ package sshconn
 
 import (
 	"fmt"
-	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 )
 
 // DefaultShell runs a remote script when neither the connection nor the step
@@ -13,12 +14,15 @@ import (
 const DefaultShell = "/bin/sh"
 
 // ShellCommand returns the command that starts shell with args on the
-// server, which then reads its script from stdin.
+// server, which then reads its script from stdin. The server parses the
+// command with its own shell, so each word is quoted to keep the argument
+// boundaries that SplitCommand produced.
 func ShellCommand(shell string, args []string) string {
+	command := cmdutil.ShellQuote(shell)
 	if len(args) == 0 {
-		return shell
+		return command
 	}
-	return shell + " " + strings.Join(args, " ")
+	return command + " " + cmdutil.ShellQuoteArgs(args)
 }
 
 // Script wraps body in a function, so the shell reads the whole script before
