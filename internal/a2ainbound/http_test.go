@@ -41,11 +41,21 @@ type fakeBackend struct {
 	// Queued before.
 	flipAt time.Time
 	busy   bool
-	// tools are the tool snapshots the run's node status shows.
-	tools []ir.ToolProgress
+	// script, when set, answers the successive reads of a run; the last
+	// state repeats.
+	script []fakeState
+	reads  int
 	// endOnCancel, when set, is the status a cancel leaves in place of
 	// Aborted: the run ended on its own after the cancel's last check.
 	endOnCancel ir.Status
+}
+
+// fakeState is one scripted read of a run: its status and the status and tool
+// snapshots of its one node.
+type fakeState struct {
+	status ir.Status
+	node   ir.NodeStatus
+	tools  []ir.ToolProgress
 }
 
 type fakeRun struct {
@@ -94,7 +104,13 @@ func (b *fakeBackend) Run(ctx context.Context, _ a2apub.Entry, id string, access
 	if time.Now().Before(b.flipAt) {
 		return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: ir.Queued}}, nil
 	}
-	return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: run.status, Nodes: []*ir.Node{{ToolProgress: b.tools}}}}, nil
+	if len(b.script) > 0 {
+		state := b.script[min(b.reads, len(b.script)-1)]
+		b.reads++
+		return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: state.status,
+			Nodes: []*ir.Node{{Status: state.node, ToolProgress: state.tools}}}}, nil
+	}
+	return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: run.status}}, nil
 }
 
 func (b *fakeBackend) Cancel(ctx context.Context, e a2apub.Entry, id string) error {

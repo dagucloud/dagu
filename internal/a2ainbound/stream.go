@@ -41,7 +41,7 @@ func (h *Handler) stream(ctx context.Context, runID string, yield func(a2a.Event
 	var diff progressDiff
 	deadline := time.NewTimer(h.maxWait)
 	defer deadline.Stop()
-	interval := pollStart
+	interval := h.poll
 	for {
 		select {
 		case <-ctx.Done():

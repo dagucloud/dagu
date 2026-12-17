@@ -409,12 +409,12 @@ func (c *acpHarnessClient) SessionUpdate(_ context.Context, params acp.SessionNo
 	if params.SessionId != c.session || c.finished || c.loading {
 		return nil
 	}
+	if c.tools != nil {
+		c.tools.update(params.Update)
+	}
 	select {
 	case c.progress <- struct{}{}:
 	default:
-	}
-	if c.tools != nil {
-		c.tools.update(params.Update)
 	}
 	if chunk := params.Update.AgentMessageChunk; chunk != nil && chunk.Content.Text != nil {
 		_, err := io.WriteString(c.out, chunk.Content.Text.Text)

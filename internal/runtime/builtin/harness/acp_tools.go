@@ -4,7 +4,6 @@
 package harness
 
 import (
-	"slices"
 	"strconv"
 	"sync/atomic"
 
@@ -35,16 +34,16 @@ func (t *toolTracker) update(u acp.SessionUpdate) {
 	switch {
 	case u.ToolCall != nil:
 		kind, status := string(u.ToolCall.Kind), string(u.ToolCall.Status)
-		call := t.find(string(u.ToolCall.ToolCallId))
+		id := string(u.ToolCall.ToolCallId)
+		call := t.find(id)
 		if call == nil {
-			t.calls = append(t.calls, trackedTool{source: string(u.ToolCall.ToolCallId)})
-			call = &t.calls[len(t.calls)-1]
-			call.ID = "tool-" + strconv.FormatUint(toolSeq.Add(1), 10)
-			call.Kind = "other"
-			if len(t.calls) > ir.MaxToolProgress {
-				t.calls = slices.Clone(t.calls[len(t.calls)-ir.MaxToolProgress:])
-				call = &t.calls[len(t.calls)-1]
+			if len(t.calls) == ir.MaxToolProgress {
+				t.calls = t.calls[:copy(t.calls, t.calls[1:])]
 			}
+			t.calls = append(t.calls, trackedTool{source: id, ToolProgress: ir.ToolProgress{
+				ID: "tool-" + strconv.FormatUint(toolSeq.Add(1), 10), Kind: "other",
+			}})
+			call = &t.calls[len(t.calls)-1]
 		}
 		call.set(kind, status)
 	case u.ToolCallUpdate != nil:

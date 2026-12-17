@@ -43,22 +43,26 @@ func workingMessages(events []a2a.Event) []*a2a.Message {
 	return out
 }
 
-// finishAfter makes the run succeed after d.
-func finishAfter(b *fakeBackend, d time.Duration) {
-	go func() {
-		time.Sleep(d)
-		b.mu.Lock()
-		for _, run := range b.runs {
-			run.status = ir.Succeeded
-		}
-		b.mu.Unlock()
-	}()
+func running(tools ...ir.ToolProgress) fakeState {
+	return fakeState{status: ir.Running, node: ir.NodeRunning, tools: tools}
+}
+
+// newStreamHandler returns a handler whose backend answers the script, one
+// state per read, and whose stream polls without waiting.
+func newStreamHandler(optIn bool, script ...fakeState) *Handler {
+	b := newBackend()
+	b.script = script
+	h := NewHandler(a2apub.Entry{ID: "a", StreamProgress: optIn}, b, time.Minute)
+	h.poll = time.Nanosecond
+	return h
+}
+
+func tool(id, kind, status string) ir.ToolProgress {
+	return ir.ToolProgress{ID: id, Kind: kind, Status: status}
 }
 
 func TestStreamingEndsWithTerminalStatus(t *testing.T) {
-	b := newBackend()
-	b.status = ir.Succeeded
-	h := NewHandler(a2apub.Entry{ID: "a"}, b, time.Second)
+	h := newStreamHandler(false, fakeState{status: ir.Succeeded})
 
 	events := collect(WithSubject(context.Background(), alice), t, h)
 
@@ -70,11 +74,12 @@ func TestStreamingEndsWithTerminalStatus(t *testing.T) {
 
 func TestStreamingForwardsExactSDKPartsOnlyWhenOptedIn(t *testing.T) {
 	for _, optIn := range []bool{false, true} {
-		b := newBackend()
-		b.status = ir.Running
-		b.tools = []ir.ToolProgress{{ID: "tool-1", Kind: "bogus", Status: "in_progress"}, {ID: "tool-2", Kind: "read", Status: "pending"}}
-		finishAfter(b, 450*time.Millisecond)
-		h := NewHandler(a2apub.Entry{ID: "a", StreamProgress: optIn}, b, 2*time.Second)
+		h := newStreamHandler(optIn,
+			fakeState{status: ir.Queued},
+			running(tool("tool-1", "bogus", "in_progress"), tool("tool-2", "read", "pending")),
+			running(tool("tool-1", "bogus", "in_progress"), tool("tool-2", "read", "pending")),
+			fakeState{status: ir.Succeeded},
+		)
 
 		events := collect(WithSubject(context.Background(), alice), t, h)
 
@@ -96,17 +101,12 @@ func TestStreamingForwardsExactSDKPartsOnlyWhenOptedIn(t *testing.T) {
 }
 
 func TestStreamingForwardsStatusChangesOfACall(t *testing.T) {
-	b := newBackend()
-	b.status = ir.Running
-	b.tools = []ir.ToolProgress{{ID: "tool-1", Kind: "execute", Status: "in_progress"}}
-	finishAfter(b, 900*time.Millisecond)
-	go func() {
-		time.Sleep(350 * time.Millisecond)
-		b.mu.Lock()
-		b.tools = []ir.ToolProgress{{ID: "tool-1", Kind: "execute", Status: "completed"}}
-		b.mu.Unlock()
-	}()
-	h := NewHandler(a2apub.Entry{ID: "a", StreamProgress: true}, b, 3*time.Second)
+	h := newStreamHandler(true,
+		fakeState{status: ir.Queued},
+		running(tool("tool-1", "execute", "in_progress")),
+		running(tool("tool-1", "execute", "completed")),
+		fakeState{status: ir.Succeeded},
+	)
 
 	messages := workingMessages(collect(WithSubject(context.Background(), alice), t, h))
 
@@ -115,21 +115,23 @@ func TestStreamingForwardsStatusChangesOfACall(t *testing.T) {
 	assert.Equal(t, a2a.Text("Finished execute"), messages[1].Parts[0].Content)
 }
 
-func TestStreamingDropsProgressOfATerminalRun(t *testing.T) {
-	b := newBackend()
-	b.status = ir.Queued
-	b.tools = []ir.ToolProgress{{ID: "tool-1", Kind: "read", Status: "in_progress"}}
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		b.mu.Lock()
-		for _, run := range b.runs {
-			run.status = ir.Failed
-		}
-		b.mu.Unlock()
-	}()
-	h := NewHandler(a2apub.Entry{ID: "a", StreamProgress: true}, b, 2*time.Second)
+func TestStreamingIgnoresSnapshotsOfStepsThatAreNotRunning(t *testing.T) {
+	stale := fakeState{status: ir.Running, node: ir.NodeFailed, tools: []ir.ToolProgress{tool("tool-1", "read", "in_progress")}}
+	h := newStreamHandler(true, fakeState{status: ir.Queued}, stale, fakeState{status: ir.Failed})
 
 	events := collect(WithSubject(context.Background(), alice), t, h)
 
 	assert.Empty(t, workingMessages(events))
+}
+
+func TestStreamingDropsProgressOfATerminalRun(t *testing.T) {
+	terminal := fakeState{status: ir.Failed, node: ir.NodeRunning, tools: []ir.ToolProgress{tool("tool-1", "read", "in_progress")}}
+	h := newStreamHandler(true, fakeState{status: ir.Queued}, terminal)
+
+	events := collect(WithSubject(context.Background(), alice), t, h)
+
+	assert.Empty(t, workingMessages(events))
+	last, ok := events[len(events)-1].(*a2a.TaskStatusUpdateEvent)
+	require.True(t, ok)
+	assert.Equal(t, a2a.TaskStateFailed, last.Status.State)
 }

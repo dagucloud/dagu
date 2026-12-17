@@ -31,6 +31,8 @@ type Handler struct {
 	entry   a2apub.Entry
 	backend Backend
 	maxWait time.Duration
+	// poll is the first interval between status reads of a stream.
+	poll time.Duration
 }
 
 var _ a2asrv.RequestHandler = (*Handler)(nil)
@@ -38,7 +40,7 @@ var _ a2asrv.RequestHandler = (*Handler)(nil)
 // NewHandler returns the handler of an agent. maxWait bounds a blocking
 // SendMessage.
 func NewHandler(entry a2apub.Entry, backend Backend, maxWait time.Duration) *Handler {
-	return &Handler{entry: entry, backend: backend, maxWait: maxWait}
+	return &Handler{entry: entry, backend: backend, maxWait: maxWait, poll: pollStart}
 }
 
 func unsupported(method string) error {
