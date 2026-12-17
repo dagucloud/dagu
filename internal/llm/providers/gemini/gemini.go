@@ -87,6 +87,12 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 		return nil, llm.WrapError(providerName, fmt.Errorf("failed to decode response: %w", err))
 	}
 
+	if len(resp.Candidates) == 0 {
+		if err := resp.PromptFeedback.blockError(); err != nil {
+			return nil, err
+		}
+	}
+
 	// Extract content and function calls from response
 	var content strings.Builder
 	var finishReason string
@@ -536,6 +542,14 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			usage = &chunkUsage
 		}
 
+		// A prompt blocked by safety or policy filters arrives with no candidates.
+		if len(chunk.Candidates) == 0 {
+			if err := chunk.PromptFeedback.blockError(); err != nil {
+				events <- llm.StreamEvent{Error: err, Done: true, Usage: usage}
+				return
+			}
+		}
+
 		// Extract text content
 		if len(chunk.Candidates) > 0 {
 			candidate := chunk.Candidates[0]
@@ -676,5 +690,17 @@ type generateContentResponse struct {
 			Probability string `json:"probability"`
 		} `json:"safetyRatings"`
 	} `json:"candidates"`
-	UsageMetadata *usageMetadata `json:"usageMetadata"`
+	PromptFeedback *promptFeedback `json:"promptFeedback,omitempty"`
+	UsageMetadata  *usageMetadata  `json:"usageMetadata"`
+}
+
+type promptFeedback struct {
+	BlockReason string `json:"blockReason"`
+}
+
+func (f *promptFeedback) blockError() error {
+	if f == nil || f.BlockReason == "" || f.BlockReason == "BLOCK_REASON_UNSPECIFIED" {
+		return nil
+	}
+	return llm.WrapError(providerName, fmt.Errorf("blocked: %s", f.BlockReason))
 }

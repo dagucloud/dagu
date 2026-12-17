@@ -172,3 +172,18 @@ func TestChatIgnoresOtherProviderState(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"model","parts":[{"functionCall":{"name":"lookup","args":{"q":"a"}}}]}`, string(turn))
 }
+
+func TestChat_PromptBlocked(t *testing.T) {
+	t.Parallel()
+
+	server := generateServer(`{"promptFeedback":{"blockReason":"SAFETY"}}`)
+	provider, err := llm.NewProvider(llm.ProviderGemini, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	_, err = provider.Chat(context.Background(), &llm.ChatRequest{
+		Model:    "gemini-3.8-flash",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "blocked prompt"}},
+	})
+	require.ErrorContains(t, err, "blocked: SAFETY")
+	assert.False(t, llm.IsRetryable(err))
+}
