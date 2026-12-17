@@ -169,7 +169,7 @@ func TestStreamResponse_PreservesFinishReason(t *testing.T) {
 func TestStreamResponse_PrematureEOF(t *testing.T) {
 	t.Parallel()
 
-	stream := `data: {"choices":[{"delta":{"content":"partial"}}]}` + "\n\n"
+	stream := `data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11}}` + "\n\n"
 
 	provider := &Provider{}
 	events := make(chan llm.StreamEvent)
@@ -185,4 +185,6 @@ func TestStreamResponse_PrematureEOF(t *testing.T) {
 	assert.True(t, got[1].Done)
 	require.ErrorIs(t, got[1].Error, llm.ErrStreamClosed)
 	assert.True(t, llm.IsRetryable(got[1].Error))
+	require.NotNil(t, got[1].Usage)
+	assert.Equal(t, 10, got[1].Usage.PromptTokens)
 }

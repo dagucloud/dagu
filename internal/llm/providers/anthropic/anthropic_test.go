@@ -622,23 +622,35 @@ func TestStreamResponse_ErrorEventType(t *testing.T) {
 	}
 }
 
+// A stream that ends before a stop reason fails with the usage seen so far;
+// one that ends after a stop reason but before message_stop is complete.
 func TestStreamResponse_PrematureEOF(t *testing.T) {
 	t.Parallel()
 
-	stream := `data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}` + "\n\n"
+	start := `data: {"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}` + "\n\n" +
+		`data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}` + "\n\n"
+	readDone := func(stream string) llm.StreamEvent {
+		provider := &Provider{}
+		events := make(chan llm.StreamEvent)
+		go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
 
-	provider := &Provider{}
-	events := make(chan llm.StreamEvent)
-	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
-
-	var got []llm.StreamEvent
-	for event := range events {
-		got = append(got, event)
+		var got []llm.StreamEvent
+		for event := range events {
+			got = append(got, event)
+		}
+		require.Len(t, got, 2)
+		assert.Equal(t, "partial", got[0].Delta)
+		assert.True(t, got[1].Done)
+		return got[1]
 	}
 
-	require.Len(t, got, 2)
-	assert.Equal(t, "partial", got[0].Delta)
-	assert.True(t, got[1].Done)
-	require.ErrorIs(t, got[1].Error, llm.ErrStreamClosed)
-	assert.True(t, llm.IsRetryable(got[1].Error))
+	closed := readDone(start)
+	require.ErrorIs(t, closed.Error, llm.ErrStreamClosed)
+	assert.True(t, llm.IsRetryable(closed.Error))
+	require.NotNil(t, closed.Usage)
+	assert.Equal(t, 10, closed.Usage.PromptTokens)
+
+	stopped := readDone(start + `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}` + "\n\n")
+	require.NoError(t, stopped.Error)
+	assert.Equal(t, "end_turn", stopped.FinishReason)
 }
