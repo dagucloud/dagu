@@ -13,6 +13,73 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTokenlessStatusReport(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, token, savedToken, queuedAt, reportedAt string
+		accept                                       bool
+	}{
+		{name: "reclaimed direct attempt", token: "new"},
+		{name: "direct attempt with token only on status", savedToken: "new"},
+		{name: "direct attempt with copied timestamp", token: "new", reportedAt: "queue"},
+		{name: "legacy direct attempt", accept: true},
+		{name: "missing admission", token: "new", queuedAt: "queue"},
+		{name: "old admission", token: "new", queuedAt: "queue", reportedAt: "old"},
+		{name: "same admission", token: "new", queuedAt: "queue", reportedAt: "queue", accept: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			runs := newMockDAGRunStore()
+			dir := t.TempDir()
+			leases := newTestDAGRunLeaseStore(dir)
+			active := newTestActiveDistributedRunStore(dir)
+			h := NewHandler(HandlerConfig{
+				DAGRunRepository: runs.repository, DAGRunLeaseStore: leases, ActiveDistributedRunStore: active,
+			})
+			defer h.Close(ctx)
+			ref := ir.NewDAGRunRef("workflow", "run")
+			current := ir.DAGRunStatus{
+				Name: ref.Name, DAGRunID: ref.ID, Root: ref, WorkerID: "worker",
+				AttemptID: "attempt", AttemptKey: "key", ClaimKey: "key", ClaimToken: tc.savedToken,
+				Status: ir.Running, TriggerType: ir.TriggerTypeRetry, QueuedAt: tc.queuedAt,
+			}
+			attempt := runs.addAttempt(ref, &current)
+			require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+				DAGRun: ref, Root: ref, WorkerID: current.WorkerID, AttemptID: current.AttemptID,
+				AttemptKey: current.AttemptKey, ClaimToken: tc.token, QueuedAt: tc.queuedAt,
+			}))
+			require.NoError(t, active.Upsert(ctx, dispatch.ActiveDistributedRun{
+				DAGRun: ref, WorkerID: current.WorkerID, AttemptID: current.AttemptID,
+				AttemptKey: current.AttemptKey, ClaimToken: tc.token, Status: ir.Running,
+			}))
+
+			report := current
+			report.Status, report.QueuedAt, report.ClaimToken = ir.Failed, tc.reportedAt, ""
+			wire, err := convert.DAGRunStatusToProto(&report)
+			require.NoError(t, err)
+			reply, err := h.ReportStatus(ctx, &pb.ReportStatusRequest{WorkerId: report.WorkerID, Status: wire})
+			require.NoError(t, err)
+			require.Equal(t, tc.accept, reply.GetAccepted(), reply.GetError())
+			saved, err := attempt.ReadStatus(ctx)
+			require.NoError(t, err)
+			lease, leaseErr := leases.Get(ctx, current.AttemptKey)
+			record, recordErr := active.Get(ctx, current.AttemptKey)
+			if tc.accept {
+				require.Equal(t, ir.Failed, saved.Status)
+				require.Equal(t, tc.token, saved.ClaimToken)
+				require.ErrorIs(t, leaseErr, dispatch.ErrDAGRunLeaseNotFound)
+				require.ErrorIs(t, recordErr, dispatch.ErrActiveRunNotFound)
+				return
+			}
+			require.Equal(t, &current, saved)
+			require.NoError(t, leaseErr)
+			require.Equal(t, tc.token, lease.ClaimToken)
+			require.NoError(t, recordErr)
+			require.Equal(t, tc.token, record.ClaimToken)
+		})
+	}
+}
+
 func TestReportExecutionChangesBeforeWrite(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

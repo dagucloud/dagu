@@ -110,12 +110,18 @@ func ensureResumeAdmission(
 // succeeds; acknowledgement is not an execution claim.
 func MatchesRetryAdmission(item QueuedItemData, status *ir.DAGRunStatus) bool {
 	identity := itemRetryAdmission(item)
-	if identity == nil {
-		return true
+	return identity == nil || identity.matches(status)
+}
+
+func (identity *RetryAdmissionIdentity) matches(status *ir.DAGRunStatus) bool {
+	if status == nil || status.AttemptID != identity.AttemptID ||
+		status.AttemptKey != identity.AttemptKey || status.QueuedAt != identity.QueuedAt {
+		return false
 	}
-	return status != nil && status.Resume && status.ResumeAdmission != nil &&
-		status.ResumeAdmission.ID == identity.ID && status.AttemptID == identity.AttemptID &&
-		status.AttemptKey == identity.AttemptKey && status.QueuedAt == identity.QueuedAt
+	if identity.Ordinary {
+		return !status.Resume && status.ResumeAdmission == nil
+	}
+	return status.Resume && status.ResumeAdmission != nil && status.ResumeAdmission.ID == identity.ID
 }
 
 // AcknowledgeRetryAdmission records dispatcher acknowledgement before the
@@ -124,7 +130,7 @@ func MatchesRetryAdmission(item QueuedItemData, status *ir.DAGRunStatus) bool {
 // the next dispatch pass.
 func AcknowledgeRetryAdmission(ctx context.Context, repository *persis.DAGRunRepository, item QueuedItemData) error {
 	identity := itemRetryAdmission(item)
-	if identity == nil {
+	if identity == nil || identity.Ordinary {
 		return nil
 	}
 	ref, err := item.Data()

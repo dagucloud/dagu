@@ -6,13 +6,17 @@ package queue_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/assert"
@@ -814,6 +818,9 @@ func (s *stubDAGRunStore) CompareAndSwapLatestAttemptStatus(
 		return nil, false, err
 	}
 	s.status = updated
+	if req.AfterWrite != nil {
+		req.AfterWrite(updated)
+	}
 	return s.cloneStatus(), true, nil
 }
 
@@ -844,14 +851,20 @@ func TestEnqueueRetryReceiptOwnsGeneration(t *testing.T) {
 	current := source
 	backend := &stubDAGRunStore{status: &current}
 	repo := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
-	items := new(testutil.MockQueueStore)
-	items.On("Enqueue", mock.Anything, dag.Name, queue.QueuePriorityHigh, source.DAGRun()).Return(nil).Once()
-	t.Cleanup(func() { items.AssertExpectations(t) })
+	items := store.NewQueueStore(file.NewCollection(t.TempDir()))
 
 	receipt, err := queue.EnqueueRetryWithReceipt(ctx, repo, items, dag, &source, queue.EnqueueRetryOptions{})
 	require.NoError(t, err)
 	require.NotEmpty(t, receipt)
 	require.Equal(t, backend.status.QueuedAt, receipt)
+	list, err := items.List(ctx, dag.Name)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.NoError(t, queue.AcknowledgeRetryAdmission(ctx, repo, list[0]))
+	require.True(t, queue.MatchesRetryAdmission(list[0], backend.status))
+	successor := *backend.status
+	successor.QueuedAt = receipt + "-next"
+	require.False(t, queue.MatchesRetryAdmission(list[0], &successor))
 	duplicate, err := queue.EnqueueRetryWithReceipt(ctx, repo, items, dag, &source, queue.EnqueueRetryOptions{})
 	require.ErrorIs(t, err, queue.ErrRetryStaleLatest)
 	require.Empty(t, duplicate)
@@ -863,4 +876,107 @@ func TestEnqueueRetryReceiptOwnsGeneration(t *testing.T) {
 	require.ErrorIs(t, err, queue.ErrRetryStaleLatest)
 	require.Empty(t, duplicate)
 	require.Equal(t, receipt, backend.status.QueuedAt)
+	count, err := items.Len(ctx, dag.Name)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+}
+
+func TestEnqueueRetryReceiptRollbackRemovesOnlyFailedPublication(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	source := ir.DAGRunStatus{Name: "dag", DAGRunID: "run", AttemptID: "attempt", Status: ir.Failed}
+	backend := &stubDAGRunStore{status: cloneDAGRunStatus(&source)}
+	repo := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+	dir := t.TempDir()
+	items := &failedAdmissionStore{
+		QueueStore:  store.NewQueueStore(file.NewCollection(dir)),
+		queueDir:    dir,
+		afterCreate: true,
+		dropIndex:   true,
+		err:         errors.New("index write failed"),
+	}
+	require.NoError(t, items.Enqueue(ctx, source.Name, queue.QueuePriorityHigh, source.DAGRun()))
+	before, err := items.List(ctx, source.Name)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	receipt, err := queue.EnqueueRetryWithReceipt(ctx, repo, items, nil, &source, queue.EnqueueRetryOptions{})
+	require.ErrorIs(t, err, items.err)
+	require.Empty(t, receipt)
+	require.Equal(t, source.Status, backend.status.Status)
+	require.Empty(t, backend.status.QueuedAt)
+	after, err := items.List(ctx, source.Name)
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	require.Equal(t, before[0].ID(), after[0].ID())
+}
+
+func TestEnqueueRetryReceiptInvalidatedBeforePublication(t *testing.T) {
+	t.Parallel()
+	for _, reason := range []string{"stopped", "superseded"} {
+		t.Run(reason, func(t *testing.T) {
+			ctx := t.Context()
+			source := ir.DAGRunStatus{Name: "dag", DAGRunID: "run", AttemptID: "attempt", Status: ir.Failed}
+			backend := &stubDAGRunStore{status: cloneDAGRunStatus(&source)}
+			backend.beforeCAS = func() {
+				if backend.casCalls == 2 {
+					if reason == "stopped" {
+						backend.status.Status = ir.Aborted
+					} else {
+						backend.status.QueuedAt = "2026-12-01T00:00:00Z"
+					}
+				}
+			}
+			repo := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+			items := store.NewQueueStore(file.NewCollection(t.TempDir()))
+			receipt, err := queue.EnqueueRetryWithReceipt(ctx, repo, items, nil, &source, queue.EnqueueRetryOptions{})
+			require.ErrorIs(t, err, queue.ErrRetryStaleLatest)
+			require.Empty(t, receipt)
+			list, err := items.List(ctx, source.Name)
+			require.NoError(t, err)
+			require.Empty(t, list)
+			if reason == "stopped" {
+				require.Equal(t, ir.Aborted, backend.status.Status)
+			} else {
+				require.Equal(t, "2026-12-01T00:00:00Z", backend.status.QueuedAt)
+			}
+		})
+	}
+}
+
+func TestEnqueueRetryReceiptStopTakesOverStalledPublisher(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	history := t.TempDir()
+	repo := testutil.NewFileDAGRunRepository(history, persis.DAGRunRepositoryOptions{})
+	dag := testQueueAbortDAG()
+	ref := ir.NewDAGRunRef(dag.Name, "run")
+	writeAttemptStatus(t, ctx, repo, dag, ref.ID, ir.Failed, persis.DAGRunCreateAttemptOptions{}, time.Now())
+	source := readRunStatus(t, ctx, repo, ref)
+	items := &blockedAdmissionStore{
+		QueueStore: store.NewQueueStore(file.NewCollection(t.TempDir())),
+		entered:    make(chan struct{}),
+		release:    make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(items.release) })
+	defer release()
+	var receipt string
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		receipt, err = queue.EnqueueRetryWithReceipt(ctx, repo, items, dag, source, queue.EnqueueRetryOptions{})
+		done <- err
+	}()
+	select {
+	case <-items.entered:
+	case err := <-done:
+		t.Fatalf("publisher exited before queue insertion: %v", err)
+	}
+	require.NoError(t, dirlock.ForceUnlock(filepath.Join(history, dag.Name, "dag-runs")))
+	require.NoError(t, queue.AbortQueuedDAGRun(ctx, repo, ref))
+	release()
+	require.ErrorIs(t, <-done, dirlock.ErrLockNotHeld)
+	require.Empty(t, receipt)
+	list, err := items.List(ctx, dag.Name)
+	require.NoError(t, err)
+	require.Empty(t, list)
 }

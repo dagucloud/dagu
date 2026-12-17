@@ -1050,6 +1050,7 @@ func TestDispatchQueueIdentity(t *testing.T) {
 				running.Status = ir.Running
 				running.AttemptID = task.AttemptId
 				running.AttemptKey = task.AttemptKey
+				running.ClaimToken = polled.Task.ClaimToken
 				running.WorkerID = "worker-1"
 				running.ProcGroup = dag.ProcGroup()
 				protoStatus, err := convert.DAGRunStatusToProto(&running)
@@ -5195,6 +5196,38 @@ func TestHandler_ReportStatus(t *testing.T) {
 		assert.False(t, attempt.WasWritten())
 		_, err = leaseStore.Get(ctx, "attempt-key-1")
 		require.NoError(t, err)
+	})
+
+	t.Run("TokenlessReportCannotBootstrapUnderClaim", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		runs := newMockDAGRunStore()
+		leases := newTestDAGRunLeaseStore(t.TempDir())
+		h := NewHandler(HandlerConfig{DAGRunRepository: runs.repository, DAGRunLeaseStore: leases})
+		defer h.Close(ctx)
+		root := ir.NewDAGRunRef("root", "parent")
+		runs.addAttempt(root, &ir.DAGRunStatus{
+			Name: root.Name, DAGRunID: root.ID, Root: root, AttemptID: "attempt", AttemptKey: "key",
+			WorkerID: "worker", Status: ir.Running,
+		})
+		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+			DAGRun: root, Root: root, AttemptID: "attempt", AttemptKey: "key", WorkerID: "worker", ClaimToken: "new",
+		}))
+		report := func(token string) bool {
+			t.Helper()
+			wire, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+				Name: "sub", DAGRunID: "child", Root: root, AttemptID: "sub-attempt", ClaimKey: "key",
+				Status: ir.Running, WorkerID: "worker", ClaimToken: token,
+			})
+			require.NoError(t, err)
+			resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: wire, WorkerId: "worker"})
+			require.NoError(t, err)
+			return resp.Accepted
+		}
+		require.False(t, report(""))
+		_, err := runs.FindSubAttempt(ctx, root, "child")
+		require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+		require.True(t, report("new"))
 	})
 
 	t.Run("BootstrapsMissingSubAttemptFromRemoteStatus", func(t *testing.T) {

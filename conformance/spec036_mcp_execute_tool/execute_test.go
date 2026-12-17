@@ -604,6 +604,7 @@ steps:
 	require.False(t, result.IsError, "%+v", result.StructuredContent)
 	retried := mcptest.StructuredMap(t, result)
 	require.Equal(t, true, retried["completed"])
+	require.Equal(t, "succeeded", retried["statusLabel"])
 	require.NotEqual(t, before[""], requireAttemptID(t, retried["run"].(map[string]any)))
 	assertCounts(leafIDs[0], 2, 2, 1)
 	assertCounts(leafIDs[1], 1, 1, 1)
@@ -633,7 +634,9 @@ steps:
 
 	result = callExecute(t, session, retry)
 	require.False(t, result.IsError, "%+v", result.StructuredContent)
-	require.Equal(t, true, mcptest.StructuredMap(t, result)["completed"])
+	retried = mcptest.StructuredMap(t, result)
+	require.Equal(t, true, retried["completed"])
+	require.Equal(t, "succeeded", retried["statusLabel"])
 	assertCounts(leafIDs[0], 3, 3, 2)
 	assertCounts(leafIDs[1], 1, 1, 1)
 }

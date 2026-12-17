@@ -14,7 +14,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
-const defaultStaleWorkerHeartbeatThreshold = 30 * time.Second
+const (
+	defaultStaleWorkerHeartbeatThreshold = 30 * time.Second
+	staleLeaseCleanupTimeout             = 250 * time.Millisecond
+)
 
 // StaleRunRepairConfig provides the stores, thresholds, and clock used to
 // confirm and repair stale remote runs.
@@ -89,7 +92,8 @@ func RepairStaleRemoteRun(
 		return status, false, nil
 	}
 	if lease != nil {
-		if !lease.MatchesClaim(claimKey, workerID) || lease.IsFresh(now, staleLeaseThresholdOrDefault(cfg.StaleLeaseThreshold)) {
+		if lease.Project != cfg.Project || !lease.MatchesClaim(claimKey, workerID) ||
+			lease.IsFresh(now, staleLeaseThresholdOrDefault(cfg.StaleLeaseThreshold)) {
 			return status, false, nil
 		}
 		if status.ClaimToken != "" && lease.ClaimToken != status.ClaimToken {
@@ -102,9 +106,14 @@ func RepairStaleRemoteRun(
 		}
 	}
 
-	live, err := workerConfirmsClaim(ctx, cfg, status, workerID, attemptKey, claimKey, now)
-	if err != nil || live {
-		return status, false, err
+	// A heartbeat can veto a new fence, but cannot revive a sealed claim.
+	// On resume we still compare the retry source and the exact fence below.
+	resuming := lease != nil && lease.Reaping
+	if !resuming {
+		live, err := workerConfirmsClaim(ctx, cfg, status, workerID, attemptKey, claimKey, now)
+		if err != nil || live {
+			return status, false, err
+		}
 	}
 	var fenced *dispatch.DAGRunLease
 	reason := dispatch.DistributedLeaseExpiredReason(workerID)
@@ -115,18 +124,21 @@ func RepairStaleRemoteRun(
 				current.EffectiveClaimKey() != status.EffectiveClaimKey() || current.WorkerID != status.WorkerID {
 				return errRecoveryMoved
 			}
-			live, err := workerConfirmsClaim(ctx, cfg, current, workerID, attemptKey, claimKey, now)
-			if err != nil {
-				return err
-			}
-			if live {
-				return errRecoveryMoved
+			if !resuming {
+				live, err := workerConfirmsClaim(ctx, cfg, current, workerID, attemptKey, claimKey, now)
+				if err != nil {
+					return err
+				}
+				if live {
+					return errRecoveryMoved
+				}
 			}
 			candidate := dispatch.DAGRunLease{
 				AttemptKey: claimKey, DAGRun: current.DAGRun(), Root: current.Root, AttemptID: attemptID,
 				WorkerID: workerID, ClaimToken: current.ClaimToken, QueuedAt: current.RetryExecution().QueuedAt, Project: cfg.Project,
 			}
 			if lease != nil || claimKey == attemptKey {
+				var err error
 				fenced, err = cfg.DAGRunLeaseStore.FenceForRecovery(ctx, lease, candidate)
 				if err != nil {
 					return err
@@ -164,7 +176,9 @@ func RepairStaleRemoteRun(
 	// Deletion can run after another coordinator has begun the next round.
 	// Compare the exact fenced record, including its heartbeat revision.
 	if fenced != nil && claimKey == attemptKey {
-		err = cfg.DAGRunLeaseStore.DeleteSnapshot(context.WithoutCancel(ctx), *fenced)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), staleLeaseCleanupTimeout)
+		defer cancel()
+		err = cfg.DAGRunLeaseStore.DeleteSnapshot(cleanupCtx, *fenced)
 	}
 	return currentStatus, true, err
 }

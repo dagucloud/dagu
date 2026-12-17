@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
@@ -1147,6 +1148,58 @@ func TestBoundDispatchExpiredTaskFailedByHeldPass(t *testing.T) {
 	runStatus := f.status(t, "run-crash")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Equal(t, "worker node is gone", runStatus.Error)
+}
+
+type beforeRetryReservation struct {
+	persis.DAGRunStore
+	enqueue func()
+}
+
+func (s beforeRetryReservation) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {
+	s.enqueue()
+	return s.DAGRunStore.CreateAttempt(ctx, req)
+}
+
+// A whole-run retry can win after the direct step dispatch reads the failed
+// source, but before it asks the file store to reserve the next attempt.
+func TestStepDispatchLosesToQueueAdmission(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	registerCommandExecutorCapsForCoordinatorTest()
+	dir := t.TempDir()
+	repo := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{})
+	task := cpuTask("run")
+	task.Definition = "queue: shared\n" + task.Definition
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), spec.WithName(task.Target))
+	require.NoError(t, err)
+	source := ir.DAGRunStatus{Name: dag.Name, DAGRunID: task.DagRunId, AttemptID: "source", Status: ir.Failed}
+	attempt, err := repo.CreateAttempt(ctx, dag, time.Now().Add(-time.Second), source.DAGRunID, persis.DAGRunCreateAttemptOptions{AttemptID: source.AttemptID})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, source))
+	require.NoError(t, attempt.Close(ctx))
+
+	var generation string
+	competing := beforeRetryReservation{DAGRunStore: filedagrun.NewStore(dir), enqueue: func() {
+		q := store.NewQueueStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionQueue))
+		var err error
+		generation, err = queue.EnqueueRetryWithReceipt(ctx, repo, q, dag, &source, queue.EnqueueRetryOptions{})
+		require.NoError(t, err)
+	}}
+	h := NewHandler(HandlerConfig{DAGRunRepository: persis.NewDAGRunRepository(competing, nil, persis.DAGRunRepositoryOptions{})})
+	defer h.Close(ctx)
+	task.Operation, task.AttemptId, task.Step = coordinatorv1.Operation_OPERATION_RETRY, "direct", "wait"
+	task.PreviousStatus, err = convert.DAGRunStatusToProto(&source)
+	require.NoError(t, err)
+	_, err = h.createAttemptForTask(ctx, task)
+	require.ErrorIs(t, err, dagrun.ErrRetrySourceChanged)
+	require.NotEmpty(t, generation)
+	latest, err := repo.FindAttempt(ctx, source.DAGRun())
+	require.NoError(t, err)
+	saved, err := latest.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Queued, saved.Status)
+	require.Equal(t, generation, saved.RetryExecution().QueuedAt)
 }
 
 func TestHeldRetryReceiptOwnership(t *testing.T) {

@@ -156,6 +156,9 @@ type RetryAdmissionIdentity struct {
 	AttemptKey string       `json:"attemptKey,omitempty"`
 	QueuedAt   string       `json:"queuedAt"`
 	Root       ir.DAGRunRef `json:"root,omitzero"`
+	// Ordinary retries use the generation directly, without a resumable
+	// checkpoint to acknowledge. Older identities are always resumes.
+	Ordinary bool `json:"ordinary,omitempty"`
 }
 
 // RetryAdmissionState describes whether a deterministic admission item exists

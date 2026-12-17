@@ -31,9 +31,6 @@ import (
 
 func TestQueuedRetryUpgrade(t *testing.T) {
 	legacy := os.Getenv("SPEC036_LEGACY_WORKER")
-	if legacy == "" {
-		t.Skip("set SPEC036_LEGACY_WORKER to a pre-retry Dagu binary")
-	}
 	current := test.Setup(t, test.WithBuiltExecutable()).Config.Paths.Executable
 	for _, scenario := range []struct {
 		name, binary string
@@ -44,6 +41,9 @@ func TestQueuedRetryUpgrade(t *testing.T) {
 		{name: "current before first report", binary: current},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
+			if scenario.binary == "" {
+				t.Skip("set SPEC036_LEGACY_WORKER to a pre-retry Dagu binary")
+			}
 			t.Parallel()
 			ctx := t.Context()
 			fixture := startRetryServices(t, scenario.binary)
@@ -185,7 +185,7 @@ func TestQueuedRetryUpgrade(t *testing.T) {
 			for _, wait := range []bool{false, true} {
 				blocked := action("retry", runID, wait)
 				requireExecuteError(t, blocked, "conflict", "")
-				require.Contains(t, mcptest.StructuredMap(t, blocked)["message"], "new run ID")
+				require.Contains(t, mcptest.StructuredMap(t, blocked)["message"], "wait for the lease to clear")
 			}
 			saved := read()
 			require.Equal(t, ir.Aborted, saved.Status)

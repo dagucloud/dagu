@@ -172,14 +172,19 @@ func TestRetryStatusDelivery(t *testing.T) {
 			if scenario == "legacy to direct" {
 				at = first.QueuedAt
 			}
+			// Neither an inherited queue timestamp on a direct retry nor a
+			// missing timestamp on a queued retry identifies this claim.
+			before := read()
 			if scenario == "missing queue time" {
-				_, ok = send(c2, ir.Failed, "", "")
-				require.False(t, ok)
-				require.Equal(t, ir.Queued, read().Status)
-				_, ok = send(c2, ir.Failed, "", c2.ClaimToken)
-			} else {
-				_, ok = send(c2, ir.Failed, at, "")
+				require.Equal(t, ir.Queued, before.Status)
 			}
+			_, ok = send(c2, ir.Failed, at, "")
+			require.False(t, ok)
+			require.Equal(t, before, read())
+			lease, err := ls.Get(ctx, c2.AttemptKey)
+			require.NoError(t, err)
+			require.Equal(t, c2.ClaimToken, lease.ClaimToken)
+			_, ok = send(c2, ir.Failed, at, c2.ClaimToken)
 			require.True(t, ok)
 			saved := read()
 			require.Equal(t, second.QueuedAt, saved.QueuedAt)

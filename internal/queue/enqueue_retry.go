@@ -24,7 +24,7 @@ var ErrRetryDisabled = errors.New("this run cannot be retried; start a new run i
 
 // ErrRetryLeaseOutstanding means a previous claim still uses the attempt key
 // that the queue would reuse.
-var ErrRetryLeaseOutstanding = errors.New("a previous distributed claim still holds this attempt; verify the previous execution has stopped and the lease has cleared, then start a new run with a new run ID")
+var ErrRetryLeaseOutstanding = errors.New("a previous distributed claim still holds this attempt; verify the previous execution has stopped and wait for the lease to clear")
 
 // ErrAutoRetryUnsettled indicates an automatic DAG-level retry was refused
 // because a failed step left an unconfirmed action unsettled. Manual retries
@@ -196,11 +196,14 @@ func enqueueRetry(
 	if queueStore == nil {
 		return false, "", errors.New("enqueue retry: queue store is not configured")
 	}
-	admissionStore, recoverable := queueStore.(RetryAdmissionStore)
-	recoverable = recoverable && opts.Resume
+	admissionStore, supportsIdentity := queueStore.(RetryAdmissionStore)
 	if opts.requireNewAdmission && opts.Resume {
 		return false, "", errors.New("a retry receipt requires an ordinary retry")
 	}
+	if opts.requireNewAdmission && !supportsIdentity {
+		return false, "", errors.New("a retry receipt requires a queue store with retry admission support")
+	}
+	recoverable := supportsIdentity && opts.Resume
 	admission, err := prepareRetry(ctx, dagRunRepository, dag, status, opts, recoverable)
 	if err != nil {
 		return false, "", err
@@ -247,19 +250,81 @@ func enqueueRetry(
 		}
 		return false, "", nil
 	}
+	var receipt string
 	var enqueueErr error
 	if procGroup := retryProcGroup(dag, admission.Status); procGroup == "" {
 		enqueueErr = errors.New("proc group is empty")
+	} else if opts.requireNewAdmission {
+		receipt, enqueueErr = admission.publishWithReceipt(ctx, queueStore, admissionStore, procGroup)
+		if errors.Is(enqueueErr, ErrRetryStaleLatest) {
+			return false, "", enqueueErr
+		}
 	} else {
 		enqueueErr = queueStore.Enqueue(ctx, procGroup, PriorityOf(admission.Status), admission.Status.DAGRun())
 	}
 	if enqueueErr == nil {
-		return true, admission.Status.QueuedAt, nil
+		return true, receipt, nil
 	}
 	if rollbackErr := admission.Rollback(ctx); rollbackErr != nil {
 		return false, "", fmt.Errorf("enqueue retry: %w; rollback queued retry status: %w", enqueueErr, rollbackErr)
 	}
 	return false, "", fmt.Errorf("enqueue retry: %w", enqueueErr)
+}
+
+// publishWithReceipt takes the same lock as AbortQueuedDAGRun after the
+// prepared status file has closed. A stop or a new generation in between
+// invalidates publication; once published there is no status file to compact.
+func (a *RetryAdmission) publishWithReceipt(ctx context.Context, items QueueStore, store RetryAdmissionStore, name string) (string, error) {
+	queued := &a.queued
+	identity := RetryAdmissionIdentity{
+		ID: uuid.NewString(), Ordinary: true, AttemptID: queued.AttemptID,
+		AttemptKey: queued.AttemptKey, QueuedAt: queued.QueuedAt, Root: queued.Root,
+	}
+	var receipt string
+	var publishing bool
+	_, swapped, err := a.repository.CompareAndSwapLatestAttemptStatus(
+		ctx, queued.DAGRun(), queued.AttemptID, ir.Queued,
+		func(latest *ir.DAGRunStatus) error {
+			if !identity.matches(latest) {
+				return ErrRetryStaleLatest
+			}
+			publishing = true
+			_, err := store.EnsureRetryAdmission(ctx, name, PriorityOf(latest), latest.DAGRun(), identity)
+			return err
+		}, persis.DAGRunCompareAndSwapOptions{
+			RootDAGRun: a.root, ExpectedAttemptKey: queued.AttemptKey,
+			// The store renews ownership after publication, before confirming
+			// the receipt, even though this swap changes no status bytes.
+			AfterWrite: func(latest *ir.DAGRunStatus) { receipt = latest.QueuedAt },
+		},
+	)
+	if err == nil {
+		if !swapped {
+			return "", ErrRetryStaleLatest
+		}
+		return receipt, nil
+	}
+	if !publishing {
+		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+			return "", ErrRetryStaleLatest
+		}
+		return "", err
+	}
+
+	// An index update may fail after creation, or a stop may take over a
+	// stalled publisher's lock. Never dequeue a successor by its run ID.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retryEnqueueRollbackTimeout)
+	defer cancel()
+	candidates, cleanupErr := items.ListByDAGName(cleanupCtx, name, queued.Name)
+	if cleanupErr == nil {
+		for _, item := range candidates {
+			if id := itemRetryAdmission(item); id != nil && *id == identity {
+				_, cleanupErr = items.DeleteByItemIDs(cleanupCtx, name, []string{item.ID()})
+				break
+			}
+		}
+	}
+	return "", errors.Join(err, cleanupErr)
 }
 
 // PrepareRetry accepts a retry only while the caller's attempt and status still

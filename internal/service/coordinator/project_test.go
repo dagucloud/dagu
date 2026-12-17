@@ -97,7 +97,7 @@ func TestHandlerKeepsProjectRunsApart(t *testing.T) {
 	report := func(task *coordinatorv1.Task, project *coordinatorv1.ProjectScope) (*coordinatorv1.ReportStatusResponse, error) {
 		protoStatus, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
 			Name: task.Target, DAGRunID: task.DagRunId, AttemptID: task.AttemptId, AttemptKey: task.AttemptKey,
-			WorkerID: "worker-1", Status: ir.Running,
+			WorkerID: "worker-1", ClaimToken: task.ClaimToken, Status: ir.Running,
 		})
 		require.NoError(t, err)
 		return h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{

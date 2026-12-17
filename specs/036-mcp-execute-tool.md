@@ -224,10 +224,13 @@ Rules:
   admission starts a separate execution even if it keeps the same attempt ID.
   An expired dispatch can only fail its own execution. For distributed runs,
   a status report must belong to the current worker claim before it can
-  update the run or release its tracking. Older workers without a claim
-  token identify a queued retry by its exact admission timestamp. A report
-  missing both identifiers cannot settle a queued retry, even when the
-  worker and attempt ID match. A lease recovery can fail only the execution
+  update the run or release its tracking. For a non-queued execution, an
+  older worker may omit the token only if neither the lease nor the saved
+  status records one. Otherwise the coordinator rejects the report even
+  when the worker and attempt ID match. For a queued retry, a worker that
+  omits the token must supply the exact admission timestamp. A report
+  missing both identifiers cannot settle a queued retry.
+  A lease recovery can fail only the execution
   that owned the expired claim. A renewal that wins before recovery or a
   later claim keeps its run status and tracking.
   A legacy worker can omit both identifiers when it fails to load a queued

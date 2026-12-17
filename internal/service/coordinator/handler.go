@@ -3524,6 +3524,11 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			}
 		}
 		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+			// A new inline child has no saved queue admission to identify
+			// its reporter. It must prove ownership of the parent claim.
+			if !matchesReportedExecution(nil, dagRunStatus, activeLease) {
+				return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: remoteAttemptRejectedSuperseded}, nil
+			}
 			profileErr := h.reconcileStatusProfile(ctx, activeLease, nil, dagRunStatus)
 			if errors.Is(profileErr, errProfileMismatch) {
 				logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, nil, remoteAttemptRejectedSuperseded)
@@ -3657,6 +3662,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			}
 			return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
 		}
+		h.closeCachedInactiveAttempt(ctx, persisted, latestAttempt)
 		return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: persisted.AttemptID}, nil
 	}
 
@@ -3684,25 +3690,28 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 
 var errReportExecutionMoved = errors.New("reported execution moved on")
 
-// matchesReportedExecution accepts an exact claim or a legacy report that
-// identifies the queue admission. The physical ID alone cannot identify a
-// reused attempt's queue execution.
+// A legacy report can identify a queued retry by its admission timestamp.
+// For a direct dispatch, the worker and attempt can be reused by a new
+// claim, so they suffice only when neither lease nor status has a token.
 func matchesReportedExecution(current, incoming *ir.DAGRunStatus, lease *dispatch.DAGRunLease) bool {
-	token := current.ClaimToken
-	if lease != nil {
+	var token, queuedAt string
+	if current != nil {
+		token, queuedAt = current.ClaimToken, current.RetryExecution().QueuedAt
+	}
+	if lease != nil && lease.ClaimToken != "" {
 		token = lease.ClaimToken
 	}
 	identifiedClaim := token != "" && incoming.ClaimToken == token
 	if incoming.ClaimToken != "" && token != "" && !identifiedClaim {
 		return false
 	}
-	if queuedAt := current.RetryExecution().QueuedAt; queuedAt != "" {
+	if queuedAt != "" {
 		if incoming.QueuedAt != "" {
 			return incoming.QueuedAt == queuedAt
 		}
 		return identifiedClaim
 	}
-	return true
+	return token == "" || identifiedClaim
 }
 
 func (h *Handler) prepareReportedStatus(ctx context.Context, latestAttempt dagrun.Attempt, latestStatus, dagRunStatus *ir.DAGRunStatus, activeLease *dispatch.DAGRunLease) error {
@@ -3758,7 +3767,7 @@ func (h *Handler) prepareReportedStatus(ctx context.Context, latestAttempt dagru
 	}
 
 	dagRunStatus.ClaimToken = latestStatus.ClaimToken
-	if activeLease != nil {
+	if activeLease != nil && activeLease.ClaimToken != "" {
 		dagRunStatus.ClaimToken = activeLease.ClaimToken
 	}
 	return nil

@@ -42,9 +42,16 @@ func TestLegacyWorkerEarlyRetryFailure(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 
+	seed := fixture.startWorker(t, "seed-worker", "yes")
+	dagu.RunWithEnv(fixture.env, "enqueue", "--run-id="+runID, name+".yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(fixture.env, runID, name+".yaml", "Failed")
+	seed.Stop()
+
 	tmp := t.TempDir()
 	private := filepath.Join(tmp, "dagu", "worker-dags")
-	worker := dagu.WithBinary(legacy).StartWithEnv(append(fixture.env, "TMPDIR="+tmp),
+	require.NoError(t, os.MkdirAll(filepath.Dir(private), 0o700))
+	require.NoError(t, os.WriteFile(private, []byte("worker temporary directory unavailable"), 0o600))
+	worker := dagu.WithBinary(legacy).StartWithEnv(append(fixture.env, "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp),
 		"worker", "--worker.id=test-worker", "--worker.max-active-runs=1", "--worker.health-port=0",
 		"--worker.labels=retry-test=yes", "--worker.coordinators="+fixture.coordinator)
 	t.Cleanup(func() {
@@ -53,8 +60,6 @@ func TestLegacyWorkerEarlyRetryFailure(t *testing.T) {
 			t.Log(worker.FailureOutput())
 		}
 	})
-	dagu.RunWithEnv(fixture.env, "enqueue", "--run-id="+runID, name+".yaml").ExpectExitCode(0)
-	dagu.WaitForStatus(fixture.env, runID, name+".yaml", "Failed")
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: fixture.dataDir, DAGRunsDir: fixture.runsDir}}
 	repo := persisfile.NewDAGRunRepository(cfg)
 	stores := persisfile.NewServerStores(cfg)
@@ -68,8 +73,6 @@ func TestLegacyWorkerEarlyRetryFailure(t *testing.T) {
 		return saved
 	}
 	prior := read()
-	require.NoError(t, os.Rename(private, private+".before"))
-	require.NoError(t, os.WriteFile(private, []byte("worker temporary directory unavailable"), 0o600))
 
 	result := callExecute(t, session, map[string]any{
 		"action": "retry", "name": name, "dagRunId": runID, "wait": true, "waitTimeoutSeconds": 3,
@@ -110,11 +113,11 @@ func TestLegacyWorkerEarlyRetryFailure(t *testing.T) {
 
 	worker.Stop()
 	logs := worker.FailureOutput()
-	require.Equal(t, 2, strings.Count(logs, "Executing remote task"), logs)
+	require.Equal(t, 1, strings.Count(logs, "Executing remote task"), logs)
 	require.Equal(t, 1, strings.Count(logs, "Failed to load DAG on worker"), logs)
 	require.Equal(t, 1, strings.Count(logs, "Failed to report load failure status"), logs)
 	lines, err := os.ReadFile(counter)
 	require.NoError(t, err)
 	require.Len(t, strings.Fields(string(lines)), 1)
-	t.Logf("wait completed=%v, reclaimed status=%s, worker claims=2, script executions=1", wait["completed"], failed.Status)
+	t.Logf("wait completed=%v, reclaimed status=%s, legacy claims=1, script executions=1", wait["completed"], failed.Status)
 }

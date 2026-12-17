@@ -80,15 +80,39 @@ func TestHandlerWriteLeavesCachedStatusAlone(t *testing.T) {
 		require.NoError(t, h.dispatchTaskStore.Enqueue(t.Context(), &dispatch.DispatchTask{
 			Target: "routed", DAGRunID: "run-expired", HoldUntil: now.Add(-time.Second),
 		}))
+		before, err := h.dispatchTaskStore.ListExpiredHeld(t.Context(), now)
+		require.NoError(t, err)
+		require.Len(t, before, 1)
+		require.Empty(t, before[0].ExpiredReason)
+
+		started := make(chan struct{})
+		attempt.writeStarted = started
 		h.expireHeldDispatches(t.Context(), now)
+		select {
+		case <-started:
+		default:
+			t.Fatal("expiry did not attempt the status write")
+		}
 		pending, err := h.dispatchTaskStore.ListExpiredHeld(t.Context(), now)
 		require.NoError(t, err)
 		require.Len(t, pending, 1)
+		require.Equal(t, before[0].RecordID, pending[0].RecordID)
+		require.NotEmpty(t, pending[0].ExpiredReason)
 
 		stored, err := attempt.ReadStatus(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, ir.Queued, stored.Status)
 		assert.Empty(t, stored.Error)
+
+		attempt.writeError = nil
+		h.expireHeldDispatches(t.Context(), now)
+		stored, err = attempt.ReadStatus(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, ir.Failed, stored.Status)
+		require.Equal(t, pending[0].ExpiredReason, stored.Error)
+		remaining, err := h.dispatchTaskStore.ListExpiredHeld(t.Context(), now)
+		require.NoError(t, err)
+		require.Empty(t, remaining)
 	})
 
 	t.Run("ZombieRun", func(t *testing.T) {

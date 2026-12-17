@@ -397,6 +397,8 @@ func TestDeleteTrackingRemovesLeaseLast(t *testing.T) {
 	var next *dispatch.DispatchAdmissionDecision
 	ownership := newAttemptOwnership(attemptOwnershipConfig{
 		LeaseStore: hookedLeaseStore{DAGRunLeaseStore: leases, afterDelete: func() {
+			_, err := leases.Get(ctx, "stale-key")
+			require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
 			var reserveErr error
 			next, reserveErr = scheduler.ReserveAdmission(ctx, dispatch.DispatchAdmissionRequest{
 				QueueName: "queue", MaxConcurrency: 1, DAGRun: ir.NewDAGRunRef(ref.Name, "waiting"),

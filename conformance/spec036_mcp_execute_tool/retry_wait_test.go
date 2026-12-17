@@ -49,9 +49,6 @@ func TestExecuteQueuedRetryWait(t *testing.T) {
 			}
 			fixture := startRetryServices(t, binary)
 			dagu, env := fixture.dagu, fixture.env
-			if testCase.legacyWorker {
-				fixture.dagu = dagu.WithBinary(legacy)
-			}
 			const name = "queued_retry"
 			const runID = "queued-retry-run"
 			counter := dagu.ProjectPath("executions.txt")
@@ -122,7 +119,10 @@ func TestExecuteQueuedRetryWait(t *testing.T) {
 				late, err := coordinator.Dispatch(mcptest.Context(t), req)
 				require.Equal(t, codes.FailedPrecondition, status.Code(err))
 				require.Nil(t, late)
-				fixture.startWorker(t, "retry-worker-next", "yes")
+				if testCase.legacyWorker {
+					fixture.dagu = dagu.WithBinary(legacy)
+				}
+				worker = fixture.startWorker(t, "retry-worker-next", "yes")
 				dagu.WaitForStatus(env, runID, name+".yaml", "Failed")
 				require.Equal(t, before, requireAttemptID(t, readRun(t, session, name, runID, "")))
 				count, err = os.ReadFile(counter)
@@ -146,6 +146,13 @@ func TestExecuteQueuedRetryWait(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, strings.Fields(string(count)), wantExecutions)
 			require.NotEmpty(t, run["queuedAt"])
+			if testCase.legacyWorker {
+				// Only queued retries carry a generation that identifies a
+				// tokenless legacy report. Direct retries need a current worker.
+				worker.Stop()
+				fixture.dagu = dagu
+				fixture.startWorker(t, "retry-worker-direct", "yes")
+			}
 			args["stepName"] = "count"
 			direct := callExecute(t, session, args)
 			require.False(t, direct.IsError, "%+v", direct.StructuredContent)
@@ -332,11 +339,17 @@ func TestQueuedRetryReportReplay(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.DAGRunsDir = fixture.runsDir
 	repo := persisfile.NewDAGRunRepository(cfg)
+	lookup := func() (*ir.DAGRunStatus, error) {
+		a, err := repo.FindAttempt(t.Context(), ir.NewDAGRunRef(name, runID))
+		if err != nil {
+			return nil, err
+		}
+		return a.ReadStatusUncached(t.Context())
+	}
 	read := func() *ir.DAGRunStatus {
-		a, e := repo.FindAttempt(t.Context(), ir.NewDAGRunRef(name, runID))
-		require.NoError(t, e)
-		saved, e := a.ReadStatusUncached(t.Context())
-		require.NoError(t, e)
+		t.Helper()
+		saved, err := lookup()
+		require.NoError(t, err)
 		return saved
 	}
 	prior := read()
@@ -354,7 +367,13 @@ func TestQueuedRetryReportReplay(t *testing.T) {
 		out, _ := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "dagu_execute", Arguments: args})
 		ch <- out
 	}()
-	require.Eventually(t, func() bool { _, e := os.Stat(marker + ".next"); return e == nil && read().Status == ir.Running }, 15*time.Second, 75*time.Millisecond)
+	require.Eventually(t, func() bool {
+		if _, err := os.Stat(marker + ".next"); err != nil {
+			return false
+		}
+		saved, err := lookup()
+		return err == nil && saved.Status == ir.Running
+	}, 15*time.Second, 75*time.Millisecond)
 	next := read()
 	t.Logf("prior worker=%s id=%s generation=%q state=%v; now worker=%s id=%s generation=%q state=%v", prior.WorkerID, prior.AttemptID, prior.QueuedAt, prior.Status, next.WorkerID, next.AttemptID, next.QueuedAt, next.Status)
 	require.Equal(t, prior.AttemptID, next.AttemptID)

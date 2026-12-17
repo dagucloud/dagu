@@ -379,7 +379,7 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 			retryWait, err = svc.apiIn(ctx).RetryDAGRunForWait(ctx, retryDAGRunRequest(input))
 			dagRunID = retryWait.DAGRunID
 		} else {
-			err = svc.retryDAGRun(ctx, input)
+			dagRunID, err = svc.retryDAGRun(ctx, input)
 		}
 	case executeActionStop:
 		err = svc.stopDAGRun(ctx, input)
@@ -431,11 +431,17 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		logs := input.ref().scopeURI(runLogsURI(input.Name, dagRunID))
 		output["runUri"] = run
 		output["logsUri"] = logs
+		description := "Subscribe to this resource for completion notification."
+		if input.DryRun {
+			description = "Inspect the source run used for the retry preview."
+		} else if input.Action == executeActionRetry {
+			description = "Run context only. A later retry can replace this execution."
+		}
 		links = append(links, resourceLink{
 			uri:         run,
 			name:        "dag_run",
 			title:       "DAG-run details",
-			description: "Subscribe to this resource for completion notification.",
+			description: description,
 			mimeType:    resourceMIMEJSON,
 		}, resourceLink{
 			uri:         logs,
@@ -471,20 +477,27 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 		pollInterval = defaultRunWatchPollInterval
 	}
 
-	deadline := time.NewTimer(time.Duration(timeoutSeconds) * time.Second)
-	defer deadline.Stop()
+	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
+	defer cancel()
+	guidance := "Poll the runUri resource for completion."
+	if input.Action == executeActionRetry {
+		guidance = "The runUri shows run context only; it cannot confirm this retry."
+	}
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
 	output["completed"] = false
-	for {
-		result, err := svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(ctx, input.Name, dagRunID, "")
+	for waitCtx.Err() == nil {
+		result, err := svc.apiIn(waitCtx).GetRootRunWithOutputs(waitCtx, input.Name, dagRunID, retry.AttemptID)
+		if waitCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+			break
+		}
 		if err == nil {
 			raw := result.Details
 			run, detailsErr := dagRunDetailsFromResponse(raw)
 			if detailsErr != nil {
 				output["waitError"] = detailsErr.Error()
-				return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
+				return "Dagu execute action completed, but waiting for the run failed. " + guidance
 			}
 			if retry.RetryExecution == (ir.RetryExecution{}) || retry.Matches(result.Execution) {
 				output["status"] = run.Status
@@ -498,7 +511,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 					details, normalizeErr := normalizeRunDetails(raw, runAddress{name: input.Name, dagRunID: dagRunID})
 					if normalizeErr != nil {
 						output["waitError"] = normalizeErr.Error()
-						return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
+						return "Dagu execute action completed, but waiting for the run failed. " + guidance
 					}
 					maps.Copy(details, runOutputFields(result, run))
 					output["completed"] = terminal
@@ -511,19 +524,20 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 			}
 		} else if !isTransientWaitError(input.Action, err) {
 			output["waitError"] = err.Error()
-			return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
+			return "Dagu execute action completed, but waiting for the run failed. " + guidance
 		}
 
 		select {
-		case <-ctx.Done():
-			output["waitError"] = ctx.Err().Error()
-			return "Dagu execute action completed, but waiting was interrupted. Poll the runUri resource for completion."
-		case <-deadline.C:
-			return "Dagu execute action completed. The run did not reach a terminal state within " +
-				strconv.Itoa(timeoutSeconds) + "s; poll the runUri resource for completion."
+		case <-waitCtx.Done():
 		case <-ticker.C:
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		output["waitError"] = err.Error()
+		return "Dagu execute action completed, but waiting was interrupted. " + guidance
+	}
+	return "Dagu execute action completed. The run did not reach a terminal state within " +
+		strconv.Itoa(timeoutSeconds) + "s. " + guidance
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual

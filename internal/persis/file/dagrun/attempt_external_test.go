@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -211,8 +212,8 @@ func TestCompareAndSwapLatestAttemptStatusLeavesCachedStatusAlone(t *testing.T) 
 	require.Equal(t, ir.Aborted, reread.Status)
 }
 
-// A swap whose Mutate fails writes nothing, so it must not compact the status
-// file either: that rewrite could replace a newer writer's file.
+// A failed or unchanged swap must not compact the status file: that rewrite
+// could replace a newer writer's file.
 func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t *testing.T) {
 	t.Parallel()
 
@@ -220,6 +221,7 @@ func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t 
 	tests := []struct {
 		name        string
 		mutate      func(*ir.DAGRunStatus) error
+		loseLock    bool
 		wantErr     error
 		wantSwapped bool
 	}{
@@ -232,6 +234,11 @@ func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t 
 			name:        "MutateChangesNothing",
 			mutate:      func(*ir.DAGRunStatus) error { return nil },
 			wantSwapped: true,
+		},
+		{
+			name:     "UnchangedAfterLockLoss",
+			loseLock: true,
+			wantErr:  dirlock.ErrLockNotHeld,
 		},
 	}
 
@@ -264,13 +271,22 @@ func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t 
 			beforeInfo, err := os.Stat(statusFile)
 			require.NoError(t, err)
 
+			mutate := tt.mutate
+			if tt.loseLock {
+				mutate = func(*ir.DAGRunStatus) error {
+					return dirlock.ForceUnlock(filepath.Join(baseDir, dag.Name, "dag-runs"))
+				}
+			}
+			var committed *ir.DAGRunStatus
 			_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(
 				ctx,
 				ir.NewDAGRunRef(dag.Name, "run-cas"),
 				attempt.ID(),
 				ir.Queued,
-				tt.mutate,
-				persis.DAGRunCompareAndSwapOptions{},
+				mutate,
+				persis.DAGRunCompareAndSwapOptions{AfterWrite: func(status *ir.DAGRunStatus) {
+					committed = status
+				}},
 			)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
@@ -278,6 +294,12 @@ func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t 
 				require.NoError(t, err)
 			}
 			require.Equal(t, tt.wantSwapped, swapped)
+			if tt.wantSwapped {
+				require.NotNil(t, committed)
+				require.Equal(t, queued.AttemptID, committed.AttemptID)
+			} else {
+				require.Nil(t, committed)
+			}
 
 			after, err := os.ReadFile(statusFile)
 			require.NoError(t, err)

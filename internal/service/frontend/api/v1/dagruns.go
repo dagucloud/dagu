@@ -1284,26 +1284,65 @@ func (a *API) GetDAGRunDetailsWithOutputsData(ctx context.Context, name, dagRunI
 	if subDAGRunID != "" {
 		return a.getSubDAGRunDetails(ctx, name, dagRunID, subDAGRunID, true)
 	}
+	return a.GetRootRunWithOutputs(ctx, name, dagRunID, "")
+}
+
+// GetRootRunWithOutputs reads a specific direct retry, or the current execution
+// when attemptID is empty. Queue retries can change attempts during dispatch.
+func (a *API) GetRootRunWithOutputs(ctx context.Context, name, dagRunID, attemptID string) (DAGRunDetailsWithOutputs, error) {
 	return withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint: "/dag-runs/{name}/{dagRunId}",
 		dagName:  name,
 		dagRunID: dagRunID,
 	}, func(readCtx context.Context) (DAGRunDetailsWithOutputs, error) {
-		details, err := a.getDAGRunDetailsData(readCtx, name, dagRunID)
+		attempt, saved, err := a.loadRootDAGRunDetailsAttemptAndStatus(readCtx, name, dagRunID)
 		if err != nil {
 			return DAGRunDetailsWithOutputs{}, err
 		}
-		result := DAGRunDetailsWithOutputs{Details: details.response, Execution: details.status.RetryExecution()}
-		// The outputs file is written before the final status. A concurrent
-		// retry may have changed the latest status after its attempt was located.
-		if details.status.Status.IsTerminal() && (details.status.AttemptID == "" || details.status.AttemptID == details.attempt.ID()) {
-			result.Outputs, result.OutputsErr = readAttemptOutputs(readCtx, details.attempt,
-				tag.DAG(name),
-				tag.RunID(details.status.DAGRunID),
-			)
+		if attemptID == "" {
+			attemptID = saved.AttemptID
+		}
+		if attemptID != "" && (attempt.ID() != attemptID || saved.AttemptID != attemptID) {
+			attempt, saved, err = a.readRetryAttempt(readCtx, saved.DAGRun(), attemptID)
+			if err != nil {
+				return DAGRunDetailsWithOutputs{}, err
+			}
+		}
+		result := DAGRunDetailsWithOutputs{
+			Details:   api.GetDAGRunDetails200JSONResponse{DagRunDetails: a.toDAGRunDetailsWithSpecSource(readCtx, attempt, *saved)},
+			Execution: saved.RetryExecution(),
+		}
+		if saved.Status.IsTerminal() {
+			result.Outputs, result.OutputsErr = readAttemptOutputs(readCtx, attempt, tag.DAG(name), tag.RunID(saved.DAGRunID))
+			if outputs := result.Outputs; outputs != nil && (outputs.Metadata.QueuedAt != result.Execution.QueuedAt ||
+				(outputs.Metadata.AttemptID != "" && outputs.Metadata.AttemptID != attempt.ID())) {
+				result.Outputs = nil
+				result.OutputsErr = errors.New("outputs belong to a different execution")
+			}
 		}
 		return result, nil
 	})
+}
+
+func (a *API) readRetryAttempt(ctx context.Context, ref ir.DAGRunRef, id string) (dagrun.Attempt, *ir.DAGRunStatus, error) {
+	attempts, err := a.dagRunRepository.ListAttempts(ctx, ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, attempt := range attempts {
+		if attempt.ID() != id {
+			continue
+		}
+		saved, err := attempt.ReadStatusUncached(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := a.requireDAGRunStatusVisible(ctx, saved); err != nil {
+			return nil, nil, err
+		}
+		return attempt, saved, nil
+	}
+	return nil, nil, dagrun.ErrNoStatusData
 }
 
 // readAttemptOutputs reads the outputs of attempt and logs a read error with
@@ -2588,20 +2627,28 @@ func (a *API) repairStaleRunOnRead(
 		fallbackWorkerID = a.workerIDFromClaim(ctx, status, attemptID)
 	}
 
-	reconciled, _, err := runtime.RepairStaleRemoteRun(ctx, runtime.StaleRunRepairConfig{
+	access, _ := projectScopeFrom(ctx)
+	reconciled, swapped, err := runtime.RepairStaleRemoteRun(ctx, runtime.StaleRunRepairConfig{
 		DAGRunRepository:     a.dagRunRepository,
 		DAGRunLeaseStore:     a.dagRunLeaseStore,
 		WorkerHeartbeatStore: a.workerHeartbeatStore,
 		StaleLeaseThreshold:  a.leaseStaleThreshold,
+		Project:              dispatch.ProjectScope{ID: queuedProjectID(access.Project), Library: inLibraryScope(ctx)},
 	}, status, attemptID, fallbackWorkerID)
 	if err != nil {
-		logger.Warn(ctx, "Failed to auto-repair stale distributed run on read",
+		message := "Failed to auto-repair stale distributed run on read"
+		if swapped {
+			message = "Failed to clean up lease after repairing stale distributed run on read"
+		}
+		logger.Warn(ctx, message,
 			tag.DAG(status.Name),
 			tag.RunID(status.DAGRunID),
 			tag.AttemptID(status.AttemptID),
 			tag.Error(err),
 		)
-		return status
+		if !swapped {
+			return status
+		}
 	}
 	if reconciled != nil {
 		return reconciled
@@ -3331,8 +3378,14 @@ func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
 	}
 }
 
+// SubmitRetry submits a retry without waiting and returns its concrete run ID.
+func (a *API) SubmitRetry(ctx context.Context, request api.RetryDAGRunRequestObject) (string, error) {
+	result, err := a.retryDAGRunRequest(ctx, request, retryDAGRunOptions{})
+	return result.wait.DAGRunID, err
+}
+
 func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObject) (api.RetryDAGRunResponseObject, error) {
-	if _, err := a.retryDAGRunRequest(ctx, request, retryDAGRunOptions{}); err != nil {
+	if _, err := a.SubmitRetry(ctx, request); err != nil {
 		return nil, err
 	}
 	return api.RetryDAGRun200Response{}, nil

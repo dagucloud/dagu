@@ -116,6 +116,13 @@ func (a *API) resolveStepRetry(
 			child := children[i]
 			var err error
 			dag, err = child.Attempt.ReadDAG(ctx)
+			if errors.Is(err, os.ErrNotExist) {
+				return dagrun.RetryPath{}, nil, &Error{
+					HTTPStatus: http.StatusConflict,
+					Code:       api.ErrorCodeConflict,
+					Message:    fmt.Sprintf("cannot verify the missing saved DAG definition for child run %s", child.Status.DAGRunID),
+				}
+			}
 			if err != nil {
 				return dagrun.RetryPath{}, nil, fmt.Errorf("read DAG for child run %s: %w", child.Status.DAGRunID, err)
 			}
@@ -138,28 +145,33 @@ func (a *API) previewStepRetry(
 	}
 	impacts := make([]StepRetryImpact, 0, len(runs))
 	for i, run := range runs {
-		if i > 0 {
-			parent := runs[i-1]
-			if err := a.verifyRetryChildDefinition(ctx, parent, run.dag, runs[0].dag.Location, distributed); err != nil {
-				return nil, err
-			}
-			// Even a local root can dispatch a child that resolves the next hop.
-			distributed = distributed || run.status.BoundWorker != "" || dispatch.IsRemoteWorkerID(run.status.WorkerID) ||
-				!run.dag.ForceLocal && (len(parent.step.WorkerSelector) > 0 || len(run.dag.WorkerSelector) > 0 ||
-					a.defaultExecMode == config.ExecutionModeDistributed ||
-					run.dag.SourceFile == "" && executor.HasDAGFileDependencies(run.dag))
-		}
 		nested := i < len(path.Hops)
-		impact, err := stepRetryImpact(run.dag, run.status, run.node.Step.Name, includeDownstream && !nested)
+		plan, err := stepRetryPlan(run.dag, run.status, run.node.Step.Name, includeDownstream && !nested)
 		if err != nil {
 			return nil, err
 		}
+		impact := stepRetryImpact(run.dag, run.status, plan)
 		if nested {
-			for _, child := range run.node.SubRuns {
-				if child.DAGRunID != path.Hops[i].RunID {
-					impact.ReusedSubDAGRunIDs = append(impact.ReusedSubDAGRunIDs, child.DAGRunID)
+			child := runs[i+1]
+			name, reused, err := plan.PreviewRetryInvocation(
+				config.WithConfig(ctx, a.config), run.dag, run.status, run.node, path.Hops[i].RunID, distributed,
+			)
+			if err != nil {
+				return nil, &Error{
+					HTTPStatus: http.StatusConflict,
+					Code:       api.ErrorCodeConflict,
+					Message:    fmt.Sprintf("cannot verify the child invocation for step %s in DAG run %s", run.step.Name, run.status.DAGRunID),
 				}
 			}
+			if err := a.verifyRetryChildDefinition(ctx, run.dag, name, child.dag, runs[0].dag.Location, distributed); err != nil {
+				return nil, err
+			}
+			impact.ReusedSubDAGRunIDs = reused
+			// Even a local root can dispatch a child that resolves the next hop.
+			distributed = distributed || child.status.BoundWorker != "" || dispatch.IsRemoteWorkerID(child.status.WorkerID) ||
+				!child.dag.ForceLocal && (len(run.step.WorkerSelector) > 0 || len(child.dag.WorkerSelector) > 0 ||
+					a.defaultExecMode == config.ExecutionModeDistributed ||
+					child.dag.SourceFile == "" && executor.HasDAGFileDependencies(child.dag))
 		}
 		impacts = append(impacts, impact)
 	}
@@ -169,7 +181,7 @@ func (a *API) previewStepRetry(
 // verifyRetryChildDefinition checks the same inline-first selection used by
 // the child executor. External definitions on another worker cannot be
 // verified by this server.
-func (a *API) verifyRetryChildDefinition(ctx context.Context, parent stepRetryRun, saved *ir.DAG, rootLocation string, distributed bool) error {
+func (a *API) verifyRetryChildDefinition(ctx context.Context, parent *ir.DAG, name string, saved *ir.DAG, rootLocation string, distributed bool) error {
 	conflict := func(reason string) error {
 		return &Error{
 			HTTPStatus: http.StatusConflict,
@@ -177,15 +189,11 @@ func (a *API) verifyRetryChildDefinition(ctx context.Context, parent stepRetryRu
 			Message:    fmt.Sprintf("cannot preview retry of child DAG %s: %s", saved.Name, reason),
 		}
 	}
-	if parent.step.SubDAG == nil {
-		return conflict("the invocation has no saved child definition reference")
-	}
-	name := parent.step.SubDAG.Name
-	if name != saved.Name || len(saved.YamlData) == 0 {
+	if name == "" || name != saved.Name || len(saved.YamlData) == 0 {
 		return conflict("the saved child definition cannot be verified")
 	}
 
-	current := parent.dag.LocalDAGs[name]
+	current := parent.LocalDAGs[name]
 	if current == nil {
 		if distributed {
 			return conflict("the worker resolves this external child definition")
@@ -226,7 +234,7 @@ func (a *API) verifyRetryChildDefinition(ctx context.Context, parent stepRetryRu
 	}
 	currentBase := current.BaseConfigData
 	if len(currentBase) == 0 {
-		currentBase = parent.dag.BaseConfigData
+		currentBase = parent.BaseConfigData
 	}
 	currentValues, currentErr := spec.BaseConfigValues(currentBase)
 	savedValues, savedErr := spec.BaseConfigValues(saved.BaseConfigData)
@@ -236,18 +244,22 @@ func (a *API) verifyRetryChildDefinition(ctx context.Context, parent stepRetryRu
 	return nil
 }
 
-func stepRetryImpact(dag *ir.DAG, status *ir.DAGRunStatus, step string, includeDownstream bool) (StepRetryImpact, error) {
+func stepRetryPlan(dag *ir.DAG, status *ir.DAGRunStatus, step string, includeDownstream bool) (*runtime.Plan, error) {
 	nodes, err := transform.RetryNodes(dag, status.Nodes)
 	if err != nil {
-		return StepRetryImpact{}, fmt.Errorf("restore retry nodes: %w", err)
+		return nil, fmt.Errorf("restore retry nodes: %w", err)
 	}
 	plan, err := runtime.CreateStepRetryPlanWithOptions(dag, nodes, step, runtime.StepRetryPlanOptions{IncludeDownstream: includeDownstream})
 	if errors.Is(err, runtime.ErrMissingNode) {
-		return StepRetryImpact{}, retryPathRequestError(fmt.Errorf("%w: %s in DAG run %s", dagrun.ErrRetryStepNotFound, step, status.DAGRunID))
+		return nil, retryPathRequestError(fmt.Errorf("%w: %s in DAG run %s", dagrun.ErrRetryStepNotFound, step, status.DAGRunID))
 	}
 	if err != nil {
-		return StepRetryImpact{}, fmt.Errorf("plan step retry: %w", err)
+		return nil, fmt.Errorf("plan step retry: %w", err)
 	}
+	return plan, nil
+}
+
+func stepRetryImpact(dag *ir.DAG, status *ir.DAGRunStatus, plan *runtime.Plan) StepRetryImpact {
 	impact := StepRetryImpact{
 		DAGName: dag.Name, DAGRunID: status.DAGRunID, AttemptID: status.AttemptID,
 		RerunSteps: []string{}, PreservedSteps: []string{}, PendingSteps: []string{}, ReusedSubDAGRunIDs: []string{},
@@ -262,5 +274,5 @@ func stepRetryImpact(dag *ir.DAG, status *ir.DAGRunStatus, step string, includeD
 			impact.PreservedSteps = append(impact.PreservedSteps, node.Name())
 		}
 	}
-	return impact, nil
+	return impact
 }

@@ -451,7 +451,7 @@ func TestRetryRequiresStepNameForIncludeDownstream(t *testing.T) {
 	require.True(t, input.IncludeDownstream)
 
 	svc := &Service{}
-	err := svc.retryDAGRun(context.Background(), executeInput{
+	_, err := svc.retryDAGRun(context.Background(), executeInput{
 		Name:              "example",
 		DAGRunID:          "run-1",
 		IncludeDownstream: true,
@@ -507,8 +507,14 @@ func TestNestedChildRetry(t *testing.T) {
 	ctx := context.Background()
 	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
 	root := ir.NewDAGRunRef("workflow", "root-run")
-	middle := ir.NewDAGRunRef("middle", "middle-target")
-	leaf := ir.NewDAGRunRef("leaf", "leaf-target")
+	childID := func(parent ir.DAGRunRef, step, name, item string) string {
+		env := runtime.WithEnv(ctx, runtime.Env{Context: runtime.Context{DAGRunID: parent.ID}, Step: ir.Step{Name: step}})
+		return runtime.GenerateSubDAGRunIDForTarget(env, name, item, false)
+	}
+	middle := ir.NewDAGRunRef("middle", childID(root, "outer", "middle", "target"))
+	leaf := ir.NewDAGRunRef("leaf", childID(middle, "inner", "leaf", "target"))
+	middleSibling := childID(root, "outer", "middle", "sibling")
+	leafSibling := childID(middle, "inner", "leaf", "sibling")
 
 	save := func(run, parent ir.DAGRunRef, nodes ...*ir.Node) dagrun.Attempt {
 		t.Helper()
@@ -544,9 +550,9 @@ func TestNestedChildRetry(t *testing.T) {
 	}
 	fanout := func(name string, target ir.DAGRunRef, sibling string) *ir.Node {
 		return &ir.Node{
-			Step:    ir.Step{Name: name, SubDAG: &ir.SubDAG{Name: target.Name}, Parallel: &ir.ParallelConfig{}},
+			Step:    ir.Step{Name: name, SubDAG: &ir.SubDAG{Name: target.Name}, Parallel: &ir.ParallelConfig{Variable: "sibling,target"}},
 			Status:  ir.NodeFailed,
-			SubRuns: []ir.SubDAGRun{{DAGRunID: sibling, DAGName: target.Name}, {DAGRunID: target.ID, DAGName: target.Name}},
+			SubRuns: []ir.SubDAGRun{{DAGRunID: sibling, DAGName: target.Name, Params: "sibling"}, {DAGRunID: target.ID, DAGName: target.Name, Params: "target"}},
 		}
 	}
 
@@ -558,8 +564,8 @@ func TestNestedChildRetry(t *testing.T) {
 		Status:          ir.NodeSucceeded,
 		SubRunsRepeated: []ir.SubDAGRun{{DAGRunID: repeated.ID, DAGName: repeated.Name}},
 	}
-	rootAttempt := save(root, ir.DAGRunRef{}, fanout("outer", middle, "middle-sibling"), step("root-join", "outer"), pending, repeat)
-	middleAttempt := save(middle, root, fanout("inner", leaf, "leaf-sibling"), step("middle-join", "inner"))
+	rootAttempt := save(root, ir.DAGRunRef{}, fanout("outer", middle, middleSibling), step("root-join", "outer"), pending, repeat)
+	middleAttempt := save(middle, root, fanout("inner", leaf, leafSibling), step("middle-join", "inner"))
 	leafAttempt := save(leaf, middle, step("build"), step("independent"), step("publish", "build", "independent"), step("notify", "publish"))
 	save(repeated, root, step("build"))
 	save(ir.NewDAGRunRef("leaf", "unrelated-leaf"), middle, step("build"))
@@ -594,8 +600,8 @@ func TestNestedChildRetry(t *testing.T) {
 		runID                    string
 		rerun, preserved, reused []any
 	}{
-		{root.ID, []any{"outer"}, []any{"root-join", "repeat"}, []any{"middle-sibling"}},
-		{middle.ID, []any{"inner"}, []any{"middle-join"}, []any{"leaf-sibling"}},
+		{root.ID, []any{"outer"}, []any{"root-join", "repeat"}, []any{middleSibling}},
+		{middle.ID, []any{"inner"}, []any{"middle-join"}, []any{leafSibling}},
 		{leaf.ID, []any{"build", "publish", "notify"}, []any{"independent"}, []any{}},
 	} {
 		level := levels[i].(map[string]any)
@@ -700,8 +706,12 @@ func TestNestedChildRetry(t *testing.T) {
 	}, path)
 
 	// The original whole-run retry contract still dispatches without a path.
-	result = callTool(t, ctx, session, toolExecute, map[string]any{"action": "retry", "name": root.Name, "dagRunId": root.ID})
+	result = callTool(t, ctx, session, toolExecute, map[string]any{"action": "retry", "name": root.Name, "dagRunId": "latest"})
 	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	submitted := structuredMap(t, result)
+	require.Equal(t, root.ID, submitted["dagRunId"])
+	require.Equal(t, runURI(root.Name, root.ID), submitted["runUri"])
+	require.Equal(t, runLogsURI(root.Name, root.ID), submitted["logsUri"])
 	require.Len(t, dispatches.tasks, 2)
 	require.Empty(t, dispatches.tasks[1].RetryPath)
 	require.Empty(t, dispatches.tasks[1].Step)
@@ -771,20 +781,14 @@ func TestWaitWithOlderCoordinator(t *testing.T) {
 			require.Equal(t, coordinator.tasks[0].AttemptID, target.AttemptID)
 			write(target.AttemptID, ir.Succeeded, true)
 			if superseded {
-				write("other-retry", ir.Succeeded, true)
+				write("other-retry", ir.Failed, true)
 			}
 			service := &Service{api: api, watchPollInterval: 10 * time.Millisecond}
 			out := map[string]any{}
 			message := service.waitForRun(ctx, input, runID, target, out)
-			if superseded {
-				require.Equal(t, false, out["completed"])
-				require.NotContains(t, out, "status")
-				require.NotContains(t, out, "run")
-				require.Contains(t, message, "within 1s")
-			} else {
-				require.Equal(t, true, out["completed"], "%v", out)
-				require.Contains(t, message, "finished")
-			}
+			require.Equal(t, true, out["completed"], "%v", out)
+			require.Equal(t, daguapi.StatusLabelSucceeded, out["statusLabel"])
+			require.Contains(t, message, "finished")
 		})
 	}
 }
@@ -2783,8 +2787,21 @@ func TestDirectWaitDoesNotObserveLaterQueuedExecution(t *testing.T) {
 	require.Equal(t, false, directOut["completed"])
 	require.NotContains(t, directOut, "status")
 	require.NotContains(t, directOut, "run")
+	attempt, err := repo.FindAttempt(ctx, ref)
+	require.NoError(t, err)
+	outputs := runOutputs(attempt.ID(), map[string]string{"result": "old"})
+	outputs.Metadata.DAGRunID = ref.ID
+	require.NoError(t, attempt.WriteOutputs(ctx, outputs))
 	queuedOut := map[string]any{}
 	svc.waitForRun(ctx, whole, ref.ID, b, queuedOut)
+	run := queuedOut["run"].(map[string]any)
+	require.NotContains(t, run, "outputs")
+	require.Contains(t, run, "outputsError")
+	outputs.Metadata.QueuedAt = b.QueuedAt
+	outputs.Outputs["result"] = "current"
+	require.NoError(t, attempt.WriteOutputs(ctx, outputs))
+	svc.waitForRun(ctx, whole, ref.ID, b, queuedOut)
+	require.Equal(t, outputs.Outputs, queuedOut["run"].(map[string]any)["outputs"])
 	require.Equal(t, true, queuedOut["completed"])
 	require.Equal(t, daguapi.StatusLabelSucceeded, queuedOut["statusLabel"])
 }

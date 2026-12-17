@@ -924,20 +924,11 @@ func derefWarnings(warnings *[]string) []string {
 	return *warnings
 }
 
-func (svc *Service) retryDAGRun(ctx context.Context, input executeInput) error {
+func (svc *Service) retryDAGRun(ctx context.Context, input executeInput) (string, error) {
 	if err := requireIncludeDownstreamStep(input); err != nil {
-		return err
+		return "", err
 	}
-	resp, err := svc.apiIn(ctx).RetryDAGRun(ctx, retryDAGRunRequest(input))
-	if err != nil {
-		return err
-	}
-	switch resp.(type) {
-	case daguapi.RetryDAGRun200Response, *daguapi.RetryDAGRun200Response:
-		return nil
-	default:
-		return fmt.Errorf("unexpected retry DAG-run response %T", resp)
-	}
+	return svc.apiIn(ctx).SubmitRetry(ctx, retryDAGRunRequest(input))
 }
 
 func retryDAGRunRequest(input executeInput) daguapi.RetryDAGRunRequestObject {

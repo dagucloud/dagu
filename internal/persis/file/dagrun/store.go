@@ -314,20 +314,20 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	if err != nil {
 		return nil, false, fmt.Errorf("encode status: %w", err)
 	}
-	if bytes.Equal(unchanged, mutated) {
-		// The stored status already is the requested one: report the swap,
-		// but leave the file as it was.
+	// Mutate may wait on side effects, such as a queue publication, past
+	// the lock's stale threshold. Both a write and an AfterWrite callback
+	// require ownership, even when the status itself needs no rewrite.
+	same := bytes.Equal(unchanged, mutated)
+	if !same || req.AfterWrite != nil {
+		if err := root.Heartbeat(ctx); err != nil {
+			return nil, false, fmt.Errorf("lock for dag-run %s was lost before committing the swap: %w", dagRun.ID, err)
+		}
+	}
+	if same {
 		if req.AfterWrite != nil {
 			req.AfterWrite(status)
 		}
 		return status, true, nil
-	}
-	// Mutate may wait on side effects, such as a queue publication, and nothing
-	// renews the lock meanwhile. Past the stale threshold a contender can take
-	// the lock and write a newer status, which this snapshot would overwrite.
-	// Renewing first fails once ownership is lost and restarts the lease.
-	if err := root.Heartbeat(ctx); err != nil {
-		return nil, false, fmt.Errorf("lock for dag-run %s was lost before the status write: %w", dagRun.ID, err)
 	}
 
 	// Open only once there is a status to write: Close compacts the file, and

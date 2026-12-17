@@ -1668,7 +1668,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	)
 
 	// Collect and write step outputs BEFORE finalizing status (per spec)
-	if dagOutputs := a.buildOutputs(ctx, finishedStatus.Status); dagOutputs != nil {
+	if dagOutputs := a.buildOutputs(ctx, &finishedStatus); dagOutputs != nil {
 		if err := attempt.RecordOutputs(ctx, dagOutputs); err != nil {
 			logger.Error(ctx, "Failed to write outputs", tag.Error(err))
 		}
@@ -1859,7 +1859,7 @@ func (a *Agent) collectOutputs(ctx context.Context) map[string]string {
 
 // buildOutputs creates the full DAGRunOutputs structure with metadata.
 // Returns nil if no outputs were collected.
-func (a *Agent) buildOutputs(ctx context.Context, finalStatus ir.Status) *ir.DAGRunOutputs {
+func (a *Agent) buildOutputs(ctx context.Context, finalStatus *ir.DAGRunStatus) *ir.DAGRunOutputs {
 	outputs := a.collectOutputs(ctx)
 
 	if len(outputs) == 0 {
@@ -1900,7 +1900,8 @@ func (a *Agent) buildOutputs(ctx context.Context, finalStatus ir.Status) *ir.DAG
 			DAGName:     a.dag.Name,
 			DAGRunID:    a.dagRunID,
 			AttemptID:   a.dagRunAttemptID,
-			Status:      finalStatus.String(),
+			QueuedAt:    finalStatus.RetryExecution().QueuedAt,
+			Status:      finalStatus.Status.String(),
 			CompletedAt: stringutil.FormatTime(time.Now()),
 			Params:      paramsJSON,
 		},
