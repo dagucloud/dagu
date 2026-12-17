@@ -233,7 +233,7 @@ steps:
 	startFleet(t, f, fleetNode{name: "web01", label: "role=web"})
 
 	// A start sends the base config with the run, as the CLI and API do.
-	_, err := f.dispatchDirect(executor.WithBaseConfig(baseConfig, nil))
+	_, err := f.dispatchDirect(executor.WithBaseConfig(baseConfig))
 	require.NoError(t, err)
 	f.waitForStatus(ir.Succeeded, executionStatusTimeout())
 	require.Equal(t, []string{"handled child web01", "handled parent web01"}, journalLines(t, journal))

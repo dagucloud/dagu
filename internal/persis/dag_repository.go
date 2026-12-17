@@ -37,9 +37,6 @@ func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 	if len(r.options.BaseConfigFallback) > 0 {
 		loadOpts = append(loadOpts, spec.WithBaseConfigFallback(r.options.BaseConfigFallback...))
 	}
-	if r.options.WorkspaceBaseConfigDir != "" {
-		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(r.options.WorkspaceBaseConfigDir))
-	}
 	if r.options.DAGsDir != "" {
 		loadOpts = append(loadOpts, spec.WithDAGsDir(r.options.DAGsDir))
 	}

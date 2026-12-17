@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 const waitFor = 10 * time.Second
@@ -204,7 +205,7 @@ func TestNoModelsURL(t *testing.T) {
 	r := f.reader(t, fetcher)
 	// openai lists its models under openai-responses, which this one lacks.
 	chatOnly, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "chat-only", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: project.DefaultName, Name: "chat-only", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "openai", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolOpenAIChat: {Origin: "https://api.openai.com", Auth: connection.AuthBearer},
 		}},
@@ -242,7 +243,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	f.store = s
 	f.conn, err = s.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: project.DefaultName, Name: "main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},

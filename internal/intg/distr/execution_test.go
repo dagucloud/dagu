@@ -277,8 +277,6 @@ func TestExecution_RemoteProfile(t *testing.T) {
 
 	f := newTestFixture(t, fmt.Sprintf(`
 name: shared-nothing-profile
-labels:
-  - workspace=ops
 worker_selector:
   test: "true"
 secrets:
@@ -305,15 +303,7 @@ steps:
 	require.NoError(t, err)
 	_, err = manager.SetSecret(f.coord.Context, global, "GLOBAL_SECRET", "global-secret", "test")
 	require.NoError(t, err)
-
-	workspaceRef, err := profilepkg.WorkspaceInheritedRef("ops")
-	require.NoError(t, err)
-	workspaceDefaults, err := profilepkg.NewInherited(workspaceRef, profilepkg.InheritedCreateInput{}, now)
-	require.NoError(t, err)
-	require.NoError(t, profileStore.Create(f.coord.Context, workspaceDefaults))
-	_, err = manager.SetVariable(f.coord.Context, workspaceDefaults, "WORKSPACE_ONLY", "workspace", "test")
-	require.NoError(t, err)
-	_, err = manager.SetVariable(f.coord.Context, workspaceDefaults, "SHARED", "workspace", "test")
+	_, err = manager.SetVariable(f.coord.Context, global, "SHARED", "global", "test")
 	require.NoError(t, err)
 
 	prof, err := profilepkg.New(profilepkg.CreateInput{Name: "prod"}, now)
@@ -327,7 +317,7 @@ steps:
 	require.NoError(t, err)
 
 	direct, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace: "ops", Ref: "prod/direct", ProviderType: secretpkg.ProviderDaguManaged,
+		Ref: "prod/direct", ProviderType: secretpkg.ProviderDaguManaged,
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, secretStore.Create(f.coord.Context, direct, &secretpkg.WriteValueInput{
@@ -343,7 +333,6 @@ steps:
 	require.ElementsMatch(t, []ir.RuntimeProfileEntry{
 		{Key: "GLOBAL_ONLY", Kind: "variable"},
 		{Key: "GLOBAL_SECRET", Kind: "secret"},
-		{Key: "WORKSPACE_ONLY", Kind: "variable"},
 		{Key: "SHARED", Kind: "variable"},
 		{Key: "SELECTED_ONLY", Kind: "variable"},
 		{Key: "SELECTED_SECRET", Kind: "secret"},
@@ -361,7 +350,6 @@ func sharedNothingProfileCommand() string {
 		return test.JoinLines(
 			"if ($env:GLOBAL_ONLY -ne 'global') { throw 'bad global default' }",
 			"if ($env:GLOBAL_SECRET -ne 'global-secret') { throw 'bad global secret' }",
-			"if ($env:WORKSPACE_ONLY -ne 'workspace') { throw 'bad workspace default' }",
 			"if ($env:SELECTED_ONLY -ne 'selected') { throw 'bad selected profile' }",
 			"if ($env:SELECTED_SECRET -ne 'selected-secret') { throw 'bad selected secret' }",
 			"if ($env:SHARED -ne 'selected') { throw 'bad profile precedence' }",
@@ -371,7 +359,6 @@ func sharedNothingProfileCommand() string {
 	return test.JoinLines(
 		`test "$GLOBAL_ONLY" = "global"`,
 		`test "$GLOBAL_SECRET" = "global-secret"`,
-		`test "$WORKSPACE_ONLY" = "workspace"`,
 		`test "$SELECTED_ONLY" = "selected"`,
 		`test "$SELECTED_SECRET" = "selected-secret"`,
 		`test "$SHARED" = "selected"`,
@@ -384,8 +371,6 @@ func TestExecution_LocalChild(t *testing.T) {
 
 	f := newTestFixture(t, `
 name: shared-nothing-parent
-labels:
-  - workspace=ops
 worker_selector:
   test: "true"
 steps:
@@ -400,8 +385,6 @@ steps:
 
 	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "shared-nothing-external", []byte(fmt.Sprintf(`
 name: shared-nothing-external
-labels:
-  - workspace=child-ops
 worker_selector: local
 steps:
   - name: child
@@ -411,8 +394,6 @@ steps:
 
 ---
 name: shared-nothing-child
-labels:
-  - workspace=child-ops
 worker_selector: local
 secrets:
   - name: CHILD_SECRET
@@ -434,7 +415,7 @@ steps:
 	require.NotNil(t, secretStore)
 	now := time.Now().UTC()
 	childSecret, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace: "child-ops", Ref: "prod/child", ProviderType: secretpkg.ProviderDaguManaged,
+		Ref: "prod/child", ProviderType: secretpkg.ProviderDaguManaged,
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, secretStore.Create(f.coord.Context, childSecret, &secretpkg.WriteValueInput{
@@ -867,9 +848,9 @@ steps:
 	})
 }
 
-// With projects on, the coordinator stores the log and artifact paths of a
-// worker's run relative to its directories, and they still name the files
-// the worker sent.
+// The coordinator stores the log and artifact paths of a worker's run
+// relative to its directories, and they still name the files the worker
+// sent.
 func TestExecution_RunPathsWithProjects(t *testing.T) {
 	parallelUnlessWindows(t)
 
@@ -888,9 +869,7 @@ steps:
 `+artifactStepShellYAML()+`    command: |
 `+indentYAMLBlock(artifactWriteCommand(artifact, false), 6)+`
     depends: [echo]
-`, withLogPersistence(), withArtifactPersistence(), withConfigMutator(func(c *config.Config) {
-		c.ProjectsEnabled = true
-	}))
+`, withLogPersistence(), withArtifactPersistence())
 	defer f.cleanup()
 
 	require.NoError(t, f.enqueue())

@@ -57,20 +57,13 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  // A connection's name is unique only in its workspace, so both crumbs
-  // keep it.
-  it('shows a connection by its name and workspace', () => {
+  it('shows a connection by its name', () => {
     expect(
-      getBreadcrumbItems(
-        '/connections/work-google',
-        undefined,
-        '?workspace=ops',
-        true
-      )
+      getBreadcrumbItems('/connections/work-google', undefined, '', true)
     ).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Connections', to: '/connections?workspace=ops' },
-      { label: 'work-google', to: '/connections/work-google?workspace=ops' },
+      { label: 'Connections', to: '/connections' },
+      { label: 'work-google', to: '/connections/work-google' },
     ]);
   });
 
@@ -82,25 +75,15 @@ describe('getBreadcrumbItems', () => {
   });
 
   it('places the projects page under administration', () => {
-    expect(getBreadcrumbItems('/projects', undefined, '', false, true)).toEqual(
-      [
-        { label: 'Home', to: '/home' },
-        { label: 'Administration', to: '/administration' },
-        { label: 'Projects', to: '/projects' },
-      ]
-    );
+    expect(getBreadcrumbItems('/projects')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Projects', to: '/projects' },
+    ]);
   });
 
   it('places the migration report under the projects page', () => {
-    expect(
-      getBreadcrumbItems(
-        '/projects/migration-report',
-        undefined,
-        '',
-        false,
-        true
-      )
-    ).toEqual([
+    expect(getBreadcrumbItems('/projects/migration-report')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Administration', to: '/administration' },
       { label: 'Projects', to: '/projects' },
@@ -112,7 +95,7 @@ describe('getBreadcrumbItems', () => {
   // no link to it.
   it('leaves administration out for a user who is not an admin', () => {
     expect(
-      getBreadcrumbItems('/api-keys', undefined, '', false, true, false)
+      getBreadcrumbItems('/api-keys', undefined, '', false, false)
     ).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'API Keys', to: '/api-keys' },
@@ -127,37 +110,18 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  it('shows the projects page as not found while projects are off', () => {
-    expect(getBreadcrumbItems('/projects')).toEqual([
-      { label: 'Home', to: '/home' },
-      { label: 'Page not found', to: '/projects' },
-    ]);
-  });
-
   // Git sync lies under Resources, which has no page of its own.
   it('shows Git sync outside administration', () => {
-    expect(getBreadcrumbItems('/git-sync', undefined, '', false, true)).toEqual(
-      [
-        { label: 'Home', to: '/home' },
-        { label: 'Git Sync', to: '/git-sync' },
-      ]
-    );
+    expect(getBreadcrumbItems('/git-sync')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Git Sync', to: '/git-sync' },
+    ]);
   });
-
   it('places a library DAG under the library', () => {
-    expect(
-      getBreadcrumbItems('/library/daily%20etl', undefined, '', false, true)
-    ).toEqual([
+    expect(getBreadcrumbItems('/library/daily%20etl')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Library', to: '/library' },
       { label: 'daily etl', to: '/library/daily%20etl' },
-    ]);
-  });
-
-  it('shows the library as not found while projects are off', () => {
-    expect(getBreadcrumbItems('/library/etl')).toEqual([
-      { label: 'Home', to: '/home' },
-      { label: 'Page not found', to: '/library/etl' },
     ]);
   });
 
@@ -171,7 +135,6 @@ describe('getBreadcrumbItems', () => {
       { label: 'pdf', to: '/skills/pdf?project=team' },
     ]);
   });
-
   it('keeps an unknown segment as its path name', () => {
     const items = getBreadcrumbItems('/dags/etl/some-page');
     expect(last(items.map((item) => item.label))).toBe('Some Page');

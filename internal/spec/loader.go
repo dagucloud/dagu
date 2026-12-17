@@ -20,7 +20,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec/types"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/goccy/go-yaml"
@@ -63,14 +62,6 @@ func WithBaseConfigFallback(files ...string) LoadOption {
 func WithBaseConfigContent(content []byte) LoadOption {
 	return func(o *buildOpts) {
 		o.BaseConfigContent = content
-	}
-}
-
-// WithWorkspaceBaseConfigDir sets the directory containing workspace base configs.
-// Named workspace DAGs inherit <dir>/<workspace>/base.yaml after the global base config.
-func WithWorkspaceBaseConfigDir(dir string) LoadOption {
-	return func(o *buildOpts) {
-		o.WorkspaceBaseConfigDir = dir
 	}
 }
 
@@ -630,37 +621,16 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		return nil, err
 	}
 
-	fileBase := base
-	fileWorkspace := ""
-	if len(docs) > 0 {
-		fileWorkspace = workspaceNameFromDocument(docs[0].data)
-		fileBase, err = loadEffectiveBaseDefinition(ctx.opts, docs[0].data, base)
-		if err != nil {
-			return nil, documentError(docs, docs[0].index, err)
-		}
-	}
-
 	ctx.skillLoads = &skillLoads{}
 	dags := make([]*ir.DAG, 0, len(docs))
 	for _, doc := range docs {
-		docBase := fileBase
-		baseWorkspace := fileWorkspace
-		if name := workspaceNameFromDocument(doc.data); doc.index != 0 && name != "" {
-			baseWorkspace = name
-			docBase, err = loadEffectiveBaseDefinition(ctx.opts, doc.data, base)
-			if err != nil {
-				return nil, documentError(docs, doc.index, err)
-			}
-		}
-
-		dag, err := processDAGDocument(buildDocumentContext(ctx, doc.index), doc.data, docBase, filePath, data)
+		dag, err := processDAGDocument(buildDocumentContext(ctx, doc.index), doc.data, base, filePath, data)
 		if err == nil && ctx.opts.Has(buildFlagGivenSkills) && !ctx.opts.Has(buildFlagSkipSkillRead) {
 			err = checkGivenSkills(dag, ctx.opts.Skills)
 		}
 		if err != nil {
 			return nil, documentError(docs, doc.index, err)
 		}
-		dag.BaseConfigWorkspace = &baseWorkspace
 		dags = append(dags, dag)
 	}
 	if err := validateUniqueNames(dags); err != nil {
@@ -840,117 +810,6 @@ func processDAGDocument(
 		return nil, err
 	}
 	return dag, nil
-}
-
-// loadEffectiveBaseDefinition returns the base definition that applies to a document.
-// Embedded base configs are already effective for distributed workers, so local
-// workspace config files are only considered when loading from filesystem state.
-func loadEffectiveBaseDefinition(opts buildOpts, doc map[string]any, base *baseDefinition) (*baseDefinition, error) {
-	override, err := readWorkspaceBaseDefinitionData(opts, doc)
-	if err != nil {
-		return nil, err
-	}
-	if override == nil || len(override.raw) == 0 {
-		return base, nil
-	}
-	return mergeBaseDefinitionData(base, override)
-}
-
-// readWorkspaceBaseDefinitionData returns the base source for a named workspace DAG.
-func readWorkspaceBaseDefinitionData(opts buildOpts, doc map[string]any) (*baseConfigSource, error) {
-	if opts.WorkspaceBaseConfigDir == "" || len(opts.BaseConfigContent) > 0 {
-		return nil, nil
-	}
-
-	workspaceName := workspaceNameFromDocument(doc)
-	if workspaceName == "" {
-		return nil, nil
-	}
-
-	source, err := baseConfigFiles.load(filepath.Join(opts.WorkspaceBaseConfigDir, workspaceName, workspace.BaseConfigFileName), fileutil.ReadFile)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("failed to read workspace base config %q: %w", workspaceName, err)
-	}
-	return source, nil
-}
-
-func workspaceNameFromDocument(doc map[string]any) string {
-	for _, key := range []string{"labels", "tags"} {
-		labels, ok := labelsValueFromRaw(doc[key])
-		if !ok {
-			continue
-		}
-
-		var workspaceName string
-		for _, entry := range labels.Entries() {
-			labelKey := strings.ToLower(strings.TrimSpace(entry.Key()))
-			if labelKey != "workspace" {
-				continue
-			}
-
-			value := strings.TrimSpace(entry.Value())
-			if err := workspace.ValidateName(value); err != nil {
-				return ""
-			}
-			if workspaceName != "" && !strings.EqualFold(workspaceName, value) {
-				return ""
-			}
-			workspaceName = value
-		}
-		if workspaceName != "" {
-			return workspaceName
-		}
-	}
-	return ""
-}
-
-func labelsValueFromRaw(raw any) (types.LabelsValue, bool) {
-	if raw == nil {
-		return types.LabelsValue{}, false
-	}
-
-	data, err := yaml.Marshal(raw)
-	if err != nil {
-		return types.LabelsValue{}, false
-	}
-
-	var labels types.LabelsValue
-	if err := yaml.Unmarshal(data, &labels); err != nil {
-		return types.LabelsValue{}, false
-	}
-	if labels.IsZero() {
-		return types.LabelsValue{}, false
-	}
-	return labels, true
-}
-
-func mergeBaseDefinitionData(base *baseDefinition, override *baseConfigSource) (*baseDefinition, error) {
-	if base == nil {
-		return override.decode("workspace base config")
-	}
-	if override.err != nil {
-		return nil, fmt.Errorf("failed to unmarshal workspace base config: %w", override.err)
-	}
-
-	mergedMap, err := mergeDefinitionMaps(base.source.values, override.values)
-	if err != nil {
-		return nil, err
-	}
-	def, err := decode(mergedMap)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode merged base config: %w", err)
-	}
-	mergedRaw, err := yaml.Marshal(mergedMap)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal merged base config: %w", err)
-	}
-	return &baseDefinition{
-		definition: def,
-		source:     &baseConfigSource{raw: mergedRaw, values: mergedMap},
-	}, nil
 }
 
 func mergeDefinitionMaps(base, override map[string]any) (map[string]any, error) {

@@ -163,7 +163,6 @@ export const WorkflowWorkspace = memo(function WorkflowWorkspace({
   fileName,
   dagData,
   refreshDag,
-  workspaceName,
   legacyHistoryIdx,
   standaloneRun = null,
 }: WorkflowWorkspaceProps) {
@@ -178,7 +177,6 @@ export const WorkflowWorkspace = memo(function WorkflowWorkspace({
         fileName={fileName}
         dagData={dagData}
         refreshDag={refreshDag}
-        workspaceName={workspaceName}
         standaloneRun={standaloneRun}
       >
         <DockProvider>
@@ -195,7 +193,6 @@ export const WorkflowWorkspace = memo(function WorkflowWorkspace({
                             <WorkflowBar
                               fileName={fileName}
                               dagData={dagData}
-                              workspaceName={workspaceName}
                             />
                           }
                           main={
@@ -207,7 +204,6 @@ export const WorkflowWorkspace = memo(function WorkflowWorkspace({
                                 <WorkspaceCanvas
                                   fileName={fileName}
                                   dagData={dagData}
-                                  workspaceName={workspaceName}
                                 />
                               </StepLinksHost>
                             </div>

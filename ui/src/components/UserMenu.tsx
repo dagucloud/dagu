@@ -77,9 +77,11 @@ export function UserMenu({ isCollapsed = false }: UserMenuProps) {
           <DropdownMenuLabel className="font-normal">
             <div className="flex flex-col space-y-1">
               <p className="text-sm font-medium">{user.username}</p>
-              <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize w-fit">
-                {user.role}
-              </span>
+              {user.role && (
+                <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize w-fit">
+                  {user.role}
+                </span>
+              )}
             </div>
           </DropdownMenuLabel>
           {!isDesktopSession() && (

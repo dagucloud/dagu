@@ -19,8 +19,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// newProjectGateHandler returns a handler with projects on that serves
-// project weather, and dispatches a weather task with dispatch.
+// newProjectGateHandler returns a handler that serves project weather, and
+// dispatches a weather task with dispatch.
 func newProjectGateHandler(t *testing.T) (*Handler, func(dagRunID string) error) {
 	t.Helper()
 	registerCommandExecutorCapsForCoordinatorTest()
@@ -64,7 +64,7 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	require.NoError(t, err)
 	err = dispatchTask("run-1")
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-	assert.Contains(t, err.Error(), "no matching worker has projects on: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
+	assert.Contains(t, err.Error(), "no matching worker supports projects: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
 
 	_, err = h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Projects: true})
 	require.NoError(t, err)

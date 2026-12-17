@@ -29,7 +29,7 @@ func startBrowserReaper(ctx context.Context, dataDir string, runs func(name stri
 // its library DAGs when library is set: defaults for the default project's
 // own runs and for a record that names none, and the stores that projects
 // holds for any other. It returns nil for a project whose stores projects
-// does not hold; projects is nil while projects are off.
+// does not hold.
 func runRepositoryOf(defaults *persis.DAGRunRepository, projects *file.ProjectStoreCache) func(string, bool) *persis.DAGRunRepository {
 	return func(name string, library bool) *persis.DAGRunRepository {
 		isDefault := name == "" || strings.EqualFold(name, project.DefaultName)

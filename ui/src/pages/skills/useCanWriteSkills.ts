@@ -5,13 +5,12 @@ import { UserRole } from '@/api/v1/schema';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useProjectRole } from '@/contexts/ProjectContext';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 
 /**
  * Whether the user may change the skills of the project that requests here
  * address, as the server decides: the DAG write permission and the developer
- * role in that project, or the global role while projects are off. A
- * workspace grant does not count: skills belong to a project.
+ * role in that project.
  */
 export function useCanWriteSkills(): boolean {
   const config = useConfig();

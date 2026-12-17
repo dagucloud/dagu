@@ -357,7 +357,6 @@ func (e *Engine) loadYAML(ctx context.Context, data []byte, opts RunOptions) (*i
 func (e *Engine) loadOptions(opts RunOptions) []spec.LoadOption {
 	loadOpts := []spec.LoadOption{
 		spec.WithBaseConfig(e.cfg.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(e.cfg.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(e.cfg.Paths.DAGsDir),
 	}
 	if opts.Name != "" {
@@ -474,7 +473,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			NoReuse:                  opts.NoReuse,
 			SecretStore:              stores.SecretStore,
 			SecretReferenceResolver:  stores.secretResolver,
-			ConnectionChecker:        stores.connectionChecker,
+			ConnectionChecker:        stores.connectionCheckerOf(dag),
 			ProfileStore:             stores.ProfileStore,
 			ProfileResolver:          stores.profileResolver,
 			ServiceRegistry:          e.serviceRegistry,
@@ -536,7 +535,7 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 		return nil, err
 	}
 	taskOpts := []runtimeexec.TaskOption{
-		runtimeexec.WithBaseConfig(runtimeexec.ResolveBaseConfig(dag.BaseConfigData, e.cfg.Paths.BaseConfig), dag.BaseConfigWorkspace),
+		runtimeexec.WithBaseConfig(runtimeexec.ResolveBaseConfig(dag.BaseConfigData, e.cfg.Paths.BaseConfig)),
 		runtimeexec.WithTriggerType(ir.TriggerTypeManual),
 		runtimeexec.WithSkills(ir.SkillEntries(dag)),
 	}
@@ -731,19 +730,18 @@ func (e *Engine) runtimeStores(ctx context.Context) RuntimeStores {
 	}
 	switch {
 	case !e.cfg.ConnectionsEnabled:
-		stores.connectionChecker = rtagent.NewDisabledConnectionChecker()
+		disabled := rtagent.NewDisabledConnectionChecker()
+		stores.connectionChecker = func(*ir.DAG) rtagent.ConnectionChecker { return disabled }
 	case stores.OpenConnectionStore != nil:
-		// The embedded engine has no event store, so its status changes
-		// record no event, as its runs record none.
-		stores.connectionChecker = rtagent.NewStoreConnectionChecker(stores.OpenConnectionStore, stores.ConnectionLocks, stores.ConnectionCatalogLocks, nil)
+		stores.connectionChecker = func(dag *ir.DAG) rtagent.ConnectionChecker {
+			return newV2ConnectionChecker(dag, stores.OpenConnectionStore, stores.ConnectionLocks, stores.ConnectionCatalogLocks)
+		}
 	}
-	if e.cfg.ProjectsEnabled {
-		if stores.SecretStore != nil {
-			stores.secretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
-		}
-		if stores.ProfileStore != nil {
-			stores.profileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
-		}
+	if stores.SecretStore != nil {
+		stores.secretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
+	}
+	if stores.ProfileStore != nil {
+		stores.profileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
 	}
 	return stores
 }

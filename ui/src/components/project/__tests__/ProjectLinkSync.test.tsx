@@ -46,8 +46,7 @@ function location(): string {
 function renderLink(path: string, state?: unknown, selected = 'default') {
   const selectProject = vi.fn();
   const value: ProjectContextValue = {
-    enabled: true,
-    projects: [DEFAULT, INFRA],
+    projects: selected ? [DEFAULT, INFRA] : [],
     loaded: true,
     error: null,
     project: selected,
@@ -152,5 +151,15 @@ describe('ProjectLinkSync', () => {
   it('leaves the address of a list page as it is', () => {
     renderLink('/dags?view=all&labels=nightly');
     expect(location()).toBe('/dags?view=all&labels=nightly');
+  });
+
+  it('ignores a link on a node that lists no projects', () => {
+    const { selectProject } = renderLink(
+      '/dags/etl?project=infra',
+      undefined,
+      ''
+    );
+    expect(selectProject).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
   });
 });

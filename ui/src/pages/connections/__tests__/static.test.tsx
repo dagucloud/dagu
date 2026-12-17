@@ -97,7 +97,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 function staticConnection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'tracker',
-    workspace: 'ops',
+    project: 'default',
     provider: ConnectionProviderName.mcp,
     app: '',
     grant: ConnectionGrant.static,
@@ -140,7 +140,6 @@ function renderAt(path: string) {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaces: [{ id: 'w1', name: 'ops' }],
           } as never
         }
       >
@@ -167,7 +166,7 @@ async function fill(
 
 /** Opens the MCP wizard and fills the name and URL. */
 async function startWizard(user: ReturnType<typeof userEvent.setup>) {
-  renderAt('/connections?workspace=ops');
+  renderAt('/connections');
   await user.click(
     await screen.findByRole('button', { name: 'New connection' })
   );
@@ -362,7 +361,7 @@ describe('static MCP connections list', () => {
         }),
       ],
     });
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
 
     const row = async (name: string) =>
       (await screen.findByRole('link', { name })).closest('tr')!;
@@ -403,7 +402,7 @@ describe('static MCP connection page', () => {
       });
       return new ApiFailure(409, { code: 'conflict', message: refusal });
     };
-    renderAt('/connections/tracker?workspace=ops');
+    renderAt('/connections/tracker');
 
     await user.click(
       await screen.findByRole('button', { name: 'Rotate credentials' })
@@ -431,7 +430,7 @@ describe('static MCP connection page', () => {
       return record;
     };
     mocks.routes['GET /connections/{name}/tools'] = () => tools('search');
-    renderAt('/connections/tracker?workspace=ops');
+    renderAt('/connections/tracker');
 
     expect(await screen.findByText('Credential rejected')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
@@ -476,7 +475,7 @@ describe('static MCP connection page', () => {
     mocks.routes['GET /connections/{name}'] = () =>
       staticConnection({ status: ConnectionStatus.broken });
     mocks.routes['PATCH /connections/{name}'] = () => staticConnection();
-    renderAt('/connections/tracker?workspace=ops');
+    renderAt('/connections/tracker');
 
     await user.click(
       await screen.findByRole('button', { name: 'Rotate credentials' })
@@ -517,7 +516,7 @@ describe('static MCP connection page', () => {
       });
       return new ApiFailure(409, { code: 'conflict', message: refusal });
     };
-    renderAt('/connections/tracker?workspace=ops');
+    renderAt('/connections/tracker');
 
     await user.click(await screen.findByRole('button', { name: 'Test' }));
 

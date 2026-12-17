@@ -121,7 +121,7 @@ func (s *staticServer) host() string { return strings.TrimPrefix(s.srv.URL, "htt
 
 func (f *connectionsFixture) createStatic(ctx context.Context, body *apigen.CreateConnectionRequest) (apigen.Connection, error) {
 	body.Grant = new(apigen.CreateConnectionRequestGrantStatic)
-	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: body})
+	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Body: body})
 	if err := expectResponse[apigen.CreateConnection201JSONResponse](resp, err); err != nil {
 		return apigen.Connection{}, err
 	}
@@ -164,10 +164,10 @@ func TestCreateStaticConnection(t *testing.T) {
 	require.NotNil(t, cred)
 	assert.Equal(t, srv.srv.URL+testStaticPath, cred.Resource)
 
-	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs"})
 	require.NoError(t, err)
 	assert.Equal(t, created, apigen.Connection(got.(apigen.GetConnection200JSONResponse)))
-	list, err := f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: new("ops")}})
+	list, err := f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{})
 	require.NoError(t, err)
 
 	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
@@ -215,12 +215,12 @@ func TestStaticConnectionRefusals(t *testing.T) {
 		_, err := f.createStatic(manager, body)
 		requireStatus(t, http.StatusBadRequest, err)
 		assertNoStaticSecret(t, err.Error())
-		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "docs"})
+		_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "docs"})
 		require.ErrorIs(t, err, connection.ErrNotFound, name)
 	}
 
 	// token and headers belong to the static grant alone.
-	resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: &apigen.CreateConnectionRequest{
+	resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{Body: &apigen.CreateConnectionRequest{
 		Name: "oauth", Resource: resource, Headers: key,
 	}})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CreateConnection201JSONResponse](resp, err))
@@ -286,7 +286,6 @@ func TestStaticConnectionRoutes(t *testing.T) {
 	srv := newStaticServer(t, listTool)
 	f := newConnectionsFixture(t)
 	manager := opsManager()
-	params := new("ops")
 
 	_, err := f.createStatic(manager, &apigen.CreateConnectionRequest{
 		Name: "docs", Resource: new(srv.srv.URL + testStaticPath), Token: new(testStaticToken),
@@ -294,16 +293,16 @@ func TestStaticConnectionRoutes(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{Headers: &map[string]string{"x-api-key": testStaticKey}})
 	require.NoError(t, err)
-	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "docs", Params: apigen.TestConnectionParams{Workspace: params}})
+	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "docs"})
 	require.NoError(t, expectResponse[apigen.TestConnection200JSONResponse](tested, err))
 	assert.Equal(t, []apigen.ConnectionProbe{{Service: "", Ok: true}}, tested.(apigen.TestConnection200JSONResponse).Services)
 	require.Equal(t, int64(9), srv.requests.Load())
 
-	_, err = f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: params}})
+	_, err = f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs"})
 	require.NoError(t, err)
-	_, err = f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: params}})
+	_, err = f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{})
 	require.NoError(t, err)
-	tools, err := f.api.ListConnectionTools(manager, apigen.ListConnectionToolsRequestObject{Name: "docs", Params: apigen.ListConnectionToolsParams{Workspace: params}})
+	tools, err := f.api.ListConnectionTools(manager, apigen.ListConnectionToolsRequestObject{Name: "docs"})
 	require.NoError(t, expectResponse[apigen.ListConnectionTools200JSONResponse](tools, err))
 	servers := tools.(apigen.ListConnectionTools200JSONResponse).Servers
 	require.Len(t, servers, 1)
@@ -311,12 +310,12 @@ func TestStaticConnectionRoutes(t *testing.T) {
 	require.Len(t, servers[0].Tools, 1)
 	assert.Equal(t, "search", servers[0].Tools[0].Name)
 	require.Equal(t, int64(12), srv.requests.Load())
-	stored, err := f.api.StoredConnectionTools(manager, "docs", params)
+	stored, err := f.api.StoredConnectionTools(manager, "docs")
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
 	assert.Equal(t, servers[0].Tools, stored[0].Tools)
 
-	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: params}})
+	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs"})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
 	assert.Equal(t, int64(12), srv.requests.Load())
 }
@@ -337,11 +336,10 @@ func TestStaticCatalogSummary(t *testing.T) {
 	})
 	f := newConnectionsFixture(t)
 	manager := opsManager()
-	params := new("ops")
 	summary := func(ctx context.Context) *apigen.ConnectionCatalogSummary {
 		t.Helper()
 		before := srv.requests.Load()
-		resp, err := f.api.ListConnections(ctx, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: params}})
+		resp, err := f.api.ListConnections(ctx, apigen.ListConnectionsRequestObject{})
 		require.NoError(t, err)
 		conns := resp.(apigen.ListConnections200JSONResponse).Connections
 		require.Len(t, conns, 1)
@@ -350,7 +348,7 @@ func TestStaticCatalogSummary(t *testing.T) {
 	}
 	listTools := func() apigen.ConnectionToolServer {
 		t.Helper()
-		resp, err := f.api.ListConnectionTools(manager, apigen.ListConnectionToolsRequestObject{Name: "docs", Params: apigen.ListConnectionToolsParams{Workspace: params}})
+		resp, err := f.api.ListConnectionTools(manager, apigen.ListConnectionToolsRequestObject{Name: "docs"})
 		require.NoError(t, expectResponse[apigen.ListConnectionTools200JSONResponse](resp, err))
 		return resp.(apigen.ListConnectionTools200JSONResponse).Servers[0]
 	}
@@ -438,9 +436,8 @@ func TestStaticServerTextNotKept(t *testing.T) {
 	})
 	f := newConnectionsFixture(t)
 	manager := logger.WithLogger(opsManager(), logger.NewLogger(logger.WithWriter(&logs), logger.WithDebug(), logger.WithQuiet()))
-	params := new("ops")
 	test := func() any {
-		resp, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "docs", Params: apigen.TestConnectionParams{Workspace: params}})
+		resp, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "docs"})
 		require.NoError(t, err)
 		return resp
 	}
@@ -457,12 +454,12 @@ func TestStaticServerTextNotKept(t *testing.T) {
 	assert.Equal(t, "the server did not answer as an MCP server", valueOf(failed.(apigen.TestConnection200JSONResponse).Services[0].Error))
 	mode.Store("reject")
 	rejected := test()
-	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: params}})
+	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs"})
 	require.NoError(t, err)
 	conn := apigen.Connection(got.(apigen.GetConnection200JSONResponse))
 	assert.Equal(t, apigen.ConnectionStatusNeedsReconnect, conn.Status)
 	assert.Equal(t, "the server rejected the credential (401)", valueOf(conn.StatusReason))
-	list, err := f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: params}})
+	list, err := f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{})
 	require.NoError(t, err)
 
 	var stored strings.Builder
@@ -497,16 +494,16 @@ func TestIncompleteStaticConnection(t *testing.T) {
 	f := newConnectionsFixture(t)
 	manager := opsManager()
 	_, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: srv.srv.URL,
 	})
 	require.NoError(t, err)
 
-	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs"})
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ConnectionStatusBroken, got.(apigen.GetConnection200JSONResponse).Status)
 
-	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs"})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
 }
 
@@ -644,7 +641,7 @@ func (f *connectionsFixture) createToolConnection(t *testing.T, srv *toolServer)
 
 func (f *connectionsFixture) tryStatic(tool string) (apigen.ConnectionToolCallResponse, error) {
 	resp, err := f.api.CallConnectionTool(opsManager(), apigen.CallConnectionToolRequestObject{
-		Name: "docs", Tool: tool, Params: apigen.CallConnectionToolParams{Workspace: new("ops")}, Body: &apigen.CallConnectionToolJSONRequestBody{},
+		Name: "docs", Tool: tool, Body: &apigen.CallConnectionToolJSONRequestBody{},
 	})
 	if err := expectResponse[apigen.CallConnectionTool200JSONResponse](resp, err); err != nil {
 		return apigen.ConnectionToolCallResponse{}, err
@@ -654,7 +651,7 @@ func (f *connectionsFixture) tryStatic(tool string) (apigen.ConnectionToolCallRe
 
 func (f *connectionsFixture) staticStatus(t *testing.T) apigen.ConnectionStatus {
 	t.Helper()
-	got, err := f.api.GetConnection(opsManager(), apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+	got, err := f.api.GetConnection(opsManager(), apigen.GetConnectionRequestObject{Name: "docs"})
 	require.NoError(t, err)
 	return got.(apigen.GetConnection200JSONResponse).Status
 }
@@ -710,7 +707,7 @@ func TestStaticToolCall(t *testing.T) {
 	assert.Equal(t, "Signed with "+masked, note["description"])
 	content := json.RawMessage(`{"note":"ok"}`)
 	answered, err := f.api.AnswerConnectionToolCall(opsManager(), apigen.AnswerConnectionToolCallRequestObject{
-		Name: "docs", Call: valueOf(form.Call), Params: apigen.AnswerConnectionToolCallParams{Workspace: new("ops")},
+		Name: "docs", Call: valueOf(form.Call),
 		Body: &apigen.ConnectionToolCallAnswer{Action: apigen.ConnectionToolCallAnswerActionAccept, Content: &content},
 	})
 	require.NoError(t, expectResponse[apigen.AnswerConnectionToolCall200JSONResponse](answered, err))
@@ -922,7 +919,7 @@ func TestStaticToolCallCloseRejected(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, toolOutput(t, resp), "content")
 	require.Eventually(t, func() bool {
-		got, err := f.api.GetConnection(opsManager(), apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+		got, err := f.api.GetConnection(opsManager(), apigen.GetConnectionRequestObject{Name: "docs"})
 		conn, ok := got.(apigen.GetConnection200JSONResponse)
 		return err == nil && ok && conn.Status == apigen.ConnectionStatusNeedsReconnect
 	}, 10*time.Second, 20*time.Millisecond)

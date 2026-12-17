@@ -57,7 +57,6 @@ const (
 	changeFieldNewName               = "newName"
 	changeFieldSpec                  = "spec"
 	changeFieldProfile               = "profile"
-	changeFieldWorkspace             = "workspace"
 	changeFieldPath                  = "path"
 	changeFieldContent               = "content"
 	changeFieldNewPath               = "newPath"
@@ -70,7 +69,6 @@ type changeToolError struct {
 	Type        string
 	DAGName     string
 	SkillName   string
-	Workspace   string
 	Path        string
 	Field       string
 	DAGURI      string
@@ -98,7 +96,7 @@ func changeToolInputSchema() json.RawMessage {
 			"type": {
 				"type": "string",
 				"enum": ["upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile", "upsert_wiki_page", "rename_wiki_page", "delete_wiki_page", "upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file"],
-				"description": "Change type. Defaults to upsert_dag. mode and type are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, workspace, path, content. rename_wiki_page: type, workspace, path, newPath. delete_wiki_page: type, workspace, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
+				"description": "Change type. Defaults to upsert_dag. mode and type are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
 			},
 			"name": {
 				"type": "string",
@@ -115,10 +113,6 @@ func changeToolInputSchema() json.RawMessage {
 			"profile": {
 				"type": "string",
 				"description": "Runtime profile name. Required for set_dag_profile."
-			},
-			"workspace": {
-				"type": "string",
-				"description": "Wiki workspace: default or a named workspace. Required for upsert_wiki_page, rename_wiki_page and delete_wiki_page."
 			},
 			"path": {
 				"type": "string",
@@ -387,7 +381,7 @@ func (svc *Service) changeDeleteDAG(ctx context.Context, input changeInput) (*mc
 }
 
 func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	nodes, err := svc.wikiPageNodes(ctx, input.space)
+	nodes, err := svc.wikiPageNodes(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -414,9 +408,9 @@ func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput)
 	}
 
 	if created {
-		err = svc.createWikiPage(ctx, input.space, input.Path, input.Content)
+		err = svc.createWikiPage(ctx, input.Path, input.Content)
 	} else {
-		err = svc.updateWikiPage(ctx, input.space, input.Path, input.Content)
+		err = svc.updateWikiPage(ctx, input.Path, input.Content)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -426,7 +420,7 @@ func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput)
 }
 
 func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	nodes, err := svc.wikiPageNodes(ctx, input.space)
+	nodes, err := svc.wikiPageNodes(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -453,7 +447,7 @@ func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput)
 	if input.Mode == changeModePreview {
 		return resultWithLinks("Wiki page rename is valid. Re-run with mode=apply to write it.", links...), output, nil
 	}
-	if err := svc.renameWikiPage(ctx, input.space, input.Path, input.NewPath); err != nil {
+	if err := svc.renameWikiPage(ctx, input.Path, input.NewPath); err != nil {
 		return nil, nil, err
 	}
 	output["applied"] = true
@@ -461,7 +455,7 @@ func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput)
 }
 
 func (svc *Service) changeDeleteWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	nodes, err := svc.wikiPageNodes(ctx, input.space)
+	nodes, err := svc.wikiPageNodes(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -481,7 +475,7 @@ func (svc *Service) changeDeleteWikiPage(ctx context.Context, input changeInput)
 	if input.Mode == changeModePreview {
 		return resultWithLinks("Wiki page deletion is valid. Re-run with mode=apply to delete it.", links...), output, nil
 	}
-	if err := svc.deleteWikiPage(ctx, input.space, input.Path); err != nil {
+	if err := svc.deleteWikiPage(ctx, input.Path); err != nil {
 		return nil, nil, err
 	}
 	output["applied"] = true
@@ -501,17 +495,13 @@ func wikiPageChangeOutput(input changeInput) map[string]any {
 		"valid":       true,
 		"applied":     false,
 		"references":  defaultReferenceURIs(),
-	}
-	if input.space.project {
-		output[fieldProject] = input.space.name
-	} else {
-		output["workspace"] = input.space.name
+		fieldProject:  input.space.name,
 	}
 	return output
 }
 
-// parseChangeToolInput parses the change tool's arguments. While projects
-// are on, it takes project, and Wiki changes take no workspace.
+// parseChangeToolInput parses the change tool's arguments. With projects,
+// it takes project.
 func parseChangeToolInput(raw json.RawMessage, projects bool) (changeInput, *changeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
@@ -567,8 +557,6 @@ func parseChangeToolInput(raw json.RawMessage, projects bool) (changeInput, *cha
 			input.Spec = text
 		case changeFieldProfile:
 			input.Profile = strings.TrimSpace(text)
-		case changeFieldWorkspace:
-			input.Workspace = strings.TrimSpace(text)
 		case changeFieldPath:
 			input.Path = strings.TrimSpace(text)
 		case changeFieldContent:
@@ -599,10 +587,7 @@ func parseChangeToolInput(raw json.RawMessage, projects bool) (changeInput, *cha
 	if err := validateChangeInput(input, fields, projects); err != nil {
 		return input, err
 	}
-	input.space = wikiSpace{name: input.Workspace}
-	if projects {
-		input.space = wikiSpace{name: projectRef{name: input.Project}.projectName(), project: true}
-	}
+	input.space = wikiSpace{name: input.ref().projectName()}
 	return input, nil
 }
 
@@ -614,7 +599,6 @@ func isChangeInputField(field string) bool {
 		changeFieldNewName,
 		changeFieldSpec,
 		changeFieldProfile,
-		changeFieldWorkspace,
 		changeFieldPath,
 		changeFieldContent,
 		changeFieldNewPath:
@@ -663,10 +647,6 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage, p
 		changeFieldType: true,
 		fieldProject:    projects,
 	}
-	if _, ok := fields[changeFieldWorkspace]; ok && projects && isWikiChangeType(input.Type) {
-		return changeInputError(input, "The workspace field does not apply to Wiki changes while projects are on: name the project with project, "+
-			"and give a page of a v2 workspace by its path in the default project's Wiki, such as ops/runbook.", changeFieldWorkspace)
-	}
 	required := []string{}
 	changeType := canonicalChangeType(input.Type)
 	switch changeType {
@@ -689,19 +669,16 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage, p
 		allowed[changeFieldName] = true
 		required = []string{changeFieldName}
 	case changeTypeUpsertWikiPage:
-		allowed[changeFieldWorkspace] = true
 		allowed[changeFieldPath] = true
 		allowed[changeFieldContent] = true
-		required = wikiChangeRequired(projects, changeFieldPath, changeFieldContent)
+		required = []string{changeFieldPath, changeFieldContent}
 	case changeTypeRenameWikiPage:
-		allowed[changeFieldWorkspace] = true
 		allowed[changeFieldPath] = true
 		allowed[changeFieldNewPath] = true
-		required = wikiChangeRequired(projects, changeFieldPath, changeFieldNewPath)
+		required = []string{changeFieldPath, changeFieldNewPath}
 	case changeTypeDeleteWikiPage:
-		allowed[changeFieldWorkspace] = true
 		allowed[changeFieldPath] = true
-		required = wikiChangeRequired(projects, changeFieldPath)
+		required = []string{changeFieldPath}
 	case changeTypeUpsertSkill:
 		allowed[changeFieldName] = true
 		allowed[changeFieldContent] = true
@@ -776,12 +753,6 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage, p
 	case changeTypeUpsertSkill, changeTypeDeleteSkill, changeTypeUpsertSkillFile, changeTypeDeleteSkillFile:
 		return validateSkillChangeInput(input)
 	default:
-		if input.Workspace == "" && !projects {
-			return changeInputError(input, "The workspace field is required.", changeFieldWorkspace)
-		}
-		if input.Workspace == "all" {
-			return changeInputError(input, "Wiki changes require default or one named workspace.", changeFieldWorkspace)
-		}
 		if err := wiki.ValidatePageID(input.Path); err != nil {
 			return changeInputError(input, "Invalid Wiki page path: "+err.Error(), changeFieldPath)
 		}
@@ -844,33 +815,18 @@ func isWikiChangeType(changeType string) bool {
 	}
 }
 
-// wikiChangeRequired returns the required fields of a Wiki change: fields,
-// and workspace while projects are off.
-func wikiChangeRequired(projects bool, fields ...string) []string {
-	if projects {
-		return fields
-	}
-	return append([]string{changeFieldWorkspace}, fields...)
-}
-
 // ref returns the project a change addresses.
 func (input changeInput) ref() projectRef {
 	return projectRef{name: input.Project}
 }
 
 // wikiPageURIOf returns the URI of the Wiki page a change names, or "" when
-// it names none.
+// it names none or has not been parsed into a project wiki.
 func (input changeInput) wikiPageURIOf() string {
-	if input.Path == "" || isSkillChangeType(input.Type) {
+	if input.Path == "" || input.space.name == "" || isSkillChangeType(input.Type) {
 		return ""
 	}
-	if input.space.project {
-		return input.space.pageURI(input.space.name, input.Path)
-	}
-	if input.Workspace == "" || input.Workspace == "all" {
-		return ""
-	}
-	return wikiPageURI(input.Workspace, input.Path)
+	return input.space.pageURI(input.space.name, input.Path)
 }
 
 func changeInputError(input changeInput, message, field string) *changeToolError {
@@ -882,9 +838,6 @@ func changeInputError(input changeInput, message, field string) *changeToolError
 		Field:   field,
 	}
 	err.nameTarget(input)
-	if input.Workspace != "" {
-		err.Workspace = input.Workspace
-	}
 	if input.Path != "" {
 		err.Path = input.Path
 		err.WikiPageURI = input.wikiPageURIOf()
@@ -907,12 +860,11 @@ func (err *changeToolError) nameTarget(input changeInput) {
 
 func classifyChangeToolError(input changeInput, err error) *changeToolError {
 	out := &changeToolError{
-		Code:      changeErrorInternal,
-		Message:   "Internal MCP change error.",
-		Mode:      input.Mode,
-		Type:      input.Type,
-		Workspace: input.Workspace,
-		Path:      input.Path,
+		Code:    changeErrorInternal,
+		Message: "Internal MCP change error.",
+		Mode:    input.Mode,
+		Type:    input.Type,
+		Path:    input.Path,
 	}
 	out.nameTarget(input)
 	out.WikiPageURI = input.wikiPageURIOf()
@@ -972,9 +924,6 @@ func changeErrorResult(err *changeToolError) *mcpsdk.CallToolResult {
 	}
 	if err.DAGURI != "" {
 		output["dagUri"] = err.DAGURI
-	}
-	if err.Workspace != "" {
-		output["workspace"] = err.Workspace
 	}
 	if err.Path != "" {
 		output["path"] = err.Path

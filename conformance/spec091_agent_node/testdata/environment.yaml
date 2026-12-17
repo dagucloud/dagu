@@ -3,7 +3,6 @@
 # capture puts the value of TOKEN in its output: variable LEAKED, and the
 # step plain an ordinary value in PLAIN.
 working_dir: .
-labels: [workspace=ops]
 llm:
   connection: anthropic-main
   model: claude-sonnet-4-6

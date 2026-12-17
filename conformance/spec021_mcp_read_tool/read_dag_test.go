@@ -72,7 +72,9 @@ func TestReadDAGTargets(t *testing.T) {
 		results, ok := data["results"].([]any)
 		require.True(t, ok)
 		item := requireItem(t, results, "name", fixture.dagName)
-		require.Equal(t, dagSpecURI(fixture.dagName), item["uri"])
+		// A search that names no project covers every project, so each
+		// result's URI names the project of its DAG (Spec 102 §MCP).
+		require.Equal(t, dagSpecURI(fixture.dagName)+"?project=default", item["uri"])
 		matches, ok := item["matches"].([]any)
 		require.True(t, ok)
 		require.NotEmpty(t, matches)

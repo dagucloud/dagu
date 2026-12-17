@@ -125,8 +125,6 @@ type buildOpts struct {
 	// BaseConfigContent is the raw base config YAML content.
 	// When set, this takes precedence over Base file path.
 	BaseConfigContent []byte
-	// WorkspaceBaseConfigDir contains per-workspace base configs at <workspace>/base.yaml.
-	WorkspaceBaseConfigDir string
 	// Calendars loads the calendar files that schedules name.
 	Calendars *CalendarSource
 	// Parameters specifies the Parameters to the DAG.

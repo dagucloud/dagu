@@ -98,7 +98,8 @@ func TestProfileStoreInheritedProfilesMustStayActiveProtected(t *testing.T) {
 	assert.Contains(t, err.Error(), "inherited profiles must be active")
 }
 
-func TestProfileStoreDefaultProfileOnlyAllowedOnWorkspaceInheritedProfile(t *testing.T) {
+// A runtime profile names no default profile; the project defaults do.
+func TestProfileStoreDefaultProfileOnlyOnInherited(t *testing.T) {
 	ctx := context.Background()
 	s := newProfileStore(t)
 
@@ -109,19 +110,11 @@ func TestProfileStoreDefaultProfileOnlyAllowedOnWorkspaceInheritedProfile(t *tes
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "default profile is only allowed")
 
-	globalProfile, err := profile.NewInherited(profile.GlobalInheritedRef(), profile.InheritedCreateInput{}, time.Now())
+	ref := profile.GlobalInheritedRef()
+	defaults, err := profile.NewInherited(ref, profile.InheritedCreateInput{}, time.Now())
 	require.NoError(t, err)
-	globalProfile.DefaultProfile = "prod"
-	err = s.Create(ctx, globalProfile)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "default profile is only allowed")
-
-	ref, err := profile.WorkspaceInheritedRef("ops")
-	require.NoError(t, err)
-	workspaceProfile, err := profile.NewInherited(ref, profile.InheritedCreateInput{}, time.Now())
-	require.NoError(t, err)
-	workspaceProfile.DefaultProfile = "prod"
-	require.NoError(t, s.Create(ctx, workspaceProfile))
+	defaults.DefaultProfile = "prod"
+	require.NoError(t, s.Create(ctx, defaults))
 
 	got, err := s.GetInherited(ctx, ref)
 	require.NoError(t, err)

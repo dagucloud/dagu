@@ -223,20 +223,20 @@ func TestWebhooks_RequiresDeveloperOrAbove(t *testing.T) {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "operator-user",
 		Password: "operator1",
-		Role:     api.UserRoleOperator,
+		Role:     new(api.UserRoleOperator),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "viewer-user",
 		Password: "viewerpass1",
-		Role:     api.UserRoleViewer,
+		Role:     new(api.UserRoleViewer),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	// Create developer user.
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "developer-user",
 		Password: "developer1",
-		Role:     api.UserRoleDeveloper,
+		Role:     new(api.UserRoleDeveloper),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	// Login as operator.
@@ -915,16 +915,12 @@ func TestWebhooks_EnableHMAC_StrictRequiresSignature(t *testing.T) {
 func TestWebhooks_EnableHMAC_NotSupportedReturnsNotImplemented(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
 	// A file where the encryption key's directory goes leaves the server
 	// no key to read or make.
-	dataDir := filepath.Join(tmpDir, "data")
-	require.NoError(t, os.MkdirAll(dataDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Dir(crypto.KeyFile(dataDir)), []byte("not-a-directory"), 0600))
-
 	server := setupWebhookTestServer(t, func(cfg *config.Config) {
-		cfg.Paths.DataDir = dataDir
-		cfg.Paths.WebhooksDir = filepath.Join(tmpDir, "webhooks")
+		keyDir := filepath.Dir(crypto.KeyFile(cfg.Paths.DataDir))
+		require.NoError(t, os.MkdirAll(filepath.Dir(keyDir), 0o750))
+		require.NoError(t, os.WriteFile(keyDir, []byte("not-a-directory"), 0o600))
 	})
 	token := getWebhookAdminToken(t, server)
 

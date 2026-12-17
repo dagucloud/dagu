@@ -58,23 +58,22 @@ func TestServiceAccounts_Lifecycle(t *testing.T) {
 
 	description := "Runs CI"
 	created := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{
-		Name: " ci-bot ", Role: api.UserRoleOperator, Description: &description,
+		Name: " ci-bot ", Role: new(api.UserRoleOperator), Description: &description,
 	})
 	assert.Equal(t, "ci-bot", created.Name)
-	assert.Equal(t, api.UserRoleOperator, created.Role)
-	assert.True(t, created.WorkspaceAccess.All)
+	assert.Equal(t, new(api.UserRoleOperator), created.Role)
 	assert.False(t, created.Disabled)
 	assert.Zero(t, created.KeyCount)
 	assert.Equal(t, "Runs CI", *created.Description)
 
-	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "CI-BOT", Role: api.UserRoleViewer}).
+	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "CI-BOT", Role: new(api.UserRoleViewer)}).
 		WithBearerToken(admin).ExpectStatus(http.StatusConflict).Send(t)
-	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "  ", Role: api.UserRoleViewer}).
+	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "  ", Role: new(api.UserRoleViewer)}).
 		WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
-	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "bad", Role: "root"}).
+	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "bad", Role: new(api.UserRole("root"))}).
 		WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
 	long := strings.Repeat("d", 501)
-	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "long", Role: api.UserRoleViewer, Description: &long}).
+	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "long", Role: new(api.UserRoleViewer), Description: &long}).
 		WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
 	server.Client().Patch(serviceAccountsPath+"/"+created.Id, api.UpdateServiceAccountRequest{Description: &long}).
 		WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
@@ -100,12 +99,12 @@ func TestServiceAccounts_Lifecycle(t *testing.T) {
 	server.Client().Patch(accountPath, api.UpdateServiceAccountRequest{Name: &newName, Role: &viewer}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
 	assert.Equal(t, "deploy-bot", updated.ServiceAccount.Name)
-	assert.Equal(t, api.UserRoleViewer, updated.ServiceAccount.Role)
+	assert.Equal(t, new(api.UserRoleViewer), updated.ServiceAccount.Role)
 	assert.Equal(t, 1, updated.ServiceAccount.KeyCount)
 	var keyAfter api.APIKeyResponse
 	server.Client().Get("/api/v1/api-keys/"+key.ApiKey.Id).WithBearerToken(admin).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &keyAfter)
-	assert.Equal(t, api.UserRoleViewer, keyAfter.ApiKey.Role)
+	assert.Equal(t, new(api.UserRoleViewer), keyAfter.ApiKey.Role)
 	assert.Equal(t, "deploy-bot", *keyAfter.ApiKey.ServiceAccountName)
 
 	taken := "CI-bot"
@@ -138,7 +137,7 @@ func TestServiceAccounts_ProjectManager(t *testing.T) {
 	admin := getAdminToken(t, server)
 	manager := createProjectManagerKey(t, server, admin)
 
-	serverWide := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: api.UserRoleOperator})
+	serverWide := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: new(api.UserRoleOperator)})
 	serverWidePath := serviceAccountsPath + "/" + serverWide.Id
 	name := "renamed"
 	server.Client().Get(serverWidePath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
@@ -146,17 +145,14 @@ func TestServiceAccounts_ProjectManager(t *testing.T) {
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Client().Delete(serverWidePath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
 
-	noWorkspace := &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}}
 	projectAccount := func(name string, grants ...api.ProjectGrant) api.CreateServiceAccountRequest {
-		return api.CreateServiceAccountRequest{
-			Name: name, Role: api.UserRoleViewer, WorkspaceAccess: noWorkspace, ProjectGrants: &grants,
-		}
+		return api.CreateServiceAccountRequest{Name: name, ProjectGrants: &grants}
 	}
 	runner := createServiceAccount(t, server, manager.Key,
 		projectAccount("payments-runner", api.ProjectGrant{Project: "payments", Role: api.UserRoleOperator}))
 	assert.Equal(t, []string{"payments-runner"}, serviceAccountNames(listServiceAccounts(t, server, manager.Key)))
 
-	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "wide", Role: api.UserRoleViewer}).
+	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "wide", Role: new(api.UserRoleViewer)}).
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Post(serviceAccountsPath,
 		projectAccount("infra-runner", api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})).
@@ -199,11 +195,10 @@ func TestServiceAccounts_HiddenWithoutKeyRead(t *testing.T) {
 	var login api.LoginResponse
 	server.Client().Post("/api/v1/auth/login", api.LoginRequest{Username: "pm", Password: "testpass123"}).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &login)
-	hidden := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: api.UserRoleOperator})
+	hidden := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: new(api.UserRoleOperator)})
 	managed := createServiceAccount(t, server, login.Token, api.CreateServiceAccountRequest{
-		Name: "payments-runner", Role: api.UserRoleViewer,
-		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+		Name:          "payments-runner",
+		ProjectGrants: &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
 	})
 	createAccountKey(t, server, admin, "ci-1", "ci")
 
@@ -282,10 +277,8 @@ func TestServiceAccounts_ProjectDeleteAudit(t *testing.T) {
 	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }, "payments")
 	admin := getAdminToken(t, server)
 	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{
-		Name:            "payments-bot",
-		Role:            api.UserRoleViewer,
-		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+		Name:          "payments-bot",
+		ProjectGrants: &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
 	})
 	key := createServiceAccountKey(t, server, admin, account.Id, "payments-bot-1")
 
@@ -335,14 +328,14 @@ func TestServiceAccounts_Keys(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	admin := getAdminToken(t, server)
-	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleOperator})
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: new(api.UserRoleOperator)})
 	keysPath := serviceAccountsPath + "/" + account.Id + "/keys"
 
 	first := createServiceAccountKey(t, server, admin, account.Id, "ci-1")
 	second := createServiceAccountKey(t, server, admin, account.Id, "ci-2")
 	assert.Equal(t, account.Id, *first.ApiKey.ServiceAccountId)
 	assert.Equal(t, "ci-bot", *first.ApiKey.ServiceAccountName)
-	assert.Equal(t, api.UserRoleOperator, first.ApiKey.Role)
+	assert.Equal(t, new(api.UserRoleOperator), first.ApiKey.Role)
 	for _, secret := range []string{first.Key, second.Key} {
 		server.Client().Get("/api/v1/dag-runs").WithBearerToken(secret).ExpectStatus(http.StatusOK).Send(t)
 	}
@@ -398,7 +391,7 @@ func TestServiceAccounts_KeyExpiry(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	admin := getAdminToken(t, server)
-	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleOperator})
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: new(api.UserRoleOperator)})
 	keysPath := serviceAccountsPath + "/" + account.Id + "/keys"
 	past := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
 
@@ -432,11 +425,10 @@ func TestServiceAccounts_KeysProjectManager(t *testing.T) {
 	admin := getAdminToken(t, server)
 	manager := createProjectManagerKey(t, server, admin)
 	runner := createServiceAccount(t, server, manager.Key, api.CreateServiceAccountRequest{
-		Name: "payments-runner", Role: api.UserRoleViewer,
-		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+		Name:          "payments-runner",
+		ProjectGrants: &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
 	})
-	serverWide := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: api.UserRoleOperator})
+	serverWide := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: new(api.UserRoleOperator)})
 	wideKey := createServiceAccountKey(t, server, admin, serverWide.Id, "wide-1")
 
 	key := createServiceAccountKey(t, server, manager.Key, runner.Id, "runner-1")
@@ -463,7 +455,7 @@ func TestServiceAccounts_APIKeysOnSharedAccount(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	admin := getAdminToken(t, server)
-	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleOperator})
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: new(api.UserRoleOperator)})
 	first := createServiceAccountKey(t, server, admin, account.Id, "ci-1")
 	second := createServiceAccountKey(t, server, admin, account.Id, "ci-2")
 	keyPath := "/api/v1/api-keys/" + first.ApiKey.Id
@@ -483,14 +475,14 @@ func TestServiceAccounts_APIKeysOnSharedAccount(t *testing.T) {
 	list := listServiceAccounts(t, server, admin)
 	require.Len(t, list, 1)
 	assert.Equal(t, "ci-bot", list[0].Name)
-	assert.Equal(t, api.UserRoleOperator, list[0].Role)
+	assert.Equal(t, new(api.UserRoleOperator), list[0].Role)
 
 	server.Client().Delete("/api/v1/api-keys/" + second.ApiKey.Id).WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
 	server.Client().Get("/api/v1/dag-runs").WithBearerToken(first.Key).ExpectStatus(http.StatusOK).Send(t)
 	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{Role: &viewer}).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	list = listServiceAccounts(t, server, admin)
 	require.Len(t, list, 1)
-	assert.Equal(t, api.UserRoleViewer, list[0].Role)
+	assert.Equal(t, new(api.UserRoleViewer), list[0].Role)
 	assert.Equal(t, 1, list[0].KeyCount)
 }
 
@@ -501,7 +493,7 @@ func TestServiceAccounts_KeyAudit(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true })
 	admin := getAdminToken(t, server)
-	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleOperator})
+	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: new(api.UserRoleOperator)})
 	keysPath := serviceAccountsPath + "/" + account.Id + "/keys"
 
 	created := createServiceAccountKey(t, server, admin, account.Id, "ci-1")
@@ -549,7 +541,7 @@ func TestServiceAccounts_KeyAuditNamesStoredAccount(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true })
 	admin := getAdminToken(t, server)
-	createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "taken", Role: api.UserRoleViewer})
+	createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "taken", Role: new(api.UserRoleViewer)})
 	key := createAccountKey(t, server, admin, "solo-1", "solo")
 
 	taken := "taken"
@@ -586,7 +578,7 @@ func TestServiceAccounts_KeyAuditByServiceAccountCaller(t *testing.T) {
 	adminRole := api.UserRoleAdmin
 	server.Client().Patch("/api/v1/api-keys/"+caller.ApiKey.Id, api.UpdateAPIKeyRequest{Role: &adminRole}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
-	target := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: api.UserRoleViewer})
+	target := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "ci-bot", Role: new(api.UserRoleViewer)})
 	createServiceAccountKey(t, server, callerToken, target.Id, "ci-1")
 
 	var logs api.AuditLogsResponse

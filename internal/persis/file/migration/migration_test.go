@@ -600,7 +600,7 @@ func newTestMigrator(t *testing.T, dataDir string, services serviceregistry.Serv
 // dataDirConfig is the configuration of a data directory that projects
 // migrate.
 func dataDirConfig(dataDir string) *config.Config {
-	return &config.Config{ProjectsEnabled: true, Paths: config.PathsConfig{DataDir: dataDir}}
+	return &config.Config{Paths: config.PathsConfig{DataDir: dataDir}}
 }
 
 // noLiveRuns stops no run, as in a data directory without live runs.

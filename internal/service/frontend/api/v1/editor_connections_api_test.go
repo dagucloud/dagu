@@ -14,12 +14,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
 // connectionIssues returns the issues of body that depend on the
-// connections of the DAG's workspace.
+// connections of the DAG's project.
 func connectionIssues(body api.ValidateDAGSpec200JSONResponse) []api.ValidationIssue {
 	var issues []api.ValidationIssue
 	for _, issue := range body.Issues {
@@ -30,7 +30,7 @@ func connectionIssues(body api.ValidateDAGSpec200JSONResponse) []api.ValidationI
 	return issues
 }
 
-// The editor reports a connection that the DAG's workspace lacks, one that
+// The editor reports a connection that the DAG's project lacks, one that
 // fails the admission checks, and one whose provider the field cannot use.
 // It also warns on each mail oauth block, with the replacement its provider
 // has. The warnings block neither saving nor running.
@@ -49,7 +49,7 @@ func TestEditorConnectionIssues(t *testing.T) {
 			Resource: "https://mcp.example.com/mcp",
 		},
 	} {
-		conn.Workspace = secret.GlobalWorkspace
+		conn.Project = project.DefaultName
 		_, err := store.Create(server.Context, conn)
 		require.NoError(t, err)
 	}
@@ -64,7 +64,7 @@ func TestEditorConnectionIssues(t *testing.T) {
 			name:      "Missing",
 			spec:      "steps:\n  - name: fetch\n    action: http.request\n    with:\n      connection: absent\n      method: GET\n      url: https://api.example.com/items\n",
 			fieldPath: "steps[0].with.connection",
-			message:   `step "fetch": connection "absent" is not in the connections of DAGs without a workspace label; a run fails before its first step`,
+			message:   `step "fetch": connection "absent" is not in project "default"; a run fails before its first step`,
 		},
 		{
 			name:      "Admission",
@@ -198,7 +198,7 @@ func TestEditorRequireConnections(t *testing.T) {
 // another provider fails. Each warning points at the key that names the
 // connection, in the step or in the DAG-level llm block it inherits.
 // modelConnectionServer returns a server with connections on and, in the
-// global workspace, the model connections anthropic-main, which serves
+// default project, the model connections anthropic-main, which serves
 // anthropic-messages, and openai-responses, which serves openai-responses,
 // and the oauth2 connection api. opts set up the server further.
 func modelConnectionServer(t *testing.T, opts ...test.HelperOption) test.Server {
@@ -224,7 +224,7 @@ func modelConnectionServer(t *testing.T, opts ...test.HelperOption) test.Server 
 			Scopes: []string{"read"}, BoundHosts: []string{"api.example.com"},
 		},
 	} {
-		conn.Workspace = secret.GlobalWorkspace
+		conn.Project = project.DefaultName
 		_, err := store.Create(server.Context, conn)
 		require.NoError(t, err)
 	}
@@ -363,14 +363,14 @@ func TestEditorHarnessConnectionIssues(t *testing.T) {
 	}
 }
 
-// addGeminiConnection adds to server, in the global workspace, the model
+// addGeminiConnection adds to server, in the default project, the model
 // connection gemini-main, which serves gemini-generate-content.
 func addGeminiConnection(t *testing.T, server test.Server) {
 	t.Helper()
 	store, err := persisfile.NewServerStores(server.Config).ConnectionStore()
 	require.NoError(t, err)
 	_, err = store.Create(server.Context, &connection.Connection{
-		Workspace: secret.GlobalWorkspace, Name: "gemini-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: project.DefaultName, Name: "gemini-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "google-gemini", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolGeminiGenerateContent: {Origin: "https://generativelanguage.googleapis.com", Auth: connection.AuthXGoogAPIKey},
 		}},

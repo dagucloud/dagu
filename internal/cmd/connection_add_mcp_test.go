@@ -42,7 +42,7 @@ func TestConnectionAddMCP(t *testing.T) {
 	assert.Equal(t, api.CreateConnectionRequestClientDcr, *body.Client)
 	assert.Equal(t, []string{"read", "write"}, *body.Scopes)
 	assert.Empty(t, body.Services)
-	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?project=ops")
 }
 
 // Without a terminal, a request without the MCP server's URL fails, naming

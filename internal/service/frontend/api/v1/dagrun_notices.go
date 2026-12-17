@@ -4,6 +4,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -13,12 +14,16 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // runNoticeLimit bounds the changes kept, and so the size of one read: about
-// 25 KB.
+// 25 KB. A read of every project keeps as many.
 const runNoticeLimit = 100
+
+// everyProjectNotices is the identifier of the topic of the latest changes
+// of the runs of every project the caller can see.
+const everyProjectNotices = "allprojects"
 
 // noticedStatuses are the states that a change of a root run reaches to be
 // kept: queued, started, waiting for approval, or ended.
@@ -47,10 +52,41 @@ func (a *API) GetDAGRunNotices(ctx context.Context, _ api.GetDAGRunNoticesReques
 	return api.GetDAGRunNotices200JSONResponse(a.dagRunNotices(ctx)), nil
 }
 
-// GetDAGRunNoticesData returns the latest changes of runs for SSE. The topic
-// parser checks the identifier.
-func (a *API) GetDAGRunNoticesData(ctx context.Context, _ string) (any, error) {
+// GetDAGRunNoticesData returns the latest changes of runs for SSE: those of
+// the project that ctx addresses, or of every project the caller can see.
+// The topic parser checks the identifier.
+func (a *API) GetDAGRunNoticesData(ctx context.Context, identifier string) (any, error) {
+	if identifier == everyProjectNotices {
+		return a.everyProjectRunNotices(ctx)
+	}
 	return a.dagRunNotices(ctx), nil
+}
+
+// everyProjectRunNotices returns the latest changes of the runs of every
+// project the caller can see, the newest first. A project whose stores are
+// not open yet tells of no run until they are.
+func (a *API) everyProjectRunNotices(ctx context.Context) (api.DAGRunNotices, error) {
+	user, err := a.projectCaller(ctx)
+	if err != nil {
+		return api.DAGRunNotices{}, err
+	}
+	visible, err := a.projectRequests.List(ctx, user)
+	if err != nil {
+		return api.DAGRunNotices{}, err
+	}
+	changes := make([]api.DAGRunNotice, 0)
+	for _, access := range visible {
+		if access.Project.Deleting {
+			continue
+		}
+		target, ok := a.projectAPIs(access.Project)
+		if !ok {
+			continue
+		}
+		changes = append(changes, target.dagRunNotices(withProjectScope(ctx, access)).Changes...)
+	}
+	slices.SortStableFunc(changes, func(x, y api.DAGRunNotice) int { return cmp.Compare(y.ChangedAt, x.ChangedAt) })
+	return api.DAGRunNotices{Changes: changes[:min(len(changes), runNoticeLimit)]}, nil
 }
 
 func (a *API) dagRunNotices(ctx context.Context) api.DAGRunNotices {
@@ -61,10 +97,20 @@ func (a *API) dagRunNotices(ctx context.Context) api.DAGRunNotices {
 		service[name] = struct{}{}
 	}
 	filter := a.workspaceFilterForContext(ctx)
-	return a.runNotices.read(func(name string, labels ir.Labels) bool {
+	notices := a.runNotices.read(func(name string, labels ir.Labels) bool {
 		_, isService := service[name]
 		return !isService && filter.MatchesLabels(labels)
 	})
+	// The notices are those of the project that ctx addresses.
+	own := project.Project{Name: project.DefaultName, DisplayName: project.DefaultName}
+	if access, ok := projectScopeFrom(ctx); ok {
+		own = access.Project
+	}
+	for i := range notices.Changes {
+		notices.Changes[i].Project = own.Name
+		notices.Changes[i].ProjectDisplayName = own.DisplayName
+	}
+	return notices
 }
 
 // runNotices keeps the latest changes of root runs that the run events tell
@@ -113,12 +159,10 @@ func (n *runNotices) record(changes []*eventstore.DAGRunStatusSnapshot) {
 				run.Error = &message
 			}
 		}
-		labels := ir.NewLabels(status.Labels)
-		notice := api.DAGRunNotice{ChangedAt: n.last, Run: run}
-		if name, ok := workspace.WorkspaceNameFromLabels(labels); ok {
-			notice.Workspace = &name
-		}
-		n.changes = append(n.changes, runNotice{notice: notice, labels: labels})
+		n.changes = append(n.changes, runNotice{
+			notice: api.DAGRunNotice{ChangedAt: n.last, Run: run},
+			labels: ir.NewLabels(status.Labels),
+		})
 	}
 	if extra := len(n.changes) - runNoticeLimit; extra > 0 {
 		n.changes = slices.Delete(n.changes, 0, extra)

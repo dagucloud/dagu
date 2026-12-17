@@ -56,8 +56,8 @@ import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 const itemID = 'scripts/a,b.sh';
 
-const PROJECTS_OFF: ProjectContextValue = {
-  enabled: false,
+// A node that lists no projects for the user.
+const NO_PROJECTS: ProjectContextValue = {
   projects: [],
   loaded: true,
   error: null,
@@ -67,8 +67,7 @@ const PROJECTS_OFF: ProjectContextValue = {
 };
 
 const WEATHER: ProjectContextValue = {
-  ...PROJECTS_OFF,
-  enabled: true,
+  ...NO_PROJECTS,
   projects: [
     { name: 'default', displayName: 'Default' },
     { name: 'weather', displayName: 'Weather' },
@@ -76,7 +75,7 @@ const WEATHER: ProjectContextValue = {
   project: 'weather',
 };
 
-function renderPage(search = '?type=file', projects = PROJECTS_OFF) {
+function renderPage(search = '?type=file', projects = NO_PROJECTS) {
   render(
     <MemoryRouter initialEntries={[`/${search}`]}>
       <ProjectContext.Provider value={projects}>
@@ -320,20 +319,20 @@ describe('GitSyncPage', () => {
     ).toBeVisible();
   });
 
-  it('lets admins set up git sync while projects are off', async () => {
+  it('lets admins set up git sync on a node that lists no projects', async () => {
     mocks.isAdmin = true;
     withoutSync();
     const user = userEvent.setup();
     renderPage('');
 
     expect(
-      screen.getByRole('heading', { name: 'Git sync is off' })
+      screen.getByRole('heading', { name: 'Git sync is off for default' })
     ).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
 
     expect(
       screen.getByText(
-        'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
+        'Syncs the DAGs and Wiki pages of default with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
       )
     ).toBeVisible();
   });

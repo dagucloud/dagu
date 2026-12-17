@@ -208,13 +208,12 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 }
 
 // childrenElsewhere returns the error of each child DAG that dag calls by
-// the path of another project's file, as childElsewhere does. It returns
-// nil while projects are off.
+// the path of another project's file, as childElsewhere does.
 func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 	calls := slices.DeleteFunc(childDAGCalls(dag), func(call childDAGCall) bool {
 		return !strings.ContainsAny(call.dag, `/\`)
 	})
-	if !c.Config.ProjectsEnabled || len(calls) == 0 {
+	if len(calls) == 0 {
 		return nil
 	}
 	dir := filepath.Dir(dag.Location)
@@ -238,8 +237,7 @@ func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 // lookupErr. It returns nil for any other child, as a name, which the
 // project may yet have, or a file that exists nowhere yet.
 func (c *Context) childElsewhere(call childDAGCall, callerDir string, lookupErr error) error {
-	if !c.Config.ProjectsEnabled || !errors.Is(lookupErr, persis.ErrDAGNotFound) ||
-		!strings.ContainsAny(call.dag, `/\`) {
+	if !errors.Is(lookupErr, persis.ErrDAGNotFound) || !strings.ContainsAny(call.dag, `/\`) {
 		return nil
 	}
 	// A relative path is looked up from the caller's directory, then from

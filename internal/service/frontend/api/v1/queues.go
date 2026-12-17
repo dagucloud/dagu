@@ -241,7 +241,7 @@ type queueInfo struct {
 	// workerBlockReason is why a counted queued run cannot start for want
 	// of a worker, or empty when none it read says so.
 	workerBlockReason string
-	// shared reports a queue defined in config.yaml while projects are on.
+	// shared reports a queue defined in config.yaml.
 	// Its runs of the projects the caller cannot see are only counted:
 	// hiddenRunning hold its slots, and hiddenQueued wait. held counts
 	// every run that holds one of its slots, listed or not.

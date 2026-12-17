@@ -32,7 +32,7 @@ func newReaperFixture(t *testing.T) reaperFixture {
 	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Core.SkipExamples = true
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")

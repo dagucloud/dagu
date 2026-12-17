@@ -66,7 +66,6 @@ const appBarValue = {
   setRemoteNodes: () => undefined,
   selectedRemoteNode: 'local',
   selectRemoteNode: () => undefined,
-  workspaces: [],
 };
 
 function makeConfig(authMode: Config['authMode'] = 'builtin'): Config {
@@ -80,7 +79,6 @@ function makeConfig(authMode: Config['authMode'] = 'builtin'): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode,
     setupRequired: false,
     oidcEnabled: false,
@@ -135,7 +133,6 @@ function makeAPIKey(id: string): APIKey {
     id,
     name: `api-key-${id}`,
     role: UserRole.viewer,
-    workspaceAccess: { all: true, grants: [] },
     allowedSurfaces: [
       APIKeyAllowedSurfaces.rest_api,
       APIKeyAllowedSurfaces.mcp,
@@ -152,7 +149,6 @@ function makeAPIKey(id: string): APIKey {
 }
 
 const NO_PROJECTS: ProjectContextValue = {
-  enabled: false,
   projects: [],
   loaded: false,
   error: null,
@@ -220,13 +216,12 @@ describe('APIKeysPage', () => {
       apiKeys: [
         {
           ...makeAPIKey('1'),
-          workspaceAccess: { all: false, grants: [] },
+          role: undefined,
           projectGrants: [{ project: 'weather', role: UserRole.operator }],
         },
       ],
       projects: {
         ...NO_PROJECTS,
-        enabled: true,
         loaded: true,
         project: 'weather',
         projects: [
@@ -307,7 +302,6 @@ describe('APIKeysPage', () => {
             id: 'sa-1',
             name: 'ci-bot',
             role: UserRole.operator,
-            workspaceAccess: { all: true, grants: [] },
             disabled: false,
             keyCount: 0,
             createdAt: '2026-05-22T00:00:00Z',
@@ -363,7 +357,6 @@ describe('APIKeysPage', () => {
       id: 'sa-2',
       name: 'deploy-bot',
       role: UserRole.viewer,
-      workspaceAccess: { all: true, grants: [] },
       disabled: false,
       keyCount: 0,
       createdAt: '2026-05-22T00:00:00Z',
@@ -422,7 +415,6 @@ describe('APIKeysPage', () => {
       id,
       name,
       role,
-      workspaceAccess: { all: true, grants: [] },
       disabled: false,
       keyCount: 0,
       createdAt: '2026-05-22T00:00:00Z',
@@ -558,8 +550,8 @@ describe('APIKeysPage', () => {
     expect(client.PATCH).toHaveBeenCalledTimes(1);
   });
 
-  // While projects are on, a manager of a project who is not an admin
-  // manages the keys limited to the projects they manage.
+  // A manager of a project who is not an admin manages the keys limited
+  // to the projects they manage.
   it('lets a project manager create a key for the projects they manage', async () => {
     const { dialog, fetchMock } = await openCreateAsManager();
 
@@ -567,11 +559,11 @@ describe('APIKeysPage', () => {
     expect(
       within(dialog).queryByText('Infrastructure')
     ).not.toBeInTheDocument();
-    expect(await createKey(dialog, fetchMock)).toMatchObject({
-      role: UserRole.viewer,
-      workspaceAccess: { all: false, grants: [] },
+    const body = await createKey(dialog, fetchMock);
+    expect(body).toMatchObject({
       projectGrants: [{ project: 'weather', role: UserRole.viewer }],
     });
+    expect(body).not.toHaveProperty('role');
   });
 
   // The server lets a manager own only the user-owned keys they create, so
@@ -626,130 +618,55 @@ describe('APIKeysPage', () => {
 
   // When a user's key's effective access differs from its own, the row
   // shows the whole effective access: the server-wide role and every
-  // workspace and project the key reaches, each with the key's own role
-  // beside it where the owner lowers it. Equal access is not marked.
+  // project the key reaches, each with the key's own role beside it where
+  // the owner lowers it. Equal access is not marked.
   const OWNER_LIMIT = "Limited by the owner's access";
   const userKey = (
-    access: Pick<APIKey, 'role' | 'workspaceAccess' | 'projectGrants'>,
+    access: Pick<APIKey, 'role' | 'projectGrants'>,
     effectiveAccess: APIKey['effectiveAccess']
   ): APIKey => ({
     ...makeAPIKey('user'),
+    role: undefined,
     ...access,
     attributionClass: APIKeyAttributionClass.user_owned,
     ownerUserId: 'user-alice',
     effectiveAccess,
   });
-  const noWorkspace = { all: false, grants: [] };
-  const allWorkspaces = { all: true, grants: [] };
-  const projectsEnabled: ProjectContextValue = {
-    ...NO_PROJECTS,
-    enabled: true,
-    loaded: true,
-  };
 
   it.each([
     {
       name: 'server-wide role',
-      key: userKey(
-        { role: UserRole.developer, workspaceAccess: allWorkspaces },
-        { role: UserRole.viewer, workspaceAccess: allWorkspaces }
-      ),
+      key: userKey({ role: UserRole.developer }, { role: UserRole.viewer }),
       shown: ['Server-wide role: developer → viewer'],
     },
     {
       name: 'project grant',
       key: userKey(
-        {
-          role: UserRole.viewer,
-          workspaceAccess: noWorkspace,
-          projectGrants: [{ project: 'intraday', role: UserRole.developer }],
-        },
-        {
-          role: UserRole.viewer,
-          workspaceAccess: noWorkspace,
-          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
-        }
+        { projectGrants: [{ project: 'intraday', role: UserRole.developer }] },
+        { projectGrants: [{ project: 'intraday', role: UserRole.viewer }] }
       ),
       shown: ['Project intraday: developer → viewer'],
     },
     {
       name: 'project grant the owner lacks',
       key: userKey(
-        {
-          role: UserRole.viewer,
-          workspaceAccess: noWorkspace,
-          projectGrants: [{ project: 'intraday', role: UserRole.operator }],
-        },
-        { role: UserRole.viewer, workspaceAccess: noWorkspace }
+        { projectGrants: [{ project: 'intraday', role: UserRole.operator }] },
+        {}
       ),
-      projects: projectsEnabled,
       shown: ['No project roles'],
-    },
-    {
-      name: 'workspace grant',
-      key: userKey(
-        {
-          role: UserRole.viewer,
-          workspaceAccess: {
-            all: false,
-            grants: [{ workspace: 'ops', role: UserRole.developer }],
-          },
-        },
-        {
-          role: UserRole.viewer,
-          workspaceAccess: {
-            all: false,
-            grants: [{ workspace: 'ops', role: UserRole.viewer }],
-          },
-        }
-      ),
-      shown: ['Workspace ops: developer → viewer'],
     },
     {
       // The server-wide role becomes a grant on one project with the same
       // role, which the row still names.
       name: 'server-wide role kept in one project',
       key: userKey(
-        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
-        {
-          role: UserRole.viewer,
-          workspaceAccess: noWorkspace,
-          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
-        }
+        { role: UserRole.viewer },
+        { projectGrants: [{ project: 'intraday', role: UserRole.viewer }] }
       ),
-      projects: projectsEnabled,
       shown: ['Project intraday: viewer'],
     },
-    {
-      // A workspace and a project of the same name, as migration can
-      // leave them, are told apart by type.
-      name: 'workspace and project of the same name',
-      key: userKey(
-        { role: UserRole.developer, workspaceAccess: allWorkspaces },
-        {
-          role: UserRole.viewer,
-          workspaceAccess: {
-            all: false,
-            grants: [{ workspace: 'ops', role: UserRole.developer }],
-          },
-          projectGrants: [{ project: 'ops', role: UserRole.viewer }],
-        }
-      ),
-      projects: projectsEnabled,
-      shown: ['Workspace ops: developer', 'Project ops: developer → viewer'],
-    },
-    {
-      // While projects are off, a key for every workspace whose owner
-      // has no named workspace reaches none.
-      name: 'key left with no workspace',
-      key: userKey(
-        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
-        { role: UserRole.viewer, workspaceAccess: noWorkspace }
-      ),
-      shown: ['No workspace roles'],
-    },
-  ])('shows an owner limit of a $name', async ({ key, projects, shown }) => {
-    renderPage({ apiKeys: [key], projects });
+  ])('shows an owner limit of a $name', async ({ key, shown }) => {
+    renderPage({ apiKeys: [key] });
 
     const row = (await screen.findByText('api-key-user')).closest('tr');
     expect(within(row!).getByText(OWNER_LIMIT)).toBeVisible();
@@ -901,8 +818,6 @@ describe('APIKeysPage', () => {
 
   it('does not mark a user key its owner does not limit', async () => {
     const access = {
-      role: UserRole.viewer,
-      workspaceAccess: noWorkspace,
       projectGrants: [{ project: 'intraday', role: UserRole.operator }],
     };
     renderPage({ apiKeys: [userKey(access, access)] });
@@ -912,29 +827,30 @@ describe('APIKeysPage', () => {
   });
 });
 
-// While projects are on, the editor does not show workspace grants, and an
-// edit that keeps them sends no workspace access, so they still give a role.
+// An edit that drops the last project grant needs a server-wide role, and an
+// edit that leaves access as saved sends none, so needs no check.
 describe('accessError', () => {
   const saved = {
     role: UserRole.viewer,
-    workspaceAccess: {
-      all: false,
-      grants: [{ workspace: 'ops', role: UserRole.operator }],
-    },
     projectGrants: [{ project: 'weather', role: UserRole.operator }],
   };
 
   it.each([
-    ['keeps a workspace grant', saved, null],
-    [
-      'leaves no role',
-      { ...saved, workspaceAccess: { all: false, grants: [] } },
-      'need a role',
-    ],
-  ])('lets an edit drop the last project grant when it %s', (_c, s, want) => {
-    const draft = accessDraftOf(s, true);
-    draft.projectAccess = { role: null, grants: [] };
-    expect(accessError(draft, true, 'need a role', s)).toBe(want);
+    ['keeps the server-wide role', saved, UserRole.viewer, null],
+    ['leaves no role', saved, null, 'need a role'],
+  ])(
+    'lets an edit drop the last project grant when it %s',
+    (_c, s, role, want) => {
+      const draft = accessDraftOf(s, true);
+      draft.projectAccess = { role, grants: [] };
+      expect(accessError(draft, 'need a role', s)).toBe(want);
+    }
+  );
+
+  it('needs no role for an edit that changes no access', () => {
+    const roleless = { projectGrants: [] };
+    const draft = accessDraftOf(roleless, true);
+    expect(accessError(draft, 'need a role', roleless)).toBeNull();
   });
 });
 

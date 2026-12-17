@@ -56,7 +56,6 @@ export function renderInspectorForm(
   const { project } = options;
   const projects: ProjectContextValue | null = project
     ? {
-        enabled: true,
         projects: [],
         loaded: true,
         error: null,

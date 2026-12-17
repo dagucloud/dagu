@@ -16,10 +16,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	persisstore "github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,11 +27,10 @@ func TestSecretResolve(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
-	store := file.NewSecretStore(th.Context, th.Config, th.Backend.Collection(persis.CollectionSecrets))
-	require.NotNil(t, store)
-	seed := func(workspace, ref string, value *string) *secret.Secret {
+	store := projectSecrets(t, th)
+	seed := func(ref string, value *string) *secret.Secret {
 		t.Helper()
-		sec, err := secret.New(secret.CreateInput{Workspace: workspace, Ref: ref, ProviderType: secret.ProviderDaguManaged}, time.Time{})
+		sec, err := secret.New(secret.CreateInput{Ref: ref, ProviderType: secret.ProviderDaguManaged}, time.Time{})
 		require.NoError(t, err)
 		var input *secret.WriteValueInput
 		if value != nil {
@@ -44,48 +41,17 @@ func TestSecretResolve(t *testing.T) {
 	}
 	value := func(v string) *string { return &v }
 
-	globalToken := seed("", "api/token", value("global-token \n"))
-	seed("", "shared", value("global-shared"))
-	teamToken := seed("team", "api/token", value("team-token"))
-	disabled := seed("", "old", value("old-token"))
+	globalToken := seed("api/token", value("global-token \n"))
+	seed("shared", value("global-shared"))
+	disabled := seed("old", value("old-token"))
 	disabled.Status = secret.StatusDisabled
 	require.NoError(t, store.Update(th.Context, disabled))
-	seed("", "empty", nil)
-	workspaces, err := persisstore.NewWorkspaceStore(th.Backend.Collection(persis.CollectionWorkspaces))
-	require.NoError(t, err)
-	require.NoError(t, workspaces.Create(th.Context, workspace.NewWorkspace("ops", "")))
+	seed("empty", nil)
 
 	t.Run("PrintsExactValue", func(t *testing.T) {
 		out, err := runSecretResolve(th, "api/token")
 		require.NoError(t, err)
 		assert.Equal(t, "global-token \n", out)
-	})
-
-	t.Run("ResolvesInWorkspace", func(t *testing.T) {
-		out, err := runSecretResolve(th, "api/token", "--workspace", "team")
-		require.NoError(t, err)
-		assert.Equal(t, "team-token", out)
-	})
-
-	// A workspace without the ref falls back to global, as a DAG run does.
-	t.Run("FallsBackToGlobal", func(t *testing.T) {
-		out, err := runSecretResolve(th, "shared", "--workspace", "team")
-		require.NoError(t, err)
-		assert.Equal(t, "global-shared", out)
-	})
-
-	// A registered workspace without its own secrets also falls back to global.
-	t.Run("FallsBackInRegisteredWorkspace", func(t *testing.T) {
-		out, err := runSecretResolve(th, "shared", "--workspace", "ops")
-		require.NoError(t, err)
-		assert.Equal(t, "global-shared", out)
-	})
-
-	// A mistyped workspace must not silently resolve the global value.
-	t.Run("RejectsUnknownWorkspace", func(t *testing.T) {
-		out, err := runSecretResolve(th, "api/token", "--workspace", "tema")
-		require.ErrorIs(t, err, workspace.ErrWorkspaceNotFound)
-		assert.Empty(t, out)
 	})
 
 	t.Run("DoesNotRecordResolution", func(t *testing.T) {
@@ -97,11 +63,11 @@ func TestSecretResolve(t *testing.T) {
 	})
 
 	t.Run("RecordsAuditEntry", func(t *testing.T) {
-		_, err := runSecretResolve(th, "api/token", "--workspace", "team")
+		_, err := runSecretResolve(th, "api/token")
 		require.NoError(t, err)
 		auditStore, err := fileaudit.New(fileaudit.Dir(th.Config.Paths.AdminLogsDir), 0)
 		require.NoError(t, err)
-		result, err := auditStore.Query(th.Context, audit.QueryFilter{Category: audit.CategorySecret, ResourceID: teamToken.ID})
+		result, err := auditStore.Query(th.Context, audit.QueryFilter{Category: audit.CategorySecret, ResourceID: globalToken.ID})
 		require.NoError(t, err)
 		require.NotEmpty(t, result.Entries)
 		current, err := user.Current()
@@ -109,7 +75,7 @@ func TestSecretResolve(t *testing.T) {
 		entry := result.Entries[0]
 		assert.Equal(t, "secret_resolve", entry.Action)
 		assert.Equal(t, "cli", entry.Source)
-		assert.Equal(t, "team", entry.Workspace)
+		assert.Equal(t, "default", entry.Project)
 		assert.Equal(t, current.Username, entry.Username)
 	})
 
@@ -130,11 +96,6 @@ func TestSecretResolve(t *testing.T) {
 		})
 	}
 
-	t.Run("RejectsReservedWorkspace", func(t *testing.T) {
-		_, err := runSecretResolve(th, "shared", "--workspace", "default")
-		require.ErrorIs(t, err, workspace.ErrInvalidWorkspaceName)
-	})
-
 	t.Run("RejectsRemoteContext", func(t *testing.T) {
 		_, err := runCommand(th, cmd.ContextCommand(), "context", "add", "prod", "--server", "https://dagu.example.com", "--api-key", "dagu_test")
 		require.NoError(t, err)
@@ -148,8 +109,7 @@ func TestSecretResolveRequiresAudit(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
-	store := file.NewSecretStore(th.Context, th.Config, th.Backend.Collection(persis.CollectionSecrets))
-	require.NotNil(t, store)
+	store := projectSecrets(t, th)
 	sec, err := secret.New(secret.CreateInput{Ref: "api/token", ProviderType: secret.ProviderDaguManaged}, time.Time{})
 	require.NoError(t, err)
 	require.NoError(t, store.Create(th.Context, sec, &secret.WriteValueInput{Value: "token"}))
@@ -159,6 +119,15 @@ func TestSecretResolveRequiresAudit(t *testing.T) {
 	out, err := runSecretResolve(th, "api/token")
 	require.Error(t, err)
 	assert.Empty(t, out)
+}
+
+// projectSecrets opens the default project's secret store, which dagu secret
+// resolve reads.
+func projectSecrets(t *testing.T, th test.Command) secret.Store {
+	t.Helper()
+	store := file.NewSecretStore(th.Context, th.Config, file.NewProjectBackend(th.ProjectPaths).Collection(persis.CollectionSecrets))
+	require.NotNil(t, store)
+	return store
 }
 
 func runSecretResolve(th test.Command, args ...string) (string, error) {

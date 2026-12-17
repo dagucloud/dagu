@@ -78,9 +78,9 @@ same DAG. A directory argument checks every .yaml file in the directory,
 and reports a .yml file as invalid. A file there that is not a .yaml
 publishing file, such as notes.txt, is an argument error: exit 2, and
 nothing is validated or reported. A publishing file never runs a workflow.
-With projects on, a project's publishing folder, the a2a folder of its DAG
-directory, and the files directly in it are checked the same way against
-that project's DAGs, whatever project the command addresses. A file whose
+A project's publishing folder, the a2a folder of its DAG directory, and the
+files directly in it are checked the same way against that project's DAGs,
+whatever project the command addresses. A file whose
 DAG is a library DAG is invalid, since a library DAG's runs cannot be
 queued.
 
@@ -338,7 +338,7 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 // libraryScheduleWarning returns the warning for a library DAG that sets a
 // schedule, which no project runs, or "" for any other DAG.
 func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
-	if !ctx.Config.ProjectsEnabled || len(dag.Schedule) == 0 || dag.Location == "" {
+	if len(dag.Schedule) == 0 || dag.Location == "" {
 		return "", nil
 	}
 	owner, err := ctx.serverStores.DAGOwners().Of(ctx, dag.Location)

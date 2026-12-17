@@ -153,9 +153,7 @@ describe('CalendarPage', () => {
   it('works on the remote node its link names', () => {
     renderPage(
       calendar({
-        usedBy: [
-          { fileName: 'payroll', name: 'payroll', workspace: 'finance' },
-        ],
+        usedBy: [{ fileName: 'payroll', name: 'payroll' }],
         includes: ['jp-national'],
       }),
       '?remoteNode=production'
@@ -170,7 +168,7 @@ describe('CalendarPage', () => {
     );
     expect(screen.getByRole('link', { name: 'payroll' })).toHaveAttribute(
       'href',
-      '/dags/payroll?remoteNode=production&workspace=finance'
+      '/dags/payroll?remoteNode=production'
     );
     expect(screen.getByRole('link', { name: 'jp-national' })).toHaveAttribute(
       'href',

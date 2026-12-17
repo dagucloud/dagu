@@ -219,7 +219,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	if err := cfg.CheckProjectPaths(); err != nil {
 		return nil, err
 	}
-	if err := checkProjectFlag(cmd, cfg); err != nil {
+	if err := checkProjectFlag(cmd); err != nil {
 		return nil, err
 	}
 	ctx = config.WithConfig(ctx, cfg)
@@ -329,6 +329,24 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 			CLIContext:          selectedContext,
 			ContextName:         selectedContextName,
 			Remote:              remote,
+			Scope:               scope,
+		}, nil
+	}
+	// dagu config and the static commands read no state, so they neither
+	// migrate nor open a store that would create a project's state before
+	// the first start moves it.
+	if commandName == "config" || scope == commandScopeStatic {
+		return &Context{
+			Context:             ctx,
+			Command:             cmd,
+			Config:              cfg,
+			Quiet:               quiet,
+			Flags:               flags,
+			configLoader:        loader,
+			EventSourceInstance: eventSourceInstance,
+			ContextStore:        contextStore,
+			CLIContext:          selectedContext,
+			ContextName:         selectedContextName,
 			Scope:               scope,
 		}, nil
 	}
@@ -461,7 +479,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		ArtifactRecordCache: artifactRecordCache,
 	}
 	addressed := defaultProject()
-	if cfg.ProjectsEnabled && !servesProjects(cmd.Name()) && !managesProjects(commandName) {
+	if !servesProjects(cmd.Name()) && !managesProjects(commandName) {
 		if addressed, err = addressedProject(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
 			return nil, err
 		}
@@ -956,9 +974,6 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		// copies it, so no step of the run inherits them.
 		launch := claimLaunchEnv()
 		ctx, err := newContext(cmd, flags, launch.runPlaced)
-		if errors.Is(err, errProjectFlagUnknown) {
-			return cmd.FlagErrorFunc()(cmd, err)
-		}
 		if errors.Is(err, errStoppedStarting) {
 			// The desktop service stopped before it started.
 			return nil

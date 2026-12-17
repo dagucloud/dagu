@@ -790,7 +790,7 @@ func (a *API) triggerWebhook(
 		}
 	}
 
-	profileName, err := a.webhookRunProfile(ctx, target, authz, request.FileName, dagWorkspaceName(dag), requestedProfile)
+	profileName, err := a.webhookRunProfile(ctx, target, authz, request.FileName, requestedProfile)
 	if err != nil {
 		return nil, err
 	}
@@ -896,7 +896,6 @@ func (a *API) webhookRunProfile(
 	target *WebhookProject,
 	authz *authservice.WebhookAuthorization,
 	dagName string,
-	workspaceName string,
 	requestedProfile string,
 ) (string, error) {
 	if token := authz.ProfileToken; token != nil {
@@ -910,7 +909,7 @@ func (a *API) webhookRunProfile(
 		return a.ensureRunnableProfileIn(ctx, target.ProfileStore, token.Profile, false)
 	}
 	if requestedProfile == "" {
-		return a.defaultRunProfileNameIn(ctx, target.DAGSettingsStore, target.ProfileStore, dagName, workspaceName)
+		return a.defaultRunProfileNameIn(ctx, target.DAGSettingsStore, target.ProfileStore, dagName)
 	}
 	if !slices.Contains(authz.Webhook.AllowedProfiles, requestedProfile) {
 		return "", &Error{

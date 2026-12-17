@@ -47,7 +47,6 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local,remote-a',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,

@@ -6,6 +6,7 @@ package spec102_projects_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,7 +37,6 @@ func newProjectsInstall(t *testing.T) projectsInstall {
 		out:  t.TempDir(),
 		env: []string{
 			"DAGU_HOME=" + home,
-			"DAGU_EXPERIMENTAL_PROJECTS=true",
 			"DAGU_ALT_DAGS_DIR=" + filepath.Join(home, "library"),
 		},
 	}
@@ -139,6 +139,70 @@ func TestCLIProjectCommands(t *testing.T) {
 	result.ExpectStderrContains("already exists")
 }
 
+// TestCLICreateRefusesBadNames proves Spec 102 "Names": dagu project create
+// refuses each name that breaks the name rules and stores nothing, and
+// takes a name of 64 characters.
+func TestCLICreateRefusesBadNames(t *testing.T) {
+	t.Parallel()
+	in := newProjectsInstall(t)
+
+	for _, name := range []string{
+		"Bad Name", "-ops", "_internal", "my.project", "天気予報", "Default", "COM1", "lpt9", strings.Repeat("a", 65),
+	} {
+		// "--" passes a name that starts with "-" as the argument.
+		result := in.run(t, "project", "create", "--", name)
+		result.ExpectNonZeroExitCode()
+		result.ExpectStderrContains("invalid project name")
+		require.NoDirExists(t, filepath.Join(in.home, "projects", name))
+	}
+	require.Equal(t, []string{"default", "day-ahead", "intraday"}, in.projectNames(t))
+
+	in.run(t, "project", "create", strings.Repeat("a", 64)).ExpectExitCode(0)
+}
+
+// TestStrayDirectoryNotProject proves Spec 102 "Registry": a directory
+// under paths.projects_dir that no registered project uses is not a
+// project, though it holds a DAG, a base.yaml, and a dagu.json. Neither
+// dagu project list nor /projects lists it, neither a command nor the API
+// addresses it, and no search finds its DAG.
+func TestStrayDirectoryNotProject(t *testing.T) {
+	t.Parallel()
+	in := newProjectsInstall(t)
+	in.writeDAG(t, "projects/stray/nowcast.yaml")
+	stray := filepath.Join(in.home, "projects", "stray")
+	require.NoError(t, os.WriteFile(filepath.Join(stray, "base.yaml"), []byte("env:\n  - REGION: eu\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(stray, "dagu.json"), []byte(`{"name":"stray"}`), 0o600))
+
+	require.Equal(t, []string{"default", "day-ahead", "intraday"}, in.projectNames(t))
+	result := in.run(t, "start", "--project", "stray", "nowcast")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`project "stray" does not exist`)
+	require.Empty(t, in.projectOf(t, "nowcast"))
+
+	server, base := startProjectsServer(t, in)
+	defer server.Stop()
+	list := listedProjects(t, base, "")
+	require.Equal(t, map[string]string{"default": "active", "day-ahead": "active", "intraday": "active"}, list.states())
+	require.Empty(t, list.UnattachedStateDirs)
+	code, body := get(t, base+"/dags?project=stray")
+	require.Equal(t, http.StatusNotFound, code, body)
+	require.Equal(t, []string{"day-ahead/auction", "default/cleanup", "intraday/forecast"},
+		searchHits(t, base+"/search/dags?q=DAGU_PROJECT"))
+}
+
+// projectNames returns the names that dagu project list prints.
+func (in projectsInstall) projectNames(t *testing.T) []string {
+	t.Helper()
+	result := in.run(t, "project", "list")
+	result.ExpectExitCode(0)
+	lines := strings.Split(strings.TrimSpace(result.Stdout()), "\n")
+	names := make([]string, 0, len(lines))
+	for _, line := range lines[1:] {
+		names = append(names, strings.Fields(line)[0])
+	}
+	return names
+}
+
 // TestCLITestSelectsProject proves Spec 102 criterion 47: dagu test with no
 // argument inside a project's DAG directory runs that project's test files
 // and no other project's.
@@ -179,7 +243,7 @@ func TestCLIFilesInPlace(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	out := t.TempDir()
-	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	env := []string{"DAGU_HOME=" + home}
 	write := func(rel, content string) string {
 		path := filepath.Join(home, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
@@ -254,7 +318,7 @@ func TestCLIFilesInPlace(t *testing.T) {
 func TestCLIFileOutsideDAGs(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
-	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	env := []string{"DAGU_HOME=" + t.TempDir()}
 	require.NoError(t, os.WriteFile(filepath.Join(work, "hello.yaml"), []byte("name: greeting\nsteps:\n  - id: greet\n    run: echo hello\n"), 0o600))
 	dagu := harness.NewRunner(t).InDir(work)
 
@@ -277,7 +341,7 @@ func TestCLIFileOutsideDAGs(t *testing.T) {
 func TestCLIFilesOutsideProjects(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
-	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	env := []string{"DAGU_HOME=" + t.TempDir()}
 	write := func(rel, content string) {
 		path := filepath.Join(work, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
@@ -299,21 +363,4 @@ func TestCLIFilesOutsideProjects(t *testing.T) {
 	test := dagu.RunWithEnv(append(env, "DAGU_DAGS_DIR="+filepath.Join(work, "suite")), "test")
 	test.ExpectExitCode(0)
 	require.Contains(t, test.Stdout(), "PASS   suite/child.test.yaml: runs")
-}
-
-// TestCLIProjectsOff proves that with projects off the CLI is as before:
-// --project is an unknown flag and DAGU_PROJECT changes nothing.
-func TestCLIProjectsOff(t *testing.T) {
-	t.Parallel()
-	dagu := harness.NewRunner(t)
-	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu"), "DAGU_PROJECT=nowhere"}
-
-	result := dagu.RunWithEnv(env, "validate", "--project", "weather", "noop.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("unknown flag: --project")
-	dagu.RunWithEnv(env, "validate", "noop.yaml").ExpectExitCode(0)
-
-	result = dagu.RunWithEnv(env, "project", "list")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`unknown command "project" for "dagu"`)
 }

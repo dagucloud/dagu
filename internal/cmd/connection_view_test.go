@@ -18,9 +18,9 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 )
 
-// list prints each connection of the workspace with its account, without
+// list prints each connection of the project with its account, without
 // the account's control characters, and its status, or says that the
-// workspace has none.
+// project has none.
 func TestConnectionList(t *testing.T) {
 	t.Parallel()
 	pending := testConnection(api.ConnectionStatusPending, "")
@@ -37,7 +37,7 @@ func TestConnectionList(t *testing.T) {
 
 	require.NoError(t, c.list(context.Background()))
 
-	assert.Contains(t, fake.sent(), "GET /connections?workspace=ops")
+	assert.Contains(t, fake.sent(), "GET /connections?project=ops")
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	require.Len(t, lines, 4)
 	assert.Equal(t, []string{"NAME", "PROVIDER", "ACCOUNT", "STATUS", "SERVICES"}, strings.Fields(lines[0]))
@@ -49,7 +49,7 @@ func TestConnectionList(t *testing.T) {
 	c, out = testConnectionCLI(client, strings.NewReader(""), nil)
 	c.remoteContext = "production"
 	require.NoError(t, c.list(context.Background()))
-	assert.Equal(t, "No connections in workspace ops. Add one with 'dagu connection add google --workspace ops --context production'.\n", out.String())
+	assert.Equal(t, "No connections in project ops. Add one with 'dagu connection add google --project ops --context production'.\n", out.String())
 }
 
 // show prints the connection with its app's name when the caller may read
@@ -82,7 +82,7 @@ func TestConnectionShow(t *testing.T) {
 			assert.Regexp(t, tt.wantApp, printed)
 			assert.Contains(t, printed, "needs_reconnect: invalid_grant: Token has been [2Jexpired or revoked.")
 			assert.NotContains(t, printed, "\x1b")
-			assert.Contains(t, printed, "Service gmail lacks https://www.googleapis.com/auth/gmail.readonly. Run 'dagu connection reconnect work --workspace ops' to grant it.")
+			assert.Contains(t, printed, "Service gmail lacks https://www.googleapis.com/auth/gmail.readonly. Run 'dagu connection reconnect work --project ops' to grant it.")
 		})
 	}
 }
@@ -104,7 +104,7 @@ func TestConnectionShowModel(t *testing.T) {
 
 	require.NoError(t, c.show(context.Background(), "anthropic-main"))
 
-	assert.Equal(t, []string{"GET /connections/anthropic-main?workspace=ops"}, fake.sent())
+	assert.Equal(t, []string{"GET /connections/anthropic-main?project=ops"}, fake.sent())
 	assert.Regexp(t, `Provider:\s+model\n`+
 		`Status:\s+needs_reconnect: key rejected\n`+
 		`Preset:\s+openai\n`+
@@ -113,7 +113,7 @@ func TestConnectionShowModel(t *testing.T) {
 		`Allowed models:\s+gpt-5, gpt-5-mini\n`+
 		`Key:\s+set at `+regexp.QuoteMeta(formatConnectionTime(&testKeyUpdatedAt))+`\n`, out.String())
 	assert.NotContains(t, out.String(), "App:")
-	assert.Contains(t, out.String(), "The provider rejected the key. Run 'dagu connection rotate anthropic-main --workspace ops' to replace it.")
+	assert.Contains(t, out.String(), "The provider rejected the key. Run 'dagu connection rotate anthropic-main --project ops' to replace it.")
 }
 
 // list prints the model connections in a table of their own, after the
@@ -193,7 +193,7 @@ func TestConnectionToolsJSON(t *testing.T) {
 	err := c.tools(context.Background(), "work", "gmail", true)
 
 	require.ErrorContains(t, err, "the tools of calendar could not be listed")
-	assert.Contains(t, fake.sent(), "GET /connections/work/tools?server=gmail&workspace=ops")
+	assert.Contains(t, fake.sent(), "GET /connections/work/tools?project=ops&server=gmail")
 	assert.Contains(t, out.String(), `"error": "the token lacks a scope"`)
 	assert.Contains(t, out.String(), `"maximum": 9223372036854775807`)
 	assert.Contains(t, out.String(), `"minimum": -1e400`)

@@ -20,8 +20,8 @@ import (
 
 const projectDAG = "steps:\n  - run: echo ok\n"
 
-// projectLayout is an install with projects on: the default project's DAG
-// directory, two registered projects, and the library.
+// projectLayout is an install with the default project's DAG directory,
+// two registered projects, and the library.
 type projectLayout struct {
 	dags     string
 	projects string
@@ -277,9 +277,9 @@ func TestProjectLookupNestedRoots(t *testing.T) {
 	}
 }
 
-// With projects on, no lookup follows a symbolic link out of the project's
-// DAG directory, whatever dag_discovery.symlinks says. A path target is
-// checked once its links resolve.
+// No lookup follows a symbolic link out of the project's DAG directory,
+// whatever dag_discovery.symlinks says. A path target is checked once its
+// links resolve.
 func TestProjectLookupSymlinks(t *testing.T) {
 	t.Parallel()
 

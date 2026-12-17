@@ -26,8 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 )
 
-// While projects are on, each stream serves one project, as each REST
-// request does:
+// Each stream serves one project, as each REST request does:
 //
 //	stream ?project=infra ──▶ resolveStreamProject: the caller's access,
 //	                          the project's API, scope = project ID
@@ -39,7 +38,10 @@ import (
 //	                   lost credentials close the stream
 //
 // The default project's topics have the empty scope, which the server's own
-// file and run-event wakes serve.
+// file and run-event wakes serve. The topics of every project, whatever
+// project their stream serves, have sse.EveryProjectScope: while one is
+// open, the run events of every project are read. A project's run events
+// are read once, however many watches need them.
 
 // streamProjectKey holds the name of the project a stream serves, as the
 // stream named it.
@@ -48,7 +50,8 @@ type streamProjectKey struct{}
 // inStreamProject returns the API of the project of the stream of ctx and
 // ctx carrying the caller's access to it. The caller and its access are
 // read again for each call, so a fetch never reads with a grant the caller
-// has lost. While projects are off, it returns the API and ctx unchanged.
+// has lost. While the API's ProjectsEnabled is false, it returns the API and
+// ctx unchanged.
 func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Context, error) {
 	ctx, err := asStreamCaller(ctx)
 	if err != nil {
@@ -63,8 +66,8 @@ func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Con
 }
 
 // asStreamCaller returns ctx carrying the caller of its stream as the
-// stream's credentials authenticate it now. Without a stream caller, as
-// while projects are off, it returns ctx unchanged.
+// stream's credentials authenticate it now. Without a stream caller, it
+// returns ctx unchanged.
 func asStreamCaller(ctx context.Context) (context.Context, error) {
 	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
 	if !ok {
@@ -289,6 +292,22 @@ type projectStreams struct {
 
 	mu      sync.Mutex
 	watches map[string]*projectWatch
+
+	// followsMu guards follows and everyProject, and is held while a read
+	// of run events starts or stops.
+	followsMu sync.Mutex
+	// follows holds the read of each project's run events, by project ID.
+	follows map[string]*runEventFollow
+	// everyProject holds, while a topic of every project is open, the
+	// follow of each project's run events that it needs, by project ID.
+	everyProject map[string]*runEventFollow
+}
+
+// runEventFollow is the read of one project's run events.
+type runEventFollow struct {
+	// users counts the watches that need the read.
+	users int
+	stop  func()
 }
 
 // projectWatch is the watch of one project's wakes.
@@ -319,12 +338,17 @@ func newProjectStreams(srv *Server, stores *persisfile.ProjectStoreCache, wikiDi
 		stores:  stores,
 		wikiDir: wikiDir,
 		watches: make(map[string]*projectWatch),
+		follows: make(map[string]*runEventFollow),
 	}
 }
 
 // watch starts the wakes of the project with the ID id, the scope of its
-// topics, and returns what stops them. end closes the project's topics.
+// topics, or with sse.EveryProjectScope those of every project, and returns
+// what stops them. end closes the project's topics.
 func (p *projectStreams) watch(id string, end func(error)) func() {
+	if id == sse.EveryProjectScope {
+		return p.watchEveryProject()
+	}
 	// The watch is registered before the stores are looked up, so a delete
 	// that closes them either shows here or calls changed, which finds the
 	// watch.
@@ -355,7 +379,7 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 
 	srv := p.srv
 	ctx, cancel := context.WithCancel(srv.sseMultiplexer.Context())
-	stream, runEvents, err := p.openSources(ctx, proj, stores)
+	stream, unfollow, err := p.openSources(ctx, proj, stores)
 	if err != nil {
 		cancel()
 		forget()
@@ -374,14 +398,10 @@ func (p *projectStreams) watch(id string, end func(error)) func() {
 			})
 		})
 	}
-	stopRunEvents := func() {}
-	if runEvents != nil {
-		stopRunEvents = p.startRunEventWakes(ctx, proj, stores, runEvents)
-	}
 	watch.stop = func() {
 		cancel()
 		wg.Wait()
-		stopRunEvents()
+		unfollow()
 	}
 	return func() {
 		watch.halt()
@@ -461,7 +481,7 @@ func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project
 	}
 	paths := p.srv.config.Paths
 	paths.DAGsDir = stores.Paths.DAGsDir
-	paths.BaseConfig, _ = stores.BaseConfig()
+	paths.BaseConfig = stores.BaseConfig()
 	paths.WikiDir = ""
 	if p.wikiDir != nil {
 		dir, err := p.wikiDir(ctx, proj)
@@ -478,26 +498,130 @@ func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project
 	return stream, nil
 }
 
-// openSources opens the stream of the file changes of proj and the reader
-// of its run events. Each is nil while the server watches no files or
-// records no events. The error says which cannot be read.
-func (p *projectStreams) openSources(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) (*sse.AppStreamService, *fileeventstore.Store, error) {
+// openSources opens the stream of the file changes of proj, nil while the
+// server watches no files, and follows its run events until the returned
+// unfollow is called. The error says which cannot be read.
+func (p *projectStreams) openSources(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) (*sse.AppStreamService, func(), error) {
 	stream, err := p.openAppStream(ctx, proj, stores)
 	if err != nil {
 		return nil, nil, fmt.Errorf("its files cannot be watched (%v)", err)
 	}
-	if p.srv.eventService == nil {
-		return stream, nil, nil
-	}
-	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
+	p.followsMu.Lock()
+	defer p.followsMu.Unlock()
+	follow, err := p.followLocked(ctx, proj, stores)
 	if err != nil {
-		logger.Warn(ctx, "Failed to read a project's run events for live updates", tag.Name(proj.Name), tag.Error(err))
 		if stream != nil {
 			stream.Shutdown()
 		}
 		return nil, nil, fmt.Errorf("its run events cannot be read (%v)", err)
 	}
-	return stream, events, nil
+	var once sync.Once
+	unfollow := func() {
+		once.Do(func() {
+			p.followsMu.Lock()
+			defer p.followsMu.Unlock()
+			p.unfollowLocked(proj.ID, follow)
+		})
+	}
+	return stream, unfollow, nil
+}
+
+// followLocked starts reading the run events of proj, unless a watch reads
+// them already, and returns the read, nil while the server records no run
+// events. The caller holds followsMu and unfollows the read once it no
+// longer needs it.
+func (p *projectStreams) followLocked(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) (*runEventFollow, error) {
+	if p.srv.eventService == nil {
+		return nil, nil
+	}
+	if follow, ok := p.follows[proj.ID]; ok {
+		follow.users++
+		return follow, nil
+	}
+	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read a project's run events for live updates", tag.Name(proj.Name), tag.Error(err))
+		return nil, err
+	}
+	readCtx, cancel := context.WithCancel(p.srv.sseMultiplexer.Context())
+	stopFeed := p.startRunEventWakes(readCtx, proj, stores, events)
+	follow := &runEventFollow{users: 1, stop: func() {
+		cancel()
+		stopFeed()
+	}}
+	p.follows[proj.ID] = follow
+	return follow, nil
+}
+
+// unfollowLocked tells the read follow of the run events of the project
+// with the ID id that one watch no longer needs it, and stops it once none
+// does. The caller holds followsMu.
+func (p *projectStreams) unfollowLocked(id string, follow *runEventFollow) {
+	if follow == nil {
+		return
+	}
+	if follow.users--; follow.users > 0 {
+		return
+	}
+	if p.follows[id] == follow {
+		delete(p.follows, id)
+	}
+	follow.stop()
+}
+
+// watchEveryProject reads the run events of every project until the
+// returned stop is called, so that the topics of every project tell of
+// their runs. The server reads the default project's at all times.
+func (p *projectStreams) watchEveryProject() func() {
+	p.followsMu.Lock()
+	p.everyProject = make(map[string]*runEventFollow)
+	p.followsMu.Unlock()
+	projects, _ := p.stores.Projects()
+	p.followEveryProject(projects)
+	return func() {
+		p.followsMu.Lock()
+		defer p.followsMu.Unlock()
+		for id, follow := range p.everyProject {
+			p.unfollowLocked(id, follow)
+		}
+		p.everyProject = nil
+	}
+}
+
+// followEveryProject, while a topic of every project is open, reads the run
+// events of each of projects whose stores are open, and stops reading those
+// of the others. A project whose run events cannot be read is tried again
+// at the next change of the projects.
+func (p *projectStreams) followEveryProject(projects []project.Project) {
+	p.followsMu.Lock()
+	defer p.followsMu.Unlock()
+	if p.everyProject == nil {
+		return
+	}
+	ctx := p.srv.sseMultiplexer.Context()
+	open := make(map[string]struct{}, len(projects))
+	for _, proj := range projects {
+		if isDefaultProject(proj) {
+			continue
+		}
+		stores, ok := p.stores.Get(proj.ID)
+		if !ok {
+			continue
+		}
+		open[proj.ID] = struct{}{}
+		if _, ok := p.everyProject[proj.ID]; ok {
+			continue
+		}
+		if follow, err := p.followLocked(ctx, proj, stores); err == nil {
+			p.everyProject[proj.ID] = follow
+		}
+	}
+	for id, follow := range p.everyProject {
+		if _, ok := open[id]; !ok {
+			delete(p.everyProject, id)
+			p.unfollowLocked(id, follow)
+		}
+	}
 }
 
 // startRunEventWakes wakes the topics of proj that its run events reach, and
@@ -508,31 +632,40 @@ func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Pr
 	var changed sse.DAGRunsChanged
 	stop = func() {}
 	if api, ok := p.srv.projectAPIs.get(proj); ok {
-		feed := &runEventFeed{api: api}
+		current := func() (*apiv1.API, bool) { return p.srv.projectAPIs.get(proj) }
+		feed := &runEventFeed{current: current, api: api}
 		changed, stop = feed.changed, feed.stop
 	}
-	// The project's connection events, which its store records while
-	// projects are on, change what the badge counts.
+	// The project's connection events, which its store records, change
+	// what the badge counts.
 	sse.StartDAGRunEventInvalidation(ctx, proj.ID, eventstore.New(events), p.srv.sseMultiplexer,
 		stores.DAGRepository.SavedServiceDAGNames, changed, p.srv.connectionsChanged, slog.Default(), time.Second)
 	return stop
 }
 
 // runEventFeed passes the runs that a project's run events change to the
-// project's API until it stops.
+// project's API until it stops. A save of the project's settings builds
+// the API again, so each change goes to the API that serves the project
+// then.
 type runEventFeed struct {
-	api *apiv1.API
+	current func() (*apiv1.API, bool)
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// api is the API told last.
+	api     *apiv1.API
 	stopped bool
 }
 
 func (f *runEventFeed) changed(changes []*eventstore.DAGRunStatusSnapshot) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.stopped {
-		f.api.DAGRunsChanged(changes)
+	if f.stopped {
+		return
 	}
+	if api, ok := f.current(); ok {
+		f.api = api
+	}
+	f.api.DAGRunsChanged(changes)
 }
 
 // stop tells the API that the events are no longer read. A read that ends
@@ -545,7 +678,9 @@ func (f *runEventFeed) stop() {
 }
 
 // changed ends the topics of each watched project whose stores the cache no
-// longer holds: the project was deleted, or its stores closed.
+// longer holds: the project was deleted, or its stores closed. While a topic
+// of every project is open, it starts and stops reading the run events of
+// the projects that came and went.
 func (p *projectStreams) changed(projects []project.Project) {
 	p.mu.Lock()
 	ended := make(map[string]*projectWatch)
@@ -571,6 +706,7 @@ func (p *projectStreams) changed(projects []project.Project) {
 		// the cache's call.
 		go watch.end(p.closedError(id, proj, registered))
 	}
+	p.followEveryProject(projects)
 }
 
 // closedError is the error that closes the topics of a project whose stores

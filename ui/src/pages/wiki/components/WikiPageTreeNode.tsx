@@ -10,11 +10,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import {
-  wikiPageMutationTargetForTreeNode,
-  isWorkspaceRootTreeNode,
-  type WikiPageMutationTarget,
-} from '../lib/wiki-page-mutation';
-import {
   ChevronDown,
   ChevronRight,
   FileText,
@@ -34,30 +29,22 @@ type WikiPageTreeNodeResponse =
   components['schemas']['WikiPageTreeNodeResponse'];
 
 export type ContextAction =
-  | { type: 'create'; parentDir: string; workspace?: string | null }
-  | {
-      type: 'rename';
-      wikiPagePath: string;
-      title: string;
-      workspace?: string | null;
-    }
+  | { type: 'create'; parentDir: string }
+  | { type: 'rename'; wikiPagePath: string; title: string }
   | {
       type: 'delete';
       wikiPagePath: string;
       title: string;
       isDir: boolean;
       hasChildren: boolean;
-      workspace?: string | null;
     }
-  | { type: 'deleteBatch'; targets: WikiPageMutationTarget[] };
+  | { type: 'deleteBatch'; paths: string[] };
 
 type Props = NodeRendererProps<WikiPageTreeNodeResponse> & {
   onContextAction: (action: ContextAction) => void;
   canWrite: boolean;
   activeWikiPagePath?: string | null;
-  activeTreeNodeId?: string | null;
   selectedIds?: string[];
-  selectedTargets?: WikiPageMutationTarget[];
 };
 
 function WikiPageTreeNode({
@@ -67,24 +54,13 @@ function WikiPageTreeNode({
   onContextAction,
   canWrite,
   activeWikiPagePath,
-  activeTreeNodeId,
   selectedIds = [],
-  selectedTargets = [],
 }: Props) {
   const { ts } = useI18n();
   const isDir = node.data.type === WikiPageTreeNodeResponseType.directory;
   const displayTitle = node.data.title || node.data.name;
   const hasChildren = !!(node.data.children && node.data.children.length > 0);
-  const activeId = activeTreeNodeId ?? activeWikiPagePath;
-  const isActiveWikiPage = !isDir && node.id === activeId;
-  const mutationTarget = wikiPageMutationTargetForTreeNode(
-    node.id,
-    node.data.workspace ?? null
-  );
-  const isWorkspaceRoot = isWorkspaceRootTreeNode(
-    node.id,
-    node.data.workspace ?? null
-  );
+  const isActiveWikiPage = !isDir && node.id === activeWikiPagePath;
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Focus input when editing starts
@@ -221,11 +197,7 @@ function WikiPageTreeNode({
               <DropdownMenuItem
                 onClick={(e) => {
                   e.stopPropagation();
-                  onContextAction({
-                    type: 'create',
-                    parentDir: mutationTarget.path,
-                    workspace: mutationTarget.workspace,
-                  });
+                  onContextAction({ type: 'create', parentDir: node.id });
                 }}
               >
                 <Plus className="h-3.5 w-3.5 mr-2" />
@@ -233,15 +205,12 @@ function WikiPageTreeNode({
               </DropdownMenuItem>
             )}
             <DropdownMenuItem
-              disabled={isWorkspaceRoot}
               onClick={(e) => {
                 e.stopPropagation();
-                if (isWorkspaceRoot) return;
                 onContextAction({
                   type: 'rename',
-                  wikiPagePath: mutationTarget.path,
+                  wikiPagePath: node.id,
                   title: displayTitle,
-                  workspace: mutationTarget.workspace,
                 });
               }}
             >
@@ -254,30 +223,23 @@ function WikiPageTreeNode({
                 if (selectedIds.length > 1 && node.isSelected) {
                   onContextAction({
                     type: 'deleteBatch',
-                    targets: selectedTargets,
+                    paths: selectedIds,
                   });
                 } else {
                   onContextAction({
                     type: 'delete',
-                    wikiPagePath: mutationTarget.path,
+                    wikiPagePath: node.id,
                     title: displayTitle,
                     isDir,
                     hasChildren,
-                    workspace: mutationTarget.workspace,
                   });
                 }
               }}
-              disabled={
-                isWorkspaceRoot ||
-                (selectedIds.length > 1 &&
-                  node.isSelected &&
-                  selectedTargets.length === 0)
-              }
             >
               <Trash2 className="h-3.5 w-3.5 mr-2" />
               {selectedIds.length > 1 && node.isSelected ? (
                 ts('Delete {count} items', {
-                  count: selectedTargets.length,
+                  count: selectedIds.length,
                 })
               ) : (
                 <I18nText text={'Delete'} />

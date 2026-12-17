@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
     id: string;
     wikiPagePath: string;
     title: string;
-    workspace?: string | null;
   }>,
   unsavedTabIds: new Set<string>(),
 }));
@@ -43,25 +42,22 @@ describe('useWikiPageMutations', () => {
     mocks.unsavedTabIds = new Set();
   });
 
-  it('updates only tabs beneath a renamed path in the same workspace', async () => {
+  it('updates only tabs beneath a renamed path', async () => {
     mocks.tabs = [
       {
         id: 'parent',
         wikiPagePath: 'guides',
         title: 'guides',
-        workspace: 'ops',
       },
       {
         id: 'child',
         wikiPagePath: 'guides/runbook',
         title: 'runbook',
-        workspace: 'ops',
       },
       {
-        id: 'other-workspace',
-        wikiPagePath: 'guides/runbook',
+        id: 'sibling',
+        wikiPagePath: 'guides-archive/runbook',
         title: 'runbook',
-        workspace: 'platform',
       },
     ];
     mocks.client.POST.mockResolvedValue({ error: undefined });
@@ -75,7 +71,6 @@ describe('useWikiPageMutations', () => {
         await result.current.changePath({
           oldPath: 'guides',
           newPath: 'manuals',
-          workspace: 'ops',
           failureMessage: 'rename failed',
         })
       ).toBeNull();
@@ -93,19 +88,17 @@ describe('useWikiPageMutations', () => {
     expect(revalidateTree).toHaveBeenCalledOnce();
   });
 
-  it('closes only tabs deleted from the selected workspace', async () => {
+  it('closes only tabs beneath a deleted path', async () => {
     mocks.tabs = [
       {
         id: 'deleted',
         wikiPagePath: 'guides/runbook',
         title: 'runbook',
-        workspace: 'ops',
       },
       {
         id: 'kept',
-        wikiPagePath: 'guides/runbook',
-        title: 'runbook',
-        workspace: 'platform',
+        wikiPagePath: 'notes',
+        title: 'notes',
       },
     ];
     mocks.client.DELETE.mockResolvedValue({ error: undefined });
@@ -115,33 +108,28 @@ describe('useWikiPageMutations', () => {
     );
 
     await act(async () => {
-      expect(await result.current.deletePath('guides', 'ops')).toBeNull();
+      expect(await result.current.deletePath('guides')).toBeNull();
     });
 
     expect(mocks.closeTab).toHaveBeenCalledOnce();
     expect(mocks.closeTab).toHaveBeenCalledWith('deleted');
   });
 
-  it('groups batch deletes by workspace and reconciles successful paths', async () => {
+  it('deletes a batch in one request and closes the deleted tabs', async () => {
     mocks.tabs = [
       {
-        id: 'default-tab',
+        id: 'readme-tab',
         wikiPagePath: 'readme',
         title: 'readme',
-        workspace: null,
       },
       {
-        id: 'ops-tab',
-        wikiPagePath: 'runbooks/deploy',
+        id: 'runbook-tab',
+        wikiPagePath: 'ops/runbooks/deploy',
         title: 'deploy',
-        workspace: 'ops',
       },
     ];
     mocks.client.POST.mockResolvedValueOnce({
-      data: { deleted: ['readme'], failed: [] },
-      error: undefined,
-    }).mockResolvedValueOnce({
-      data: { deleted: ['runbooks'], failed: [] },
+      data: { deleted: ['readme', 'ops/runbooks'], failed: [] },
       error: undefined,
     });
 
@@ -151,38 +139,21 @@ describe('useWikiPageMutations', () => {
 
     await act(async () => {
       await expect(
-        result.current.deleteBatch([
-          { path: 'readme', workspace: null },
-          { path: 'runbooks', workspace: 'ops' },
-        ])
+        result.current.deleteBatch(['readme', 'ops/runbooks'])
       ).resolves.toEqual({ deletedCount: 2, failedCount: 0 });
     });
 
-    expect(mocks.client.POST).toHaveBeenNthCalledWith(
-      1,
-      '/wiki/delete-batch',
-      expect.objectContaining({
-        params: { query: { remoteNode: 'local', workspace: 'default' } },
-      })
-    );
-    expect(mocks.client.POST).toHaveBeenNthCalledWith(
-      2,
-      '/wiki/delete-batch',
-      expect.objectContaining({
-        params: { query: { remoteNode: 'local', workspace: 'ops' } },
-      })
-    );
-    expect(mocks.closeTab).toHaveBeenCalledWith('default-tab');
-    expect(mocks.closeTab).toHaveBeenCalledWith('ops-tab');
+    expect(mocks.client.POST).toHaveBeenCalledOnce();
+    expect(mocks.client.POST).toHaveBeenCalledWith('/wiki/delete-batch', {
+      params: { query: { remoteNode: 'local' } },
+      body: { paths: ['readme', 'ops/runbooks'] },
+    });
+    expect(mocks.closeTab).toHaveBeenCalledWith('readme-tab');
+    expect(mocks.closeTab).toHaveBeenCalledWith('runbook-tab');
   });
 
-  it('continues batch deletion when one workspace request rejects', async () => {
-    mocks.client.POST.mockRejectedValueOnce(
-      new Error('network error')
-    ).mockResolvedValueOnce({
-      data: { deleted: ['runbooks'], failed: [] },
-      error: undefined,
-    });
+  it('counts every path as failed when the batch request rejects', async () => {
+    mocks.client.POST.mockRejectedValueOnce(new Error('network error'));
 
     const { result } = renderHook(() =>
       useWikiPageMutations({ remoteNode: 'local', revalidateTree })
@@ -190,14 +161,10 @@ describe('useWikiPageMutations', () => {
 
     await act(async () => {
       await expect(
-        result.current.deleteBatch([
-          { path: 'readme', workspace: null },
-          { path: 'runbooks', workspace: 'ops' },
-        ])
-      ).resolves.toEqual({ deletedCount: 1, failedCount: 1 });
+        result.current.deleteBatch(['readme', 'runbooks'])
+      ).resolves.toEqual({ deletedCount: 0, failedCount: 2 });
     });
 
-    expect(mocks.client.POST).toHaveBeenCalledTimes(2);
     expect(revalidateTree).toHaveBeenCalledOnce();
   });
 });

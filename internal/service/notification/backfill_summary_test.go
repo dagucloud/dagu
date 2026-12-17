@@ -93,14 +93,14 @@ func TestService_SendBackfillSummary(t *testing.T) {
 	assert.EqualValues(t, 1, sent.Load())
 }
 
-// While projects are on, the summary's links open the backfill and its runs
-// in the backfill's project.
+// The summary's links open the backfill and its runs in the backfill's
+// project.
 func TestService_SendBackfillSummaryLinksProject(t *testing.T) {
 	t.Parallel()
 
 	var bodies atomic.Value
 	var sent atomic.Int32
-	svc := newSummaryService(t, &bodies, &sent, WithProjectsEnabled(true), WithProject("ops"))
+	svc := newSummaryService(t, &bodies, &sent, WithProject("ops"))
 
 	require.NoError(t, svc.SendBackfillSummary(context.Background(), BackfillSummary{
 		ID: "bf123456", DAGName: "daily-report", Slots: 1, FailedSlots: 1,

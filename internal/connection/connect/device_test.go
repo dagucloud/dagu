@@ -218,7 +218,7 @@ func newDeviceFixture(t *testing.T, p *deviceProvider, wait func(time.Duration) 
 func (f *fixture) deviceConnection(t *testing.T, name string) *connection.Connection {
 	t.Helper()
 	conn, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: f.conn.App,
+		Project: "ops", Name: name, Provider: connection.ProviderOAuth2, App: f.conn.App,
 		Grant: connection.GrantDeviceCode, Scopes: []string{"scope-a"}, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)

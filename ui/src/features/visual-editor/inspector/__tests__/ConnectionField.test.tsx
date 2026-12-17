@@ -172,7 +172,6 @@ const claude = connectionHint({
 function ready(list: EditorConnectionHint[]): EditorConnections {
   return {
     state: 'ready',
-    workspace: 'ops',
     list,
     refresh: vi.fn(async () => undefined),
     readTools: vi.fn(),
@@ -197,7 +196,7 @@ function renderField(
   });
 }
 
-/** The connections of the workspace, as the server lists them. */
+/** The connections of the project, as the server lists them. */
 interface Server {
   list: EditorConnectionHint[];
   /** Whether a read fails, which keeps the list that was read last. */
@@ -208,7 +207,7 @@ interface Server {
 
 /**
  * Renders the field over the connections of server, which the editor's
- * refresh reads again, as it reads the list of the workspace.
+ * refresh reads again, as it reads the list of the project.
  */
 function renderLive(
   formData: Record<string, unknown>,
@@ -224,7 +223,6 @@ function renderLive(
   });
   const listed = (): EditorConnections => ({
     state: 'ready',
-    workspace: 'ops',
     list: server.list,
     refresh,
     readTools: vi.fn(),
@@ -565,7 +563,7 @@ describe('ConnectionField', () => {
     ).toBeEnabled();
     expect(
       screen.getByRole('link', { name: 'Open connection drive' })
-    ).toHaveAttribute('href', '/connections/drive?workspace=ops');
+    ).toHaveAttribute('href', '/connections/drive');
     // The trigger is described by why its connection needs a reconnect.
     expect(trigger()).toHaveAccessibleDescription(
       /invalid_grant: Token has been expired or revoked\./
@@ -586,7 +584,7 @@ describe('ConnectionField', () => {
     ).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Open the connection to fix it' })
-    ).toHaveAttribute('href', '/connections/drive?workspace=ops');
+    ).toHaveAttribute('href', '/connections/drive');
   });
 
   // The actions belong to the picker: a press on one while the list is
@@ -612,7 +610,7 @@ describe('ConnectionField', () => {
     renderField({ connection: 'drive' }, { project: 'alpha' });
     expect(
       screen.getByRole('link', { name: 'Open connection drive' })
-    ).toHaveAttribute('href', '/connections/drive?workspace=ops&project=alpha');
+    ).toHaveAttribute('href', '/connections/drive?project=alpha');
   });
 
   // Connecting needs a manager: a developer reads the list but cannot fix
@@ -627,7 +625,7 @@ describe('ConnectionField', () => {
     expect(screen.queryByRole('link')).toBeNull();
     expect(
       screen.getByText(
-        'Only a manager of this workspace adds or reconnects connections.'
+        'Only a manager of this project adds or reconnects connections.'
       )
     ).toBeInTheDocument();
 
@@ -637,7 +635,7 @@ describe('ConnectionField', () => {
     expect(
       screen.getByText(/No connection that this field can use yet\./)
     ).toHaveTextContent(
-      'Only a manager of this workspace adds or reconnects connections.'
+      'Only a manager of this project adds or reconnects connections.'
     );
     expect(screen.queryByRole('button', { name: 'New connection' })).toBeNull();
   });
@@ -1109,7 +1107,7 @@ describe('ConnectionField', () => {
     ).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Open the connection to fix it' })
-    ).toHaveAttribute('href', '/connections/drive?workspace=ops');
+    ).toHaveAttribute('href', '/connections/drive');
   });
 
   // Without the list, the field takes any name as text, as before.
@@ -1200,7 +1198,6 @@ describe('ConnectionField', () => {
       {
         connections: {
           state: 'ready',
-          workspace: 'ops',
           list: [github, drive],
           readFailed: true,
           refresh,
@@ -1236,7 +1233,7 @@ describe('ConnectionField', () => {
 // The editor's own list and tools, read through the API, under the fields
 // of an mcp.call.
 describe('ConnectionField in an mcp.call', () => {
-  const useOps = () => useEditorConnections('ops', 'local', null);
+  const useOps = () => useEditorConnections('local', null);
 
   function renderCall(
     formData: Record<string, unknown>,

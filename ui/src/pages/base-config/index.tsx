@@ -1,16 +1,12 @@
-import { Globe2, RotateCcw, Save, SquareStack } from 'lucide-react';
+import { RotateCcw, Save } from 'lucide-react';
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { useSimpleToast } from '@/components/ui/simple-toast';
-import { Tab, Tabs } from '@/components/ui/tabs';
-import { useCanWriteForWorkspace } from '@/contexts/AuthContext';
 import DAGEditorWithDocs from '@/features/dags/components/dag-editor/DAGEditorWithDocs';
 import { useClient, useQuery } from '@/hooks/api';
-import { whenEnabled } from '@/hooks/queryUtils';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
-import { workspaceNameForSelection } from '@/lib/workspace';
 import { useProjectLabel } from '@/contexts/ProjectContext';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
@@ -18,29 +14,19 @@ import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { LoadErrorState, PageLoading } from '@/components/PageStates';
 
-type ConfigScope = 'global' | 'workspace';
-
 function BaseConfigPage(): React.ReactNode {
   const appBarContext = React.useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceSelection = appBarContext.workspaceSelection;
-  const selectedWorkspace = workspaceNameForSelection(workspaceSelection);
-  const hasWorkspaceConfig = !!selectedWorkspace;
   const client = useClient();
   const config = useConfig();
-  const canWriteWorkspace = useCanWriteForWorkspace(selectedWorkspace);
   const { showError } = useErrorModal();
   const { showToast } = useSimpleToast();
 
-  const [activeScope, setActiveScope] = React.useState<ConfigScope>('global');
   const [globalValue, setGlobalValue] = React.useState<string | null>(null);
-  const [workspaceValue, setWorkspaceValue] = React.useState<string | null>(
-    null
-  );
   const [globalDirty, setGlobalDirty] = React.useState(false);
-  const [workspaceDirty, setWorkspaceDirty] = React.useState(false);
-  useHoldUnsavedEdits(globalDirty || workspaceDirty);
-  const switchGuard = useProjectSwitchGuard(globalDirty || workspaceDirty);
+  useHoldUnsavedEdits(globalDirty);
+  const switchGuard = useProjectSwitchGuard(globalDirty);
+
   const saveHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
@@ -64,24 +50,6 @@ function BaseConfigPage(): React.ReactNode {
     }
   );
 
-  const {
-    data: workspaceData,
-    error: workspaceError,
-    mutate: mutateWorkspace,
-  } = useQuery(
-    '/settings/workspaces/{workspaceName}/base-config',
-    whenEnabled(hasWorkspaceConfig, {
-      params: {
-        path: { workspaceName: selectedWorkspace },
-        query: { remoteNode },
-      },
-    }),
-    {
-      revalidateOnFocus: true,
-      revalidateOnMount: true,
-    }
-  );
-
   useEffect(() => {
     if (globalData?.spec !== undefined && globalValue === null) {
       setGlobalValue(globalData.spec);
@@ -89,111 +57,45 @@ function BaseConfigPage(): React.ReactNode {
   }, [globalData, globalValue]);
 
   useEffect(() => {
-    if (workspaceData?.spec !== undefined && workspaceValue === null) {
-      setWorkspaceValue(workspaceData.spec);
-    }
-  }, [workspaceData, workspaceValue]);
-
-  useEffect(() => {
-    if (!hasWorkspaceConfig && activeScope === 'workspace') {
-      setActiveScope('global');
-    }
-  }, [activeScope, hasWorkspaceConfig]);
-
-  useEffect(() => {
-    setWorkspaceValue(null);
-    setWorkspaceDirty(false);
-  }, [selectedWorkspace, remoteNode]);
-
-  useEffect(() => {
     setGlobalValue(null);
     setGlobalDirty(false);
   }, [remoteNode]);
 
-  const globalEditable = !!config.permissions.writeDags;
-  const workspaceEditable =
-    !!config.permissions.writeDags && hasWorkspaceConfig && canWriteWorkspace;
-  const editable =
-    activeScope === 'workspace' ? workspaceEditable : globalEditable;
-  const currentValue =
-    activeScope === 'workspace' ? workspaceValue : globalValue;
-  const currentSpec =
-    activeScope === 'workspace' ? workspaceData?.spec : globalData?.spec;
-  const currentData = activeScope === 'workspace' ? workspaceData : globalData;
-  const currentLoadError =
-    activeScope === 'workspace'
-      ? !workspaceData && workspaceError
-      : !globalData && globalError;
-  const hasUnsavedChanges =
-    activeScope === 'workspace' ? workspaceDirty : globalDirty;
-  const modelUri =
-    activeScope === 'workspace'
-      ? `inmemory://dagu/base-config.workspace.${selectedWorkspace}.yaml`
-      : 'inmemory://dagu/base-config.global.yaml';
-  // While projects are on, the page edits the selected project's base config.
+  const editable = !!config.permissions.writeDags;
+  const loadError = !globalData && globalError;
   const projectLabel = useProjectLabel();
-  const activeLabel =
-    activeScope === 'workspace'
-      ? `${selectedWorkspace} Workspace`
-      : projectLabel
-        ? `${projectLabel} project`
-        : 'Global';
 
-  const handleChange = useCallback(
-    (newValue?: string) => {
-      if (activeScope === 'workspace') {
-        setWorkspaceValue(newValue || '');
-        setWorkspaceDirty(true);
-        return;
-      }
-      setGlobalValue(newValue || '');
-      setGlobalDirty(true);
-    },
-    [activeScope]
-  );
+  const handleChange = useCallback((newValue?: string) => {
+    setGlobalValue(newValue || '');
+    setGlobalDirty(true);
+  }, []);
 
   const handleRevert = useCallback(() => {
-    if (activeScope === 'workspace') {
-      setWorkspaceValue(null);
-      setWorkspaceDirty(false);
-      mutateWorkspace();
-      return;
-    }
     setGlobalValue(null);
     setGlobalDirty(false);
     mutateGlobal();
-  }, [activeScope, mutateGlobal, mutateWorkspace]);
+  }, [mutateGlobal]);
 
   const handleSave = useCallback(async () => {
-    if (currentValue === null) {
+    if (globalValue === null) {
       return;
     }
 
-    const request =
-      activeScope === 'workspace'
-        ? client.PUT('/settings/workspaces/{workspaceName}/base-config', {
-            params: {
-              path: { workspaceName: selectedWorkspace },
-              query: { remoteNode },
-            },
-            body: {
-              spec: currentValue,
-            },
-          })
-        : client.PUT('/settings/base-config', {
-            params: {
-              query: { remoteNode },
-            },
-            body: {
-              spec: currentValue,
-            },
-          });
-
-    const { data: responseData, error } = await request;
+    const { data: responseData, error } = await client.PUT(
+      '/settings/base-config',
+      {
+        params: {
+          query: { remoteNode },
+        },
+        body: {
+          spec: globalValue,
+        },
+      }
+    );
 
     if (error) {
       showError(
-        error.message || `Failed to save ${activeLabel.toLowerCase()} config`,
+        error.message || `Failed to save ${projectLabel} project config`,
         'Please check the YAML syntax and try again.'
       );
       return;
@@ -209,25 +111,17 @@ function BaseConfigPage(): React.ReactNode {
       return;
     }
 
-    if (activeScope === 'workspace') {
-      setWorkspaceDirty(false);
-      mutateWorkspace();
-    } else {
-      setGlobalDirty(false);
-      mutateGlobal();
-    }
-    showToast(`${activeLabel} base config saved successfully`);
+    setGlobalDirty(false);
+    mutateGlobal();
+    showToast(`${projectLabel} project base config saved successfully`);
   }, [
-    activeScope,
-    activeLabel,
-    currentValue,
-    selectedWorkspace,
+    globalValue,
     remoteNode,
     client,
     showError,
     showToast,
     mutateGlobal,
-    mutateWorkspace,
+    projectLabel,
   ]);
 
   useEffect(() => {
@@ -259,74 +153,32 @@ function BaseConfigPage(): React.ReactNode {
           <I18nText text={'Base Configuration'} />
         </h1>
         <p className="text-sm text-muted-foreground">
-          {activeScope === 'workspace' ? (
-            <I18nText
-              text="{workspace} overrides layered on top of global defaults"
-              values={{ workspace: selectedWorkspace ?? '' }}
-            />
-          ) : projectLabel ? (
-            <I18nText
-              text="{project} project defaults inherited by its workflows"
-              values={{ project: projectLabel }}
-            />
-          ) : (
-            <I18nText text={'Global defaults inherited by all workflows'} />
-          )}
+          <I18nText
+            text="{project} project defaults inherited by its workflows"
+            values={{ project: projectLabel }}
+          />
         </p>
       </div>
 
-      {hasWorkspaceConfig ? (
-        <I18nProps>
-          <Tabs
-            role="tablist"
-            aria-label="Base config scope"
-            className="shrink-0"
-          >
-            <Tab
-              role="tab"
-              aria-selected={activeScope === 'global'}
-              isActive={activeScope === 'global'}
-              onClick={() => setActiveScope('global')}
-              className="gap-2 cursor-pointer"
-            >
-              <Globe2 className="h-4 w-4" />
-              <I18nText text={'Global'} />
-            </Tab>
-            <Tab
-              role="tab"
-              aria-selected={activeScope === 'workspace'}
-              isActive={activeScope === 'workspace'}
-              onClick={() => setActiveScope('workspace')}
-              className="gap-2 cursor-pointer"
-            >
-              <SquareStack className="h-4 w-4" />
-              <I18nText text={'Workspace'} />
-            </Tab>
-          </Tabs>
-        </I18nProps>
-      ) : null}
-
-      {currentLoadError ? (
+      {loadError ? (
         <LoadErrorState
           title={<I18nText text={"Couldn't load the base config"} />}
-          error={currentLoadError}
-          onRetry={() =>
-            void (activeScope === 'workspace'
-              ? mutateWorkspace()
-              : mutateGlobal())
-          }
+          error={loadError}
+          onRetry={() => void mutateGlobal()}
         />
-      ) : !currentData ? (
+      ) : !globalData ? (
         <PageLoading />
       ) : (
         <DAGEditorWithDocs
           value={
-            editable ? (currentValue ?? currentSpec ?? '') : (currentSpec ?? '')
+            editable
+              ? (globalValue ?? globalData.spec ?? '')
+              : (globalData.spec ?? '')
           }
           readOnly={!editable}
           onChange={editable ? handleChange : undefined}
           className="min-h-[400px]"
-          modelUri={modelUri}
+          modelUri="inmemory://dagu/base-config.global.yaml"
           headerActions={
             editable ? (
               <>
@@ -334,7 +186,7 @@ function BaseConfigPage(): React.ReactNode {
                   <Button
                     variant="outline"
                     title="Revert to last saved version"
-                    disabled={!hasUnsavedChanges}
+                    disabled={!globalDirty}
                     onClick={handleRevert}
                   >
                     <RotateCcw className="h-4 w-4" />
@@ -345,7 +197,7 @@ function BaseConfigPage(): React.ReactNode {
                   <Button
                     variant="primary"
                     title="Save changes (Ctrl+S / Cmd+S)"
-                    disabled={!hasUnsavedChanges}
+                    disabled={!globalDirty}
                     onClick={handleSave}
                   >
                     <Save className="h-4 w-4" />

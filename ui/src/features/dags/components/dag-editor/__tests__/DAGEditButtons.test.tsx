@@ -18,7 +18,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => mocks.canWrite,
+  useCanWrite: () => mocks.canWrite,
 }));
 
 vi.mock('@/components/ui/error-modal', () => ({
@@ -50,10 +50,8 @@ afterEach(() => {
 
 // Any trigger can open the dialogs: here two plain buttons, like a menu.
 function MenuHarness() {
-  const { canWrite, openRename, openDelete, dialogs } = useDAGEditActions(
-    'etl',
-    'ops'
-  );
+  const { canWrite, openRename, openDelete, dialogs } =
+    useDAGEditActions('etl');
   return (
     <>
       <output data-testid="can-write">{String(canWrite)}</output>
@@ -153,7 +151,7 @@ describe('useDAGEditActions', () => {
 
 describe('DAGEditButtons', () => {
   it('opens the rename and delete dialogs from its icon buttons', () => {
-    render(<DAGEditButtons fileName="etl" workspace="ops" />);
+    render(<DAGEditButtons fileName="etl" />);
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
     expect(
       screen.getByRole('dialog', { name: 'Rename workflow' })

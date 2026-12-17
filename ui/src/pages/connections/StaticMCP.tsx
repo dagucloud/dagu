@@ -182,7 +182,7 @@ export function RotateCredentialsDialog({
       const { error: apiError } = await client.PATCH('/connections/{name}', {
         params: {
           path: { name: connection.name },
-          query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
+          query: { remoteNode: LOCAL_NODE },
         },
         // The headers replace the whole stored set, so the empty set of a
         // token or of no credential removes the other values. A new URL

@@ -109,7 +109,7 @@ func (e *Engine) removeLocked(ctx context.Context, conn *connection.Connection) 
 	case errors.Is(err, connection.ErrNotFound):
 	case errors.Is(err, connection.ErrCorrupt):
 		logger.Warn(ctx, "Removing a connection whose token state cannot be read, without revocation",
-			slog.String("workspace", conn.Workspace), slog.String("connection", conn.Name), tag.Error(err))
+			slog.String("project", conn.Project), slog.String("connection", conn.Name), tag.Error(err))
 	case err != nil:
 		return removedTokens{}, err
 	}
@@ -177,14 +177,14 @@ func (e *Engine) endForRemove(ctx context.Context, conn *connection.Connection) 
 }
 
 // grantShared reports whether a connection other than conn, in any
-// workspace or for notifications, holds accountID in the grant of conn's
+// project or for notifications, holds accountID in the grant of conn's
 // app, live or in a session. When any record it needs cannot be read, the
 // grant counts as shared.
 func (e *Engine) grantShared(ctx context.Context, conn *connection.Connection, accountID string) bool {
 	shared, err := e.holdsGrant(ctx, conn, accountID)
 	if err != nil {
 		logger.Warn(ctx, "Keeping a removed connection's grant, since other connections cannot be checked",
-			slog.String("workspace", conn.Workspace), slog.String("connection", conn.Name), tag.Error(err))
+			slog.String("project", conn.Project), slog.String("connection", conn.Name), tag.Error(err))
 		return true
 	}
 	return shared
@@ -337,7 +337,7 @@ func (e *Engine) revoke(ctx context.Context, conn *connection.Connection, token 
 	if reason != "" {
 		reason = truncate(reason, maxReasonBytes)
 		logger.Warn(ctx, "Failed to revoke a connection's refresh token",
-			slog.String("workspace", conn.Workspace), slog.String("connection", conn.Name),
+			slog.String("project", conn.Project), slog.String("connection", conn.Name),
 			slog.String("revoked", string(which)), slog.String("reason", reason))
 	}
 	if e.onRevoke != nil {

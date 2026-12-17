@@ -44,7 +44,6 @@ const appBarValue = {
   setRemoteNodes: () => undefined,
   selectedRemoteNode: 'local',
   selectRemoteNode: () => undefined,
-  workspaces: [],
 };
 
 const ciBot: ServiceAccount = {
@@ -52,7 +51,6 @@ const ciBot: ServiceAccount = {
   name: 'ci-bot',
   description: 'Deploys from CI',
   role: UserRole.operator,
-  workspaceAccess: { all: true, grants: [] },
   disabled: false,
   keyCount: 2,
   lastUsedAt: '2026-05-22T10:30:00Z',
@@ -65,7 +63,6 @@ const ciKey: APIKey = {
   id: 'key-1',
   name: 'ci-bot-1',
   role: UserRole.operator,
-  workspaceAccess: { all: true, grants: [] },
   allowedSurfaces: [APIKeyAllowedSurfaces.rest_api],
   attributionClass: APIKeyAttributionClass.service_account,
   serviceAccountId: 'sa-1',
@@ -426,7 +423,7 @@ describe('Service accounts', () => {
 
     expect(
       within(await screen.findByRole('dialog')).getByRole('combobox', {
-        name: 'Role',
+        name: 'Server-wide role',
       })
     ).toBeVisible();
   });

@@ -63,14 +63,15 @@ func WithDAGSkipDirectoryCreation(skip bool) DAGRepositoryOption {
 	}
 }
 
-// NewDAGRepository connects the file-backed definition store to the shared repository.
+// NewDAGRepository opens the DAG files of paths.dags_dir with their state in
+// the directories the paths settings name, as v2 lays them out. Project
+// stores open their DAGs with NewProjectStores.
 func NewDAGRepository(cfg *config.Config, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
 	return newDAGRepository(cfg, dagSource{
-		paths:                  v2ProjectPaths(cfg.Paths),
-		baseConfig:             cfg.Paths.BaseConfig,
-		workspaceBaseConfigDir: cfg.WorkspaceBaseConfigDir(),
-		calendars:              spec.NewCalendarSource(cfg.Paths.CalendarsDir),
-		records:                dagRecords(cfg.Paths),
+		paths:      v2ProjectPaths(cfg.Paths),
+		baseConfig: cfg.Paths.BaseConfig,
+		calendars:  spec.NewCalendarSource(cfg.Paths.CalendarsDir),
+		records:    dagRecords(cfg.Paths),
 	}, opts...)
 }
 
@@ -80,8 +81,7 @@ type dagSource struct {
 	baseConfig string
 	// baseConfigFallback is the base config while baseConfig does not
 	// exist, as v2 read it for a migrated project.
-	baseConfigFallback     []string
-	workspaceBaseConfigDir string
+	baseConfigFallback []string
 	// calendars serves the store and the repository, so every load shares
 	// the parsed calendars.
 	calendars *spec.CalendarSource
@@ -91,7 +91,7 @@ type dagSource struct {
 	// library is searched after the search paths of the options.
 	library string
 	// project names the project whose lookups the repository resolves,
-	// by owners. Both are empty while projects are off.
+	// by owners. Both are empty in a repository of v2's directories.
 	project string
 	owners  *filedag.Owners
 	// loadDir is the DAG directory that loaded DAGs resolve skills against,
@@ -136,7 +136,6 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithSearchPaths(options.SearchPaths),
 		filedag.WithBaseConfig(src.baseConfig),
 		filedag.WithBaseConfigFallback(src.baseConfigFallback...),
-		filedag.WithWorkspaceBaseConfigDir(src.workspaceBaseConfigDir),
 		filedag.WithCalendars(src.calendars),
 		filedag.WithFileCache(options.Cache),
 		filedag.WithSkipExamples(skipExamples),
@@ -165,11 +164,10 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		loadDir = src.loadDir
 	}
 	return persis.NewDAGRepository(dagStore, persis.DAGRepositoryOptions{
-		BaseConfigPath:         src.baseConfig,
-		BaseConfigFallback:     src.baseConfigFallback,
-		WorkspaceBaseConfigDir: src.workspaceBaseConfigDir,
-		DAGsDir:                loadDir,
-		Calendars:              src.calendars,
+		BaseConfigPath:     src.baseConfig,
+		BaseConfigFallback: src.baseConfigFallback,
+		DAGsDir:            loadDir,
+		Calendars:          src.calendars,
 	}), nil
 }
 
@@ -210,9 +208,25 @@ func dagSpecLockDir(cfg *config.Config) (string, error) {
 }
 
 // v2ProjectPaths returns the directories where v2 keeps the stores of its one
-// project, which are the default project's while projects are off.
+// project: the paths settings themselves, with paths.data_dir as its state
+// directory.
 func v2ProjectPaths(paths config.PathsConfig) config.ProjectPaths {
-	// The default project always resolves while projects are off.
-	p, _ := (&config.Config{Paths: paths}).ProjectPaths(project.DefaultName)
-	return p
+	return config.ProjectPaths{
+		DAGsDir:               paths.DAGsDir,
+		StateDir:              paths.DataDir,
+		LogDir:                paths.LogDir,
+		ArtifactDir:           paths.ArtifactDir,
+		DAGRunsDir:            paths.DAGRunsDir,
+		DAGRunWorkDir:         paths.DAGRunWorkDir,
+		EventStoreDir:         paths.EventStoreDir,
+		SettingsDir:           paths.DataDir,
+		OtherStateDir:         paths.DataDir,
+		DAGStateDir:           paths.DAGStateDir,
+		QueueDir:              paths.QueueDir,
+		ProcDir:               paths.ProcDir,
+		SuspendFlagsDir:       paths.SuspendFlagsDir,
+		LegacySuspendFlagsDir: paths.SuspendFlagsDirLegacy,
+		ViewsDir:              paths.ViewsDir,
+		WebhooksDir:           paths.WebhooksDir,
+	}
 }

@@ -19,10 +19,7 @@ import (
 func (a *API) ListArtifacts(
 	ctx context.Context, request api.ListArtifactsRequestObject,
 ) (api.ListArtifactsResponseObject, error) {
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 
 	query := persis.ArtifactQuery{WorkspaceFilter: workspaceFilter}
 	if request.Params.Name != nil {

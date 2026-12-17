@@ -407,13 +407,8 @@ func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, sessio
 		if err != nil {
 			return nil, err
 		}
-		// The API reports a project's connection under the workspace global.
-		owner := conn.Workspace
-		if c.owner.project != "" {
-			owner = c.owner.project
-		}
 		for _, dup := range derefStringSlice(status.Duplicates) {
-			c.term.printf("Warning: %s in %s already holds %s on this client.\n", dup, owner, account)
+			c.term.printf("Warning: %s in %s already holds %s on this client.\n", dup, conn.Project, account)
 		}
 		live, err := c.client.confirmAuthorization(ctx, c.owner, conn.Name, session)
 		if err != nil {

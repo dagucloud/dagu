@@ -252,7 +252,7 @@ type SessionStatus struct {
 	// RefreshTokenExpiresAt shows, when the provider has advice.
 	RefreshTokenFix string
 	Probes          []connection.Probe
-	// Duplicates name the other connections of the workspace that hold
+	// Duplicates name the other connections of the project that hold
 	// the same account through the same app.
 	Duplicates []string
 	// Reason is set in PhaseFailed: the provider's error, ReasonExpired,
@@ -365,7 +365,7 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 	}
 	expiresAt := e.now().Add(sessionTTL)
 	state, err := sealState(e.enc, authState{
-		Workspace:       conn.Workspace,
+		Project:         conn.Project,
 		Name:            conn.Name,
 		ConnectionID:    conn.ID,
 		SessionID:       sessionID,
@@ -768,16 +768,16 @@ func (e *Engine) check(ctx context.Context, provider Provider, app *connection.A
 }
 
 // duplicates returns the names of the other connections in conn's
-// workspace whose live tokens are of accountID through the client of app,
+// project whose live tokens are of accountID through the client of app,
 // which may be held by another app record. Connections of other
-// workspaces never count, so the check reveals none of them. The check
+// projects never count, so the check reveals none of them. The check
 // only warns, so a record it cannot read is skipped and logged.
 func (e *Engine) duplicates(ctx context.Context, conn *connection.Connection, app *connection.App, accountID string) []string {
 	// A consent whose provider names no account matches none.
 	if accountID == "" {
 		return nil
 	}
-	conns, err := e.store.List(ctx, conn.Workspace)
+	conns, err := e.store.List(ctx, conn.Project)
 	if err != nil {
 		logger.Warn(ctx, "Duplicate connection check skipped", tag.Name(conn.Name), tag.Error(err))
 		return nil

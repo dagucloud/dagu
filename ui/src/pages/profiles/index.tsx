@@ -45,11 +45,7 @@ import {
 import { Tab, Tabs } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import {
-  useCanManageProfiles,
-  useCanWriteWorkspaceSettings,
-  useIsAdmin,
-} from '@/contexts/AuthContext';
+import { useCanManageProfiles, useIsAdmin } from '@/contexts/AuthContext';
 import {
   useProjectLabel,
   useProjectRole,
@@ -58,11 +54,9 @@ import {
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
-import { workspaceNameForSelection } from '@/lib/workspace';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 import { SecretRefsSection } from '@/pages/secrets';
 import {
-  Building2,
   Globe2,
   KeyRound,
   Loader2,
@@ -93,7 +87,7 @@ type RuntimeProfileEntryResponse =
 type ProfileAPIError = components['schemas']['Error'];
 type APIClient = ReturnType<typeof useClient>;
 
-const NO_WORKSPACE_DEFAULT_PROFILE_VALUE = '__none__';
+const NO_DEFAULT_PROFILE_VALUE = '__none__';
 
 type ProfileFormState = {
   name: string;
@@ -108,7 +102,7 @@ type EntryDialogState = {
 };
 
 type ProfileEntryTarget = {
-  kind: 'profile' | 'global' | 'workspace';
+  kind: 'profile' | 'global';
   name: string;
   title: string;
   description?: string;
@@ -117,7 +111,6 @@ type ProfileEntryTarget = {
   canManage: boolean;
   actionKey: string;
   updatedAt?: string;
-  workspaceName?: string;
   loadError?: string;
 };
 
@@ -161,23 +154,10 @@ async function saveProfileTargetEntry(
   if (kind === RuntimeProfileEntryKind.secret) {
     switch (target.kind) {
       case 'global': {
-        const { error } = await client.PUT('/profiles/_global/secrets/{key}', {
-          params: { path: { key }, query: { remoteNode } },
-          body: { value },
-        });
-        return error;
-      }
-      case 'workspace': {
-        if (!target.workspaceName) {
-          throw new Error('Workspace is required');
-        }
         const { error } = await client.PUT(
-          '/profiles/_workspaces/{workspaceName}/secrets/{key}',
+          '/profiles/_defaults/secrets/{key}',
           {
-            params: {
-              path: { workspaceName: target.workspaceName, key },
-              query: { remoteNode },
-            },
+            params: { path: { key }, query: { remoteNode } },
             body: { value },
           }
         );
@@ -202,23 +182,10 @@ async function saveProfileTargetEntry(
 
   switch (target.kind) {
     case 'global': {
-      const { error } = await client.PUT('/profiles/_global/variables/{key}', {
-        params: { path: { key }, query: { remoteNode } },
-        body: { value },
-      });
-      return error;
-    }
-    case 'workspace': {
-      if (!target.workspaceName) {
-        throw new Error('Workspace is required');
-      }
       const { error } = await client.PUT(
-        '/profiles/_workspaces/{workspaceName}/variables/{key}',
+        '/profiles/_defaults/variables/{key}',
         {
-          params: {
-            path: { workspaceName: target.workspaceName, key },
-            query: { remoteNode },
-          },
+          params: { path: { key }, query: { remoteNode } },
           body: { value },
         }
       );
@@ -249,22 +216,10 @@ async function deleteProfileTargetEntry(
 ): Promise<ProfileAPIError | undefined> {
   switch (target.kind) {
     case 'global': {
-      const { error } = await client.DELETE('/profiles/_global/entries/{key}', {
-        params: { path: { key }, query: { remoteNode } },
-      });
-      return error;
-    }
-    case 'workspace': {
-      if (!target.workspaceName) {
-        throw new Error('Workspace is required');
-      }
       const { error } = await client.DELETE(
-        '/profiles/_workspaces/{workspaceName}/entries/{key}',
+        '/profiles/_defaults/entries/{key}',
         {
-          params: {
-            path: { workspaceName: target.workspaceName, key },
-            query: { remoteNode },
-          },
+          params: { path: { key }, query: { remoteNode } },
         }
       );
       return error;
@@ -320,35 +275,14 @@ function targetFromGlobalDefaults(
 ): ProfileEntryTarget {
   return {
     kind: 'global',
-    name: '_global',
-    title: 'Global environment',
+    name: '_defaults',
+    title: 'Project defaults',
     description: defaults?.description,
     protected: true,
     entries: defaults?.entries || [],
     canManage: canManage && !loadError,
-    actionKey: '_global',
+    actionKey: '_defaults',
     updatedAt: defaults?.updatedAt,
-    loadError,
-  };
-}
-
-function targetFromWorkspaceDefaults(
-  workspaceName: string,
-  defaults: InheritedRuntimeProfileResponse | undefined,
-  canManage: boolean,
-  loadError?: string
-): ProfileEntryTarget {
-  return {
-    kind: 'workspace',
-    name: `_workspaces/${workspaceName}`,
-    title: 'Workspace environment',
-    description: defaults?.description,
-    protected: true,
-    entries: defaults?.entries || [],
-    canManage: canManage && !loadError,
-    actionKey: `_workspaces/${workspaceName}`,
-    updatedAt: defaults?.updatedAt,
-    workspaceName,
     loadError,
   };
 }
@@ -372,12 +306,6 @@ export default function ProfilesPage(): React.ReactNode {
     projectRole !== undefined && project !== 'default'
       ? roleAtLeast(projectRole, UserRole.developer)
       : canManageProtectedProfiles;
-  const selectedWorkspaceName = workspaceNameForSelection(
-    appBarContext.workspaceSelection
-  );
-  const canManageWorkspaceDefaults = useCanWriteWorkspaceSettings(
-    selectedWorkspaceName
-  );
 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -427,34 +355,15 @@ export default function ProfilesPage(): React.ReactNode {
     isLoading: isGlobalDefaultsLoading,
     error: globalDefaultsError,
   } = useQuery(
-    '/profiles/_global',
+    '/profiles/_defaults',
     whenEnabled(canManageDefaults, {
       params: {
         query: { remoteNode },
       },
     })
   );
-  const {
-    data: workspaceDefaults,
-    mutate: mutateWorkspaceDefaults,
-    isLoading: isWorkspaceDefaultsLoading,
-    error: workspaceDefaultsError,
-  } = useQuery(
-    '/profiles/_workspaces/{workspaceName}',
-    selectedWorkspaceName && canManageWorkspaceDefaults
-      ? {
-          params: {
-            path: { workspaceName: selectedWorkspaceName },
-            query: { remoteNode },
-          },
-        }
-      : null
-  );
   const globalDefaultsLoadError = globalDefaultsError
     ? errorMessage(globalDefaultsError, 'Failed to load global defaults')
-    : undefined;
-  const workspaceDefaultsLoadError = workspaceDefaultsError
-    ? errorMessage(workspaceDefaultsError, 'Failed to load workspace defaults')
     : undefined;
   const globalTarget = useMemo(
     () =>
@@ -464,23 +373,6 @@ export default function ProfilesPage(): React.ReactNode {
         globalDefaultsLoadError
       ),
     [canManageDefaults, globalDefaults, globalDefaultsLoadError]
-  );
-  const workspaceTarget = useMemo(
-    () =>
-      selectedWorkspaceName
-        ? targetFromWorkspaceDefaults(
-            selectedWorkspaceName,
-            workspaceDefaults,
-            canManageWorkspaceDefaults,
-            workspaceDefaultsLoadError
-          )
-        : null,
-    [
-      canManageWorkspaceDefaults,
-      selectedWorkspaceName,
-      workspaceDefaults,
-      workspaceDefaultsLoadError,
-    ]
   );
 
   function canManageProfile(profile: RuntimeProfileResponse): boolean {
@@ -492,12 +384,9 @@ export default function ProfilesPage(): React.ReactNode {
   const reload = useCallback(() => {
     void mutate();
     void mutateGlobalDefaults();
-    void mutateWorkspaceDefaults();
-  }, [mutate, mutateGlobalDefaults, mutateWorkspaceDefaults]);
+  }, [mutate, mutateGlobalDefaults]);
 
-  const workspaceDefaultProfileActionKey = workspaceTarget
-    ? `${workspaceTarget.actionKey}:defaultProfile`
-    : null;
+  const defaultProfileActionKey = `${globalTarget.actionKey}:defaultProfile`;
 
   const openEntryDialog = useCallback(
     (target: ProfileEntryTarget, kind: RuntimeProfileEntryKind) => {
@@ -607,37 +496,27 @@ export default function ProfilesPage(): React.ReactNode {
     }
   }
 
-  async function updateWorkspaceDefaultProfile(value: string): Promise<void> {
-    if (!workspaceTarget?.workspaceName) return;
-    const defaultProfile =
-      value === NO_WORKSPACE_DEFAULT_PROFILE_VALUE ? '' : value;
+  async function updateDefaultProfile(value: string): Promise<void> {
+    const defaultProfile = value === NO_DEFAULT_PROFILE_VALUE ? '' : value;
     setError(null);
     setSuccess(null);
-    setActionProfile(workspaceDefaultProfileActionKey);
+    setActionProfile(defaultProfileActionKey);
     try {
-      const { error: apiError } = await client.PATCH(
-        '/profiles/_workspaces/{workspaceName}',
-        {
-          params: {
-            path: { workspaceName: workspaceTarget.workspaceName },
-            query: { remoteNode },
-          },
-          body: { defaultProfile },
-        }
-      );
+      const { error: apiError } = await client.PATCH('/profiles/_defaults', {
+        params: { query: { remoteNode } },
+        body: { defaultProfile },
+      });
       if (apiError) {
-        throw new Error(
-          apiError.message || 'Failed to update workspace default profile'
-        );
+        throw new Error(apiError.message || 'Failed to update default profile');
       }
       setSuccess(
         defaultProfile
-          ? `Workspace default profile set to ${defaultProfile}`
-          : 'Workspace default profile cleared'
+          ? `Default profile set to ${defaultProfile}`
+          : 'Default profile cleared'
       );
-      void mutateWorkspaceDefaults();
+      void mutateGlobalDefaults();
     } catch (err) {
-      setError(errorMessage(err, 'Failed to update workspace default profile'));
+      setError(errorMessage(err, 'Failed to update default profile'));
     } finally {
       setActionProfile(null);
     }
@@ -686,18 +565,10 @@ export default function ProfilesPage(): React.ReactNode {
           <I18nText text={'Profiles & Secrets'} />
         </h1>
         <p className="text-sm text-muted-foreground">
-          {projectLabel ? (
-            <I18nText
-              text="Manage the environment profiles and secret references that runs in the {project} project use."
-              values={{ project: projectLabel }}
-            />
-          ) : (
-            <I18nText
-              text={
-                'Manage environment profiles and individual secret references used by runs.'
-              }
-            />
-          )}
+          <I18nText
+            text="Manage the environment profiles and secret references that runs in the {project} project use."
+            values={{ project: projectLabel }}
+          />
         </p>
       </div>
 
@@ -784,8 +655,7 @@ export default function ProfilesPage(): React.ReactNode {
               </div>
             )}
 
-            {(canManageDefaults ||
-              (workspaceTarget && canManageWorkspaceDefaults)) && (
+            {canManageDefaults && (
               <div className="card-obsidian min-h-0 overflow-auto">
                 <Table className="text-xs">
                   <TableHeader>
@@ -805,145 +675,93 @@ export default function ProfilesPage(): React.ReactNode {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {canManageDefaults && (
-                      <TableRow>
-                        <TableCell>
-                          <div className="flex min-w-0 flex-col gap-1">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <Globe2 className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
-                              <span className="font-medium">
-                                {globalTarget.title}
-                              </span>
-                              <code className="whitespace-normal break-words text-xs text-muted-foreground">
-                                {globalTarget.name}
-                              </code>
-                            </div>
-                            {globalTarget.description && (
-                              <span className="text-xs text-muted-foreground">
-                                {globalTarget.description}
-                              </span>
-                            )}
+                    <TableRow>
+                      <TableCell>
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Globe2 className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
+                            <span className="font-medium">
+                              <I18nText text={globalTarget.title} />
+                            </span>
+                            <code className="whitespace-normal break-words text-xs text-muted-foreground">
+                              {globalTarget.name}
+                            </code>
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline">
-                            <I18nText text={'Global'} />
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <ProfileEntriesCell
-                            target={globalTarget}
-                            busy={actionProfile === globalTarget.actionKey}
-                            isLoading={isGlobalDefaultsLoading}
-                            onAdd={openEntryDialog}
-                            onEdit={editEntry}
-                            onDelete={confirmDeleteEntry}
-                          />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {globalTarget.updatedAt ? (
-                            dayjs(globalTarget.updatedAt).format(
-                              'MMM D, YYYY HH:mm'
-                            )
-                          ) : (
-                            <I18nText text={'Never'} />
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    )}
-                    {workspaceTarget && canManageWorkspaceDefaults && (
-                      <TableRow>
-                        <TableCell>
-                          <div className="flex min-w-0 flex-col gap-1">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <Building2 className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
-                              <span className="font-medium">
-                                {workspaceTarget.title}
-                              </span>
-                              <code className="whitespace-normal break-words text-xs text-muted-foreground">
-                                {workspaceTarget.name}
-                              </code>
-                            </div>
-                            {workspaceTarget.description && (
-                              <span className="text-xs text-muted-foreground">
-                                {workspaceTarget.description}
-                              </span>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline">
-                            <I18nText text={'Workspace'} />
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <ProfileEntriesCell
-                            target={workspaceTarget}
-                            busy={actionProfile === workspaceTarget.actionKey}
-                            isLoading={isWorkspaceDefaultsLoading}
-                            onAdd={openEntryDialog}
-                            onEdit={editEntry}
-                            onDelete={confirmDeleteEntry}
-                          />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {workspaceTarget.updatedAt ? (
-                            dayjs(workspaceTarget.updatedAt).format(
-                              'MMM D, YYYY HH:mm'
-                            )
-                          ) : (
-                            <I18nText text={'Never'} />
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    )}
-                    {workspaceTarget && canManageWorkspaceDefaults && (
-                      <TableRow>
-                        <TableCell>
-                          <div className="flex min-w-0 flex-col gap-1">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <SlidersHorizontal className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
-                              <span className="font-medium">
-                                <I18nText text={'Workspace default profile'} />
-                              </span>
-                            </div>
+                          {globalTarget.description && (
                             <span className="text-xs text-muted-foreground">
-                              <I18nText
-                                text={
-                                  'Fallback when the run and DAG do not choose a profile.'
-                                }
-                              />
+                              {globalTarget.description}
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          <I18nText text={'Project'} />
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <ProfileEntriesCell
+                          target={globalTarget}
+                          busy={actionProfile === globalTarget.actionKey}
+                          isLoading={isGlobalDefaultsLoading}
+                          onAdd={openEntryDialog}
+                          onEdit={editEntry}
+                          onDelete={confirmDeleteEntry}
+                        />
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {globalTarget.updatedAt ? (
+                          dayjs(globalTarget.updatedAt).format(
+                            'MMM D, YYYY HH:mm'
+                          )
+                        ) : (
+                          <I18nText text={'Never'} />
+                        )}
+                      </TableCell>
+                    </TableRow>
+                    <TableRow>
+                      <TableCell>
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <SlidersHorizontal className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
+                            <span className="font-medium">
+                              <I18nText text={'Default profile'} />
                             </span>
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline">
-                            <I18nText text={'Workspace'} />
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <WorkspaceDefaultProfileCell
-                            profiles={activeProfiles}
-                            value={workspaceDefaults?.defaultProfile || ''}
-                            busy={
-                              actionProfile === workspaceDefaultProfileActionKey
-                            }
-                            disabled={!canManageProfiles}
-                            isLoading={isLoading || isWorkspaceDefaultsLoading}
-                            onChange={updateWorkspaceDefaultProfile}
-                          />
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {workspaceTarget.updatedAt ? (
-                            dayjs(workspaceTarget.updatedAt).format(
-                              'MMM D, YYYY HH:mm'
-                            )
-                          ) : (
-                            <I18nText text={'Never'} />
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    )}
+                          <span className="text-xs text-muted-foreground">
+                            <I18nText
+                              text={
+                                'Fallback when the run and DAG do not choose a profile.'
+                              }
+                            />
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          <I18nText text={'Project'} />
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <DefaultProfileCell
+                          profiles={activeProfiles}
+                          value={globalDefaults?.defaultProfile || ''}
+                          busy={actionProfile === defaultProfileActionKey}
+                          disabled={!canManageProfiles}
+                          isLoading={isLoading || isGlobalDefaultsLoading}
+                          onChange={updateDefaultProfile}
+                        />
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {globalTarget.updatedAt ? (
+                          dayjs(globalTarget.updatedAt).format(
+                            'MMM D, YYYY HH:mm'
+                          )
+                        ) : (
+                          <I18nText text={'Never'} />
+                        )}
+                      </TableCell>
+                    </TableRow>
                   </TableBody>
                 </Table>
               </div>
@@ -1226,7 +1044,7 @@ export default function ProfilesPage(): React.ReactNode {
   );
 }
 
-function WorkspaceDefaultProfileCell({
+function DefaultProfileCell({
   profiles,
   value,
   busy,
@@ -1246,13 +1064,13 @@ function WorkspaceDefaultProfileCell({
   return (
     <div className="flex max-w-sm items-center gap-2">
       <Select
-        value={value || NO_WORKSPACE_DEFAULT_PROFILE_VALUE}
+        value={value || NO_DEFAULT_PROFILE_VALUE}
         disabled={disabled || busy || isLoading}
         onValueChange={onChange}
       >
         <I18nProps>
           <SelectTrigger
-            aria-label="Workspace default profile"
+            aria-label="Default profile"
             className="h-7 w-full min-w-[220px]"
           >
             <I18nProps>
@@ -1261,7 +1079,7 @@ function WorkspaceDefaultProfileCell({
           </SelectTrigger>
         </I18nProps>
         <SelectContent>
-          <SelectItem value={NO_WORKSPACE_DEFAULT_PROFILE_VALUE}>
+          <SelectItem value={NO_DEFAULT_PROFILE_VALUE}>
             <I18nText text={'None'} />
           </SelectItem>
           {unavailable && (

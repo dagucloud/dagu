@@ -19,10 +19,9 @@ import (
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 )
 
-// cloudReportProjects lists the projects for reports to Dagu Console while
-// projects are on: every registered project, with the stores of each one
-// whose stores are open and that is not marked deleting. It returns nil
-// while projects are off.
+// cloudReportProjects lists the projects for reports to Dagu Console: every
+// registered project, with the stores of each one whose stores are open and
+// that is not marked deleting. It returns nil on a nil cache.
 func cloudReportProjects(ctx *Context, cache *persisfile.ProjectStoreCache) func() ([]cloudreport.Project, bool) {
 	if cache == nil {
 		return nil

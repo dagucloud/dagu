@@ -36,17 +36,16 @@ export function CalendarDependents({
               <li key={`${user.project ?? ''}/${user.fileName}`}>
                 <Link
                   to={dagPath(user.fileName, remoteNode, {
-                    workspace: user.workspace,
                     project: user.project,
                   })}
                   className="text-primary hover:underline"
                 >
                   {user.name}
                 </Link>
-                {(user.project || user.workspace) && (
+                {user.project && (
                   <span className="text-muted-foreground">
                     {' '}
-                    · {user.project || user.workspace}
+                    · {user.project}
                   </span>
                 )}
                 {user.via && (

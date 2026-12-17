@@ -9,7 +9,7 @@ type ProtectedRouteProps = {
   requiredRole?: UserRole;
   /**
    * Whether requiredRole is checked against the role in the selected
-   * project while projects are on, for a page that works on one project.
+   * project, for a page that works on one project.
    */
   projectScoped?: boolean;
 };

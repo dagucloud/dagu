@@ -264,6 +264,7 @@ function OwnSettings({
       project.incidentPolicies,
       ts('Incident policies: {count}', { count: project.incidentPolicies }),
     ],
+    [project.views, ts('Saved views: {count}', { count: project.views })],
   ];
   const moved = settings.filter(([count]) => count > 0);
   if (moved.length === 0) {

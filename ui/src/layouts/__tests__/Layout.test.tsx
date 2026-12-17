@@ -108,7 +108,6 @@ function renderLayout(
             {projects ? (
               <ProjectProvider
                 value={{
-                  enabled: true,
                   projects: [OPS, INFRA],
                   loaded: true,
                   error: null,

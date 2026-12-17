@@ -561,8 +561,6 @@ func toAPICalendarUsers(users []calendarUser) []api.CalendarUser {
 		item := api.CalendarUser{FileName: user.ID, Name: user.Name}
 		if user.project != "" {
 			item.Project = ptrOf(user.project)
-		} else if ws := dagWorkspaceName(user.DAG); ws != "" {
-			item.Workspace = ptrOf(ws)
 		}
 		if user.via != "" {
 			item.Via = ptrOf(user.via)

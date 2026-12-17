@@ -16,8 +16,6 @@ import (
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
-const defaultWikiWorkspace = "default"
-
 var errWikiPagePathNotFound = errors.New("wiki page path not found")
 
 type wikiPageNodeInfo struct {
@@ -25,7 +23,7 @@ type wikiPageNodeInfo struct {
 }
 
 func (svc *Service) listWikiPages(ctx context.Context, space wikiSpace, query string) (map[string]any, error) {
-	resp, err := svc.listWikiPagesResponse(ctx, space, query)
+	resp, err := svc.listWikiPagesResponse(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -34,14 +32,13 @@ func (svc *Service) listWikiPages(ctx context.Context, space wikiSpace, query st
 
 func (svc *Service) listWikiPagesResponse(
 	ctx context.Context,
-	space wikiSpace,
 	query string,
 ) (daguapi.ListWikiPages200JSONResponse, error) {
 	values, err := url.ParseQuery(query)
 	if err != nil {
 		return daguapi.ListWikiPages200JSONResponse{}, err
 	}
-	params := daguapi.ListWikiPagesParams{Workspace: space.workspaceParam()}
+	var params daguapi.ListWikiPagesParams
 	if value := values.Get("prefix"); value != "" {
 		prefix := daguapi.WikiPagePrefix(value)
 		params.Prefix = &prefix
@@ -90,12 +87,9 @@ func (svc *Service) listWikiPagesResponse(
 	}
 }
 
-func (svc *Service) getWikiPage(ctx context.Context, space wikiSpace, path string) (daguapi.WikiPageResponse, error) {
+func (svc *Service) getWikiPage(ctx context.Context, path string) (daguapi.WikiPageResponse, error) {
 	resp, err := svc.apiIn(ctx).GetWikiPage(ctx, daguapi.GetWikiPageRequestObject{
-		Params: daguapi.GetWikiPageParams{
-			Workspace: space.workspaceParam(),
-			Path:      path,
-		},
+		Params: daguapi.GetWikiPageParams{Path: path},
 	})
 	if err != nil {
 		return daguapi.WikiPageResponse{}, err
@@ -118,10 +112,7 @@ func (svc *Service) searchWikiPages(
 	cursor string,
 	limit int,
 ) (map[string]any, error) {
-	params := daguapi.SearchWikiPageFeedParams{
-		Workspace: space.workspaceParam(),
-		Q:         search,
-	}
+	params := daguapi.SearchWikiPageFeedParams{Q: search}
 	if prefix != "" {
 		value := daguapi.WikiPagePrefix(prefix)
 		params.Prefix = &value
@@ -153,7 +144,7 @@ func (svc *Service) searchWikiPages(
 
 	items := make([]map[string]any, 0, len(data.Results))
 	for _, item := range data.Results {
-		itemSpace, path := space.address(item.Workspace, item.Project, item.Id)
+		itemSpace, path := space.address(item.Project, item.Id)
 		entry := map[string]any{
 			"id":             item.Id,
 			"title":          item.Title,
@@ -171,7 +162,7 @@ func (svc *Service) searchWikiPages(
 		if item.NextMatchesCursor != nil {
 			entry["nextMatchesCursor"] = *item.NextMatchesCursor
 		}
-		space.annotate(entry, item.Workspace, itemSpace)
+		space.annotate(entry, itemSpace)
 		items = append(items, entry)
 	}
 	output := map[string]any{
@@ -184,63 +175,38 @@ func (svc *Service) searchWikiPages(
 	return output, nil
 }
 
-// wikiSpace is the part of the wiki a call addresses. Its name is the first
-// segment of the wiki URIs: a workspace while projects are off, and a
-// project while they are on, where the call's context addresses the project
-// and no workspace narrows its wiki.
+// wikiSpace is the project wiki a call addresses, whose name is the first
+// segment of the wiki URIs. The call's context addresses the project. A
+// search of every project has no name.
 type wikiSpace struct {
-	name    string
-	project bool
-}
-
-// workspaceParam returns the workspace parameter of the wiki API calls.
-func (s wikiSpace) workspaceParam() *daguapi.Workspace {
-	if s.project {
-		return nil
-	}
-	return wikiWorkspaceParam(s.name)
+	name string
 }
 
 // collectionURI returns the URI of the pages of s.
 func (s wikiSpace) collectionURI() string {
-	if s.project {
-		return readResourceWikiCollectionURI + "/" + pathEscape(s.name)
-	}
-	return wikiCollectionURI(s.name)
+	return readResourceWikiCollectionURI + "/" + pathEscape(s.name)
 }
 
-// pageURI returns the URI of the page at path in the space called name, a
-// space of the kind of s.
-func (s wikiSpace) pageURI(name, path string) string {
-	if s.project {
-		return readResourceWikiCollectionURI + "/" + pathEscape(name) + "/" + pathEscape(path)
-	}
-	return wikiPageURI(name, path)
+// pageURI returns the URI of the page at path in the project wiki called
+// name.
+func (wikiSpace) pageURI(name, path string) string {
+	return readResourceWikiCollectionURI + "/" + pathEscape(name) + "/" + pathEscape(path)
 }
 
 // address returns the URI segment and page path of a page the API reports
-// with workspace, project, and id. A search of every project names each
-// page's project.
-func (s wikiSpace) address(workspace, project *string, id string) (string, string) {
-	if !s.project {
-		return addressableWikiPagePath(s.name, workspace, id)
-	}
+// with project and id. A search of every project names each page's
+// project.
+func (s wikiSpace) address(project *string, id string) (string, string) {
 	if s.name == "" && project != nil && *project != "" {
 		return *project, id
 	}
 	return s.name, id
 }
 
-// annotate records in entry the workspace or project of a page addressed
-// in space name.
-func (s wikiSpace) annotate(entry map[string]any, workspace *string, name string) {
-	if s.project {
-		entry[fieldProject] = name
-		return
-	}
-	if workspace != nil {
-		entry["workspace"] = *workspace
-	}
+// annotate records in entry the project of a page addressed in the project
+// wiki called name.
+func (wikiSpace) annotate(entry map[string]any, name string) {
+	entry[fieldProject] = name
 }
 
 func normalizeWikiPageList(resp daguapi.ListWikiPages200JSONResponse, space wikiSpace) map[string]any {
@@ -248,7 +214,7 @@ func normalizeWikiPageList(resp daguapi.ListWikiPages200JSONResponse, space wiki
 	if resp.Items != nil {
 		items := make([]map[string]any, 0, len(*resp.Items))
 		for _, item := range *resp.Items {
-			itemSpace, path := space.address(item.Workspace, nil, item.Id)
+			itemSpace, path := space.address(nil, item.Id)
 			entry := map[string]any{
 				"id":          item.Id,
 				"title":       item.Title,
@@ -261,7 +227,7 @@ func normalizeWikiPageList(resp daguapi.ListWikiPages200JSONResponse, space wiki
 			if item.ModifiedAt != nil {
 				entry["modifiedAt"] = item.ModifiedAt
 			}
-			space.annotate(entry, item.Workspace, itemSpace)
+			space.annotate(entry, itemSpace)
 			items = append(items, entry)
 		}
 		output["items"] = items
@@ -291,11 +257,8 @@ func normalizeWikiPageTreeNode(node daguapi.WikiPageTreeNodeResponse, space wiki
 	if node.ModifiedAt != nil {
 		entry["modifiedAt"] = node.ModifiedAt
 	}
-	if node.Workspace != nil && !space.project {
-		entry["workspace"] = *node.Workspace
-	}
 	if string(node.Type) == "file" {
-		nodeSpace, path := space.address(node.Workspace, nil, node.Id)
+		nodeSpace, path := space.address(nil, node.Id)
 		entry["uri"] = space.pageURI(nodeSpace, path)
 	}
 	if node.Children != nil {
@@ -306,18 +269,6 @@ func normalizeWikiPageTreeNode(node daguapi.WikiPageTreeNodeResponse, space wiki
 		entry["children"] = children
 	}
 	return entry
-}
-
-func addressableWikiPagePath(selectedWorkspace string, reportedWorkspace *string, path string) (string, string) {
-	workspace := selectedWorkspace
-	if workspace == "" || workspace == "all" {
-		workspace = defaultWikiWorkspace
-		if reportedWorkspace != nil && *reportedWorkspace != "" {
-			workspace = *reportedWorkspace
-			path = strings.TrimPrefix(path, workspace+"/")
-		}
-	}
-	return workspace, path
 }
 
 func normalizeWikiPage(page daguapi.WikiPageResponse, space wikiSpace) map[string]any {
@@ -338,7 +289,7 @@ func normalizeWikiPage(page daguapi.WikiPageResponse, space wikiSpace) map[strin
 	if page.UpdatedAt != nil {
 		output["updatedAt"] = page.UpdatedAt
 	}
-	space.annotate(output, page.Workspace, space.name)
+	space.annotate(output, space.name)
 	return output
 }
 
@@ -349,11 +300,11 @@ func inspectWikiPagePath(nodes map[string]wikiPageNodeInfo, path string) (wikiPa
 	return wikiPageNodeInfo{}, wikiPagePathNotFoundError()
 }
 
-func (svc *Service) wikiPageNodes(ctx context.Context, space wikiSpace) (map[string]wikiPageNodeInfo, error) {
+func (svc *Service) wikiPageNodes(ctx context.Context) (map[string]wikiPageNodeInfo, error) {
 	const perPage = 100
 	nodes := make(map[string]wikiPageNodeInfo)
 	for page := 1; ; page++ {
-		resp, err := svc.listWikiPagesResponse(ctx, space, fmt.Sprintf("page=%d&perPage=%d&flat=false", page, perPage))
+		resp, err := svc.listWikiPagesResponse(ctx, fmt.Sprintf("page=%d&perPage=%d&flat=false", page, perPage))
 		if err != nil {
 			return nil, err
 		}
@@ -414,9 +365,8 @@ func indexWikiPageNodes(index map[string]wikiPageNodeInfo, nodes []daguapi.WikiP
 	}
 }
 
-func (svc *Service) createWikiPage(ctx context.Context, space wikiSpace, path, content string) error {
+func (svc *Service) createWikiPage(ctx context.Context, path, content string) error {
 	resp, err := svc.apiIn(ctx).CreateWikiPage(ctx, daguapi.CreateWikiPageRequestObject{
-		Params: daguapi.CreateWikiPageParams{Workspace: space.workspaceParam()},
 		Body: &daguapi.CreateWikiPageJSONRequestBody{
 			Id:      path,
 			Content: content,
@@ -433,9 +383,9 @@ func (svc *Service) createWikiPage(ctx context.Context, space wikiSpace, path, c
 	}
 }
 
-func (svc *Service) updateWikiPage(ctx context.Context, space wikiSpace, path, content string) error {
+func (svc *Service) updateWikiPage(ctx context.Context, path, content string) error {
 	resp, err := svc.apiIn(ctx).UpdateWikiPage(ctx, daguapi.UpdateWikiPageRequestObject{
-		Params: daguapi.UpdateWikiPageParams{Workspace: space.workspaceParam(), Path: path},
+		Params: daguapi.UpdateWikiPageParams{Path: path},
 		Body:   &daguapi.UpdateWikiPageJSONRequestBody{Content: content},
 	})
 	if err != nil {
@@ -449,9 +399,9 @@ func (svc *Service) updateWikiPage(ctx context.Context, space wikiSpace, path, c
 	}
 }
 
-func (svc *Service) renameWikiPage(ctx context.Context, space wikiSpace, path, newPath string) error {
+func (svc *Service) renameWikiPage(ctx context.Context, path, newPath string) error {
 	resp, err := svc.apiIn(ctx).RenameWikiPage(ctx, daguapi.RenameWikiPageRequestObject{
-		Params: daguapi.RenameWikiPageParams{Workspace: space.workspaceParam(), Path: path},
+		Params: daguapi.RenameWikiPageParams{Path: path},
 		Body:   &daguapi.RenameWikiPageJSONRequestBody{NewPath: newPath},
 	})
 	if err != nil {
@@ -465,9 +415,9 @@ func (svc *Service) renameWikiPage(ctx context.Context, space wikiSpace, path, n
 	}
 }
 
-func (svc *Service) deleteWikiPage(ctx context.Context, space wikiSpace, path string) error {
+func (svc *Service) deleteWikiPage(ctx context.Context, path string) error {
 	resp, err := svc.apiIn(ctx).DeleteWikiPage(ctx, daguapi.DeleteWikiPageRequestObject{
-		Params: daguapi.DeleteWikiPageParams{Workspace: space.workspaceParam(), Path: path},
+		Params: daguapi.DeleteWikiPageParams{Path: path},
 	})
 	if err != nil {
 		return err
@@ -478,24 +428,4 @@ func (svc *Service) deleteWikiPage(ctx context.Context, space wikiSpace, path st
 	default:
 		return fmt.Errorf("unexpected delete Wiki page response %T", resp)
 	}
-}
-
-func wikiWorkspaceParam(workspace string) *daguapi.Workspace {
-	if workspace == "" {
-		return nil
-	}
-	value := daguapi.Workspace(workspace)
-	return &value
-}
-
-func wikiCollectionURI(workspace string) string {
-	base := readResourceWikiCollectionURI
-	if workspace == "" || workspace == "all" {
-		return base
-	}
-	return base + "/" + pathEscape(workspace)
-}
-
-func wikiPageURI(workspace, path string) string {
-	return wikiCollectionURI(workspace) + "/" + pathEscape(path)
 }

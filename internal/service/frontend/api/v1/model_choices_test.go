@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,7 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -67,7 +66,7 @@ func withCountingCatalog(t *testing.T, fetcher *countingFetcher) []test.HelperOp
 }
 
 // The model choices of a step list the model connections of the DAG's
-// owner. One whose protocols the consumer lacks is disabled with the
+// project. One whose protocols the consumer lacks is disabled with the
 // reason, and each other one lists the models of its saved catalog, with
 // the effort levels that both the consumer and the model accept. They name
 // the connection and model of the DAG's llm block, and the aliases of the
@@ -81,7 +80,7 @@ func TestListModelChoices(t *testing.T) {
 	require.NoError(t, err)
 	// mistral has a models URL and no catalog.
 	_, err = store.Create(server.Context, &connection.Connection{
-		Workspace: secret.GlobalWorkspace, Name: "mistral", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: project.DefaultName, Name: "mistral", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "mistral", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolOpenAIChat: {Origin: "https://api.mistral.ai", Auth: connection.AuthBearer},
 		}},
@@ -95,7 +94,7 @@ func TestListModelChoices(t *testing.T) {
 		}},
 		"openai-responses": {RefreshedAt: refreshed.Add(-48 * time.Hour), Models: []connection.Model{{ID: "gpt-5"}}},
 	} {
-		conn, err := store.Get(server.Context, connection.Key{Workspace: secret.GlobalWorkspace, Name: name})
+		conn, err := store.Get(server.Context, connection.Key{Project: project.DefaultName, Name: name})
 		require.NoError(t, err)
 		require.NoError(t, store.SaveModelCatalog(server.Context, conn, catalog, func() error { return nil }))
 	}
@@ -205,32 +204,6 @@ func TestModelChoicesInProjects(t *testing.T) {
 	resp := server.Client().Get(modelChoicesPath("", "report", "claude")).
 		WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
 	assert.Equal(t, "DAG report not found in project default; projects with a DAG of that name: infra", errorMessage(t, resp))
-}
-
-// A DAG in a workspace that the caller cannot see is answered as a missing
-// DAG is, so the answer does not tell that it exists.
-func TestModelChoicesHiddenDAG(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true })
-	token := getAdminToken(t, server)
-	for _, name := range []string{"private", "other"} {
-		server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: name}).
-			WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	}
-	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "secret", []byte("labels: [workspace=private]\nsteps:\n  - run: echo ok\n"))
-	keyRequest := newCreateAPIKeyRequest("other-workspace", api.UserRoleViewer)
-	keyRequest.WorkspaceAccess = &api.WorkspaceAccess{Grants: []api.WorkspaceGrant{{Workspace: "other", Role: api.UserRoleDeveloper}}}
-	var key api.CreateAPIKeyResponse
-	server.Client().Post("/api/v1/api-keys", keyRequest).WithBearerToken(token).
-		ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &key)
-
-	hidden := server.Client().Get(modelChoicesPath("", "secret", "pi")).WithBearerToken(key.Key).
-		ExpectStatus(http.StatusNotFound).Send(t)
-	missing := server.Client().Get(modelChoicesPath("", "absent", "pi")).WithBearerToken(key.Key).
-		ExpectStatus(http.StatusNotFound).Send(t)
-	assert.Equal(t, strings.Replace(errorMessage(t, missing), "absent", "secret", 1), errorMessage(t, hidden))
-	server.Client().Get(modelChoicesPath("", "secret", "pi")).WithBearerToken(token).
-		ExpectStatus(http.StatusOK).Send(t)
 }
 
 // A connection that a step can use offers the effort levels that the CLI

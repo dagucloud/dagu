@@ -39,10 +39,10 @@ const useSWRQuery = createQueryHook(client, prefix);
 const useSWRImmutable = createImmutableHook(client, prefix);
 const useSWRInfinite = createInfiniteHook(client, prefix);
 
-// While projects are on, each request of an operation that takes project
-// names the project of the page, unless it names one itself. The project
-// is part of the init, so the SWR key of a query holds it too, and a page
-// of another project reads its own entry of the cache.
+// Each request of an operation that takes project names the project of
+// the page, unless it names one itself. The project is part of the init,
+// so the SWR key of a query holds it too, and a page of another project
+// reads its own entry of the cache.
 
 function useProjectInit<Init>(path: unknown, init: Init): Init {
   const project = useRequestProject();

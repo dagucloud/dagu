@@ -12,14 +12,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/fsnotify/fsnotify"
 )
-
-type baseWatchPath struct {
-	path      string
-	workspace bool
-}
 
 // addInitialWatches watches dirs and the base config directories. A
 // directory that cannot be watched now, as while a shared watcher is busy
@@ -48,12 +42,8 @@ func (er *entryReaderImpl) addInitialWatches(ctx context.Context, dirs []string)
 
 // Parent watches survive atomic replacement and discover optional base files.
 func (er *entryReaderImpl) withBaseWatchDirs(dirs []string) ([]string, error) {
-	basePaths := []baseWatchPath{{path: er.baseConfigPath}, {path: er.workspaceBaseConfigDir, workspace: true}}
-	for _, path := range []string{er.baseConfigPath, er.workspaceBaseConfigDir} {
-		if path == "" {
-			continue
-		}
-		dir, err := existingWatchDir(filepath.Dir(path))
+	if er.baseConfigPath != "" {
+		dir, err := existingWatchDir(filepath.Dir(er.baseConfigPath))
 		if err != nil {
 			return nil, err
 		}
@@ -66,31 +56,13 @@ func (er *entryReaderImpl) withBaseWatchDirs(dirs []string) ([]string, error) {
 			dirs = append(dirs, dir)
 		}
 	}
-	if er.workspaceBaseConfigDir == "" {
-		return er.withBaseTargetDirs(dirs, basePaths), nil
-	}
-	entries, err := os.ReadDir(er.workspaceBaseConfigDir)
-	if os.IsNotExist(err) {
-		return er.withBaseTargetDirs(dirs, basePaths), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	dirs = append(dirs, er.workspaceBaseConfigDir)
-	for _, entry := range entries {
-		if entry.IsDir() && workspace.ValidateName(entry.Name()) == nil {
-			dir := filepath.Join(er.workspaceBaseConfigDir, entry.Name())
-			dirs = append(dirs, dir)
-			basePaths = append(basePaths, baseWatchPath{path: filepath.Join(dir, workspace.BaseConfigFileName)})
-		}
-	}
-	return er.withBaseTargetDirs(dirs, basePaths), nil
+	return er.withBaseTargetDirs(dirs), nil
 }
 
-func (er *entryReaderImpl) withBaseTargetDirs(dirs []string, basePaths []baseWatchPath) []string {
+func (er *entryReaderImpl) withBaseTargetDirs(dirs []string) []string {
 	er.baseWatchPaths = nil
-	for _, basePath := range basePaths {
-		paths := []string{basePath.path}
+	if er.baseConfigPath != "" {
+		paths := []string{er.baseConfigPath}
 		seen := make(map[string]struct{})
 		for len(paths) > 0 {
 			path := paths[len(paths)-1]
@@ -98,7 +70,7 @@ func (er *entryReaderImpl) withBaseTargetDirs(dirs []string, basePaths []baseWat
 			if path == "" {
 				continue
 			}
-			er.baseWatchPaths = append(er.baseWatchPaths, baseWatchPath{path: path, workspace: basePath.workspace})
+			er.baseWatchPaths = append(er.baseWatchPaths, path)
 			if dir, err := existingWatchDir(filepath.Dir(path)); err == nil {
 				dirs = append(dirs, dir)
 			}
@@ -150,19 +122,7 @@ func (er *entryReaderImpl) isBaseConfigEvent(event fsnotify.Event) bool {
 	}
 	event.Name = absolute
 	for _, basePath := range er.baseWatchPaths {
-		if pathWithin(basePath.path, event.Name) {
-			return true
-		}
-		if !basePath.workspace || !pathWithin(event.Name, basePath.path) {
-			continue
-		}
-		rel, err := filepath.Rel(basePath.path, event.Name)
-		if err != nil {
-			continue
-		}
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		if workspace.ValidateName(parts[0]) == nil &&
-			(len(parts) == 1 || len(parts) == 2 && parts[1] == workspace.BaseConfigFileName) {
+		if pathWithin(basePath, event.Name) {
 			return true
 		}
 	}

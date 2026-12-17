@@ -23,41 +23,9 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
 }));
 
 describe('SecretRefsSection', () => {
-  // While projects are on, the selected project's secrets stand in for
-  // Global ones.
-  it('names the selected project while projects are on', () => {
-    render(
-      <AppBarContext.Provider
-        value={
-          {
-            selectedRemoteNode: 'local',
-            workspaceSelection: { kind: 'all' },
-            workspaces: [],
-          } as never
-        }
-      >
-        <WithProjectsOn>
-          <SecretRefsSection />
-        </WithProjectsOn>
-      </AppBarContext.Provider>
-    );
-
-    expect(screen.getByLabelText('Secret scope')).toHaveTextContent(
-      'Payments project'
-    );
-  });
-
   it('names the project a new secret ref belongs to', () => {
     render(
-      <AppBarContext.Provider
-        value={
-          {
-            selectedRemoteNode: 'local',
-            workspaceSelection: { kind: 'all' },
-            workspaces: [],
-          } as never
-        }
-      >
+      <AppBarContext.Provider value={{ selectedRemoteNode: 'local' } as never}>
         <WithProjectsOn>
           <SecretRefsSection />
         </WithProjectsOn>

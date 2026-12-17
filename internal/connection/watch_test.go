@@ -88,7 +88,7 @@ func TestWatchStatus(t *testing.T) {
 			t.Parallel()
 			reports := 0
 			store := connection.WatchStatus(&tokenStore{deleteErr: tc.err}, func() { reports++ })
-			err := store.Delete(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+			err := store.Delete(t.Context(), connection.Key{Project: "ops", Name: "work"})
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.changed, reports == 1, "reports: %d", reports)
 		})

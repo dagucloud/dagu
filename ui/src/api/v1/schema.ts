@@ -732,7 +732,7 @@ export interface paths {
         put?: never;
         /**
          * Dismiss the slots a DAG missed
-         * @description Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's workspace.
+         * @description Hides the DAG's missed slots from every user until a period that ends after the dismissal adds missed slots. A user who may suspend the DAG may dismiss them: the server allows running DAGs, and the user has an operator role or above in the DAG's project.
          */
         post: operations["dismissDAGMissedSlots"];
         delete?: never;
@@ -1131,7 +1131,7 @@ export interface paths {
         };
         /**
          * Search Wiki pages
-         * @description Returns cursor-based Wiki page search results in stable path order. Use nextCursor only with the same query, workspace, and prefix.
+         * @description Returns cursor-based Wiki page search results in stable path order. Use nextCursor only with the same query, project, and prefix.
          */
         get: operations["searchWikiPageFeed"];
         put?: never;
@@ -1313,10 +1313,9 @@ export interface paths {
          * @description Lists the DAG files whose root runs changed lately, as the run events
          *     that this server reads tell, so that a DAG list reads the activity of
          *     those DAGs again. The `dagrunchanges:all` topic of the stream gives the
-         *     same feed, at most once a minute. While projects are on, the feed is
-         *     of the project that `project` names, and lists every file of it to a
-         *     caller who can see the project. While they are off, a file is listed
-         *     when the caller can see the run, by the workspace label of the run.
+         *     same feed, at most once a minute. The feed is of the project that
+         *     `project` names, and lists every file of it to a caller who can see
+         *     the project.
          *
          */
         get: operations["getDAGRunChanges"];
@@ -1343,10 +1342,10 @@ export interface paths {
          *     server that starts holds none. A client tells the user of the
          *     changes with a later `changedAt` than the last one it saw. The
          *     `dagrunnotices:all` topic of the stream gives the same list as runs
-         *     change. Runs of service DAGs are left out. While projects are on, the
-         *     list is of the project that `project` names. While they are off, a
-         *     change is listed when the caller can see the run, by the workspace
-         *     label of the run.
+         *     change. Runs of service DAGs are left out. The list is of the project
+         *     that `project` names. The `dagrunnotices:allprojects` topic merges
+         *     the lists of every project that the caller can see, the latest 100,
+         *     and a client compares `changedAt` within each project.
          *
          */
         get: operations["getDAGRunNotices"];
@@ -2718,7 +2717,7 @@ export interface paths {
         };
         /**
          * List all execution queues with summary statistics
-         * @description Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing. While projects are on, the list holds the queues of the project the request addresses and the queues defined in config.yaml, which hold the runs of every project the caller can see and count those of the others.
+         * @description Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing. The list holds the queues of the project the request addresses and the queues defined in config.yaml, which hold the runs of every project the caller can see and count those of the others.
          */
         get: operations["listQueues"];
         put?: never;
@@ -2738,7 +2737,7 @@ export interface paths {
         };
         /**
          * Get summary information for a specific queue
-         * @description Returns queue metadata, running items, and queued counts for the specified queue. While projects are on, a queue defined in config.yaml lists the runs of every project the caller can see and counts those of the others; any other queue is the addressed project's.
+         * @description Returns queue metadata, running items, and queued counts for the specified queue. A queue defined in config.yaml lists the runs of every project the caller can see and counts those of the others; any other queue is the addressed project's.
          */
         get: operations["getQueue"];
         put?: never;
@@ -2758,7 +2757,7 @@ export interface paths {
         };
         /**
          * Get queued items for a specific queue
-         * @description Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see, and its cursor resumes in line even once the run it continues from has left the queue; any other queue is the addressed project's.
+         * @description Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry. A queue defined in config.yaml lists the waiting runs of every project the caller can see, and its cursor resumes in line even once the run it continues from has left the queue; any other queue is the addressed project's.
          */
         get: operations["listQueueItems"];
         put?: never;
@@ -3007,12 +3006,12 @@ export interface paths {
         };
         /**
          * Get notification settings
-         * @description Returns workspace-level notification settings such as email delivery transport. Developer, manager, or admin only.
+         * @description Returns the server-wide notification settings, such as email delivery transport. Developer, manager, or admin only.
          */
         get: operations["getNotificationSettings"];
         /**
          * Update notification settings
-         * @description Updates workspace-level notification settings. SMTP passwords are accepted
+         * @description Updates the server-wide notification settings. SMTP passwords are accepted
          *     in the request but are never returned. Omit password on updates to preserve
          *     the existing password, or set clearPassword to remove it. A new host or
          *     port drops the stored password unless the same request sets it again.
@@ -3036,7 +3035,7 @@ export interface paths {
         };
         /**
          * List notification routes
-         * @description Returns global and workspace notification channel routes. Developer, manager, or admin only.
+         * @description Returns the notification channel routes of the project. Developer, manager, or admin only.
          */
         get: operations["listNotificationRoutes"];
         put?: never;
@@ -3047,7 +3046,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/notification-routes/global": {
+    "/notification-routes/project": {
         parameters: {
             query?: never;
             header?: never;
@@ -3055,39 +3054,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get global notification routes
-         * @description Returns global default notification channel routes. Default DAGs use global routes; named workspaces can inherit or opt out. Developer, manager, or admin only.
+         * Get project notification routes
+         * @description Returns the notification channel routes of the project. Developer, manager, or admin only.
          */
-        get: operations["getGlobalNotificationRoutes"];
+        get: operations["getProjectNotificationRoutes"];
         /**
-         * Update global notification routes
-         * @description Replaces global default notification channel routes. Route channel IDs must reference notification channels. Developer, manager, or admin only.
+         * Update project notification routes
+         * @description Replaces the notification channel routes of the project. Route channel IDs must reference notification channels. Developer, manager, or admin only.
          */
-        put: operations["updateGlobalNotificationRoutes"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/notification-routes/workspaces/{workspaceName}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get workspace notification routes
-         * @description Returns notification channel routes for one named workspace. Workspace routes can inherit global defaults. Developer, manager, or admin only.
-         */
-        get: operations["getWorkspaceNotificationRoutes"];
-        /**
-         * Update workspace notification routes
-         * @description Replaces notification channel routes for one named workspace. Route channel IDs must reference notification channels. Developer, manager, or admin only.
-         */
-        put: operations["updateWorkspaceNotificationRoutes"];
+        put: operations["updateProjectNotificationRoutes"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3188,7 +3163,7 @@ export interface paths {
         put?: never;
         /**
          * Create incident provider
-         * @description Creates an incident provider. Secret values are accepted in the request but are never returned. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
+         * @description Creates an incident provider. Secret values are accepted in the request but are never returned. Admin only, since providers serve every project.
          */
         post: operations["createIncidentProvider"];
         delete?: never;
@@ -3211,13 +3186,13 @@ export interface paths {
         get: operations["getIncidentProvider"];
         /**
          * Update incident provider
-         * @description Replaces an incident provider. Existing secret values are preserved when omitted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
+         * @description Replaces an incident provider. Existing secret values are preserved when omitted. Admin only, since providers serve every project.
          */
         put: operations["updateIncidentProvider"];
         post?: never;
         /**
          * Delete incident provider
-         * @description Deletes an incident provider. Providers referenced by incident routing cannot be deleted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
+         * @description Deletes an incident provider. Providers referenced by incident routing cannot be deleted. Admin only, since providers serve every project.
          */
         delete: operations["deleteIncidentProvider"];
         options?: never;
@@ -3236,7 +3211,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test incident
-         * @description Sends a test trigger and resolve event to one incident provider. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
+         * @description Sends a test trigger and resolve event to one incident provider. Admin only, since providers serve every project.
          */
         post: operations["testIncidentProvider"];
         delete?: never;
@@ -3254,7 +3229,7 @@ export interface paths {
         };
         /**
          * List incident routing
-         * @description Returns global, workspace, and DAG incident routing. Developer, manager, or admin only.
+         * @description Returns the incident routing of the project and its DAGs. Developer, manager, or admin only.
          */
         get: operations["listIncidentPolicies"];
         put?: never;
@@ -3265,7 +3240,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/incident-policies/global": {
+    "/incident-policies/project": {
         parameters: {
             query?: never;
             header?: never;
@@ -3273,39 +3248,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get global incident routing
-         * @description Returns global incident routing. Global routing is used unless a workspace or DAG override is configured. Developer, manager, or admin only.
+         * Get project incident routing
+         * @description Returns the incident routing of the project, which a DAG uses unless it overrides it. Developer, manager, or admin only.
          */
-        get: operations["getGlobalIncidentPolicies"];
+        get: operations["getProjectIncidentPolicies"];
         /**
-         * Update global incident routing
-         * @description Replaces global incident routing. Route provider IDs must reference incident providers. Developer, manager, or admin only.
+         * Update project incident routing
+         * @description Replaces the incident routing of the project. Route provider IDs must reference incident providers. Developer, manager, or admin only.
          */
-        put: operations["updateGlobalIncidentPolicies"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/incident-policies/workspaces/{workspaceName}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get workspace incident routing
-         * @description Returns incident routing for one named workspace. Workspace routing can inherit global routing. Developer, manager, or admin only.
-         */
-        get: operations["getWorkspaceIncidentPolicies"];
-        /**
-         * Update workspace incident routing
-         * @description Replaces incident routing for one named workspace. Route provider IDs must reference incident providers. Developer, manager, or admin only.
-         */
-        put: operations["updateWorkspaceIncidentPolicies"];
+        put: operations["updateProjectIncidentPolicies"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3689,13 +3640,13 @@ export interface paths {
         get?: never;
         /**
          * Pin a DAG
-         * @description Pins the DAG to the top of the DAG list for all users. Requires write access to the DAG's workspace; allowed when Git sync is read-only. Pinning an already pinned DAG succeeds.
+         * @description Pins the DAG to the top of the DAG list for all users. Requires write access to the DAG's project; allowed when Git sync is read-only. Pinning an already pinned DAG succeeds.
          */
         put: operations["pinDAG"];
         post?: never;
         /**
          * Unpin a DAG
-         * @description Removes the DAG's pin for all users. Requires write access to the DAG's workspace; allowed when Git sync is read-only. Unpinning a DAG that is not pinned succeeds.
+         * @description Removes the DAG's pin for all users. Requires write access to the DAG's project; allowed when Git sync is read-only. Unpinning a DAG that is not pinned succeeds.
          */
         delete: operations["unpinDAG"];
         options?: never;
@@ -3765,7 +3716,7 @@ export interface paths {
         };
         /**
          * Get DAG incident routing
-         * @description Returns DAG-level incident routing override settings. Missing settings mean this DAG inherits workspace or global routing. Developer, manager, or admin only.
+         * @description Returns DAG-level incident routing override settings. Missing settings mean this DAG inherits the project's routing. Developer, manager, or admin only.
          */
         get: operations["getDAGIncidents"];
         /**
@@ -3776,7 +3727,7 @@ export interface paths {
         post?: never;
         /**
          * Delete DAG incident routing
-         * @description Removes DAG-level incident routing override settings so the DAG inherits workspace or global routing. Developer, manager, or admin only.
+         * @description Removes DAG-level incident routing override settings so the DAG inherits the project's routing. Developer, manager, or admin only.
          */
         delete: operations["deleteDAGIncidents"];
         options?: never;
@@ -4337,7 +4288,7 @@ export interface paths {
         };
         /**
          * Get a business calendar
-         * @description Returns a calendar's file content, its problems, and the calendars and DAGs that depend on it. DAGs in workspaces the caller cannot see are not listed.
+         * @description Returns a calendar's file content, its problems, and the calendars and DAGs that depend on it. DAGs in projects the caller cannot see are not listed.
          */
         get: operations["getCalendar"];
         /**
@@ -4393,30 +4344,6 @@ export interface paths {
          * @description Updates the base DAG configuration YAML. Validates before saving. Requires developer role or above.
          */
         put: operations["updateBaseConfig"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/settings/workspaces/{workspaceName}/base-config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get workspace base configuration
-         * @description Returns the workspace-scoped base DAG configuration YAML. Requires access to the workspace.
-         */
-        get: operations["getWorkspaceBaseConfig"];
-        /**
-         * Update workspace base configuration
-         * @description Updates the workspace-scoped base DAG configuration YAML. Validates before saving. Requires write access to the workspace.
-         */
-        put: operations["updateWorkspaceBaseConfig"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4630,7 +4557,7 @@ export interface paths {
         /**
          * List Wiki pages
          * @description Returns Wiki pages as a tree structure or flat list. All authenticated users can browse.
-         *     In tree mode, page and perPage apply to direct children of the selected workspace or prefix;
+         *     In tree mode, page and perPage apply to direct children of the selected project or prefix;
          *     each returned directory includes its descendants. In flat mode, they apply to individual Wiki pages.
          *
          */
@@ -4918,7 +4845,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/profiles/_global": {
+    "/profiles/_defaults": {
         parameters: {
             query?: never;
             header?: never;
@@ -4926,20 +4853,20 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get global runtime profile defaults
-         * @description Returns the global inherited runtime profile layer. Secret values are never returned.
+         * Get project runtime profile defaults
+         * @description Returns the runtime profile defaults of the project, which every run of the project inherits. Secret values are never returned.
          */
-        get: operations["getGlobalRuntimeProfileDefaults"];
+        get: operations["getRuntimeProfileDefaults"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Update global runtime profile defaults */
-        patch: operations["updateGlobalRuntimeProfileDefaults"];
+        /** Update project runtime profile defaults */
+        patch: operations["updateRuntimeProfileDefaults"];
         trace?: never;
     };
-    "/profiles/_global/variables/{key}": {
+    "/profiles/_defaults/variables/{key}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4948,10 +4875,10 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set global runtime profile default variable
-         * @description Creates or updates a non-secret environment variable in the global inherited runtime profile layer.
+         * Set project runtime profile default variable
+         * @description Creates or updates a non-secret environment variable in the runtime profile defaults of the project.
          */
-        put: operations["setGlobalRuntimeProfileDefaultVariable"];
+        put: operations["setRuntimeProfileDefaultVariable"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4959,7 +4886,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/profiles/_global/secrets/{key}": {
+    "/profiles/_defaults/secrets/{key}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4968,10 +4895,10 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set global runtime profile default secret
-         * @description Creates or rotates a Dagu-managed secret value in the global inherited runtime profile layer. Plaintext values are write-only.
+         * Set project runtime profile default secret
+         * @description Creates or rotates a Dagu-managed secret value in the runtime profile defaults of the project. Plaintext values are write-only.
          */
-        put: operations["setGlobalRuntimeProfileDefaultSecret"];
+        put: operations["setRuntimeProfileDefaultSecret"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4979,85 +4906,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/profiles/_global/entries/{key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete global runtime profile default entry */
-        delete: operations["deleteGlobalRuntimeProfileDefaultEntry"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/profiles/_workspaces/{workspaceName}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get workspace runtime profile defaults
-         * @description Returns the workspace inherited runtime profile layer. Secret values are never returned.
-         */
-        get: operations["getWorkspaceRuntimeProfileDefaults"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Update workspace runtime profile defaults */
-        patch: operations["updateWorkspaceRuntimeProfileDefaults"];
-        trace?: never;
-    };
-    "/profiles/_workspaces/{workspaceName}/variables/{key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set workspace runtime profile default variable
-         * @description Creates or updates a non-secret environment variable in the workspace inherited runtime profile layer.
-         */
-        put: operations["setWorkspaceRuntimeProfileDefaultVariable"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/profiles/_workspaces/{workspaceName}/secrets/{key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set workspace runtime profile default secret
-         * @description Creates or rotates a Dagu-managed secret value in the workspace inherited runtime profile layer. Plaintext values are write-only.
-         */
-        put: operations["setWorkspaceRuntimeProfileDefaultSecret"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/profiles/_workspaces/{workspaceName}/entries/{key}": {
+    "/profiles/_defaults/entries/{key}": {
         parameters: {
             query?: never;
             header?: never;
@@ -5067,8 +4916,8 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete workspace runtime profile default entry */
-        delete: operations["deleteWorkspaceRuntimeProfileDefaultEntry"];
+        /** Delete project runtime profile default entry */
+        delete: operations["deleteRuntimeProfileDefaultEntry"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5165,7 +5014,7 @@ export interface paths {
         put?: never;
         /**
          * Create a view
-         * @description Creates a saved view configuration. Views are shared across users with access to their workspace scope.
+         * @description Creates a saved view configuration, which every user can see.
          */
         post: operations["createView"];
         delete?: never;
@@ -5448,7 +5297,7 @@ export interface paths {
         put?: never;
         /**
          * Create a secret
-         * @description Creates Dagu-managed secret metadata in global scope or a named workspace and optionally writes an initial value. Plaintext values are write-only.
+         * @description Creates Dagu-managed secret metadata in the project and optionally writes an initial value. Plaintext values are write-only.
          */
         post: operations["createSecret"];
         delete?: never;
@@ -5539,7 +5388,7 @@ export interface paths {
         };
         /**
          * List OAuth apps
-         * @description Lists the OAuth apps that connections share, without secrets. Needs developer or above, or manager in a workspace.
+         * @description Lists the OAuth apps that connections share, without secrets. Needs developer or above, or manager in a project.
          */
         get: operations["listOAuthApps"];
         put?: never;
@@ -5568,7 +5417,7 @@ export interface paths {
         };
         /**
          * Get an OAuth app
-         * @description Needs developer or above, or manager in a workspace.
+         * @description Needs developer or above, or manager in a project.
          */
         get: operations["getOAuthApp"];
         put?: never;
@@ -5601,13 +5450,13 @@ export interface paths {
         };
         /**
          * List where a shared key is shared
-         * @description Returns the projects that have a connection on the shared key, and whether the key is shared with all projects. While projects are off, the names are workspaces, global for DAGs without a workspace label. Needs admin.
+         * @description Returns the projects that have a connection on the shared key, and whether the key is shared with all projects. Needs admin.
          */
         get: operations["listOAuthAppShares"];
         put?: never;
         /**
          * Share a shared key with projects
-         * @description Creates, in each project given, or with all in every project, a model connection of the shared key's name with the grant api_key on the key. With all, each project created later gets one too. The connection is connected at once, holds no key, and takes the key's preset, protocols, and models URL. A project with a connection of that name, also one on the key, refuses the whole request with 409, naming each such project, and a project that does not exist refuses it with 400. While projects are off, the names are workspaces, global for DAGs without a workspace label, and all is refused. Needs admin.
+         * @description Creates, in each project given, or with all in every project, a model connection of the shared key's name with the grant api_key on the key. With all, each project created later gets one too. The connection is connected at once, holds no key, and takes the key's preset, protocols, and models URL. A project with a connection of that name, also one on the key, refuses the whole request with 409, naming each such project, and a project that does not exist refuses it with 400. Needs admin.
          */
         post: operations["shareOAuthApp"];
         delete?: never;
@@ -5628,7 +5477,7 @@ export interface paths {
         };
         /**
          * Get the notification connection
-         * @description Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings.
+         * @description Returns the connection that the notification SMTP settings sign in with, which belongs to no project and that no DAG can name. Needs the role that changes the notification settings.
          */
         get: operations["getNotificationConnection"];
         put?: never;
@@ -5756,13 +5605,13 @@ export interface paths {
         };
         /**
          * List connections
-         * @description Lists the connections of one workspace in name order with their status, without secrets. With page or perPage, it returns that page and its pagination, and reads the status of only that page's connections. Needs viewer or above in the workspace.
+         * @description Lists the connections of the project in name order with their status, without secrets. With page or perPage, it returns that page and its pagination, and reads the status of only that page's connections. Needs viewer or above in the project.
          */
         get: operations["listConnections"];
         put?: never;
         /**
          * Create a connection
-         * @description Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. A model connection, with provider model, is connected at once with its key, or with no key for the none grant, and calls no provider. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials. A body over 1 MiB is refused with 413.
+         * @description Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. A model connection, with provider model, is connected at once with its key, or with no key for the none grant, and calls no provider. Needs manager or above in the project, and admin to allow token export or to use client_credentials. A body over 1 MiB is refused with 413.
          */
         post: operations["createConnection"];
         delete?: never;
@@ -5774,8 +5623,6 @@ export interface paths {
     "/connections/{name}": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -5787,21 +5634,21 @@ export interface paths {
         };
         /**
          * Get a connection
-         * @description Needs viewer or above in the workspace.
+         * @description Needs viewer or above in the project.
          */
         get: operations["getConnection"];
         put?: never;
         post?: never;
         /**
          * Remove a connection
-         * @description Deletes the connection with its tokens and tool catalogs, then revokes its refresh token where the provider supports it, unless another connection on this server holds the same grant. Revocation is best-effort: 204 confirms the removal here, not the revocation, and a failed revocation is logged and audited. Connections on other servers that use the same client may lose access. Needs manager or above in the workspace.
+         * @description Deletes the connection with its tokens and tool catalogs, then revokes its refresh token where the provider supports it, unless another connection on this server holds the same grant. Revocation is best-effort: 204 confirms the removal here, not the revocation, and a failed revocation is logged and audited. Connections on other servers that use the same client may lose access. Needs manager or above in the project.
          */
         delete: operations["deleteConnection"];
         options?: never;
         head?: never;
         /**
          * Change a connection's metadata
-         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413.
+         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, project, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. Needs manager or above in the project, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413.
          */
         patch: operations["updateConnection"];
         trace?: never;
@@ -5815,7 +5662,7 @@ export interface paths {
         };
         /**
          * Count the connections that need attention
-         * @description Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. While projects are on, it counts the connections of the project. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
+         * @description Counts the connections of the project that need reconnecting, those whose refresh token expires within two days, and those whose account signed in, for a caller who is viewer or above in the project. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
          */
         get: operations["getConnectionAttention"];
         put?: never;
@@ -5875,7 +5722,7 @@ export interface paths {
         };
         /**
          * List the model choices of a step
-         * @description Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, or of its workspace while projects are off, with the models of each one's stored catalog, the aliases of the consumer's CLI, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It reads the stored catalogs only and starts no read of a catalog, however old. No response holds key data or a base URL. A DAG that the project lacks or that the caller cannot see is refused with 404, and a dag that is not a DAG name, or a consumer that is neither chat.completion nor a CLI with an adapter, with 400. Needs the role that edits the DAG and reads the connections of its project.
+         * @description Lists the model connections that a step of the DAG can name for consumer, those of the DAG's project, with the models of each one's stored catalog, the aliases of the consumer's CLI, and the connection and model of the DAG's llm block. A connection that the step cannot use is listed disabled, with the reason. It reads the stored catalogs only and starts no read of a catalog, however old. No response holds key data or a base URL. A DAG that the project lacks or that the caller cannot see is refused with 404, and a dag that is not a DAG name, or a consumer that is neither chat.completion nor a CLI with an adapter, with 400. Needs the role that edits the DAG and reads the connections of its project.
          */
         get: operations["listModelChoices"];
         put?: never;
@@ -5895,7 +5742,7 @@ export interface paths {
         };
         /**
          * List starter DAGs
-         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
+         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
          */
         get: operations["listConnectionTemplates"];
         put?: never;
@@ -5909,8 +5756,6 @@ export interface paths {
     "/connections/{name}/authorization": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -5922,18 +5767,18 @@ export interface paths {
         };
         /**
          * Read a connect session
-         * @description Returns waiting, or confirm with the account, while the session is in progress. After it ends, connected when it is the connection's last confirmed session, and otherwise failed with a reason. An earlier confirmed session reads failed with reason replaced once a later one is confirmed, so the status is not a history of confirms. Needs viewer or above in the workspace.
+         * @description Returns waiting, or confirm with the account, while the session is in progress. After it ends, connected when it is the connection's last confirmed session, and otherwise failed with a reason. An earlier confirmed session reads failed with reason replaced once a later one is confirmed, so the status is not a history of confirms. Needs viewer or above in the project.
          */
         get: operations["getConnectionAuthorization"];
         put?: never;
         /**
          * Start a connect or reconnect
-         * @description Starts a connect session, which replaces an earlier one. The live tokens stay until the starter confirms. A redirect mode that does not work for the server or the app's client type is refused with 400. A device_code connection starts only with mode device_code: the server asks for a device code, returns the user code, and polls the token endpoint until the session ends. At most 16 device code sessions wait at once on a server; another is refused with 429. Needs manager or above in the workspace.
+         * @description Starts a connect session, which replaces an earlier one. The live tokens stay until the starter confirms. A redirect mode that does not work for the server or the app's client type is refused with 400. A device_code connection starts only with mode device_code: the server asks for a device code, returns the user code, and polls the token endpoint until the session ends. At most 16 device code sessions wait at once on a server; another is refused with 429. Needs manager or above in the project.
          */
         post: operations["startConnectionAuthorization"];
         /**
          * Cancel a connect session
-         * @description Fails a session that has not ended. The live tokens stay. Needs manager or above in the workspace.
+         * @description Fails a session that has not ended. The live tokens stay. Needs manager or above in the project.
          */
         delete: operations["cancelConnectionAuthorization"];
         options?: never;
@@ -5944,8 +5789,6 @@ export interface paths {
     "/connections/{name}/authorization/complete": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -5959,7 +5802,7 @@ export interface paths {
         put?: never;
         /**
          * Complete a loopback or paste session
-         * @description Completes a loopback or paste session from the provider's redirect: the URL the browser landed on, or its code and state. The session moves to confirm, or to connected when the expected account signed in with the account ID the connection already has, if any. Read the session afterwards to learn which. A consent that the provider refused fails the session and returns 400 with the provider's error. A redirect for a session that no longer waits is refused with 409. Needs manager or above in the workspace.
+         * @description Completes a loopback or paste session from the provider's redirect: the URL the browser landed on, or its code and state. The session moves to confirm, or to connected when the expected account signed in with the account ID the connection already has, if any. Read the session afterwards to learn which. A consent that the provider refused fails the session and returns 400 with the provider's error. A redirect for a session that no longer waits is refused with 409. Needs manager or above in the project.
          */
         post: operations["completeConnectionAuthorization"];
         delete?: never;
@@ -5971,8 +5814,6 @@ export interface paths {
     "/connections/{name}/authorization/confirm": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -5986,7 +5827,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm the account of a connect session
-         * @description Makes the session's tokens live. Only the user who started the session may confirm it; another user gets 403 and the session stays in confirm. Needs manager or above in the workspace.
+         * @description Makes the session's tokens live. Only the user who started the session may confirm it; another user gets 403 and the session stays in confirm. Needs manager or above in the project.
          */
         post: operations["confirmConnectionAuthorization"];
         delete?: never;
@@ -5998,8 +5839,6 @@ export interface paths {
     "/connections/{name}/token": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -6013,7 +5852,7 @@ export interface paths {
         put?: never;
         /**
          * Fetch a token without a user
-         * @description The reconnect of a client_credentials connection: fetches a new token with the client's credentials and makes it live, increasing the generation. A failed fetch returns 502 with the provider's error and changes no status. A connection of another grant is refused with 400. Needs manager or above in the workspace.
+         * @description The reconnect of a client_credentials connection: fetches a new token with the client's credentials and makes it live, increasing the generation. A failed fetch returns 502 with the provider's error and changes no status. A connection of another grant is refused with 400. Needs manager or above in the project.
          */
         post: operations["fetchConnectionToken"];
         delete?: never;
@@ -6025,8 +5864,6 @@ export interface paths {
     "/connections/{name}/import": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -6040,7 +5877,7 @@ export interface paths {
         put?: never;
         /**
          * Import a refresh token into a new connection
-         * @description Creates a connected oauth2 connection from an existing refresh token, such as one a mail account's oauth block holds, with no consent. A refresh token that a connection on this server stores, or was imported from, is refused with 409. The server fetches a token with it once and reads the account and granted scopes from the answer; a refused or failed fetch returns 502 with the provider's error, and nothing is stored. Replace every copy of the token, such as each oauth block that holds it, with the connection: a copy left behind refreshes on its own, and a provider that revokes reused tokens can break both. No response holds the token. Needs manager or above in the workspace.
+         * @description Creates a connected oauth2 connection from an existing refresh token, such as one a mail account's oauth block holds, with no consent. A refresh token that a connection on this server stores, or was imported from, is refused with 409. The server fetches a token with it once and reads the account and granted scopes from the answer; a refused or failed fetch returns 502 with the provider's error, and nothing is stored. Replace every copy of the token, such as each oauth block that holds it, with the connection: a copy left behind refreshes on its own, and a provider that revokes reused tokens can break both. No response holds the token. Needs manager or above in the project.
          */
         post: operations["importConnection"];
         delete?: never;
@@ -6052,8 +5889,6 @@ export interface paths {
     "/connections/{name}/test": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -6067,7 +5902,7 @@ export interface paths {
         put?: never;
         /**
          * Test a connection
-         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. Needs developer or above in the workspace.
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. Needs developer or above in the project.
          */
         post: operations["testConnection"];
         delete?: never;
@@ -6079,8 +5914,6 @@ export interface paths {
     "/connections/{name}/models": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -6092,7 +5925,7 @@ export interface paths {
         };
         /**
          * Read a model connection's model catalog
-         * @description Returns the stored catalog and calls no provider. When its last good read is older than ai.models_refresh_hours (24 by default; 0 never), or missing, and no read of this server process failed in the last 60 seconds, a read starts in the background, and a later request returns its result. A connection that is not a model connection, or has no models URL, is refused with 400. Needs developer or above in the workspace.
+         * @description Returns the stored catalog and calls no provider. When its last good read is older than ai.models_refresh_hours (24 by default; 0 never), or missing, and no read of this server process failed in the last 60 seconds, a read starts in the background, and a later request returns its result. A connection that is not a model connection, or has no models URL, is refused with 400. Needs developer or above in the project.
          */
         get: operations["getConnectionModels"];
         put?: never;
@@ -6106,8 +5939,6 @@ export interface paths {
     "/connections/{name}/models/reload": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -6121,7 +5952,7 @@ export interface paths {
         put?: never;
         /**
          * Read a model connection's models now
-         * @description Reads the models from the provider with the connection's key and returns the catalog it saved. A read in flight in this server process is joined instead; another server process that shares the data directory reads after it. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read, its waits included, ends within ai.models_timeout_sec and 5 seconds more, 25 seconds by default, and the request runs to its end even when the client leaves. A read that a rotation overtakes saves nothing and reads again with the new key. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited once, before the answer, with whether its read was good. Needs developer or above in the workspace.
+         * @description Reads the models from the provider with the connection's key and returns the catalog it saved. A read in flight in this server process is joined instead; another server process that shares the data directory reads after it. A failed read is no error of this route: the catalog keeps the last good models and holds the error. A read, its waits included, ends within ai.models_timeout_sec and 5 seconds more, 25 seconds by default, and the request runs to its end even when the client leaves. A read that a rotation overtakes saves nothing and reads again with the new key. A connection that is not a model connection, or has no models URL, is refused with 400. Each reload is audited once, before the answer, with whether its read was good. Needs developer or above in the project.
          */
         post: operations["reloadConnectionModels"];
         delete?: never;
@@ -6133,8 +5964,6 @@ export interface paths {
     "/connections/{name}/tools": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -6146,7 +5975,7 @@ export interface paths {
         };
         /**
          * List a connection's MCP tools
-         * @description Reads the tool catalog of each MCP service, or of the one that server names. A catalog older than 10 minutes is listed again. At most one listing of a catalog runs at a time on a host, however many callers ask. A server that is not one of the connection's MCP services is refused with 400. Needs developer or above in the workspace.
+         * @description Reads the tool catalog of each MCP service, or of the one that server names. A catalog older than 10 minutes is listed again. At most one listing of a catalog runs at a time on a host, however many callers ask. A server that is not one of the connection's MCP services is refused with 400. Needs developer or above in the project.
          */
         get: operations["listConnectionTools"];
         put?: never;
@@ -6160,8 +5989,6 @@ export interface paths {
     "/connections/{name}/tools/{tool}/call": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -6176,7 +6003,7 @@ export interface paths {
         put?: never;
         /**
          * Try an MCP tool of a connection
-         * @description Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 192 KiB fail the call with kind too_large, and so does an output over 128 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 8 in flight on this server, or 4 per user, with 429. Needs developer or above in the workspace.
+         * @description Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 192 KiB fail the call with kind too_large, and so does an output over 128 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 8 in flight on this server, or 4 per user, with 429. Needs developer or above in the project.
          */
         post: operations["callConnectionTool"];
         delete?: never;
@@ -6188,8 +6015,6 @@ export interface paths {
     "/connections/{name}/calls/{call}/confirmation": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
             };
@@ -6204,91 +6029,13 @@ export interface paths {
         put?: never;
         /**
          * Answer a Try it confirmation
-         * @description Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form with a new call ID. An answer names the ID of the form it answers. An ID of an earlier form, of a call that ended, or of a call that another server holds fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the form keeps waiting. Content over 64 KiB is refused with 413. The request waits at most 50 seconds, as a call does. Needs developer or above in the workspace.
+         * @description Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form with a new call ID. An answer names the ID of the form it answers. An ID of an earlier form, of a call that ended, or of a call that another server holds fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the form keeps waiting. Content over 64 KiB is refused with 413. The request waits at most 50 seconds, as a call does. Needs developer or above in the project.
          */
         post: operations["answerConnectionToolCall"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/workspaces": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List all workspaces */
-        get: operations["listWorkspaces"];
-        put?: never;
-        /**
-         * Create a workspace
-         * @description Creates a workspace. An existing Wiki folder spelled exactly as the
-         *     workspace name becomes the workspace's Wiki: its pages leave the
-         *     default Wiki and only users with access to the workspace see them.
-         *     An existing Wiki page with the workspace name is a conflict, and so
-         *     is a Wiki folder that differs in letter case or is a symlink.
-         *
-         */
-        post: operations["createWorkspace"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/workspaces/deprecation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List workspace settings that v3.0 moves into projects
-         * @description Lists the workspace settings in use that v3.0 moves into projects. Admin only.
-         */
-        get: operations["getWorkspaceDeprecation"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/workspaces/{workspaceId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get workspace by ID */
-        get: operations["getWorkspace"];
-        put?: never;
-        post?: never;
-        /** Delete a workspace */
-        delete: operations["deleteWorkspace"];
-        options?: never;
-        head?: never;
-        /**
-         * Update a workspace
-         * @description Updates a workspace. A rename moves the workspace's Wiki folder, the
-         *     real folder spelled exactly as the current name, to the new name. A
-         *     folder that differs in letter case or is a symlink stays. When the
-         *     workspace has no Wiki folder, an existing Wiki folder spelled
-         *     exactly as the new name becomes its Wiki, and only
-         *     users with access to the workspace see those pages. A rename
-         *     conflicts with a Wiki page named after either name, with a Wiki
-         *     folder under the new name when the workspace has its own, and with a
-         *     Wiki folder under the new name that differs in letter case or is a
-         *     symlink.
-         *
-         */
-        patch: operations["updateWorkspace"];
         trace?: never;
     };
     "/projects": {
@@ -6300,13 +6047,13 @@ export interface paths {
         };
         /**
          * List projects
-         * @description Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off.
+         * @description Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential.
          */
         get: operations["listProjects"];
         put?: never;
         /**
          * Create a project
-         * @description Registers a project. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist. Every server, scheduler, and coordinator starts using the project without a restart. Admin only, and audited. Not found while projects are off.
+         * @description Registers a project. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist. Every server, scheduler, and coordinator starts using the project without a restart. Admin only, and audited.
          */
         post: operations["createProject"];
         delete?: never;
@@ -6324,7 +6071,7 @@ export interface paths {
         };
         /**
          * Get the report of the migration to projects
-         * @description Returns the report that the migration of the install to projects recorded before its first move: the projects it made from v2 workspaces, the paths of the default project's state that moved, and the groups of items that need attention, each with what to do. Admin only. Not found while projects are off, and when the install has no report, as when a release without the report migrated it.
+         * @description Returns the report that the migration of the install to projects recorded before its first move: the projects it made from v2 workspaces, the paths of the default project's state that moved, and the groups of items that need attention, each with what to do. Admin only. Not found when the install has no report, as when a release without the report migrated it.
          */
         get: operations["getProjectsMigrationReport"];
         put?: never;
@@ -6346,7 +6093,7 @@ export interface paths {
         put?: never;
         /**
          * Restore the project of unattached state directories
-         * @description Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited. Not found while projects are off.
+         * @description Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited.
          */
         post: operations["restoreUnattachedProject"];
         delete?: never;
@@ -6367,7 +6114,7 @@ export interface paths {
         post?: never;
         /**
          * Delete unattached state directories
-         * @description Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited. Not found while projects are off.
+         * @description Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited.
          */
         delete: operations["deleteUnattachedStateDirs"];
         options?: never;
@@ -6387,14 +6134,14 @@ export interface paths {
         post?: never;
         /**
          * Delete a project
-         * @description Marks the project deleting, waits until every live server, scheduler, and coordinator has released it, and removes its DAG directory, its state directories, its grants, each API key left with no role, and its registry entry. A refused delete changes nothing, and `message` says why. Admin only, and audited. Not found while projects are off.
+         * @description Marks the project deleting, waits until every live server, scheduler, and coordinator has released it, and removes its DAG directory, its state directories, its grants, each API key left with no role, and its registry entry. A refused delete changes nothing, and `message` says why. Admin only, and audited.
          */
         delete: operations["deleteProject"];
         options?: never;
         head?: never;
         /**
          * Change a project's display name
-         * @description Changes the display name of the project, the default project included. Only the registry changes. Admin only, and audited. Not found while projects are off.
+         * @description Changes the display name of the project, the default project included. Only the registry changes. Admin only, and audited.
          */
         patch: operations["updateProject"];
         trace?: never;
@@ -6435,7 +6182,7 @@ export interface components {
             resourceType?: string;
             /** @description Affected resource ID */
             resourceId?: string;
-            /** @description Canonical workspace for filtering */
+            /** @description The v2 workspace that an entry written before v3.0 records */
             workspace?: string;
             /** @description ID of the project the action was in, for an action in a project */
             projectId?: string;
@@ -7453,9 +7200,9 @@ export interface components {
          * @enum {string}
          */
         NotificationRouteEventType: NotificationRouteEventType;
-        /** @description Email notification target. SMTP transport is configured in workspace notification settings. */
+        /** @description Email notification target. SMTP transport is configured in the server-wide notification settings. */
         NotificationEmailTarget: {
-            /** @description Sender address. Defaults to the workspace SMTP sender. */
+            /** @description Sender address. Defaults to the sender of the SMTP settings. */
             from?: string;
             /** @description Primary recipients */
             to: string[];
@@ -7500,7 +7247,7 @@ export interface components {
             refreshTokenConfigured: boolean;
             serviceAccountJsonConfigured: boolean;
         };
-        /** @description Workspace SMTP transport input for notification email delivery. Values are encrypted at rest where applicable. */
+        /** @description SMTP transport input for notification email delivery. Values are encrypted at rest where applicable. */
         NotificationSMTPSettingsInput: {
             /** @description SMTP server host */
             host?: string;
@@ -7518,7 +7265,7 @@ export interface components {
             /** @description Default sender address for notification email channels */
             from?: string;
         };
-        /** @description Public workspace SMTP transport settings. The SMTP password is never returned. */
+        /** @description Public SMTP transport settings. The SMTP password is never returned. */
         NotificationSMTPSettings: {
             /** @description SMTP server host */
             host?: string;
@@ -7534,25 +7281,20 @@ export interface components {
             /** @description Whether an SMTP password is configured */
             passwordConfigured: boolean;
         };
-        /** @description Workspace-level notification settings input */
+        /** @description Server-wide notification settings input */
         NotificationWorkspaceSettingsInput: {
             smtp?: components["schemas"]["NotificationSMTPSettingsInput"] | null;
         };
-        /** @description Workspace-level notification settings */
+        /** @description Server-wide notification settings */
         NotificationWorkspaceSettings: {
             smtp?: components["schemas"]["NotificationSMTPSettings"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
-            /** @description User ID that last updated the workspace notification settings */
+            /** @description User ID that last updated the notification settings */
             updatedBy?: string;
         };
-        /**
-         * @description Notification route scope
-         * @enum {string}
-         */
-        NotificationRouteScope: NotificationRouteScope;
         /** @description Route from notification events to a notification channel */
         NotificationRouteInput: {
             /** @description Stable route ID. Omit when adding a route. */
@@ -7575,25 +7317,18 @@ export interface components {
             /** @description Events delivered by this route. Empty is treated as operational defaults for backward compatibility. */
             events?: components["schemas"]["NotificationRouteEventType"][];
         };
-        /** @description Replacement route set for a global or workspace notification scope */
+        /** @description Replacement route set of the project */
         NotificationRouteSetInput: {
             /** @description Whether this route set can deliver notifications */
             enabled: boolean;
-            /** @description For workspace route sets, true means inherit Global instead of using workspace routes. Ignored for global route sets. */
-            inheritGlobal: boolean;
             routes: components["schemas"]["NotificationRouteInput"][];
         };
-        /** @description Notification routes for a global or workspace scope */
+        /** @description Notification routes of the project */
         NotificationRouteSet: {
             /** @description Stable route set ID, present after the route set is saved */
             id?: string;
-            scope: components["schemas"]["NotificationRouteScope"];
-            /** @description Workspace name for workspace-scoped route sets */
-            workspace?: string;
             /** @description Whether this route set can deliver notifications */
             enabled: boolean;
-            /** @description For workspace route sets, true means inherit Global instead of using workspace routes */
-            inheritGlobal: boolean;
             routes: components["schemas"]["NotificationRoute"][];
             /** Format: date-time */
             createdAt?: string;
@@ -7895,7 +7630,7 @@ export interface components {
          */
         IncidentSeverity: IncidentSeverity;
         /**
-         * @description Incident routing scope
+         * @description Incident routing scope: the project's routing, or a DAG's
          * @enum {string}
          */
         IncidentPolicyScope: IncidentPolicyScope;
@@ -8017,34 +7752,29 @@ export interface components {
             severity: components["schemas"]["IncidentSeverity"];
             /** @description Deprecated. Dagu resolves saved open incidents on recovery. */
             resolveOnRecovery: boolean;
-            /** @description Deprecated and ignored. Dagu generates stable provider incident keys. */
-            dedupKeyTemplate: string;
             /** @description Template for the provider incident summary/message */
             messageTemplate: string;
             /** @description Template for the provider incident description/details */
             descriptionTemplate: string;
         };
-        /** @description Replacement incident routing for a global, workspace, or DAG scope */
+        /** @description Replacement incident routing of the project or of a DAG */
         IncidentPolicySetInput: {
-            /** @description Whether this scope can open new incidents */
+            /** @description Whether this routing can open new incidents */
             enabled: boolean;
-            /** @description For workspace and DAG routing, true means inherit the parent scope instead of using local routes. Ignored for global routing. */
-            inheritParent: boolean;
+            /** @description For a DAG's routing, true means the DAG uses its project's routing instead of its own routes. The project's routing reads none. */
+            inheritParent?: boolean;
             policies: components["schemas"]["IncidentPolicyInput"][];
         };
-        /** @description Incident routing for a global, workspace, or DAG scope */
+        /** @description Incident routing of the project or of a DAG */
         IncidentPolicySet: {
             /** @description Stable routing ID, present after routing is saved */
             id?: string;
-            scope: components["schemas"]["IncidentPolicyScope"];
-            /** @description Workspace name for workspace-scoped routing */
-            workspace?: string;
-            /** @description DAG name for DAG-scoped routing */
+            /** @description DAG name, present for a DAG's routing */
             dagName?: string;
-            /** @description Whether this scope can open new incidents */
+            /** @description Whether this routing can open new incidents */
             enabled: boolean;
-            /** @description For workspace and DAG routing, true means inherit the parent scope instead of using local routes */
-            inheritParent: boolean;
+            /** @description Present for a DAG's routing: true means the DAG uses its project's routing instead of its own routes */
+            inheritParent?: boolean;
             policies: components["schemas"]["IncidentPolicy"][];
             /** Format: date-time */
             createdAt?: string;
@@ -8171,8 +7901,6 @@ export interface components {
             group?: string;
             /** @description Logical name of the DAG */
             name: string;
-            /** @description Workspace label value for the DAG. Omitted for default DAGs and invalid workspace labels. */
-            workspace?: string;
             /** @description List of scheduling expressions defining when DAG-runs should be created from this DAG */
             schedule?: components["schemas"]["Schedule"][];
             restartPolicy?: components["schemas"]["RestartPolicy"];
@@ -8278,8 +8006,6 @@ export interface components {
             fileName: components["schemas"]["DAGFileName"];
             /** @description Name of the DAG */
             name: string;
-            /** @description Workspace the DAG belongs to, if any */
-            workspace?: string;
             /** @description Project the DAG belongs to, while projects are on */
             project?: string;
             /** @description The calendar the DAG names, when it uses this calendar through includes */
@@ -8706,7 +8432,7 @@ export interface components {
              */
             severity: ValidationIssueSeverity;
             /**
-             * @description Stage that produced the issue. A host issue depends on the server host, not only on the spec. A connection issue depends on the connections of the DAG's workspace.
+             * @description Stage that produced the issue. A host issue depends on the server host, not only on the spec. A connection issue depends on the connections of the DAG's project.
              * @enum {string}
              */
             source: ValidationIssueSource;
@@ -8992,8 +8718,10 @@ export interface components {
              */
             changedAt: number;
             run: components["schemas"]["DAGRunActivityRun"];
-            /** @description The workspace of the run's DAG, from its `workspace` label; absent when the DAG has none */
-            workspace?: string;
+            /** @description The name of the run's project */
+            project: string;
+            /** @description The display name of the run's project, which text that names the project shows */
+            projectDisplayName: string;
         };
         /** @description The latest change of the root runs of a DAG file */
         DAGRunChange: {
@@ -9040,9 +8768,7 @@ export interface components {
         DAGRunSummary: {
             dagRunId: components["schemas"]["DAGRunId"];
             name: components["schemas"]["DAGName"];
-            /** @description Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels. */
-            workspace?: string;
-            /** @description Name of the project the DAG-run belongs to. Set only while projects are on, on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects. */
+            /** @description Name of the project the DAG-run belongs to. Set only on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects. */
             project?: string;
             status: components["schemas"]["Status"];
             statusLabel: components["schemas"]["StatusLabel"];
@@ -9448,7 +9174,7 @@ export interface components {
             agentSession?: components["schemas"]["AgentSession"];
             modelUsage?: components["schemas"]["StepModelUsage"];
             connection?: components["schemas"]["NodeConnection"];
-            /** @description Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run is in the step's workspace and failed on a connection that needs attention */
+            /** @description Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run failed on a connection that needs attention */
             connectionCause?: string[];
             /** @description The connections of the step's mcp_servers in its latest attempt, in the order of mcp_servers */
             mcpConnections?: components["schemas"]["NodeMCPConnection"][];
@@ -9774,9 +9500,7 @@ export interface components {
             fileName: string;
             /** @description Display label for the DAG result; file-backed search currently mirrors fileName */
             name: string;
-            /** @description Workspace label value for the matching DAG. Omitted for default DAGs and invalid workspace labels. */
-            workspace?: string;
-            /** @description Project the result belongs to. Set only while projects are on. */
+            /** @description Project the result belongs to. */
             project?: string;
             /** @description True when the result is a library DAG, from a search with library=true. Pass library=true with project to open it. */
             library?: boolean;
@@ -9801,9 +9525,7 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
-            /** @description Project the result belongs to. Set only while projects are on. */
+            /** @description Project the result belongs to. */
             project?: string;
             /**
              * Format: date-time
@@ -9846,8 +9568,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /** @description Full file content including YAML frontmatter */
             content: string;
             /**
@@ -9869,8 +9589,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /**
              * Format: date-time
              * @description Last modification time of the Wiki page file
@@ -9884,8 +9602,6 @@ export interface components {
             title?: string;
             /** @description Wiki page tags from YAML frontmatter. Only present on file nodes. */
             tags?: string[];
-            /** @description Workspace that owns this node. Omitted for default nodes. */
-            workspace?: string;
             /** @enum {string} */
             type: WikiPageTreeNodeResponseType;
             children?: components["schemas"]["WikiPageTreeNodeResponse"][];
@@ -9909,8 +9625,6 @@ export interface components {
             description: string;
             /** @description Wiki page tags from YAML frontmatter */
             tags?: string[];
-            /** @description Workspace that owns this Wiki page. Omitted for default Wiki pages. */
-            workspace?: string;
             /**
              * Format: date-time
              * @description Last modification time of the Wiki page file
@@ -10384,7 +10098,7 @@ export interface components {
             inviteId?: string;
             /** @description True while the worker's certificate is removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end. Absent otherwise. */
             removing?: boolean;
-            /** @description True when projects are on and the worker runs a Dagu version without projects, or has projects off: it gets only runs of the default project's own DAGs. Absent otherwise. */
+            /** @description True when the worker runs a Dagu version without projects, or has projects off: it gets only runs of the default project's own DAGs. Absent otherwise. */
             defaultProjectOnly?: boolean;
             environment?: components["schemas"]["HostEnvironment"];
         };
@@ -10593,7 +10307,7 @@ export interface components {
             rootDagRunId?: components["schemas"]["DAGRunId"];
             parentDagRunName?: components["schemas"]["DAGName"];
             parentDagRunId?: components["schemas"]["DAGRunId"];
-            /** @description The name of the project whose run the task runs. Set while projects are on; the list then leaves out the tasks of the projects the caller cannot see. */
+            /** @description The name of the project whose run the task runs. The list leaves out the tasks of the projects the caller cannot see. */
             project?: string;
         };
         /**
@@ -10688,20 +10402,20 @@ export interface components {
             queuedCount: number;
             /** @description True when counting stopped at the server-side scan cap, so queuedCount is a lower bound rather than an exact total */
             queuedCountCapped?: boolean;
-            /** @description Number of DAG-runs of projects the caller cannot see that hold one of the queue's slots. They are counted, never listed or named. Set only while projects are on, for a queue defined in config.yaml, whose limit the runs of every project share. */
+            /** @description Number of DAG-runs of projects the caller cannot see that hold one of the queue's slots. They are counted, never listed or named. Set only for a queue defined in config.yaml, whose limit the runs of every project share. */
             hiddenRunningCount?: number;
-            /** @description Number of DAG-runs of projects the caller cannot see that wait in the queue. It is an exact total, the same as the hiddenQueuedCount of the queue's item pages, and they are never listed or named. Set only while projects are on, for a queue defined in config.yaml. */
+            /** @description Number of DAG-runs of projects the caller cannot see that wait in the queue. It is an exact total, the same as the hiddenQueuedCount of the queue's item pages, and they are never listed or named. Set only for a queue defined in config.yaml. */
             hiddenQueuedCount?: number;
-            /** @description List of currently running DAG-runs (bounded by maxConcurrency). While projects are on, a queue defined in config.yaml lists the runs of the projects the caller can see that hold its slots, a run admitted to a slot and still starting included. */
+            /** @description List of currently running DAG-runs (bounded by maxConcurrency). A queue defined in config.yaml lists the runs of the projects the caller can see that hold its slots, a run admitted to a slot and still starting included. */
             running: components["schemas"]["DAGRunSummary"][];
         };
         /** @description Forward-only paginated queued DAG-run response */
         QueuedDAGRunsPageResponse: {
-            /** @description List of queued DAG-run summaries. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see. */
+            /** @description List of queued DAG-run summaries. A queue defined in config.yaml lists the waiting runs of every project the caller can see. */
             items: components["schemas"]["DAGRunSummary"][];
             /** @description Opaque cursor for loading the next page of queued DAG-runs */
             nextCursor?: string;
-            /** @description Number of DAG-runs of projects the caller cannot see that wait in the whole queue, whatever the cursor and the backfill filter: the same on every page, and the same as the queue's hiddenQueuedCount. Set only while projects are on, for a queue defined in config.yaml. */
+            /** @description Number of DAG-runs of projects the caller cannot see that wait in the whole queue, whatever the cursor and the backfill filter: the same on every page, and the same as the queue's hiddenQueuedCount. Set only for a queue defined in config.yaml. */
             hiddenQueuedCount?: number;
         };
         /** @description Summary statistics across all queues */
@@ -10714,9 +10428,9 @@ export interface components {
             totalQueued: number;
             /** @description True when at least one queue's count reached the server-side scan cap, so totalQueued is a lower bound */
             totalQueuedCapped?: boolean;
-            /** @description Sum of the queues' hiddenRunningCount. Set only while projects are on. */
+            /** @description Sum of the queues' hiddenRunningCount. */
             totalHiddenRunning?: number;
-            /** @description Sum of the queues' hiddenQueuedCount. Set only while projects are on. */
+            /** @description Sum of the queues' hiddenQueuedCount. */
             totalHiddenQueued?: number;
             /** @description Sum of all queue maxConcurrency values */
             totalCapacity: number;
@@ -10771,27 +10485,13 @@ export interface components {
          * @enum {string}
          */
         UserAuthProvider: UserAuthProvider;
-        /** @description Workspace name. The reserved names all, default, and global are not allowed. */
-        WorkspaceName: string;
-        /** @description Role granted for a specific workspace */
-        WorkspaceGrant: {
-            workspace: components["schemas"]["WorkspaceName"];
-            role: components["schemas"]["UserRole"];
-        };
-        /** @description Workspace access policy. all=true grants the top-level role in every workspace. all=false requires explicit workspace grants and a top-level viewer role. */
-        WorkspaceAccess: {
-            /** @description Whether this identity can access all workspaces */
-            all: boolean;
-            /** @description Workspace-specific grants used when all=false */
-            grants: components["schemas"]["WorkspaceGrant"][];
-        };
-        /** @description Role granted in one project. Read and written only while projects are on. */
+        /** @description Role granted in one project. */
         ProjectGrant: {
             /** @description Project name */
             project: string;
             role: components["schemas"]["UserRole"];
         };
-        /** @description Roles in single projects, read and written only while projects are on. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants. */
+        /** @description Roles in single projects. An account without a server-wide role has only these roles. */
         ProjectGrants: components["schemas"]["ProjectGrant"][];
         /** @description Request body for initial admin account setup */
         SetupRequest: {
@@ -10984,16 +10684,18 @@ export interface components {
             username: string;
             /** @description User's password */
             password: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Omit it for a user whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
         };
         /** @description Request body for updating a user */
         UpdateUserRequest: {
             /** @description New username (must be unique) */
             username?: string;
+            /** @description Server-wide role to set, which applies in every project. Cannot be sent with clearRole. */
             role?: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role. */
+            clearRole?: boolean;
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Whether to disable the user account */
             isDisabled?: boolean;
@@ -11004,8 +10706,8 @@ export interface components {
             id: string;
             /** @description User's username */
             username: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Absent for a user whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             authProvider?: components["schemas"]["UserAuthProvider"];
             /** @description Whether the user account is disabled */
@@ -11028,12 +10730,12 @@ export interface components {
         /** @description Response containing list of users */
         UsersListResponse: {
             users: components["schemas"]["User"][];
-            /** @description Whether OIDC workspace access is synchronized by this node */
-            oidcWorkspaceAccessSyncEnabled?: boolean;
+            /** @description Whether this node synchronizes the project access of OIDC users at login */
+            oidcProjectAccessSyncEnabled?: boolean;
             /** @description Authentication providers that synchronize user roles at login on this node */
             managedRoleProviders: components["schemas"]["UserAuthProvider"][];
-            /** @description Authentication providers that synchronize workspace access at login on this node */
-            managedWorkspaceAccessProviders: components["schemas"]["UserAuthProvider"][];
+            /** @description Authentication providers that synchronize project access at login on this node */
+            managedProjectAccessProviders: components["schemas"]["UserAuthProvider"][];
         };
         /** @description API key information */
         APIKey: {
@@ -11043,8 +10745,8 @@ export interface components {
             name: string;
             /** @description Purpose description */
             description?: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Absent for a key whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             effectiveAccess?: components["schemas"]["APIKeyAccess"];
             /** @description Interfaces where this API key may be accepted */
@@ -11091,10 +10793,10 @@ export interface components {
             /** @description True from expiresAt on. An expired key stays listed until it is deleted. */
             expired?: boolean;
         };
-        /** @description Access of a user's API key under its owner's current access: in the server, each workspace, and each project, the lower of the key's role and the owner's, and no role where either has none. Present only on a user's key whose owner exists, is enabled, and can be read. */
+        /** @description Access of a user's API key under its owner's current access: server-wide and in each project, the lower of the key's role and the owner's, and no role where either has none. Present only on a user's key whose owner exists, is enabled, and can be read. */
         APIKeyAccess: {
-            role: components["schemas"]["UserRole"];
-            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Absent when the access has none. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
         };
         /** @description API key response */
@@ -11111,8 +10813,8 @@ export interface components {
             name: string;
             /** @description Purpose description */
             description?: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Omit it for a key whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: CreateAPIKeyRequestAllowedSurfaces[];
@@ -11143,8 +10845,10 @@ export interface components {
             name?: string;
             /** @description New description */
             description?: string;
+            /** @description Server-wide role to set, which applies in every project. Cannot be sent with clearRole. */
             role?: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role. */
+            clearRole?: boolean;
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces?: UpdateAPIKeyRequestAllowedSurfaces[];
@@ -11171,8 +10875,8 @@ export interface components {
             name: string;
             /** @description Purpose description */
             description?: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Absent for an account whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description True stops every key of the account */
             disabled: boolean;
@@ -11216,8 +10920,8 @@ export interface components {
             name: string;
             /** @description Purpose description */
             description?: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Omit it for an account whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
         };
         /** @description Update service account request. Fields left out stay as they are. */
@@ -11226,8 +10930,10 @@ export interface components {
             name?: string;
             /** @description New description */
             description?: string;
+            /** @description Server-wide role to set, which applies in every project. Cannot be sent with clearRole. */
             role?: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role. */
+            clearRole?: boolean;
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description True stops every key of the account; false restores them */
             disabled?: boolean;
@@ -11656,7 +11362,7 @@ export interface components {
         };
         UpdateInheritedRuntimeProfileRequest: {
             description?: string;
-            /** @description Workspace default runtime profile. Only valid for workspace defaults. Empty string clears the setting; omit to leave it unchanged. */
+            /** @description Default runtime profile of the project, used when a run and its DAG select none. Empty string clears the setting; omit to leave it unchanged. */
             defaultProfile?: components["schemas"]["RuntimeProfileOverride"];
         };
         SetRuntimeProfileVariableRequest: {
@@ -11689,17 +11395,13 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @enum {string} */
-        InheritedRuntimeProfileScope: InheritedRuntimeProfileScope;
-        /** @description Non-selectable inherited profile layer name. */
+        /** @description Name of the project's runtime profile defaults, which no run selects. */
         InheritedRuntimeProfileName: string;
         InheritedRuntimeProfileResponse: {
             /** @description Persistent record ID. Omitted until the inherited layer is first saved. */
             id?: string;
             name: components["schemas"]["InheritedRuntimeProfileName"];
-            scope: components["schemas"]["InheritedRuntimeProfileScope"];
-            workspace?: components["schemas"]["WorkspaceName"];
-            /** @description Workspace default runtime profile used when a run and DAG do not select a profile. */
+            /** @description Default runtime profile of the project, used when a run and its DAG select none. */
             defaultProfile?: components["schemas"]["RuntimeProfileName"];
             description?: string;
             status: components["schemas"]["RuntimeProfileStatus"];
@@ -11718,8 +11420,6 @@ export interface components {
         /** @enum {string} */
         SecretStatus: SecretStatus;
         CreateSecretRequest: {
-            /** @description Secret scope for management. Use global for workspace-less secrets or a workspace name. Omit for global. */
-            workspace?: string;
             /** @description Secret ref used from DAG YAML, for example prod/db-password. */
             ref: string;
             description?: string;
@@ -11738,8 +11438,6 @@ export interface components {
         };
         SecretResponse: {
             id: string;
-            /** @description global for workspace-less secrets, otherwise the workspace name. */
-            workspace: string;
             /** @description Secret ref used from DAG YAML, for example prod/db-password. */
             ref: string;
             description?: string;
@@ -11895,9 +11593,9 @@ export interface components {
         };
         /** @description Either projects or all. */
         ShareOAuthAppRequest: {
-            /** @description The projects that get a connection on the shared key. While projects are off, workspaces, global for DAGs without a workspace label. */
+            /** @description The projects that get a connection on the shared key. */
             projects?: string[];
-            /** @description Shares the key with every project, and with each project created later. Only while projects are on. */
+            /** @description Shares the key with every project, and with each project created later. */
             all?: boolean;
         };
         OAuthAppShares: {
@@ -11924,8 +11622,8 @@ export interface components {
         };
         Connection: {
             name: string;
-            /** @description global for the connections of DAGs without a workspace label, otherwise the workspace name. While projects are on, global for every connection of the project. */
-            workspace: string;
+            /** @description The project that owns the connection. Empty for the notification connection. */
+            project: string;
             provider: components["schemas"]["ConnectionProviderName"];
             /** @description The ID of the OAuth app, or of the shared key of a model connection. Empty for a model connection with its own key or none, and for a static mcp connection. */
             app: string;
@@ -11990,7 +11688,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description mcp only, in GET /connections, for developer or above in the workspace: the tool catalog that GET /connections/{name}/tools serves, as stored for the connection's current credential. It is read without a request to the MCP server. */
+        /** @description mcp only, in GET /connections, for developer or above in the project: the tool catalog that GET /connections/{name}/tools serves, as stored for the connection's current credential. It is read without a request to the MCP server. */
         ConnectionCatalogSummary: {
             /** @description The number of tools of the stored catalog. Absent when none is stored, as before the first listing or after a rotation. */
             toolCount?: number;
@@ -12066,24 +11764,17 @@ export interface components {
             efforts: CatalogModelEfforts[];
         };
         ConnectionAttention: {
-            /** @description Connections in needs_reconnect status in the workspaces the caller can see. */
+            /** @description Connections of the project in needs_reconnect status. */
             needsReconnect: number;
-            /** @description Connected connections in those workspaces whose refresh token expires within two days, or has expired, by the expiry the provider reported. */
+            /** @description Connected connections of the project whose refresh token expires within two days, or has expired, by the expiry the provider reported. */
             refreshTokenExpiring: number;
-            /** @description The workspaces of the connections that either count holds, with global for the connections of DAGs without a workspace label. Those with a connection in needs_reconnect come first, then the others, each part sorted. */
-            workspaces: string[];
-            /** @description Each workspace the caller can see that has a connection whose account signed in, any status but pending, with how many it has, sorted by workspace. */
-            signedIn?: components["schemas"]["ConnectionWorkspaceCount"][];
+            /** @description Connections of the project whose account signed in: any status but pending. */
+            signedIn: number;
             /**
              * @description For a caller who may change the notification settings: needs_reconnect when the notification connection needs reconnecting, or refresh_token_expiring when its refresh token expires within two days. Omitted otherwise. Neither count includes it.
              * @enum {string}
              */
             notificationConnection?: ConnectionAttentionNotificationConnection;
-        };
-        ConnectionWorkspaceCount: {
-            /** @description The workspace, or global for the connections of DAGs without a workspace label. */
-            workspace: string;
-            count: number;
         };
         ConnectionListResponse: {
             connections: components["schemas"]["Connection"][];
@@ -12164,7 +11855,7 @@ export interface components {
         };
         ImportConnectionResponse: {
             connection: components["schemas"]["Connection"];
-            /** @description The other connections of the workspace that hold the same account through the same client. */
+            /** @description The other connections of the project that hold the same account through the same client. */
             duplicates: string[];
         };
         UpdateConnectionRequest: {
@@ -12405,7 +12096,7 @@ export interface components {
             refreshTokenFix?: string;
             /** @description Each service's check after consent, in confirm. */
             probes?: components["schemas"]["ConnectionProbe"][];
-            /** @description Other connections of the workspace that hold the same account through the same client. */
+            /** @description Other connections of the project that hold the same account through the same client. */
             duplicates?: string[];
             /** @description Why the session failed: the provider's error, expired, cancelled, or replaced. */
             reason?: string;
@@ -12502,11 +12193,6 @@ export interface components {
          */
         ViewColumn: ViewColumn;
         /**
-         * @description Workflows page workspace selection represented by the view.
-         * @enum {string}
-         */
-        ViewWorkspaceScope: ViewWorkspaceScope;
-        /**
          * @description Field used to sort workflows.
          * @enum {string}
          */
@@ -12545,8 +12231,6 @@ export interface components {
              * @enum {string}
              */
             type: ViewSpecType;
-            /** @description Workspace filter. Empty string means all workspaces; otherwise use a workspace name. */
-            workspace?: string;
             /** @description Label filter (AND logic), each item key or key=value. */
             labels?: string[];
             /** @description DAG name substring filter. Empty matches any. */
@@ -12576,19 +12260,17 @@ export interface components {
              * @default false
              */
             pinned: boolean;
-            workspaceScope?: components["schemas"]["ViewWorkspaceScope"];
             sortField?: components["schemas"]["ViewSortField"];
             sortOrder?: components["schemas"]["ViewSortOrder"];
             /** @description Whether the view only includes workflows that are scheduled or kept running by a restart policy of always or unless-stopped, and not suspended. */
             activeOnly?: boolean;
-            /** @description Whether this is the default workflow view for its workspace scope. */
+            /** @description Whether the page of the view's type opens it by default. Each type has at most one default view. */
             isDefault?: boolean;
         };
         View: {
             id: string;
             name: string;
             type: string;
-            workspace?: string;
             labels?: string[];
             dagName?: string;
             /** @description Artifact file name filter. Empty matches any. */
@@ -12597,7 +12279,6 @@ export interface components {
             /** @description Visible status columns in left-to-right display order. */
             columns?: components["schemas"]["ViewColumn"][];
             pinned?: boolean;
-            workspaceScope?: components["schemas"]["ViewWorkspaceScope"];
             sortField?: components["schemas"]["ViewSortField"];
             sortOrder?: components["schemas"]["ViewSortOrder"];
             /** @description Whether the view only includes workflows that are scheduled or kept running by a restart policy of always or unless-stopped, and not suspended. */
@@ -12905,26 +12586,6 @@ export interface components {
             message: string;
             errors: components["schemas"]["InventoryRuleError"][];
         };
-        CreateWorkspaceRequest: {
-            name: components["schemas"]["WorkspaceName"];
-            description?: string;
-        };
-        UpdateWorkspaceRequest: {
-            name?: components["schemas"]["WorkspaceName"];
-            description?: string;
-        };
-        WorkspaceResponse: {
-            id: string;
-            name: components["schemas"]["WorkspaceName"];
-            description?: string;
-            /** Format: date-time */
-            createdAt?: string;
-            /** Format: date-time */
-            updatedAt?: string;
-        };
-        WorkspaceListResponse: {
-            workspaces: components["schemas"]["WorkspaceResponse"][];
-        };
         CreateProjectRequest: {
             /** @description 1 to 64 ASCII letters, digits, `_`, and `-`, starting with a letter or digit; not `default` or a Windows device name, in any case */
             name: string;
@@ -13000,6 +12661,8 @@ export interface components {
             notificationRoutes: number;
             /** @description The number of the workspace's own incident policies that moved into the project */
             incidentPolicies: number;
+            /** @description The number of the views saved for the workspace that moved into the project */
+            views: number;
         };
         MigrationReportMove: {
             from: string;
@@ -13020,16 +12683,6 @@ export interface components {
             /** @description What to do about the items, as text for people */
             action: string;
             items: string[];
-        };
-        WorkspaceDeprecationResponse: {
-            /** @description Workspace settings in use, ordered by kind and name */
-            items: components["schemas"]["WorkspaceDeprecationItem"][];
-        };
-        WorkspaceDeprecationItem: {
-            /** @enum {string} */
-            kind: WorkspaceDeprecationItemKind;
-            /** @description The setting, such as a workspace, a secret and its workspace, or a username */
-            name: string;
         };
     };
     responses: {
@@ -13058,19 +12711,17 @@ export interface components {
         PerPage: number;
         /** @description Number of Wiki page entries per page (default 50, max 200) */
         WikiPagesPerPage: number;
-        /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-        Workspace: string;
-        /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+        /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
         LibrarySelector: string;
-        /** @description Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+        /** @description Name of the project to search, matched without regard to case. Omitted means every project the caller can see. A project the caller cannot see answers 404, as a missing one does. */
         ProjectSearchSelector: string;
         /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
         GitHubAccountID: string;
-        /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+        /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
         ProjectSelector: string;
         /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
         ExcludeServiceDAGRuns: boolean;
-        /** @description Optional Wiki page path prefix within the selected workspace */
+        /** @description Optional Wiki page path prefix within the selected project */
         WikiPagePrefix: components["schemas"]["WikiPagePath"];
         /** @description Filter by DAG names containing this value */
         ArtifactDAGName: string;
@@ -13121,8 +12772,6 @@ export interface components {
         InventoryVersion: number;
         /** @description name of the remote node */
         RemoteNode: string;
-        /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-        ConnectionWorkspace: string;
         ConnectionName: string;
         OAuthAppId: string;
         /** @description The session handle that starting the session returned. */
@@ -15271,12 +14920,10 @@ export interface operations {
                 perPage?: components["parameters"]["PerPage"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Filter DAGs by name */
                 name?: string;
                 /** @description Filter DAGs by labels (comma-separated). Returns DAGs that match ALL terms. Each term is `key`, `key=value`, or a glob of either with `*` and `?`, and a leading `!` negates it. An invalid term returns HTTP 400. Mutually exclusive with `tags`; the server returns HTTP 400 if both are set. */
@@ -15339,7 +14986,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -15393,7 +15040,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -15449,9 +15096,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -15505,7 +15152,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -15549,9 +15196,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -15672,7 +15319,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -15743,7 +15390,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -15842,7 +15489,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -15940,7 +15587,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -16008,7 +15655,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -16056,7 +15703,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -16109,7 +15756,7 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description First slot, inclusive: a date, a time without an offset, or an RFC 3339 time */
                 from: string;
@@ -16170,7 +15817,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description The slot as the start API takes it: latest, a date, a time without an offset, or an RFC 3339 time */
                 scheduledAt?: string;
@@ -16229,7 +15876,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Name of the DAG whose backfills to list */
                 dag?: string;
@@ -16267,7 +15914,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -16313,7 +15960,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description List only slots in this state */
                 state?: components["schemas"]["BackfillSlotState"];
@@ -16367,7 +16014,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -16432,7 +16079,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -16502,9 +16149,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description If true, the first page also contains the ephemeral runs of this DAG that are not older than its oldest run, merged by start time. Each carries ephemeral true. Pages read with a cursor and other lists never return them. */
                 includeEphemeral?: boolean;
@@ -16556,9 +16203,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -16599,7 +16246,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Start of the window (RFC 3339). Default: 24 hours before `to`. */
                 from?: string;
@@ -16660,7 +16307,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Start of the window (RFC 3339), inclusive. Default: no bound. */
                 from?: string;
@@ -16723,7 +16370,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -16769,9 +16416,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -16821,9 +16468,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -16883,7 +16530,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -16934,7 +16581,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -16994,7 +16641,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -17043,7 +16690,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Clear only this step: its ID, or its name when the step has no ID. Omit to clear every step. */
                 step?: string;
@@ -17100,7 +16747,7 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description A search query string */
                 q: string;
@@ -17141,12 +16788,10 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project to search, matched without regard to case. Omitted means every project the caller can see. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSearchSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description A search query string */
                 q: string;
                 /** @description Filter DAGs by labels (comma-separated). Returns DAGs that match ALL terms. Each term is `key`, `key=value`, or a glob of either with `*` and `?`, and a leading `!` negates it. An invalid term returns HTTP 400. */
@@ -17196,11 +16841,9 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project to search, matched without regard to case. Omitted means every project the caller can see. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSearchSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
-                /** @description Optional Wiki page path prefix within the selected workspace */
+                /** @description Optional Wiki page path prefix within the selected project */
                 prefix?: components["parameters"]["WikiPagePrefix"];
                 /** @description A search query string */
                 q: string;
@@ -17251,16 +16894,14 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description A search query string */
                 q: string;
                 /** @description Filter DAG matches by labels (comma-separated). Returns matches only when the DAG matches ALL terms. Each term is `key`, `key=value`, or a glob of either with `*` and `?`, and a leading `!` negates it. An invalid term returns HTTP 400. */
                 labels?: string;
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Opaque cursor returned by the previous search response */
                 cursor?: components["parameters"]["SearchCursor"];
                 /** @description Number of search match snippets to return (default 5, max 50) */
@@ -17318,10 +16959,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Wiki page path (may include slashes for nested pages) */
                 path: components["schemas"]["WikiPagePath"];
                 /** @description A search query string */
@@ -17380,10 +17019,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description start of the time range for filtering DAG-runs, as a Unix timestamp in seconds */
                 fromDate?: components["parameters"]["DateTimeFrom"];
                 /** @description end of the time range for filtering DAG-runs, as a Unix timestamp in seconds */
@@ -17437,10 +17074,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
             };
             header?: never;
             path?: never;
@@ -17473,10 +17108,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
             };
             header?: never;
             path?: never;
@@ -17509,10 +17142,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
                 excludeServiceDAGRuns?: components["parameters"]["ExcludeServiceDAGRuns"];
                 /** @description start of the time range for filtering DAG-runs, as a Unix timestamp in seconds */
@@ -17566,7 +17197,7 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description The fileName of a DAG in `GET /dags`. Repeat the parameter for each DAG, at most 100 times, so that the request line stays under 8 KiB. */
                 fileName: string[];
@@ -17613,7 +17244,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -17656,7 +17287,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -17711,12 +17342,10 @@ export interface operations {
                 cursor?: components["parameters"]["DAGRunListCursor"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
                 excludeServiceDAGRuns?: components["parameters"]["ExcludeServiceDAGRuns"];
                 /** @description Filter DAG-runs by name */
@@ -17773,7 +17402,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -17789,7 +17418,7 @@ export interface operations {
                     name?: string;
                     /** @description Runtime profile to apply to this DAG-run. Set to an empty string to run without a profile. When omitted, the run takes the default profile of the DAG file that draftOf names, as a start of that file would, and runs without a profile when draftOf is omitted. */
                     profile?: components["schemas"]["RuntimeProfileOverride"];
-                    /** @description File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission for the workspace of that DAG; a DAG that does not exist returns 404. */
+                    /** @description File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission in the project of that DAG; a DAG that does not exist returns 404. */
                     draftOf?: string;
                     workerSelector?: components["schemas"]["WorkerSelectorOverride"];
                     targetNodes?: components["schemas"]["TargetNodes"];
@@ -17887,7 +17516,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -17961,7 +17590,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -18062,12 +17691,10 @@ export interface operations {
                 cursor?: components["parameters"]["DAGRunListCursor"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
             };
             header?: never;
             path: {
@@ -18112,9 +17739,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -18164,7 +17791,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -18219,9 +17846,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -18274,7 +17901,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -18366,7 +17993,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -18441,7 +18068,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -18507,9 +18134,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Optional parent sub DAG run ID. When provided, returns sub-runs of this specific sub DAG run instead of the root DAG run. Used for multi-level nested DAGs. */
                 parentSubDAGRunId?: string;
@@ -18561,7 +18188,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -18607,9 +18234,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
@@ -18665,9 +18292,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -18717,9 +18344,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Whether to recursively expand nested artifact directories */
                 recursive?: components["parameters"]["ArtifactRecursive"];
@@ -18769,9 +18396,9 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
                 path: components["parameters"]["ArtifactPath"];
@@ -18821,9 +18448,9 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
                 path: components["parameters"]["ArtifactPath"];
@@ -18875,9 +18502,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -18925,9 +18552,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -18986,7 +18613,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -19077,7 +18704,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Push-back iteration of the task the caller reviewed. When it differs from the task's current push-back iteration, the request fails with 409 and changes nothing. */
                 expectedIteration?: number;
@@ -19170,7 +18797,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -19236,9 +18863,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -19275,9 +18902,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
@@ -19337,9 +18964,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Start of the window (RFC 3339). Default: 24 hours before `to`. */
                 from?: string;
@@ -19404,9 +19031,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Start of the window (RFC 3339), inclusive. Default: no bound. */
                 from?: string;
@@ -19473,9 +19100,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -19525,9 +19152,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -19577,9 +19204,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Whether to return stdout or stderr logs */
                 stream?: components["parameters"]["Stream"];
@@ -19633,9 +19260,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Lists the items of a nested foreach instead of the step's own items.
                  *     The value is the foreachParent a body step reports, such as 2.inner.
@@ -19695,9 +19322,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -19752,9 +19379,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
@@ -19821,9 +19448,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Whether to return stdout or stderr logs */
                 stream?: components["parameters"]["Stream"];
@@ -19884,9 +19511,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -19936,9 +19563,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -19995,9 +19622,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -20047,7 +19674,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -20110,7 +19737,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -20180,7 +19807,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -20261,7 +19888,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -20324,7 +19951,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -20387,7 +20014,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -20460,7 +20087,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -20528,9 +20155,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -20582,9 +20209,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -20637,9 +20264,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
@@ -20697,9 +20324,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -20751,9 +20378,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Whether to recursively expand nested artifact directories */
                 recursive?: components["parameters"]["ArtifactRecursive"];
@@ -20805,9 +20432,9 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
                 path: components["parameters"]["ArtifactPath"];
@@ -20859,9 +20486,9 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
                 path: components["parameters"]["ArtifactPath"];
@@ -20915,9 +20542,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
@@ -20979,9 +20606,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Whether to return stdout or stderr logs */
                 stream?: components["parameters"]["Stream"];
@@ -21037,9 +20664,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Lists the items of a nested foreach instead of the step's own items.
                  *     The value is the foreachParent a body step reports, such as 2.inner.
@@ -21101,9 +20728,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
@@ -21157,9 +20784,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description only list nodes with a failed, aborted, or rejected run */
                 failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
@@ -21215,9 +20842,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -21274,9 +20901,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
@@ -21345,9 +20972,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
                 /** @description Whether to return stdout or stderr logs */
                 stream?: components["parameters"]["Stream"];
@@ -21410,9 +21037,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -21464,9 +21091,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -21525,9 +21152,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400. */
                 library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
@@ -21579,7 +21206,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -21644,7 +21271,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -21709,7 +21336,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -21774,7 +21401,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -21839,7 +21466,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -21913,7 +21540,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -21982,10 +21609,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
             };
             header?: never;
             path?: never;
@@ -22018,7 +21643,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -22052,7 +21677,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -22098,7 +21723,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Maximum number of queued DAG-runs to return (default 100) */
                 limit?: components["parameters"]["QueueListLimit"];
@@ -22638,7 +22263,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -22672,7 +22297,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -22681,7 +22306,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Workspace notification settings */
+            /** @description Server-wide notification settings */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22717,7 +22342,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Workspace notification settings updated */
+            /** @description Server-wide notification settings updated */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22751,7 +22376,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -22789,12 +22414,12 @@ export interface operations {
             };
         };
     };
-    getGlobalNotificationRoutes: {
+    getProjectNotificationRoutes: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -22803,7 +22428,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Global notification route set */
+            /** @description Project notification route set */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22832,12 +22457,12 @@ export interface operations {
             };
         };
     };
-    updateGlobalNotificationRoutes: {
+    updateProjectNotificationRoutes: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -22850,7 +22475,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Global notification route set updated */
+            /** @description Project notification route set updated */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22897,129 +22522,12 @@ export interface operations {
             };
         };
     };
-    getWorkspaceNotificationRoutes: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Workspace notification route set */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NotificationRouteSet"];
-                };
-            };
-            /** @description Forbidden - insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace was not found or is not visible */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unexpected error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    updateWorkspaceNotificationRoutes: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NotificationRouteSetInput"];
-            };
-        };
-        responses: {
-            /** @description Workspace notification route set updated */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NotificationRouteSet"];
-                };
-            };
-            /** @description Invalid notification route set */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden - insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace or referenced notification channel was not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unexpected error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     listNotificationChannels: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -23116,7 +22624,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -23346,7 +22854,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -23443,7 +22951,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -23673,7 +23181,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -23711,12 +23219,12 @@ export interface operations {
             };
         };
     };
-    getGlobalIncidentPolicies: {
+    getProjectIncidentPolicies: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -23725,7 +23233,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Global incident routing */
+            /** @description Project incident routing */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23754,12 +23262,12 @@ export interface operations {
             };
         };
     };
-    updateGlobalIncidentPolicies: {
+    updateProjectIncidentPolicies: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -23772,7 +23280,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Global incident routing updated */
+            /** @description Project incident routing updated */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23819,129 +23327,12 @@ export interface operations {
             };
         };
     };
-    getWorkspaceIncidentPolicies: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Workspace incident routing */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncidentPolicySet"];
-                };
-            };
-            /** @description Forbidden - requires an active Dagu license or trial */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace was not found or is not visible */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unexpected error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    updateWorkspaceIncidentPolicies: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IncidentPolicySetInput"];
-            };
-        };
-        responses: {
-            /** @description Workspace incident routing updated */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncidentPolicySet"];
-                };
-            };
-            /** @description Invalid incident routing */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Forbidden - requires an active Dagu license or trial */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace or referenced incident provider was not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unexpected error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     getDAGWebhook: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -23987,7 +23378,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24033,7 +23424,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24077,7 +23468,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24123,7 +23514,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24182,7 +23573,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24250,7 +23641,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24307,7 +23698,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24357,7 +23748,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24425,7 +23816,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24493,7 +23884,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24557,7 +23948,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24612,7 +24003,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24658,7 +24049,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24722,7 +24113,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24768,7 +24159,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24814,7 +24205,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24873,7 +24264,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24917,7 +24308,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -24963,7 +24354,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25031,7 +24422,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25075,7 +24466,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25128,7 +24519,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25181,7 +24572,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25227,7 +24618,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25295,7 +24686,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25339,7 +24730,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25398,7 +24789,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25453,7 +24844,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25521,7 +24912,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25590,8 +24981,6 @@ export interface operations {
                 resourceType?: string;
                 /** @description Filter by resource ID */
                 resourceId?: string;
-                /** @description Filter by canonical workspace */
-                workspace?: string;
                 /** @description Filter by credential ID */
                 credentialId?: string;
                 /** @description Filter by credential type */
@@ -25747,7 +25136,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25781,7 +25170,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25815,7 +25204,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25862,7 +25251,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25896,7 +25285,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25930,7 +25319,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -25977,7 +25366,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26011,7 +25400,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26048,7 +25437,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26089,7 +25478,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26135,7 +25524,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26194,7 +25583,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26240,7 +25629,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26295,7 +25684,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26368,7 +25757,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26443,7 +25832,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26507,7 +25896,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26577,7 +25966,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26616,7 +26005,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26663,7 +26052,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26744,7 +26133,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -26817,7 +26206,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
@@ -26929,7 +26318,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
@@ -27023,7 +26412,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 dryRun?: boolean;
             };
@@ -27123,7 +26512,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -27200,7 +26589,7 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
@@ -27288,7 +26677,7 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
@@ -27399,7 +26788,7 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
@@ -27816,7 +27205,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -27873,7 +27262,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -27921,161 +27310,6 @@ export interface operations {
             };
             /** @description Requires developer role or above */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unexpected error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    getWorkspaceBaseConfig: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Workspace base configuration */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The workspace base configuration in YAML format */
-                        spec: string;
-                        /** @description List of validation errors in the configuration */
-                        errors: string[];
-                    };
-                };
-            };
-            /** @description Invalid workspace */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unexpected error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    updateWorkspaceBaseConfig: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @description The workspace base configuration in YAML format */
-                    spec: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Workspace base configuration updated successfully */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description List of validation warnings */
-                        errors: string[];
-                    };
-                };
-            };
-            /** @description Invalid configuration */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace not found */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28801,11 +28035,9 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
-                /** @description Optional Wiki page path prefix within the selected workspace */
+                /** @description Optional Wiki page path prefix within the selected project */
                 prefix?: components["parameters"]["WikiPagePrefix"];
                 /** @description page number of items to fetch (default is 1) */
                 page?: components["parameters"]["Page"];
@@ -28855,10 +28087,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
             };
             header?: never;
             path?: never;
@@ -28915,10 +28145,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Search query */
                 q: string;
             };
@@ -28962,10 +28190,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Wiki page path or scheme-prefixed wiki-link target (for example dag:name) */
                 target: string;
             };
@@ -29000,10 +28226,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Wiki page path (may include slashes for nested pages) */
                 path: components["schemas"]["WikiPagePath"];
             };
@@ -29047,10 +28271,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Wiki page path (may include slashes for nested pages) */
                 path: components["schemas"]["WikiPagePath"];
                 /** @description Revision identifier from the revision list */
@@ -29096,10 +28318,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Wiki page path (may include slashes for nested pages) */
                 path: components["schemas"]["WikiPagePath"];
                 /** @description Attachment file name (single path segment) */
@@ -29147,10 +28367,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Wiki page path (may include slashes for nested pages) */
                 path: components["schemas"]["WikiPagePath"];
                 /** @description Attachment file name (single path segment) */
@@ -29218,10 +28436,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Wiki page path (may include slashes for nested pages) */
                 path: components["schemas"]["WikiPagePath"];
             };
@@ -29265,10 +28481,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Wiki page path (may include slashes for nested pages) */
                 path: components["schemas"]["WikiPagePath"];
             };
@@ -29310,10 +28524,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Wiki page path (may include slashes for nested pages) */
                 path: components["schemas"]["WikiPagePath"];
             };
@@ -29363,10 +28575,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
                 /** @description Current Wiki page or directory path (may include slashes for nested pages) */
                 path: components["schemas"]["WikiPagePath"];
             };
@@ -29425,10 +28635,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
-                workspace?: components["parameters"]["Workspace"];
             };
             header?: never;
             path?: never;
@@ -29720,7 +28928,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -29772,7 +28980,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -29841,12 +29049,12 @@ export interface operations {
             };
         };
     };
-    getGlobalRuntimeProfileDefaults: {
+    getRuntimeProfileDefaults: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -29855,7 +29063,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Global runtime profile defaults */
+            /** @description Project runtime profile defaults */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29893,12 +29101,12 @@ export interface operations {
             };
         };
     };
-    updateGlobalRuntimeProfileDefaults: {
+    updateRuntimeProfileDefaults: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -29911,7 +29119,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Global runtime profile defaults updated */
+            /** @description Project runtime profile defaults updated */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29958,12 +29166,12 @@ export interface operations {
             };
         };
     };
-    setGlobalRuntimeProfileDefaultVariable: {
+    setRuntimeProfileDefaultVariable: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -29978,7 +29186,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Global runtime profile default variable set */
+            /** @description Project runtime profile default variable set */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -30025,12 +29233,12 @@ export interface operations {
             };
         };
     };
-    setGlobalRuntimeProfileDefaultSecret: {
+    setRuntimeProfileDefaultSecret: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -30045,7 +29253,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Global runtime profile default secret set */
+            /** @description Project runtime profile default secret set */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -30092,12 +29300,12 @@ export interface operations {
             };
         };
     };
-    deleteGlobalRuntimeProfileDefaultEntry: {
+    deleteRuntimeProfileDefaultEntry: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -30108,7 +29316,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Global runtime profile default entry deleted */
+            /** @description Project runtime profile default entry deleted */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -30153,366 +29361,12 @@ export interface operations {
             };
         };
     };
-    getWorkspaceRuntimeProfileDefaults: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Workspace runtime profile defaults */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InheritedRuntimeProfileResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authorized */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Generic error response */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    updateWorkspaceRuntimeProfileDefaults: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateInheritedRuntimeProfileRequest"];
-            };
-        };
-        responses: {
-            /** @description Workspace runtime profile defaults updated */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InheritedRuntimeProfileResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authorized */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Generic error response */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    setWorkspaceRuntimeProfileDefaultVariable: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-                key: components["schemas"]["RuntimeProfileKey"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetRuntimeProfileVariableRequest"];
-            };
-        };
-        responses: {
-            /** @description Workspace runtime profile default variable set */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InheritedRuntimeProfileResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authorized */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Generic error response */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    setWorkspaceRuntimeProfileDefaultSecret: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-                key: components["schemas"]["RuntimeProfileKey"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetRuntimeProfileSecretRequest"];
-            };
-        };
-        responses: {
-            /** @description Workspace runtime profile default secret set */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InheritedRuntimeProfileResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authorized */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Generic error response */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    deleteWorkspaceRuntimeProfileDefaultEntry: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceName: components["schemas"]["WorkspaceName"];
-                key: components["schemas"]["RuntimeProfileKey"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Workspace runtime profile default entry deleted */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Not authorized */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace or runtime profile default entry not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     getRuntimeProfile: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -30575,7 +29429,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -30636,7 +29490,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -30712,7 +29566,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -30789,7 +29643,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -30866,7 +29720,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -30928,7 +29782,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -30971,7 +29825,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31036,7 +29890,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31090,7 +29944,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31166,7 +30020,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31229,7 +30083,7 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description number of items per page (default is 30, max is 100) */
                 perPage?: components["parameters"]["PerPage"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Node selector: label filter terms separated by commas, as a step's `nodes` field takes them. A node is listed when it matches every term. Each term is `key`, `key=value`, or a glob of either with `*` and `?`, and a leading `!` negates it. An invalid term returns HTTP 400 naming the term. */
                 labels?: string;
@@ -31285,7 +30139,7 @@ export interface operations {
     getInventoryNode: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31338,7 +30192,7 @@ export interface operations {
     forgetWorkerNode: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31416,7 +30270,7 @@ export interface operations {
     listInventoryNodeLabels: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31457,7 +30311,7 @@ export interface operations {
     listInventories: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31498,7 +30352,7 @@ export interface operations {
     createInventory: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31572,7 +30426,7 @@ export interface operations {
     getInventory: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31624,7 +30478,7 @@ export interface operations {
     replaceInventory: {
         parameters: {
             query: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
@@ -31720,7 +30574,7 @@ export interface operations {
     deleteInventory: {
         parameters: {
             query: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
@@ -31790,7 +30644,7 @@ export interface operations {
     addInventoryNode: {
         parameters: {
             query: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
@@ -31875,7 +30729,7 @@ export interface operations {
     testNewInventoryNode: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -31949,7 +30803,7 @@ export interface operations {
     putInventoryNode: {
         parameters: {
             query: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
@@ -32056,7 +30910,7 @@ export interface operations {
     deleteInventoryNode: {
         parameters: {
             query: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Version of the inventory the change is based on, as the inventory last read reports it */
                 version: components["parameters"]["InventoryVersion"];
@@ -32139,7 +30993,7 @@ export interface operations {
     importInventories: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description Replace an inventory whose name is taken, keeping its ID. */
                 replace?: boolean;
@@ -32226,7 +31080,7 @@ export interface operations {
     testInventoryNodeConnections: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -32289,7 +31143,7 @@ export interface operations {
     trustInventoryNodeHostKeys: {
         parameters: {
             query?: {
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -32354,10 +31208,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
-                /** @description Single secret scope. Use global for workspace-less secrets or a workspace name. Omit for global. all and default are not supported for secrets. */
-                workspace?: string;
                 limit?: number;
                 offset?: number;
             };
@@ -32410,7 +31262,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -32484,7 +31336,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -32547,7 +31399,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -32608,7 +31460,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -32684,7 +31536,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -32760,7 +31612,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -32823,7 +31675,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33302,11 +32154,9 @@ export interface operations {
     listConnections: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description page number of items to fetch (default is 1) */
                 page?: components["parameters"]["Page"];
@@ -33334,11 +32184,9 @@ export interface operations {
     createConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33366,11 +32214,9 @@ export interface operations {
     getConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33396,11 +32242,9 @@ export interface operations {
     deleteConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33424,11 +32268,9 @@ export interface operations {
     updateConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33460,7 +32302,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33551,7 +32393,7 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description The name of the DAG whose step picks a model. */
                 dag: string;
@@ -33605,13 +32447,11 @@ export interface operations {
     getConnectionAuthorization: {
         parameters: {
             query: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description The session handle that starting the session returned. */
                 session: components["parameters"]["ConnectionSession"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33637,11 +32477,9 @@ export interface operations {
     startConnectionAuthorization: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33671,13 +32509,11 @@ export interface operations {
     cancelConnectionAuthorization: {
         parameters: {
             query: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description The session handle that starting the session returned. */
                 session: components["parameters"]["ConnectionSession"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33701,11 +32537,9 @@ export interface operations {
     completeConnectionAuthorization: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33733,11 +32567,9 @@ export interface operations {
     confirmConnectionAuthorization: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33767,11 +32599,9 @@ export interface operations {
     fetchConnectionToken: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33797,11 +32627,9 @@ export interface operations {
     importConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33831,11 +32659,9 @@ export interface operations {
     testConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33861,11 +32687,9 @@ export interface operations {
     getConnectionModels: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33891,11 +32715,9 @@ export interface operations {
     reloadConnectionModels: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33921,11 +32743,9 @@ export interface operations {
     listConnectionTools: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
                 /** @description The service whose tools to list. Omitted, every MCP service of the connection. */
                 server?: string;
@@ -33953,11 +32773,9 @@ export interface operations {
     callConnectionTool: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -33988,11 +32806,9 @@ export interface operations {
     answerConnectionToolCall: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
-                workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
@@ -34020,237 +32836,6 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
-    listWorkspaces: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description List of workspaces */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkspaceListResponse"];
-                };
-            };
-            /** @description Generic error response */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    createWorkspace: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateWorkspaceRequest"];
-            };
-        };
-        responses: {
-            /** @description Workspace created */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkspaceResponse"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Name exists, or conflicts with a Wiki page, a case-variant folder, or a symlink */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    getWorkspaceDeprecation: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Workspace settings in use */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkspaceDeprecationResponse"];
-                };
-            };
-            /** @description Generic error response */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    getWorkspace: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Workspace details */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkspaceResponse"];
-                };
-            };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    deleteWorkspace: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Workspace deleted */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Workspace still contains Wiki pages */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    updateWorkspace: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path: {
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateWorkspaceRequest"];
-            };
-        };
-        responses: {
-            /** @description Workspace updated */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkspaceResponse"];
-                };
-            };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Name exists, or conflicts with a Wiki page, a second folder, a case variant, or a symlink */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     listProjects: {
         parameters: {
             query?: {
@@ -34270,15 +32855,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectListResponse"];
-                };
-            };
-            /** @description Projects are off */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Generic error response */
@@ -34328,15 +32904,6 @@ export interface operations {
             };
             /** @description Not an admin */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Projects are off */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -34394,7 +32961,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Projects are off, or the install has no report */
+            /** @description The install has no report */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -34456,7 +33023,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No unattached state directory records a project of this name, or projects are off */
+            /** @description No unattached state directory records a project of this name */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -34516,7 +33083,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No unattached state directory records a project of this name, or projects are off */
+            /** @description No unattached state directory records a project of this name */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -34576,7 +33143,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No project has this name, or projects are off */
+            /** @description No project has this name */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -34651,7 +33218,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No project has this name, or projects are off */
+            /** @description No project has this name */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -34858,10 +33425,6 @@ export enum NotificationSMTPOAuthProvider {
     google_service_account = "google_service_account",
     google_refresh = "google_refresh"
 }
-export enum NotificationRouteScope {
-    global = "global",
-    workspace = "workspace"
-}
 export enum IncidentProviderType {
     pagerduty = "pagerduty",
     solarwinds_incident_response = "solarwinds_incident_response"
@@ -34874,7 +33437,6 @@ export enum IncidentSeverity {
 }
 export enum IncidentPolicyScope {
     global = "global",
-    workspace = "workspace",
     dag = "dag"
 }
 export enum IncidentPagerDutyProviderInputEnvelopeType {
@@ -35431,10 +33993,6 @@ export enum RuntimeProfileEntryKind {
     variable = "variable",
     secret = "secret"
 }
-export enum InheritedRuntimeProfileScope {
-    global = "global",
-    workspace = "workspace"
-}
 export enum SecretProviderType {
     dagu_managed = "dagu-managed",
     vault = "vault",
@@ -35592,11 +34150,6 @@ export enum ViewColumn {
     done = "done",
     failed = "failed"
 }
-export enum ViewWorkspaceScope {
-    all = "all",
-    default = "default",
-    workspace = "workspace"
-}
 export enum ViewSortField {
     name = "name",
     nextRun = "nextRun",
@@ -35679,17 +34232,6 @@ export enum MigrationAttentionGroupKind {
     shared_dag_name = "shared-dag-name",
     shared_dag_file_name = "shared-dag-file-name",
     shared_queue = "shared-queue"
-}
-export enum WorkspaceDeprecationItemKind {
-    baseConfig = "baseConfig",
-    secret = "secret",
-    profileEntry = "profileEntry",
-    notificationRoute = "notificationRoute",
-    incidentPolicy = "incidentPolicy",
-    configKey = "configKey",
-    user = "user",
-    apiKey = "apiKey",
-    wikiDirectory = "wikiDirectory"
 }
 export enum ComponentsParametersEventLogPaginationMode {
     offset = "offset",

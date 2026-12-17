@@ -5,7 +5,6 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { WorkspaceKind } from '@/lib/workspace';
 import type { GettingStartedStep } from '../../hooks/useGettingStarted';
 import { GettingStartedChecklist } from '../GettingStartedChecklist';
 
@@ -27,14 +26,7 @@ function renderChecklist(
 ) {
   render(
     <MemoryRouter>
-      <AppBarContext.Provider
-        value={
-          {
-            selectedRemoteNode: 'local',
-            workspaceSelection: { kind: WorkspaceKind.all },
-          } as never
-        }
-      >
+      <AppBarContext.Provider value={{ selectedRemoteNode: 'local' } as never}>
         <GettingStartedChecklist
           steps={steps}
           onDismiss={onDismiss}
@@ -200,12 +192,12 @@ describe('GettingStartedChecklist', () => {
     ).toBeVisible();
   });
 
-  it('links the account step to the workspace connections', () => {
-    renderChecklist([{ id: 'account', done: false, workspace: 'ops' }]);
+  it('links the account step to the connections', () => {
+    renderChecklist([{ id: 'account', done: false }]);
 
     expect(
       screen.getByRole('link', { name: 'Open Connections' })
-    ).toHaveAttribute('href', '/connections?workspace=ops');
+    ).toHaveAttribute('href', '/connections');
   });
 
   it('links the git sync step to its page', () => {

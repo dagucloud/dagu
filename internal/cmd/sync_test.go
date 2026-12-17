@@ -6,7 +6,6 @@ package cmd
 import (
 	"bytes"
 	"encoding/base64"
-	"fmt"
 	"os"
 	"testing"
 
@@ -21,20 +20,10 @@ import (
 )
 
 // The sync commands run the default project's git sync with the settings
-// set in the UI, unless config.yaml sets them, with projects on or off.
+// set in the UI, unless config.yaml sets them.
 func TestGitSyncSettings(t *testing.T) {
 	t.Parallel()
-	for _, projects := range []bool{true, false} {
-		t.Run(fmt.Sprintf("projects=%t", projects), func(t *testing.T) {
-			t.Parallel()
-			checkGitSyncSettings(t, projects)
-		})
-	}
-}
-
-func checkGitSyncSettings(t *testing.T, projects bool) {
 	cfg := runtimeStoresConfig(t)
-	cfg.ProjectsEnabled = projects
 	server := file.NewServerStores(cfg)
 	settings, err := file.NewProjectSettings(cfg, server, project.DefaultName)
 	require.NoError(t, err)

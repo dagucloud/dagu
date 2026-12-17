@@ -65,12 +65,12 @@ client and the client ID that a Workspace admin may have to trust. After
 consent, it asks to confirm the account and checks each service.`,
 		Example: `  dagu connection add google work-google --services gmail,calendar --agent \
       --client-file ~/Downloads/client_secret_123.json
-  dagu connection add google team-google --workspace ops --services gmail \
+  dagu connection add google team-google --project ops --services gmail \
       --agent --app google-agent --no-browser`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{
 		connectionServicesFlag, connectionAgentFlag, connectionAppFlag, connectionClientFileFlag,
-		connectionNoBrowserFlag, connectionWorkspaceFlag,
+		connectionNoBrowserFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := googleAddRequestOf(ctx, args)
 		if err != nil {
@@ -93,7 +93,7 @@ or gains a service. The previous tokens stay live until the account is
 confirmed. When the same account signs in, it is confirmed without asking.
 A client_credentials connection fetches the client's token again instead.`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionNoBrowserFlag, connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
+	}, []commandLineFlag{connectionNoBrowserFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
 		noBrowser, err := ctx.Command.Flags().GetBool(connectionNoBrowserFlag.name)
 		if err != nil {
 			return err

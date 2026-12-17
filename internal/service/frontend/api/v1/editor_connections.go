@@ -21,10 +21,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // connectionField is one field of a DAG that names a connection.
@@ -43,13 +41,12 @@ type connectionField struct {
 }
 
 // connectionIssues returns one warning for each connection that dag
-// declares and its owner lacks, for each that fails the admission checks,
-// and for each field that names a connection of a provider the field
-// cannot use, located in doc, the DAG's first YAML document. The owner is
-// the API's project while projects are on, and otherwise the DAG's
-// workspace. It reads the record of each connection dag declares once, and
-// no token state. It reports nothing while connections are off, when dag
-// declares none, or when the caller has no role in the owner.
+// declares and the API's project lacks, for each that fails the admission
+// checks, and for each field that names a connection of a provider the
+// field cannot use, located in doc, the DAG's first YAML document. It reads
+// the record of each connection dag declares once, and no token state. It
+// reports nothing while connections are off, when dag declares none, or
+// when the caller has no role in the project.
 func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]any) []api.ValidationIssue {
 	if dag == nil || !a.ConnectionsEnabled() || a.connectionStore == nil {
 		return nil
@@ -68,28 +65,20 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		return nil
 	}
 	fields := connectionFields(dag, doc, required)
-	ws, ok := a.dagConnectionOwner(dag)
-	if !ok {
-		issues := make([]api.ValidationIssue, 0, len(refs))
-		for _, ref := range refs {
-			issues = append(issues, connectionIssue(firstField(fields, ref.Name), fmt.Sprintf(
-				"connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)))
-		}
-		return issues
-	}
-	// The result reveals which connections the owner has.
-	if role, ok, err := a.effectiveRoleForWorkspace(ctx, ws); err != nil || !ok || !role.IsSet() {
+	project := a.connectionProject()
+	// The result reveals which connections the project has.
+	if role, ok, err := a.effectiveRoleForWorkspace(ctx, project); err != nil || !ok || !role.IsSet() {
 		return nil
 	}
 	var issues []api.ValidationIssue
 	byName := make(map[string]*connection.Connection, len(refs))
 	for _, ref := range refs {
-		conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: ws, Name: ref.Name})
+		conn, err := a.connectionStore.Get(ctx, connection.Key{Project: project, Name: ref.Name})
 		switch {
 		case err == nil:
 			byName[ref.Name] = conn
 		case errors.Is(err, connection.ErrNotFound):
-			issues = append(issues, connectionIssue(firstField(fields, ref.Name), a.missingConnectionMessage(ref, ws)))
+			issues = append(issues, connectionIssue(firstField(fields, ref.Name), missingConnectionMessage(ref, project)))
 		default:
 			// A record that cannot be read is skipped; the others are still
 			// checked.
@@ -155,19 +144,6 @@ func (a *API) requiredConnectionIssues(dag *ir.DAG) []api.ValidationIssue {
 		issues = append(issues, connectionIssue(nil, err.Error()))
 	}
 	return issues
-}
-
-// dagConnectionOwner returns the owner of the connections that a run of dag
-// uses: the API's project while projects are on, and otherwise the DAG's
-// workspace, secretpkg.GlobalWorkspace for a DAG without the label. It
-// reports false when the DAG's workspace labels name no single valid
-// workspace.
-func (a *API) dagConnectionOwner(dag *ir.DAG) (string, bool) {
-	if project := a.connectionProject(); project != "" {
-		return project, true
-	}
-	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	return secretpkg.NormalizeWorkspace(label), state != workspace.WorkspaceLabelInvalid
 }
 
 // oauthBlockDeprecations are what the editor says of a mail oauth block,
@@ -260,21 +236,14 @@ func connectionFits(consumer string, provider connection.Provider) bool {
 	}
 }
 
-// missingConnectionMessage says that ws, a workspace or the API's project,
-// lacks ref's connection and what fails because of it.
-func (a *API) missingConnectionMessage(ref ir.ConnectionRef, ws string) string {
-	where := fmt.Sprintf("workspace %q", ws)
-	switch {
-	case ws == a.connectionProject():
-		where = fmt.Sprintf("project %q", ws)
-	case ws == secretpkg.GlobalWorkspace:
-		where = "the connections of DAGs without a workspace label"
-	}
+// missingConnectionMessage says that project lacks ref's connection and
+// what fails because of it.
+func missingConnectionMessage(ref ir.ConnectionRef, project string) string {
 	effect := "a run fails before its first step"
 	if ref.CheckAtUse {
 		effect = "mail sent through it fails"
 	}
-	return fmt.Sprintf("connection %q is not in %s; %s", ref.Name, where, effect)
+	return fmt.Sprintf("connection %q is not in project %q; %s", ref.Name, project, effect)
 }
 
 // connectionIssue returns a warning with message, located at field when

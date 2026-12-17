@@ -163,8 +163,7 @@ func (a *API) GetDAGProfileSelection(ctx context.Context, fileName string) (DAGP
 	if a.dagSettingsStore == nil {
 		return DAGProfileSelection{}, dagSettingsStoreUnavailable()
 	}
-	dag, err := a.getDAGForSettings(ctx, fileName)
-	if err != nil {
+	if _, err := a.getDAGForSettings(ctx, fileName); err != nil {
 		return DAGProfileSelection{}, err
 	}
 
@@ -175,15 +174,15 @@ func (a *API) GetDAGProfileSelection(ctx context.Context, fileName string) (DAGP
 	} else if !errors.Is(err, dagsettings.ErrNotFound) {
 		return DAGProfileSelection{}, fmt.Errorf("failed to get DAG settings: %w", err)
 	}
-	selection.Effective, err = a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag))
+	selection.Effective, err = a.defaultRunProfileName(ctx, fileName)
 	if err != nil {
 		return DAGProfileSelection{}, err
 	}
 	return selection, nil
 }
 
-func (a *API) defaultRunProfileName(ctx context.Context, dagName string, workspaceName string) (string, error) {
-	return a.defaultRunProfileNameIn(ctx, a.dagSettingsStore, a.profileStore, dagName, workspaceName)
+func (a *API) defaultRunProfileName(ctx context.Context, dagName string) (string, error) {
+	return a.defaultRunProfileNameIn(ctx, a.dagSettingsStore, a.profileStore, dagName)
 }
 
 // defaultRunProfileNameIn is defaultRunProfileName for a project's DAG
@@ -193,13 +192,10 @@ func (a *API) defaultRunProfileNameIn(
 	settings dagsettings.Store,
 	profiles profilepkg.Store,
 	dagName string,
-	workspaceName string,
 ) (string, error) {
-	// While projects are on, a workspace chooses no DAG's default profile.
-	if a.config != nil && a.config.ProjectsEnabled {
-		workspaceName = ""
-	}
-	profileName, err := dagsettings.ResolveProfile(ctx, settings, profiles, dagName, workspaceName)
+	// The project's default profile applies to every DAG of the project,
+	// whatever workspace its label names.
+	profileName, err := dagsettings.ResolveProfile(ctx, settings, profiles, dagName)
 	if err != nil {
 		return "", a.defaultRunProfileError(err)
 	}
@@ -238,12 +234,12 @@ func (a *API) defaultRunProfileError(err error) error {
 	return err
 }
 
-func (a *API) runProfileForDAG(ctx context.Context, dagName string, workspaceName string, profile *api.RuntimeProfileOverride) (string, error) {
+func (a *API) runProfileForDAG(ctx context.Context, dagName string, profile *api.RuntimeProfileOverride) (string, error) {
 	profileName, explicit, err := a.explicitRunProfile(ctx, profile)
 	if err != nil || explicit {
 		return profileName, err
 	}
-	return a.defaultRunProfileName(ctx, dagName, workspaceName)
+	return a.defaultRunProfileName(ctx, dagName)
 }
 
 func (a *API) getDAGForSettings(ctx context.Context, fileName string) (*ir.DAG, error) {

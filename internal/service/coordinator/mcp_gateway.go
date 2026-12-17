@@ -554,11 +554,7 @@ func (h *Handler) authorizeMCP(ctx context.Context, id relayIdentity, connName, 
 	if err := h.awaitMCPStep(ctx, auth); err != nil {
 		return ctx, nil, mcpStatusRefusal(err)
 	}
-	owner, ok := h.connectionOwner(ctx, dag)
-	if !ok {
-		return ctx, nil, mcpRefusal(runctx.MCPConnectionForbidden, "connection %q: the DAG's workspace labels name no single valid workspace", connName)
-	}
-	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: owner, Name: connName})
+	conn, err := h.connectionStore.Get(ctx, connection.Key{Project: h.connectionProject(ctx), Name: connName})
 	switch {
 	case pinned != "" && (errors.Is(err, connection.ErrNotFound) || err == nil && conn.ID != pinned):
 		return ctx, nil, mcpConnectionChanged(connName)

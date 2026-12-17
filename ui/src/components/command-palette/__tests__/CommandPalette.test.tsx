@@ -10,7 +10,6 @@ import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { useQuery } from '@/hooks/api';
 import { I18nProvider } from '@/i18n/I18nProvider';
-import { WorkspaceKind } from '@/lib/workspace';
 import { CommandPaletteProvider } from '../CommandPaletteProvider';
 import { loadLazy } from '@/test/loadLazy';
 
@@ -54,7 +53,6 @@ function renderPalette() {
             value={
               {
                 selectedRemoteNode: 'local',
-                workspaceSelection: { kind: WorkspaceKind.all },
               } as never
             }
           >

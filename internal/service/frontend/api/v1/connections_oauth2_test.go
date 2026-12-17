@@ -190,7 +190,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 		if change != nil {
 			change(body)
 		}
-		resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: body})
+		resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Body: body})
 		if err := expectResponse[apigen.CreateConnection201JSONResponse](resp, err); err != nil {
 			return apigen.Connection{}, err
 		}
@@ -218,14 +218,14 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	assert.Equal(t, apigen.ConnectionStatusConnected, conn.Status)
 	assert.Equal(t, apigen.ConnectionGrantClientCredentials, conn.Grant)
 	assert.False(t, conn.RefreshTokenConfigured)
-	fetched, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "work", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")}})
+	fetched, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "work"})
 	require.NoError(t, expectResponse[apigen.FetchConnectionToken200JSONResponse](fetched, err))
 	assert.Equal(t, int64(2), f.storedState(t, "work").Generation)
 
 	// New scopes fetch a token for them at once, since the stored one was
 	// granted for the old scopes.
 	patched, err := f.api.UpdateConnection(admin, apigen.UpdateConnectionRequestObject{
-		Name: "work", Params: apigen.UpdateConnectionParams{Workspace: new("ops")},
+		Name: "work",
 		Body: &apigen.UpdateConnectionRequest{Scopes: &[]string{"read", "write"}},
 	})
 	require.NoError(t, expectResponse[apigen.UpdateConnection200JSONResponse](patched, err))
@@ -240,11 +240,11 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 		{BoundHosts: &[]string{"evil.example.com"}},
 	} {
 		resp, err := f.api.UpdateConnection(manager, apigen.UpdateConnectionRequestObject{
-			Name: "work", Params: apigen.UpdateConnectionParams{Workspace: new("ops")}, Body: body,
+			Name: "work", Body: body,
 		})
 		requireStatus(t, http.StatusForbidden, expectResponse[apigen.UpdateConnection200JSONResponse](resp, err))
 	}
-	stored, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	stored, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"read", "write"}, stored.Scopes)
 	assert.Equal(t, []string{"api.example.com"}, stored.BoundHosts)
@@ -260,7 +260,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ConnectionStatusPending, pending.Status)
 	assert.Contains(t, valueOf(pending.StatusReason), "invalid_client")
-	again, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "refused", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")}})
+	again, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "refused"})
 	requireStatus(t, http.StatusBadGateway, expectResponse[apigen.FetchConnectionToken200JSONResponse](again, err))
 
 	// A connection of another grant reconnects through /authorization, and
@@ -269,7 +269,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	_, err = create(admin, "user", func(b *apigen.CreateConnectionRequest) { b.App, b.Grant = &signIn.Id, nil })
 	require.NoError(t, err)
 	fetches := len(auditActionsOf(f.audit, "connection_token_fetch"))
-	wrong, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "user", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")}})
+	wrong, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "user"})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.FetchConnectionToken200JSONResponse](wrong, err))
 	assert.Len(t, auditActionsOf(f.audit, "connection_token_fetch"), fetches)
 
@@ -300,15 +300,14 @@ func TestOAuth2ClientCredentialsWakeAttention(t *testing.T) {
 			admin := f.admin()
 			app := f.createOAuth2App(t, &apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL())}, tc.secret)
 			// signedIn reads the attention as a refresh of the topic does.
-			signedIn := func() []apigen.ConnectionWorkspaceCount {
+			signedIn := func() int {
 				data, err := f.api.GetConnectionAttentionData(admin, "all")
 				require.NoError(t, err)
-				return valueOf(data.(apigen.ConnectionAttention).SignedIn)
+				return data.(apigen.ConnectionAttention).SignedIn
 			}
-			require.Empty(t, signedIn())
+			require.Zero(t, signedIn())
 
 			created, err := f.api.CreateConnection(admin, apigen.CreateConnectionRequestObject{
-				Params: apigen.CreateConnectionParams{Workspace: new("ops")},
 				Body: &apigen.CreateConnectionRequest{
 					Name: "work", App: &app.Id, Grant: new(apigen.CreateConnectionRequestGrantClientCredentials),
 					Services: []apigen.ConnectionServiceRequest{}, Scopes: &[]string{"read"}, BoundHosts: &[]string{"api.example.com"},
@@ -322,13 +321,13 @@ func TestOAuth2ClientCredentialsWakeAttention(t *testing.T) {
 				})
 				require.NoError(t, expectResponse[apigen.UpdateOAuthApp200JSONResponse](updated, err))
 				fetched, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{
-					Name: "work", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")},
+					Name: "work",
 				})
 				require.NoError(t, expectResponse[apigen.FetchConnectionToken200JSONResponse](fetched, err))
 			}
 
 			assert.Equal(t, int32(1), f.changes.Load())
-			assert.Equal(t, []apigen.ConnectionWorkspaceCount{{Workspace: "ops", Count: 1}}, signedIn())
+			assert.Equal(t, 1, signedIn())
 		})
 	}
 }
@@ -349,7 +348,6 @@ func TestOAuth2DeviceCode(t *testing.T) {
 		require.NoError(t, expectResponse[apigen.CreateOAuthApp201JSONResponse](created, err))
 		app := created.(apigen.CreateOAuthApp201JSONResponse)
 		resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{
-			Params: apigen.CreateConnectionParams{Workspace: new("ops")},
 			Body: &apigen.CreateConnectionRequest{
 				Name: "work", App: &app.Id, Grant: new(apigen.CreateConnectionRequestGrantDeviceCode),
 				Services: []apigen.ConnectionServiceRequest{}, Scopes: &[]string{"read"}, BoundHosts: &[]string{"api.example.com"},
@@ -361,10 +359,10 @@ func TestOAuth2DeviceCode(t *testing.T) {
 	require.NoError(t, create(&apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL()), DeviceUrl: new(server.DeviceURL())}))
 
 	_, err := f.api.StartConnectionAuthorization(manager, apigen.StartConnectionAuthorizationRequestObject{
-		Name: "work", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
+		Name: "work",
 	})
 	requireStatus(t, http.StatusBadRequest, err)
-	assert.ErrorContains(t, err, "dagu connection reconnect work --workspace ops")
+	assert.ErrorContains(t, err, "dagu connection reconnect work --project ops")
 	started := f.startAuthorization(t, manager, &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectModeDeviceCode)})
 	assert.Equal(t, apigen.ConnectionRedirectModeDeviceCode, started.Mode)
 	assert.Empty(t, started.RedirectUri)
@@ -405,7 +403,7 @@ func TestOAuth2Import(t *testing.T) {
 			change(body)
 		}
 		resp, err := f.api.ImportConnection(ctx, apigen.ImportConnectionRequestObject{
-			Name: name, Params: apigen.ImportConnectionParams{Workspace: new("ops")}, Body: body,
+			Name: name, Body: body,
 		})
 		if err := expectResponse[apigen.ImportConnection201JSONResponse](resp, err); err != nil {
 			return apigen.ImportConnectionResponse{}, err
@@ -437,7 +435,7 @@ func TestOAuth2Import(t *testing.T) {
 	_, err = importAs(manager, "refused", "rt-unknown", nil)
 	requireStatus(t, http.StatusBadGateway, err)
 	for _, name := range []string{"copy", "refused"} {
-		_, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		_, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, name)
 	}
 
@@ -469,7 +467,7 @@ func (f *connectionsFixture) createOAuth2App(t *testing.T, e *apigen.OAuthAppEnd
 
 func (f *connectionsFixture) storedState(t *testing.T, name string) *connection.TokenState {
 	t.Helper()
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 	require.NoError(t, err)
 	st, err := f.store.TokenState(t.Context(), conn)
 	require.NoError(t, err)

@@ -2,13 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ChevronLeft } from 'lucide-react';
-import React, {
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   PathsWikiGetParametersQueryOrder,
@@ -30,16 +24,6 @@ import { useClient, useQuery } from '@/hooks/api';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useWikiTreeSSE } from '@/hooks/useWikiTreeSSE';
 import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
-import {
-  sanitizeWorkspaceName,
-  sanitizeWorkspaceSelection,
-  WorkspaceKind,
-  workspaceTargetQueryForWorkspace,
-  workspaceNameForSelection,
-  workspaceSelectionKey,
-  workspaceSelectionQuery,
-  visibleWikiPagePathForWorkspace,
-} from '@/lib/workspace';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { CreateWikiPageModal } from './components/CreateWikiPageModal';
 import WikiPageTabEditorPanel from './components/WikiPageTabEditorPanel';
@@ -48,7 +32,6 @@ import { RenameWikiPageModal } from './components/RenameWikiPageModal';
 import { WIKI_SSE_FALLBACK_INTERVAL_MS } from './lib/wiki-page-polling';
 import { encodeWikiPagePathForURL } from './lib/wiki-page-path';
 import { normalizeWikiPagePathFromURL } from './lib/wiki-page-url';
-import type { WikiPageMutationTarget } from './lib/wiki-page-mutation';
 import { useWikiPageMutations } from './hooks/useWikiPageMutations';
 import type { ContextAction } from './components/WikiPageTreeNode';
 import { I18nText } from '@/i18n/I18nText';
@@ -69,18 +52,6 @@ function safeDecodeURIComponent(value: string): string | null {
   }
 }
 
-function workspaceSearchForWikiPageTab(workspace?: string | null): string {
-  const sanitized = sanitizeWorkspaceName(workspace ?? '');
-  if (sanitized) {
-    return `?workspace=${encodeURIComponent(sanitized)}`;
-  }
-  return '';
-}
-
-function normalizedWikiWorkspace(workspace?: string | null): string | null {
-  return sanitizeWorkspaceName(workspace ?? '') || null;
-}
-
 function WikiContent() {
   const { ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
@@ -92,19 +63,6 @@ function WikiContent() {
   const { showToast } = useSimpleToast();
   const isMobile = useIsMobile();
 
-  const workspaceSelection = appBarContext.workspaceSelection;
-  const normalizedWorkspaceSelection =
-    sanitizeWorkspaceSelection(workspaceSelection);
-  const selectedWorkspace = workspaceNameForSelection(workspaceSelection);
-  // From the all view, root pages go to the default (no-workspace) Wiki.
-  const rootCreateWorkspace =
-    normalizedWorkspaceSelection.kind === WorkspaceKind.workspace
-      ? (normalizedWorkspaceSelection.workspace ?? null)
-      : null;
-  const workspaceQuery = React.useMemo(
-    () => workspaceSelectionQuery(workspaceSelection),
-    [workspaceSelection]
-  );
   const canWrite = useCanWrite();
 
   const { tabs, activeTabId, openWikiPage } = useWikiPageTabContext();
@@ -125,25 +83,20 @@ function WikiContent() {
   // Modal state
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createParentDir, setCreateParentDir] = useState('');
-  const [createWorkspace, setCreateWorkspace] = useState<string | null>(null);
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [renameModalOpen, setRenameModalOpen] = useState(false);
   const [renameWikiPagePath, setRenameWikiPagePath] = useState('');
-  const [renameWorkspace, setRenameWorkspace] = useState<string | null>(null);
   const [renameLoading, setRenameLoading] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteWikiPagePath, setDeleteWikiPagePath] = useState('');
   const [deleteWikiPageTitle, setDeleteWikiPageTitle] = useState('');
-  const [deleteWorkspace, setDeleteWorkspace] = useState<string | null>(null);
 
   // Batch delete state
-  const [batchDeleteTargets, setBatchDeleteTargets] = useState<
-    WikiPageMutationTarget[]
-  >([]);
+  const [batchDeletePaths, setBatchDeletePaths] = useState<string[]>([]);
   const [batchDeleteConfirmOpen, setBatchDeleteConfirmOpen] = useState(false);
 
   // Sort preferences
@@ -156,7 +109,6 @@ function WikiContent() {
     sort,
     order,
     remoteNode,
-    ...workspaceQuery,
   });
 
   const {
@@ -173,7 +125,6 @@ function WikiContent() {
           perPage: 200,
           sort,
           order,
-          ...workspaceQuery,
         },
       },
     },
@@ -206,26 +157,15 @@ function WikiContent() {
     if (isNavigatingRef.current) return;
     const wikiPagePath = location.pathname.replace(/^\/wiki\/?/, '');
     if (wikiPagePath) {
-      const searchParams = new URLSearchParams(location.search);
-      const queryWorkspace = sanitizeWorkspaceName(
-        searchParams.get('workspace') ?? ''
-      );
-      const wikiWorkspace = queryWorkspace || null;
       const decodedWikiPagePath = safeDecodeURIComponent(wikiPagePath);
       if (decodedWikiPagePath === null) {
         navigate('/wiki', { replace: true });
         return;
       }
       const decodedPath = normalizeWikiPagePathFromURL(decodedWikiPagePath);
-      openWikiPage(decodedPath, titleFromPath(decodedPath), wikiWorkspace);
+      openWikiPage(decodedPath, titleFromPath(decodedPath));
     }
-  }, [
-    location.pathname,
-    location.search,
-    navigate,
-    openWikiPage,
-    selectedWorkspace,
-  ]);
+  }, [location.pathname, navigate, openWikiPage]);
 
   // Tab → URL (skip on initial mount — URL takes precedence).
   // Deliberately triggered by tab changes only: reacting to location changes
@@ -246,19 +186,12 @@ function WikiContent() {
     const wikiPagePath = activeTab?.wikiPagePath;
     const currentLocation = locationRef.current;
     const currentPath = currentLocation.pathname.replace(/^\/wiki\/?/, '');
-    const targetSearch = activeTab
-      ? workspaceSearchForWikiPageTab(activeTab.workspace)
-      : '';
     const encodedWikiPagePath = wikiPagePath
       ? encodeWikiPagePathForURL(wikiPagePath)
       : '';
-    if (
-      wikiPagePath &&
-      (encodedWikiPagePath !== currentPath ||
-        currentLocation.search !== targetSearch)
-    ) {
+    if (wikiPagePath && encodedWikiPagePath !== currentPath) {
       isNavigatingRef.current = true;
-      navigate(`/wiki/${encodedWikiPagePath}${targetSearch}`, {
+      navigate(`/wiki/${encodedWikiPagePath}`, {
         replace: true,
       });
       requestAnimationFrame(() => {
@@ -275,12 +208,8 @@ function WikiContent() {
 
   // File selection handler
   const handleSelectFile = useCallback(
-    (wikiPagePath: string, title: string, workspace?: string | null) => {
-      const visiblePath = visibleWikiPagePathForWorkspace(
-        wikiPagePath,
-        workspace
-      );
-      openWikiPage(visiblePath, title, workspace ?? null);
+    (wikiPagePath: string, title: string) => {
+      openWikiPage(wikiPagePath, title);
       if (isMobile) setMobileView('editor');
     },
     [openWikiPage, isMobile]
@@ -291,24 +220,21 @@ function WikiContent() {
     switch (action.type) {
       case 'create':
         setCreateParentDir(action.parentDir);
-        setCreateWorkspace(normalizedWikiWorkspace(action.workspace));
         setCreateError(null);
         setCreateModalOpen(true);
         break;
       case 'rename':
         setRenameWikiPagePath(action.wikiPagePath);
-        setRenameWorkspace(normalizedWikiWorkspace(action.workspace));
         setRenameError(null);
         setRenameModalOpen(true);
         break;
       case 'delete':
         setDeleteWikiPagePath(action.wikiPagePath);
         setDeleteWikiPageTitle(action.title);
-        setDeleteWorkspace(normalizedWikiWorkspace(action.workspace));
         setDeleteConfirmOpen(true);
         break;
       case 'deleteBatch':
-        setBatchDeleteTargets([...action.targets]);
+        setBatchDeletePaths([...action.paths]);
         setBatchDeleteConfirmOpen(true);
         break;
     }
@@ -324,9 +250,8 @@ function WikiContent() {
       setCreateLoading(true);
       setCreateError(null);
       try {
-        const mutationQuery = workspaceTargetQueryForWorkspace(createWorkspace);
         const { error } = await client.POST('/wiki', {
-          params: { query: { remoteNode, ...mutationQuery } },
+          params: { query: { remoteNode } },
           body: { id: path, content },
         });
         if (error) {
@@ -334,7 +259,7 @@ function WikiContent() {
           return;
         }
         mutate();
-        openWikiPage(path, titleFromPath(path), createWorkspace);
+        openWikiPage(path, titleFromPath(path));
         showToast('Wiki page created');
         setCreateModalOpen(false);
       } catch {
@@ -343,15 +268,7 @@ function WikiContent() {
         setCreateLoading(false);
       }
     },
-    [
-      canWrite,
-      client,
-      createWorkspace,
-      remoteNode,
-      mutate,
-      openWikiPage,
-      showToast,
-    ]
+    [canWrite, client, remoteNode, mutate, openWikiPage, showToast]
   );
 
   // Rename handler (from modal)
@@ -361,7 +278,7 @@ function WikiContent() {
         setRenameError('You do not have permission to rename Wiki pages');
         return;
       }
-      if (hasUnsavedTabs(renameWikiPagePath, renameWorkspace)) {
+      if (hasUnsavedTabs(renameWikiPagePath)) {
         setRenameError('Save open changes before renaming this path');
         return;
       }
@@ -371,7 +288,6 @@ function WikiContent() {
         const error = await changePath({
           oldPath: renameWikiPagePath,
           newPath,
-          workspace: renameWorkspace,
           failureMessage: 'Failed to rename Wiki page',
         });
         if (error) {
@@ -384,32 +300,19 @@ function WikiContent() {
         setRenameLoading(false);
       }
     },
-    [
-      canWrite,
-      renameWikiPagePath,
-      renameWorkspace,
-      changePath,
-      hasUnsavedTabs,
-      showToast,
-    ]
+    [canWrite, renameWikiPagePath, changePath, hasUnsavedTabs, showToast]
   );
 
   // Shared path-change handler for rename and move
   const handlePathChange = useCallback(
-    async (
-      oldPath: string,
-      newPath: string,
-      action: 'renamed' | 'moved',
-      workspace?: string | null
-    ) => {
+    async (oldPath: string, newPath: string, action: 'renamed' | 'moved') => {
       if (!canWrite) {
         showToast('You do not have permission to edit Wiki pages', {
           variant: 'error',
         });
         return;
       }
-      const mutationWorkspace = normalizedWikiWorkspace(workspace);
-      if (hasUnsavedTabs(oldPath, mutationWorkspace)) {
+      if (hasUnsavedTabs(oldPath)) {
         showToast('Save open changes before renaming or moving this path', {
           variant: 'info',
         });
@@ -421,7 +324,6 @@ function WikiContent() {
       const error = await changePath({
         oldPath,
         newPath,
-        workspace: mutationWorkspace,
         failureMessage,
         revalidateOnFailure: true,
       });
@@ -435,14 +337,14 @@ function WikiContent() {
   );
 
   const handleInlineRename = useCallback(
-    (oldPath: string, newPath: string, workspace?: string | null) =>
-      handlePathChange(oldPath, newPath, 'renamed', workspace),
+    (oldPath: string, newPath: string) =>
+      handlePathChange(oldPath, newPath, 'renamed'),
     [handlePathChange]
   );
 
   const handleMove = useCallback(
-    (oldPath: string, newPath: string, workspace?: string | null) =>
-      handlePathChange(oldPath, newPath, 'moved', workspace),
+    (oldPath: string, newPath: string) =>
+      handlePathChange(oldPath, newPath, 'moved'),
     [handlePathChange]
   );
 
@@ -465,7 +367,7 @@ function WikiContent() {
       return;
     }
     try {
-      const error = await deletePath(deleteWikiPagePath, deleteWorkspace);
+      const error = await deletePath(deleteWikiPagePath);
       if (error) {
         showToast(error, { variant: 'error' });
         return;
@@ -474,7 +376,7 @@ function WikiContent() {
     } finally {
       setDeleteConfirmOpen(false);
     }
-  }, [canWrite, deleteWikiPagePath, deleteWorkspace, deletePath, showToast]);
+  }, [canWrite, deleteWikiPagePath, deletePath, showToast]);
 
   // Batch delete handler
   const handleBatchDelete = useCallback(async () => {
@@ -483,12 +385,11 @@ function WikiContent() {
         variant: 'error',
       });
       setBatchDeleteConfirmOpen(false);
-      setBatchDeleteTargets([]);
+      setBatchDeletePaths([]);
       return;
     }
     try {
-      const { deletedCount, failedCount } =
-        await deleteBatch(batchDeleteTargets);
+      const { deletedCount, failedCount } = await deleteBatch(batchDeletePaths);
       if (failedCount > 0) {
         showToast(
           ts('Deleted {deleted}, {failed} failed', {
@@ -511,25 +412,21 @@ function WikiContent() {
       showToast('Failed to delete Wiki pages', { variant: 'error' });
     } finally {
       setBatchDeleteConfirmOpen(false);
-      setBatchDeleteTargets([]);
+      setBatchDeletePaths([]);
     }
-  }, [batchDeleteTargets, canWrite, deleteBatch, showToast, ts]);
+  }, [batchDeletePaths, canWrite, deleteBatch, showToast, ts]);
 
   // Batch delete from selection bar
-  const handleBatchDeleteFromBar = useCallback(
-    (targets: WikiPageMutationTarget[]) => {
-      setBatchDeleteTargets(targets);
-      setBatchDeleteConfirmOpen(true);
-    },
-    []
-  );
+  const handleBatchDeleteFromBar = useCallback((paths: string[]) => {
+    setBatchDeletePaths(paths);
+    setBatchDeleteConfirmOpen(true);
+  }, []);
 
   // Delete triggered from tab menu or editor header
   const handleDeleteFromTab = useCallback(
-    (wikiPagePath: string, title: string, workspace?: string | null) => {
+    (wikiPagePath: string, title: string) => {
       setDeleteWikiPagePath(wikiPagePath);
       setDeleteWikiPageTitle(title);
-      setDeleteWorkspace(normalizedWikiWorkspace(workspace));
       setDeleteConfirmOpen(true);
     },
     []
@@ -544,7 +441,6 @@ function WikiContent() {
       onContextAction={handleContextAction}
       onCreateNew={() => {
         setCreateParentDir('');
-        setCreateWorkspace(rootCreateWorkspace);
         setCreateError(null);
         setCreateModalOpen(true);
       }}
@@ -565,7 +461,7 @@ function WikiContent() {
 
   const cockpitToolbar = (
     <div className="[&>div]:mb-0">
-      <CockpitToolbar selectedWorkspace={selectedWorkspace} />
+      <CockpitToolbar />
     </div>
   );
 
@@ -585,7 +481,6 @@ function WikiContent() {
         onClose={() => setCreateModalOpen(false)}
         onSubmit={handleCreate}
         parentDir={createParentDir}
-        workspace={createWorkspace}
         isLoading={createLoading}
         externalError={createError}
       />
@@ -617,10 +512,10 @@ function WikiContent() {
         <ConfirmModal
           title="Delete Wiki"
           buttonText={ts(
-            batchDeleteTargets.length === 1
+            batchDeletePaths.length === 1
               ? 'Delete {count} item'
               : 'Delete {count} items',
-            { count: batchDeleteTargets.length }
+            { count: batchDeletePaths.length }
           )}
           visible={batchDeleteConfirmOpen}
           dismissModal={() => setBatchDeleteConfirmOpen(false)}
@@ -628,10 +523,10 @@ function WikiContent() {
         >
           <p className="text-sm text-muted-foreground">
             {ts(
-              batchDeleteTargets.length === 1
+              batchDeletePaths.length === 1
                 ? 'Are you sure you want to delete {count} item? This cannot be undone.'
                 : 'Are you sure you want to delete {count} items? This cannot be undone.',
-              { count: batchDeleteTargets.length }
+              { count: batchDeletePaths.length }
             )}
           </p>
         </ConfirmModal>
@@ -700,15 +595,31 @@ function WikiPage() {
   const wikiTabStorageKey = `dagu_wiki_tabs:${JSON.stringify({
     userId: user?.id ?? 'anonymous',
     remoteNode,
-    workspace: workspaceSelectionKey(appBarContext.workspaceSelection),
     project: project || undefined,
   })}`;
+  // Tabs saved by v2 are keyed by its workspace selection, and each names
+  // the workspace of its page. A project made from a workspace holds the
+  // pages v2 showed in that workspace's view and in the all view. The
+  // default project holds the pages of no workspace, shown in the all and
+  // default views.
+  const v2Workspace = !project || project === 'default' ? null : project;
+  const v2TabStorageKey = (selection: string) =>
+    `dagu_wiki_tabs:${JSON.stringify({
+      userId: user?.id ?? 'anonymous',
+      remoteNode,
+      workspace: `workspace:${selection}`,
+    })}`;
+  const v2TabStorage = {
+    keys: [v2TabStorageKey(v2Workspace ?? 'default'), v2TabStorageKey('all')],
+    workspace: v2Workspace,
+  };
 
   return (
     <UnsavedChangesProvider>
       <WikiPageTabProvider
         key={wikiTabStorageKey}
         storageKey={wikiTabStorageKey}
+        previous={v2TabStorage}
       >
         <h1 className="sr-only">
           <I18nText text={'Wiki'} />

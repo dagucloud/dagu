@@ -295,7 +295,7 @@ export function DaguInfoBlock({ source }: Props) {
       </div>
       {result.state === 'not-found' && (
         <div className="mt-1 text-xs text-muted-foreground">
-          <I18nText text={'DAG not found in this workspace.'} />
+          <I18nText text={'DAG not found in this project.'} />
         </div>
       )}
       {result.state === 'found' && (

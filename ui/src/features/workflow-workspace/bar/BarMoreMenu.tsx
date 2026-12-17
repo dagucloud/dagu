@@ -49,7 +49,7 @@ const menuIcon = 'size-4 shrink-0';
 export function BarMoreMenu(props: BarSlotProps & { pinned?: boolean }) {
   const { ts } = useI18n();
   // The menu closes when Delete is chosen: its dialog lives outside it.
-  const edit = useDAGEditActions(props.fileName, props.workspaceName);
+  const edit = useDAGEditActions(props.fileName);
   return (
     // The pin, Refresh and the webhook hide below md, the copy buttons and
     // the labels in a bar under 672px: the menu shows while either does.

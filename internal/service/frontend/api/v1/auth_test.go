@@ -410,7 +410,7 @@ func TestSetup(t *testing.T) {
 		resp.Unmarshal(t, &result)
 		require.NotEmpty(t, result.Token)
 		require.Equal(t, "myadmin", result.User.Username)
-		require.Equal(t, api.UserRoleAdmin, result.User.Role)
+		require.Equal(t, new(api.UserRoleAdmin), result.User.Role)
 		require.False(t, result.ExpiresAt.IsZero())
 	})
 
@@ -491,7 +491,7 @@ func TestLogin(t *testing.T) {
 		resp.Unmarshal(t, &result)
 		require.NotEmpty(t, result.Token)
 		require.Equal(t, "admin", result.User.Username)
-		require.Equal(t, api.UserRoleAdmin, result.User.Role)
+		require.Equal(t, new(api.UserRoleAdmin), result.User.Role)
 		require.False(t, result.ExpiresAt.IsZero())
 		require.NotEmpty(t, result.User.Id)
 	})
@@ -537,7 +537,7 @@ func TestLogin_DisabledUser(t *testing.T) {
 	createResp := server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "testuser",
 		Password: "testpass123",
-		Role:     api.UserRoleDeveloper,
+		Role:     new(api.UserRoleDeveloper),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	var createResult api.UserResponse
@@ -577,7 +577,7 @@ func TestGetCurrentUser(t *testing.T) {
 		var result api.UserResponse
 		resp.Unmarshal(t, &result)
 		require.Equal(t, "admin", result.User.Username)
-		require.Equal(t, api.UserRoleAdmin, result.User.Role)
+		require.Equal(t, new(api.UserRoleAdmin), result.User.Role)
 		require.NotEmpty(t, result.User.Id)
 	})
 

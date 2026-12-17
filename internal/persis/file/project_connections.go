@@ -28,7 +28,7 @@ import (
 
 // The directories of the connection collections: in paths.data_dir for
 // the OAuth apps and the notification connection, and in each project's
-// settings directory for its connections while projects are on.
+// settings directory for its connections.
 const (
 	connectionsDirName        = "connections"
 	connectionTokensDirName   = "connection-tokens"
@@ -38,15 +38,15 @@ const (
 var _ connection.Store = (*projectConnections)(nil)
 
 // projectConnections keeps each project's connections in the project's
-// settings directory, while projects are on:
+// settings directory:
 //
 //	OAuth apps, notification connection ──▶ paths.data_dir
 //	connection whose owner is project P ──▶ <data_dir>/projects/P/settings/
 //	                                         connections/  connection-tokens/
 //	                                         connection-catalogs/
 //
-// A key names its project as the registry spells it. An owner that names
-// no project, such as a v2 workspace, holds no connection.
+// A key names its project as the registry spells it. A key of a project
+// that the registry lacks names no connection.
 type projectConnections struct {
 	// server keeps the OAuth apps and the notification connection.
 	server   *store.ConnectionStore
@@ -194,8 +194,8 @@ func (s *projectConnections) SharedKeyOwners(ctx context.Context, id string) ([]
 		}
 		all, owners = app.SharedWithAll, []string{}
 		for _, conn := range conns {
-			if conn.App == id && conn.Workspace != "" {
-				owners = append(owners, conn.Workspace)
+			if conn.App == id && conn.Project != "" {
+				owners = append(owners, conn.Project)
 			}
 		}
 		slices.Sort(owners)
@@ -305,7 +305,7 @@ func (s *projectConnections) createAll(ctx context.Context, conns []*connection.
 			c, err = s.create(ctx, conn)
 		}
 		if errors.Is(err, connection.ErrAlreadyExists) {
-			err = &connection.ShareConflictError{Name: conn.Name, Owners: []string{conn.Workspace}}
+			err = &connection.ShareConflictError{Name: conn.Name, Owners: []string{conn.Project}}
 		}
 		if err != nil {
 			return nil, errors.Join(err, s.removeAll(ctx, created))
@@ -323,12 +323,12 @@ func (s *projectConnections) removeAll(ctx context.Context, conns []*connection.
 	defer cancel()
 	var errs []error
 	for _, conn := range conns {
-		st, err := s.storeOf(ctx, conn.Workspace, false)
+		st, err := s.storeOf(ctx, conn.Project, false)
 		if err == nil && st != nil {
 			err = st.DeleteConnection(ctx, conn)
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("remove connection %q of project %s: %w", conn.Name, conn.Workspace, err))
+			errs = append(errs, fmt.Errorf("remove connection %q of project %s: %w", conn.Name, conn.Project, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -389,18 +389,18 @@ func (s *projectConnections) create(ctx context.Context, conn *connection.Connec
 	if conn == nil {
 		return s.server.Create(ctx, conn)
 	}
-	st, err := s.storeOf(ctx, conn.Workspace, true)
+	st, err := s.storeOf(ctx, conn.Project, true)
 	if err != nil {
 		return nil, err
 	}
 	if st == nil {
-		return nil, fmt.Errorf("%w: project %q does not exist", connection.ErrInvalid, conn.Workspace)
+		return nil, fmt.Errorf("%w: project %q does not exist", connection.ErrInvalid, conn.Project)
 	}
 	return st.Create(ctx, conn)
 }
 
 func (s *projectConnections) Get(ctx context.Context, key connection.Key) (*connection.Connection, error) {
-	st, err := s.storeOf(ctx, key.Workspace, false)
+	st, err := s.storeOf(ctx, key.Project, false)
 	if err != nil || st == nil {
 		return nil, notFound(err, connection.ErrNotFound)
 	}
@@ -457,7 +457,7 @@ func (s *projectConnections) ListAll(ctx context.Context) ([]*connection.Connect
 }
 
 func (s *projectConnections) Update(ctx context.Context, key connection.Key, fn func(*connection.Connection) error) (*connection.Connection, error) {
-	st, err := s.storeOf(ctx, key.Workspace, false)
+	st, err := s.storeOf(ctx, key.Project, false)
 	if err != nil || st == nil {
 		return nil, notFound(err, connection.ErrNotFound)
 	}
@@ -465,7 +465,7 @@ func (s *projectConnections) Update(ctx context.Context, key connection.Key, fn 
 }
 
 func (s *projectConnections) Delete(ctx context.Context, key connection.Key) error {
-	st, err := s.storeOf(ctx, key.Workspace, false)
+	st, err := s.storeOf(ctx, key.Project, false)
 	if err != nil || st == nil {
 		return notFound(err, connection.ErrNotFound)
 	}
@@ -536,7 +536,7 @@ func (s *projectConnections) connStore(ctx context.Context, conn *connection.Con
 	if conn == nil {
 		return s.server, nil
 	}
-	return s.storeOf(ctx, conn.Workspace, false)
+	return s.storeOf(ctx, conn.Project, false)
 }
 
 // notFound returns err, or missing when err is nil.
@@ -550,15 +550,11 @@ func notFound(err, missing error) error {
 // V2ConnectionDirs returns the directories where v2 keeps the connections
 // of each workspace, with their token state and tool catalogs, each paired
 // with where the store of the project that projectOf names for the
-// workspace keeps them while projects are on. The workspace
-// secret.GlobalWorkspace holds the connections of DAGs without a workspace
-// label. The notification connection, and the connections of a workspace
-// that projectOf names no project for, are left out. It is empty while
-// projects are off.
+// workspace keeps them. The workspace secret.GlobalWorkspace holds the
+// connections of DAGs without a workspace label. The notification
+// connection, and the connections of a workspace that projectOf names no
+// project for, are left out.
 func V2ConnectionDirs(cfg *config.Config, projectOf func(workspace string) (string, bool)) ([]V2StateDir, error) {
-	if !cfg.ProjectsEnabled {
-		return nil, nil
-	}
 	dataDir := cfg.Paths.DataDir
 	// A connection's records are named <workspace segment>/<name>, so the
 	// workspace of a segment is the one its connections name. A linked

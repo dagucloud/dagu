@@ -52,11 +52,12 @@ afterEach(cleanup);
 
 // parity:run-page-route
 describe('LegacyRunRedirect', () => {
+  // A v2 link's ?workspace names no project, so the redirect drops it.
   it('sends the run page to the workflow page with ?run', () => {
     renderAt('/dag-runs/etl/run-1?remoteNode=edge&workspace=ops');
 
     expect(screen.getByTestId('location')).toHaveTextContent(
-      '/dags/etl?remoteNode=edge&workspace=ops&run=run-1'
+      '/dags/etl?remoteNode=edge&run=run-1'
     );
   });
 

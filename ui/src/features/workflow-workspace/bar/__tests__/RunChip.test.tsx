@@ -114,11 +114,7 @@ const definition = { service: false };
 function chip() {
   return (
     <div data-testid="ww-bar">
-      <RunChip
-        fileName="demo"
-        dag={definition.service ? serviceDag : dag}
-        workspaceName={null}
-      />
+      <RunChip fileName="demo" dag={definition.service ? serviceDag : dag} />
     </div>
   );
 }

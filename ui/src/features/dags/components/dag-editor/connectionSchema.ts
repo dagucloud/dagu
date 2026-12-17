@@ -29,7 +29,7 @@ export type EditorConnectionTools =
     };
 
 /**
- * A connection of the DAG's workspace as the server listed it, with the
+ * A connection of the DAG's project as the server listed it, with the
  * tools that the editor read for it.
  */
 export interface EditorConnectionHint extends Connection {
@@ -37,18 +37,16 @@ export interface EditorConnectionHint extends Connection {
 }
 
 /**
- * The connections of the DAG's workspace, or of its project while projects
- * are on, as the editor reads them. `unavailable` while connections are
- * off, before the DAG is read, and for a DAG of a remote node, whose
- * connections this server does not serve. `workspace` is the workspace
- * that the list was read for, as the connection pages name it. `refresh`
- * reads the list again, and the tools that failed to list, and resolves
+ * The connections of the DAG's project, as the editor reads them.
+ * `unavailable` while connections are off, and for a DAG of a remote node,
+ * whose connections this server does not serve. `refresh` reads the list
+ * again, and the tools that failed to list, and resolves
  * once the list is read. `readFailed` marks a list whose last read failed:
  * it is the list read before. `readTools` asks for the tools of a
  * connection that a field shows, once. `dag` names the saved DAG of the
- * editor, whose model steps read their model choices, while the server
- * reads them for the list's owner. `choicesRevision` changes when the list
- * or the saved DAG changes: choices read before it are stale.
+ * editor, whose model steps read their model choices from the DAG's
+ * project. `choicesRevision` changes when the list or the saved DAG
+ * changes: choices read before it are stale.
  */
 export type EditorConnections =
   | { state: 'unavailable' }
@@ -56,7 +54,6 @@ export type EditorConnections =
   | { state: 'failed'; refresh(): Promise<void> }
   | {
       state: 'ready';
-      workspace: string;
       dag?: string;
       choicesRevision?: number;
       list: EditorConnectionHint[];

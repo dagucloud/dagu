@@ -88,7 +88,7 @@ func assertSecondInterruptTerminatesBlockedCleanup(t *testing.T, commandName, sh
 	}
 
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
-	cleanupDir := filepath.Join(th.Config.Paths.DataDir, "agent-session-cleanups")
+	cleanupDir := filepath.Join(th.ProjectPaths.OtherStateDir, "agent-session-cleanups")
 	require.NoError(t, os.MkdirAll(cleanupDir, 0o750))
 	require.NoError(t, exec.Command("mkfifo", filepath.Join(cleanupDir, "blocked.json")).Run())
 

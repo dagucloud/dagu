@@ -55,10 +55,10 @@ import { isHarnessStep } from '@/lib/harness-step';
 import { isActiveNodeStatus, nodeStatusText } from '@/lib/status-utils';
 import { statusClasses, toneClasses } from '@/lib/statusPalette';
 import { nodesToRetry } from '@/lib/nodeRuns';
+import { projectLink } from '@/lib/project';
 import { cn } from '@/lib/utils';
 import {
   connectionPath,
-  GLOBAL_WORKSPACE,
   useConnectionAccess,
 } from '@/pages/connections/shared';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
@@ -291,7 +291,7 @@ function ConnectionFacts({
   if (!conn && cause.length === 0) return null;
   return (
     <>
-      {conn && <ConnectionLine conn={conn} workspace={holder.workspace} />}
+      {conn && <ConnectionLine conn={conn} project={holder.project} />}
       {cause.length > 0 && (
         <ConnectionCauseFacts
           node={node}
@@ -308,8 +308,8 @@ function ConnectionFacts({
  * The connections that caused the sub-DAG runs of a `call` or `parallel`
  * step, or of a step with nodes, to fail, each once. It links to the
  * sub-runs, or to the Nodes tab where the panel sends a step with nodes. A
- * cause names only connections that need attention, in the workspace of
- * the step's run.
+ * cause names only connections that need attention, in the project of the
+ * step's run.
  */
 function ConnectionCauseFacts({
   node,
@@ -332,7 +332,7 @@ function ConnectionCauseFacts({
         <ConnectionLine
           key={name}
           conn={{ name, failure: NodeConnectionFailure.needs_attention }}
-          workspace={holder.workspace}
+          project={holder.project}
         />
       ))}
       {node.nodeRuns && onOpenNodes ? (
@@ -368,17 +368,20 @@ function ConnectionCauseFacts({
   );
 }
 
+/**
+ * A connection of the step. Reconnect opens its page in the run's project,
+ * or in the current project when the run names none.
+ */
 function ConnectionLine({
   conn,
-  workspace,
+  project,
 }: {
   conn: NonNullable<ApiNode['connection']>;
-  workspace?: string;
+  project?: string;
 }) {
   const { ts } = useI18n();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
-  const connectionWorkspace = workspace || GLOBAL_WORKSPACE;
-  const { canManage } = useConnectionAccess(connectionWorkspace);
+  const { canManage } = useConnectionAccess();
   return (
     <AuditLine label={ts('Connection:')}>
       <span
@@ -395,7 +398,7 @@ function ConnectionLine({
           </span>
           {connectionsEnabled && canManage && (
             <Button asChild variant="outline" size="xs" className="ml-1.5">
-              <Link to={connectionPath(conn.name, connectionWorkspace)}>
+              <Link to={projectLink(connectionPath(conn.name), project ?? '')}>
                 {ts('Reconnect')}
               </Link>
             </Button>

@@ -49,11 +49,6 @@ import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
 import {
-  WorkspaceKind,
-  workspaceNameForSelection,
-  sanitizeWorkspaceSelection,
-} from '@/lib/workspace';
-import {
   ExternalLink,
   KeyRound,
   Loader2,
@@ -64,13 +59,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import React, {
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import React, { useCallback, useContext, useEffect, useState } from 'react';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
@@ -102,7 +91,6 @@ const PROVIDER_LABELS: Record<SecretProviderType, string> = {
 
 const PROVIDERS = Object.values(SecretProviderType);
 const EXTERNAL_SECRET_REQUEST_URL = 'https://dagu.sh/contact';
-const SECRET_GLOBAL_SCOPE = 'global';
 
 function isRequestBasedProvider(provider: SecretProviderType): boolean {
   return provider !== SecretProviderType.dagu_managed;
@@ -131,16 +119,6 @@ function initialFormState(): SecretFormState {
     providerRef: '',
     value: '',
   };
-}
-
-function secretScopeForSelection(
-  selection: React.ContextType<typeof AppBarContext>['workspaceSelection']
-): string {
-  const sanitized = sanitizeWorkspaceSelection(selection);
-  if (sanitized.kind === WorkspaceKind.workspace) {
-    return workspaceNameForSelection(sanitized);
-  }
-  return SECRET_GLOBAL_SCOPE;
 }
 
 function formStateFromSecret(secret: SecretResponse): SecretFormState {
@@ -180,22 +158,10 @@ function isProfileBackingSecret(secret: SecretResponse): boolean {
 }
 
 export function SecretRefsSection(): React.ReactNode {
-  // While projects are on, the selected project's secrets stand in for
-  // Global ones.
-  const projectLabel = useProjectLabel();
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceSelectionScope = useMemo(
-    () => secretScopeForSelection(appBarContext.workspaceSelection),
-    [appBarContext.workspaceSelection]
-  );
-  const [selectedScope, setSelectedScope] = useState(workspaceSelectionScope);
-  const canManageSecrets = useCanManageSecrets(selectedScope);
-  const workspaceQuery = useMemo(
-    () => ({ workspace: selectedScope }),
-    [selectedScope]
-  );
+  const canManageSecrets = useCanManageSecrets();
 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -211,10 +177,6 @@ export function SecretRefsSection(): React.ReactNode {
   );
   const [actionSecretId, setActionSecretId] = useState<string | null>(null);
 
-  useEffect(() => {
-    setSelectedScope(workspaceSelectionScope);
-  }, [workspaceSelectionScope]);
-
   const {
     data,
     error: loadError,
@@ -226,7 +188,6 @@ export function SecretRefsSection(): React.ReactNode {
       params: {
         query: {
           remoteNode,
-          ...workspaceQuery,
           limit: 500,
         },
       },
@@ -320,33 +281,6 @@ export function SecretRefsSection(): React.ReactNode {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Select value={selectedScope} onValueChange={setSelectedScope}>
-            <I18nProps>
-              <SelectTrigger
-                className="h-7 w-[180px]"
-                aria-label="Secret scope"
-              >
-                <SelectValue />
-              </SelectTrigger>
-            </I18nProps>
-            <SelectContent>
-              <SelectItem value={SECRET_GLOBAL_SCOPE}>
-                {projectLabel ? (
-                  <I18nText
-                    text={'{project} project'}
-                    values={{ project: projectLabel }}
-                  />
-                ) : (
-                  <I18nText text={'Global'} />
-                )}
-              </SelectItem>
-              {(appBarContext.workspaces ?? []).map((workspace) => (
-                <SelectItem key={workspace.id} value={workspace.name}>
-                  {workspace.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           <Button
             size="sm"
             variant="primary"
@@ -549,7 +483,6 @@ export function SecretRefsSection(): React.ReactNode {
       <SecretFormDialog
         open={isFormOpen}
         secret={editingSecret}
-        selectedScope={selectedScope}
         remoteNode={remoteNode}
         onClose={() => {
           setIsFormOpen(false);
@@ -603,14 +536,12 @@ export function SecretRefsSection(): React.ReactNode {
 function SecretFormDialog({
   open,
   secret,
-  selectedScope,
   remoteNode,
   onClose,
   onSaved,
 }: {
   open: boolean;
   secret: SecretResponse | null;
-  selectedScope: string;
   remoteNode: string;
   onClose: () => void;
   onSaved: (message: string) => void;
@@ -674,7 +605,6 @@ function SecretFormDialog({
         onSaved(`${secret.ref} updated`);
       } else {
         const body: CreateSecretRequest = {
-          workspace: selectedScope,
           ref: form.ref.trim(),
           description: optionalString(form.description),
           providerType: CreateSecretRequestProviderType.dagu_managed,
@@ -707,14 +637,12 @@ function SecretFormDialog({
               <I18nText text={'Add secret ref'} />
             )}
           </DialogTitle>
-          {projectLabel && (
-            <DialogDescription>
-              <I18nText
-                text="The secret ref belongs to project {project}."
-                values={{ project: projectLabel }}
-              />
-            </DialogDescription>
-          )}
+          <DialogDescription>
+            <I18nText
+              text="The secret ref belongs to project {project}."
+              values={{ project: projectLabel }}
+            />
+          </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="mt-2 space-y-4">

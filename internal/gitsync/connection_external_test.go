@@ -15,18 +15,23 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // A git sync takes the token of the project's GitHub connection that it
 // names, for the repository it syncs, and of no other project's.
 func TestConnectionTokens(t *testing.T) {
 	t.Parallel()
-	conns, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}).ConnectionStore()
+	dataDir := t.TempDir()
+	for _, name := range []string{"ops", "weather"} {
+		_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: name})
+		require.NoError(t, err)
+	}
+	conns, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}}).ConnectionStore()
 	require.NoError(t, err)
 	_, err = conns.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "github-acme", Provider: connection.ProviderGitHub,
+		Project: "ops", Name: "github-acme", Provider: connection.ProviderGitHub,
 		Holder: connection.HolderCloud, CloudAccount: "42",
 		Services: []connection.Service{{Name: "repos", Access: connection.AccessRead}},
 	})
@@ -36,7 +41,7 @@ func TestConnectionTokens(t *testing.T) {
 	token, err := gitsync.ConnectionTokens(conns, tokens, "ops")(t.Context(), "github-acme", "acme/dags")
 	require.NoError(t, err)
 	assert.Equal(t, "ghs-acme/dags", token)
-	assert.Equal(t, connection.Key{Workspace: "ops", Name: "github-acme"}, tokens.asked)
+	assert.Equal(t, connection.Key{Project: "ops", Name: "github-acme"}, tokens.asked)
 
 	_, err = gitsync.ConnectionTokens(conns, tokens, "weather")(t.Context(), "github-acme", "acme/dags")
 	assert.ErrorIs(t, err, connection.ErrNotFound)
@@ -51,13 +56,4 @@ type repositoryTokens struct {
 func (r *repositoryTokens) Token(_ context.Context, conn *connection.Connection, resource string, _ time.Duration) (string, time.Duration, error) {
 	r.asked = conn.Key()
 	return "ghs-" + resource, time.Hour, nil
-}
-
-// The default project's git sync uses the connections that the API keeps
-// for it: the default project's while projects are on, and otherwise those
-// of the global workspace.
-func TestDefaultConnectionOwner(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, project.DefaultName, gitsync.DefaultConnectionOwner(&config.Config{ProjectsEnabled: true}))
-	assert.Equal(t, secret.GlobalWorkspace, gitsync.DefaultConnectionOwner(&config.Config{}))
 }

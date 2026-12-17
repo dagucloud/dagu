@@ -10,7 +10,8 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import { useConnectionAttentionChange } from '@/hooks/useConnectionAttention';
-import { LOCAL_NODE, useConnectionWorkspace } from '@/pages/connections/shared';
+import { useRequestProject } from '@/contexts/ProjectContext';
+import { LOCAL_NODE } from '@/pages/connections/shared';
 import React from 'react';
 import {
   NO_CONNECTIONS,
@@ -60,8 +61,6 @@ export interface SavedDag {
   name: string;
   /** The saved text. */
   spec: string | undefined;
-  /** The workspace that the saved DAG names, or null before it is read. */
-  workspace: string | null;
 }
 
 /**
@@ -80,45 +79,34 @@ function useChoicesRevision(
 }
 
 /**
- * Returns the connections of the DAG's workspace, or of the page's project
- * while projects are on, for the editor, with the tools of each one that
- * spec names, other than a static mcp connection, or that a field asks for
- * with `readTools`. The list is read once, and the tools of each connection
- * once for each state of it that the list shows: a keystroke reads
- * nothing. The list, and the tools that failed to list for
+ * Returns the connections of the DAG's project for the editor, with the
+ * tools of each one that spec names, other than a static mcp connection,
+ * or that a field asks for with `readTools`. The list is read once, and the
+ * tools of each connection once for each state of it that the list shows:
+ * a keystroke reads nothing. The list, and the tools that failed to list for
  * a connection or one of its servers, are read again on refresh, and when
  * the live connection attention changes, as when a connection is
  * reconnected in another tab. A listing read again stays shown, marked
  * `retrying`, until the new one replaces it. It reads nothing and is
- * unavailable while connections are off, while workspace is null because
- * the DAG is not read yet, or for a DAG of a remote node, whose connections
- * this server does not serve. With saved, the list names the saved DAG
- * while the server reads its model choices for the list's owner, and a
- * revision that changes with the list and the saved text.
+ * unavailable while connections are off, or for a DAG of a remote node,
+ * whose connections this server does not serve. With saved, the list names
+ * the saved DAG, whose model choices the server reads from the DAG's
+ * project, and a revision that changes with the list and the saved text.
  */
 export function useEditorConnections(
-  workspace: string | null,
   remoteNode: string,
   spec: string | null,
   saved?: SavedDag
 ): EditorConnections {
   const enabled =
-    useConfig().connectionsEnabled === true &&
-    workspace !== null &&
-    remoteNode === LOCAL_NODE;
+    useConfig().connectionsEnabled === true && remoteNode === LOCAL_NODE;
   const client = useClient();
-  // A project owns the connections of its DAGs, whatever their labels.
-  const scope = useConnectionWorkspace(workspace);
-  const savedScope = useConnectionWorkspace(saved?.workspace ?? null);
-  const dag =
-    saved && saved.workspace !== null && savedScope === scope
-      ? saved.name
-      : undefined;
+  // Requests name the page's project, which owns the connections.
+  const project = useRequestProject();
+  const dag = saved?.name;
   const { data, error, mutate } = useQuery(
     '/connections',
-    whenEnabled(enabled, {
-      params: { query: { workspace: scope, remoteNode: LOCAL_NODE } },
-    }),
+    whenEnabled(enabled, { params: { query: { remoteNode: LOCAL_NODE } } }),
     // A failed list completes nothing, as a failed tools listing does, and
     // the forms take a connection name as text.
     { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
@@ -126,9 +114,9 @@ export function useEditorConnections(
   const connections = enabled ? data?.connections : undefined;
   const choicesRevision = useChoicesRevision(saved?.spec, connections);
 
-  // Tools by workspace, name, status, and credential generation: another
-  // DAG's workspace has its own connections, and a connection whose
-  // credential changes, as by a rotation or a reconnect, lists anew. A key without an
+  // Tools by project, name, status, and credential generation: another
+  // project has its own connections, and a connection whose credential
+  // changes, as by a rotation or a reconnect, lists anew. A key without an
   // entry is not asked yet.
   const [tools, setTools] = React.useState<
     Record<string, EditorConnectionTools>
@@ -141,9 +129,14 @@ export function useEditorConnections(
   const toolsKey = React.useCallback(
     (name: string) => {
       const listed = connections?.find((c) => c.name === name);
-      return JSON.stringify([scope, name, listed?.status, listed?.generation]);
+      return JSON.stringify([
+        project,
+        name,
+        listed?.status,
+        listed?.generation,
+      ]);
     },
-    [connections, scope]
+    [connections, project]
   );
 
   // The names, each once, of the connections with tools that spec names or
@@ -234,10 +227,7 @@ export function useEditorConnections(
       // A failed listing completes no tool, and is asked again on refresh.
       void client
         .GET('/connections/{name}/tools', {
-          params: {
-            path: { name },
-            query: { workspace: scope, remoteNode: LOCAL_NODE },
-          },
+          params: { path: { name }, query: { remoteNode: LOCAL_NODE } },
         })
         .then(({ data: listed }) =>
           settle(
@@ -247,7 +237,7 @@ export function useEditorConnections(
         )
         .catch(() => settle(key, FAILED_TOOLS));
     }
-  }, [client, refreshes, scope, tools, toolsKey, wantedKey]);
+  }, [client, refreshes, tools, toolsKey, wantedKey]);
 
   const refresh = React.useCallback(async () => {
     setRefreshes((count) => count + 1);
@@ -275,7 +265,6 @@ export function useEditorConnections(
     }
     return {
       state: 'ready',
-      workspace: scope,
       dag,
       choicesRevision: dag === undefined ? undefined : choicesRevision,
       // A failed read keeps the list read before, with the error.
@@ -297,7 +286,6 @@ export function useEditorConnections(
     error,
     readTools,
     refresh,
-    scope,
     tools,
     toolsKey,
   ]);

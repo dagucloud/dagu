@@ -356,7 +356,7 @@ func newMCPFixture(t *testing.T, tools ...MCPTool) *mcpFixture {
 	clock := &fakeClock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	gateway := &fakeGateway{}
 	log := &bytes.Buffer{}
-	conn := &connection.Connection{Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP}
+	conn := &connection.Connection{Project: "ops", Name: "docs", Provider: connection.ProviderMCP}
 	session := newMCPSession(context.Background(), gateway, []MCPServer{{
 		Connection: conn, Catalog: catalogWith(clock.now()), Tools: tools,
 	}}, log, clock.now)

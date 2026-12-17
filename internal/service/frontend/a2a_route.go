@@ -50,10 +50,8 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		// as before projects.
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)
-		if srv.config.ProjectsEnabled {
-			r.Get(base+"/agents/{project}/{id}/.well-known/agent-card.json", agents.Card)
-			r.Post(base+"/agents/{project}/{id}", agents.Message)
-		}
+		r.Get(base+"/agents/{project}/{id}/.well-known/agent-card.json", agents.Card)
+		r.Post(base+"/agents/{project}/{id}", agents.Message)
 	})
 	r.Handle(base, http.NotFoundHandler())
 	r.Handle(base+"/*", http.NotFoundHandler())

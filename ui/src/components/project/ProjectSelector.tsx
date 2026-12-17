@@ -116,6 +116,8 @@ export function ProjectSelector({
     }
   };
 
+  // A node that lists no projects for the user serves its default project.
+  if (!project) return null;
   if (error) {
     if (compact) return null;
     return (

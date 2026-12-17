@@ -22,16 +22,14 @@ func connectionPath(name string, suffix string) string {
 	return "/connections/" + url.PathEscape(name) + suffix
 }
 
-// connectionOwner names the owner of the connections a request addresses:
-// the project while the server's projects are on, else the workspace.
-// Empty fields name the server's default.
+// connectionOwner names the project whose connections a request
+// addresses. An empty project names the server's default project.
 type connectionOwner struct {
-	workspace string
-	project   string
+	project string
 }
 
 func (o connectionOwner) query() map[string]string {
-	return map[string]string{"workspace": o.workspace, "project": o.project}
+	return map[string]string{"project": o.project}
 }
 
 func (c *remoteClient) connectionProviders(ctx context.Context) (*api.ConnectionProviderListResponse, error) {

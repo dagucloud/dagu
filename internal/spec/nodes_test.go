@@ -180,29 +180,18 @@ func TestNodeRequired(t *testing.T) {
 	}
 }
 
-// Until RFC 003 ships, inventories belong to the installation's one project,
-// so a DAG in a workspace cannot target nodes.
-func TestNodesInWorkspace(t *testing.T) {
+// A DAG with a workspace label may target nodes; it reads its project's
+// inventory.
+func TestNodesWithWorkspaceLabel(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		name    string
-		yaml    string
-		wantErr string
-	}{
-		{"NodesStep", "labels: [workspace=ops]\nsteps:\n  - id: clean\n    run: \"true\"\n    nodes: web\n", "steps.clean.nodes': a DAG in a workspace cannot target nodes"},
-		{"NodeRequired", "labels: [workspace=ops]\nnode: required\nsteps:\n  - run: \"true\"\n", "field 'node': a DAG in a workspace cannot target nodes"},
+	for _, yaml := range []string{
+		"labels: [workspace=ops]\nsteps:\n  - id: clean\n    run: \"true\"\n    nodes: web\n",
+		"labels: [workspace=ops]\nnode: required\nsteps:\n  - run: \"true\"\n",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			_, err := spec.LoadYAML(context.Background(), []byte(tc.yaml))
-			require.ErrorContains(t, err, tc.wantErr)
-		})
+		_, err := spec.LoadYAML(context.Background(), []byte(yaml))
+		require.NoError(t, err)
 	}
-
-	_, err := spec.LoadYAML(context.Background(), []byte("labels: [team=ops]\nsteps:\n  - id: clean\n    run: \"true\"\n    nodes: web\n"))
-	require.NoError(t, err)
 }
 
 // Each node's child run of a command step finds the step by name among the

@@ -2,17 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { RunDateMode, ViewWorkspaceScope } from '@/api/v1/schema';
+import { RunDateMode } from '@/api/v1/schema';
 import {
   ARTIFACT_PRESET_ALL,
   buildArtifactViewSpec,
   type ArtifactsFilterSet,
 } from '../artifactViews';
-
-const scope = {
-  workspace: '',
-  workspaceScope: ViewWorkspaceScope.all,
-};
 
 function filters(
   overrides: Partial<ArtifactsFilterSet> = {}
@@ -36,8 +31,7 @@ describe('buildArtifactViewSpec', () => {
       'Nightly reports',
       filters({ toDate: undefined }),
       false,
-      false,
-      scope
+      false
     );
 
     expect(spec.toDate).toBe('');
@@ -50,8 +44,7 @@ describe('buildArtifactViewSpec', () => {
       'Nightly reports',
       filters(),
       true,
-      true,
-      scope
+      true
     );
 
     expect(spec).toMatchObject({

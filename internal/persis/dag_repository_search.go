@@ -135,12 +135,8 @@ func (r *DAGRepository) SearchCursor(ctx context.Context, opts DAGSearchOptions)
 			break
 		}
 
-		workspaceName := ""
-		if name, ok := workspace.WorkspaceNameFromLabels(item.Labels); ok {
-			workspaceName = name
-		}
 		result := DAGSearchResult{
-			Name: id, FileName: id, Workspace: workspaceName,
+			Name: id, FileName: id,
 			Matches: window.Matches, HasMoreMatches: window.HasMore,
 		}
 		if window.HasMore {

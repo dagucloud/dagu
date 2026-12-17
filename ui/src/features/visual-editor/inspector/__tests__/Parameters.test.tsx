@@ -382,7 +382,6 @@ describe.skipIf(!realSchema)('ParametersSection connection field', () => {
 
   const connections: EditorConnections = {
     state: 'ready',
-    workspace: 'global',
     list: [
       connectionHint({
         name: 'github',
@@ -445,7 +444,7 @@ describe.skipIf(!realSchema)('ParametersSection connection field', () => {
     const issue: ValidationIssue = {
       severity: ValidationIssueSeverity.warning,
       source: ValidationIssueSource.connection,
-      message: 'connection "gone" is not in workspace "ops"',
+      message: 'connection "gone" is not in project "ops"',
       fieldPath: 'steps[0].with.connection',
     };
     setup(step('gone'), {

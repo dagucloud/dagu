@@ -134,7 +134,6 @@ function wrapper(
         ],
       },
     } as unknown as DAGPageData,
-    workspaceName: null,
     remoteNode: 'edge',
     run,
     refresh: async () => undefined,

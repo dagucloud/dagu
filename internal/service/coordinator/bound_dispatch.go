@@ -127,7 +127,7 @@ func boundWorkerCannotServe(task *dispatch.DispatchTask, record dispatch.WorkerH
 	record = withLegacyConsumers(record)
 	switch {
 	case task.Project != (dispatch.ProjectScope{}) && !record.Projects:
-		return fmt.Sprintf("worker node %q runs %s without projects on, so it cannot take a run of another project; upgrade it to %s and turn projects on",
+		return fmt.Sprintf("worker node %q runs %s without projects, so it cannot take a run of another project; upgrade it to %s",
 			node, daguVersion(record.Version), daguVersion(config.Version)), true
 	case !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, task.ConnectionConsumers):
 		shortfall := connectionShortfall([]dispatch.WorkerHeartbeatRecord{record}, nil, "", task.ConnectionConsumers)

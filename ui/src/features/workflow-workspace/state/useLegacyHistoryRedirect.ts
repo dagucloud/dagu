@@ -3,11 +3,12 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { PROJECT_PARAM, projectLink } from '@/lib/project';
 import type { ApiDAGRunDetails } from '../contracts';
 import { buildWorkspaceUrl, parseWorkspaceUrl } from './workspaceUrl';
 
 const LEGACY_TABS = new Set(['history', 'executions']);
-const CARRY_KEYS = ['remoteNode', 'workspace'] as const;
+const CARRY_KEYS = ['remoteNode'] as const;
 
 /**
  * The run of a legacy History index. The History grid shows the runs oldest
@@ -26,7 +27,7 @@ export function runIdAtHistoryIndex(
 
 /**
  * The workflow URL of a legacy history link, with ?run; remoteNode and
- * workspace stay. A run opens the Run panel on its History tab (?dock), the
+ * project stay. A run opens the Run panel on its History tab (?dock), the
  * grid that the old History page was: the panel reads ?run at mount only,
  * and this link adds it after the mount.
  */
@@ -40,11 +41,12 @@ export function legacyHistoryTarget(
     const value = search.get(key);
     if (value) carried.set(key, value);
   }
-  return buildWorkspaceUrl(fileName, {
+  const url = buildWorkspaceUrl(fileName, {
     ...parseWorkspaceUrl(undefined, carried),
     run: runId,
     dock: runId ? 'history' : null,
   });
+  return projectLink(url, search.get(PROJECT_PARAM)?.trim() || '');
 }
 
 /**

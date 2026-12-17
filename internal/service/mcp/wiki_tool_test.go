@@ -18,22 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A workspace Wiki collection URI lists that workspace's pages alone.
-func TestWorkspaceWikiCollectionResource(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	api, store := newWikiMCPTestAPI(t)
-	require.NoError(t, store.Create(ctx, "operations/guides/deploy", "# Deploy\n"))
-	require.NoError(t, store.Create(ctx, "readme", "# Readme\n"))
-	session := connectTestClient(t, ctx, NewServer(api))
-
-	read, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: "dagu://wiki/operations"})
-	require.NoError(t, err)
-	require.Contains(t, read.Contents[0].Text, "guides/deploy")
-	require.NotContains(t, read.Contents[0].Text, "readme")
-}
-
 func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
 	t.Parallel()
 
@@ -45,17 +29,17 @@ func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
 	templates, err := session.ListResourceTemplates(ctx, nil)
 	require.NoError(t, err)
 	templateURIs := resourceTemplateURIs(templates.ResourceTemplates)
-	require.Contains(t, templateURIs, "dagu://wiki/{workspace}/{path}")
+	require.Contains(t, templateURIs, "dagu://wiki/{project}/{path}")
 
-	const uri = "dagu://wiki/operations/guides%2Fdeploy"
+	const uri = "dagu://wiki/default/operations%2Fguides%2Fdeploy"
 	input, readErr := parseReadResourceURI(uri, false)
 	require.Nil(t, readErr)
 	require.Equal(t, readInput{
-		Target:    readTargetWikiPage,
-		Workspace: "operations",
-		space:     wikiSpace{name: "operations"},
-		Path:      "guides/deploy",
-		URI:       uri,
+		Target:  readTargetWikiPage,
+		Project: "default",
+		space:   wikiSpace{name: "default"},
+		Path:    "operations/guides/deploy",
+		URI:     uri,
 	}, input)
 
 	resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: uri})
@@ -66,7 +50,7 @@ func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
 
 	// Legacy docs URIs stay readable through the read tool's URI mode and
 	// resolve to canonical wiki output.
-	legacy := callTool(t, ctx, session, toolRead, readInput{URI: "dagu://docs/operations/guides%2Fdeploy"})
+	legacy := callTool(t, ctx, session, toolRead, readInput{URI: "dagu://docs/default/operations%2Fguides%2Fdeploy"})
 	require.False(t, legacy.IsError)
 	legacyOutput := structuredMap(t, legacy)
 	require.Equal(t, readTargetWikiPage, legacyOutput["target"])
@@ -87,29 +71,26 @@ func TestReadToolListsReadsAndSearchesWikiPages(t *testing.T) {
 	session := connectTestClient(t, ctx, NewServer(api))
 
 	list := callTool(t, ctx, session, toolRead, readInput{
-		Target:    readTargetWiki,
-		Workspace: defaultWikiWorkspace,
-		Query:     "flat=true&perPage=100",
-		Prefix:    "guides",
+		Target: readTargetWiki,
+		Query:  "flat=true&perPage=100",
+		Prefix: "guides",
 	})
 	require.False(t, list.IsError)
 	require.Contains(t, structuredJSON(t, list), "dagu://wiki/default/guides%2Fdeploy")
 	require.NotContains(t, structuredJSON(t, list), "runbooks")
 
 	read := callTool(t, ctx, session, toolRead, readInput{
-		Target:    readTargetWikiPage,
-		Workspace: defaultWikiWorkspace,
-		Path:      "guides/deploy",
+		Target: readTargetWikiPage,
+		Path:   "guides/deploy",
 	})
 	require.False(t, read.IsError)
 	require.Contains(t, structuredJSON(t, read), "# Deploy")
 
 	search := callTool(t, ctx, session, toolRead, readInput{
-		Target:    readTargetWikiSearch,
-		Workspace: defaultWikiWorkspace,
-		Search:    "needle",
-		Prefix:    "guides",
-		Limit:     1,
+		Target: readTargetWikiSearch,
+		Search: "needle",
+		Prefix: "guides",
+		Limit:  1,
 	})
 	require.False(t, search.IsError)
 	var firstPage struct {
@@ -130,12 +111,11 @@ func TestReadToolListsReadsAndSearchesWikiPages(t *testing.T) {
 	require.NotEmpty(t, firstPage.Data.NextCursor)
 
 	next := callTool(t, ctx, session, toolRead, readInput{
-		Target:    readTargetWikiSearch,
-		Workspace: defaultWikiWorkspace,
-		Search:    "needle",
-		Prefix:    "guides",
-		Cursor:    firstPage.Data.NextCursor,
-		Limit:     1,
+		Target: readTargetWikiSearch,
+		Search: "needle",
+		Prefix: "guides",
+		Cursor: firstPage.Data.NextCursor,
+		Limit:  1,
 	})
 	require.False(t, next.IsError)
 	require.Contains(t, structuredJSON(t, next), "dagu://wiki/default/guides%2Fdeploy")
@@ -187,12 +167,11 @@ func TestChangeToolPreviewsAndAppliesWikiPageUpsert(t *testing.T) {
 	api, store := newWikiMCPTestAPI(t)
 	session := connectTestClient(t, ctx, NewServer(api))
 	input := changeInput{
-		Type:      changeTypeUpsertWikiPage,
-		Workspace: "operations",
-		Path:      "runbooks/restart",
-		Content:   "# Restart",
+		Type:    changeTypeUpsertWikiPage,
+		Path:    "runbooks/restart",
+		Content: "# Restart",
 	}
-	storedPath := "operations/" + input.Path
+	storedPath := input.Path
 
 	preview := callTool(t, ctx, session, toolChange, input)
 	require.False(t, preview.IsError)
@@ -224,10 +203,9 @@ func TestChangeToolRenamesAndDeletesWikiPageDirectories(t *testing.T) {
 	session := connectTestClient(t, ctx, NewServer(api))
 
 	rename := changeInput{
-		Type:      changeTypeRenameWikiPage,
-		Workspace: defaultWikiWorkspace,
-		Path:      "guides",
-		NewPath:   "handbook",
+		Type:    changeTypeRenameWikiPage,
+		Path:    "guides",
+		NewPath: "handbook",
 	}
 	preview := callTool(t, ctx, session, toolChange, rename)
 	require.False(t, preview.IsError)
@@ -244,10 +222,9 @@ func TestChangeToolRenamesAndDeletesWikiPageDirectories(t *testing.T) {
 	require.ErrorIs(t, err, wiki.ErrPageNotFound)
 
 	remove := changeInput{
-		Mode:      changeModeApply,
-		Type:      changeTypeDeleteWikiPage,
-		Workspace: defaultWikiWorkspace,
-		Path:      "handbook",
+		Mode: changeModeApply,
+		Type: changeTypeDeleteWikiPage,
+		Path: "handbook",
 	}
 	deleted := callTool(t, ctx, session, toolChange, remove)
 	require.False(t, deleted.IsError)
@@ -264,28 +241,14 @@ func TestWikiPageUpsertPreviewReportsFileAncestorConflict(t *testing.T) {
 	session := connectTestClient(t, ctx, NewServer(api))
 
 	result := callTool(t, ctx, session, toolChange, changeInput{
-		Type:      changeTypeUpsertWikiPage,
-		Workspace: defaultWikiWorkspace,
-		Path:      "guides/deploy",
-		Content:   "# Deploy",
+		Type:    changeTypeUpsertWikiPage,
+		Path:    "guides/deploy",
+		Content: "# Deploy",
 	})
 	require.True(t, result.IsError)
 	require.Equal(t, changeErrorConflict, structuredMap(t, result)["code"])
 	_, err := store.Get(ctx, "guides")
 	require.NoError(t, err)
-}
-
-func TestLegacyWikiPageChangeAliasRejectsAllWorkspace(t *testing.T) {
-	t.Parallel()
-
-	_, changeErr := parseChangeToolInput(json.RawMessage(`{
-		"type":"delete_doc",
-		"workspace":"all",
-		"path":"guides/deploy"
-	}`), false)
-	require.NotNil(t, changeErr)
-	require.Equal(t, changeErrorInvalidToolInput, changeErr.Code)
-	require.Equal(t, changeFieldWorkspace, changeErr.Field)
 }
 
 func TestWikiPageChangeApplyUsesWikiAPIPermissions(t *testing.T) {
@@ -296,11 +259,10 @@ func TestWikiPageChangeApplyUsesWikiAPIPermissions(t *testing.T) {
 	session := connectTestClient(t, ctx, NewServer(api))
 
 	result := callTool(t, ctx, session, toolChange, changeInput{
-		Mode:      changeModeApply,
-		Type:      changeTypeUpsertWikiPage,
-		Workspace: defaultWikiWorkspace,
-		Path:      "runbooks/restart",
-		Content:   "# Restart",
+		Mode:    changeModeApply,
+		Type:    changeTypeUpsertWikiPage,
+		Path:    "runbooks/restart",
+		Content: "# Restart",
 	})
 	require.True(t, result.IsError)
 	require.Equal(t, changeErrorUnauthorized, structuredMap(t, result)["code"])

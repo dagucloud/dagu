@@ -338,7 +338,6 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 		spec.WithName(request.FileName),
 		spec.WithAllowBuildErrors(),
 		spec.WithoutEval(),
-		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithCalendars(a.calendarSource()),
 	}
 	loadOpts = append(loadOpts, a.dagsDirLoadOptions()...)
@@ -1078,10 +1077,7 @@ func (a *API) ListDAGs(ctx context.Context, request api.ListDAGsRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	resp, err := a.listDAGsDataWithSearchPaths(ctx, persis.DAGListOptions{
 		Paginator:       &pg,
 		Name:            valueOf(request.Params.Name),
@@ -1097,10 +1093,8 @@ func (a *API) ListDAGs(ctx context.Context, request api.ListDAGsRequestObject) (
 	return &resp, nil
 }
 
-func (a *API) GetAllDAGLabels(ctx context.Context, request api.GetAllDAGLabelsRequestObject) (api.GetAllDAGLabelsResponseObject, error) {
-	if filter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace); err != nil {
-		return nil, err
-	} else if filter != nil {
+func (a *API) GetAllDAGLabels(ctx context.Context, _ api.GetAllDAGLabelsRequestObject) (api.GetAllDAGLabelsResponseObject, error) {
+	if filter := a.workspaceFilterForContext(ctx); filter != nil {
 		pg := pagination.NewPaginator(1, int(^uint(0)>>1))
 		result, errs, err := a.dagRepository.List(ctx, persis.DAGListOptions{
 			Paginator:       &pg,
@@ -1136,10 +1130,8 @@ func (a *API) GetAllDAGLabels(ctx context.Context, request api.GetAllDAGLabelsRe
 	}, nil
 }
 
-func (a *API) GetAllDAGTags(ctx context.Context, request api.GetAllDAGTagsRequestObject) (api.GetAllDAGTagsResponseObject, error) {
-	if filter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace); err != nil {
-		return nil, err
-	} else if filter != nil {
+func (a *API) GetAllDAGTags(ctx context.Context, _ api.GetAllDAGTagsRequestObject) (api.GetAllDAGTagsResponseObject, error) {
+	if filter := a.workspaceFilterForContext(ctx); filter != nil {
 		pg := pagination.NewPaginator(1, int(^uint(0)>>1))
 		result, errs, err := a.dagRepository.List(ctx, persis.DAGListOptions{
 			Paginator:       &pg,
@@ -1331,7 +1323,7 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	profileName, err := a.runProfileForDAG(ctx, request.FileName, dagWorkspaceName(dag), request.Body.Profile)
+	profileName, err := a.runProfileForDAG(ctx, request.FileName, request.Body.Profile)
 	if err != nil {
 		return nil, err
 	}
@@ -1489,7 +1481,7 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 	if err != nil {
 		return nil, err
 	}
-	profileName, err := a.runProfileForDAG(ctx, request.FileName, dagWorkspaceName(dag), request.Body.Profile)
+	profileName, err := a.runProfileForDAG(ctx, request.FileName, request.Body.Profile)
 	if err != nil {
 		return nil, err
 	}
@@ -1935,7 +1927,7 @@ func (a *API) dispatchStartToCoordinator(ctx context.Context, dag *ir.DAG, opts 
 		taskOpts = append(taskOpts, executor.WithDates(dates))
 	}
 	taskOpts = append(taskOpts, executor.WithTriggerType(opts.triggerType), executor.WithSkills(ir.SkillEntries(dag)))
-	taskOpts = append(taskOpts, executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace))
+	taskOpts = append(taskOpts, executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig)))
 	if dag.SourceFile != "" {
 		taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile))
 	}
@@ -2211,7 +2203,7 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 	if err != nil {
 		return nil, err
 	}
-	profileName, err := a.runProfileForDAG(ctx, request.FileName, dagWorkspaceName(dag), request.Body.Profile)
+	profileName, err := a.runProfileForDAG(ctx, request.FileName, request.Body.Profile)
 	if err != nil {
 		return nil, err
 	}
@@ -2636,11 +2628,7 @@ func (a *API) buildDAGListOptions(ctx context.Context, queryString string) (pers
 	}
 
 	pg := pagination.NewPaginator(page, perPage)
-	workspaceParam := workspaceParamFromValues(params)
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, workspaceParam)
-	if err != nil {
-		return persis.DAGListOptions{}, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	return persis.DAGListOptions{
 		Paginator:       &pg,
 		Name:            params.Get("name"),
@@ -3024,7 +3012,7 @@ func (a *API) scheduleFires(ctx context.Context, dagName string, dag *ir.DAG) (*
 	var profile string
 	if scan && slices.ContainsFunc(dag.Schedule, func(schedule ir.Schedule) bool { return schedule.Profile != "" }) {
 		var err error
-		profile, err = a.defaultRunProfileName(ctx, dagName, dagWorkspaceName(dag))
+		profile, err = a.defaultRunProfileName(ctx, dagName)
 		if err != nil {
 			// The scheduler starts no run of a DAG whose profile does not resolve.
 			logger.Debug(ctx, "Failed to resolve the default profile of a DAG", slog.String("dag", dagName), tag.Error(err))

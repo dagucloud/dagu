@@ -206,7 +206,7 @@ func TestWebhooksPublicURLAdminOnly(t *testing.T) {
 	f.server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "developer-user",
 		Password: "developer1",
-		Role:     api.UserRoleDeveloper,
+		Role:     new(api.UserRoleDeveloper),
 	}).WithBearerToken(f.token).ExpectStatus(http.StatusCreated).Send(t)
 	var login api.LoginResponse
 	f.server.Client().Post("/api/v1/auth/login", api.LoginRequest{

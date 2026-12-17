@@ -4,6 +4,9 @@
 'use strict';
 
 const element = (id) => document.getElementById(id);
+// The project of Dagu that each install has, whose name a muted workflow
+// goes without.
+const defaultProject = 'default';
 
 function showValue(id, value, placeholder) {
   const field = element(id);
@@ -20,7 +23,7 @@ function showNotifications({
   settings,
   muted,
   mutedWorkflows,
-  mutedWorkspaces,
+  mutedProjects,
 }) {
   const hint = element('notifications-hint');
   const button = element('notifications');
@@ -40,7 +43,7 @@ function showNotifications({
   for (const status of switches) {
     status.checked = !muted.includes(status.dataset.status);
   }
-  showMuted(mutedWorkflows, mutedWorkspaces);
+  showMuted(mutedWorkflows, mutedProjects);
   revealNotifications();
 }
 
@@ -58,12 +61,13 @@ window.addEventListener('dagu:notifications', () => {
   revealNotifications();
 });
 
-// Lists the workflows and workspaces whose notifications are muted, each
-// with a button that unmutes it, on a page with the list. A focused button
+// Lists the workflows and projects whose notifications are muted, each
+// with a button that unmutes it, on a page with the list. A workflow of a
+// project other than the default one names its project. A focused button
 // stays focused when its row is drawn again; when its row is gone, as after
 // an unmute, the focus moves to the row that takes its place, or to the
 // heading of an empty list.
-function showMuted(workflows, workspaces) {
+function showMuted(workflows, projects) {
   const heading = element('muted');
   if (!heading) return;
   const t = desktopText.t;
@@ -71,22 +75,29 @@ function showMuted(workflows, workspaces) {
   const index = shown.indexOf(document.activeElement);
   const focused = shown[index]?.dataset;
   const rows = [
-    ...workflows.map((name) => ({ kind: 'workflow', name })),
-    ...workspaces.map((name) => ({ kind: 'workspace', name })),
-  ].map(({ kind, name }) => {
+    ...workflows.map(({ project, name }) => ({ kind: 'workflow', project, name })),
+    ...projects.map((name) => ({ kind: 'project', project: '', name })),
+  ].map(({ kind, project, name }) => {
+    const inProject = project && project !== defaultProject;
     const title = document.createElement('span');
     title.className = 'muted-name';
     title.textContent = name;
     const hint = document.createElement('span');
     hint.className = 'hint';
-    hint.textContent = t(`notifications.${kind}`);
+    hint.textContent = inProject
+      ? t('notifications.workflowIn', { project })
+      : t(`notifications.${kind}`);
     const label = document.createElement('span');
     label.append(title, hint);
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = t('notify.unmute');
-    button.setAttribute('aria-label', t('notifications.unmuteName', { name }));
+    button.setAttribute(
+      'aria-label',
+      t('notifications.unmuteName', { name: inProject ? `${name} (${project})` : name }),
+    );
     button.dataset.unmute = kind;
+    button.dataset.project = project;
     button.dataset.name = name;
     const row = document.createElement('div');
     row.className = 'row muted-row';
@@ -102,7 +113,9 @@ function showMuted(workflows, workspaces) {
   const buttons = rows.map((row) => row.lastChild);
   const again =
     buttons.find(({ dataset }) =>
-      dataset.unmute === focused.unmute && dataset.name === focused.name
+      dataset.unmute === focused.unmute &&
+      dataset.project === focused.project &&
+      dataset.name === focused.name
     ) ??
     buttons[Math.min(index, buttons.length - 1)] ??
     heading.querySelector('h3');

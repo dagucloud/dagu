@@ -5,10 +5,6 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
-import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useSSE } from '@/hooks/useSSE';
 import { applyEdit } from '@/features/visual-editor/doc';
@@ -41,23 +37,14 @@ const tracker = {
   account: 'ops@example.com',
 };
 
-function renderConnections(
-  remoteNode: string,
-  spec: string,
-  options: { workspace?: string; projects?: boolean } = {}
-) {
+function renderConnections(remoteNode: string, spec: string) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>
-      <ProjectContext.Provider
-        value={{ enabled: options.projects ?? false } as ProjectContextValue}
-      >
-        {children}
-      </ProjectContext.Provider>
+      {children}
     </ConfigContext.Provider>
   );
   return renderHook(
-    (props: { spec: string }) =>
-      useEditorConnections(options.workspace ?? '', remoteNode, props.spec),
+    (props: { spec: string }) => useEditorConnections(remoteNode, props.spec),
     { wrapper, initialProps: { spec } }
   );
 }
@@ -82,25 +69,20 @@ beforeEach(() => {
 describe('useEditorConnections', () => {
   // The model choices depend on the saved DAG and on the connections: a
   // change of either gives a new revision, in the render that shows it, and
-  // a text edit does not. The server reads them for the saved DAG's owner.
+  // a text edit does not. The server reads them from the DAG's project.
   it('names the saved DAG with a revision of its model choices', () => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>
-        <ProjectContext.Provider
-          value={{ enabled: false } as ProjectContextValue}
-        >
-          {children}
-        </ProjectContext.Provider>
+        {children}
       </ConfigContext.Provider>
     );
     const { result, rerender } = renderHook(
-      (props: { spec: string; saved: string; workspace: string }) =>
-        useEditorConnections(props.workspace, 'local', props.spec, {
+      (props: { spec: string; saved: string }) =>
+        useEditorConnections('local', props.spec, {
           name: 'demo',
           spec: props.saved,
-          workspace: 'ops',
         }),
-      { wrapper, initialProps: { spec: 'a', saved: 'a', workspace: 'ops' } }
+      { wrapper, initialProps: { spec: 'a', saved: 'a' } }
     );
     const choices = () =>
       result.current.state === 'ready'
@@ -109,23 +91,18 @@ describe('useEditorConnections', () => {
     const first = choices()[1] as number;
     expect(choices()[0]).toBe('demo');
 
-    rerender({ spec: 'ab', saved: 'a', workspace: 'ops' });
+    rerender({ spec: 'ab', saved: 'a' });
     expect(choices()).toEqual(['demo', first]);
 
-    rerender({ spec: 'ab', saved: 'ab', workspace: 'ops' });
+    rerender({ spec: 'ab', saved: 'ab' });
     expect(choices()).toEqual(['demo', first + 1]);
 
     useQueryMock.mockReturnValue({
       data: { connections: [{ ...tracker, status: 'connected' }] },
       mutate,
     });
-    rerender({ spec: 'ab', saved: 'ab', workspace: 'ops' });
+    rerender({ spec: 'ab', saved: 'ab' });
     expect(choices()).toEqual(['demo', first + 2]);
-
-    // A draft of another workspace lists connections that the saved DAG's
-    // choices do not cover.
-    rerender({ spec: 'ab', saved: 'ab', workspace: 'dev' });
-    expect(choices()[0]).toBeUndefined();
   });
 
   // This server does not serve a remote node's connections: a request would
@@ -143,18 +120,15 @@ describe('useEditorConnections', () => {
 
     const [path, init, options] = lastQuery();
     expect(path).toBe('/connections');
-    expect(init).toEqual({
-      params: { query: { workspace: 'global', remoteNode: 'local' } },
-    });
+    expect(init).toEqual({ params: { query: { remoteNode: 'local' } } });
     expect(options).toMatchObject({ shouldRetryOnError: false });
   });
 
   it('gives each connection as the server lists it', () => {
-    const { result } = renderConnections('local', '', { workspace: 'ops' });
+    const { result } = renderConnections('local', '');
 
     expect(result.current).toEqual({
       state: 'ready',
-      workspace: 'ops',
       list: [{ ...tracker, tools: { state: 'unread' } }],
       readFailed: false,
       refresh: expect.any(Function),
@@ -189,20 +163,6 @@ describe('useEditorConnections', () => {
       state: 'failed',
       refresh: expect.any(Function),
     });
-  });
-
-  // A project owns the connections of its DAGs: the API refuses a
-  // workspace for them, so a DAG's workspace label must not reach it.
-  it('reads the project connections for a DAG with a workspace label', () => {
-    const { result } = renderConnections('local', '', {
-      workspace: 'ops',
-      projects: true,
-    });
-
-    expect(lastQuery()[1]).toEqual({
-      params: { query: { workspace: 'global', remoteNode: 'local' } },
-    });
-    expect(result.current).toMatchObject({ workspace: 'global' });
   });
 
   it.each([

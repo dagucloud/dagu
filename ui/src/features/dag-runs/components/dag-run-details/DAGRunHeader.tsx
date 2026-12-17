@@ -3,9 +3,10 @@
 
 import { Check, FileText, Link2, Workflow } from 'lucide-react';
 import React, { useEffect } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { components, Status } from '../../../../api/v1/schema';
 import { useConfig } from '../../../../contexts/ConfigContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import StatusChip from '@/components/ui/status-chip';
@@ -18,6 +19,7 @@ import {
   buildDAGRunPageURL,
   rootRunFileName,
 } from '../../lib/dagRunUrls';
+import { projectLink } from '@/lib/project';
 import { runStatusText } from '@/lib/status-utils';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -37,8 +39,9 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
   const { ts } = useI18n();
   const navigate = useNavigate();
   const remoteNode = useRemoteNode();
-  // The workspace scope of this page follows every link out of it.
-  const workspace = useSearchParams()[0].get('workspace') || undefined;
+  // Every link out of this page names its project, so that a new tab or a
+  // copied link opens the run there.
+  const project = useRequestProject();
   const config = useConfig();
   // Announces whichever copy happened last, even while the other's feedback
   // is still showing; the announcement ends with the check mark, after 2 s.
@@ -63,27 +66,31 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
     : dagRun.sourceFileName;
   const copyRunLink = () => {
     const basePrefix = config.basePath === '/' ? '' : (config.basePath ?? '');
-    const runPath = buildDAGRunPageURL({
-      rootDAGRunName: dagRun.rootDAGRunName,
-      rootDAGRunId: dagRun.rootDAGRunId,
-      fileName: rootFileName,
-      remoteNode,
-      workspace,
-      subDAGRunId: isSubRun ? dagRun.dagRunId : undefined,
-    });
+    const runPath = projectLink(
+      buildDAGRunPageURL({
+        rootDAGRunName: dagRun.rootDAGRunName,
+        rootDAGRunId: dagRun.rootDAGRunId,
+        fileName: rootFileName,
+        remoteNode,
+        subDAGRunId: isSubRun ? dagRun.dagRunId : undefined,
+      }),
+      project
+    );
     void copyLink(`${window.location.origin}${basePrefix}${runPath}`);
   };
 
   const handleRootDAGRunClick = (e: React.MouseEvent) => {
     e.preventDefault();
     navigate(
-      buildDAGRunPageURL({
-        rootDAGRunName: dagRun.rootDAGRunName,
-        rootDAGRunId: dagRun.rootDAGRunId,
-        fileName: rootFileName,
-        remoteNode,
-        workspace,
-      })
+      projectLink(
+        buildDAGRunPageURL({
+          rootDAGRunName: dagRun.rootDAGRunName,
+          rootDAGRunId: dagRun.rootDAGRunId,
+          fileName: rootFileName,
+          remoteNode,
+        }),
+        project
+      )
     );
   };
 
@@ -91,14 +98,16 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
     e.preventDefault();
     if (dagRun.parentDAGRunId) {
       navigate(
-        buildDAGRunPageURL({
-          rootDAGRunName: dagRun.rootDAGRunName,
-          rootDAGRunId: dagRun.rootDAGRunId,
-          fileName: rootFileName,
-          remoteNode,
-          workspace,
-          subDAGRunId: dagRun.parentDAGRunId,
-        })
+        projectLink(
+          buildDAGRunPageURL({
+            rootDAGRunName: dagRun.rootDAGRunName,
+            rootDAGRunId: dagRun.rootDAGRunId,
+            fileName: rootFileName,
+            remoteNode,
+            subDAGRunId: dagRun.parentDAGRunId,
+          }),
+          project
+        )
       );
     }
   };
@@ -142,13 +151,15 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
   // The workspace selects root runs only; a sub-run has no ?run there.
   const showInWorkflowURL =
     dagRun.sourceFileName && dagRun.dagRunId === dagRun.rootDAGRunId
-      ? buildDAGPageURL({
-          fileName: dagRun.sourceFileName,
-          remoteNode,
-          workspace,
-          run: dagRun.dagRunId,
-          runName: dagRun.name,
-        })
+      ? projectLink(
+          buildDAGPageURL({
+            fileName: dagRun.sourceFileName,
+            remoteNode,
+            run: dagRun.dagRunId,
+            runName: dagRun.name,
+          }),
+          project
+        )
       : null;
 
   const started = dagRun.status != Status.NotStarted;
@@ -165,13 +176,15 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
               <I18nText text={'Root:'} />
             </span>
             <a
-              href={buildDAGRunPageURL({
-                rootDAGRunName: dagRun.rootDAGRunName,
-                rootDAGRunId: dagRun.rootDAGRunId,
-                fileName: rootFileName,
-                remoteNode,
-                workspace,
-              })}
+              href={projectLink(
+                buildDAGRunPageURL({
+                  rootDAGRunName: dagRun.rootDAGRunName,
+                  rootDAGRunId: dagRun.rootDAGRunId,
+                  fileName: rootFileName,
+                  remoteNode,
+                }),
+                project
+              )}
               onClick={handleRootDAGRunClick}
               className="text-primary hover:text-primary hover:underline transition-colors font-medium"
             >
@@ -192,14 +205,16 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
           dagRun.parentDAGRunName !== dagRun.name && (
             <>
               <a
-                href={buildDAGRunPageURL({
-                  rootDAGRunName: dagRun.rootDAGRunName,
-                  rootDAGRunId: dagRun.rootDAGRunId,
-                  fileName: rootFileName,
-                  remoteNode,
-                  workspace,
-                  subDAGRunId: dagRun.parentDAGRunId,
-                })}
+                href={projectLink(
+                  buildDAGRunPageURL({
+                    rootDAGRunName: dagRun.rootDAGRunName,
+                    rootDAGRunId: dagRun.rootDAGRunId,
+                    fileName: rootFileName,
+                    remoteNode,
+                    subDAGRunId: dagRun.parentDAGRunId,
+                  }),
+                  project
+                )}
                 onClick={handleParentDAGRunClick}
                 className="text-primary hover:text-primary hover:underline transition-colors font-medium"
               >
@@ -232,11 +247,13 @@ const DAGRunHeader: React.FC<DAGRunHeaderProps> = ({
           </button>
           {dagRun.sourceFileName && (
             <Link
-              to={buildDAGPageURL({
-                fileName: dagRun.sourceFileName,
-                remoteNode,
-                workspace,
-              })}
+              to={projectLink(
+                buildDAGPageURL({
+                  fileName: dagRun.sourceFileName,
+                  remoteNode,
+                }),
+                project
+              )}
               className={iconButton}
               title={ts('View workflow definition')}
               aria-label={ts('View workflow definition')}

@@ -4,11 +4,10 @@
 import { useMemo } from 'react';
 import {
   useCanExecute,
-  useCanExecuteForWorkspace,
   useCanManageNotifications,
   useCanManageProfiles,
   useCanManageWebhooks,
-  useCanWriteForWorkspace,
+  useCanWrite,
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useWorkspaceData } from './context';
@@ -16,20 +15,16 @@ import type { WorkspacePermissions } from './types';
 
 /** The gates of the actions of a workflow, as the server checks them. */
 export function useWorkspacePermissions(): WorkspacePermissions {
-  const { workspaceName, remoteNode, standaloneRun } = useWorkspaceData(
+  const { remoteNode, standaloneRun } = useWorkspaceData(
     'useWorkspacePermissions'
   );
   // A run without its workflow file can be retried or stopped, but nothing
   // that writes the file or its settings applies to it.
   const fileWritable = !standaloneRun;
-  const canWrite = useCanWriteForWorkspace(workspaceName) && fileWritable;
+  const canWrite = useCanWrite() && fileWritable;
   const canExecute = useCanExecute();
-  // A run without its workflow file belongs to the workspace it ran in.
-  const canExecuteForWorkspace = useCanExecuteForWorkspace(
-    standaloneRun ? standaloneRun.workspace : workspaceName
-  );
-  // The server lets the operator role where the workflow belongs run it.
-  const canRunDags = canExecuteForWorkspace;
+  // The server lets the operator role in the project run the workflow.
+  const canRunDags = canExecute;
   const isAdmin = useIsAdmin();
   const canManageProfiles = useCanManageProfiles() && fileWritable;
   // The gate reads the local server only. A remote node can refuse the
@@ -42,7 +37,6 @@ export function useWorkspacePermissions(): WorkspacePermissions {
       canWrite,
       canRunDags,
       canExecute,
-      canExecuteForWorkspace,
       isAdmin,
       canManageProfiles,
       canManageWebhooks,
@@ -52,7 +46,6 @@ export function useWorkspacePermissions(): WorkspacePermissions {
       canWrite,
       canRunDags,
       canExecute,
-      canExecuteForWorkspace,
       isAdmin,
       canManageProfiles,
       canManageWebhooks,

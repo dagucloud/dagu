@@ -13,11 +13,7 @@ function renderChips(
   { url = '/dags/etl', remoteNode }: { url?: string; remoteNode?: string } = {}
 ) {
   const element = (
-    <LabelChips
-      fileName="etl"
-      dag={{ name: 'etl', ...dag } as ApiDAGDetails}
-      workspaceName={null}
-    />
+    <LabelChips fileName="etl" dag={{ name: 'etl', ...dag } as ApiDAGDetails} />
   );
   return render(
     <MemoryRouter initialEntries={[url]}>

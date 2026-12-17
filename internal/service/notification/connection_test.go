@@ -22,11 +22,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 )
 
-// An app's event reaches the routes of each workspace with a connection on
-// the app, and a channel that several of those routes reach gets one
-// plain-text message, whatever template the channel sets. Each channel
-// learns only the connections of the workspaces that route to it, and a
-// route saved without events receives no connection event.
+// An app's event reaches each channel that the project's routes send
+// connection events to as one plain-text message, whatever template the
+// channel sets, listing the app's connections in every project. A route
+// saved without events receives no connection event.
 func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 	t.Parallel()
 
@@ -46,6 +45,12 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 		Type:    notificationmodel.ProviderWebhook,
 		Enabled: true,
 		Webhook: &notificationmodel.WebhookTarget{URL: "https://93.184.216.34/hook"},
+	}, {
+		ID:      "quiet-hook",
+		Name:    "Quiet webhook",
+		Type:    notificationmodel.ProviderWebhook,
+		Enabled: true,
+		Webhook: &notificationmodel.WebhookTarget{URL: "https://93.184.216.34/quiet"},
 	}} {
 		normalized, err := notificationmodel.NormalizeChannel(channel, "tester")
 		require.NoError(t, err)
@@ -68,25 +73,16 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 		})}),
 	)
 	connectionEvents := []eventstore.EventType{eventstore.TypeConnectionNeedsAttention, eventstore.TypeConnectionRestored}
-	saveRoutes := func(workspace string, routes ...notificationmodel.Route) {
-		_, err := svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-			Scope:     notificationmodel.RouteScopeWorkspace,
-			Workspace: workspace,
-			Enabled:   true,
-			Routes:    routes,
-		}, "tester")
-		require.NoError(t, err)
-	}
-	saveRoutes("ops",
-		notificationmodel.Route{ID: "ops-shared", ChannelID: "shared", Enabled: true, Events: connectionEvents},
-		notificationmodel.Route{ID: "ops-hook", ChannelID: "ops-hook", Enabled: true, Events: connectionEvents},
-	)
-	saveRoutes("dev",
-		notificationmodel.Route{ID: "dev-shared", ChannelID: "shared", Enabled: true, Events: connectionEvents},
-	)
-	saveRoutes("qa",
-		notificationmodel.Route{ID: "qa-hook", ChannelID: "ops-hook", Enabled: true},
-	)
+	_, err := svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
+		Scope:   notificationmodel.RouteScopeGlobal,
+		Enabled: true,
+		Routes: []notificationmodel.Route{
+			{ID: "shared", ChannelID: "shared", Enabled: true, Events: connectionEvents},
+			{ID: "hook", ChannelID: "ops-hook", Enabled: true, Events: connectionEvents},
+			{ID: "quiet", ChannelID: "quiet-hook", Enabled: true},
+		},
+	}, "tester")
+	require.NoError(t, err)
 
 	event := chatbridge.NotificationEvent{
 		Key:  "connection_1",
@@ -95,9 +91,9 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 			AppID:   "app-1",
 			AppName: "Google",
 			Connections: []eventstore.ConnectionName{
-				{Workspace: "ops", Name: "work-google"},
-				{Workspace: "dev", Name: "calendar"},
-				{Workspace: "qa", Name: "tests"},
+				{Project: "ops", Name: "work-google"},
+				{Project: "dev", Name: "calendar"},
+				{Project: "qa", Name: "tests"},
 			},
 			Status: "invalid",
 			Reason: "invalid_client",
@@ -106,8 +102,8 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 	}
 	destinations := svc.NotificationDestinationsForEvent(event)
 	assert.ElementsMatch(t, []string{
-		routeDestinationID(notificationmodel.RouteScopeWorkspace, "dev", "dev-shared"),
-		routeDestinationID(notificationmodel.RouteScopeWorkspace, "ops", "ops-hook"),
+		routeDestinationID(notificationmodel.RouteScopeGlobal, "", "shared"),
+		routeDestinationID(notificationmodel.RouteScopeGlobal, "", "hook"),
 	}, destinations)
 	batch := chatbridge.NotificationBatch{Class: chatbridge.NotificationClassUrgent, Events: []chatbridge.NotificationEvent{event}}
 	for _, destination := range destinations {
@@ -120,7 +116,7 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 	require.Len(t, requests["/slack"], 1)
 	var slack map[string]string
 	require.NoError(t, json.Unmarshal([]byte(requests["/slack"][0]), &slack))
-	assert.Equal(t, `OAuth app "Google" was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: work-google (ops), calendar (dev).
+	assert.Equal(t, `OAuth app "Google" was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: work-google (ops), calendar (dev), tests (qa).
 Reason: invalid_client
 Fix it: https://dagu.example.com/connections
 `, slack["text"])
@@ -131,7 +127,7 @@ Fix it: https://dagu.example.com/connections
 		Events  []map[string]any `json:"events"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(requests["/hook"][0]), &hook))
-	assert.Equal(t, `OAuth app "Google" was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: work-google (ops).
+	assert.Equal(t, `OAuth app "Google" was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: work-google (ops), calendar (dev), tests (qa).
 Reason: invalid_client
 Fix it: https://dagu.example.com/connections
 `, hook.Message)
@@ -197,10 +193,10 @@ func TestConnectionEventsOldestFirst(t *testing.T) {
 	assert.Equal(t, "Connection work is connected again.\n", texts[1])
 }
 
-// The notification connection's events go through the global routes to
-// every channel but email, which signs in through that connection, and
-// point at the notification settings. A connection of DAGs without a
-// workspace label, which also uses the global routes, still reaches email.
+// The notification connection's events go through the default project's
+// routes to every channel but email, which signs in through that
+// connection, and point at the notification settings. A connection of the
+// default project still reaches email.
 func TestNotificationConnectionEvent(t *testing.T) {
 	t.Parallel()
 
@@ -247,7 +243,7 @@ func TestNotificationConnectionEvent(t *testing.T) {
 	slack := routeDestinationID(notificationmodel.RouteScopeGlobal, "", "slack")
 	email := routeDestinationID(notificationmodel.RouteScopeGlobal, "", "email")
 	assert.Equal(t, []string{slack}, svc.NotificationDestinationsForEvent(notification))
-	assert.ElementsMatch(t, []string{slack, email}, svc.NotificationDestinationsForEvent(event(eventstore.ConnectionName{Name: "shared"})))
+	assert.ElementsMatch(t, []string{slack, email}, svc.NotificationDestinationsForEvent(event(eventstore.ConnectionName{Project: "default", Name: "shared"})))
 
 	batch := chatbridge.NotificationBatch{Class: chatbridge.NotificationClassUrgent, Events: []chatbridge.NotificationEvent{notification}}
 	require.True(t, svc.FlushNotificationBatch(context.Background(), slack, batch, false))
@@ -290,9 +286,8 @@ func TestRunFailureSkippedForBrokenConnection(t *testing.T) {
 	svc := New(store, nil)
 	needsAttention := []eventstore.EventType{eventstore.TypeConnectionNeedsAttention}
 	_, err = svc.SaveRouteSet(ctx, &notificationmodel.RouteSet{
-		Scope:     notificationmodel.RouteScopeWorkspace,
-		Workspace: "ops",
-		Enabled:   true,
+		Scope:   notificationmodel.RouteScopeGlobal,
+		Enabled: true,
 		Routes: []notificationmodel.Route{
 			{ID: "attention", ChannelID: "attention", Enabled: true, Events: append(slices.Clone(failed), needsAttention...)},
 			{ID: "runs-only", ChannelID: "runs-only", Enabled: true, Events: failed},
@@ -307,7 +302,7 @@ func TestRunFailureSkippedForBrokenConnection(t *testing.T) {
 			Connection: &ir.NodeConnection{Name: "work-google", Failure: failure},
 		}
 	}
-	route := func(id string) string { return routeDestinationID(notificationmodel.RouteScopeWorkspace, "ops", id) }
+	route := func(id string) string { return routeDestinationID(notificationmodel.RouteScopeGlobal, "", id) }
 	subscription := func(id string) string { return channelDestinationID("subscribed-dag", id) }
 	tests := []struct {
 		name  string
@@ -357,7 +352,7 @@ func TestRunFailureSkippedForBrokenConnection(t *testing.T) {
 				Type: eventstore.TypeDAGRunFailed,
 				Status: &ir.DAGRunStatus{
 					Name: tt.dag, DAGRunID: "run-1", AttemptID: "attempt-1",
-					Labels: []string{"workspace=ops"}, Status: ir.Failed, Nodes: tt.nodes,
+					Status: ir.Failed, Nodes: tt.nodes,
 				},
 				ObservedAt: time.Now(),
 			}
@@ -369,13 +364,12 @@ func TestRunFailureSkippedForBrokenConnection(t *testing.T) {
 func TestConnectionText(t *testing.T) {
 	t.Parallel()
 
-	ops := []eventstore.ConnectionName{{Workspace: "ops", Name: "work-google"}}
+	ops := []eventstore.ConnectionName{{Project: "ops", Name: "work-google"}}
 	tests := []struct {
 		name      string
 		eventType eventstore.EventType
 		change    eventstore.ConnectionChange
 		publicURL string
-		projects  bool
 		want      string
 	}{{
 		name:      "NeedsReconnect",
@@ -384,36 +378,14 @@ func TestConnectionText(t *testing.T) {
 		publicURL: "https://dagu.example.com/base/",
 		want: `Connection work-google (ops) needs to be reconnected.
 Reason: invalid_grant: Token has been expired or revoked.
-Reconnect: https://dagu.example.com/base/connections/work-google?workspace=ops`,
+Reconnect: https://dagu.example.com/base/connections/work-google?project=ops`,
 	}, {
 		name:      "NoPublicURL",
 		eventType: eventstore.TypeConnectionNeedsAttention,
 		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", Reason: "invalid_grant"},
 		want: `Connection work-google (ops) needs to be reconnected.
 Reason: invalid_grant
-Reconnect it on the Connections page, or run: dagu connection reconnect work-google --workspace ops`,
-	}, {
-		// While projects are on, a connection event names the project.
-		name:      "InProject",
-		eventType: eventstore.TypeConnectionNeedsAttention,
-		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
-		publicURL: "https://dagu.example.com",
-		projects:  true,
-		want: `Connection work-google (ops) needs to be reconnected.
-Reconnect: https://dagu.example.com/connections/work-google?project=ops`,
-	}, {
-		name:      "InProjectNoPublicURL",
-		eventType: eventstore.TypeConnectionNeedsAttention,
-		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
-		projects:  true,
-		want: `Connection work-google (ops) needs to be reconnected.
 Reconnect it on the Connections page, or run: dagu connection reconnect work-google --project ops`,
-	}, {
-		name:      "GlobalNoPublicURL",
-		eventType: eventstore.TypeConnectionNeedsAttention,
-		change:    eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Name: "shared"}}, Status: "needs_reconnect"},
-		want: `Connection shared needs to be reconnected.
-Reconnect it on the Connections page, or run: dagu connection reconnect shared`,
 	}, {
 		name:      "KeyRejected",
 		eventType: eventstore.TypeConnectionNeedsAttention,
@@ -421,7 +393,7 @@ Reconnect it on the Connections page, or run: dagu connection reconnect shared`,
 		publicURL: "https://dagu.example.com",
 		want: `Connection work-google (ops): Key rejected. Its model steps fail until a manager rotates the key.
 Reason: the provider rejected the key (401)
-Rotate the key: https://dagu.example.com/connections/work-google?workspace=ops`,
+Rotate the key: https://dagu.example.com/connections/work-google?project=ops`,
 	}, {
 		name:      "KeyRejectedNoPublicURL",
 		eventType: eventstore.TypeConnectionNeedsAttention,
@@ -435,7 +407,7 @@ Rotate the key on the Connections page.`,
 		publicURL: "https://dagu.example.com",
 		want: `Connection work-google (ops): Credential rejected. Its MCP steps fail until a manager rotates the credentials.
 Reason: the server rejected the credential (401)
-Rotate the credentials: https://dagu.example.com/connections/work-google?workspace=ops`,
+Rotate the credentials: https://dagu.example.com/connections/work-google?project=ops`,
 	}, {
 		name:      "CredentialRejectedNoPublicURL",
 		eventType: eventstore.TypeConnectionNeedsAttention,
@@ -459,7 +431,8 @@ Rotate the credentials on the Connections page.`,
 			t.Parallel()
 			change := tt.change
 			event := chatbridge.NotificationEvent{Type: tt.eventType, Connection: &change}
-			assert.Equal(t, tt.want, connectionText(event, runLinks{publicURL: tt.publicURL, projects: tt.projects}))
+			assert.Equal(t, tt.want, connectionText(event, runLinks{publicURL: tt.publicURL}))
+
 		})
 	}
 }

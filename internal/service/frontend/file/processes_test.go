@@ -31,33 +31,24 @@ const sharedDAG = "etl"
 
 // Each process opens the default project's stores on its own, and they
 // agree: what the server writes, the scheduler, runs, and workers read, and
-// the server reads the run events that runs write. With projects off, the
-// default project's state stays where v2 keeps it; with projects on, it is
-// in the project's state directory.
+// the server reads the run events that runs write. The default project's
+// state is in the project's state directory.
 func TestStoresShareDefaultProject(t *testing.T) {
 	// Without a key in the environment, each process reads the key file
 	// in paths.data_dir, so decrypting what another wrote shows they share
 	// it.
 	t.Setenv("DAGU_ENCRYPTION_KEY", "")
-	for _, projectsOn := range []bool{false, true} {
-		t.Run(map[bool]string{false: "Off", true: "On"}[projectsOn], func(t *testing.T) {
-			cfg := sharedStoresConfig(t, projectsOn)
-			assertProcessesAgree(t, cfg)
+	cfg := sharedStoresConfig(t)
+	assertProcessesAgree(t, cfg)
 
-			state, events := cfg.Paths.DataDir, cfg.Paths.EventStoreDir
-			if projectsOn {
-				state = filepath.Join(cfg.Paths.DataDir, "projects", project.DefaultName, "state")
-				events = filepath.Join(state, "events")
-			}
-			assertState(t, filemonitor.NewStateStore(filepath.Join(state, "notifications", "monitor-state.json")).Load, `"notified"`)
-			assertState(t, filemonitor.NewStateStore(filepath.Join(state, "incidents", "monitor-state.json")).Load, `"opened"`)
-			stored, err := fileeventstore.New(events)
-			require.NoError(t, err)
-			result, err := stored.Query(t.Context(), eventstore.QueryFilter{DAGName: sharedDAG})
-			require.NoError(t, err)
-			assert.Len(t, result.Entries, 1)
-		})
-	}
+	state := filepath.Join(cfg.Paths.DataDir, "projects", project.DefaultName, "state")
+	assertState(t, filemonitor.NewStateStore(filepath.Join(state, "notifications", "monitor-state.json")).Load, `"notified"`)
+	assertState(t, filemonitor.NewStateStore(filepath.Join(state, "incidents", "monitor-state.json")).Load, `"opened"`)
+	stored, err := fileeventstore.New(filepath.Join(state, "events"))
+	require.NoError(t, err)
+	result, err := stored.Query(t.Context(), eventstore.QueryFilter{DAGName: sharedDAG})
+	require.NoError(t, err)
+	assert.Len(t, result.Entries, 1)
 }
 
 // assertProcessesAgree writes the default project's settings and state
@@ -136,11 +127,11 @@ func assertProcessesAgree(t *testing.T, cfg *config.Config) {
 // sharedStoresConfig sets apart every path that places a store of the
 // default project, as an operator may, so a process that ignores the
 // bundle's paths shows.
-func sharedStoresConfig(t *testing.T, projectsOn bool) *config.Config {
+func sharedStoresConfig(t *testing.T) *config.Config {
 	t.Helper()
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
-	cfg := &config.Config{ProjectsEnabled: projectsOn}
+	cfg := &config.Config{}
 	cfg.Core.SkipExamples = true
 	cfg.EventStore.Enabled = true
 	cfg.Server.Auth.Mode = config.AuthModeNone

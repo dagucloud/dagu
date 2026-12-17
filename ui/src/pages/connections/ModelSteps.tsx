@@ -48,7 +48,6 @@ const AUTH_LABELS: Record<ModelAuth, string> = {
  * key may also be a shared key, and share shows where Share attaches it.
  */
 export function ModelConnectionStep({
-  workspace,
   name,
   nameValid,
   taken,
@@ -60,7 +59,6 @@ export function ModelConnectionStep({
   onKeyEntered,
   share,
 }: {
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -105,7 +103,6 @@ export function ModelConnectionStep({
   return (
     <div className="space-y-3">
       <NameField
-        workspace={workspace}
         name={name}
         nameValid={nameValid}
         taken={taken}
@@ -286,7 +283,7 @@ export function ModelConnectionStep({
                     grant: SHARED_KEY,
                     label: ts('Shared key'),
                     description: ts(
-                      'One key that several projects or workspaces use: each one you share it with gets a connection of this name.'
+                      'One key that several projects use: each one you share it with gets a connection of this name.'
                     ),
                   },
                 ]

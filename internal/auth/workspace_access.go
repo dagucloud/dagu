@@ -11,8 +11,9 @@ import (
 )
 
 var (
-	// ErrInvalidWorkspaceAccess is returned when workspace grants are malformed.
-	ErrInvalidWorkspaceAccess = errors.New("invalid workspace access")
+	// ErrInvalidWorkspaceAccess is returned when the access of an account is
+	// malformed.
+	ErrInvalidWorkspaceAccess = errors.New("invalid access")
 )
 
 // WorkspaceGrant assigns a role for one workspace.
@@ -135,10 +136,10 @@ func ValidateWorkspaceAccess(globalRole Role, access *WorkspaceAccess, workspace
 	}
 
 	if globalRole != RoleViewer {
-		return fmt.Errorf("%w: scoped workspace access requires global role viewer", ErrInvalidWorkspaceAccess)
+		return fmt.Errorf("%w: an account without server-wide access has the role viewer, and its grants give its roles", ErrInvalidWorkspaceAccess)
 	}
 	if len(normalized.Grants) == 0 {
-		return fmt.Errorf("%w: scoped workspace access requires at least one workspace grant", ErrInvalidWorkspaceAccess)
+		return fmt.Errorf("%w: an account needs a server-wide role or a role in at least one project", ErrInvalidWorkspaceAccess)
 	}
 
 	seen := make(map[string]struct{}, len(normalized.Grants))

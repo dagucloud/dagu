@@ -12,11 +12,7 @@ import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 
 type Props = {
-  onDeleteWikiPage?: (
-    wikiPagePath: string,
-    title: string,
-    workspace?: string | null
-  ) => void;
+  onDeleteWikiPage?: (wikiPagePath: string, title: string) => void;
   toolbar?: React.ReactNode;
   onContentChange?: (content: string | null) => void;
 };
@@ -152,15 +148,10 @@ function WikiPageTabEditorPanel({
             <WikiPageEditor
               tabId={activeTab.id}
               wikiPagePath={activeTab.wikiPagePath}
-              workspace={activeTab.workspace}
               onDeleteWikiPage={
                 onDeleteWikiPage
                   ? () =>
-                      onDeleteWikiPage(
-                        activeTab.wikiPagePath,
-                        activeTab.title,
-                        activeTab.workspace
-                      )
+                      onDeleteWikiPage(activeTab.wikiPagePath, activeTab.title)
                   : undefined
               }
               onContentChange={onContentChange}

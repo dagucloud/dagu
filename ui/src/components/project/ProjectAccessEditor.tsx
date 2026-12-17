@@ -16,9 +16,8 @@ import { useI18n } from '@/i18n/I18nProvider';
 import type { Project } from '@/lib/project';
 
 type ProjectGrant = components['schemas']['ProjectGrant'];
-type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 
-/** The roles of a user or API key while projects are on. */
+/** The roles of a user or API key in projects. */
 export type ProjectAccess = {
   /** The role in every project, or null for roles in single projects only. */
   role: UserRole | null;
@@ -45,24 +44,22 @@ function sortGrants(grants: ProjectGrant[]): ProjectGrant[] {
 }
 
 /**
- * The project access of a user or key as the API returns it. A key limited
- * to no workspace has no server-wide role.
+ * The project access of a user or key as the API returns it, which leaves
+ * the role out when there is no server-wide role.
  */
 export function projectAccessOf(
-  role: UserRole,
-  workspaceAccess?: WorkspaceAccess,
+  role?: UserRole,
   projectGrants?: ProjectGrant[]
 ): ProjectAccess {
-  const serverWide = !workspaceAccess || workspaceAccess.all;
   return {
-    role: serverWide ? role : null,
+    role: role ?? null,
     grants: sortGrants(projectGrants ?? []),
   };
 }
 
 type AccessFields = {
   role?: UserRole;
-  workspaceAccess?: WorkspaceAccess;
+  clearRole?: boolean;
   projectGrants?: ProjectGrant[];
 };
 
@@ -73,24 +70,21 @@ function sameGrants(a: ProjectGrant[], b: ProjectGrant[]): boolean {
 /**
  * The fields of a create or update request that carry access, given the
  * access saved before for an update. Fields the edit leaves as saved are
- * left out, so a change made in the meantime stays, and so do the workspace
- * grants, which the editor does not show.
+ * left out, so a change made in the meantime stays.
  */
 export function projectAccessPayload(
   access: ProjectAccess,
   saved?: {
-    role: UserRole;
-    workspaceAccess?: WorkspaceAccess;
+    role?: UserRole;
     projectGrants?: ProjectGrant[];
   }
 ): AccessFields {
-  const before =
-    saved &&
-    projectAccessOf(saved.role, saved.workspaceAccess, saved.projectGrants);
+  const before = saved && projectAccessOf(saved.role, saved.projectGrants);
   const payload: AccessFields = {};
-  if (!before || access.role !== before.role) {
-    payload.role = access.role ?? UserRole.viewer;
-    payload.workspaceAccess = { all: access.role !== null, grants: [] };
+  if (access.role !== null) {
+    if (access.role !== before?.role) payload.role = access.role;
+  } else if (before && before.role !== null) {
+    payload.clearRole = true;
   }
   if (!before || !sameGrants(access.grants, before.grants)) {
     payload.projectGrants = access.grants;

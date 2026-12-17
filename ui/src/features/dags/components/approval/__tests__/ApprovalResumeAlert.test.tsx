@@ -5,14 +5,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { components } from '@/api/v1/schema';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient } from '@/hooks/api';
 import { ApprovalResumeAlert } from '../ApprovalResumeAlert';
 
 vi.mock('@/hooks/api', () => ({ useClient: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: vi.fn(),
+  useCanExecute: vi.fn(),
 }));
 vi.mock('@/contexts/ConfigContext', () => ({ useConfig: vi.fn() }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
@@ -23,7 +23,6 @@ const post = vi.fn();
 const dagRun = {
   name: 'release',
   dagRunId: 'run-1',
-  workspace: 'production',
 } as components['schemas']['DAGRunDetails'];
 
 beforeEach(() => {
@@ -31,7 +30,7 @@ beforeEach(() => {
   vi.mocked(useClient).mockReturnValue({ POST: post } as unknown as ReturnType<
     typeof useClient
   >);
-  vi.mocked(useCanExecuteForWorkspace).mockReturnValue(true);
+  vi.mocked(useCanExecute).mockReturnValue(true);
   vi.mocked(useConfig).mockReturnValue({
     permissions: { runDags: true },
   } as ReturnType<typeof useConfig>);
@@ -50,7 +49,6 @@ describe('ApprovalResumeAlert', () => {
         },
       })
     );
-    expect(useCanExecuteForWorkspace).toHaveBeenCalledWith('production');
   });
 
   it('keeps failed recovery available after remount', async () => {
@@ -69,11 +67,11 @@ describe('ApprovalResumeAlert', () => {
     expect(screen.getByRole('button', { name: 'Retry resume' })).toBeEnabled();
   });
 
-  it.each(['workspace', 'server'])(
+  it.each(['project', 'server'])(
     'respects %s execution permission',
     (permission) => {
-      if (permission === 'workspace')
-        vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
+      if (permission === 'project')
+        vi.mocked(useCanExecute).mockReturnValue(false);
       else
         vi.mocked(useConfig).mockReturnValue({
           permissions: { runDags: false },

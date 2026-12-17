@@ -16,7 +16,6 @@ steps:
 ---
 name: child-review
 working_dir: .
-labels: [workspace=ops]
 params:
   - FORWARDED: ""
 llm:

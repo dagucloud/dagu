@@ -74,7 +74,6 @@ function renderSelector(
 ) {
   const selectProject = vi.fn();
   const value: ProjectContextValue = {
-    enabled: true,
     projects: [OPS, INFRA],
     loaded: true,
     error: null,
@@ -116,7 +115,6 @@ function ProjectsHost({
 }): React.ReactElement {
   const [projects, setProjects] = React.useState([OPS]);
   const value: ProjectContextValue = {
-    enabled: true,
     projects,
     loaded: true,
     error: null,
@@ -429,6 +427,12 @@ describe('ProjectSelector', () => {
     await waitFor(() =>
       expect(location()).toBe('/dag-runs?status=4&project=infra')
     );
+  });
+
+  it('shows nothing on a node that lists no projects', () => {
+    renderSelector('/dags', { projects: [], project: '' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
   it('says why a user sees no project', () => {

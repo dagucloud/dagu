@@ -22,7 +22,6 @@ import (
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	testhelper "github.com/dagucloud/dagu/v2/internal/test"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -125,39 +124,38 @@ func TestRuntimeProfilesAPI_RejectsReservedDaguKey(t *testing.T) {
 	assert.Contains(t, rejected.Message, "reserved")
 }
 
-func TestRuntimeProfilesAPI_GlobalDefaultsUseProfileStoreAndMaskSecrets(t *testing.T) {
+func TestRuntimeProfilesAPI_DefaultsUseProfileStoreAndMaskSecrets(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	api, profileStore, secretStore := newRuntimeProfilesTestAPI(t)
 
-	getResp, err := api.GetGlobalRuntimeProfileDefaults(ctx, apigen.GetGlobalRuntimeProfileDefaultsRequestObject{})
+	getResp, err := api.GetRuntimeProfileDefaults(ctx, apigen.GetRuntimeProfileDefaultsRequestObject{})
 	require.NoError(t, err)
-	virtualDefaults, ok := getResp.(apigen.GetGlobalRuntimeProfileDefaults200JSONResponse)
+	virtualDefaults, ok := getResp.(apigen.GetRuntimeProfileDefaults200JSONResponse)
 	require.True(t, ok)
-	assert.Equal(t, "_global", virtualDefaults.Name)
-	assert.Equal(t, apigen.InheritedRuntimeProfileScopeGlobal, virtualDefaults.Scope)
+	assert.Equal(t, "_defaults", virtualDefaults.Name)
 	assert.Nil(t, virtualDefaults.Id)
 	assert.Empty(t, virtualDefaults.Entries)
 
-	variableResp, err := api.SetGlobalRuntimeProfileDefaultVariable(ctx, apigen.SetGlobalRuntimeProfileDefaultVariableRequestObject{
+	variableResp, err := api.SetRuntimeProfileDefaultVariable(ctx, apigen.SetRuntimeProfileDefaultVariableRequestObject{
 		Key: "LOG_LEVEL",
 		Body: &apigen.SetRuntimeProfileVariableRequest{
 			Value: "debug",
 		},
 	})
 	require.NoError(t, err)
-	_, ok = variableResp.(apigen.SetGlobalRuntimeProfileDefaultVariable200JSONResponse)
+	_, ok = variableResp.(apigen.SetRuntimeProfileDefaultVariable200JSONResponse)
 	require.True(t, ok)
 
 	plainSecret := "global-default-secret"
-	secretResp, err := api.SetGlobalRuntimeProfileDefaultSecret(ctx, apigen.SetGlobalRuntimeProfileDefaultSecretRequestObject{
+	secretResp, err := api.SetRuntimeProfileDefaultSecret(ctx, apigen.SetRuntimeProfileDefaultSecretRequestObject{
 		Key: "DB_PASSWORD",
 		Body: &apigen.SetRuntimeProfileSecretRequest{
 			Value: &plainSecret,
 		},
 	})
 	require.NoError(t, err)
-	withSecret, ok := secretResp.(apigen.SetGlobalRuntimeProfileDefaultSecret200JSONResponse)
+	withSecret, ok := secretResp.(apigen.SetRuntimeProfileDefaultSecret200JSONResponse)
 	require.True(t, ok)
 	assert.NotContains(t, mustJSON(t, withSecret), plainSecret)
 
@@ -187,78 +185,24 @@ func TestRuntimeProfilesAPI_GlobalDefaultsUseProfileStoreAndMaskSecrets(t *testi
 	require.True(t, ok)
 	assert.Empty(t, listed.Profiles)
 
-	deleteResp, err := api.DeleteGlobalRuntimeProfileDefaultEntry(ctx, apigen.DeleteGlobalRuntimeProfileDefaultEntryRequestObject{
+	deleteResp, err := api.DeleteRuntimeProfileDefaultEntry(ctx, apigen.DeleteRuntimeProfileDefaultEntryRequestObject{
 		Key: "LOG_LEVEL",
 	})
 	require.NoError(t, err)
-	_, ok = deleteResp.(apigen.DeleteGlobalRuntimeProfileDefaultEntry204Response)
+	_, ok = deleteResp.(apigen.DeleteRuntimeProfileDefaultEntry204Response)
 	require.True(t, ok)
 }
 
-func TestRuntimeProfilesAPI_WorkspaceDefaultsUseProfileStore(t *testing.T) {
+func TestRuntimeProfilesAPI_DefaultProfileSetGetClear(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	profileStore, err := persiststore.NewProfileStore(backend.Collection("profiles"))
 	require.NoError(t, err)
-	enc, err := crypto.NewEncryptor("test-key-for-workspace-runtime-profile-defaults")
+	enc, err := crypto.NewEncryptor("test-key-for-default-profile")
 	require.NoError(t, err)
 	secretStore, err := persiststore.NewSecretStore(backend.Collection("secrets"), enc)
 	require.NoError(t, err)
-	workspaceStore, err := persiststore.NewWorkspaceStore(backend.Collection("workspaces"))
-	require.NoError(t, err)
-	require.NoError(t, workspaceStore.Create(ctx, workspacepkg.NewWorkspace("ops", "")))
-
-	api := newRuntimeProfilesTestAPIWithStoresAndOptions(
-		t,
-		profileStore,
-		secretStore,
-		apiv1.WithWorkspaceStore(workspaceStore),
-	)
-
-	workspaceName := apigen.WorkspaceName("ops")
-	variableResp, err := api.SetWorkspaceRuntimeProfileDefaultVariable(ctx, apigen.SetWorkspaceRuntimeProfileDefaultVariableRequestObject{
-		WorkspaceName: workspaceName,
-		Key:           "LOG_LEVEL",
-		Body: &apigen.SetRuntimeProfileVariableRequest{
-			Value: "info",
-		},
-	})
-	require.NoError(t, err)
-	updated, ok := variableResp.(apigen.SetWorkspaceRuntimeProfileDefaultVariable200JSONResponse)
-	require.True(t, ok)
-	assert.Equal(t, "_workspaces/ops", updated.Name)
-	assert.Equal(t, apigen.InheritedRuntimeProfileScopeWorkspace, updated.Scope)
-	require.NotNil(t, updated.Workspace)
-	assert.Equal(t, "ops", *updated.Workspace)
-
-	ref, err := profile.WorkspaceInheritedRef("ops")
-	require.NoError(t, err)
-	stored, err := profileStore.GetInherited(ctx, ref)
-	require.NoError(t, err)
-	require.Len(t, stored.Entries, 1)
-	assert.Equal(t, "LOG_LEVEL", stored.Entries[0].Key)
-
-	listResp, err := api.ListRuntimeProfiles(ctx, apigen.ListRuntimeProfilesRequestObject{})
-	require.NoError(t, err)
-	listed, ok := listResp.(apigen.ListRuntimeProfiles200JSONResponse)
-	require.True(t, ok)
-	assert.Empty(t, listed.Profiles)
-}
-
-func TestRuntimeProfilesAPI_WorkspaceDefaultProfileSetGetClear(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	backend := testutil.NewMemoryBackend()
-	profileStore, err := persiststore.NewProfileStore(backend.Collection("profiles"))
-	require.NoError(t, err)
-	enc, err := crypto.NewEncryptor("test-key-for-workspace-default-profile")
-	require.NoError(t, err)
-	secretStore, err := persiststore.NewSecretStore(backend.Collection("secrets"), enc)
-	require.NoError(t, err)
-	workspaceStore, err := persiststore.NewWorkspaceStore(backend.Collection("workspaces"))
-	require.NoError(t, err)
-	require.NoError(t, workspaceStore.Create(ctx, workspacepkg.NewWorkspace("ops", "")))
 
 	local, err := profile.New(profile.CreateInput{Name: "local"}, time.Now())
 	require.NoError(t, err)
@@ -268,68 +212,46 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultProfileSetGetClear(t *testing.T) {
 	require.NoError(t, disabled.SetStatus(profile.StatusDisabled, "test", time.Now()))
 	require.NoError(t, profileStore.Create(ctx, disabled))
 
-	api := newRuntimeProfilesTestAPIWithStoresAndOptions(
-		t,
-		profileStore,
-		secretStore,
-		apiv1.WithWorkspaceStore(workspaceStore),
-	)
+	api := newRuntimeProfilesTestAPIWithStores(t, profileStore, secretStore)
 
 	defaultProfile := "local"
-	workspaceName := apigen.WorkspaceName("ops")
-	resp, err := api.UpdateWorkspaceRuntimeProfileDefaults(ctx, apigen.UpdateWorkspaceRuntimeProfileDefaultsRequestObject{
-		WorkspaceName: workspaceName,
+	resp, err := api.UpdateRuntimeProfileDefaults(ctx, apigen.UpdateRuntimeProfileDefaultsRequestObject{
 		Body: &apigen.UpdateInheritedRuntimeProfileRequest{
 			DefaultProfile: &defaultProfile,
 		},
 	})
 	require.NoError(t, err)
-	updated, ok := resp.(apigen.UpdateWorkspaceRuntimeProfileDefaults200JSONResponse)
+	updated, ok := resp.(apigen.UpdateRuntimeProfileDefaults200JSONResponse)
 	require.True(t, ok)
 	require.NotNil(t, updated.DefaultProfile)
 	assert.Equal(t, "local", *updated.DefaultProfile)
 
-	getResp, err := api.GetWorkspaceRuntimeProfileDefaults(ctx, apigen.GetWorkspaceRuntimeProfileDefaultsRequestObject{
-		WorkspaceName: workspaceName,
-	})
+	getResp, err := api.GetRuntimeProfileDefaults(ctx, apigen.GetRuntimeProfileDefaultsRequestObject{})
 	require.NoError(t, err)
-	got, ok := getResp.(apigen.GetWorkspaceRuntimeProfileDefaults200JSONResponse)
+	got, ok := getResp.(apigen.GetRuntimeProfileDefaults200JSONResponse)
 	require.True(t, ok)
 	require.NotNil(t, got.DefaultProfile)
 	assert.Equal(t, "local", *got.DefaultProfile)
 
-	ref, err := profile.WorkspaceInheritedRef("ops")
-	require.NoError(t, err)
+	ref := profile.GlobalInheritedRef()
 	stored, err := profileStore.GetInherited(ctx, ref)
 	require.NoError(t, err)
 	assert.Equal(t, "local", stored.DefaultProfile)
 
 	emptyProfile := ""
-	clearResp, err := api.UpdateWorkspaceRuntimeProfileDefaults(ctx, apigen.UpdateWorkspaceRuntimeProfileDefaultsRequestObject{
-		WorkspaceName: workspaceName,
+	clearResp, err := api.UpdateRuntimeProfileDefaults(ctx, apigen.UpdateRuntimeProfileDefaultsRequestObject{
 		Body: &apigen.UpdateInheritedRuntimeProfileRequest{
 			DefaultProfile: &emptyProfile,
 		},
 	})
 	require.NoError(t, err)
-	cleared, ok := clearResp.(apigen.UpdateWorkspaceRuntimeProfileDefaults200JSONResponse)
+	cleared, ok := clearResp.(apigen.UpdateRuntimeProfileDefaults200JSONResponse)
 	require.True(t, ok)
 	assert.Nil(t, cleared.DefaultProfile)
 
 	stored, err = profileStore.GetInherited(ctx, ref)
 	require.NoError(t, err)
 	assert.Empty(t, stored.DefaultProfile)
-
-	globalResp, err := api.UpdateGlobalRuntimeProfileDefaults(ctx, apigen.UpdateGlobalRuntimeProfileDefaultsRequestObject{
-		Body: &apigen.UpdateInheritedRuntimeProfileRequest{
-			DefaultProfile: &defaultProfile,
-		},
-	})
-	require.NoError(t, err)
-	_, ok = globalResp.(apigen.UpdateGlobalRuntimeProfileDefaults400JSONResponse)
-	require.True(t, ok)
-	_, err = profileStore.GetInherited(ctx, profile.GlobalInheritedRef())
-	require.ErrorIs(t, err, profile.ErrNotFound)
 
 	for _, tt := range []struct {
 		name       string
@@ -341,8 +263,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultProfileSetGetClear(t *testing.T) {
 		{name: "invalid", profile: "bad/name", httpStatus: http.StatusBadRequest},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err = api.UpdateWorkspaceRuntimeProfileDefaults(ctx, apigen.UpdateWorkspaceRuntimeProfileDefaultsRequestObject{
-				WorkspaceName: workspaceName,
+			_, err = api.UpdateRuntimeProfileDefaults(ctx, apigen.UpdateRuntimeProfileDefaultsRequestObject{
 				Body: &apigen.UpdateInheritedRuntimeProfileRequest{
 					DefaultProfile: &tt.profile,
 				},
@@ -352,24 +273,6 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultProfileSetGetClear(t *testing.T) {
 			assert.Equal(t, tt.httpStatus, serviceErr.HTTPStatus)
 		})
 	}
-}
-
-func TestRuntimeProfilesAPI_WorkspaceDefaultsAuthorizeBeforeWorkspaceLookup(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	adminToken := getAdminToken(t, server)
-	viewerToken := createRuntimeProfileUserToken(
-		t, server, adminToken, "profile-viewer", "viewerpass1", apigen.UserRoleViewer,
-	)
-
-	server.Client().Post("/api/v1/workspaces", apigen.CreateWorkspaceRequest{
-		Name: "ops",
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
-
-	server.Client().Get("/api/v1/profiles/_workspaces/ops").
-		WithBearerToken(viewerToken).ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Get("/api/v1/profiles/_workspaces/missing").
-		WithBearerToken(viewerToken).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
 func TestRuntimeProfilesAPI_ProtectedProfileUseRequiresAdmin(t *testing.T) {
@@ -560,41 +463,6 @@ steps:
 	assert.Empty(t, noProfileStatus.ProfileName)
 }
 
-// The default profile that workspace ops names applies to a started run of
-// a DAG labelled with ops only while projects are off.
-func TestRuntimeProfilesAPI_WorkspaceDefaultProfileNeedsProjectsOff(t *testing.T) {
-	t.Parallel()
-
-	for projectsOn, want := range map[bool]string{false: "prod", true: ""} {
-		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
-			t.Parallel()
-
-			server := testhelper.SetupServer(t, testhelper.WithConfigMutator(func(cfg *config.Config) {
-				cfg.ProjectsEnabled = projectsOn
-			}))
-			server.Client().Post("/api/v1/workspaces", apigen.CreateWorkspaceJSONRequestBody{Name: "ops"}).
-				ExpectStatus(http.StatusCreated).Send(t)
-			server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{Name: "prod"}).
-				ExpectStatus(http.StatusCreated).Send(t)
-			server.Client().Patch("/api/v1/profiles/_workspaces/ops", apigen.UpdateWorkspaceRuntimeProfileDefaultsJSONRequestBody{
-				DefaultProfile: new("prod"),
-			}).ExpectStatus(http.StatusOK).Send(t)
-			const dagName = "workspace-default-profile"
-			spec := "labels: [workspace=ops]\nsteps:\n  - run: echo ok\n"
-			server.Client().Post("/api/v1/dags", apigen.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
-				ExpectStatus(http.StatusCreated).Send(t)
-
-			var started apigen.ExecuteDAG200JSONResponse
-			server.Client().Post("/api/v1/dags/"+dagName+"/start", apigen.ExecuteDAGJSONRequestBody{}).
-				ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
-			status := waitForStoredDAGRunStatus(t, server, dagName, started.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-				return status.Status == ir.Succeeded
-			})
-			assert.Equal(t, want, status.ProfileName)
-		})
-	}
-}
-
 // A run of an unsaved edit takes the default profile of the DAG file it is a
 // draft of, as a start of that file would, also a protected one without an
 // administrator. Without draftOf it runs without a profile.
@@ -656,53 +524,49 @@ steps:
 	}).WithBearerToken(developerToken).ExpectStatus(http.StatusNotFound).Send(t)
 }
 
-func TestRuntimeProfilesAPI_WorkspaceDefaultProfileRun(t *testing.T) {
+// The default profile of the project's profile defaults, set through
+// /profiles/_defaults, selects the profile of a run whose DAG selects none.
+func TestRuntimeProfilesAPI_DefaultProfileRun(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
-		t, server, adminToken, "workspace-default-profile-manager", "managerpass1", apigen.UserRoleManager,
+		t, server, adminToken, "default-profile-manager", "managerpass1", apigen.UserRoleManager,
 	)
 	operatorToken := createRuntimeProfileUserToken(
-		t, server, adminToken, "workspace-default-profile-operator", "operatorpass1", apigen.UserRoleOperator,
+		t, server, adminToken, "default-profile-operator", "operatorpass1", apigen.UserRoleOperator,
 	)
-
-	server.Client().Post("/api/v1/workspaces", apigen.CreateWorkspaceRequest{
-		Name: "ops",
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
 		Name: "local",
 	}).WithBearerToken(managerToken).ExpectStatus(http.StatusCreated).Send(t)
-	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
-		Name:      "prod",
-		Protected: new(true),
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
-	protectedProfile := apigen.RuntimeProfileName("prod")
-	server.Client().Patch("/api/v1/profiles/_workspaces/ops", apigen.UpdateWorkspaceRuntimeProfileDefaultsJSONRequestBody{
-		DefaultProfile: &protectedProfile,
-	}).WithBearerToken(managerToken).ExpectStatus(http.StatusForbidden).Send(t)
-
+	// Only an admin sets the default project's profile defaults.
 	localProfile := apigen.RuntimeProfileName("local")
-	server.Client().Patch("/api/v1/profiles/_workspaces/ops", apigen.UpdateWorkspaceRuntimeProfileDefaultsJSONRequestBody{
-		DefaultProfile: &localProfile,
-	}).WithBearerToken(managerToken).ExpectStatus(http.StatusOK).Send(t)
+	update := apigen.UpdateRuntimeProfileDefaultsJSONRequestBody{DefaultProfile: &localProfile}
+	server.Client().Patch("/api/v1/profiles/_defaults", update).
+		WithBearerToken(managerToken).ExpectStatus(http.StatusForbidden).Send(t)
+	var defaults apigen.InheritedRuntimeProfileResponse
+	server.Client().Patch("/api/v1/profiles/_defaults", update).WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &defaults)
+	assert.Equal(t, "_defaults", defaults.Name)
+	server.Client().Get("/api/v1/profiles/_defaults").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &defaults)
+	require.NotNil(t, defaults.DefaultProfile)
+	assert.Equal(t, localProfile, *defaults.DefaultProfile)
 
-	dagName := "workspace_default_profile_dag"
+	dagName := "default_profile_dag"
 	spec := `
-labels:
-  - workspace=ops
 steps:
   - name: main
-    run: echo workspace default profile
+    run: echo default profile
 `
 	server.Client().Post("/api/v1/dags", apigen.CreateNewDAGJSONRequestBody{
 		Name: dagName,
 		Spec: &spec,
 	}).WithBearerToken(managerToken).ExpectStatus(http.StatusCreated).Send(t)
 
-	runID := "uses-workspace-default-profile"
+	runID := "uses-default-profile"
 	server.Client().Post(fmt.Sprintf("/api/v1/dags/%s/start", dagName), apigen.ExecuteDAGJSONRequestBody{
 		DagRunId: &runID,
 	}).WithBearerToken(operatorToken).ExpectStatus(http.StatusOK).Send(t)
@@ -913,22 +777,8 @@ func newRuntimeProfilesTestAPI(t *testing.T) (*apiv1.API, profile.Store, secretp
 
 func newRuntimeProfilesTestAPIWithStores(t *testing.T, profileStore profile.Store, secretStore secretpkg.Store) *apiv1.API {
 	t.Helper()
-	return newRuntimeProfilesTestAPIWithStoresAndOptions(t, profileStore, secretStore)
-}
-
-func newRuntimeProfilesTestAPIWithStoresAndOptions(
-	t *testing.T,
-	profileStore profile.Store,
-	secretStore secretpkg.Store,
-	options ...apiv1.APIOption,
-) *apiv1.API {
-	t.Helper()
 
 	cfg := &config.Config{}
-	options = append([]apiv1.APIOption{
-		apiv1.WithProfileStore(profileStore),
-		apiv1.WithSecretStore(secretStore),
-	}, options...)
 	return apiv1.New(
 		nil,
 		nil,
@@ -940,7 +790,8 @@ func newRuntimeProfilesTestAPIWithStoresAndOptions(
 		nil,
 		prometheus.NewRegistry(),
 		nil,
-		options...,
+		apiv1.WithProfileStore(profileStore),
+		apiv1.WithSecretStore(secretStore),
 	)
 }
 
@@ -950,7 +801,7 @@ func createRuntimeProfileUserToken(t *testing.T, server testhelper.Server, admin
 	server.Client().Post("/api/v1/users", apigen.CreateUserRequest{
 		Username: username,
 		Password: password,
-		Role:     role,
+		Role:     new(role),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	resp := server.Client().Post("/api/v1/auth/login", apigen.LoginRequest{

@@ -26,8 +26,8 @@ import (
 // name for a consumer, with the models of each one's stored catalog, the
 // aliases of the consumer's CLI, and the connection and model of the DAG's
 // llm block. The caller may edit the DAG and read the connections of its
-// owner. It finds the DAG through the saved DAG listing, reads the records
-// of the owner's connections and the saved catalog of each one that the
+// project. It finds the DAG through the saved DAG listing, reads the records
+// of the project's connections and the saved catalog of each one that the
 // step can use, and starts no catalog read.
 func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoicesRequestObject) (api.ListModelChoicesResponseObject, error) {
 	if a.connectionStore == nil || a.connectEngine == nil {
@@ -68,20 +68,12 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 	if err := a.requireDAGEdit(ctx, name, dag); err != nil {
 		return nil, err
 	}
-	owner, ok := a.dagConnectionOwner(dag)
-	if !ok {
-		return nil, badConnectionRequest(fmt.Sprintf("DAG %q: its workspace labels name no single valid workspace", name))
-	}
-	// The caller reads the owner's connections as GET /connections does. A
-	// project's connections take no workspace.
-	var workspace *string
-	if a.connectionProject() == "" {
-		workspace = new(connectionWorkspaceToAPI(owner))
-	}
-	if _, err := a.connectionWorkspace(ctx, workspace, auth.Role.IsSet); err != nil {
+	// The caller reads the project's connections as GET /connections does.
+	project, err := a.connectionProjectFor(ctx, auth.Role.IsSet)
+	if err != nil {
 		return nil, err
 	}
-	conns, err := a.connectionStore.List(ctx, owner)
+	conns, err := a.connectionStore.List(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list connections: %w", err)
 	}

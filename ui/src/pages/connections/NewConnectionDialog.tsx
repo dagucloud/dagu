@@ -34,11 +34,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useIsAdmin } from '@/contexts/AuthContext';
-import {
-  useProjectLabel,
-  useProjects,
-  useRequestProject,
-} from '@/contexts/ProjectContext';
+import { useProjectLabel, useRequestProject } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -75,12 +71,11 @@ import {
   sharedKeyRequest,
 } from './model';
 import { fitsOAuth2, splitList, splitScopes } from './oauth2';
-import { SharePicker, shareable, useShareKey } from './SharedKeys';
+import { SharePicker, useShareKey } from './SharedKeys';
 import { useStaticCredential } from './StaticCredential';
 import {
   type Connection,
   CopyableValue,
-  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   NameField,
   PROVIDER_LABELS,
@@ -207,8 +202,8 @@ function clientFileType(text: string): OAuthClientType | null {
 }
 
 /**
- * Adds a connection to a workspace: the provider gallery, then the Google
- * wizard's Services, Agents, and OAuth app steps, the OAuth2 wizard's
+ * Adds a connection to the current project: the provider gallery, then the
+ * Google wizard's Services, Agents, and OAuth app steps, the OAuth2 wizard's
  * OAuth app and connection steps, the MCP wizard's one step, whose client
  * the server discovers as it creates the connection, or the model wizard's
  * one step. Once created, the dialog closes and hands the connection to
@@ -218,10 +213,9 @@ function clientFileType(text: string): OAuthClientType | null {
  * mcp connection holds its credential and has its tools listed. With
  * onShared, an admin may also create a shared key and share it, after
  * which the dialog closes and hands onShared its name and whether the
- * workspace got a connection on it.
+ * project got a connection on it.
  */
 export function NewConnectionDialog({
-  workspace,
   existing,
   offers = EVERY_PROVIDER,
   mcpCredentials = MCP_CREDENTIALS,
@@ -230,8 +224,7 @@ export function NewConnectionDialog({
   onCreated,
   onShared,
 }: {
-  workspace: string;
-  /** The names of the workspace's connections, which a new one cannot take. */
+  /** The names of the project's connections, which a new one cannot take. */
   existing: string[];
   /** Whether the gallery offers provider; every provider by default. */
   offers?: (provider: ConnectionProviderName) => boolean;
@@ -265,15 +258,13 @@ export function NewConnectionDialog({
   // The model key stays in its field, out of any state, until it is sent.
   const keyRef = useRef<HTMLInputElement>(null);
   const [keyEntered, setKeyEntered] = useState(false);
-  const { enabled: projectsEnabled } = useProjects();
-  const requestProject = useRequestProject();
-  // The owner of the connections that the dialog adds, as Share names it.
-  const here = projectsEnabled ? requestProject : workspace;
-  // Until the person picks, a shared key goes to this owner alone.
+  // The project of the connections that the dialog adds, as Share names it.
+  const here = useRequestProject();
+  // Until the person picks, a shared key goes to this project alone.
   const [pickedTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const shareTarget = pickedTarget ?? {
     all: false,
-    projects: shareable(here, projectsEnabled) ? [here] : [],
+    projects: here ? [here] : [],
   };
   // A shared key that the dialog created and has not yet shared, which a
   // retry shares rather than creating it again.
@@ -335,7 +326,7 @@ export function NewConnectionDialog({
     (preset) => chosen[preset.name]
   );
   const nameValid = NAME_PATTERN.test(name);
-  // A shared key may skip this workspace, so only Share refuses its name.
+  // A shared key may skip this project, so only Share refuses its name.
   const taken = !sharing && existing.includes(name);
   // A client credentials connection has its token once created, a model
   // connection its key, and a static mcp connection its credential, so no
@@ -468,7 +459,7 @@ export function NewConnectionDialog({
         error: apiError,
         response,
       } = await client.POST('/connections', {
-        params: { query: { workspace, remoteNode: LOCAL_NODE } },
+        params: { query: { remoteNode: LOCAL_NODE } },
         body,
       });
       if (apiError || !data) {
@@ -569,14 +560,9 @@ export function NewConnectionDialog({
                     : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
-            {projectLabel
-              ? ts('The connection belongs to project {project}.', {
-                  project: projectLabel,
-                })
-              : ts('The connection belongs to workspace {workspace}.', {
-                  workspace:
-                    workspace === GLOBAL_WORKSPACE ? ts('Global') : workspace,
-                })}
+            {ts('The connection belongs to project {project}.', {
+              project: projectLabel,
+            })}
           </DialogDescription>
         </DialogHeader>
 
@@ -633,7 +619,6 @@ export function NewConnectionDialog({
           {step === 'services' && google && (
             <ServicesStep
               provider={google}
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -677,7 +662,6 @@ export function NewConnectionDialog({
             <OAuth2ConnectionStep
               app={oauth2App}
               providers={providers}
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -688,7 +672,6 @@ export function NewConnectionDialog({
           )}
           {mcpWizard && providers && (
             <MCPConnectionStep
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -721,7 +704,6 @@ export function NewConnectionDialog({
           )}
           {modelWizard && modelPresets && !unsharedKey && (
             <ModelConnectionStep
-              workspace={workspace}
               name={name}
               nameValid={nameValid}
               taken={taken}
@@ -844,7 +826,6 @@ function Gallery({
 
 function ServicesStep({
   provider,
-  workspace,
   name,
   nameValid,
   taken,
@@ -853,7 +834,6 @@ function ServicesStep({
   onChosen,
 }: {
   provider: Provider;
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -874,7 +854,6 @@ function ServicesStep({
   return (
     <div className="space-y-3">
       <NameField
-        workspace={workspace}
         name={name}
         nameValid={nameValid}
         taken={taken}

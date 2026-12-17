@@ -5,7 +5,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentSessionState, NodeStatus } from '@/api/v1/schema';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useClient } from '@/hooks/api';
 import { AgentSessionTab } from '../AgentSessionTab';
 
@@ -14,7 +14,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: vi.fn(),
+  useCanExecute: vi.fn(),
 }));
 
 vi.mock('@/contexts/RemoteNodeContext', () => ({
@@ -84,7 +84,7 @@ function renderAgentSessions(nodes: ReturnType<typeof agentNode>[]) {
 describe('AgentSessionTab', () => {
   beforeEach(() => {
     useClientMock.mockReturnValue({ POST: vi.fn() } as never);
-    vi.mocked(useCanExecuteForWorkspace).mockReturnValue(true);
+    vi.mocked(useCanExecute).mockReturnValue(true);
   });
 
   it('shows the provider error when the session failed', () => {
@@ -385,7 +385,7 @@ describe('AgentSessionTab', () => {
   });
 
   it('disables agent actions without execute permission', () => {
-    vi.mocked(useCanExecuteForWorkspace).mockReturnValue(false);
+    vi.mocked(useCanExecute).mockReturnValue(false);
     const node = agentNode(
       'implement',
       AgentSessionState.waiting,

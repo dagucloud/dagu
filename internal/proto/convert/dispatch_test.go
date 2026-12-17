@@ -37,15 +37,13 @@ func TestDispatchTaskToProtoClonesWorkerSelector(t *testing.T) {
 func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	t.Parallel()
 
-	baseWorkspace := "ops"
 	task := &dispatch.DispatchTask{
-		BaseConfigWorkspace: &baseWorkspace,
-		ProfileName:         "prod",
-		DefinitionID:        "ops/daily",
-		TriggerActor:        "alice",
-		TriggerType:         ir.TriggerTypeManual,
-		ParallelItem:        "item-1",
-		IncludeDownstream:   true,
+		ProfileName:       "prod",
+		DefinitionID:      "ops/daily",
+		TriggerActor:      "alice",
+		TriggerType:       ir.TriggerTypeManual,
+		ParallelItem:      "item-1",
+		IncludeDownstream: true,
 	}
 
 	protoTask, err := convert.DispatchTaskToProto(task)
@@ -57,7 +55,6 @@ func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	assert.Equal(t, "manual", protoTask.TriggerType)
 	assert.Equal(t, "item-1", protoTask.ParallelItem)
 	assert.True(t, protoTask.IncludeDownstream)
-	assert.Equal(t, &baseWorkspace, protoTask.BaseConfigWorkspace)
 
 	got, err := convert.ProtoToDispatchTask(protoTask)
 	require.NoError(t, err)
@@ -68,7 +65,6 @@ func TestDispatchTaskAttributionRoundTrips(t *testing.T) {
 	assert.Equal(t, ir.TriggerTypeManual, got.TriggerType)
 	assert.Equal(t, "item-1", got.ParallelItem)
 	assert.True(t, got.IncludeDownstream)
-	assert.Equal(t, &baseWorkspace, got.BaseConfigWorkspace)
 }
 
 func TestRetryBypassRoundTrips(t *testing.T) {

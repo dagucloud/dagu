@@ -13,11 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func projectsTestConfig(t *testing.T, enabled bool) *config.Config {
+func projectsTestConfig(t *testing.T) *config.Config {
 	t.Helper()
 	root := t.TempDir()
 	return &config.Config{
-		ProjectsEnabled: enabled,
 		Paths: config.PathsConfig{
 			DAGsDir:               filepath.Join(root, "dags"),
 			ProjectsDir:           filepath.Join(root, "projects"),
@@ -41,41 +40,9 @@ func projectsTestConfig(t *testing.T, enabled bool) *config.Config {
 func TestProjectPaths(t *testing.T) {
 	t.Parallel()
 
-	t.Run("OffDefaultIsV2", func(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, false)
-
-		paths, err := cfg.ProjectPaths("default")
-		require.NoError(t, err)
-		assert.Equal(t, config.ProjectPaths{
-			DAGsDir:               cfg.Paths.DAGsDir,
-			StateDir:              cfg.Paths.DataDir,
-			LogDir:                cfg.Paths.LogDir,
-			ArtifactDir:           cfg.Paths.ArtifactDir,
-			DAGRunsDir:            cfg.Paths.DAGRunsDir,
-			DAGRunWorkDir:         cfg.Paths.DAGRunWorkDir,
-			EventStoreDir:         cfg.Paths.EventStoreDir,
-			SettingsDir:           cfg.Paths.DataDir,
-			OtherStateDir:         cfg.Paths.DataDir,
-			DAGStateDir:           cfg.Paths.DAGStateDir,
-			QueueDir:              cfg.Paths.QueueDir,
-			ProcDir:               cfg.Paths.ProcDir,
-			SuspendFlagsDir:       cfg.Paths.SuspendFlagsDir,
-			LegacySuspendFlagsDir: cfg.Paths.SuspendFlagsDirLegacy,
-			ViewsDir:              cfg.Paths.ViewsDir,
-			WebhooksDir:           cfg.Paths.WebhooksDir,
-		}, paths)
-	})
-
-	t.Run("OffRefusesOtherProjects", func(t *testing.T) {
-		t.Parallel()
-		_, err := projectsTestConfig(t, false).ProjectPaths("weather")
-		require.Error(t, err)
-	})
-
-	t.Run("OnDefault", func(t *testing.T) {
-		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		state := filepath.Join(cfg.Paths.DataDir, "projects", "default")
 
 		// The registry spells the default project "default"; another case
@@ -106,9 +73,9 @@ func TestProjectPaths(t *testing.T) {
 		}
 	})
 
-	t.Run("OnProject", func(t *testing.T) {
+	t.Run("Project", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		state := filepath.Join(cfg.Paths.DataDir, "projects", "weather")
 
 		paths, err := cfg.ProjectPaths("weather")
@@ -119,9 +86,9 @@ func TestProjectPaths(t *testing.T) {
 		assert.Equal(t, []string{state}, paths.RecordDirs)
 	})
 
-	t.Run("OnSetApartPaths", func(t *testing.T) {
+	t.Run("SetApartPaths", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		cfg.Paths.Explicit = config.ExplicitPaths{
 			LogDir:        true,
 			ArtifactDir:   true,
@@ -148,9 +115,9 @@ func TestProjectPaths(t *testing.T) {
 
 	// paths.event_store_dir only tells migration where v2 kept run events,
 	// so each project keeps its own in its state directory.
-	t.Run("OnEventStoreIgnoresPath", func(t *testing.T) {
+	t.Run("EventStoreIgnoresPath", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		cfg.Paths.EventStoreDir = filepath.Join(t.TempDir(), "events")
 
 		paths, err := cfg.ProjectPaths("weather")
@@ -160,9 +127,9 @@ func TestProjectPaths(t *testing.T) {
 		assert.Equal(t, []string{state}, paths.RecordDirs)
 	})
 
-	t.Run("OnSharedSetApartRoot", func(t *testing.T) {
+	t.Run("SharedSetApartRoot", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		cfg.Paths.ArtifactDir = cfg.Paths.LogDir
 		cfg.Paths.Explicit = config.ExplicitPaths{LogDir: true, ArtifactDir: true}
 
@@ -175,9 +142,9 @@ func TestProjectPaths(t *testing.T) {
 		}, paths.RecordDirs)
 	})
 
-	t.Run("OnRefusesPathNames", func(t *testing.T) {
+	t.Run("RefusesPathNames", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		for _, name := range []string{"", ".", "..", "a/b", `a\b`, "c:"} {
 			_, err := cfg.ProjectPaths(name)
 			assert.Error(t, err, "name %q", name)
@@ -188,39 +155,24 @@ func TestProjectPaths(t *testing.T) {
 func TestProjectBaseConfig(t *testing.T) {
 	t.Parallel()
 
-	for _, projectsOn := range []bool{false, true} {
-		cfg := projectsTestConfig(t, projectsOn)
-		cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
-		for _, name := range []string{"", "default", "Default"} {
-			base, err := cfg.ProjectBaseConfig(name)
-			require.NoError(t, err)
-			assert.Equal(t, cfg.Paths.BaseConfig, base, "name %q", name)
-		}
-		base, err := cfg.ProjectBaseConfig("weather")
-		if !projectsOn {
-			assert.Error(t, err)
-			assert.Equal(t, filepath.Join(cfg.Paths.DAGsDir, "workspaces"), cfg.WorkspaceBaseConfigDir())
-			continue
-		}
+	cfg := projectsTestConfig(t)
+	cfg.Paths.BaseConfig = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "base.yaml")
+	for _, name := range []string{"", "default", "Default"} {
+		base, err := cfg.ProjectBaseConfig(name)
 		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(cfg.Paths.ProjectsDir, "weather", "base.yaml"), base)
-		assert.Empty(t, cfg.WorkspaceBaseConfigDir())
+		assert.Equal(t, cfg.Paths.BaseConfig, base, "name %q", name)
 	}
+	base, err := cfg.ProjectBaseConfig("weather")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(cfg.Paths.ProjectsDir, "weather", "base.yaml"), base)
 }
 
 func TestDiscoverySkipRoots(t *testing.T) {
 	t.Parallel()
 
-	t.Run("Off", func(t *testing.T) {
+	t.Run("Roots", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, false)
-		cfg.Paths.AltDAGsDir = filepath.Join(cfg.Paths.DAGsDir, "library")
-		assert.Empty(t, cfg.DiscoverySkipRoots())
-	})
-
-	t.Run("On", func(t *testing.T) {
-		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		assert.Equal(t, []string{cfg.Paths.DAGsDir, cfg.Paths.ProjectsDir}, cfg.DiscoverySkipRoots())
 
 		cfg.Paths.AltDAGsDir = filepath.Join(cfg.Paths.DAGsDir, "library")
@@ -233,21 +185,14 @@ func TestProjectWarnings(t *testing.T) {
 
 	v2Paths := config.ExplicitPaths{QueueDir: true, SuspendFlagsDir: true, ProcDir: true}
 
-	t.Run("Off", func(t *testing.T) {
-		t.Parallel()
-		cfg := projectsTestConfig(t, false)
-		cfg.Paths.Explicit = v2Paths
-		assert.Empty(t, cfg.ProjectWarnings())
-	})
-
 	t.Run("SameFileSystem", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, projectsTestConfig(t, true).ProjectWarnings())
+		assert.Empty(t, projectsTestConfig(t).ProjectWarnings())
 	})
 
 	t.Run("V2StorePaths", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		cfg.Paths.Explicit = v2Paths
 
 		warnings := cfg.ProjectWarnings()
@@ -262,7 +207,7 @@ func TestProjectWarnings(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("no second volume to rely on")
 		}
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		// /dev is its own file system on Linux and macOS.
 		cfg.Paths.DAGsDir = "/dev"
 
@@ -275,17 +220,11 @@ func TestProjectWarnings(t *testing.T) {
 func TestLibraryPaths(t *testing.T) {
 	t.Parallel()
 
-	t.Run("Off", func(t *testing.T) {
-		t.Parallel()
-		_, err := projectsTestConfig(t, false).LibraryPaths("default")
-		require.Error(t, err)
-	})
-
 	// The default project's library is in its own state directory, which
 	// holds no v2 directory and no DAG name.
-	t.Run("OnDefault", func(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		state := filepath.Join(cfg.Paths.DataDir, "projects", "default")
 		library := filepath.Join(state, "library")
 
@@ -310,9 +249,9 @@ func TestLibraryPaths(t *testing.T) {
 		}, paths)
 	})
 
-	t.Run("OnSetApartPaths", func(t *testing.T) {
+	t.Run("SetApartPaths", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		cfg.Paths.Explicit = config.ExplicitPaths{LogDir: true, DAGRunsDir: true}
 
 		paths, err := cfg.LibraryPaths("weather")

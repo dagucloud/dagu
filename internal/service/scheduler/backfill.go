@@ -197,7 +197,6 @@ func (s *Scheduler) backfillTarget(ctx context.Context, record *backfill.Record)
 		spec.WithoutEval(),
 		spec.WithName(record.DAGName),
 		spec.WithDAGsDir(s.scope.dagsDir),
-		spec.WithWorkspaceBaseConfigDir(s.scope.workspaceBaseConfigDir),
 		spec.WithCalendarsDir(s.config.Paths.CalendarsDir),
 	}
 	if s.scope.baseConfig != "" {
@@ -229,7 +228,7 @@ func (s *Scheduler) enqueueBackfillRun(ctx context.Context, record *backfill.Rec
 	); ok && len(sched.Params) > 0 {
 		params = string(sched.Params)
 	}
-	dag, err := rehydrateExecutionDAG(ctx, target.DAG, params, s.scope.baseConfig, s.scope.workspaceBaseConfigDir, s.scope.dagsDir)
+	dag, err := rehydrateExecutionDAG(ctx, target.DAG, params, s.scope.baseConfig, s.scope.dagsDir)
 	if err != nil {
 		return err
 	}

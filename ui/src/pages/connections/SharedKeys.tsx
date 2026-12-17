@@ -24,16 +24,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { AppBarContext } from '@/contexts/AppBarContext';
 import { useProjects } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { KeyRound, Loader2, Share2, Trash2 } from 'lucide-react';
-import React, { useContext, useState } from 'react';
+import React, { useState } from 'react';
 import { KeySetAt, RotateKeyDialog } from './ModelSettings';
 import { CUSTOM_PRESET, type ShareTarget, shareRequest } from './model';
-import { GLOBAL_WORKSPACE, LOCAL_NODE } from './shared';
+import { LOCAL_NODE } from './shared';
 
 type OAuthApp = components['schemas']['OAuthApp'];
 
@@ -66,15 +65,6 @@ export function useShareKey(): (
 }
 
 /**
- * Whether Share can name owner. While projects are off, the connections
- * API takes no workspace with uppercase letters, since DAG workspace
- * labels are lowercased; a project name has no such rule.
- */
-export function shareable(owner: string, projectsEnabled: boolean): boolean {
-  return projectsEnabled || owner === owner.toLowerCase();
-}
-
-/**
  * target without what the owners in shared make invalid: those owners,
  * which hold a connection already, and all projects, which they refuse.
  */
@@ -86,16 +76,12 @@ function validTarget(target: ShareTarget, shared: string[]): ShareTarget {
 }
 
 /**
- * Names an owner of connections as the picker and the share list show it:
- * a project by its display name and its unique name, a workspace by its
- * name.
+ * Names a project as the picker and the share list show it: by its display
+ * name and its unique name.
  */
 function useOwnerLabel(): (name: string) => string {
-  const { ts } = useI18n();
-  const { enabled: projectsEnabled, projects } = useProjects();
+  const { projects } = useProjects();
   return (name) => {
-    if (!projectsEnabled)
-      return name === GLOBAL_WORKSPACE ? ts('Global') : name;
     const display = projects.find(
       (project) => project.name === name
     )?.displayName;
@@ -105,10 +91,10 @@ function useOwnerLabel(): (name: string) => string {
 }
 
 /**
- * Picks where Share attaches a shared key: projects, or all of them, or
- * workspaces while projects are off. The owners in shared already have a
- * connection on the key, so they show picked and cannot change, and all
- * projects, which would conflict with them, cannot be picked.
+ * Picks where Share attaches a shared key: projects, or all of them. The
+ * projects in shared already have a connection on the key, so they show
+ * picked and cannot change, and all projects, which would conflict with
+ * them, cannot be picked.
  */
 export function SharePicker({
   target,
@@ -123,18 +109,9 @@ export function SharePicker({
   disabled?: boolean;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const { enabled: projectsEnabled, projects } = useProjects();
-  const appBarContext = useContext(AppBarContext);
+  const { projects } = useProjects();
   const label = useOwnerLabel();
-  const owners = projectsEnabled
-    ? projects.map((project) => project.name)
-    : [
-        GLOBAL_WORKSPACE,
-        ...(appBarContext.workspaces ?? []).map((workspace) => workspace.name),
-      ];
-  const unshareable = owners.some(
-    (owner) => !shareable(owner, projectsEnabled)
-  );
+  const owners = projects.map((project) => project.name);
 
   function toggle(owner: string, picked: boolean) {
     const rest = target.projects.filter((name) => name !== owner);
@@ -144,31 +121,28 @@ export function SharePicker({
   return (
     <fieldset className="space-y-1.5" disabled={disabled}>
       <legend className="mb-1 font-medium">{ts('Share with')}</legend>
-      {/* All projects includes those created later, which workspaces lack. */}
-      {projectsEnabled && (
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="share-all"
-              checked={target.all}
-              disabled={disabled || shared.length > 0}
-              onCheckedChange={(checked) =>
-                onTarget({ ...target, all: checked === true })
-              }
-            />
-            <Label htmlFor="share-all">
-              {ts('All projects, and each project created later')}
-            </Label>
-          </div>
-          {shared.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {ts(
-                'A project already has a connection on this key, so Share picks projects one by one.'
-              )}
-            </p>
-          )}
+      <div className="space-y-0.5">
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="share-all"
+            checked={target.all}
+            disabled={disabled || shared.length > 0}
+            onCheckedChange={(checked) =>
+              onTarget({ ...target, all: checked === true })
+            }
+          />
+          <Label htmlFor="share-all">
+            {ts('All projects, and each project created later')}
+          </Label>
         </div>
-      )}
+        {shared.length > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {ts(
+              'A project already has a connection on this key, so Share picks projects one by one.'
+            )}
+          </p>
+        )}
+      </div>
       <div className="grid gap-1 sm:grid-cols-2">
         {owners.map((owner) => {
           const already = shared.includes(owner);
@@ -181,12 +155,7 @@ export function SharePicker({
                 checked={
                   already || target.all || target.projects.includes(owner)
                 }
-                disabled={
-                  disabled ||
-                  already ||
-                  target.all ||
-                  !shareable(owner, projectsEnabled)
-                }
+                disabled={disabled || already || target.all}
                 onCheckedChange={(checked) => toggle(owner, checked === true)}
               />
               <Label htmlFor={id} className="break-all">
@@ -196,21 +165,10 @@ export function SharePicker({
           );
         })}
       </div>
-      {unshareable && (
-        <p className="text-xs text-muted-foreground">
-          {ts(
-            'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.'
-          )}
-        </p>
-      )}
       <p className="text-xs text-muted-foreground">
-        {projectsEnabled
-          ? ts(
-              'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.'
-            )
-          : ts(
-              'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.'
-            )}
+        {ts(
+          'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.'
+        )}
       </p>
     </fieldset>
   );
@@ -337,7 +295,6 @@ function SharedKeyDialog({
   const { ts } = useI18n();
   const shareKey = useShareKey();
   const label = useOwnerLabel();
-  const { enabled: projectsEnabled } = useProjects();
   const params = { path: { appId: app.id }, query: { remoteNode: LOCAL_NODE } };
   const {
     data: shares,
@@ -564,15 +521,10 @@ function SharedKeyDialog({
         initialFocus="cancel"
       >
         <p className="text-sm text-muted-foreground">
-          {projectsEnabled
-            ? ts(
-                'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.',
-                { name: app.name }
-              )
-            : ts(
-                'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.',
-                { name: app.name }
-              )}
+          {ts(
+            'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.',
+            { name: app.name }
+          )}
         </p>
       </ConfirmModal>
     </Dialog>

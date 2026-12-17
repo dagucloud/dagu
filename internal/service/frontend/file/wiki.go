@@ -41,7 +41,7 @@ const (
 	migratedWikiCheckInterval = 5 * time.Second
 )
 
-// projectWikis opens the wiki of each project while projects are on:
+// projectWikis opens the wiki of each project:
 //
 //	default project   the default wiki directory, less <wiki>/X/ of each
 //	                  project X that migration made

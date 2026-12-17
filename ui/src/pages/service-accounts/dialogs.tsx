@@ -20,7 +20,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
-import { useProjects } from '@/contexts/ProjectContext';
 import { useClient } from '@/hooks/api';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
@@ -183,7 +182,6 @@ export function AccountDialog({
   const client = useClient();
   const { t } = useI18n();
   const isAdmin = useIsAdmin();
-  const { enabled: projectsOn } = useProjects();
   const remoteNode = useContext(AppBarContext).selectedRemoteNode || 'local';
   const [name, setName] = useState(account?.name ?? '');
   const [description, setDescription] = useState(account?.description ?? '');
@@ -194,12 +192,7 @@ export function AccountDialog({
   const [saving, setSaving] = useState(false);
 
   const submit = async () => {
-    const invalid = accessError(
-      access,
-      projectsOn,
-      t('common.needRole'),
-      account
-    );
+    const invalid = accessError(access, t('common.needRole'), account);
     if (invalid) {
       setError(invalid);
       return;
@@ -209,7 +202,7 @@ export function AccountDialog({
     const fields = {
       name,
       description,
-      ...accessPayload(access, projectsOn, account),
+      ...accessPayload(access, account),
     };
     const result = await orFailure(
       account
@@ -222,11 +215,7 @@ export function AccountDialog({
           })
         : client.POST('/service-accounts', {
             params: { query: { remoteNode } },
-            body: {
-              ...fields,
-              role: fields.role ?? access.role,
-              description: description || undefined,
-            },
+            body: { ...fields, description: description || undefined },
           })
     );
     setSaving(false);

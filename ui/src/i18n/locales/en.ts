@@ -77,8 +77,6 @@ export const baseEnglish = {
     'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.',
   'Set the rules of the selected project.':
     'Set the rules of the selected project.',
-  'Set Global defaults and workspace overrides.':
-    'Set Global defaults and workspace overrides.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
     'Manage Slack, email, webhook, Telegram, and local command destinations.',
   'Channel actions for {channel}': 'Channel actions for {channel}',
@@ -110,10 +108,6 @@ export const baseEnglish = {
   'Global defaults': 'Global defaults',
   'Used unless a workflow has its own rules.':
     'Used unless a workflow has its own rules.',
-  'Used unless a workspace or workflow has its own rules.':
-    'Used unless a workspace or workflow has its own rules.',
-  'Workspace rules apply unless a workflow has its own rules.':
-    'Workspace rules apply unless a workflow has its own rules.',
   'Add rule': 'Add rule',
   'Choose a destination for this rule.': 'Choose a destination for this rule.',
   'Every channel already has a rule. Edit an existing rule or create another channel.':
@@ -135,14 +129,6 @@ export const baseEnglish = {
   'Test delivered': 'Test delivered',
   'Delivery failed': 'Delivery failed',
   'Failed to send test notification': 'Failed to send test notification',
-  'Inheriting Global rules': 'Inheriting Global rules',
-  'Workspace override': 'Workspace override',
-  'Configure workspace rules to choose different events or destinations.':
-    'Configure workspace rules to choose different events or destinations.',
-  'These rules replace Global defaults for this workspace.':
-    'These rules replace Global defaults for this workspace.',
-  'Configure workspace': 'Configure workspace',
-  'Use Global rules': 'Use Global rules',
   'Notification rules': 'Notification rules',
   '{count} rule': '{count} rule',
   '{count} rules': '{count} rules',
@@ -160,8 +146,6 @@ export const baseEnglish = {
   'Rules take effect after saving.': 'Rules take effect after saving.',
   'Project rules saved': 'Project rules saved',
   'Global rules saved': 'Global rules saved',
-  'Workspace rules saved': 'Workspace rules saved',
-  'Workspace now inherits Global rules': 'Workspace now inherits Global rules',
   'Failed to resume the scheduler': 'Failed to resume the scheduler',
   'Failed to update the scheduler pause state':
     'Failed to update the scheduler pause state',
@@ -224,8 +208,6 @@ export const baseEnglish = {
     '. Password reset is available for all admins.',
   '. Please': '. Please',
   '· Run': '· Run',
-  '” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '” will be removed for everyone with access to this workspace scope. Workflows are not affected.',
   '(empty message)': '(empty message)',
   '(empty)': '(empty)',
   '(estimated)': '(estimated)',
@@ -302,7 +284,6 @@ export const baseEnglish = {
   'Backfill runs': 'Backfill runs',
   'All workflows': 'All workflows',
   'All workflows are displayed.': 'All workflows are displayed.',
-  'All workspaces': 'All workspaces',
   'Allow callers to select an approved profile with':
     'Allow callers to select an approved profile with',
   'Allow for this Dagu session': 'Allow for this Dagu session',
@@ -333,7 +314,6 @@ export const baseEnglish = {
   'Artifacts will appear here after a run writes files into {directory}.':
     'Artifacts will appear here after a run writes files into {directory}.',
   Asc: 'Asc',
-  'at sign-in.': 'at sign-in.',
   'Attach logs': 'Attach logs',
   Attempt: 'Attempt',
   'Attempt ID': 'Attempt ID',
@@ -357,7 +337,6 @@ export const baseEnglish = {
   'Back to queues': 'Back to queues',
   Backlinks: 'Backlinks',
   Base: 'Base',
-  'Base config scope': 'Base config scope',
   'Base Configuration': 'Base Configuration',
   'Basic Auth': 'Basic Auth',
   'Batch action': 'Batch action',
@@ -481,8 +460,6 @@ export const baseEnglish = {
   Connections: 'Connections',
   'Connections are configured once, then selected by project or workflow incident routing.':
     'Connections are configured once, then selected by project or workflow incident routing.',
-  'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
-    'Connections are configured once, then selected by Global, workspace, or workflow incident routing.',
   'console.dagu.sh': 'console.dagu.sh',
   'Continue scanning': 'Continue scanning',
   'Coordinator Service': 'Coordinator Service',
@@ -503,8 +480,6 @@ export const baseEnglish = {
     'Create a channel before adding notification routes.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
     'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.',
-  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
-    'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
     'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.',
   'Create and test notification channels before using them in routes.':
@@ -540,7 +515,7 @@ export const baseEnglish = {
   'Workflow name': 'Workflow name',
   'DAG name filter': 'DAG name filter',
   'DAG Name Override (optional)': 'DAG Name Override (optional)',
-  'DAG not found in this workspace.': 'DAG not found in this workspace.',
+  'DAG not found in this project.': 'DAG not found in this project.',
   'Workflow notifications': 'Workflow notifications',
   'Workflow override': 'Workflow override',
   'DAG Properties': 'DAG Properties',
@@ -569,8 +544,6 @@ export const baseEnglish = {
   DAGs: 'DAGs',
   'Dagu runs workflows defined in YAML. Create one from scratch or start from the documentation examples.':
     'Dagu runs workflows defined in YAML. Create one from scratch or start from the documentation examples.',
-  'Dagu uses the most specific configured scope: workflow, then workspace, then Global.':
-    'Dagu uses the most specific configured scope: workflow, then workspace, then Global.',
   'Dagu v': 'Dagu v',
   'DAGU-XXXX-XXXX-XXXX-XXXX': 'DAGU-XXXX-XXXX-XXXX-XXXX',
   Data: 'Data',
@@ -580,15 +553,13 @@ export const baseEnglish = {
   'Deactivate License': 'Deactivate License',
   'Deactivating...': 'Deactivating...',
   Default: 'Default',
-  'Default for every workflow unless a workspace or workflow is configured.':
-    'Default for every workflow unless a workspace or workflow is configured.',
   'Default Layer': 'Default Layer',
   'Default only': 'Default only',
   'Default profile': 'Default profile',
+  'Project defaults': 'Project defaults',
+  Project: 'Project',
   'Default route for workflows without workflow overrides.':
     'Default route for workflows without workflow overrides.',
-  'Default route for workflows without workspace or workflow overrides.':
-    'Default route for workflows without workspace or workflow overrides.',
   'Default sender': 'Default sender',
   'Define at least one step to view the graph':
     'Define at least one step to view the graph',
@@ -688,8 +659,6 @@ export const baseEnglish = {
   'Effective Inherited Routes': 'Effective Inherited Routes',
   'Effective order is workflow, then project.':
     'Effective order is workflow, then project.',
-  'Effective order is workflow, workspace, then Global.':
-    'Effective order is workflow, workspace, then Global.',
   'Eligible steps execute and replace their materializations only after success.':
     'Eligible steps execute and replace their materializations only after success.',
   'Email body template': 'Email body template',
@@ -828,8 +797,6 @@ export const baseEnglish = {
     'The secret ref belongs to project {project}.',
   'Global defaults inherited by all workflows':
     'Global defaults inherited by all workflows',
-  'Global rules apply by default. Workspace and workflow settings override them only when configured.':
-    'Global rules apply by default. Workspace and workflow settings override them only when configured.',
   Go: 'Go',
   'Google OAuth client ID': 'Google OAuth client ID',
   'Google refresh token': 'Google refresh token',
@@ -1005,8 +972,6 @@ export const baseEnglish = {
   'Manage channels': 'Manage channels',
   'Manage connections to remote Dagu instances':
     'Manage connections to remote Dagu instances',
-  'Manage environment profiles and individual secret references used by runs.':
-    'Manage environment profiles and individual secret references used by runs.',
   'Manage rules': 'Manage rules',
   'Manage user accounts and their roles':
     'Manage user accounts and their roles',
@@ -1120,7 +1085,6 @@ export const baseEnglish = {
   'No matches': 'No matches',
   'No matching Wiki pages': 'No matching Wiki pages',
   'No messages recorded': 'No messages recorded',
-  'No named workspace grants': 'No named workspace grants',
   'No new incidents from this scope.': 'No new incidents from this scope.',
   'No outputs available': 'No outputs available',
   'No outputs collected': 'No outputs collected',
@@ -1131,7 +1095,6 @@ export const baseEnglish = {
   'No profile': 'No profile',
   'No profiles found.': 'No profiles found.',
   'No project roles': 'No project roles',
-  'No workspace roles': 'No workspace roles',
   'No queued items in this queue.': 'No queued items in this queue.',
   'No remote nodes configured': 'No remote nodes configured',
   'No running, retrying, or failed steps at the moment.':
@@ -1223,7 +1186,6 @@ export const baseEnglish = {
   'Plaintext calls in the last 10 minutes':
     'Plaintext calls in the last 10 minutes',
   '{count} on an older version': '{count} on an older version',
-  'No workspaces available': 'No workspaces available',
   'Node.js': 'Node.js',
   None: 'None',
   'Not available': 'Not available',
@@ -1290,8 +1252,6 @@ export const baseEnglish = {
   Outline: 'Outline',
   'Output:': 'Output:',
   Outputs: 'Outputs',
-  'Override Global with workspace-specific rules.':
-    'Override Global with workspace-specific rules.',
   'Override off': 'Override off',
   'Override on': 'Override on',
   Overview: 'Overview',
@@ -1527,8 +1487,6 @@ export const baseEnglish = {
     '{name} was added but is not listed yet.',
   '{name} was added but is not connected yet.':
     '{name} was added but is not connected yet.',
-  'Only a manager of this workspace adds or reconnects connections.':
-    'Only a manager of this workspace adds or reconnects connections.',
   'Only a manager of this project adds or reconnects connections.':
     'Only a manager of this project adds or reconnects connections.',
   "Couldn't load the connections.": "Couldn't load the connections.",
@@ -1841,8 +1799,6 @@ export const baseEnglish = {
     'Remove the license from this machine and return to community mode.',
   'Remove this workflow override and inherit the project notification rules?':
     'Remove this workflow override and inherit the project notification rules?',
-  'Remove this workflow override and inherit workspace or Global notification rules?':
-    'Remove this workflow override and inherit workspace or Global notification rules?',
   Rename: 'Rename',
   'Rename Wiki page': 'Rename Wiki page',
   'Rename workflow': 'Rename workflow',
@@ -1937,7 +1893,6 @@ export const baseEnglish = {
   'Revoke API Key': 'Revoke API Key',
   'Right-click: Update node status': 'Right-click: Update node status',
   Role: 'Role',
-  'Role and workspace access are': 'Role and workspace access are',
   root: 'root',
   'root:': 'root:',
   'Root:': 'Root:',
@@ -1982,12 +1937,12 @@ export const baseEnglish = {
   'Save routing': 'Save routing',
   'Save source DAG': 'Save source DAG',
   'Save Source DAG:': 'Save Source DAG:',
-  'Save the current name and label filters, plus the sort order, for this remote and workspace.':
-    'Save the current name and label filters, plus the sort order, for this remote and workspace.',
-  'Save the current DAG name, file name, and date filters for this remote and workspace.':
-    'Save the current DAG name, file name, and date filters for this remote and workspace.',
-  'Save the current name, run ID, status, label, and date filters for this remote and workspace.':
-    'Save the current name, run ID, status, label, and date filters for this remote and workspace.',
+  'Save the current name and label filters, plus the sort order, for this remote and project.':
+    'Save the current name and label filters, plus the sort order, for this remote and project.',
+  'Save the current DAG name, file name, and date filters for this remote and project.':
+    'Save the current DAG name, file name, and date filters for this remote and project.',
+  'Save the current name, run ID, status, label, and date filters for this remote and project.':
+    'Save the current name, run ID, status, label, and date filters for this remote and project.',
   'Save view': 'Save view',
   'Save artifact view': 'Save artifact view',
   'Save run view': 'Save run view',
@@ -2016,15 +1971,12 @@ export const baseEnglish = {
   'Searching...': 'Searching...',
   Secret: 'Secret',
   'Secret not configured': 'Secret not configured',
-  'Secret scope': 'Secret scope',
   Select: 'Select',
   'Select a file to preview it.': 'Select a file to preview it.',
   'Select a revision to compare.': 'Select a revision to compare.',
   'Select a tab to continue editing.': 'Select a tab to continue editing.',
   'Select a Wiki page to start editing.':
     'Select a Wiki page to start editing.',
-  'Select a workspace to configure this.':
-    'Select a workspace to configure this.',
   'Select all loaded': 'Select all loaded',
   'Select all loaded queue items': 'Select all loaded queue items',
   'Select all loaded workflows': 'Select all loaded workflows',
@@ -2035,14 +1987,11 @@ export const baseEnglish = {
     'Select at least one event before saving.',
   'Select channel': 'Select channel',
   'Select connection': 'Select connection',
-  'Select one workspace in the sidebar.':
-    'Select one workspace in the sidebar.',
   'Select period': 'Select period',
   'Select role': 'Select role',
   'Select template...': 'Select template...',
   selected: 'selected',
   'selected DAG run': 'selected DAG run',
-  'Selected workspaces': 'Selected workspaces',
   'Send Incidents To': 'Send Incidents To',
   'Send notifications when this workflow is':
     'Send notifications when this workflow is',
@@ -2107,8 +2056,8 @@ export const baseEnglish = {
   'Standard Output Log': 'Standard Output Log',
   'Star and add to the sidebar for everyone':
     'Star and add to the sidebar for everyone',
-  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.':
-    'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.',
+  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.':
+    'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.',
   Start: 'Start',
   'Start a clean OpenCode session?': 'Start a clean OpenCode session?',
   'Start a workflow from the ': 'Start a workflow from the ',
@@ -2227,14 +2176,12 @@ export const baseEnglish = {
   'This DAG inherits': 'This DAG inherits',
   'This workflow inherits rules by default. Configure a workflow override only when it needs different events or destinations.':
     'This workflow inherits rules by default. Configure a workflow override only when it needs different events or destinations.',
-  'This workflow is not in the selected workspace.':
-    'This workflow is not in the selected workspace.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'This workflow override has no destinations. Inherited rules are not used while the override exists.',
+  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
+    "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.",
   'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
     'This workflow override replaces the project rules for future runs. Send test verifies delivery now.',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.',
   'This DAG uses': 'This DAG uses',
   'This feature requires an active Dagu license or trial. Visit the':
     'This feature requires an active Dagu license or trial. Visit the',
@@ -2264,9 +2211,6 @@ export const baseEnglish = {
     'This will deactivate the license on this machine and return to community mode. Licensed features (audit, RBAC, SSO) will be disabled immediately.',
   'This will re-execute': 'This will re-execute',
   'This will remove': 'This will remove',
-  'This workspace': 'This workspace',
-  'This workspace currently inherits Global rules. Workspace routes are ignored until Configure Workspace is selected.':
-    'This workspace currently inherits Global rules. Workspace routes are ignored until Configure Workspace is selected.',
   Timeline: 'Timeline',
   Timestamp: 'Timestamp',
   Timing: 'Timing',
@@ -2317,7 +2261,6 @@ export const baseEnglish = {
   'Update available: v': 'Update available: v',
   'Update status': 'Update status',
   Updated: 'Updated',
-  'updated by': 'updated by',
   Uptime: 'Uptime',
   Usage: 'Usage',
   Use: 'Use',
@@ -2329,8 +2272,6 @@ export const baseEnglish = {
     'Use the current spec from the original DAG file for every selected DAG run.',
   'Use the current spec from the original DAG file instead of the stored YAML snapshot.':
     'Use the current spec from the original DAG file instead of the stored YAML snapshot.',
-  'Use the Global rules for this workspace.':
-    'Use the Global rules for this workspace.',
   'Use your webhook HMAC secret as': 'Use your webhook HMAC secret as',
   'Used for CI/CD pipeline': 'Used for CI/CD pipeline',
   User: 'User',
@@ -2399,12 +2340,7 @@ export const baseEnglish = {
   Workflows: 'Workflows',
   'Workflows page': 'Workflows page',
   Workspace: 'Workspace',
-  'Workspace access': 'Workspace access',
-  'Workspace Access': 'Workspace Access',
-  'Workspace access is': 'Workspace access is',
-  'Workspace default profile': 'Workspace default profile',
-  'Workspace not currently available': 'Workspace not currently available',
-  'Workspace:': 'Workspace:',
+  'Project access': 'Project access',
   Wrap: 'Wrap',
   YAML: 'YAML',
   Year: 'Year',
@@ -2572,19 +2508,13 @@ export const baseEnglish = {
   '{count} issues': '{count} issues',
   '{count} run': '{count} run',
   '{count} runs': '{count} runs',
-  '{count} route': '{count} route',
-  '{count} routes': '{count} routes',
   '{count} selectable': '{count} selectable',
   '{count} workflow': '{count} workflow',
   '{count} workflows': '{count} workflows',
   '{count} {type}': '{count} {type}',
   '{settled} of {total} tasks settled': '{settled} of {total} tasks settled',
   '{title} column': '{title} column',
-  '{workspace} overrides layered on top of global defaults':
-    '{workspace} overrides layered on top of global defaults',
   '{project} project': '{project} project',
-  '{workspace} workspace': '{workspace} workspace',
-  '{workspace} override': '{workspace} override',
   'Actions for {name}': 'Actions for {name}',
   'after {steps}': 'after {steps}',
   Attachments: 'Attachments',
@@ -2637,7 +2567,6 @@ export const baseEnglish = {
   Operator: 'Operator',
   operator: 'operator',
   'Output name is not declared': 'Output name is not declared',
-  'Overrides Global for {workspace}.': 'Overrides Global for {workspace}.',
   'Producing step is not a dependency': 'Producing step is not a dependency',
   'Read-only access': 'Read-only access',
   regular: 'regular',
@@ -2686,16 +2615,16 @@ export const baseEnglish = {
   'View artifacts for {name} {runId}': 'View artifacts for {name} {runId}',
   'View {label}': 'View {label}',
   'Wiki pages': 'Wiki pages',
-  'Workspace access managed by {provider}':
-    'Workspace access managed by {provider}',
+  'Project access managed by {provider}':
+    'Project access managed by {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'You have unsaved changes in {page}. Discard changes?',
-  '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.':
-    '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
-    '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.',
+  '“{name}” will be removed for everyone with access to this project. Workflows are not affected.':
+    '“{name}” will be removed for everyone with access to this project. Workflows are not affected.',
+  '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.':
+    '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.',
+  '“{name}” will be removed for everyone with access to this project. Runs are not affected.':
+    '“{name}” will be removed for everyone with access to this project. Runs are not affected.',
   attachment: 'attachment',
   calendar: 'calendar',
   calendars: 'calendars',
@@ -2731,8 +2660,8 @@ export const baseEnglish = {
   "{header} is accepted only for profiles approved in this webhook's profile-selection policy.":
     "{header} is accepted only for profiles approved in this webhook's profile-selection policy.",
   'DAG not found: {name}': 'DAG not found: {name}',
-  'Requires operator access in this workspace':
-    'Requires operator access in this workspace',
+  'Requires operator access in this project':
+    'Requires operator access in this project',
   'Name copied': 'Name copied',
   'Copy name: {name}': 'Copy name: {name}',
   'URL configured ({preview})': 'URL configured ({preview})',
@@ -2777,7 +2706,6 @@ export const baseEnglish = {
   'its folder': 'its folder',
   'This workflow uses {source} routing unless you set a workflow override.':
     'This workflow uses {source} routing unless you set a workflow override.',
-  'workspace {name}': 'workspace {name}',
   'This will re-execute {step}. Are you sure?':
     'This will re-execute {step}. Are you sure?',
   'Supports tokens such as {dag}, {status}, {error}, and {link}.':
@@ -2824,7 +2752,6 @@ export const baseEnglish = {
   'Partial Success': 'Partial Success',
   '{project} project rules': '{project} project rules',
   'Global rules': 'Global rules',
-  '{workspace} workspace rules': '{workspace} workspace rules',
   'No events': 'No events',
   'Same as workflow events': 'Same as workflow events',
   'Custom events': 'Custom events',
@@ -2838,12 +2765,6 @@ export const baseEnglish = {
   'Open run {dagRunId}': 'Open run {dagRunId}',
   'Copy link to this run': 'Copy link to this run',
   'Show in workflow': 'Show in workflow',
-  'This workspace currently inherits Global rules.':
-    'This workspace currently inherits Global rules.',
-  'Overrides Global for workflows in this workspace.':
-    'Overrides Global for workflows in this workspace.',
-  'Default for every workflow unless workspace or workflow settings are configured.':
-    'Default for every workflow unless workspace or workflow settings are configured.',
   'Failed to stop DAG run': 'Failed to stop DAG run',
   'Failed to cancel DAG run': 'Failed to cancel DAG run',
   'The DAG run may have already completed or the worker is unavailable.':
@@ -3341,20 +3262,11 @@ export const baseEnglish = {
     'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.',
-  'Workspaces are removed in v3.0': 'Workspaces are removed in v3.0',
-  'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
-    'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.',
-  'Have feedback? Comment on the GitHub issue.':
-    'Have feedback? Comment on the GitHub issue.',
   'Remote nodes are under review.': 'Remote nodes are under review.',
   'Tell us how you use them.': 'Tell us how you use them.',
   'Base config': 'Base config',
-  'Profile entry': 'Profile entry',
   'Notification route': 'Notification route',
-  'Incident policy': 'Incident policy',
-  'Config key': 'Config key',
   'API key': 'API key',
-  'Wiki directory': 'Wiki directory',
   'Update available: v{current} → {latest} {guideLink}':
     'Update available: v{current} → {latest} {guideLink}',
   'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}':
@@ -3557,8 +3469,8 @@ export const baseEnglish = {
     'A service account holds at most 10 keys. Delete one of its keys to create another.',
   'An API key with this name already exists.':
     'An API key with this name already exists.',
-  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
-    'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.',
+  'Only an admin can give a service account a server-wide role, or a grant on a project you do not manage.':
+    'Only an admin can give a service account a server-wide role, or a grant on a project you do not manage.',
   'The request failed.': 'The request failed.',
   'Edit service account': 'Edit service account',
   'Create service account': 'Create service account',
@@ -3583,7 +3495,6 @@ export const baseEnglish = {
     'Delete the key "{name}"? Anything using it loses access at once. The account and its other keys stay.',
   'Select at least one accepted surface':
     'Select at least one accepted surface',
-  'Select at least one workspace': 'Select at least one workspace',
   'Rotate API Key': 'Rotate API Key',
   'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
     'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.',

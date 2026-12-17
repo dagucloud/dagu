@@ -9,7 +9,6 @@ import type { Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ProjectState, UserRole } from '@/api/v1/schema';
 import { ProjectSelector } from '@/components/project/ProjectSelector';
-import { useProjects } from '@/contexts/ProjectContext';
 import App from '../App';
 import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
@@ -60,10 +59,9 @@ vi.mock('../layouts/Layout', () => ({
     const license = useLicense();
     const { selectRemoteNode } = React.useContext(AppBarContext);
     const overlay = useWorkflowOverlay();
-    const { enabled: projectsEnabled } = useProjects();
     return (
       <main>
-        {projectsEnabled && <ProjectSelector />}
+        <ProjectSelector />
         <output aria-label="Current license">
           {license.valid ? license.plan : 'unavailable'}
         </output>
@@ -212,7 +210,6 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -279,7 +276,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   clientGetMock.mockReset();
-  clientGetMock.mockResolvedValue({ data: { workspaces: [] } });
+  clientGetMock.mockResolvedValue({ data: { projects: [] } });
   useQueryMock.mockReset();
   useQueryMock.mockImplementation((_path, _params, options) => ({
     data: options?.fallbackData,
@@ -328,7 +325,6 @@ it('loads the project picker on the first external login return', async () => {
       config={makeConfig({
         authMode: 'builtin',
         oidcEnabled: true,
-        projectsEnabled: true,
       })}
     />
   );

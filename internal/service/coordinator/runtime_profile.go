@@ -161,13 +161,10 @@ func (h *Handler) ResolveRuntimeProfile(
 	return runtimeProfileToProto(resolved), nil
 }
 
-// runtimeProfileResolver returns the resolver for workers' requests. While
-// projects are on, the workspace a request names adds no layer.
+// runtimeProfileResolver returns the resolver for workers' requests: the
+// profiles of the task's project alone, whatever workspace a request names.
 func (h *Handler) runtimeProfileResolver(ctx context.Context) profilepkg.RuntimeResolver {
-	if h.projectsEnabled {
-		return profilepkg.NewProjectResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
-	}
-	return profilepkg.NewResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
+	return profilepkg.NewProjectResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
 }
 
 func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv1.ResolveRuntimeProfileRequest) error {

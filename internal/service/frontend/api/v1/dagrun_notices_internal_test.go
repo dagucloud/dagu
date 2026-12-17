@@ -4,13 +4,18 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,24 +59,33 @@ func TestRunNoticesKeepChangesNewestFirst(t *testing.T) {
 	assert.Greater(t, read.Changes[1].ChangedAt, read.Changes[2].ChangedAt)
 }
 
-// A change names the workspace of its DAG, from its workspace label, so a
-// client can tell the runs of a workspace apart; a DAG without one names
-// none.
-func TestRunNoticesNameTheWorkspace(t *testing.T) {
+// A change names the project that the request addresses, by its name and
+// by the display name that text shows, so a client can tell the runs of a
+// project apart; a request that names none addresses the default project.
+func TestRunNoticesNameTheProject(t *testing.T) {
 	t.Parallel()
-	notices := &runNotices{}
-	inOps := runEvent("etl", "etl-1", ir.Failed, noticesStart)
-	inOps.Labels = []string{"workspace=ops", "team=data"}
+	a := &API{dagRepository: persis.NewDAGRepository(noServiceDAGs{}, persis.DAGRepositoryOptions{})}
+	a.runNotices.record([]*eventstore.DAGRunStatusSnapshot{runEvent("etl", "etl-1", ir.Failed, noticesStart)})
 
-	notices.record([]*eventstore.DAGRunStatusSnapshot{
-		inOps,
-		runEvent("report", "report-1", ir.Failed, noticesStart),
-	})
+	weather := projectaccess.Access{Project: project.Project{Name: "weather", DisplayName: "Weather Team"}, Role: auth.RoleViewer}
+	read := a.dagRunNotices(withProjectScope(t.Context(), weather))
+	require.Len(t, read.Changes, 1)
+	assert.Equal(t, "weather", read.Changes[0].Project)
+	assert.Equal(t, "Weather Team", read.Changes[0].ProjectDisplayName)
 
-	read := notices.read(everyone)
-	require.Len(t, read.Changes, 2)
-	assert.Nil(t, read.Changes[0].Workspace)
-	assert.Equal(t, "ops", valueOf(read.Changes[1].Workspace))
+	read = a.dagRunNotices(t.Context())
+	require.Len(t, read.Changes, 1)
+	assert.Equal(t, project.DefaultName, read.Changes[0].Project)
+	assert.Equal(t, project.DefaultName, read.Changes[0].ProjectDisplayName)
+}
+
+// noServiceDAGs is a DAG store that holds no service DAG.
+type noServiceDAGs struct {
+	persis.DAGDefinitionStore
+}
+
+func (noServiceDAGs) ServiceDAGNames(context.Context) ([]string, error) {
+	return nil, nil
 }
 
 // The notices keep the latest changes only, and a caller sees only the runs

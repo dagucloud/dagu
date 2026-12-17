@@ -12,38 +12,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The three profile layers apply in order: global defaults, then workspace
-// defaults (overriding global), then the explicitly selected profile
-// (overriding workspace). A run only picks up workspace defaults when its
-// DAG carries a `workspace` label naming that workspace, so a run naming a
-// workspace with no configured defaults, or naming none at all, still
-// applies global defaults and the selected profile.
+// The project's defaults apply first, then the explicitly selected profile
+// overrides them. A DAG's `workspace` label adds no layer.
 func TestLayeredDefaults(t *testing.T) {
 	t.Parallel()
 
 	server := test.SetupServer(t)
 	const noAuth = ""
 
-	setVariable(t, server, noAuth, "_global", "PRECEDENCE_VAR", "global-value")
-	setVariable(t, server, noAuth, "_global", "GLOBAL_ONLY_VAR", "global-only-value")
-
-	withAuth(server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "acme"}), noAuth).
-		ExpectStatus(http.StatusCreated).Send(t)
-	setVariable(t, server, noAuth, "_workspaces/acme", "PRECEDENCE_VAR", "workspace-value")
-	setVariable(t, server, noAuth, "_workspaces/acme", "WORKSPACE_ONLY_VAR", "workspace-only-value")
+	setVariable(t, server, noAuth, "_defaults", "PRECEDENCE_VAR", "global-value")
+	setVariable(t, server, noAuth, "_defaults", "GLOBAL_ONLY_VAR", "global-only-value")
+	setVariable(t, server, noAuth, "_defaults", "OVERRIDDEN_VAR", "defaults-value")
 
 	withAuth(server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileRequest{Name: "selected"}), noAuth).
 		ExpectStatus(http.StatusCreated).Send(t)
-	setVariable(t, server, noAuth, "selected", "WORKSPACE_ONLY_VAR", "selected-value")
+	setVariable(t, server, noAuth, "selected", "OVERRIDDEN_VAR", "selected-value")
 	setVariable(t, server, noAuth, "selected", "SELECTED_ONLY_VAR", "selected-only-value")
 
-	spec := "steps:\n  - command: echo \"$PRECEDENCE_VAR $GLOBAL_ONLY_VAR $WORKSPACE_ONLY_VAR $SELECTED_ONLY_VAR\"\n"
+	spec := "steps:\n  - command: echo \"$PRECEDENCE_VAR $GLOBAL_ONLY_VAR $OVERRIDDEN_VAR $SELECTED_ONLY_VAR\"\n"
 	for _, tc := range []struct {
 		name   string
 		labels []string
 		want   string
 	}{
-		{"acme-workspace", []string{"workspace=acme"}, "workspace-value global-only-value selected-value selected-only-value"},
+		{"acme-workspace", []string{"workspace=acme"}, "global-value global-only-value selected-value selected-only-value"},
 		{"no-workspace", nil, "global-value global-only-value selected-value selected-only-value"},
 		{"unconfigured-workspace", []string{"workspace=unconfigured"}, "global-value global-only-value selected-value selected-only-value"},
 	} {
@@ -73,8 +65,8 @@ func TestProfileSecretIsMasked(t *testing.T) {
 	require.NotContains(t, output, "profile-secret-value")
 }
 
-// A DAG secrets: entry with the env provider reads profile entries: a global
-// default secret and a selected profile variable. The run fails before any
+// A DAG secrets: entry with the env provider reads profile entries: a
+// project default secret and a selected profile variable. The run fails before any
 // step starts when an env secret's key is unset, so success shows both
 // resolved; their values are masked as DAG secrets.
 func TestEnvSecretReadsProfileEntries(t *testing.T) {
@@ -82,7 +74,7 @@ func TestEnvSecretReadsProfileEntries(t *testing.T) {
 
 	server, token := setupBuiltinAuthServer(t)
 
-	setSecret(t, server, token, "_global", "GLOBAL_PROF_SECRET", "global-secret-value")
+	setSecret(t, server, token, "_defaults", "GLOBAL_PROF_SECRET", "global-secret-value")
 	withAuth(server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileRequest{Name: "selected"}), token).
 		ExpectStatus(http.StatusCreated).Send(t)
 	setVariable(t, server, token, "selected", "SELECTED_VAR", "selected-value")

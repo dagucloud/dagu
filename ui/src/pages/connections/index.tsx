@@ -9,13 +9,6 @@ import {
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
   Table,
   TableBody,
   TableCell,
@@ -26,7 +19,6 @@ import {
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
-import { useProjects } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useCliProviders } from '@/hooks/useCliProviders';
 import type { CliProvider } from '@/lib/cliProviders';
@@ -34,12 +26,11 @@ import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus } from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   type Connection,
   type ConnectionPageState,
   ConnectionStatusBadge,
-  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   PROVIDER_LABELS,
   RemoteNodeNotice,
@@ -47,8 +38,6 @@ import {
   connectRoute,
   connectionPath,
   useConnectionAccess,
-  useConnectionWorkspace,
-  workspaceForSelection,
 } from './shared';
 import { KeyState } from './ModelSettings';
 import { NewConnectionDialog } from './NewConnectionDialog';
@@ -59,9 +48,8 @@ import { worksWith } from './model';
 const COLUMN_COUNT = 4;
 
 /**
- * Lists the connections of one workspace with their provider, account, and
- * status. The workspace comes from the address, else the app bar. While
- * projects are on, it lists the connections of the page's project.
+ * Lists the connections of the page's project with their provider, account,
+ * and status.
  */
 export default function ConnectionsPage(): React.ReactElement {
   const appBarContext = useContext(AppBarContext);
@@ -79,21 +67,14 @@ export default function ConnectionsPage(): React.ReactElement {
 }
 
 function ConnectionList(): React.ReactElement {
-  const appBarContext = useContext(AppBarContext);
   const { t, ts } = useI18n();
-  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const client = useClient();
-  const { enabled: projectsEnabled } = useProjects();
-  const workspace = useConnectionWorkspace(
-    searchParams.get('workspace'),
-    workspaceForSelection(appBarContext.workspaceSelection)
-  );
   const { data, error, isLoading, mutate } = useQuery('/connections', {
-    params: { query: { workspace, remoteNode: LOCAL_NODE } },
+    params: { query: { remoteNode: LOCAL_NODE } },
   });
   const connections = data?.connections ?? [];
-  const { canTest, canManage } = useConnectionAccess(workspace);
+  const { canTest, canManage } = useConnectionAccess();
   const [adding, setAdding] = useState(false);
   // Shared keys are apps of the server, which only an admin manages.
   const isAdmin = useIsAdmin();
@@ -122,7 +103,7 @@ function ConnectionList(): React.ReactElement {
         .GET('/connections/{name}/tools', {
           params: {
             path: { name: created.name },
-            query: { workspace: created.workspace, remoteNode: LOCAL_NODE },
+            query: { remoteNode: LOCAL_NODE },
           },
           // The row reads the catalog once the listing has stored it.
           fetch: toolListingFetch,
@@ -151,37 +132,12 @@ function ConnectionList(): React.ReactElement {
         <div className="min-w-0 flex-1 basis-64">
           <Title>{t('navigation.connections')}</Title>
           <p className="text-sm text-muted-foreground">
-            {projectsEnabled
-              ? ts(
-                  'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.'
-                )
-              : ts(
-                  'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.'
-                )}
+            {ts(
+              'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.'
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {!projectsEnabled && (
-            <Select
-              value={workspace}
-              onValueChange={(value) => setSearchParams({ workspace: value })}
-            >
-              <SelectTrigger
-                className="h-7 w-[180px]"
-                aria-label={ts('Workspace')}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={GLOBAL_WORKSPACE}>{ts('Global')}</SelectItem>
-                {(appBarContext.workspaces ?? []).map((item) => (
-                  <SelectItem key={item.id} value={item.name}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
           {canManage && (
             <Button size="sm" variant="primary" onClick={() => setAdding(true)}>
               <Plus className="h-4 w-4" />
@@ -192,7 +148,6 @@ function ConnectionList(): React.ReactElement {
       </div>
       {canManage && (
         <NewConnectionDialog
-          workspace={workspace}
           existing={connections.map((connection) => connection.name)}
           open={adding}
           onClose={() => {
@@ -208,14 +163,14 @@ function ConnectionList(): React.ReactElement {
               void listCreated(created);
               return;
             }
-            navigate(connectionPath(created.name, workspace), {
+            navigate(connectionPath(created.name), {
               state: {
                 connect: connectRoute(created) === 'sign-in',
               } as ConnectionPageState,
             });
           }}
           onShared={(shared) => {
-            if (shared.here) navigate(connectionPath(shared.name, workspace));
+            if (shared.here) navigate(connectionPath(shared.name));
             else void mutate();
           }}
         />
@@ -244,17 +199,13 @@ function ConnectionList(): React.ReactElement {
                 </TableCell>
               </TableRow>
             ) : connections.length === 0 ? (
-              message(
-                projectsEnabled
-                  ? ts('No connections in this project.')
-                  : ts('No connections in this workspace.')
-              )
+              message(ts('No connections in this project.'))
             ) : (
               connections.map((connection) => (
                 <TableRow key={connection.name}>
                   <TableCell>
                     <Link
-                      to={connectionPath(connection.name, connection.workspace)}
+                      to={connectionPath(connection.name)}
                       className="font-medium text-primary hover:underline"
                     >
                       {connection.name}

@@ -27,19 +27,21 @@ func (e *ProfileReferenceError) Unwrap() error {
 	return e.Err
 }
 
+// ResolveProfile returns the profile that a run of the DAG called dagName
+// uses when the run selects none: the DAG's default profile, else its
+// project's. It returns "" when neither is set.
 func ResolveProfile(
 	ctx context.Context,
 	settingsStore Store,
 	profileStore profile.Store,
 	dagName string,
-	workspaceName string,
 ) (string, error) {
 	profileName, err := dagDefaultProfile(ctx, settingsStore, dagName)
 	if err != nil {
 		return "", err
 	}
 	if profileName == "" {
-		profileName, err = workspaceDefaultProfile(ctx, profileStore, workspaceName)
+		profileName, err = projectDefaultProfile(ctx, profileStore)
 		if err != nil {
 			return "", err
 		}
@@ -61,19 +63,13 @@ func dagDefaultProfile(ctx context.Context, settingsStore Store, dagName string)
 	return strings.TrimSpace(settings.Profile), nil
 }
 
-func workspaceDefaultProfile(ctx context.Context, profileStore profile.Store, workspaceName string) (string, error) {
-	workspaceName = strings.TrimSpace(workspaceName)
-	if workspaceName == "" {
-		return "", nil
-	}
+// projectDefaultProfile returns the default profile that the project's
+// profile defaults in profileStore select.
+func projectDefaultProfile(ctx context.Context, profileStore profile.Store) (string, error) {
 	if profileStore == nil {
 		return "", nil
 	}
-	ref, err := profile.WorkspaceInheritedRef(workspaceName)
-	if err != nil {
-		return "", err
-	}
-	defaults, err := profileStore.GetInherited(ctx, ref)
+	defaults, err := profileStore.GetInherited(ctx, profile.GlobalInheritedRef())
 	if err != nil {
 		if errors.Is(err, profile.ErrNotFound) {
 			return "", nil

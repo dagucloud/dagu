@@ -63,7 +63,7 @@ vi.mock('../useEditorConnections', () => ({
   useEditorConnections: () => mocks.connections,
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => mocks.canWrite,
+  useCanWrite: () => mocks.canWrite,
 }));
 
 vi.mock('@/components/ui/error-modal', () => ({
@@ -1456,7 +1456,6 @@ describe('DAGSpec visual view', () => {
   it('gives the visual editor the connections of the document', async () => {
     const connections: EditorConnections = {
       state: 'ready',
-      workspace: 'global',
       list: [
         connectionHint({
           name: 'github',
@@ -1763,7 +1762,6 @@ describe('DAGSpec draft recovery', () => {
     render(
       <ProjectContext.Provider
         value={{
-          enabled: true,
           projects: [],
           loaded: true,
           error: null,

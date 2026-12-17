@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
@@ -314,8 +315,9 @@ func TestDAGPeriodsFollowRenameAndDelete(t *testing.T) {
 	ctx := context.Background()
 	helper := test.Setup(t, test.WithStatusPersistence())
 	writePinTestDAGs(t, helper, "alpha")
+	// The default project's DAG store moves the records in its own state.
 	periods := store.NewPeriodStore(
-		helper.Backend.Collection(persis.CollectionSchedulerState),
+		persisfile.NewProjectBackend(helper.ProjectPaths).Collection(persis.CollectionSchedulerState),
 		helper.Backend.Collection(persis.CollectionSchedulerProcess),
 		nil,
 	)
@@ -341,5 +343,5 @@ func TestDAGPeriodsFollowRenameAndDelete(t *testing.T) {
 	_, err = apiImpl.DeleteDAG(ctx, api.DeleteDAGRequestObject{FileName: "omega"})
 	require.NoError(t, err)
 	assert.Empty(t, ended("omega"))
-	assert.NoDirExists(t, filepath.Join(helper.Config.Paths.DataDir, "scheduler", "dags"), "no period file is left")
+	assert.NoDirExists(t, filepath.Join(persisfile.ProjectSchedulerStateDir(helper.ProjectPaths), "dags"), "no period file is left")
 }

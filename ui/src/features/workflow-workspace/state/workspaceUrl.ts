@@ -84,7 +84,6 @@ export interface WorkspaceUrlState {
   sub: string | null;
   carry: {
     remoteNode?: string;
-    workspace?: string;
   };
 }
 
@@ -129,12 +128,14 @@ const STATE_KEYS = [
 ] as const;
 const RUN_NAME_KEY = 'dagRunName';
 const POPOUT_KEYS = ['dagRunId', RUN_NAME_KEY, 'subDAGRunId'] as const;
-const CARRY_KEYS = ['remoteNode', 'workspace'] as const;
+const CARRY_KEYS = ['remoteNode'] as const;
 const OWNED_KEYS: ReadonlySet<string> = new Set<string>([
   ...STATE_KEYS,
   'subRun',
   // ?view (List or Grid) is gone: a URL write drops it.
   'view',
+  // ?workspace, the scope that projects replace, is gone too.
+  'workspace',
   // ?yaml (the legacy /spec link) is gone once the editor has opened the YAML.
   'yaml',
   ...POPOUT_KEYS,
@@ -192,8 +193,6 @@ export function parseWorkspaceUrl(
   const carry: WorkspaceUrlState['carry'] = {};
   const remoteNode = text(search, 'remoteNode');
   if (remoteNode !== null) carry.remoteNode = remoteNode;
-  const workspace = text(search, 'workspace');
-  if (workspace !== null) carry.workspace = workspace;
   const subRunId = text(search, 'subRun');
   const subRun = subRunId ? { id: subRunId, step: text(search, 'step') } : null;
   const run = text(search, 'run');

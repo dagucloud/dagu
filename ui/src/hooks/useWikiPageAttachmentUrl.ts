@@ -4,7 +4,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useClient } from '@/hooks/api';
-import { workspaceWikiQueryForWorkspace } from '@/lib/workspace';
 
 // Blob MIME types by extension. Unknown extensions download as opaque data;
 // SVG served through a blob URL in an <img> cannot execute scripts.
@@ -30,7 +29,6 @@ export function attachmentMimeType(name: string): string {
  */
 export function useWikiPageAttachmentUrl(
   wikiPagePath: string | null,
-  workspace: string | null,
   name: string | null
 ): { url: string | null; blob: Blob | null; error: boolean } {
   const client = useClient();
@@ -62,7 +60,6 @@ export function useWikiPageAttachmentUrl(
               remoteNode,
               path: wikiPagePath,
               name,
-              ...workspaceWikiQueryForWorkspace(workspace),
             },
           },
           parseAs: 'blob',
@@ -87,7 +84,7 @@ export function useWikiPageAttachmentUrl(
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [client, remoteNode, wikiPagePath, workspace, name]);
+  }, [client, remoteNode, wikiPagePath, name]);
 
   return { url, blob, error };
 }

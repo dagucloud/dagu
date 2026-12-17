@@ -6,11 +6,13 @@ package spec102_projects_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/stretchr/testify/require"
@@ -50,13 +52,9 @@ func (in *libraryInstall) write(t *testing.T, rel, content string) string {
 	return path
 }
 
-// run runs dagu with projects on or off.
-func (in *libraryInstall) run(projectsOn bool, extraEnv []string, args ...string) *harness.Result {
-	env := append(slices.Clone(in.env), extraEnv...)
-	if projectsOn {
-		env = append(env, "DAGU_EXPERIMENTAL_PROJECTS=true")
-	}
-	return in.dagu.RunWithEnv(env, args...)
+// run runs dagu with the install's environment and extraEnv.
+func (in *libraryInstall) run(extraEnv []string, args ...string) *harness.Result {
+	return in.dagu.RunWithEnv(append(slices.Clone(in.env), extraEnv...), args...)
 }
 
 // requireOutput fails the test unless the command printed want.
@@ -83,7 +81,7 @@ func TestLibraryDAGRunsInCaller(t *testing.T) {
 		"steps:\n  - id: mark\n    run: echo \"$PROJECT_MARK\" > %q\n", filepath.ToSlash(out)))
 	caller := in.write(t, "dags/caller.yaml", callerOf("ABC"))
 
-	in.run(true, nil, "start", caller).ExpectExitCode(0)
+	in.run(nil, "start", caller).ExpectExitCode(0)
 	content, err := os.ReadFile(out)
 	require.NoError(t, err)
 	require.Equal(t, "default-base\n", string(content))
@@ -101,19 +99,18 @@ func TestDAGRunOutsideProject(t *testing.T) {
 	byName := in.write(t, "dags/by-name.yaml", callerOf("forecast"))
 	byPath := in.write(t, "dags/by-path.yaml", callerOf(filepath.ToSlash(forecast)))
 
-	result := in.run(true, nil, "start", byName)
+	result := in.run(nil, "start", byName)
 	result.ExpectNonZeroExitCode()
 	requireOutput(t, result, `DAG forecast is in neither project "default" nor the library`)
 
-	result = in.run(true, nil, "start", byPath)
+	result = in.run(nil, "start", byPath)
 	result.ExpectNonZeroExitCode()
 	requireOutput(t, result, `belongs to project "weather"; project "default" runs only its own DAGs and library DAGs`)
 }
 
-// TestDAGRunSymlinkOutOfProject proves Spec 102 "Discovery": with projects
-// on, dag.run does not follow a file symlink out of the project's DAG
-// directory, though dag_discovery.symlinks is on. With projects off, it
-// follows the link as before.
+// TestDAGRunSymlinkOutOfProject proves Spec 102 "Discovery": dag.run does
+// not follow a file symlink out of the project's DAG directory, though
+// dag_discovery.symlinks is on.
 func TestDAGRunSymlinkOutOfProject(t *testing.T) {
 	t.Parallel()
 
@@ -127,8 +124,7 @@ func TestDAGRunSymlinkOutOfProject(t *testing.T) {
 	caller := in.write(t, "dags/caller.yaml", callerOf("linked"))
 	symlinksOn := []string{"DAGU_DAG_DISCOVERY_SYMLINKS=true"}
 
-	in.run(false, symlinksOn, "start", caller).ExpectExitCode(0)
-	result := in.run(true, symlinksOn, "start", caller)
+	result := in.run(symlinksOn, "start", caller)
 	result.ExpectNonZeroExitCode()
 	requireOutput(t, result, "a project never follows a symbolic link out of its DAG directory")
 }
@@ -144,11 +140,10 @@ func TestShadowedLibraryDAGStartRefused(t *testing.T) {
 	cleanup := in.write(t, "library/cleanup.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
 	in.write(t, "dags/ABC.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
 
-	result := in.run(true, nil, "start", shared)
+	result := in.run(nil, "start", shared)
 	result.ExpectNonZeroExitCode()
 	requireOutput(t, result, `cannot start in project "default", which has a DAG named ABC`)
-	in.run(true, nil, "start", cleanup).ExpectExitCode(0)
-	in.run(false, nil, "start", shared).ExpectExitCode(0)
+	in.run(nil, "start", cleanup).ExpectExitCode(0)
 }
 
 // TestLibraryScheduleWarning proves Spec 102 "Library Definitions":
@@ -160,12 +155,48 @@ func TestLibraryScheduleWarning(t *testing.T) {
 	nightly := in.write(t, "library/nightly.yaml", "schedule: \"0 1 * * *\"\nsteps:\n  - id: noop\n    run: \"true\"\n")
 	const warning = "Library DAGs are not scheduled"
 
-	result := in.run(true, nil, "validate", nightly)
+	result := in.run(nil, "validate", nightly)
 	result.ExpectExitCode(0)
 	requireOutput(t, result, warning)
-	result = in.run(false, nil, "validate", nightly)
-	result.ExpectExitCode(0)
-	require.NotContains(t, result.Stdout()+result.Stderr(), warning)
+}
+
+// TestLibraryNotListedOrScheduled proves Spec 102 "Library Definitions": a
+// library DAG scheduled every minute is listed among the library's DAGs and
+// among no project's, and the scheduler does not run it in the minute that
+// it runs a project DAG of the same schedule.
+func TestLibraryNotListedOrScheduled(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	out := t.TempDir()
+	everyMinute := func(marker string) string {
+		return fmt.Sprintf("schedule: \"* * * * *\"\nsteps:\n  - id: mark\n    run: printf ran > '%s'\n",
+			filepath.ToSlash(filepath.Join(out, marker)))
+	}
+	in.write(t, "dags/tick.yaml", everyMinute("tick"))
+	in.write(t, "library/nightly.yaml", everyMinute("nightly"))
+	in.write(t, "projects/weather/forecast.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
+
+	in.serve(t, nil, func(base string) {
+		require.Eventually(t, func() bool {
+			code, _ := get(t, base+"/dags?project=weather")
+			return code == http.StatusOK
+		}, harness.WaitTimeout(t), 50*time.Millisecond)
+		require.Equal(t, []string{"nightly"}, listedDAGs(t, base+"/dags?library=true"))
+		require.Equal(t, []string{"tick"}, listedDAGs(t, base+"/dags"))
+		require.Equal(t, []string{"forecast"}, listedDAGs(t, base+"/dags?project=weather"))
+	})
+
+	// The scheduler starts scheduled runs on the minute.
+	startScheduler(t, in.dagu, in.env)
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(out, "tick"))
+		return err == nil
+	}, 70*time.Second, 200*time.Millisecond, "the project DAG did not run on its schedule")
+	require.Never(t, func() bool {
+		_, err := os.Stat(filepath.Join(out, "nightly"))
+		return err == nil
+	}, 3*time.Second, 200*time.Millisecond, "the library DAG ran on its schedule")
 }
 
 // stateDAG returns a DAG that writes the results of a state.get of key in
@@ -244,16 +275,16 @@ func TestLibraryRunsApart(t *testing.T) {
 	in := newLibraryInstall(t)
 	out := filepath.Join(t.TempDir(), "state.json")
 	library := in.write(t, "library/etl.yaml", setStateDAG("owner", "library", "dag", "root_dag", "global"))
-	in.run(true, nil, "start", "--project", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
+	in.run(nil, "start", "--project", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
 
 	in.write(t, "projects/weather/etl.yaml", stateDAG(out, "owner", "dag", "root_dag", "global"))
-	in.run(true, nil, "start", "--project", "weather", "--run-id", "own-1", "etl").ExpectExitCode(0)
+	in.run(nil, "start", "--project", "weather", "--run-id", "own-1", "etl").ExpectExitCode(0)
 	require.Equal(t, map[string]string{"global": "library"}, stateFound(t, out))
 
-	in.run(true, nil, "status", "--project", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
-	in.run(true, nil, "status", "--project", "weather", "--run-id", "lib-1", "etl").ExpectNonZeroExitCode()
-	in.run(true, nil, "status", "--project", "weather", "--run-id", "own-1", library).ExpectNonZeroExitCode()
-	in.run(true, nil, "retry", "--project", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
+	in.run(nil, "status", "--project", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
+	in.run(nil, "status", "--project", "weather", "--run-id", "lib-1", "etl").ExpectNonZeroExitCode()
+	in.run(nil, "status", "--project", "weather", "--run-id", "own-1", library).ExpectNonZeroExitCode()
+	in.run(nil, "retry", "--project", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
 
 	weather := filepath.Join(in.home, "data", "projects", "weather")
 	requireFileUnder(t, filepath.Join(weather, "library", "runs"), "status.jsonl")
@@ -276,44 +307,34 @@ func TestLibraryChildStateApart(t *testing.T) {
 	reads := strings.TrimPrefix(stateDAG(callerOut, "owner", "root_dag", "global"), "steps:\n")
 	reads = strings.ReplaceAll(reads, "    action: state.get\n", "    depends: call\n    action: state.get\n")
 	in.write(t, "projects/weather/caller.yaml", callerOf("ABC")+reads)
-	in.run(true, nil, "start", "--project", "weather", "caller").ExpectExitCode(0)
+	in.run(nil, "start", "--project", "weather", "caller").ExpectExitCode(0)
 	require.Equal(t, map[string]string{"root_dag": "child", "global": "child"}, stateFound(t, callerOut))
 
 	in.write(t, "projects/weather/ABC.yaml", stateDAG(ownOut, "owner", "dag", "global"))
-	in.run(true, nil, "start", "--project", "weather", "ABC").ExpectExitCode(0)
+	in.run(nil, "start", "--project", "weather", "ABC").ExpectExitCode(0)
 	require.Equal(t, map[string]string{"global": "child"}, stateFound(t, ownOut))
 }
 
-// TestLibraryRunsProjectsOff proves that with projects off a library DAG's
-// DAG state is the default project's, as before, and no library directory
-// is made. With projects on, the default project keeps it in its library
-// directory.
-func TestLibraryRunsProjectsOff(t *testing.T) {
+// TestLibraryRunsInDefaultProjectLibrary proves that the default project
+// keeps a library DAG's runs and DAG state in its library directory, apart
+// from its own DAG of the same name.
+func TestLibraryRunsInDefaultProjectLibrary(t *testing.T) {
 	t.Parallel()
 
-	for _, projectsOn := range []bool{false, true} {
-		in := newLibraryInstall(t)
-		out := filepath.Join(t.TempDir(), "state.json")
-		library := in.write(t, "library/etl.yaml", setStateDAG("owner", "library", "dag"))
-		in.run(projectsOn, nil, "start", library).ExpectExitCode(0)
-		in.write(t, "dags/etl.yaml", stateDAG(out, "owner", "dag"))
-		in.run(projectsOn, nil, "start", "etl").ExpectExitCode(0)
+	in := newLibraryInstall(t)
+	out := filepath.Join(t.TempDir(), "state.json")
+	library := in.write(t, "library/etl.yaml", setStateDAG("owner", "library", "dag"))
+	in.run(nil, "start", library).ExpectExitCode(0)
+	in.write(t, "dags/etl.yaml", stateDAG(out, "owner", "dag"))
+	in.run(nil, "start", "etl").ExpectExitCode(0)
 
-		libraryDir := filepath.Join(in.home, "data", "projects", "default", "library")
-		if projectsOn {
-			require.Empty(t, stateFound(t, out))
-			requireFileUnder(t, filepath.Join(libraryDir, "runs"), "status.jsonl")
-			continue
-		}
-		require.Equal(t, map[string]string{"dag": "library"}, stateFound(t, out))
-		require.NoDirExists(t, filepath.Join(in.home, "data", "projects"))
-	}
+	require.Empty(t, stateFound(t, out))
+	requireFileUnder(t, filepath.Join(in.home, "data", "projects", "default", "library", "runs"), "status.jsonl")
 }
 
-// TestLibraryQueueRefused proves that, with projects on, a library DAG's run
-// is not queued, by `dagu enqueue` or by dag.enqueue, since no scheduler
-// reads a project's library queues. With projects off, it is queued as
-// before.
+// TestLibraryQueueRefused proves that a library DAG's run is not queued, by
+// `dagu enqueue` or by dag.enqueue, since no scheduler reads a project's
+// library queues.
 func TestLibraryQueueRefused(t *testing.T) {
 	t.Parallel()
 
@@ -322,13 +343,10 @@ func TestLibraryQueueRefused(t *testing.T) {
 	caller := in.write(t, "dags/caller.yaml", "steps:\n  - id: queue\n    action: dag.enqueue\n    with:\n      dag: etl\n")
 	const refusal = "library DAGs cannot be queued; no scheduler reads a project's library queues; run it with dagu start instead"
 
-	result := in.run(true, nil, "enqueue", library)
+	result := in.run(nil, "enqueue", library)
 	result.ExpectNonZeroExitCode()
 	requireOutput(t, result, refusal)
-	in.run(true, nil, "start", caller).ExpectNonZeroExitCode()
-
-	in.run(false, nil, "enqueue", library).ExpectExitCode(0)
-	in.run(false, nil, "start", caller).ExpectExitCode(0)
+	in.run(nil, "start", caller).ExpectNonZeroExitCode()
 }
 
 // TestLibraryEnqueueOfProjectDAG proves that a project DAG that a library
@@ -340,9 +358,9 @@ func TestLibraryEnqueueOfProjectDAG(t *testing.T) {
 	in := newLibraryInstall(t)
 	library := in.write(t, "library/etl.yaml", "steps:\n  - id: queue\n    action: dag.enqueue\n    with:\n      dag: forecast\n")
 	in.write(t, "dags/forecast.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
-	in.run(true, nil, "start", library).ExpectExitCode(0)
+	in.run(nil, "start", library).ExpectExitCode(0)
 
-	result := in.run(true, nil, "status", "forecast")
+	result := in.run(nil, "status", "forecast")
 	result.ExpectExitCode(0)
 	require.NotContains(t, filepath.ToSlash(result.Stdout()), "/library/logs/")
 	require.NoDirExists(t, filepath.Join(in.home, "data", "projects", "default", "library", "logs", "forecast"))
@@ -357,9 +375,9 @@ func TestLibraryLocalDAGState(t *testing.T) {
 	in := newLibraryInstall(t)
 	out := filepath.Join(t.TempDir(), "state.json")
 	library := in.write(t, "library/etl.yaml", callerOf("sub")+"---\nname: sub\n"+setStateDAG("owner", "library-local", "dag"))
-	in.run(true, nil, "start", library).ExpectExitCode(0)
+	in.run(nil, "start", library).ExpectExitCode(0)
 
 	in.write(t, "dags/sub.yaml", stateDAG(out, "owner", "dag"))
-	in.run(true, nil, "start", "sub").ExpectExitCode(0)
+	in.run(nil, "start", "sub").ExpectExitCode(0)
 	require.Empty(t, stateFound(t, out))
 }

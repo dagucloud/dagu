@@ -209,12 +209,11 @@ func WithTriggerType(triggerType ir.TriggerType) TaskOption {
 	}
 }
 
-// WithBaseConfig sets the effective base configuration and optional workspace provenance.
+// WithBaseConfig sets the effective base configuration.
 // This allows workers to apply base config without needing local base config files.
-func WithBaseConfig(content string, workspace *string) TaskOption {
+func WithBaseConfig(content string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
 		task.BaseConfig = content
-		task.BaseConfigWorkspace = workspace
 	}
 }
 

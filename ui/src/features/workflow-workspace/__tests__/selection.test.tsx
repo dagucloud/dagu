@@ -129,7 +129,6 @@ vi.mock('../data/useWorkspacePermissions', () => ({
     canWrite: true,
     canRunDags: true,
     canExecute: true,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,
@@ -218,7 +217,6 @@ function renderWorkspace(
   const value = {
     fileName: 'f',
     dagData,
-    workspaceName: null,
     remoteNode: 'local',
     run: runValue(details),
     refresh: async () => {},

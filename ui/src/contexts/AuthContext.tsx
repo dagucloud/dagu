@@ -10,9 +10,7 @@ import {
   ReactNode,
 } from 'react';
 import { mutate as globalMutate } from 'swr';
-import { AppBarContext } from './AppBarContext';
 import { useConfig } from './ConfigContext';
-import { DEFAULT_PROJECT_NAME } from '@/lib/project';
 import { useProjectRole, useProjects } from './ProjectContext';
 import { components, UserRole } from '@/api/v1/schema';
 import { sseManager } from '@/hooks/SSEManager';
@@ -26,12 +24,7 @@ import {
 } from '@/lib/authSession';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { isDesktopSession, pinDesktopGeneration } from '@/lib/desktopSession';
-import {
-  effectiveWorkspaceRole,
-  normalizeAccess,
-  roleAtLeast,
-  workspaceRoleTarget,
-} from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 
 export type { UserRole } from '@/api/v1/schema';
 
@@ -233,22 +226,20 @@ export function useIsAdmin(): boolean {
 }
 
 /**
- * Whether the user can open the API keys page: an admin, or while projects
- * are on, a manager of a project, who manages the keys limited to the
- * projects they manage.
+ * Whether the user can open the API keys page: an admin, or a manager of a
+ * project, who manages the keys limited to the projects they manage.
  */
 export function useCanManageAPIKeys(): boolean {
   const isAdmin = useIsAdmin();
-  const { enabled, projects } = useProjects();
+  const { projects } = useProjects();
   return (
-    isAdmin ||
-    (enabled && projects.some((project) => project.role === UserRole.manager))
+    isAdmin || projects.some((project) => project.role === UserRole.manager)
   );
 }
 
 /**
  * The user's role for what the server keeps per project, such as nodes and
- * webhooks: while projects are on, the role in the project of the page.
+ * webhooks: while requests name a project, the role in that project.
  */
 function useScopedRole(): UserRole | null {
   const { user } = useAuth();
@@ -280,34 +271,14 @@ export function useCanTrustNodeHostKeys(): boolean {
   return roleAtLeast(role, UserRole.developer);
 }
 
-/**
- * The user's role for the DAGs and runs of a workspace: while projects are
- * on, the role in the project of the page, whatever the workspace.
- */
-function useWorkspaceRole(): (
-  user: User | null,
-  workspace: string
-) => UserRole | null {
-  const projectRole = useProjectRole();
-  return useCallback(
-    (user: User | null, workspace: string) =>
-      projectRole !== undefined
-        ? projectRole
-        : effectiveWorkspaceRole(user, workspace),
-    [projectRole]
-  );
-}
-
 export function useCanWrite(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const appBarContext = useContext(AppBarContext);
-  const roleIn = useWorkspaceRole();
-  const workspace = workspaceRoleTarget(appBarContext.workspaceSelection);
+  const role = useScopedRole();
   if (!config.permissions.writeDags) return false;
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace), UserRole.developer);
+  return roleAtLeast(role, UserRole.developer);
 }
 
 /**
@@ -322,72 +293,25 @@ export function useCanWriteCalendars(): boolean {
   return roleAtLeast(user?.role ?? null, UserRole.developer);
 }
 
-export function useCanWriteForWorkspace(workspace?: string | null): boolean {
-  return useWorkspaceWriteCheck()(workspace);
-}
-
 /**
- * Returns a check for whether the current user can write in a workspace, for
- * lists whose items belong to different workspaces.
+ * Whether the user can change saved views, which belong to the project of the
+ * page: as a developer there, or server-wide.
  */
-export function useWorkspaceWriteCheck(): (
-  workspace?: string | null
-) => boolean {
+export function useCanManageViews(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const roleIn = useWorkspaceRole();
-  const { authMode } = config;
-  const { writeDags } = config.permissions;
-  return useCallback(
-    (workspace?: string | null) => {
-      if (!writeDags) return false;
-      if (authMode !== 'builtin') return true;
-      if (!user) return false;
-      return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
-    },
-    [authMode, roleIn, user, writeDags]
+  const projectRole = useProjectRole();
+  if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!user) return false;
+  return (
+    roleAtLeast(user.role, UserRole.developer) ||
+    roleAtLeast(projectRole, UserRole.developer)
   );
 }
 
 /**
- * Whether the user can change the settings of a workspace that are not DAG
- * definitions, such as its profile defaults. The role in the workspace
- * decides; the write_dags permission does not apply.
- */
-export function useCanWriteWorkspaceSettings(
-  workspace?: string | null
-): boolean {
-  const { user } = useAuth();
-  const config = useConfig();
-  const roleIn = useWorkspaceRole();
-  if (config.authMode !== 'builtin') return true;
-  if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
-}
-
-/**
- * Whether the user can change saved views of a workspace: while projects are
- * on, the role in the project of the page decides, as views belong to it. As
- * on the server, a view saved for a workspace in the default project, where
- * migration keeps such views, takes the role that workspace gives.
- */
-export function useCanManageViews(workspace?: string | null): boolean {
-  const { user } = useAuth();
-  const config = useConfig();
-  const roleIn = useWorkspaceRole();
-  const { project } = useProjects();
-  if (config.authMode !== 'builtin') return config.permissions.writeDags;
-  if (!user) return false;
-  const role =
-    workspace && project === DEFAULT_PROJECT_NAME
-      ? effectiveWorkspaceRole(user, workspace)
-      : roleIn(user, workspace ?? '');
-  return roleAtLeast(role, UserRole.developer);
-}
-
-/**
- * Whether the user can read git sync: while projects are on, with any role
- * in the selected project; otherwise with access to every workspace.
+ * Whether the user can read git sync: while requests name a project, with
+ * any role in it; otherwise with a server-wide role.
  */
 export function useCanAccessGitSync(): boolean {
   const { user } = useAuth();
@@ -396,13 +320,12 @@ export function useCanAccessGitSync(): boolean {
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
   if (projectRole !== undefined) return projectRole !== null;
-  return normalizeAccess(user.workspaceAccess).all;
+  return !!user.role;
 }
 
 /**
- * Whether the user can pull and push: while projects are on, as a developer
- * in the selected project; otherwise as a developer with access to every
- * workspace.
+ * Whether the user can pull and push: while requests name a project, as a
+ * developer in it; otherwise as a server-wide developer.
  */
 export function useCanWriteGitSync(): boolean {
   const { user } = useAuth();
@@ -414,49 +337,17 @@ export function useCanWriteGitSync(): boolean {
   if (projectRole !== undefined) {
     return roleAtLeast(projectRole, UserRole.developer);
   }
-  return (
-    normalizeAccess(user.workspaceAccess).all &&
-    roleAtLeast(user.role, UserRole.developer)
-  );
+  return roleAtLeast(user.role, UserRole.developer);
 }
 
 export function useCanExecute(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const appBarContext = useContext(AppBarContext);
-  const roleIn = useWorkspaceRole();
-  const workspace = workspaceRoleTarget(appBarContext.workspaceSelection);
+  const role = useScopedRole();
   if (!config.permissions.runDags) return false;
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace), UserRole.operator);
-}
-
-export function useCanExecuteForWorkspace(workspace?: string | null): boolean {
-  return useWorkspaceExecuteCheck()(workspace);
-}
-
-/**
- * Returns a check for whether the current user can run DAGs in a workspace,
- * for lists whose items belong to different workspaces.
- */
-export function useWorkspaceExecuteCheck(): (
-  workspace?: string | null
-) => boolean {
-  const { user } = useAuth();
-  const config = useConfig();
-  const roleIn = useWorkspaceRole();
-  const { authMode } = config;
-  const { runDags } = config.permissions;
-  return useCallback(
-    (workspace?: string | null) => {
-      if (!runDags) return false;
-      if (authMode !== 'builtin') return true;
-      if (!user) return false;
-      return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.operator);
-    },
-    [authMode, roleIn, runDags, user]
-  );
+  return roleAtLeast(role, UserRole.operator);
 }
 
 export function useCanAccessSystemStatus(): boolean {
@@ -508,14 +399,11 @@ export function useCanManageNotifications(): boolean {
 
 /**
  * Reports whether the current user may open the notification channels page
- * and change or test a channel. While projects are on, channels serve every
- * project and only admins change them.
+ * and change or test a channel. Channels serve every project, so only admins
+ * change them.
  */
 export function useCanChangeNotificationChannels(): boolean {
-  const canManage = useCanManageNotifications();
-  const isAdmin = useIsAdmin();
-  const { enabled } = useProjects();
-  return enabled ? isAdmin : canManage;
+  return useIsAdmin();
 }
 
 export function useCanViewAuditLogs(): boolean {
@@ -526,27 +414,17 @@ export function useCanViewAuditLogs(): boolean {
   return roleAtLeast(user.role, UserRole.manager);
 }
 
-function secretScopeRoleTarget(scope?: string | null): string {
-  if (!scope || scope === 'global') return '';
-  return scope;
-}
-
-export function useCanManageSecrets(scope?: string | null): boolean {
+export function useCanManageSecrets(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const appBarContext = useContext(AppBarContext);
-  const roleIn = useWorkspaceRole();
-  const workspace =
-    scope === undefined
-      ? workspaceRoleTarget(appBarContext.workspaceSelection)
-      : secretScopeRoleTarget(scope);
+  const role = useScopedRole();
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace), UserRole.manager);
+  return roleAtLeast(role, UserRole.manager);
 }
 
 export function useCanManageProfiles(): boolean {
-  return useCanManageSecrets('global');
+  return useCanManageSecrets();
 }
 
 export function useCanViewEventLogs(): boolean {

@@ -35,7 +35,6 @@ import { useProjectLabel } from '@/contexts/ProjectContext';
 
 type IncidentsTabProps = {
   fileName: string;
-  workspaceName?: string;
   /** Called with the unsaved-changes state when it changes, and once on mount. */
   onDirtyChange?: (dirty: boolean) => void;
 };
@@ -51,10 +50,8 @@ function apiErrorMessage(error: unknown, fallback: string): string | null {
 
 export default function IncidentsTab({
   fileName,
-  workspaceName,
   onDirtyChange,
 }: IncidentsTabProps): ReactElement {
-  // While projects are on, the project's routing stands in for Global.
   const projectLabel = useProjectLabel();
   const license = useLicense();
   const licensed = hasActiveLicense(license);
@@ -62,12 +59,7 @@ export default function IncidentsTab({
   const client = useClient();
   const { showToast } = useSimpleToast();
   const [draft, setDraft] = useState<DraftIncidentPolicySet>(() =>
-    policySetDraftFromAPI(
-      undefined,
-      IncidentPolicyScope.dag,
-      undefined,
-      fileName
-    )
+    policySetDraftFromAPI(undefined, IncidentPolicyScope.dag, fileName)
   );
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -123,14 +115,7 @@ export default function IncidentsTab({
 
   useEffect(() => {
     if (data) {
-      setDraft(
-        policySetDraftFromAPI(
-          data,
-          IncidentPolicyScope.dag,
-          undefined,
-          fileName
-        )
-      );
+      setDraft(policySetDraftFromAPI(data, IncidentPolicyScope.dag, fileName));
       setLocalOverrideStarted(false);
       setDirty(false);
     }
@@ -220,18 +205,11 @@ export default function IncidentsTab({
               <I18nTemplate
                 text="This workflow uses {source} routing unless you set a workflow override."
                 values={{
-                  source: workspaceName ? (
-                    <I18nText
-                      text="workspace {name}"
-                      values={{ name: workspaceName }}
-                    />
-                  ) : projectLabel ? (
+                  source: (
                     <I18nText
                       text="{project} project"
                       values={{ project: projectLabel }}
                     />
-                  ) : (
-                    <I18nText text="Global" />
                   ),
                 }}
               />

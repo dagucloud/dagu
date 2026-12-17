@@ -164,10 +164,6 @@ const (
 	ActionCalendarsRead Action = "calendars.read"
 	// ActionCalendarsWrite changes calendars.
 	ActionCalendarsWrite Action = "calendars.write"
-	// ActionWorkspacesRead reads workspaces and their deprecation notice.
-	ActionWorkspacesRead Action = "workspaces.read"
-	// ActionWorkspacesWrite changes workspaces.
-	ActionWorkspacesWrite Action = "workspaces.write"
 	// ActionProjectsRead reads projects and the projects migration report.
 	ActionProjectsRead Action = "projects.read"
 	// ActionProjectsWrite creates, changes, deletes or restores projects.

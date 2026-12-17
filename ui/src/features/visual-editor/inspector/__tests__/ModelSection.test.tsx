@@ -148,7 +148,6 @@ function modelConnection(name: string, status = ConnectionStatus.connected) {
 
 const connections: EditorConnections = {
   state: 'ready',
-  workspace: 'ops',
   dag: 'demo',
   list: [
     modelConnection('anthropic-main'),

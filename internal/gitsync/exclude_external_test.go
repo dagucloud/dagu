@@ -24,7 +24,7 @@ func TestExcludedPaths(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
 	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
@@ -82,9 +82,6 @@ func TestExcludedPaths(t *testing.T) {
 
 	cfg.Paths.ProjectsDir = filepath.Join(root, "projects")
 	assert.Equal(t, []string{"ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, projects))
-
-	cfg.ProjectsEnabled = false
-	assert.Empty(t, gitsync.ExcludedPaths(cfg, global, projects))
 }
 
 // A pull leaves an excluded path alone: it writes nothing there, and an item

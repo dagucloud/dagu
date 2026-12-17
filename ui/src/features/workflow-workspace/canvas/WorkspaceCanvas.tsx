@@ -354,11 +354,9 @@ function MountAfterDockYield({
 export function WorkspaceCanvas({
   fileName,
   dagData,
-  workspaceName = null,
 }: {
   fileName: string;
   dagData: DAGPageData;
-  workspaceName?: string | null;
 }) {
   const permissions = useWorkspacePermissions();
   const run = useWorkspaceRun();
@@ -592,14 +590,9 @@ export function WorkspaceCanvas({
     NonNullable<DAGSpecHostProps['renderWorkflowPanel']>
   >(
     (overview, dag) => (
-      <WorkflowTabsPanel
-        overview={overview}
-        dag={dag}
-        fileName={fileName}
-        workspaceName={workspaceName}
-      />
+      <WorkflowTabsPanel overview={overview} dag={dag} fileName={fileName} />
     ),
-    [fileName, workspaceName]
+    [fileName]
   );
 
   // A click on a step opens its panel over the canvas; another right panel,

@@ -54,7 +54,9 @@ function LocationProbe() {
   );
 }
 
-function renderList(props: React.ComponentProps<typeof DateKanbanList>) {
+function renderList(
+  props: React.ComponentProps<typeof DateKanbanList> = {}
+) {
   return render(
     <MemoryRouter initialEntries={['/cockpit']}>
       <DateKanbanList {...props} />
@@ -83,7 +85,7 @@ describe('DateKanbanList', () => {
       loadNextDate,
     });
 
-    renderList({ selectedWorkspace: 'ops' });
+    renderList();
 
     fireEvent.click(screen.getByRole('button', { name: 'Load older day' }));
 
@@ -99,7 +101,7 @@ describe('DateKanbanList', () => {
       loadNextDate,
     });
 
-    renderList({ selectedWorkspace: 'ops', suspendLoadMore: true });
+    renderList({ suspendLoadMore: true });
 
     expect(
       screen.getByRole('button', { name: 'Load older day' })
@@ -116,7 +118,7 @@ describe('DateKanbanList', () => {
       loadNextDate: vi.fn(),
     });
 
-    renderList({ selectedWorkspace: 'ops' });
+    renderList();
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Open run 2026-03-21' })
@@ -139,7 +141,7 @@ describe('DateKanbanList', () => {
     render(
       <MemoryRouter initialEntries={['/cockpit']}>
         <ConfigContext.Provider value={{ basePath: '' } as Config}>
-          <DateKanbanList selectedWorkspace="ops" />
+          <DateKanbanList />
         </ConfigContext.Provider>
         <LocationProbe />
       </MemoryRouter>
@@ -170,7 +172,7 @@ describe('DateKanbanList', () => {
     render(
       <MemoryRouter initialEntries={['/cockpit']}>
         <PeekContext.Provider value={peek}>
-          <DateKanbanList selectedWorkspace="ops" />
+          <DateKanbanList />
         </PeekContext.Provider>
         <LocationProbe />
       </MemoryRouter>

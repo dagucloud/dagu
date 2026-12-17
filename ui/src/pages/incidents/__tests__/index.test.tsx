@@ -6,11 +6,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AppBarContext } from '@/contexts/AppBarContext';
-import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
-import type { Project } from '@/lib/project';
 
 vi.hoisted(() => {
   vi.stubGlobal('getConfig', () => ({
@@ -65,40 +60,23 @@ describe('IncidentsPage', () => {
       screen.getByText('Connect PagerDuty or SolarWinds Incident Response.')
     ).toBeVisible();
     expect(
-      screen.getByText('Choose where Global and workspace incidents go.')
+      screen.getByText('Choose where incidents of the selected project go.')
     ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Incidents');
   });
 });
 
 describe('IncidentPoliciesPage', () => {
-  // While projects are on, the selected project's routing stands in for
-  // Global routing, and no workspace layer exists.
-  it('names the selected project while projects are on', () => {
-    const projects = {
-      enabled: true,
-      projects: [{ name: 'payments', displayName: 'Payments' } as Project],
-      loaded: true,
-      error: null,
-      project: 'payments',
-      selectProject: () => undefined,
-      refresh: () => undefined,
-    } satisfies ProjectContextValue;
-
+  // The selected project's routing has no Global or workspace layer.
+  it('names the selected project', () => {
     render(
       <MemoryRouter>
         <AppBarContext.Provider
-          value={
-            {
-              setTitle: vi.fn(),
-              selectedRemoteNode: 'local',
-              workspaceSelection: { kind: 'all' },
-            } as never
-          }
+          value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
         >
-          <ProjectContext.Provider value={projects}>
+          <WithProjectsOn>
             <IncidentPoliciesPage />
-          </ProjectContext.Provider>
+          </WithProjectsOn>
         </AppBarContext.Provider>
       </MemoryRouter>
     );
@@ -106,24 +84,21 @@ describe('IncidentPoliciesPage', () => {
     expect(
       screen.getByText('Effective order is workflow, then project.')
     ).toBeVisible();
-    // The scope card and the routing editor both name it.
-    expect(screen.getAllByText('Payments project')).toHaveLength(2);
+    expect(screen.getByText('Payments project')).toBeVisible();
     expect(screen.queryByText('Global')).not.toBeInTheDocument();
     expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
   });
 });
 
 describe('IncidentProvidersPage', () => {
-  // While projects are on, project and workflow routing select connections.
-  it('leaves Global and workspace routing out while projects are on', () => {
+  // Project and workflow routing select connections.
+  it('leaves Global and workspace routing out', () => {
     render(
       <MemoryRouter>
         <AppBarContext.Provider
           value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
         >
-          <WithProjectsOn>
-            <IncidentProvidersPage />
-          </WithProjectsOn>
+          <IncidentProvidersPage />
         </AppBarContext.Provider>
       </MemoryRouter>
     );

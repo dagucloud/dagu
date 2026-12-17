@@ -5,7 +5,6 @@ package spec102_projects_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -18,11 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestWebhookURLs proves Spec 102 "Webhooks". A v2 server gives a DAG of
-// the default project and a library DAG webhooks. With projects on, the
-// default project's DAG answers both its v2 URL and its per-project URL,
-// neither URL reaches the library DAG, and a URL that names no registered
-// project is not found. With projects off, no per-project URL exists.
+// TestWebhookURLs proves Spec 102 "Webhooks". A v2 install gave a DAG of
+// the default project and a library DAG webhooks. The default project's DAG
+// answers both its v2 URL and its per-project URL, neither URL reaches the
+// library DAG, and a URL that names no registered project is not found.
 func TestWebhookURLs(t *testing.T) {
 	t.Parallel()
 
@@ -35,18 +33,13 @@ func TestWebhookURLs(t *testing.T) {
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass",
 	}
 
-	var tokens map[string]string
-	in.serve(t, false, auth, func(base string) {
-		session := login(t, base)
-		tokens = map[string]string{
-			"plain":  createWebhook(t, base, session, "plain"),
-			"shared": createWebhook(t, base, session, "shared"),
-		}
-		requireTrigger(t, base, "shared", tokens["shared"], http.StatusOK)
-		requireTrigger(t, base, "default/plain", tokens["plain"], http.StatusNotFound)
-	})
+	v2 := newV2Install(t, in.home)
+	tokens := map[string]string{
+		"plain":  v2.webhook(t, "plain"),
+		"shared": v2.webhook(t, "shared"),
+	}
 
-	in.serve(t, true, auth, func(base string) {
+	in.serve(t, auth, func(base string) {
 		requireTrigger(t, base, "plain", tokens["plain"], http.StatusOK)
 		requireTrigger(t, base, "default/plain", tokens["plain"], http.StatusOK)
 		requireTrigger(t, base, "Default/plain", tokens["plain"], http.StatusOK)
@@ -56,14 +49,10 @@ func TestWebhookURLs(t *testing.T) {
 	})
 }
 
-// serve runs a server of the install with projects on or off while use
-// calls its API at base.
-func (in *libraryInstall) serve(t *testing.T, projectsOn bool, extraEnv []string, use func(base string)) {
+// serve runs a server of the install while use calls its API at base.
+func (in *libraryInstall) serve(t *testing.T, extraEnv []string, use func(base string)) {
 	t.Helper()
 	env := append(slices.Clone(in.env), extraEnv...)
-	if projectsOn {
-		env = append(env, "DAGU_EXPERIMENTAL_PROJECTS=true")
-	}
 	port := harness.FreePort(t)
 	server := in.dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port),
 		"--dags="+filepath.Join(in.home, "dags"))
@@ -78,26 +67,7 @@ func (in *libraryInstall) serve(t *testing.T, projectsOn bool, extraEnv []string
 // login returns a session token of the initial admin.
 func login(t *testing.T, base string) string {
 	t.Helper()
-	code, body := post(t, base+"/auth/login", "", `{"username":"admin","password":"adminpass"}`)
-	require.Equal(t, http.StatusOK, code, body)
-	var answer struct {
-		Token string `json:"token"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(body), &answer))
-	return answer.Token
-}
-
-// createWebhook gives the DAG a webhook and returns the webhook's token.
-func createWebhook(t *testing.T, base, session, dagName string) string {
-	t.Helper()
-	code, body := post(t, base+"/dags/"+dagName+"/webhook", session, "")
-	require.Equal(t, http.StatusCreated, code, body)
-	var answer struct {
-		Token string `json:"token"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(body), &answer))
-	require.NotEmpty(t, answer.Token)
-	return answer.Token
+	return loginAs(t, base, "admin", "adminpass")
 }
 
 // requireTrigger posts to the webhook URL /webhooks/<path> with token and

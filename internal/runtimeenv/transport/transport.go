@@ -15,8 +15,7 @@ import (
 
 // Options controls how a DAG source is reloaded while preparing its environment.
 type Options struct {
-	BaseConfig             string
-	WorkspaceBaseConfigDir string
+	BaseConfig string
 }
 
 // Resolve returns the complete per-run environment without mutating dag.
@@ -29,8 +28,7 @@ func Resolve(ctx context.Context, dag *ir.DAG, params any, opts Options) (runtim
 	}
 
 	reloadOpts := spec.ResolveRuntimeParamsOptions{
-		BaseConfig:             opts.BaseConfig,
-		WorkspaceBaseConfigDir: opts.WorkspaceBaseConfigDir,
+		BaseConfig: opts.BaseConfig,
 	}
 	runtimeParams, err := resolveRuntimeParams(ctx, dag, params, reloadOpts)
 	if err != nil {

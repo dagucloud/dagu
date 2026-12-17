@@ -32,7 +32,7 @@ import { useSimpleToast } from '@/components/ui/simple-toast';
 import { Spinner } from '@/components/ui/spinner';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWriteGitSync, useIsAdmin } from '@/contexts/AuthContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useProjectLabel, useProjects } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -215,21 +215,20 @@ export default function GitSyncPage() {
 
   // Admins change the git sync settings here, unless git_sync in
   // config.yaml sets the default project's.
-  const { enabled: projectsOn, project, projects } = useProjects();
-  const projectLabel =
-    projects.find((p) => p.name === project)?.displayName || project;
+  const { project } = useProjects();
+  const projectLabel = useProjectLabel();
 
   const status = statusData as SyncStatusResponse | undefined;
   const config = useMemo(() => {
     const response = configData as SyncConfigResponse | undefined;
     // A remote node older than source keeps a change of the default
     // project's settings only until it restarts, so they stay read-only.
-    const defaultProject = !projectsOn || project === DEFAULT_PROJECT_NAME;
+    const defaultProject = !project || project === DEFAULT_PROJECT_NAME;
     if (!response || response.source || !defaultProject) {
       return response;
     }
     return { ...response, source: SyncConfigResponseSource.config };
-  }, [configData, projectsOn, project]);
+  }, [configData, project]);
   const settingsFromConfig = config?.source === SyncConfigResponseSource.config;
   const pushEnabled = !!config?.pushEnabled;
   const canPublish = canWrite && pushEnabled;
@@ -686,11 +685,9 @@ export default function GitSyncPage() {
         <EmptyState
           headingLevel={1}
           icon={<GitBranch />}
-          title={
-            projectsOn
-              ? ts('Git sync is off for {project}', { project: projectLabel })
-              : ts('Git sync is off')
-          }
+          title={ts('Git sync is off for {project}', {
+            project: projectLabel,
+          })}
           description={
             settingsFromConfig ? (
               <I18nTemplate

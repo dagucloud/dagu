@@ -8,13 +8,6 @@ import { useProjects } from '@/contexts/ProjectContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { components, UserAuthProvider, UserRole } from '@/api/v1/schema';
 import {
-  defaultWorkspaceAccess,
-  emptyWorkspaceAccess,
-  normalizeWorkspaceAccess,
-  WorkspaceAccessEditor,
-  WorkspaceAccessSummary,
-} from '@/components/WorkspaceAccessEditor';
-import {
   hasProjectAccess,
   ProjectAccessEditor,
   projectAccessOf,
@@ -31,49 +24,21 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { AlertCircle, Check, UserPlus, X } from 'lucide-react';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 
 type User = components['schemas']['User'];
-type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 
 type UserFormModalProps = {
   open: boolean;
   user?: User;
   managedRoleProviders?: UserAuthProvider[];
-  managedWorkspaceAccessProviders?: UserAuthProvider[];
+  managedProjectAccessProviders?: UserAuthProvider[];
   onClose: () => void;
   onSuccess: () => void;
 };
-
-const ROLES = [
-  {
-    value: 'admin',
-    label: 'Admin',
-    description: 'Full access including user management',
-  },
-  {
-    value: 'manager',
-    label: 'Manager',
-    description: 'DAG create/edit/delete, execution, and audit logs',
-  },
-  {
-    value: 'developer',
-    label: 'Developer',
-    description: 'DAG create/edit/delete and execution',
-  },
-  { value: 'operator', label: 'Operator', description: 'DAG execution only' },
-  { value: 'viewer', label: 'Viewer', description: 'Read-only access' },
-] as const;
 
 /**
  * Render a modal dialog that provides a form to create a new user or edit an existing one.
@@ -88,7 +53,7 @@ export function UserFormModal({
   open,
   user,
   managedRoleProviders = [],
-  managedWorkspaceAccessProviders = [],
+  managedProjectAccessProviders = [],
   onClose,
   onSuccess,
 }: UserFormModalProps) {
@@ -101,50 +66,42 @@ export function UserFormModal({
     isEditing &&
     !!user.authProvider &&
     managedRoleProviders.includes(user.authProvider);
-  const workspaceAccessManaged =
+  const projectAccessManaged =
     isEditing &&
     !!user.authProvider &&
-    managedWorkspaceAccessProviders.includes(user.authProvider);
-  const authorizationManaged = roleManaged || workspaceAccessManaged;
+    managedProjectAccessProviders.includes(user.authProvider);
+  const authorizationManaged = roleManaged || projectAccessManaged;
   const managedProviderLabel =
     user?.authProvider === UserAuthProvider.proxy ? 'Proxy' : 'SSO';
-  let managedBadgeLabel = ts('Workspace access managed by {provider}', {
+  let managedBadgeLabel = ts('Project access managed by {provider}', {
     provider: managedProviderLabel,
   });
   if (roleManaged) {
-    managedBadgeLabel = workspaceAccessManaged
+    managedBadgeLabel = projectAccessManaged
       ? ts('Managed by {provider}', { provider: managedProviderLabel })
       : ts('Role managed by {provider}', { provider: managedProviderLabel });
   }
+  // While a provider manages roles, an admin may turn only viewer on or off
+  // server-wide, so a user without a server-wide role is offered viewer.
+  const managedRole = user?.role ?? UserRole.viewer;
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<string>('viewer');
-  const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess>(
-    defaultWorkspaceAccess()
-  );
   const [projectAccess, setProjectAccess] = useState<ProjectAccess>({
     role: null,
     grants: [],
   });
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const effectiveRole = workspaceAccess.all ? role : UserRole.viewer;
 
   useEffect(() => {
     if (user) {
       setUsername(user.username);
-      setRole(user.role);
-      setWorkspaceAccess(normalizeWorkspaceAccess(user.workspaceAccess));
-      setProjectAccess(
-        projectAccessOf(user.role, user.workspaceAccess, user.projectGrants)
-      );
+      setProjectAccess(projectAccessOf(user.role, user.projectGrants));
       setPassword('');
     } else {
       setUsername('');
       setPassword('');
-      setRole('viewer');
-      setWorkspaceAccess(emptyWorkspaceAccess());
       setProjectAccess({ role: null, grants: [] });
     }
     setError(null);
@@ -158,24 +115,11 @@ export function UserFormModal({
       setError('Password must be at least 8 characters');
       return;
     }
-    if (projects.enabled) {
-      // An edit that leaves access as saved sends none, so needs no check.
-      const changed =
-        Object.keys(projectAccessPayload(projectAccess, user)).length > 0;
-      if (
-        !workspaceAccessManaged &&
-        changed &&
-        !hasProjectAccess(projectAccess)
-      ) {
-        setError(t('common.needRole'));
-        return;
-      }
-    } else if (
-      !workspaceAccessManaged &&
-      !workspaceAccess.all &&
-      workspaceAccess.grants.length === 0
-    ) {
-      setError('Select at least one workspace');
+    // An edit that leaves access as saved sends none, so needs no check.
+    const changed =
+      Object.keys(projectAccessPayload(projectAccess, user)).length > 0;
+    if (!projectAccessManaged && changed && !hasProjectAccess(projectAccess)) {
+      setError(t('common.needRole'));
       return;
     }
 
@@ -185,16 +129,11 @@ export function UserFormModal({
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
-      const access = projects.enabled
-        ? projectAccessPayload(projectAccess, user)
-        : { role: effectiveRole, workspaceAccess, projectGrants: undefined };
+      // Whether the user has a server-wide role is part of its project
+      // access, which a provider that manages only roles leaves to admins.
       const payload = {
         username,
-        ...(!roleManaged && { role: access.role }),
-        ...(!workspaceAccessManaged && {
-          workspaceAccess: access.workspaceAccess,
-          projectGrants: access.projectGrants,
-        }),
+        ...(!projectAccessManaged && projectAccessPayload(projectAccess, user)),
       };
       const endpoint = user
         ? `${config.apiURL}/users/${user.id}?remoteNode=${remoteNode}`
@@ -284,92 +223,17 @@ export function UserFormModal({
             </div>
           )}
 
-          {projects.enabled ? (
-            <ProjectAccessEditor
-              value={projectAccess}
-              onChange={setProjectAccess}
-              projects={projects.projects}
-              managedRole={roleManaged ? user.role : undefined}
-              roleDisabled={
-                roleManaged &&
-                (workspaceAccessManaged || user.role !== UserRole.viewer)
-              }
-              grantsDisabled={workspaceAccessManaged}
-            />
-          ) : (
-            <>
-              <div className="space-y-1.5">
-                <Label htmlFor="role" className="text-sm">
-                  <I18nText text={'Role'} />
-                </Label>
-                {roleManaged ? (
-                  <div
-                    aria-label={ts('Role managed by {provider}', {
-                      provider: managedProviderLabel,
-                    })}
-                    className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm capitalize"
-                  >
-                    <I18nText text={user.role} />
-                  </div>
-                ) : (
-                  <Select
-                    value={effectiveRole}
-                    onValueChange={setRole}
-                    disabled={!workspaceAccess.all}
-                  >
-                    <SelectTrigger className="h-9">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {ROLES.map((r) => (
-                        <SelectItem key={r.value} value={r.value}>
-                          <div className="flex flex-col">
-                            <span>
-                              <I18nText text={r.label} />
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              <I18nText text={r.description} />
-                            </span>
-                          </div>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
-
-              {workspaceAccessManaged ? (
-                <div className="space-y-1.5">
-                  <Label className="text-sm">
-                    <I18nText text={'Workspace Access'} />
-                  </Label>
-                  <WorkspaceAccessSummary
-                    value={workspaceAccess}
-                    workspaces={appBarContext.workspaces}
-                  />
-                  <p className="text-xs text-slate-500 dark:text-slate-500">
-                    {ts(
-                      roleManaged
-                        ? 'Role and workspace access are updated by {provider} at sign-in.'
-                        : 'Workspace access is updated by {provider} at sign-in.',
-                      { provider: managedProviderLabel }
-                    )}
-                  </p>
-                </div>
-              ) : (
-                <WorkspaceAccessEditor
-                  value={workspaceAccess}
-                  onChange={(next) => {
-                    setWorkspaceAccess(next);
-                    if (!next.all) {
-                      setRole(UserRole.viewer);
-                    }
-                  }}
-                  workspaces={appBarContext.workspaces ?? []}
-                />
-              )}
-            </>
-          )}
+          <ProjectAccessEditor
+            value={projectAccess}
+            onChange={setProjectAccess}
+            projects={projects.projects}
+            managedRole={roleManaged ? managedRole : undefined}
+            roleDisabled={
+              roleManaged &&
+              (projectAccessManaged || managedRole !== UserRole.viewer)
+            }
+            grantsDisabled={projectAccessManaged}
+          />
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={onClose}>

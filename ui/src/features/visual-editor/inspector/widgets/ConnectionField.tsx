@@ -17,7 +17,7 @@ import { ConnectionStatus } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
-import { useProjects, useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import {
   connectionFits,
   NO_CONNECTIONS,
@@ -297,15 +297,8 @@ const ACTION_CLASS =
 
 /** Why a user who cannot manage the connections has no action on them. */
 function ManagersOnly(): ReactElement {
-  const { enabled: projects } = useProjects();
   return (
-    <I18nText
-      text={
-        projects
-          ? 'Only a manager of this project adds or reconnects connections.'
-          : 'Only a manager of this workspace adds or reconnects connections.'
-      }
-    />
+    <I18nText text="Only a manager of this project adds or reconnects connections." />
   );
 }
 
@@ -494,8 +487,8 @@ function ConnectionPicker({
   const { ts } = useI18n();
   const valueId = useId();
   const project = useRequestProject();
-  const { workspace, list } = connections;
-  const { canManage } = useConnectionAccess(workspace);
+  const { list } = connections;
+  const { canManage } = useConnectionAccess();
   const manages = canManage && !locked;
   const picker = useRef<SearchPickerHandle>(null);
   const actions = useConnectionActions({
@@ -506,8 +499,7 @@ function ConnectionPicker({
     select: onChange,
     accepts: model ? (name) => modelAccepts(model, name) : undefined,
   });
-  const page = (name: string) =>
-    projectLink(connectionPath(name, workspace), project);
+  const page = (name: string) => projectLink(connectionPath(name), project);
 
   const fits = (connection: EditorConnectionHint) =>
     connectionFits(use, connection.provider) &&

@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // githubReposService is the GitHub preset that git sync's connections use.
@@ -151,7 +151,7 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 		return api.ConnectSyncGitHubAccount200JSONResponse{Connection: conn.Name}, nil
 	}
 	created, err := a.connectionStore.Create(ctx, &connection.Connection{
-		Workspace:    owner,
+		Project:      owner,
 		Name:         githubConnectionName(account.Account, conns),
 		Provider:     connection.ProviderGitHub,
 		Holder:       connection.HolderCloud,
@@ -186,7 +186,7 @@ func (a *API) checkGitSyncConnection(ctx context.Context, cfg *gitsync.Config) e
 	if a.connectionStore == nil {
 		return refuse("connections are off on this server")
 	}
-	conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: a.gitSyncConnectionOwner(), Name: cfg.Auth.Connection})
+	conn, err := a.connectionStore.Get(ctx, connection.Key{Project: a.gitSyncConnectionOwner(), Name: cfg.Auth.Connection})
 	if errors.Is(err, connection.ErrNotFound) {
 		return refuse(fmt.Sprintf("there is no connection %q", cfg.Auth.Connection))
 	}
@@ -216,14 +216,13 @@ func (a *API) githubSyncOwner(ctx context.Context) (string, error) {
 }
 
 // gitSyncConnectionOwner returns the owner of the connections that the git
-// sync the API serves authenticates with: the project the API serves, or,
-// while projects are off, the global workspace, as for DAGs without a
-// workspace label.
+// sync the API serves authenticates with: the project the API serves, or
+// the default project.
 func (a *API) gitSyncConnectionOwner() string {
-	if project := a.connectionProject(); project != "" {
-		return project
+	if owner := a.connectionProject(); owner != "" {
+		return owner
 	}
-	return secretpkg.GlobalWorkspace
+	return project.DefaultName
 }
 
 // githubAccounts returns the GitHub accounts that Dagu Cloud holds for the

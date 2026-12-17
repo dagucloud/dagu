@@ -45,8 +45,7 @@ const (
 	// lockName names the catalog among the catalog locks of its connection.
 	lockName = "models"
 	// sharedKeyOwner stands for the owner of a shared key's catalog lock. It
-	// is no valid workspace or project name, so no connection's key is the
-	// lock's.
+	// is no valid project name, so no connection's key is the lock's.
 	sharedKeyOwner = ".shared-key"
 )
 
@@ -427,7 +426,7 @@ func catalogID(conn *connection.Connection) string {
 // conn reads.
 func catalogLockKey(conn *connection.Connection) connection.Key {
 	if conn.App != "" {
-		return connection.Key{Workspace: sharedKeyOwner, Name: conn.App}
+		return connection.Key{Project: sharedKeyOwner, Name: conn.App}
 	}
 	return conn.Key()
 }

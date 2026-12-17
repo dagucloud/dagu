@@ -38,9 +38,6 @@ import (
 // where it is, and is logged with its file and why.
 func serverQueuesPlanner(cfg *config.Config, held func() error) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
-		if !cfg.ProjectsEnabled {
-			return nil, nil
-		}
 		server := persisfile.NewServerStores(cfg)
 		owners, err := openRunOwners(ctx, cfg, server)
 		if err != nil {

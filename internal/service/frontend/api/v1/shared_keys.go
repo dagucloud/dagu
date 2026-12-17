@@ -139,33 +139,16 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	if err != nil {
 		return nil, err
 	}
-	owners, err := a.shareOwners(names)
+	owners, err := shareOwners(names)
 	if err != nil {
 		return nil, err
 	}
-	// Workspace deletes and renames hold the write lock while they check
-	// for connections, and the store does not know workspaces, so each is
-	// checked here and stays until the share ends. The store checks
-	// projects.
-	a.workspaceWikiMu.RLock()
-	defer a.workspaceWikiMu.RUnlock()
-	if !a.sharesWithProjects() {
-		for _, owner := range owners {
-			if err := a.requireWorkspaceExists(ctx, owner); err != nil {
-				return nil, err
-			}
-		}
-	}
 	created, err := a.connectionStore.ShareApp(ctx, app.ID, owners, all)
 	if conflict, ok := errors.AsType[*connection.ShareConflictError](err); ok {
-		taken := make([]string, len(conflict.Owners))
-		for i, owner := range conflict.Owners {
-			taken[i] = a.ownerToAPI(owner)
-		}
 		return nil, &Error{
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeAlreadyExists,
-			Message:    fmt.Sprintf("Connection %q already exists in %s. Remove it there first, or rename the shared key", app.Name, strings.Join(taken, ", ")),
+			Message:    fmt.Sprintf("Connection %q already exists in %s. Remove it there first, or rename the shared key", app.Name, strings.Join(conflict.Owners, ", ")),
 		}
 	}
 	if errors.Is(err, connection.ErrAppNotFound) {
@@ -179,7 +162,7 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	}
 	resp := api.ShareOAuthApp200JSONResponse{Projects: make([]string, len(created))}
 	for i, conn := range created {
-		resp.Projects[i] = a.ownerToAPI(conn.Workspace)
+		resp.Projects[i] = conn.Project
 	}
 	details := sharedKeyAuditDetails(app)
 	details["projects"] = resp.Projects
@@ -208,10 +191,7 @@ func (a *API) ListOAuthAppShares(ctx context.Context, request api.ListOAuthAppSh
 	if err != nil {
 		return nil, fmt.Errorf("failed to list the shares of shared key %q: %w", app.Name, err)
 	}
-	projects := make([]string, 0, len(owners))
-	for _, owner := range owners {
-		projects = append(projects, a.ownerToAPI(owner))
-	}
+	projects := append([]string{}, owners...)
 	slices.Sort(projects)
 	return api.ListOAuthAppShares200JSONResponse{All: all, Projects: projects}, nil
 }
@@ -231,19 +211,12 @@ func (a *API) sharedKey(ctx context.Context, id string) (*connection.App, error)
 	return app, nil
 }
 
-// shareOwners returns the connection owners that names give, without
-// repeats: projects while projects are on, and otherwise workspaces, global
-// for DAGs without a workspace label.
-func (a *API) shareOwners(names []string) ([]string, error) {
+// shareOwners returns the projects that names give, without repeats.
+func shareOwners(names []string) ([]string, error) {
 	owners := make([]string, 0, len(names))
 	for _, name := range names {
 		owner := strings.TrimSpace(name)
-		if !a.sharesWithProjects() {
-			var err error
-			if owner, err = parseConnectionWorkspace(&owner); err != nil {
-				return nil, err
-			}
-		} else if owner == "" {
+		if owner == "" {
 			return nil, badConnectionRequest("a project name is empty")
 		}
 		if !slices.Contains(owners, owner) {
@@ -251,23 +224,6 @@ func (a *API) shareOwners(names []string) ([]string, error) {
 		}
 	}
 	return owners, nil
-}
-
-// ownerToAPI names owner as requests name it: a project while projects are
-// on, and otherwise a workspace, or global.
-func (a *API) ownerToAPI(owner string) string {
-	if a.sharesWithProjects() {
-		return owner
-	}
-	return connectionWorkspaceToAPI(owner)
-}
-
-// sharesWithProjects reports whether a shared key is shared with projects,
-// which own the connections while projects are on, rather than workspaces.
-// The share routes serve no project of their own, so the request's project
-// does not tell.
-func (a *API) sharesWithProjects() bool {
-	return a.config != nil && a.config.ProjectsEnabled
 }
 
 // setSharedKeyFields sets what resp shows of app when it is a shared key:

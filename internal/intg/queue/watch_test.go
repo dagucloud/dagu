@@ -12,6 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,7 +45,7 @@ steps:
 	// The scheduler reads the folder before the file arrives, so the file
 	// already there is left alone and the new one is seen arriving.
 	f.h.Wait.EventuallyEveryWithin("the folder is read", 20*time.Second, 200*time.Millisecond, func() bool {
-		record, err := f.th.Backend.Collection(persis.CollectionWatchState).Get(f.th.Context, "watch")
+		record, err := file.NewProjectBackend(f.th.ProjectPaths).Collection(persis.CollectionWatchState).Get(f.th.Context, "watch")
 		return err == nil && strings.Contains(string(record.Data), `"inbox"`)
 	})
 	require.NoError(t, os.WriteFile(filepath.Join(inbox, "order-1.txt"), []byte("new"), 0o600))

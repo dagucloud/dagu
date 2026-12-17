@@ -13,14 +13,13 @@ describe('IncidentPolicyEditor', () => {
   it('shows inheritance as a routing mode without send-to controls', () => {
     const draft = policySetDraftFromAPI(
       {
-        scope: IncidentPolicyScope.workspace,
-        workspace: 'ops',
+        dagName: 'report',
         enabled: false,
         inheritParent: true,
         policies: [],
       },
-      IncidentPolicyScope.workspace,
-      'ops'
+      IncidentPolicyScope.dag,
+      'report'
     );
 
     render(
@@ -29,8 +28,8 @@ describe('IncidentPolicyEditor', () => {
           draft={draft}
           providers={[]}
           allowInherit
-          inheritTitle="Workspace override"
-          inheritDescription="Workspace settings can inherit Global."
+          inheritTitle="DAG override"
+          inheritDescription="DAG settings can inherit the project's."
           onChange={vi.fn()}
         />
       </MemoryRouter>

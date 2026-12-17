@@ -36,8 +36,7 @@ func withAuth(r *test.Request, token string) *test.Request {
 
 // setVariable sets a runtime profile (or inherited defaults layer) variable
 // through the REST API and requires the call to succeed. path is the
-// profile-path segment: a plain profile name, "_global", or
-// "_workspaces/<name>".
+// profile-path segment: a plain profile name or "_defaults".
 func setVariable(t *testing.T, server test.Server, token, path, key, value string) {
 	t.Helper()
 

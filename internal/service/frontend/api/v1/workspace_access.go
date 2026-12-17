@@ -5,10 +5,7 @@ package api
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -20,105 +17,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-type workspaceSelectionMode int
-
-const (
-	workspaceSelectionAll workspaceSelectionMode = iota
-	workspaceSelectionDefault
-	workspaceSelectionNamed
-)
-
-type workspaceSelection struct {
-	mode      workspaceSelectionMode
-	workspace string
-	explicit  bool
-}
-
 const invalidWorkspaceLabelName = "\x00invalid-workspace-label"
-
-func toAPIWorkspaceAccess(access *auth.WorkspaceAccess) api.WorkspaceAccess {
-	normalized := auth.NormalizeWorkspaceAccess(access)
-	grants := make([]api.WorkspaceGrant, 0, len(normalized.Grants))
-	for _, grant := range normalized.Grants {
-		grants = append(grants, api.WorkspaceGrant{
-			Workspace: grant.Workspace,
-			Role:      api.UserRole(grant.Role),
-		})
-	}
-	return api.WorkspaceAccess{
-		All:    normalized.All,
-		Grants: grants,
-	}
-}
-
-func fromAPIWorkspaceAccess(access *api.WorkspaceAccess) (*auth.WorkspaceAccess, error) {
-	if access == nil {
-		return auth.AllWorkspaceAccess(), nil
-	}
-
-	grants := make([]auth.WorkspaceGrant, 0, len(access.Grants))
-	for _, grant := range access.Grants {
-		role, err := auth.ParseRole(string(grant.Role))
-		if err != nil {
-			return nil, err
-		}
-		grants = append(grants, auth.WorkspaceGrant{
-			Workspace: grant.Workspace,
-			Role:      role,
-		})
-	}
-
-	return &auth.WorkspaceAccess{
-		All:    access.All,
-		Grants: grants,
-	}, nil
-}
-
-func (a *API) parseAndValidateWorkspaceAccess(
-	ctx context.Context,
-	role auth.Role,
-	access *api.WorkspaceAccess,
-) (*auth.WorkspaceAccess, error) {
-	parsed, err := fromAPIWorkspaceAccess(access)
-	if err != nil {
-		return nil, badWorkspaceAccessError("Invalid workspace role")
-	}
-
-	var validationErr error
-	if !auth.NormalizeWorkspaceAccess(parsed).All {
-		if a.workspaceStore == nil {
-			return nil, workspaceStoreUnavailable()
-		}
-		workspaces, err := a.workspaceStore.List(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list workspaces for access validation: %w", err)
-		}
-		names := make(map[string]struct{}, len(workspaces))
-		for _, ws := range workspaces {
-			names[ws.Name] = struct{}{}
-		}
-		validationErr = auth.ValidateWorkspaceAccess(role, parsed, func(name string) bool {
-			_, ok := names[name]
-			return ok
-		})
-	} else {
-		validationErr = auth.ValidateWorkspaceAccess(role, parsed, nil)
-	}
-	if validationErr != nil {
-		if errors.Is(validationErr, auth.ErrInvalidWorkspaceAccess) {
-			return nil, badWorkspaceAccessError(validationErr.Error())
-		}
-		return nil, validationErr
-	}
-
-	return auth.CloneWorkspaceAccess(parsed), nil
-}
 
 func badWorkspaceAccessError(message string) *Error {
 	return &Error{
 		Code:       api.ErrorCodeBadRequest,
 		Message:    message,
 		HTTPStatus: http.StatusBadRequest,
+	}
+}
+
+func workspaceStoreUnavailable() *Error {
+	return &Error{
+		HTTPStatus: http.StatusServiceUnavailable,
+		Code:       api.ErrorCodeInternalError,
+		Message:    "Workspace store not configured",
 	}
 }
 
@@ -136,55 +49,6 @@ func badWorkspaceError(message string) *Error {
 		Message:    message,
 		HTTPStatus: http.StatusBadRequest,
 	}
-}
-
-func validateWorkspaceParam(name string) (string, error) {
-	if name == "" {
-		return "", nil
-	}
-	if err := workspace.ValidateName(name); err != nil {
-		return "", badWorkspaceError(err.Error())
-	}
-	return name, nil
-}
-
-func parseWorkspaceSelection(workspaceParam *api.Workspace) (workspaceSelection, error) {
-	if workspaceParam == nil {
-		return workspaceSelection{mode: workspaceSelectionAll}, nil
-	}
-	raw := string(*workspaceParam)
-	if raw == "" {
-		return workspaceSelection{}, badWorkspaceError("workspace must not be empty")
-	}
-	switch raw {
-	case "all":
-		return workspaceSelection{mode: workspaceSelectionAll, explicit: true}, nil
-	case "default":
-		return workspaceSelection{mode: workspaceSelectionDefault, explicit: true}, nil
-	default:
-		workspaceName, err := validateWorkspaceParam(raw)
-		if err != nil {
-			return workspaceSelection{}, err
-		}
-		return workspaceSelection{
-			mode:      workspaceSelectionNamed,
-			workspace: workspaceName,
-			explicit:  true,
-		}, nil
-	}
-}
-
-func workspaceParamFromValues(params url.Values) *api.Workspace {
-	var workspaceParam *api.Workspace
-	if rawValues, ok := params["workspace"]; ok {
-		raw := ""
-		if len(rawValues) > 0 {
-			raw = rawValues[0]
-		}
-		workspace := api.Workspace(raw)
-		workspaceParam = &workspace
-	}
-	return workspaceParam
 }
 
 func dagWorkspaceName(dag *ir.DAG) string {
@@ -273,45 +137,6 @@ func (a *API) workspaceFilterForContext(ctx context.Context) *workspace.Workspac
 		Workspaces:        names,
 		IncludeUnlabelled: includeUnlabelled,
 	}
-}
-
-func (a *API) workspaceFilterForSelection(ctx context.Context, selection workspaceSelection) (*workspace.WorkspaceFilter, error) {
-	switch selection.mode {
-	case workspaceSelectionAll:
-		return a.workspaceFilterForContext(ctx), nil
-	case workspaceSelectionDefault:
-		if err := a.requireWorkspaceVisible(ctx, ""); err != nil {
-			return nil, err
-		}
-		return &workspace.WorkspaceFilter{
-			Enabled:           true,
-			IncludeUnlabelled: true,
-		}, nil
-	case workspaceSelectionNamed:
-		if err := a.requireWorkspaceVisible(ctx, selection.workspace); err != nil {
-			return nil, err
-		}
-		return &workspace.WorkspaceFilter{
-			Enabled:    true,
-			Workspaces: []string{selection.workspace},
-		}, nil
-	default:
-		return nil, badWorkspaceError("invalid workspace")
-	}
-}
-
-// workspaceFilterForParams returns the workspaces that workspaceParam
-// selects among those the caller sees. In a project, a workspace label is
-// an ordinary label, so the parameter selects every DAG and run.
-func (a *API) workspaceFilterForParams(ctx context.Context, workspaceParam *api.Workspace) (*workspace.WorkspaceFilter, error) {
-	if _, ok := projectScopeFrom(ctx); ok {
-		return nil, nil
-	}
-	selection, err := parseWorkspaceSelection(workspaceParam)
-	if err != nil {
-		return nil, err
-	}
-	return a.workspaceFilterForSelection(ctx, selection)
 }
 
 // effectiveRoleForWorkspace returns the caller's role for the DAGs and runs

@@ -61,8 +61,10 @@ type endpointsRecord struct {
 }
 
 type connectionRecord struct {
-	ID               string              `json:"id"`
-	Workspace        string              `json:"workspace,omitempty"`
+	ID string `json:"id"`
+	// Project keeps the JSON name of the records that the v3.0 migration
+	// moves into their project.
+	Project          string              `json:"workspace,omitempty"`
 	Name             string              `json:"name"`
 	Provider         connection.Provider `json:"provider"`
 	App              string              `json:"app"`
@@ -307,7 +309,7 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 func connectionToRecord(conn *connection.Connection) *connectionRecord {
 	rec := &connectionRecord{
 		ID:               conn.ID,
-		Workspace:        conn.Workspace,
+		Project:          conn.Project,
 		Name:             conn.Name,
 		Provider:         conn.Provider,
 		App:              conn.App,
@@ -370,7 +372,7 @@ func modelFromRecord(rec *modelRecord) *connection.ModelSettings {
 func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 	conn := &connection.Connection{
 		ID:               rec.ID,
-		Workspace:        rec.Workspace,
+		Project:          rec.Project,
 		Name:             rec.Name,
 		Provider:         rec.Provider,
 		App:              rec.App,

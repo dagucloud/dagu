@@ -88,8 +88,8 @@ func TestManageServiceAccounts(t *testing.T) {
 
 	// The key limit of a server without a license counts the deleted key no
 	// more, so the manager's key fits.
-	manager, _ := in.createKey(t, `{"name":"payments-manager","role":"viewer",`+
-		`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":"payments","role":"manager"}],`+
+	manager, _ := in.createKey(t, `{"name":"payments-manager",`+
+		`"projectGrants":[{"project":"payments","role":"manager"}],`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"service_account"}`)
 	requireStatus(http.StatusNotFound, http.MethodGet, deployPath, manager, "")
 	requireStatus(http.StatusNotFound, http.MethodPatch, deployPath, manager, `{"disabled":true}`)

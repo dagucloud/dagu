@@ -4,7 +4,7 @@
 import type { ReactElement } from 'react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { EditorRunActions } from '../contracts';
 import { useRunSpecStale } from './useRunSpecStale';
@@ -16,11 +16,9 @@ export function RunBar(p: {
   onRunIdChange(id: string | null): void;
   actions: EditorRunActions;
   isDirty: boolean;
-  /** Workspace of the DAG: the run permission is checked there. */
-  workspace?: string | null;
 }): ReactElement {
   const { ts } = useI18n();
-  const canExecute = useCanExecuteForWorkspace(p.workspace);
+  const canExecute = useCanExecute();
   const stale = useRunSpecStale(p);
 
   const { actions } = p;

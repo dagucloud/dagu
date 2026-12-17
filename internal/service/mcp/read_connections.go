@@ -18,7 +18,7 @@ import (
 )
 
 // toolsNeedDeveloper explains a connection read without tools.
-const toolsNeedDeveloper = "Listing a connection's tools needs developer or above in its workspace."
+const toolsNeedDeveloper = "Listing a connection's tools needs developer or above in its project."
 
 // textReplacement is one mention of connections and the text that takes
 // its place while connections are off.
@@ -30,7 +30,6 @@ var withoutConnectionSchema = []textReplacement{
 	{`, "connections", "connection"]`, `]`},
 	{"node name for the node target, connection name for the connection target, or reference topic name.", "node name for the node target, or reference topic name."},
 	{"nodes (labels, inventory, name, page, perPage), and connections (page, perPage).", "and nodes (labels, inventory, name, page, perPage)."},
-	{" For connections and connection: global (when omitted) or a workspace name; default is not accepted.", ""},
 }
 
 // withoutConnectionText holds the mentions of connections in the
@@ -42,7 +41,6 @@ var withoutConnectionText = []textReplacement{
 	{"DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, node, and connection.", "DAG name, node name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, and node."},
 	{"Forbidden for references, dags, runs, nodes, inventories, and connections.", "Forbidden for references, dags, runs, nodes, and inventories."},
 	{"foreach_items, nodes, and connections.\n", "foreach_items, and nodes.\n"},
-	{" For connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted.", ""},
 }
 
 var connectionLinePrefixes = []string{"- Connections:", "- connections ", "- connection ", "- connections:"}
@@ -54,7 +52,8 @@ func (svc *Service) connectionsEnabled() bool {
 }
 
 // referenceText returns ref's text, without its connection text while
-// connections are off, and with the project rules while projects are on.
+// connections are off, and with the project rules while calls name
+// projects.
 func (svc *Service) referenceText(ref referenceResource) string {
 	text := ref.text
 	if !svc.connectionsEnabled() {
@@ -88,11 +87,11 @@ func replaceAll(text string, replacements []textReplacement) string {
 // connectionView is what dagu_read shows of a connection: never a token,
 // client secret, or key.
 type connectionView struct {
-	Name      string                         `json:"name"`
-	Workspace string                         `json:"workspace"`
-	Provider  daguapi.ConnectionProviderName `json:"provider"`
-	Account   string                         `json:"account,omitempty"`
-	Services  []daguapi.ConnectionService    `json:"services"`
+	Name     string                         `json:"name"`
+	Project  string                         `json:"project"`
+	Provider daguapi.ConnectionProviderName `json:"provider"`
+	Account  string                         `json:"account,omitempty"`
+	Services []daguapi.ConnectionService    `json:"services"`
 	// BoundHosts and Resource tell where a step may send the token, for a
 	// with.url beside with.connection.
 	BoundHosts   []string                 `json:"boundHosts"`
@@ -105,11 +104,11 @@ type connectionView struct {
 	ToolsOmitted string                         `json:"toolsOmitted,omitempty"`
 }
 
-// listConnections returns one page of the connections of one workspace,
-// as the Connections page lists them. Without page and perPage it returns
-// the first page at the API's default size, so a read never reads every
+// listConnections returns one page of the connections of the project, as
+// the Connections page lists them. Without page and perPage it returns the
+// first page at the API's default size, so a read never reads every
 // connection's status.
-func (svc *Service) listConnections(ctx context.Context, workspace, rawQuery string) (map[string]any, error) {
+func (svc *Service) listConnections(ctx context.Context, rawQuery string) (map[string]any, error) {
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return nil, err
@@ -128,7 +127,7 @@ func (svc *Service) listConnections(ctx context.Context, workspace, rawQuery str
 		page = &first
 	}
 	resp, err := svc.apiIn(ctx).ListConnections(ctx, daguapi.ListConnectionsRequestObject{
-		Params: daguapi.ListConnectionsParams{Workspace: optionalWorkspace(workspace), Page: page, PerPage: number("perPage")},
+		Params: daguapi.ListConnectionsParams{Page: page, PerPage: number("perPage")},
 	})
 	if err != nil {
 		return nil, connectionReadError(readTargetConnections, err)
@@ -147,11 +146,8 @@ func (svc *Service) listConnections(ctx context.Context, workspace, rawQuery str
 // getConnection returns one connection with the tools of its saved
 // catalogs. A caller who may not list tools gets the connection without
 // them.
-func (svc *Service) getConnection(ctx context.Context, name, workspace string) (connectionView, error) {
-	resp, err := svc.apiIn(ctx).GetConnection(ctx, daguapi.GetConnectionRequestObject{
-		Name:   name,
-		Params: daguapi.GetConnectionParams{Workspace: optionalWorkspace(workspace)},
-	})
+func (svc *Service) getConnection(ctx context.Context, name string) (connectionView, error) {
+	resp, err := svc.apiIn(ctx).GetConnection(ctx, daguapi.GetConnectionRequestObject{Name: name})
 	if err != nil {
 		return connectionView{}, connectionReadError(readTargetConnection, err)
 	}
@@ -160,7 +156,7 @@ func (svc *Service) getConnection(ctx context.Context, name, workspace string) (
 		return connectionView{}, fmt.Errorf("unexpected connection response %T", resp)
 	}
 	view := toConnectionView(daguapi.Connection(r))
-	tools, err := svc.apiIn(ctx).StoredConnectionTools(ctx, name, optionalWorkspace(workspace))
+	tools, err := svc.apiIn(ctx).StoredConnectionTools(ctx, name)
 	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok && apiErr.HTTPStatus == http.StatusForbidden {
 		view.ToolsOmitted = toolsNeedDeveloper
 		return view, nil
@@ -172,9 +168,8 @@ func (svc *Service) getConnection(ctx context.Context, name, workspace string) (
 	return view, nil
 }
 
-// connectionReadError reports an unknown or hidden connection or
-// workspace as not found, so the read tool does not look for DAG names
-// that resemble it.
+// connectionReadError reports an unknown or hidden connection as not
+// found, so the read tool does not look for DAG names that resemble it.
 func connectionReadError(target string, err error) error {
 	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok && apiErr.HTTPStatus == http.StatusNotFound {
 		return resourceNotFoundReadError(readInput{Target: target}, apiErr.Message)
@@ -185,7 +180,7 @@ func connectionReadError(target string, err error) error {
 func toConnectionView(conn daguapi.Connection) connectionView {
 	view := connectionView{
 		Name:       conn.Name,
-		Workspace:  conn.Workspace,
+		Project:    conn.Project,
 		Provider:   conn.Provider,
 		Services:   conn.Services,
 		BoundHosts: conn.BoundHosts,
@@ -201,13 +196,4 @@ func toConnectionView(conn daguapi.Connection) connectionView {
 		view.StatusReason = *conn.StatusReason
 	}
 	return view
-}
-
-// optionalWorkspace returns nil for an omitted workspace, which the API
-// reads as global.
-func optionalWorkspace(workspace string) *string {
-	if workspace == "" {
-		return nil
-	}
-	return &workspace
 }

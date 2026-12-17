@@ -8,7 +8,7 @@ type Connection = components['schemas']['Connection'];
 
 /**
  * A connection as the editor offers it: the record that the server lists,
- * in workspace ops and with the authorization code grant unless hint says
+ * in project ops and with the authorization code grant unless hint says
  * otherwise, and its tools.
  */
 export function connectionHint(
@@ -16,7 +16,7 @@ export function connectionHint(
     Partial<Connection>
 ): EditorConnectionHint {
   return {
-    workspace: 'ops',
+    project: 'ops',
     app: 'app-1',
     grant: ConnectionGrant.authorization_code,
     services: [],

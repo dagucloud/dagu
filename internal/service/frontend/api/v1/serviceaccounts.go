@@ -54,19 +54,15 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 		return nil, invalidRequestBodyError()
 	}
 
-	role, err := auth.ParseRole(string(request.Body.Role))
+	role, workspaceAccess, err := storedAccess(request.Body.Role)
 	if err != nil {
-		return nil, invalidRoleError()
+		return nil, err
 	}
 	var projectGrants []auth.ProjectGrant
 	if manager.projectsOn && request.Body.ProjectGrants != nil {
 		if projectGrants, err = manager.projectGrants(*request.Body.ProjectGrants); err != nil {
 			return nil, err
 		}
-	}
-	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(projectGrants) > 0)
-	if err != nil {
-		return nil, err
 	}
 	currentUser, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -169,12 +165,8 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 		Description: body.Description,
 		Disabled:    body.Disabled,
 	}
-	if body.Role != nil {
-		role, err := auth.ParseRole(string(*body.Role))
-		if err != nil {
-			return nil, invalidRoleError()
-		}
-		input.Role = &role
+	if input.Role, input.WorkspaceAccess, err = updatedAccess(body.Role, body.ClearRole); err != nil {
+		return nil, err
 	}
 	if manager.projectsOn && body.ProjectGrants != nil {
 		projectGrants, err := manager.projectGrants(*body.ProjectGrants)
@@ -186,19 +178,6 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 		}
 		keepFallback(projectGrants, current.ProjectGrants)
 		input.ProjectGrants = &projectGrants
-	}
-	if body.WorkspaceAccess != nil {
-		role := current.Role
-		if input.Role != nil {
-			role = *input.Role
-		}
-		hasProjectGrants := len(current.ProjectGrants) > 0
-		if input.ProjectGrants != nil {
-			hasProjectGrants = len(*input.ProjectGrants) > 0
-		}
-		if input.WorkspaceAccess, err = a.parseAPIKeyWorkspaceAccess(ctx, role, body.WorkspaceAccess, hasProjectGrants); err != nil {
-			return nil, err
-		}
 	}
 	var change accountChange
 	input.Check = manager.checkAccountChange(&change, serviceAccountNotFoundError(), errServiceAccountNeedsAdmin)
@@ -430,7 +409,10 @@ func (a *API) managedServiceAccount(
 // logServiceAccountCreate writes the audit entry of a created account.
 func (a *API) logServiceAccountCreate(ctx context.Context, account *auth.ServiceAccount) {
 	details := serviceAccountAuditDetails(account)
-	details["role"] = string(account.Role)
+	// An account whose only roles are its project grants has no role.
+	if role := auth.ServerRole(account.Role, account.WorkspaceAccess); role.IsSet() {
+		details["role"] = string(role)
+	}
 	if len(account.ProjectGrants) > 0 {
 		details["project_grants"] = account.ProjectGrants
 	}
@@ -450,11 +432,9 @@ func (a *API) logServiceAccountUpdate(ctx context.Context, before, after *auth.S
 	if before.Description != after.Description {
 		details["description"] = after.Description
 	}
-	if before.Role != after.Role {
-		details["role"] = string(after.Role)
-	}
-	if !auth.WorkspaceAccessEqual(before.WorkspaceAccess, after.WorkspaceAccess) {
-		details["workspace_access"] = toAPIWorkspaceAccess(after.WorkspaceAccess)
+	// An empty role is one cleared, which leaves the project grants alone.
+	if from, to := auth.ServerRole(before.Role, before.WorkspaceAccess), auth.ServerRole(after.Role, after.WorkspaceAccess); from != to {
+		details["role"] = string(to)
 	}
 	if !auth.ProjectGrantsEqual(before.ProjectGrants, after.ProjectGrants) {
 		details["project_grants"] = after.ProjectGrants
@@ -494,18 +474,17 @@ func (m *apiKeyManager) toServiceAccount(account *authservice.ServiceAccountWith
 		}
 	}
 	return api.ServiceAccount{
-		Id:              account.Account.ID,
-		Name:            account.Account.Name,
-		Description:     ptrOf(account.Account.Description),
-		Role:            api.UserRole(account.Account.Role),
-		WorkspaceAccess: toAPIWorkspaceAccess(account.Account.WorkspaceAccess),
-		ProjectGrants:   m.namedGrants(account.Account.ProjectGrants),
-		Disabled:        account.Account.Disabled,
-		KeyCount:        len(account.Keys),
-		LastUsedAt:      lastUsedAt,
-		CreatedAt:       account.Account.CreatedAt,
-		CreatedBy:       account.Account.CreatedBy,
-		UpdatedAt:       account.Account.UpdatedAt,
+		Id:            account.Account.ID,
+		Name:          account.Account.Name,
+		Description:   ptrOf(account.Account.Description),
+		Role:          apiServerRole(account.Account.Role, account.Account.WorkspaceAccess),
+		ProjectGrants: m.namedGrants(account.Account.ProjectGrants),
+		Disabled:      account.Account.Disabled,
+		KeyCount:      len(account.Keys),
+		LastUsedAt:    lastUsedAt,
+		CreatedAt:     account.Account.CreatedAt,
+		CreatedBy:     account.Account.CreatedBy,
+		UpdatedAt:     account.Account.UpdatedAt,
 	}
 }
 
@@ -557,18 +536,10 @@ func invalidRequestBodyError() *Error {
 	}
 }
 
-func invalidRoleError() *Error {
-	return &Error{
-		Code:       api.ErrorCodeBadRequest,
-		Message:    "Invalid role",
-		HTTPStatus: http.StatusBadRequest,
-	}
-}
-
 // errServiceAccountNeedsAdmin is returned when a manager asks for an account
 // that only an admin may create or change.
 var errServiceAccountNeedsAdmin = &Error{
 	Code:       api.ErrorCodeForbidden,
-	Message:    "Only an admin can manage a service account with a server-wide role, a workspace grant, or a grant on a project the caller does not manage",
+	Message:    "Only an admin can manage a service account with a server-wide role, or a grant on a project the caller does not manage",
 	HTTPStatus: http.StatusForbidden,
 }

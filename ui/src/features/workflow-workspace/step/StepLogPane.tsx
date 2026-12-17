@@ -15,7 +15,6 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { projectLink } from '@/lib/project';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
-import { withCarry } from '../popout/PopoutBar';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
 import type { StepRunTarget } from './StepRunView';
 
@@ -82,19 +81,18 @@ export function runLogPageURL({
 
 /**
  * A toolbar button of a log that opens its full page in a new tab, in the
- * workspace that the page shows.
+ * project that the page shows.
  */
 export function LogPageLink({ to }: { to: string }) {
   const { ts } = useI18n();
   const { basePath } = useConfig();
-  const [url] = useWorkspaceUrl();
   const project = useRequestProject();
   // A server at the root has the base path '/': the link starts with the path.
   const prefix = basePath === '/' ? '' : (basePath ?? '');
   return (
     <Button asChild size="icon-sm" variant="outline">
       <a
-        href={`${prefix}${projectLink(withCarry(to, url.carry), project)}`}
+        href={`${prefix}${projectLink(to, project)}`}
         target="_blank"
         rel="noopener noreferrer"
         title={ts('Open in new tab')}

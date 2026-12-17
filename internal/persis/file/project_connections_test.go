@@ -60,7 +60,7 @@ type sharedKeyFixture struct {
 func newSharedKeyFixture(t *testing.T) *sharedKeyFixture {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true, ConnectionsEnabled: true, Paths: config.PathsConfig{
+	cfg := &config.Config{ConnectionsEnabled: true, Paths: config.PathsConfig{
 		DAGsDir:     filepath.Join(root, "dags"),
 		ProjectsDir: filepath.Join(root, "projects"),
 		DataDir:     filepath.Join(root, "data"),
@@ -122,10 +122,10 @@ func TestShareApp(t *testing.T) {
 	assert.True(t, stored.SharedWithAll)
 	_, err = CreateProject(ctx, f.cfg, f.registry, project.CreateInput{Name: "rain"})
 	require.NoError(t, err)
-	conn, err := f.store.Get(ctx, connection.Key{Workspace: "rain", Name: "everyone"})
+	conn, err := f.store.Get(ctx, connection.Key{Project: "rain", Name: "everyone"})
 	require.NoError(t, err)
 	assert.Equal(t, all.ID, conn.App)
-	_, err = f.store.Get(ctx, connection.Key{Workspace: "rain", Name: "openai-team"})
+	_, err = f.store.Get(ctx, connection.Key{Project: "rain", Name: "openai-team"})
 	require.ErrorIs(t, err, connection.ErrNotFound, "a key shared with picked projects reaches no later one")
 	owners, shared, err := f.store.SharedKeyOwners(ctx, all.ID)
 	require.NoError(t, err)
@@ -158,7 +158,7 @@ func TestCreateProjectRollsBackShare(t *testing.T) {
 	require.NoError(t, os.Remove(connsDir))
 	_, err = CreateProject(ctx, f.cfg, f.registry, project.CreateInput{Name: "rain"})
 	require.NoError(t, err)
-	conn, err := f.store.Get(ctx, connection.Key{Workspace: "rain", Name: "everyone"})
+	conn, err := f.store.Get(ctx, connection.Key{Project: "rain", Name: "everyone"})
 	require.NoError(t, err)
 	assert.Equal(t, app.ID, conn.App)
 }
@@ -188,7 +188,7 @@ func TestDeleteAppWaitsForShare(t *testing.T) {
 	require.ErrorIs(t, <-deleted, connection.ErrAppInUse)
 	_, err := f.store.GetApp(ctx, app.ID)
 	require.NoError(t, err)
-	conn, err := f.store.Get(ctx, connection.Key{Workspace: "weather", Name: "openai-team"})
+	conn, err := f.store.Get(ctx, connection.Key{Project: "weather", Name: "openai-team"})
 	require.NoError(t, err)
 	assert.Equal(t, app.ID, conn.App)
 }

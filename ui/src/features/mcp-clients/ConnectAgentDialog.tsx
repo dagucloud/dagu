@@ -10,7 +10,6 @@ import {
   UserRole,
 } from '@/api/v1/schema';
 import { CommandBlock, Step } from '@/components/SetupSteps';
-import { defaultWorkspaceAccess } from '@/components/WorkspaceAccessEditor';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -236,9 +235,8 @@ export function ConnectAgentDialog({
           body: {
             name,
             description: `Connects ${client.name} to Dagu over MCP`,
-            // The role holds in every workspace and project.
+            // The role holds in every project.
             role,
-            workspaceAccess: defaultWorkspaceAccess(),
             allowedSurfaces: [CreateAPIKeyRequestAllowedSurfaces.mcp],
             attributionClass: CreateAPIKeyRequestAttributionClass.user_owned,
             ownerUserId: user?.id,

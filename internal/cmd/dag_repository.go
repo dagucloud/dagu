@@ -24,6 +24,6 @@ func dagDiscoveryOptions(cfg *config.Config) filedag.DiscoveryOptions {
 		SkipDirs:  cfg.DAGDiscovery.SkipDirs,
 		SkipRoots: cfg.DiscoverySkipRoots(),
 		// A project never follows a symbolic link out of its DAG directory.
-		ConfineSymlinks: cfg.ProjectsEnabled,
+		ConfineSymlinks: true,
 	}
 }

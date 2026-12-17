@@ -229,7 +229,7 @@ export function sharedKeyRequest(
 
 /**
  * Where Share attaches a shared key: every project, now and later, or the
- * named projects, which are workspaces while projects are off.
+ * named projects.
  */
 export type ShareTarget = { all: boolean; projects: string[] };
 

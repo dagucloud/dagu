@@ -6,7 +6,7 @@
  *
  * @module features/dags/components/dag-editor
  */
-import { useCanWriteForWorkspace } from '@/contexts/AuthContext';
+import { useCanWrite } from '@/contexts/AuthContext';
 import { useRightPanelClaim } from '@/contexts/RightPanelContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { StepDetailsDrawer } from '@/features/dags/components/step-details';
@@ -20,7 +20,6 @@ import {
 } from '@/features/dags/components/step-details/PanelShell';
 import { getStoredDrawerWidth } from '@/features/dags/components/step-details/StepSideDrawer';
 import { cn } from '@/lib/utils';
-import { workspaceNameFromLabels } from '@/lib/workspace';
 import { AlertTriangle, FileCode, Save } from 'lucide-react';
 import React, { useEffect } from 'react';
 import { flushSync } from 'react-dom';
@@ -75,7 +74,6 @@ import { issueRows } from './issueRows';
 import { IssuesPopover } from './IssuesPopover';
 import { DraftRecoveryCard } from './DraftRecoveryCard';
 import { NoticeLine, type NoticeLineItem } from './NoticeLine';
-import { useCompletionWorkspace } from './useCompletionWorkspace';
 import { useEditorConnections } from './useEditorConnections';
 import { YamlTools } from './YamlTools';
 import { attributeIssues } from '@/features/visual-editor/doc/issues';
@@ -444,15 +442,7 @@ function DAGSpec({
     [calendarsData]
   );
 
-  const dagWorkspaceName = React.useMemo(
-    () =>
-      workspaceNameFromLabels([
-        ...(data?.dag?.labels ?? []),
-        ...(data?.dag?.tags ?? []),
-      ]),
-    [data?.dag?.labels, data?.dag?.tags]
-  );
-  const editable = useCanWriteForWorkspace(dagWorkspaceName);
+  const editable = useCanWrite();
 
   // Server spec — SWR cache stays current via live invalidations or polling fallback
   const serverSpec = data?.spec ?? null;
@@ -692,24 +682,10 @@ function DAGSpec({
     serverSpec,
   ]);
 
-  const completionWorkspace = useCompletionWorkspace(
-    data?.dag,
-    localHasUnsavedChanges && liveValidation && !isUnbuilt(liveValidation)
-      ? liveValidation.dag
-      : undefined,
-    localHasUnsavedChanges
-  );
-  const savedWorkspace = useCompletionWorkspace(data?.dag, undefined, false);
-  const editorConnections = useEditorConnections(
-    completionWorkspace,
-    remoteNode,
-    currentValue,
-    {
-      name: fileName,
-      spec: serverSpec ?? undefined,
-      workspace: savedWorkspace,
-    }
-  );
+  const editorConnections = useEditorConnections(remoteNode, currentValue, {
+    name: fileName,
+    spec: serverSpec ?? undefined,
+  });
 
   // The validation trails the text: after a `type` key is removed, the type
   // of the last built DAG is still the one that the key set.
@@ -2384,7 +2360,6 @@ function DAGSpec({
                         <VisualEditor
                           fileName={fileName}
                           dagName={data.dag.name}
-                          workspace={dagWorkspaceName}
                           text={
                             editable
                               ? (currentValue ?? serverSpec ?? '')

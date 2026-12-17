@@ -19,16 +19,15 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // connectionDAG runs, on a worker, a child in process that calls Gmail
-// through the connection work-google of workspace ops. Only the child
-// declares the connection, so the child's own check decides.
+// through the connection work-google of the default project. Only the
+// child declares the connection, so the child's own check decides.
 const connectionDAG = `
 worker_selector:
   test: "true"
-labels:
-  - workspace=ops
 steps:
   - name: child
     action: dag.run
@@ -36,8 +35,6 @@ steps:
       dag: mail-child
 ---
 name: mail-child
-labels:
-  - workspace=ops
 steps:
   - name: read
     action: mcp.call
@@ -45,8 +42,8 @@ steps:
 `
 
 // An in-process child of a run on a worker checks its connections through
-// the coordinator before its first step. A connection its workspace lacks
-// fails the child with no step started. Once the workspace has it, the step
+// the coordinator before its first step. A connection its project lacks
+// fails the child with no step started. Once the project has it, the step
 // starts, and fails without a token: the connection was never connected.
 // While connections are off, the coordinator refuses the check, and the
 // child fails with no step started and says why.
@@ -61,7 +58,7 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 		// error when no step started.
 		wantError string
 	}{
-		{name: "Missing"},
+		{name: "Missing", wantError: `connection not found: "work-google" in project "default"`},
 		{name: "Present", create: true, wantStarted: true, wantError: `connection "work-google": the connection was never connected`},
 		{name: "Off", off: true, create: true, wantError: `connection "work-google": connections are not enabled on the coordinator`},
 	}
@@ -101,8 +98,6 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 // it, so the parent goes to a worker, which runs it in process.
 const docsChildDAG = `
 name: docs-child
-labels:
-  - workspace=ops
 steps:
   - name: ask
     action: chat.completion
@@ -122,8 +117,6 @@ func TestConnections_MCPServersInProcessChild(t *testing.T) {
 	f := newTestFixture(t, `
 worker_selector:
   test: "true"
-labels:
-  - workspace=ops
 steps:
   - name: child
     action: dag.run
@@ -134,7 +127,7 @@ steps:
 	store, err := persisfile.NewServerStores(f.coord.Config).ConnectionStore()
 	require.NoError(t, err)
 	_, err = store.Create(f.coord.Context, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Project: project.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
@@ -159,8 +152,6 @@ steps:
 const exportDAG = `
 worker_selector:
   test: "true"
-labels:
-  - workspace=ops
 secrets:
   - name: GOOGLE_TOKEN
     provider: connection
@@ -197,7 +188,7 @@ func TestConnections_ExportOnWorker(t *testing.T) {
 			f := newTestFixture(t, exportDAG, withLogPersistence())
 			store, conn := createWorkGoogle(t, f)
 			ctx := f.coord.Context
-			_, err := store.Update(ctx, connection.Key{Workspace: "ops", Name: "work-google"}, func(c *connection.Connection) error {
+			_, err := store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
 				c.AllowTokenExport = tt.export
 				return nil
 			})
@@ -253,9 +244,9 @@ func TestConnections_ExportOnWorker(t *testing.T) {
 	}
 }
 
-// createWorkGoogle adds work-google to workspace ops on the coordinator,
-// with an app set up for Google's MCP servers, and returns the
-// coordinator's store and the connection.
+// createWorkGoogle adds work-google to the default project on the
+// coordinator, with an app set up for Google's MCP servers, and returns
+// the coordinator's store and the connection.
 func createWorkGoogle(t *testing.T, f *testFixture) (connection.Store, *connection.Connection) {
 	t.Helper()
 	ctx := f.coord.Context
@@ -267,7 +258,7 @@ func createWorkGoogle(t *testing.T, f *testFixture) (connection.Store, *connecti
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
+		Project: project.DefaultName, Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
 		Grant:    connection.GrantAuthorizationCode,
 		Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})

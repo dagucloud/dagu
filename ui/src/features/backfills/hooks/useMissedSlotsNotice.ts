@@ -35,7 +35,7 @@ const formatBound = (value: string) =>
 
 /**
  * Whether an SWR key reads the missed slots of fileName on remoteNode, in
- * project ('' while projects are off).
+ * project ('' when requests name none).
  */
 const readsMissedSlotsOf =
   (fileName: string, remoteNode: string, project: string) => (key: unknown) => {

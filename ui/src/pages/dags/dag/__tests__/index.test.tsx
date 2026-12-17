@@ -19,7 +19,6 @@ import { WorkflowWorkspace } from '@/features/workflow-workspace';
 import { LogPopoutPage } from '@/features/workflow-workspace/popout/LogPopoutPage';
 import { useQuery } from '@/hooks/api';
 import type { Project } from '@/lib/project';
-import { WorkspaceKind } from '@/lib/workspace';
 import LegacyRunRedirect from '@/pages/dag-runs/LegacyRunRedirect';
 import DAGDetails from '..';
 
@@ -82,7 +81,6 @@ const setTitle = vi.fn();
 const appBarValue = {
   selectedRemoteNode: 'local',
   setTitle,
-  workspaceSelection: { kind: WorkspaceKind.all },
 } as never;
 
 const dagData = {
@@ -142,12 +140,11 @@ function project(name: string, displayName: string): Project {
   };
 }
 
-// Renders the page with projects on and the default project selected.
+// Renders the page with the default project selected.
 function renderProjectPage(initialEntry: string) {
   render(
     <ProjectContext.Provider
       value={{
-        enabled: true,
         projects: [
           project('default', 'Default'),
           project('weather', 'Forecasts'),
@@ -239,7 +236,6 @@ describe('DAGDetails page', () => {
 
   // The workspace is the only body of the page, with the states, scope and
   // providers around it. Redirects run before it mounts.
-  // parity:page-workspace-mismatch
   // parity:shell-workspace-scope
   // parity:shell-not-found
   // parity:shell-load-error
@@ -271,7 +267,6 @@ describe('DAGDetails page', () => {
         fileName: 'release-notes',
         tab: undefined,
         dagData,
-        workspaceName: null,
         legacyHistoryIdx: null,
       });
       expect(props?.refreshDag).toBe(mutateDag);
@@ -304,26 +299,6 @@ describe('DAGDetails page', () => {
         );
       }
     );
-
-    it('gives the workspace its name from the labels', () => {
-      useQueryMock.mockImplementation(
-        (path) =>
-          ({
-            data:
-              path === '/dags/{fileName}'
-                ? {
-                    ...dagData,
-                    dag: { ...dagData.dag, labels: ['workspace=w'] },
-                  }
-                : undefined,
-            mutate: vi.fn(),
-          }) as never
-      );
-
-      renderPage('/dags/release-notes?workspace=w');
-
-      expect(lastWorkspaceProps()?.workspaceName).toBe('w');
-    });
 
     it('explains when the workflow does not exist', () => {
       useQueryMock.mockImplementation(
@@ -584,116 +559,6 @@ describe('DAGDetails page', () => {
 
       expect(screen.getByRole('status', { name: 'Loading...' })).toBeVisible();
       expect(workspaceMock).not.toHaveBeenCalled();
-    });
-
-    it('explains a workflow outside the selected workspace', () => {
-      renderPage('/dags/release-notes?workspace=other&remoteNode=edge');
-
-      expect(
-        screen.getByText('This workflow is not in the selected workspace.')
-      ).toBeVisible();
-      // Both ways out keep the remote node; only one of them leaves the scope.
-      const back = screen.getByRole('link', { name: 'Back to Workflows' });
-      expect(back.getAttribute('href')).toContain('/dags?');
-      expect(back.getAttribute('href')).toContain('remoteNode=edge');
-      const all = screen.getByRole('link', { name: 'Show in all workspaces' });
-      expect(all.getAttribute('href')).toContain('/dags/release-notes?');
-      expect(all.getAttribute('href')).toContain('remoteNode=edge');
-      expect(all.getAttribute('href')).not.toContain('workspace=');
-      expect(workspaceMock).not.toHaveBeenCalled();
-      expect(claimFullBleed).not.toHaveBeenCalled();
-      expect(claimHideBreadcrumb).not.toHaveBeenCalled();
-    });
-
-    it('offers the workspace of a workflow outside the selected one', () => {
-      useQueryMock.mockImplementation(
-        (path) =>
-          ({
-            data:
-              path === '/dags/{fileName}'
-                ? {
-                    ...dagData,
-                    dag: { ...dagData.dag, labels: ['workspace=team-b'] },
-                  }
-                : undefined,
-            mutate: vi.fn(),
-          }) as never
-      );
-
-      renderPage('/dags/release-notes?remoteNode=local', {
-        ...(appBarValue as object),
-        workspaceSelection: {
-          kind: WorkspaceKind.workspace,
-          workspace: 'team-a',
-        },
-      } as never);
-
-      expect(
-        screen.getByText('This workflow is not in the selected workspace.')
-      ).toBeVisible();
-      const own = screen.getByRole('link', {
-        name: 'Show in workspace team-b',
-      });
-      const href = new URL(own.getAttribute('href') ?? '', 'http://x');
-      expect(href.pathname).toBe('/dags/release-notes');
-      expect(Object.fromEntries(href.searchParams)).toEqual({
-        remoteNode: 'local',
-        workspace: 'team-b',
-      });
-    });
-
-    // The links of notifications and incidents name a run and no workspace;
-    // the run opens whatever workspace the app bar selects.
-    it('opens a run link of a workflow outside the selected workspace', () => {
-      useQueryMock.mockImplementation(
-        (path) =>
-          ({
-            data:
-              path === '/dags/{fileName}'
-                ? {
-                    ...dagData,
-                    dag: { ...dagData.dag, labels: ['workspace=team-b'] },
-                  }
-                : undefined,
-            mutate: vi.fn(),
-          }) as never
-      );
-
-      renderPage('/dags/release-notes?remoteNode=local&run=r1', {
-        ...(appBarValue as object),
-        workspaceSelection: {
-          kind: WorkspaceKind.workspace,
-          workspace: 'team-a',
-        },
-      } as never);
-
-      expect(
-        screen.queryByText('This workflow is not in the selected workspace.')
-      ).not.toBeInTheDocument();
-      expect(workspaceMock).toHaveBeenCalled();
-    });
-
-    // ?workspace names the workspace over the selection of the app bar. The
-    // way out of it selects all workspaces, or the selection of the app bar
-    // hides the workflow again.
-    it('selects all workspaces from Show in all workspaces', () => {
-      const selectWorkspace = vi.fn();
-      renderPage('/dags/release-notes?workspace=other', {
-        ...(appBarValue as object),
-        workspaceSelection: {
-          kind: WorkspaceKind.workspace,
-          workspace: 'other',
-        },
-        selectWorkspace,
-      } as never);
-
-      fireEvent.click(
-        screen.getByRole('link', { name: 'Show in all workspaces' })
-      );
-
-      expect(selectWorkspace).toHaveBeenCalledWith({
-        kind: WorkspaceKind.all,
-      });
     });
 
     it('scopes the workspace to the remote node of the URL', () => {

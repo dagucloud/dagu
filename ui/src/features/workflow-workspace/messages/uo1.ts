@@ -19,18 +19,14 @@ export default defineMessages({
       '{variables} variables, {secrets} secrets',
     'Secret value hidden': 'Secret value hidden',
     'overrides {layers}': 'overrides {layers}',
-    'Global variables are visible to administrators only.':
-      'Global variables are visible to administrators only.',
-    'The defaults of the workspace are not available to your role.':
-      'The defaults of the workspace are not available to your role.',
+    'Project defaults are hidden from your role.':
+      'Project defaults are hidden from your role.',
     'Yes: the default profile of this workflow':
       'Yes: the default profile of this workflow',
-    'Yes: the default profile of the workspace {workspace}':
-      'Yes: the default profile of the workspace {workspace}',
+    'Yes: the default profile of the project':
+      'Yes: the default profile of the project',
     'No profile applies to this workflow':
       'No profile applies to this workflow',
-    'Global environment': 'Global environment',
-    'Workspace defaults': 'Workspace defaults',
   },
   'zh-CN': {
     'Manage profiles': '管理配置档案',
@@ -46,16 +42,11 @@ export default defineMessages({
       '{variables} 个变量，{secrets} 个密钥',
     'Secret value hidden': '密钥值已隐藏',
     'overrides {layers}': '覆盖 {layers}',
-    'Global variables are visible to administrators only.':
-      '全局变量仅管理员可见。',
-    'The defaults of the workspace are not available to your role.':
-      '你的角色无法查看工作区的默认值。',
+    'Project defaults are hidden from your role.':
+      '项目默认值对您的角色不可见。',
     'Yes: the default profile of this workflow': '是：此工作流的默认配置档案',
-    'Yes: the default profile of the workspace {workspace}':
-      '是：工作区 {workspace} 的默认配置档案',
+    'Yes: the default profile of the project': '是：项目的默认配置档案',
     'No profile applies to this workflow': '此工作流没有生效的配置档案',
-    'Global environment': '全局环境',
-    'Workspace defaults': '工作区默认值',
   },
   ja: {
     'Manage profiles': 'プロファイルを管理',
@@ -71,18 +62,14 @@ export default defineMessages({
       '変数 {variables} 件、シークレット {secrets} 件',
     'Secret value hidden': 'シークレットの値は非表示です',
     'overrides {layers}': '{layers} を上書き',
-    'Global variables are visible to administrators only.':
-      'グローバル変数は管理者のみ表示されます。',
-    'The defaults of the workspace are not available to your role.':
-      'ワークスペースの既定値は、あなたのロールでは表示できません。',
+    'Project defaults are hidden from your role.':
+      'プロジェクトの既定値はあなたのロールでは表示されません。',
     'Yes: the default profile of this workflow':
       'はい：このワークフローの既定プロファイル',
-    'Yes: the default profile of the workspace {workspace}':
-      'はい：ワークスペース {workspace} の既定プロファイル',
+    'Yes: the default profile of the project':
+      'はい：プロジェクトの既定プロファイル',
     'No profile applies to this workflow':
       'このワークフローに適用されるプロファイルはありません',
-    'Global environment': 'グローバル環境',
-    'Workspace defaults': 'ワークスペースの既定値',
   },
   de: {
     'Manage profiles': 'Profile verwalten',
@@ -98,17 +85,13 @@ export default defineMessages({
       '{variables} Variablen, {secrets} Geheimnisse',
     'Secret value hidden': 'Geheimer Wert verborgen',
     'overrides {layers}': 'überschreibt {layers}',
-    'Global variables are visible to administrators only.':
-      'Globale Variablen sind nur für Administratoren sichtbar.',
-    'The defaults of the workspace are not available to your role.':
-      'Die Vorgaben des Arbeitsbereichs sind für deine Rolle nicht verfügbar.',
+    'Project defaults are hidden from your role.':
+      'Die Projektvorgaben sind für Ihre Rolle nicht sichtbar.',
     'Yes: the default profile of this workflow':
       'Ja: das Standardprofil dieses Ablaufs',
-    'Yes: the default profile of the workspace {workspace}':
-      'Ja: das Standardprofil des Arbeitsbereichs {workspace}',
+    'Yes: the default profile of the project':
+      'Ja: das Standardprofil des Projekts',
     'No profile applies to this workflow': 'Für diesen Ablauf gilt kein Profil',
-    'Global environment': 'Globale Umgebung',
-    'Workspace defaults': 'Vorgaben des Arbeitsbereichs',
   },
   fr: {
     'Manage profiles': 'Gérer les profils',
@@ -124,17 +107,13 @@ export default defineMessages({
       'Variables\u00a0: {variables}, secrets\u00a0: {secrets}',
     'Secret value hidden': 'Valeur secrète masquée',
     'overrides {layers}': 'remplace {layers}',
-    'Global variables are visible to administrators only.':
-      'Les variables globales ne sont visibles que par les administrateurs.',
-    'The defaults of the workspace are not available to your role.':
-      'Les valeurs par défaut de l’espace de travail ne sont pas accessibles à votre rôle.',
+    'Project defaults are hidden from your role.':
+      'Les valeurs par défaut du projet ne sont pas visibles pour votre rôle.',
     'Yes: the default profile of this workflow':
       'Oui\u00a0: le profil par défaut de ce workflow',
-    'Yes: the default profile of the workspace {workspace}':
-      'Oui\u00a0: le profil par défaut de l’espace de travail {workspace}',
+    'Yes: the default profile of the project':
+      'Oui\u00a0: le profil par défaut du projet',
     'No profile applies to this workflow':
       'Aucun profil ne s’applique à ce workflow',
-    'Global environment': 'Environnement global',
-    'Workspace defaults': 'Valeurs par défaut de l’espace de travail',
   },
 });

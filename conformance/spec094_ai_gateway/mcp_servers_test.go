@@ -31,8 +31,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 const (
@@ -166,7 +168,6 @@ func TestChatMCPServers(t *testing.T) {
 
 	dagu := harness.NewRunner(t)
 	dagu.WriteFile("mcp_chat.yaml", `working_dir: .
-labels: [workspace=ops]
 steps:
   - name: research
     action: chat.completion
@@ -295,7 +296,6 @@ func TestChatInlineMCPServers(t *testing.T) {
 		env, _, _ := gatewayHome(t, model.start(t))
 		dagu := harness.NewRunner(t)
 		dagu.WriteFile("mcp_inline.yaml", `working_dir: .
-labels: [workspace=ops]
 secrets:
   - name: DOCS_KEY
     provider: env
@@ -418,12 +418,13 @@ func expectRunDetailRecord(t *testing.T, dagu *harness.Runner, env []string) {
 }
 
 // addDocs adds the static mcp connection docs of the server at url, with
-// the token mcpSecret and the header X-Tenant, to workspace ops of store.
+// the token mcpSecret and the header X-Tenant, to the default project of
+// store.
 func addDocs(t *testing.T, store connection.Store, url string) {
 	t.Helper()
 	ctx := context.Background()
 	docs, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: url,
+		Project: project.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: url,
 	})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(ctx, docs, func(st *connection.TokenState) error {
@@ -456,8 +457,7 @@ func TestWorkerChatMCPServers(t *testing.T) {
 	addDocs(t, store, mcp.URL)
 	dagu := harness.NewRunner(t)
 	workerHome := startDistributed(t, dagu, append(env, mcpEnv...))
-	dagu.WriteFile("mcp_worker.yaml", `labels: [workspace=ops]
-worker_selector:
+	dagu.WriteFile("mcp_worker.yaml", `worker_selector:
   spec094: "true"
 steps:
   - name: research
@@ -521,7 +521,6 @@ func TestWorkerClaudeMCPServers(t *testing.T) {
 		"DAGU_HOME=" + workerHome, "DAGU_PEER_TOKEN=" + peerToken, "DAGU_EXPERIMENTAL_CONNECTIONS=true", "TMPDIR=" + workerTmp,
 	}, claudeEnv(t, dagu, nil)...))
 	dagu.WriteFile("mcp_claude_worker.yaml", fmt.Sprintf(`working_dir: %q
-labels: [workspace=ops]
 worker_selector:
   spec094: "true"
 type: chain
@@ -581,7 +580,9 @@ steps:
 	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
 	// The token record of the connection keeps its account as it is, and
 	// only that field may hold the header value.
-	tokenRecord := filepath.Join(coordinatorHome, "data", "connection-tokens", "ops", "docs.json")
+	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(coordinatorHome, "data")}}).ProjectPaths(project.DefaultName)
+	require.NoError(t, err)
+	tokenRecord := filepath.Join(paths.SettingsDir, "connection-tokens", "docs.json")
 	leaked := append([]string{mcpSecret, mcpTenant}, secrets...)
 	var stored []*ir.Node
 	for _, dir := range []string{workerHome, workerTmp, coordinatorHome, dagu.ProjectPath(".")} {

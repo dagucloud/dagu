@@ -24,7 +24,6 @@ type toolAuditMetadata struct {
 	Action       string
 	ResourceType string
 	ResourceID   string
-	Workspace    string
 	Attributes   map[string]any
 }
 
@@ -73,9 +72,6 @@ func withMCPToolSourceContext(
 	source := ensureMCPSourceContext(ctx)
 	source.MCPTool = tool
 	source.MCPAction = meta.Action
-	if meta.Workspace != "" {
-		source.ResolvedWorkspace = meta.Workspace
-	}
 	if req != nil {
 		applyMCPRequestMetadata(source, req.Session, req.Extra)
 	}
@@ -127,9 +123,6 @@ func (m toolAuditMetadata) auditDetails(tool string) map[string]any {
 		"mcp_action":    m.Action,
 		"resource_type": m.ResourceType,
 		"resource_id":   m.ResourceID,
-	}
-	if m.Workspace != "" {
-		details["workspace"] = m.Workspace
 	}
 	maps.Copy(details, m.Attributes)
 	return details
@@ -254,7 +247,6 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 		Action:       "read",
 		ResourceType: target,
 		ResourceID:   resourceID,
-		Workspace:    input.Workspace,
 		Attributes:   attrs,
 	}
 }
@@ -275,7 +267,6 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 		"mode": mode,
 		"type": changeType,
 	}
-	workspace := ""
 	switch canonicalType {
 	case changeTypeUpsertDAG:
 		attributes["dag_name"] = input.Name
@@ -302,7 +293,6 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 	default:
 		resourceType = "doc"
 		resourceID = input.Path
-		workspace = input.Workspace
 		attributes["doc_path"] = input.Path
 		if input.NewPath != "" {
 			attributes["new_path"] = input.NewPath
@@ -315,7 +305,6 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 		Action:       mode,
 		ResourceType: resourceType,
 		ResourceID:   resourceID,
-		Workspace:    workspace,
 		Attributes:   attributes,
 	}
 }
@@ -429,7 +418,7 @@ func sortedStrings(values []string) []string {
 }
 
 func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRequest) (*mcpsdk.ReadResourceResult, error) {
-	ctx = withMCPResourceSourceContext(ctx, req, svc.projectsEnabled())
+	ctx = withMCPResourceSourceContext(ctx, req)
 	details := resourceAuditDetails(req.Params.URI)
 	audited := svc.resourceAuditContext(ctx, req.Params.URI)
 	logMCPAudit(audited, svc.api, "mcp.resource.read.received", withAuditResult(details, "received"))
@@ -463,22 +452,12 @@ func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRe
 	return &mcpsdk.ReadResourceResult{Contents: []*mcpsdk.ResourceContents{content}}, nil
 }
 
-// withMCPResourceSourceContext records a resource read in ctx. While projects
-// are on, a Wiki URI names a project, which the read's audit entries record
-// apart, so it is no workspace.
-func withMCPResourceSourceContext(ctx context.Context, req *mcpsdk.ReadResourceRequest, projects bool) context.Context {
+// withMCPResourceSourceContext records a resource read in ctx.
+func withMCPResourceSourceContext(ctx context.Context, req *mcpsdk.ReadResourceRequest) context.Context {
 	source := ensureMCPSourceContext(ctx)
 	source.MCPAction = "read_resource"
 	if req != nil {
 		applyMCPRequestMetadata(source, req.Session, req.Extra)
-		if parsed, err := url.Parse(req.Params.URI); err == nil && !projects && parsed.Scheme == "dagu" && (parsed.Host == "wiki" || parsed.Host == "docs") {
-			segments, _ := uriPathSegments(parsed)
-			if len(segments) > 0 {
-				source.ResolvedWorkspace = segments[0]
-			} else {
-				source.ResolvedWorkspace = "all"
-			}
-		}
 	}
 	return audit.WithSourceContext(ctx, source)
 }

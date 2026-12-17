@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// setupProjectsAuthServer starts a server with projects on and registers
-// the named projects. The default project gets no example DAGs.
+// setupProjectsAuthServer starts a server and registers the named
+// projects. The default project gets no example DAGs.
 func setupProjectsAuthServer(t *testing.T, projects ...string) test.Server {
 	t.Helper()
 	return setupProjectsAuthServerWith(t, func(*config.Config) {}, projects...)
@@ -33,13 +33,12 @@ func setupProjectsAuthServerWith(t *testing.T, mutate func(*config.Config), proj
 	return setupBuiltinAuthServerWith(t, projectsOn(t, mutate, projects...)...)
 }
 
-// projectsOn returns the options of a server with projects on, mutate
-// applied to its configuration, and projects registered before it starts.
+// projectsOn returns the options of a server with mutate applied to its
+// configuration and projects registered before it starts.
 func projectsOn(t *testing.T, mutate func(*config.Config), projects ...string) []test.HelperOption {
 	t.Helper()
 	return []test.HelperOption{
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
 			cfg.Core.SkipExamples = true
 			mutate(cfg)
 		}),
@@ -56,10 +55,10 @@ func projectsOn(t *testing.T, mutate func(*config.Config), projects ...string) [
 }
 
 // newProjectAPIKeyRequest returns a request for a key whose only roles are
-// grants on projects: viewer limited to no workspace, plus the grants.
+// grants on projects: no server-wide role, and the grants.
 func newProjectAPIKeyRequest(name string, grants ...api.ProjectGrant) api.CreateAPIKeyRequest {
 	request := newCreateAPIKeyRequest(name, api.UserRoleViewer)
-	request.WorkspaceAccess = &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}}
+	request.Role = nil
 	request.ProjectGrants = &grants
 	return request
 }
@@ -117,6 +116,7 @@ func TestAPIKeys_ProjectManagerCreatesProjectKeys(t *testing.T) {
 
 	created := createAPIKey(t, server, manager.Key,
 		newProjectAPIKeyRequest("payments-runner", api.ProjectGrant{Project: "Payments", Role: api.UserRoleOperator}))
+	assert.Nil(t, created.ApiKey.Role)
 	require.NotNil(t, created.ApiKey.ProjectGrants)
 	assert.Equal(t, api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}}, *created.ApiKey.ProjectGrants)
 	// Grants go up to the manager role, which the caller already holds there.
@@ -196,9 +196,10 @@ func TestAPIKeys_ProjectManagerManagesOnlyItsKeys(t *testing.T) {
 		WithBearerToken(manager.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
-	server.Client().Patch(runnerPath, api.UpdateAPIKeyRequest{
-		WorkspaceAccess: &api.WorkspaceAccess{All: true, Grants: []api.WorkspaceGrant{}},
-	}).WithBearerToken(manager.Key).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Patch(runnerPath, api.UpdateAPIKeyRequest{Role: new(api.UserRoleViewer)}).
+		WithBearerToken(manager.Key).
+		ExpectStatus(http.StatusForbidden).
+		Send(t)
 
 	serverWidePath := "/api/v1/api-keys/" + serverWide.ApiKey.Id
 	server.Client().Get(serverWidePath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
@@ -238,7 +239,8 @@ func TestAPIKeys_ProjectManagerUsesAccountAccess(t *testing.T) {
 	server.Client().Delete(runnerPath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
 	var got api.APIKeyResponse
 	server.Client().Get(runnerPath).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
-	assert.True(t, got.ApiKey.WorkspaceAccess.All)
+	require.NotNil(t, got.ApiKey.Role, "the account's server-wide role")
+	assert.Equal(t, api.UserRoleViewer, *got.ApiKey.Role)
 }
 
 // A key owned by another user needs an admin, even when its grants name only
@@ -288,27 +290,6 @@ func TestAPIKeys_ProjectRolesBelowManagerNeedAdmin(t *testing.T) {
 		Send(t)
 }
 
-// While projects are off, the API neither reads nor returns project grants.
-func TestAPIKeys_ProjectGrantsIgnoredWhileProjectsOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	adminToken := getAdminToken(t, server)
-
-	request := newCreateAPIKeyRequest("plain", api.UserRoleOperator)
-	request.ProjectGrants = &api.ProjectGrants{{Project: "payments", Role: api.UserRoleManager}}
-	created := createAPIKey(t, server, adminToken, request)
-	assert.Nil(t, created.ApiKey.ProjectGrants)
-
-	resp := server.Client().Get("/api/v1/api-keys/" + created.ApiKey.Id).
-		WithBearerToken(adminToken).
-		ExpectStatus(http.StatusOK).
-		Send(t)
-	var got api.APIKeyResponse
-	resp.Unmarshal(t, &got)
-	assert.Nil(t, got.ApiKey.ProjectGrants)
-	assert.True(t, got.ApiKey.WorkspaceAccess.All)
-}
-
 // A user's key answers its effective access under its owner's current
 // access, and a request with the key has the roles that access gives: the
 // projects the key lists are those of its effective grants, with their roles.
@@ -316,31 +297,22 @@ func TestAPIKeys_UserKeyEffectiveAccess(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServer(t, "payments", "infra")
 	adminToken := getAdminToken(t, server)
-	ownerGrants := api.ProjectGrants{
-		{Project: "payments", Role: api.UserRoleViewer},
-		{Project: "infra", Role: api.UserRoleManager},
-	}
-	resp := server.Client().Post("/api/v1/users", api.CreateUserRequest{
-		Username:        "alice",
-		Password:        "alicepass123",
-		Role:            api.UserRoleViewer,
-		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &ownerGrants,
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
-	var owner api.UserResponse
-	resp.Unmarshal(t, &owner)
+	owner := createUser(t, server, adminToken, newProjectUserRequest("alice",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer},
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleManager}))
 
 	request := newProjectAPIKeyRequest("alice-laptop",
 		api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper},
 		api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})
 	request.AttributionClass = api.CreateAPIKeyRequestAttributionClassUserOwned
-	request.OwnerUserId = &owner.User.Id
+	request.OwnerUserId = &owner.Id
 	created := createAPIKey(t, server, adminToken, request)
 
 	var got api.APIKeyResponse
 	server.Client().Get("/api/v1/api-keys/"+created.ApiKey.Id).
 		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
 	require.NotNil(t, got.ApiKey.EffectiveAccess)
+	assert.Nil(t, got.ApiKey.EffectiveAccess.Role, "neither has a server-wide role")
 	require.NotNil(t, got.ApiKey.EffectiveAccess.ProjectGrants)
 	effective := *got.ApiKey.EffectiveAccess.ProjectGrants
 	assert.ElementsMatch(t, api.ProjectGrants{

@@ -47,10 +47,10 @@ import {
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
+import { useProjectRole } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 
 /** A page the current user can open from the app navigation. */
 export type NavigationLink = {
@@ -87,9 +87,8 @@ export function useNavigationSections(): {
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
   const projectRole = useProjectRole();
-  const { enabled: projectsOn } = useProjects();
   const remoteNode = useRemoteNode();
-  // While projects are on, these pages work on the selected project.
+  // These pages work on the selected project.
   const projectScopedRole =
     projectRole !== undefined ? projectRole : (user?.role ?? null);
   const canWrite =
@@ -150,12 +149,11 @@ export function useNavigationSections(): {
           icon: <BookOpen size={16} />,
         },
         // The server reads the library on this node alone.
-        projectsOn &&
-          remoteNode === 'local' && {
-            to: '/library',
-            text: t('navigation.library'),
-            icon: <Library size={16} />,
-          },
+        remoteNode === 'local' && {
+          to: '/library',
+          text: t('navigation.library'),
+          icon: <Library size={16} />,
+        },
         {
           to: '/skills',
           text: t('navigation.skills'),
@@ -281,7 +279,7 @@ export function useNavigationSections(): {
             icon: <Settings size={16} />,
           },
           [
-            projectsOn && {
+            {
               to: '/projects',
               text: t('navigation.projects'),
               icon: <Folders size={16} />,

@@ -7,16 +7,16 @@ import { useDAGEditActions } from '@/features/dags/components/dag-editor/DAGEdit
 import { useI18n } from '@/i18n/I18nProvider';
 import type { BarSlotProps } from '../contracts';
 
-type EditSlot = Pick<BarSlotProps, 'fileName' | 'workspaceName'>;
+type EditSlot = Pick<BarSlotProps, 'fileName'>;
 
 /**
  * The Rename button, a pencil that sits next to the workflow name. It opens
- * the rename dialog. Without write permission on the workspace of the
+ * the rename dialog. Without write permission in the project of the
  * workflow, it renders nothing.
  */
-export function WorkflowRenameButton({ fileName, workspaceName }: EditSlot) {
+export function WorkflowRenameButton({ fileName }: EditSlot) {
   const { ts } = useI18n();
-  const edit = useDAGEditActions(fileName, workspaceName);
+  const edit = useDAGEditActions(fileName);
   if (!edit.canWrite) return null;
   return (
     <>
@@ -39,12 +39,12 @@ export function WorkflowRenameButton({ fileName, workspaceName }: EditSlot) {
 
 /**
  * The Delete button, a trash icon at the end of the bar. It opens the delete
- * confirmation. Without write permission on the workspace of the workflow,
+ * confirmation. Without write permission in the project of the workflow,
  * it renders nothing.
  */
-export function WorkflowDeleteButton({ fileName, workspaceName }: EditSlot) {
+export function WorkflowDeleteButton({ fileName }: EditSlot) {
   const { ts } = useI18n();
-  const edit = useDAGEditActions(fileName, workspaceName);
+  const edit = useDAGEditActions(fileName);
   if (!edit.canWrite) return null;
   return (
     <>

@@ -17,7 +17,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/rundates"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -233,15 +232,15 @@ func boundStartSchedules(ctx *Context, dag *ir.DAG) []ir.Schedule {
 // status and YAML, as restoreDAGFromStatus does, with SMTP from the
 // project's base config.
 func (c *Context) restoreRunDAG(dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, error) {
-	return restoreDAGFromStatus(c.Context, dag, status, c.Persistence.DAGRunRepository, c.projectBaseConfigOptions())
+	return restoreDAGFromStatus(c.Context, dag, status, c.projectBaseConfigOptions())
 }
 
 // restoreDAGFromStatus restores a DAG from a previous run's status and YAML.
 // It restores params from the status, loads dotenv, and rebuilds fields excluded
 // from JSON serialization (env, params JSON, registryAuths, etc.). SMTP is
 // refreshed from the base config that baseOpts apply.
-func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, repository *persis.DAGRunRepository, baseOpts []spec.LoadOption) (*ir.DAG, error) {
-	dag, err := refreshRunBaseSMTP(ctx, dag, status, repository, baseOpts)
+func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, baseOpts []spec.LoadOption) (*ir.DAG, error) {
+	dag, err := spec.RefreshBaseSMTP(dag, baseOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -268,32 +267,6 @@ func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunSta
 	}
 	applyPersistedRunWorkingDir(restored, status)
 	return restored, nil
-}
-
-func refreshRunBaseSMTP(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, repository *persis.DAGRunRepository, opts []spec.LoadOption) (*ir.DAG, error) {
-	if dag.BaseConfigWorkspace == nil && repository != nil && !status.Parent.Zero() {
-		attempt, err := findRetryAttempt(ctx, repository, status.Parent, status.Root)
-		if err != nil {
-			return nil, err
-		}
-		parent, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return nil, err
-		}
-		parentStatus, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, err
-		}
-		// Legacy child snapshots may omit the workspace inherited from their file.
-		parentCopy := *parent
-		parentCopy.LocalDAGs = map[string]*ir.DAG{dag.Name: dag}
-		parent, err = refreshRunBaseSMTP(ctx, &parentCopy, parentStatus, repository, opts)
-		if err != nil {
-			return nil, err
-		}
-		return parent.LocalDAGs[dag.Name], nil
-	}
-	return spec.RefreshBaseSMTP(dag, opts...)
 }
 
 func applyPersistedRunWorkingDir(dag *ir.DAG, status *ir.DAGRunStatus) {
