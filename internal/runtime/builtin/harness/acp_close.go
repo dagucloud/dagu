@@ -49,9 +49,21 @@ func (e *harnessExecutor) closeACPSession(ctx context.Context, conn *acp.ClientS
 	_, _ = fmt.Fprintf(e.stderrWriter(), "harness: warning: ACP session/close failed: %v\n", err)
 }
 
-// turnContextErr returns the context error as of the end of the turn.
-func (c *acpHarnessClient) turnContextErr() error {
+// endTurn marks the turn as over before session cleanup: no permission is
+// granted from then on and the context error is fixed for the caller.
+func (c *acpHarnessClient) endTurn(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.endErr
+	c.finished, c.ended, c.endErr = true, true, ctx.Err()
+}
+
+// turnContextErr returns the context error as of the end of the turn, or the
+// current one when the turn never got as far as a session.
+func (c *acpHarnessClient) turnContextErr(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ended {
+		return c.endErr
+	}
+	return ctx.Err()
 }

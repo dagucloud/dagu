@@ -422,6 +422,7 @@ func TestACPClose(t *testing.T) {
 		{name: "cancelled", mode: "wait+close", wantError: "deadline exceeded", ctxFor: expireOnPrompt},
 		// The deadline passes while close is pending; the finished turn stands.
 		{name: "deadline during close", mode: "echo+closehang", wantClosed: "test-session", ctxFor: expireOnClose},
+		{name: "failed turn, deadline during close", mode: "refuse+closehang", wantClosed: "test-session", wantError: "refusal", ctxFor: expireOnClose},
 		{name: "no answer", mode: "echo+closehang", wantClosed: "test-session", wantWarning: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

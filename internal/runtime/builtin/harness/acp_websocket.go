@@ -90,13 +90,13 @@ func (e *harnessExecutor) runACPRemote(ctx context.Context, cfg providerConfig, 
 	}()
 	defer watchACPCancellation(ctx, conn, client, func() { _ = stream.Close() })()
 	err = e.acpTurn(ctx, conn, client, def.Cwd, prompt)
-	if err == nil {
-		return client.turnContextErr()
+	if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
+		return ctxErr
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if err != nil {
+		return fmt.Errorf("harness: remote ACP: %w", err)
 	}
-	return fmt.Errorf("harness: remote ACP: %w", err)
+	return nil
 }
 
 // sendsCleartext reports whether a ws:// or http:// URL leaves the local host.
