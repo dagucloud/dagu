@@ -135,6 +135,8 @@ func (w *diagnosisWalk) visit(ctx context.Context, run *ir.DAGRunStatus, path []
 		return
 	}
 	switch run.Status {
+	case ir.NotStarted, ir.Queued, ir.Running, ir.Waiting, ir.Succeeded, ir.PartiallySucceeded:
+		return
 	case ir.Failed, ir.Rejected, ir.Aborted:
 		w.record(append(slices.Clip(path), DiagnosisHop{Run: run.DAGRun()}),
 			run.Status == ir.Aborted, run.Status.String(), run.Error)
@@ -216,6 +218,9 @@ func ranUnsuccessfully(node *ir.Node) bool {
 		return false
 	}
 	switch node.Status {
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting,
+		ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded:
+		return false
 	case ir.NodeFailed, ir.NodeRejected:
 		return true
 	case ir.NodeAborted:
