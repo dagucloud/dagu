@@ -224,21 +224,9 @@ func (c *Collection) RecordVersion(_ context.Context, id string) (string, error)
 	return fmt.Sprintf("%d/%d", info.ModTime().UTC().UnixNano(), info.Size()), nil
 }
 
-// withDirLock runs fn while holding the directory lock in lockDir. fn receives
-// a check that returns an error once the lock is no longer held by this
-// process, for example because stale-lock recovery handed it to another one.
-// A caller that writes shared state calls it right before the write. The
-// check followed by the write is not atomic, so it only narrows the window in
-// which a lost lock goes unnoticed; it does not close it.
-func withDirLock(ctx context.Context, lockDir string, fn func(held func() error) error) error {
-	held, unlock, err := lockDirectory(ctx, lockDir)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return fn(held)
-}
-
+// lockDirectory returns an ownership check and an unlock function. Check
+// ownership just before writing in case stale-lock recovery moved the lock
+// to another process. The check and the write are not atomic.
 func lockDirectory(ctx context.Context, lockDir string) (func() error, func(), error) {
 	lock := dirlock.New(lockDir, &dirlock.LockOptions{
 		StaleThreshold: 30 * time.Second,
@@ -447,7 +435,7 @@ func (c *Collection) withRecordLock(ctx context.Context, id string, fn func() er
 }
 
 // withHeldRecordLock is like withRecordLock, but fn also receives the check
-// described on withDirLock.
+// described on lockDirectory.
 func (c *Collection) withHeldRecordLock(ctx context.Context, id string, fn func(held func() error) error) error {
 	held, unlock, err := c.LockRecord(ctx, id)
 	if err != nil {
