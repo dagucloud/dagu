@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 )
 
 // ShellCommand hands the server a single command string, so it quotes each
@@ -64,7 +66,8 @@ func TestConnectionKeepsShellArgumentBoundaries(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	argvFile := filepath.Join(dir, "argv")
 	wrapper := filepath.Join(dir, "my shell")
-	require.NoError(t, os.WriteFile(wrapper, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+argvFile+"'\nexec /bin/sh\n"), 0o755))
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + cmdutil.ShellQuote(argvFile) + "\nexec /bin/sh\n"
+	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o755))
 	rcFile := filepath.Join(dir, "my rc")
 
 	target := startTestServer(t)
