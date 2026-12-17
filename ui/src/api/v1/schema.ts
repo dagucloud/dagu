@@ -14104,7 +14104,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role or community API key limit reached */
+            /** @description Requires admin role */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14704,7 +14704,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role, or the manager role in a project, or community API key limit reached */
+            /** @description Requires admin role, or the manager role in a project */
             403: {
                 headers: {
                     [name: string]: unknown;

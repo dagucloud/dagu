@@ -754,7 +754,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role or community API key limit reached"
+          description: "Requires admin role"
           content:
             application/json:
               schema:
@@ -1171,7 +1171,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role, or the manager role in a project, or community API key limit reached"
+          description: "Requires admin role, or the manager role in a project"
           content:
             application/json:
               schema:

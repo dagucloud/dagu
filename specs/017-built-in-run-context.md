@@ -114,6 +114,7 @@ ${context.step.repeat_index}
 ${context.trigger.type}
 ${context.trigger.actor}
 ${context.a2a.context_id}
+${context.a2a.context_key}
 ${context.paths.log_file}
 ${context.paths.work_dir}
 ${context.paths.artifacts_dir}
@@ -312,6 +313,7 @@ Rules:
 | Field | Availability | Meaning |
 | --- | --- | --- |
 | `context.a2a.context_id` | Every attempt of a run an A2A client started | The `contextId` of the run's A2A task, as `GetTask` reports it: the one the client sent, else the run ID. |
+| `context.a2a.context_key` | Every attempt of an authenticated A2A run with a recorded context key | Opaque, storage-safe key for the authenticated subject, project, agent and effective context ID (Spec 111). |
 
 Rules:
 
@@ -319,6 +321,11 @@ Rules:
   `context.a2a.context_id`, though its trigger type is `retry`.
 - Other runs do not have `context.a2a.context_id`. This includes a sub-DAG
   run of an A2A run.
+- `context.a2a.context_key` is recorded at admission and survives resumes.
+  Separate runs of the same authenticated context read the same key. Other
+  runs, including sub-DAG runs and older A2A runs without a recorded key,
+  do not have it. It has no environment-variable projection.
+- The key is a correlation identifier, not an authorization credential.
 
 `context.paths` fields:
 

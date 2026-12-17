@@ -304,6 +304,8 @@ type DAGRunStatus struct {
 	// A2AContextID is the contextId of the run's A2A task: the one the client
 	// sent, else the run ID. Later attempts keep it.
 	A2AContextID string `json:"a2aContextId,omitempty"`
+	// A2AContextKey identifies the authenticated A2A context. Later attempts keep it.
+	A2AContextKey string `json:"a2aContextKey,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
 	RetryDisabled  bool   `json:"retryDisabled,omitempty"`
