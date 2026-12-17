@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -77,7 +78,7 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 			}
 			switch msg.Method {
 			case "initialize":
-				send(result(msg.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": r.URL.Path != "/noload"}}))
+				send(result(msg.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": r.URL.Path != "/noload", "sessionCapabilities": acpCloseCapability(r.URL.Path)}}))
 			case "session/load":
 				if msg.Params.SessionID == "missing" {
 					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session"}})
@@ -128,6 +129,18 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 					msg.Params.Prompt[0].Text = configLog
 				}
 				send(update("remote:"), update(msg.Params.Prompt[0].Text), result(msg.ID, map[string]any{"stopReason": "end_turn"}))
+			case "session/close":
+				acpCloseCalls(t) <- msg.Params.SessionID
+				switch r.URL.Path {
+				case "/closehang":
+					continue
+				case "/closefail":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32603, "message": "close broke"}})
+				case "/closemissing":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32002, "message": "unknown session"}})
+				default:
+					send(result(msg.ID, map[string]any{}))
+				}
 			case "session/cancel":
 				cancelled <- struct{}{}
 				if r.URL.Path == "/cancel" {
@@ -149,6 +162,64 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 	}
 	t.Cleanup(server.Close)
 	return server, prompted, cancelled
+}
+
+var acpCloseLog sync.Map
+
+// acpCloseCalls returns the channel of session IDs closed by the peer of t.
+func acpCloseCalls(t *testing.T) chan string {
+	ch, _ := acpCloseLog.LoadOrStore(t.Name(), make(chan string, 10))
+	return ch.(chan string)
+}
+
+// acpCloseCapability advertises session/close on the /close* peer paths.
+func acpCloseCapability(path string) map[string]any {
+	if !strings.HasPrefix(path, "/close") {
+		return map[string]any{}
+	}
+	return map[string]any{"close": map[string]any{}}
+}
+
+// TestACPWebSocketClose checks that an opened session is closed when the agent
+// advertises session/close, and that close problems never change the result.
+func TestACPWebSocketClose(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path, session string
+		wantClosed    string
+		wantWarning   bool
+	}{
+		{path: "/echo"},
+		{path: "/close", wantClosed: "remote"},
+		{path: "/close", session: "prev", wantClosed: "prev"},
+		{path: "/closemissing", wantClosed: "remote"},
+		{path: "/closefail", wantClosed: "remote", wantWarning: true},
+		{path: "/closehang", wantClosed: "remote", wantWarning: true},
+	} {
+		t.Run(tc.path+tc.session, func(t *testing.T) {
+			t.Parallel()
+			server, _, _ := newACPWebSocketPeer(t, false)
+			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "websocket", URL: strings.Replace(server.URL, "http", "ws", 1) + tc.path, Cwd: "/remote/workspace"}
+			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "remote", "session": tc.session}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
+			ctx := newHarnessTestContext(t, &ir.DAG{Harnesses: ir.HarnessDefinitions{"remote": def}}, step)
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			exec, err := newHarness(ctx, step)
+			require.NoError(t, err)
+			var out, stderr bytes.Buffer
+			exec.SetStdout(&out)
+			exec.SetStderr(&stderr)
+			require.NoError(t, exec.Run(ctx))
+			require.Equal(t, "remote:hello", out.String())
+			assert.Equal(t, tc.wantWarning, strings.Contains(stderr.String(), "session/close failed"), stderr.String())
+			select {
+			case id := <-acpCloseCalls(t):
+				assert.Equal(t, tc.wantClosed, id)
+			default:
+				assert.Empty(t, tc.wantClosed, "session/close was not sent")
+			}
+		})
+	}
 }
 
 // TestACPWebSocketConfig checks that session_config is applied before the

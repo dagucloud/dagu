@@ -288,6 +288,7 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if err != nil {
 		return err
 	}
+	defer e.closeACPSession(ctx, conn, init, sessionID)
 	client.mu.Lock()
 	client.conn, client.session = conn, sessionID
 	client.mu.Unlock()

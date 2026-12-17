@@ -654,3 +654,15 @@ SSE/callback routing, permission decisions, disconnects, cancellation, and clean
 Binary conformance tests exercise all three transports and downstream output use.
 Interoperability acceptance also runs the real Dagu binary against Codex via stdio,
 WSS, and the official TypeScript SDK's Streamable HTTP server profile.
+
+### Session close
+
+After a session is opened, ACP executions send `session/close` before the
+transport is torn down when the agent advertises `sessionCapabilities.close`.
+The request is best effort and bounded to two seconds, including a blocked write;
+a request still pending then is ended by transport teardown. It is skipped after
+cancellation or a forced Stop. A failure is reported as a warning in the step
+log and never changes the step result or output; an unknown session counts as
+already closed. Agents without the capability see no change. Closing releases
+active resources only, so a closed session can still be loaded where the agent
+supports `session/load`.
