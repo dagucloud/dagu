@@ -4,12 +4,15 @@
 package textsearch
 
 import (
+	"bufio"
+	"bytes"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -210,4 +213,20 @@ func TestGrepUnboundedLimitDoesNotOverflow(t *testing.T) {
 	require.Len(t, matches, 2)
 	require.Equal(t, 2, matches[0].LineNumber)
 	require.Equal(t, 3, matches[1].LineNumber)
+}
+
+func TestGrepScannerError(t *testing.T) {
+	t.Parallel()
+
+	oversized := bytes.Repeat([]byte("a"), fileutil.ScannerMaxTokenSize+1)
+	opts := GrepOptions{IsRegexp: false}
+
+	_, err := Grep(oversized, "needle", opts)
+	require.ErrorIs(t, err, bufio.ErrTooLong)
+
+	_, _, err = GrepWithCount(oversized, "needle", opts)
+	require.ErrorIs(t, err, bufio.ErrTooLong)
+
+	_, err = GrepWindow(oversized, "needle", opts)
+	require.ErrorIs(t, err, bufio.ErrTooLong)
 }
