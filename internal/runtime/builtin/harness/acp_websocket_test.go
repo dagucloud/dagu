@@ -190,7 +190,7 @@ func acpCloseCapability(path string) map[string]any {
 
 // runACPWebSocketClose runs one step against the /path peer and returns the
 // outcome and the session closed by the peer ("" if none).
-func runACPWebSocketClose(t *testing.T, path, session string) acpCloseRun {
+func runACPWebSocketClose(t *testing.T, path, session string, expireOnClose bool) acpCloseRun {
 	t.Helper()
 	peer := startACPWebSocketPeer(t, false)
 	server := peer.server
@@ -204,9 +204,24 @@ func runACPWebSocketClose(t *testing.T, path, session string) acpCloseRun {
 	var o, e bytes.Buffer
 	exec.SetStdout(&o)
 	exec.SetStderr(&e)
-	run := acpCloseRun{err: exec.Run(ctx), out: o.String(), stderr: e.String()}
+	runCtx, seen := context.Context(ctx), make(chan string, 1)
+	if expireOnClose {
+		// The deadline passes while the peer holds the close request.
+		ready := make(chan struct{})
+		go func() {
+			select {
+			case id := <-peer.closed:
+				seen <- id
+				close(ready)
+			case <-ctx.Done():
+			}
+		}()
+		runCtx = expireWhen(ctx, ready)
+	}
+	run := acpCloseRun{err: exec.Run(runCtx), out: o.String(), stderr: e.String()}
 	select {
 	case run.closed = <-peer.closed:
+	case run.closed = <-seen:
 	default:
 	}
 	return run
@@ -221,8 +236,11 @@ func TestACPWebSocketClose(t *testing.T) {
 		wantClosed          string
 		wantError           string
 		wantWarning         bool
+		expireOnClose       bool
 	}{
 		{name: "unsupported", path: "/echo"},
+		// The deadline passes while close is pending; the finished turn stands.
+		{name: "deadline during close", path: "/closehang", wantClosed: "remote", expireOnClose: true},
 		{name: "new", path: "/close", wantClosed: "remote"},
 		{name: "loaded", path: "/close", session: "prev", wantClosed: "prev"},
 		{name: "unknown", path: "/closemissing", wantClosed: "remote"},
@@ -233,7 +251,7 @@ func TestACPWebSocketClose(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			run := runACPWebSocketClose(t, tc.path, tc.session)
+			run := runACPWebSocketClose(t, tc.path, tc.session, tc.expireOnClose)
 			if tc.wantError != "" {
 				require.ErrorContains(t, run.err, tc.wantError)
 				require.Empty(t, run.out)
@@ -251,10 +269,10 @@ func TestACPWebSocketClose(t *testing.T) {
 // only: the closed session can be loaded by the next run.
 func TestACPWebSocketCloseThenLoad(t *testing.T) {
 	t.Parallel()
-	first := runACPWebSocketClose(t, "/close", "")
+	first := runACPWebSocketClose(t, "/close", "", false)
 	require.NoError(t, first.err)
 	require.Equal(t, "remote", first.closed)
-	second := runACPWebSocketClose(t, "/close", first.closed)
+	second := runACPWebSocketClose(t, "/close", first.closed, false)
 	require.NoError(t, second.err, second.stderr)
 	require.Equal(t, "remote:hello", second.out, "replayed history must not reach stdout")
 	require.Equal(t, "remote", second.closed)

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -405,6 +406,9 @@ func TestACPClose(t *testing.T) {
 	expireOnPrompt := func(ctx context.Context, dir string) context.Context {
 		return expireWhen(ctx, fileAppears(ctx, filepath.Join(dir, "prompted")))
 	}
+	expireOnClose := func(ctx context.Context, dir string) context.Context {
+		return expireWhen(ctx, fileAppears(ctx, filepath.Join(dir, "closed")))
+	}
 	for _, tc := range []struct {
 		name, mode, session, wantClosed, wantError string
 		wantWarning                                bool
@@ -416,6 +420,8 @@ func TestACPClose(t *testing.T) {
 		{name: "failed turn", mode: "refuse+close", wantClosed: "test-session", wantError: "refusal"},
 		{name: "failed load", mode: "echo+close", session: "missing", wantError: "unknown session"},
 		{name: "cancelled", mode: "wait+close", wantError: "deadline exceeded", ctxFor: expireOnPrompt},
+		// The deadline passes while close is pending; the finished turn stands.
+		{name: "deadline during close", mode: "echo+closehang", wantClosed: "test-session", ctxFor: expireOnClose},
 		{name: "no answer", mode: "echo+closehang", wantClosed: "test-session", wantWarning: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -944,4 +950,40 @@ func fileAppears(ctx context.Context, path string) <-chan struct{} {
 		}
 	}()
 	return appeared
+}
+
+// A permission requested after the turn ended, such as while the session is
+// being closed, is not granted even under acp_permission: allow.
+func TestACPPermissionAfterTurn(t *testing.T) {
+	t.Parallel()
+	client := &acpHarnessClient{allow: true, session: "s", finished: true}
+	response, err := client.RequestPermission(t.Context(), acp.RequestPermissionRequest{
+		SessionId: "s",
+		Options:   []acp.PermissionOption{{OptionId: "once", Name: "Allow", Kind: acp.PermissionOptionKindAllowOnce}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, response.Outcome.Cancelled)
+	require.Nil(t, response.Outcome.Selected)
+	require.NoError(t, client.err)
+}
+
+// A close request whose write blocks is abandoned after acpCloseTimeout, and
+// the writer exits once the transport is torn down.
+func TestACPCloseBlockedWrite(t *testing.T) {
+	t.Parallel()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	conn := acp.NewClientSideConnection(&acpHarnessClient{}, inW, outR)
+	init := acp.InitializeResponse{AgentCapabilities: acp.AgentCapabilities{SessionCapabilities: acp.SessionCapabilities{Close: &acp.SessionCloseCapabilities{}}}}
+	start := time.Now()
+	(&harnessExecutor{}).closeACPSession(t.Context(), conn, init, "s")
+	require.Less(t, time.Since(start), acpCloseTimeout+10*time.Second)
+	require.GreaterOrEqual(t, time.Since(start), acpCloseTimeout/2, "the blocked write must have been attempted")
+	_ = inR.Close()
+	_ = outW.Close()
+	select {
+	case <-conn.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("connection did not end after teardown")
+	}
 }

@@ -48,3 +48,10 @@ func (e *harnessExecutor) closeACPSession(ctx context.Context, conn *acp.ClientS
 	}
 	_, _ = fmt.Fprintf(e.stderrWriter(), "harness: warning: ACP session/close failed: %v\n", err)
 }
+
+// turnContextErr returns the context error as of the end of the turn.
+func (c *acpHarnessClient) turnContextErr() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.endErr
+}
