@@ -123,14 +123,14 @@ func TestHarnessACPClose(t *testing.T) {
   adapter:
     protocol: acp
     binary: %q
-    prefix_args: ["-test.run=^TestACPFixture$", "--", "--acp-fixture", "--acp-close=%s"]
+    prefix_args: ["-test.run=^TestACPFixture$", "--", "--acp-fixture", %q]
 steps:
   - id: ask
     action: harness.run
     with:
       provider: adapter
       prompt: hello
-`, binary, closed))
+`, binary, "--acp-close="+closed))
 	result := dagu.Run("start", "close.yaml")
 	result.ExpectExitCode(0)
 	require.Equal(t, "ACP:hello", stepStdout(t, result.Stdout(), 0))
