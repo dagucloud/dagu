@@ -8,6 +8,7 @@ package toolschema
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -188,7 +189,7 @@ func InferTypeFromDefault(value string) (any, string) {
 		return i, "integer"
 	}
 
-	if f, err := strconv.ParseFloat(value, 64); err == nil {
+	if f, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 		return f, "number"
 	}
 
