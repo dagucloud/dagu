@@ -284,10 +284,11 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 
 	// Mutate changes the status in place, so it must not be the one shared
 	// through the cache with other readers.
-	status, err := attempt.ReadStatusUncached(ctx)
+	snapshot, err := attempt.readStatusUncached(ctx)
 	if err != nil {
 		return nil, false, err
 	}
+	status := snapshot.Status
 	if req.ExpectedAttemptID != "" && status.AttemptID != req.ExpectedAttemptID {
 		return status, false, nil
 	}
@@ -330,16 +331,21 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		return status, true, nil
 	}
 
-	// Open only once there is a status to write: Close compacts the file, and
-	// a swap that writes nothing must leave it as it was.
 	if err := attempt.Open(ctx); err != nil {
 		return nil, false, fmt.Errorf("open attempt: %w", err)
 	}
-	defer func() { _ = attempt.Close(ctx) }()
+	compact := false
+	defer func() { _ = attempt.close(ctx, compact) }()
 
 	if err := attempt.Write(ctx, *status); err != nil {
 		return nil, false, err
 	}
+	// Each swap owns a fresh writer. Keep progress append-only until the
+	// size limit or a checkpoint. Like compactIfLargeLocked, allow two
+	// appends after compaction so an oversized record doesn't force a
+	// rewrite on every report. The previous read already counted the base.
+	compact = status.Status.IsTerminal() || (status.Status.IsWaiting() && !req.ExpectedStatus.IsWaiting()) ||
+		(!snapshot.OnlyRecord && attempt.writer.end > attempt.maxSize)
 	if req.AfterWrite != nil {
 		req.AfterWrite(status)
 	}

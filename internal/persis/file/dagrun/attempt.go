@@ -413,6 +413,10 @@ func (att *Attempt) updateArtifactIndex(status ir.DAGRunStatus) error {
 // Close properly closes the status file, performs compaction, and invalidates the cache.
 // It's safe to call Close multiple times. The context can be used to cancel the operation.
 func (att *Attempt) Close(ctx context.Context) error {
+	return att.close(ctx, true)
+}
+
+func (att *Attempt) close(ctx context.Context, compact bool) error {
 	// Set the closing flag to prevent new writes
 	att.isClosing.Store(true)
 	defer att.isClosing.Store(false)
@@ -433,11 +437,11 @@ func (att *Attempt) Close(ctx context.Context) error {
 		return fmt.Errorf("failed to close writer: %w", closeErr)
 	}
 
-	// Attempt to compact the file
-	if compactErr := att.compactLocked(ctx); compactErr != nil {
-		logger.Warn(ctx, "Failed to compact file during close",
-			tag.Error(compactErr))
-		// Continue with close even if compaction fails
+	if compact {
+		if compactErr := att.compactLocked(ctx); compactErr != nil {
+			logger.Warn(ctx, "Failed to compact file during close",
+				tag.Error(compactErr))
+		}
 	}
 
 	// Invalidate the cache
@@ -608,6 +612,11 @@ func (att *Attempt) ReadStatus(ctx context.Context) (*ir.DAGRunStatus, error) {
 
 // ReadStatusUncached reads the latest status without retaining it in the shared cache.
 func (att *Attempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunStatus, error) {
+	latest, err := att.readStatusUncached(ctx)
+	return latest.Status, err
+}
+
+func (att *Attempt) readStatusUncached(ctx context.Context) (statusfile.Latest, error) {
 	att.mu.RLock()
 	latest, noLine, parseErr := readLatestStatusSnapshot(ctx, att.file)
 	att.mu.RUnlock()
@@ -618,15 +627,15 @@ func (att *Attempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunStatus, e
 			// the first write of a new attempt, so the error matches
 			// ErrNoStatusData too.
 			if noLine {
-				return nil, fmt.Errorf("%w: %w", dagrun.ErrCorruptedStatusData, dagrun.ErrNoStatusData)
+				return statusfile.Latest{}, fmt.Errorf("%w: %w", dagrun.ErrCorruptedStatusData, dagrun.ErrNoStatusData)
 			}
-			return nil, dagrun.ErrCorruptedStatusData
+			return statusfile.Latest{}, dagrun.ErrCorruptedStatusData
 		}
-		return nil, fmt.Errorf("failed to parse status file: %w", parseErr)
+		return statusfile.Latest{}, fmt.Errorf("failed to parse status file: %w", parseErr)
 	}
 
 	resolvePaths(att.paths, latest.Status)
-	return latest.Status, nil
+	return latest, nil
 }
 
 // parseLocked reads the status file and returns the last valid status.
