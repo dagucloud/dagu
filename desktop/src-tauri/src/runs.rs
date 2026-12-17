@@ -306,9 +306,9 @@ fn refresh_lists(app: &AppHandle, locator: &Locator, lists: &Lists, wanted: &Rec
 }
 
 /// Reads the runs that need the user in each project, and the projects
-/// first when the lists hold none. A project's activity that cannot be
-/// read, as of a project deleted since, has the next read list the
-/// projects again.
+/// first when the lists hold none. A project whose activity cannot be read,
+/// as one deleted since, lists no runs, and has the next read list the
+/// projects again. The read fails only when no project's activity reads.
 fn read_attention(locator: &Locator, lists: &Lists) -> Result<Attention, String> {
     let known = lists.projects.lock().unwrap().clone();
     let projects = match known {
@@ -321,13 +321,17 @@ fn read_attention(locator: &Locator, lists: &Lists) -> Result<Attention, String>
         }
     };
     let mut activities = Vec::with_capacity(projects.len());
+    let mut failure = None;
     for project in &projects {
         match locator.run_activity::<Activity>(&project.name) {
             Ok(activity) => activities.push((project, activity)),
-            Err(err) => {
-                *lists.projects.lock().unwrap() = None;
-                return Err(err);
-            }
+            Err(err) => failure = Some(err),
+        }
+    }
+    if let Some(err) = failure {
+        *lists.projects.lock().unwrap() = None;
+        if activities.is_empty() {
+            return Err(err);
         }
     }
     Ok(Attention::of(&activities))
