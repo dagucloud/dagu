@@ -39,6 +39,8 @@ import (
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 func parseHostPort(addr string) (string, int) {
@@ -258,7 +260,7 @@ func TestClientDispatch(t *testing.T) {
 		mockCoord := &mockCoordinatorService{
 			dispatchFunc: func(_ context.Context, req *coordinatorv1.DispatchRequest) (*coordinatorv1.DispatchResponse, error) {
 				received.Store(req.Task)
-				return &coordinatorv1.DispatchResponse{}, nil
+				return &coordinatorv1.DispatchResponse{AttemptId: "admitted-attempt"}, nil
 			},
 		}
 
@@ -279,8 +281,10 @@ func TestClientDispatch(t *testing.T) {
 			Target:   "test.yaml",
 		}
 
-		err := client.Dispatch(guardedContext(t), dispatch.DispatchRequest{Task: task})
+		var admittedID string
+		err := client.Dispatch(guardedContext(t), dispatch.DispatchRequest{Task: task, AdmittedAttemptID: &admittedID})
 		require.NoError(t, err)
+		require.Equal(t, "admitted-attempt", admittedID)
 		got := received.Load()
 		require.NotNil(t, got, "coordinator did not receive the dispatch")
 		assert.Equal(t, "test-dag-run", got.DagRunId)
@@ -3052,4 +3056,18 @@ func startMockTLSServer(t *testing.T, service coordinatorv1.CoordinatorServiceSe
 	healthServer := health.NewServer()
 	healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
 	return startMockServerWithHealth(t, service, healthServer, grpc.Creds(creds))
+}
+
+func TestDispatchReceiptWireCompatibility(t *testing.T) {
+	t.Parallel()
+	// Before the receipt field, the response had the wire shape of Empty.
+	var legacy emptypb.Empty
+	newReply, err := proto.Marshal(&coordinatorv1.DispatchResponse{AttemptId: "attempt"})
+	require.NoError(t, err)
+	require.NoError(t, (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(newReply, &legacy))
+	emptyReply, err := proto.Marshal(&legacy)
+	require.NoError(t, err)
+	var received coordinatorv1.DispatchResponse
+	require.NoError(t, proto.Unmarshal(emptyReply, &received))
+	require.Empty(t, received.GetAttemptId())
 }

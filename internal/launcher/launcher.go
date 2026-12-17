@@ -373,6 +373,9 @@ func (b *SubCmdBuilder) Restart(dag *ir.DAG, opts RestartOptions) CmdSpec {
 // host, as Start does.
 func (b *SubCmdBuilder) Retry(dag *ir.DAG, opts RetryOptions) CmdSpec {
 	args := []string{"retry", fmt.Sprintf("--run-id=%s", opts.DAGRunID), "-q"}
+	if opts.AttemptID != "" {
+		args = append(args, "--attempt-id="+opts.AttemptID)
+	}
 
 	if opts.Step != "" {
 		args = append(args, fmt.Sprintf("--step=%s", opts.Step))
@@ -503,6 +506,7 @@ func definitionIDEnv(id string) []string {
 // RetryOptions contains options for retrying a dag-run.
 type RetryOptions struct {
 	DAGRunID          string
+	AttemptID         string
 	Step              string
 	IncludeDownstream bool
 	// BypassPreconditions skips step precondition evaluation for retried steps.

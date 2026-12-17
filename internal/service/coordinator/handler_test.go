@@ -76,6 +76,17 @@ type hookedLeaseStore struct {
 	afterDelete func()
 }
 
+func (s hookedLeaseStore) DeleteSnapshot(ctx context.Context, lease dispatch.DAGRunLease) error {
+	if s.onDelete != nil {
+		s.onDelete()
+	}
+	err := s.DAGRunLeaseStore.DeleteSnapshot(ctx, lease)
+	if err == nil && s.afterDelete != nil {
+		s.afterDelete()
+	}
+	return err
+}
+
 func (s hookedLeaseStore) Delete(ctx context.Context, attemptKey string) error {
 	if s.onDelete != nil {
 		s.onDelete()
@@ -183,6 +194,7 @@ type mockDAGRunStore struct {
 	// beforeCompareAndSwap runs at the start of each compare-and-swap, so a
 	// test can change the run between a caller's read and its swap.
 	beforeCompareAndSwap func()
+	swapMu               sync.Mutex
 	mu                   sync.Mutex
 }
 
@@ -406,8 +418,9 @@ func (m *mockDAGRunStore) CompareAndSwapLatestAttemptStatus(
 		m.beforeCompareAndSwap()
 	}
 
+	m.swapMu.Lock()
+	defer m.swapMu.Unlock()
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.compareAndSwapCalls++
 
 	root := req.RootDAGRun
@@ -423,11 +436,15 @@ func (m *mockDAGRunStore) CompareAndSwapLatestAttemptStatus(
 	} else {
 		attempt, ok = m.attempts[req.DAGRun.ID]
 	}
-	if !ok || attempt.status == nil {
+	m.mu.Unlock()
+	if !ok {
 		return nil, false, nil
 	}
-
-	current := *attempt.status
+	saved, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	current := *saved
 	if req.ExpectedAttemptID != "" && current.AttemptID != req.ExpectedAttemptID {
 		return &current, false, nil
 	}
@@ -440,8 +457,16 @@ func (m *mockDAGRunStore) CompareAndSwapLatestAttemptStatus(
 	if err := req.Mutate(&current); err != nil {
 		return nil, false, err
 	}
-	attempt.status = &current
-	attempt.written = true
+	if err := attempt.Open(ctx); err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = attempt.Close(ctx) }()
+	if err := attempt.Write(ctx, current); err != nil {
+		return nil, false, err
+	}
+	if req.AfterWrite != nil {
+		req.AfterWrite(&current)
+	}
 	return &current, true, nil
 }
 func (m *mockDAGRunStore) FindSubAttempt(_ context.Context, rootRef ir.DAGRunRef, subDAGRunID string) (dagrun.Attempt, error) {
@@ -1978,15 +2003,19 @@ func (*failingDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch
 
 func (*failingDispatchTaskStore) NotifyLeaseRelease() {}
 
-func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
 	return nil, nil
+}
+
+func (s *failingDispatchTaskStore) ReapExpiredHeld(context.Context, string, string, time.Time, func(string) error) error {
+	return nil
 }
 
 func (s *failingDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
-func (s *failingDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+func (s *failingDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
 	return nil, nil
 }
 
@@ -3147,6 +3176,70 @@ func TestHandler_GetWorkers(t *testing.T) {
 
 func TestHandler_ZombieDetection(t *testing.T) {
 	t.Parallel()
+
+	t.Run("LocalPresenceCannotOverrideSharedLease", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		store := newMockDAGRunStore()
+		leases := newTestDAGRunLeaseStore(t.TempDir())
+		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository, DAGRunLeaseStore: leases})
+		ref := ir.NewDAGRunRef("test-dag", "run-123")
+		const workerID, attemptID, claimKey = "worker-1", "attempt-1", "attempt-key-1"
+		attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+			Name: ref.Name, DAGRunID: ref.ID, Root: ref, AttemptID: attemptID, AttemptKey: claimKey,
+			WorkerID: workerID, Status: ir.Running,
+		})
+		h.heartbeats[workerID] = &heartbeatInfo{
+			workerID: workerID, lastHeartbeatAt: time.Now().Add(-2 * h.staleHeartbeatThreshold),
+			stats: &coordinatorv1.WorkerStats{RunningTasks: []*coordinatorv1.RunningTask{
+				{DagName: ref.Name, DagRunId: ref.ID, AttemptKey: claimKey},
+			}},
+		}
+		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+			DAGRun: ref, Root: ref, AttemptID: attemptID, AttemptKey: claimKey, WorkerID: workerID,
+		}))
+
+		h.detectAndCleanupZombies(ctx)
+
+		saved, err := attempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		require.Equal(t, ir.Running, saved.Status)
+		_, err = leases.Get(ctx, claimKey)
+		require.NoError(t, err)
+	})
+
+	t.Run("OldIndexCannotClaimQueuedRetry", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		store := newMockDAGRunStore()
+		baseDir := t.TempDir()
+		leases := newTestDAGRunLeaseStore(baseDir)
+		active := newTestActiveDistributedRunStore(baseDir)
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository: store.repository, DAGRunLeaseStore: leases, ActiveDistributedRunStore: active,
+		})
+		ref := ir.NewDAGRunRef("test-dag", "run-123")
+		const attemptID, claimKey = "attempt-1", "attempt-key-1"
+		queuedAt := time.Now().UTC().Format(time.RFC3339Nano)
+		attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+			Name: ref.Name, DAGRunID: ref.ID, Root: ref, AttemptID: attemptID, AttemptKey: claimKey,
+			Status: ir.Queued, TriggerType: ir.TriggerTypeRetry, QueuedAt: queuedAt,
+		})
+		require.NoError(t, active.Upsert(ctx, dispatch.ActiveDistributedRun{
+			DAGRun: ref, Root: ref, AttemptID: attemptID, AttemptKey: claimKey,
+			ClaimToken: "old-claim", WorkerID: "worker-1", Status: ir.Running,
+		}))
+
+		h.detectAndCleanupZombies(ctx)
+
+		saved, err := attempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		require.Equal(t, ir.Queued, saved.Status)
+		require.Equal(t, queuedAt, saved.QueuedAt)
+		require.Empty(t, saved.WorkerID)
+		_, err = leases.Get(ctx, claimKey)
+		require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
+	})
 
 	t.Run("MarkRunFailedUpdatesStatus", func(t *testing.T) {
 		t.Parallel()
@@ -7444,11 +7537,13 @@ func TestDispatchDynamicQueue(t *testing.T) {
 	pollAndAck := func(t *testing.T, h *Handler, ls dispatch.DAGRunLeaseStore, task *coordinatorv1.Task, wantQueue string) {
 		t.Helper()
 		ctx := t.Context()
-		_, err := h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
+		receipt, err := h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
 		require.NoError(t, err)
 		polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
 		require.NoError(t, err)
 		require.NotNil(t, polled.Task)
+		require.NotEmpty(t, receipt.GetAttemptId())
+		require.Equal(t, polled.Task.GetAttemptId(), receipt.GetAttemptId())
 		assert.Equal(t, wantQueue, polled.Task.QueueName)
 		ack, err := h.AckTaskClaim(ctx, &coordinatorv1.AckTaskClaimRequest{WorkerId: "worker-1", ClaimToken: polled.Task.ClaimToken, AttemptKey: polled.Task.AttemptKey})
 		require.NoError(t, err)
@@ -7465,9 +7560,9 @@ func TestDispatchDynamicQueue(t *testing.T) {
 	require.NoError(t, err)
 	pollAndAck(t, h, ls, &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_RETRY, DagRunId: "run-q", Target: "dyn-dag", QueueName: "bench-bench-a", Definition: def, PreviousStatus: protoPrev}, "bench-bench-a")
 
-	admitted, err := h.admittedRepeat(t.Context(), &coordinatorv1.Task{DagRunId: "run-q", Target: "dyn-dag", AttemptId: "att-q", Definition: def}, false)
+	admittedID, err := h.admittedRepeat(t.Context(), &coordinatorv1.Task{DagRunId: "run-q", Target: "dyn-dag", AttemptId: "att-q", Definition: def}, false)
 	require.NoError(t, err)
-	assert.True(t, admitted)
+	assert.Equal(t, "att-q", admittedID)
 
 	pollAndAck(t, h, ls, &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-s", Target: "dyn-dag", Params: "DEVICE_ID=bench-b", Definition: def}, "bench-bench-b")
 }

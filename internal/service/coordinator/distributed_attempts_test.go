@@ -406,7 +406,11 @@ func TestDeleteTrackingRemovesLeaseLast(t *testing.T) {
 		}},
 		ActiveRunStore: active,
 	})
-	ownership.deleteTracking(ctx, ctx, ref, "stale-key", "lease", "active run")
+	oldLease, err := leases.Get(ctx, "stale-key")
+	require.NoError(t, err)
+	oldActive, err := active.Get(ctx, "stale-key")
+	require.NoError(t, err)
+	ownership.deleteTracking(ctx, oldLease, oldActive)
 
 	require.NotNil(t, next)
 	require.True(t, next.Reserved, "lease removal woke a full queue: %s", next.Reason)

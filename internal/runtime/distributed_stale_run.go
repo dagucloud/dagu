@@ -25,6 +25,10 @@ type StaleRunRepairConfig struct {
 	StaleLeaseThreshold           time.Duration
 	StaleWorkerHeartbeatThreshold time.Duration
 	Now                           func() time.Time
+	ExpectedLease                 *dispatch.DAGRunLease
+	Project                       dispatch.ProjectScope
+	BeforeWrite                   func()
+	AfterWrite                    func(*ir.DAGRunStatus)
 }
 
 // RepairStaleRemoteRun marks an active remote run failed only when both the
@@ -36,7 +40,7 @@ func RepairStaleRemoteRun(
 	fallbackAttemptID string,
 	fallbackWorkerID string,
 ) (*ir.DAGRunStatus, bool, error) {
-	if status == nil || cfg.DAGRunRepository == nil || cfg.DAGRunLeaseStore == nil || cfg.WorkerHeartbeatStore == nil {
+	if status == nil || cfg.DAGRunRepository == nil || cfg.DAGRunLeaseStore == nil {
 		return status, false, nil
 	}
 
@@ -71,56 +75,115 @@ func RepairStaleRemoteRun(
 		claimKey = attemptKey
 	}
 	lease, err := cfg.DAGRunLeaseStore.Get(ctx, claimKey)
-	switch {
-	case err == nil:
-		if lease != nil && lease.AttemptKey != claimKey {
+	if err != nil && !errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+		return status, false, err
+	}
+	if cfg.ExpectedLease != nil && (lease == nil || *lease != *cfg.ExpectedLease) {
+		return status, false, nil
+	}
+	// A queued retry has no token until its worker reports. Only a lease
+	// naming that admission can prove it was actually claimed.
+	queuedAt := status.RetryExecution().QueuedAt
+	if status.Status == ir.Queued && queuedAt != "" && status.ClaimToken == "" &&
+		(lease == nil || lease.QueuedAt != queuedAt) {
+		return status, false, nil
+	}
+	if lease != nil {
+		if !lease.MatchesClaim(claimKey, workerID) || lease.IsFresh(now, staleLeaseThresholdOrDefault(cfg.StaleLeaseThreshold)) {
 			return status, false, nil
 		}
-	case errors.Is(err, dispatch.ErrDAGRunLeaseNotFound):
-	default:
-		return status, false, err
-	}
-	if lease.MatchesClaim(claimKey, workerID) && lease.IsFresh(now, staleLeaseThresholdOrDefault(cfg.StaleLeaseThreshold)) {
-		return status, false, nil
-	}
-
-	record, err := cfg.WorkerHeartbeatStore.Get(ctx, workerID)
-	switch {
-	case err == nil:
-		if workerHeartbeatFresh(record, now, staleWorkerHeartbeatThresholdOrDefault(cfg.StaleWorkerHeartbeatThreshold)) {
-			if record.Stats == nil {
-				return status, false, nil
-			}
-			if workerReportsClaim(record, status, attemptKey, claimKey) {
+		if status.ClaimToken != "" && lease.ClaimToken != status.ClaimToken {
+			return status, false, nil
+		}
+		if claimKey == attemptKey {
+			if !dispatch.LeaseIdentityMatchesStatus(lease, status, attemptID) {
 				return status, false, nil
 			}
 		}
-	case errors.Is(err, dispatch.ErrWorkerHeartbeatNotFound):
-	default:
-		return status, false, err
 	}
 
+	live, err := workerConfirmsClaim(ctx, cfg, status, workerID, attemptKey, claimKey, now)
+	if err != nil || live {
+		return status, false, err
+	}
+	var fenced *dispatch.DAGRunLease
 	reason := dispatch.DistributedLeaseExpiredReason(workerID)
 	currentStatus, swapped, err := cfg.DAGRunRepository.CompareAndSwapLatestAttemptStatus(
-		ctx,
-		status.DAGRun(),
-		attemptID,
-		status.Status,
+		ctx, status.DAGRun(), attemptID, status.Status,
 		func(current *ir.DAGRunStatus) error {
+			if !current.SameRetrySource(*status) || current.ClaimToken != status.ClaimToken ||
+				current.EffectiveClaimKey() != status.EffectiveClaimKey() || current.WorkerID != status.WorkerID {
+				return errRecoveryMoved
+			}
+			live, err := workerConfirmsClaim(ctx, cfg, current, workerID, attemptKey, claimKey, now)
+			if err != nil {
+				return err
+			}
+			if live {
+				return errRecoveryMoved
+			}
+			candidate := dispatch.DAGRunLease{
+				AttemptKey: claimKey, DAGRun: current.DAGRun(), Root: current.Root, AttemptID: attemptID,
+				WorkerID: workerID, ClaimToken: current.ClaimToken, QueuedAt: current.RetryExecution().QueuedAt, Project: cfg.Project,
+			}
+			if lease != nil || claimKey == attemptKey {
+				fenced, err = cfg.DAGRunLeaseStore.FenceForRecovery(ctx, lease, candidate)
+				if err != nil {
+					return err
+				}
+				if fenced == nil {
+					return errRecoveryMoved
+				}
+			} else {
+				// An inline child must not replace its missing parent's lease.
+				if _, err := cfg.DAGRunLeaseStore.Get(ctx, claimKey); err == nil {
+					return errRecoveryMoved
+				} else if !errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+					return err
+				}
+			}
+			if cfg.BeforeWrite != nil {
+				cfg.BeforeWrite()
+			}
 			markActiveStatusFailed(current, reason, now)
 			return nil
-		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: status.Root, ExpectedAttemptKey: attemptKey},
+		}, persis.DAGRunCompareAndSwapOptions{
+			RootDAGRun: status.Root, ExpectedAttemptKey: attemptKey,
+			AfterWrite: cfg.AfterWrite,
+		},
 	)
-	if err != nil {
-		return nil, false, err
-	}
-	if !swapped {
-		if currentStatus != nil {
-			return currentStatus, false, nil
-		}
+	if errors.Is(err, errRecoveryMoved) {
 		return status, false, nil
 	}
-	return currentStatus, true, nil
+	if err != nil || !swapped {
+		if currentStatus != nil {
+			return currentStatus, false, err
+		}
+		return status, false, err
+	}
+	// Deletion can run after another coordinator has begun the next round.
+	// Compare the exact fenced record, including its heartbeat revision.
+	if fenced != nil && claimKey == attemptKey {
+		err = cfg.DAGRunLeaseStore.DeleteSnapshot(context.WithoutCancel(ctx), *fenced)
+	}
+	return currentStatus, true, err
+}
+
+var errRecoveryMoved = errors.New("distributed execution or lease moved on")
+
+func workerConfirmsClaim(ctx context.Context, cfg StaleRunRepairConfig, status *ir.DAGRunStatus, workerID, attemptKey, claimKey string, now time.Time) (bool, error) {
+	if cfg.WorkerHeartbeatStore == nil {
+		return false, nil
+	}
+	record, err := cfg.WorkerHeartbeatStore.Get(ctx, workerID)
+	if errors.Is(err, dispatch.ErrWorkerHeartbeatNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return workerHeartbeatFresh(record, now, staleWorkerHeartbeatThresholdOrDefault(cfg.StaleWorkerHeartbeatThreshold)) &&
+		(record.Stats == nil || workerReportsClaim(record, status, attemptKey, claimKey)), nil
 }
 
 func remoteWorkerIDForStatus(status *ir.DAGRunStatus, fallbackWorkerID string) (string, bool) {

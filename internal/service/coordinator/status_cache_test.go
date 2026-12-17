@@ -76,7 +76,14 @@ func TestHandlerWriteLeavesCachedStatusAlone(t *testing.T) {
 		attempt.sharedReads = true
 		attempt.writeError = errWrite
 
-		h.failHeldDispatch(t.Context(), &dispatch.DispatchTask{Target: "routed", DAGRunID: "run-expired"}, time.Now())
+		now := time.Now()
+		require.NoError(t, h.dispatchTaskStore.Enqueue(t.Context(), &dispatch.DispatchTask{
+			Target: "routed", DAGRunID: "run-expired", HoldUntil: now.Add(-time.Second),
+		}))
+		h.expireHeldDispatches(t.Context(), now)
+		pending, err := h.dispatchTaskStore.ListExpiredHeld(t.Context(), now)
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
 
 		stored, err := attempt.ReadStatus(t.Context())
 		require.NoError(t, err)

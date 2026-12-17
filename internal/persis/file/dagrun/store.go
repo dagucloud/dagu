@@ -269,7 +269,15 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		}
 	}
 
-	attempt, err := run.LatestAttempt(ctx, store.cache)
+	var attempt *Attempt
+	if req.CheckRetryReservation {
+		attempt, _, err = store.latestRetryReservation(ctx, run)
+		if err == nil && !attempt.Exists() {
+			return nil, false, dagrun.ErrRetrySourceChanged
+		}
+	} else {
+		attempt, err = run.LatestAttempt(ctx, store.cache)
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -309,6 +317,9 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	if bytes.Equal(unchanged, mutated) {
 		// The stored status already is the requested one: report the swap,
 		// but leave the file as it was.
+		if req.AfterWrite != nil {
+			req.AfterWrite(status)
+		}
 		return status, true, nil
 	}
 	// Mutate may wait on side effects, such as a queue publication, and nothing
@@ -328,6 +339,9 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 
 	if err := attempt.Write(ctx, *status); err != nil {
 		return nil, false, err
+	}
+	if req.AfterWrite != nil {
+		req.AfterWrite(status)
 	}
 	return status, true, nil
 }
@@ -388,6 +402,27 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
+	if source := req.RetrySource; source != nil {
+		latest, createdAt, err := store.latestRetryReservation(ctx, run)
+		if err != nil {
+			return nil, err
+		}
+		if latest.ID() != source.AttemptID {
+			return nil, dagrun.ErrRetrySourceChanged
+		}
+		current, err := latest.ReadStatusUncached(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if current == nil || !current.SameRetrySource(*source) {
+			return nil, dagrun.ErrRetrySourceChanged
+		}
+		// Directory order is only precise to a millisecond. Reserve a strictly
+		// newer name even when the caller's clock ties or lags the source.
+		if ts.UnixMilli() <= createdAt.UnixMilli() {
+			ts = persis.NewUTC(createdAt.Add(time.Millisecond))
+		}
+	}
 	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create attempt: %w", err)
@@ -395,6 +430,23 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 	attempt.SetDAG(req.DAG)
 
 	return attempt, nil
+}
+
+// latestRetryReservation must be called with the run's data-root lock held.
+// A live reservation owns admission before it publishes its first status.
+func (store *Store) latestRetryReservation(ctx context.Context, run *DAGRun) (*Attempt, time.Time, error) {
+	latest, err := run.latestAttempt(ctx, store.cache, false)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	createdAt, err := attemptTimestampFromDir(filepath.Base(latest.Dir()))
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if time.Since(createdAt) >= LockStaleThreshold && !latest.Exists() {
+		latest, err = run.LatestAttempt(ctx, store.cache)
+	}
+	return latest, createdAt, err
 }
 
 func (store *Store) newChildAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {

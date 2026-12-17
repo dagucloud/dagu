@@ -95,6 +95,7 @@ func (r *DAGRunRepository) CreateAttempt(
 		Retry:      options.Retry,
 
 		UniqueAttemptID: options.UniqueAttemptID,
+		RetrySource:     options.RetrySource,
 	})
 	if err != nil {
 		return nil, err
@@ -289,11 +290,13 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 
 	store, ephemeral := r.storeHolding(ctx, root)
 	status, swapped, err := store.CompareAndSwapLatestAttemptStatus(ctx, DAGRunCompareAndSwapStatusRequest{
-		DAGRun:             dagRun,
-		RootDAGRun:         root,
-		ExpectedAttemptID:  expectedAttemptID,
-		ExpectedAttemptKey: options.ExpectedAttemptKey,
-		ExpectedStatus:     expectedStatus,
+		DAGRun:                dagRun,
+		RootDAGRun:            root,
+		ExpectedAttemptID:     expectedAttemptID,
+		ExpectedAttemptKey:    options.ExpectedAttemptKey,
+		ExpectedStatus:        expectedStatus,
+		CheckRetryReservation: options.CheckRetryReservation,
+		AfterWrite:            options.AfterWrite,
 		Mutate: func(status *ir.DAGRunStatus) error {
 			if err := mutate(status); err != nil {
 				return err

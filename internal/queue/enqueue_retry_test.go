@@ -835,3 +835,32 @@ func cloneDAGRunStatus(status *ir.DAGRunStatus) *ir.DAGRunStatus {
 	cloned := *status
 	return &cloned
 }
+
+func TestEnqueueRetryReceiptOwnsGeneration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dag := &ir.DAG{Name: "test-dag"}
+	source := ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run", AttemptID: "attempt", Status: ir.Failed}
+	current := source
+	backend := &stubDAGRunStore{status: &current}
+	repo := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+	items := new(testutil.MockQueueStore)
+	items.On("Enqueue", mock.Anything, dag.Name, queue.QueuePriorityHigh, source.DAGRun()).Return(nil).Once()
+	t.Cleanup(func() { items.AssertExpectations(t) })
+
+	receipt, err := queue.EnqueueRetryWithReceipt(ctx, repo, items, dag, &source, queue.EnqueueRetryOptions{})
+	require.NoError(t, err)
+	require.NotEmpty(t, receipt)
+	require.Equal(t, backend.status.QueuedAt, receipt)
+	duplicate, err := queue.EnqueueRetryWithReceipt(ctx, repo, items, dag, &source, queue.EnqueueRetryOptions{})
+	require.ErrorIs(t, err, queue.ErrRetryStaleLatest)
+	require.Empty(t, duplicate)
+
+	// A distributed worker can finish this generation with the same ID and
+	// terminal status as the original attempt. The old snapshot is still stale.
+	backend.status.Status = ir.Failed
+	duplicate, err = queue.EnqueueRetryWithReceipt(ctx, repo, items, dag, &source, queue.EnqueueRetryOptions{})
+	require.ErrorIs(t, err, queue.ErrRetryStaleLatest)
+	require.Empty(t, duplicate)
+	require.Equal(t, receipt, backend.status.QueuedAt)
+}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
@@ -38,6 +39,7 @@ type RetryScanner struct {
 	dagRunRepository *persis.DAGRunRepository
 	queueStore       queuedomain.QueueStore
 	processes        queuedomain.RunProcesses
+	leases           dispatch.DAGRunLeaseStore
 	isSuspended      IsSuspendedFunc
 	// isPaused alone holds the retries of a backfill run, which a
 	// suspension does not stop.
@@ -184,6 +186,7 @@ func (s *RetryScanner) processFailedRunFromSummary(
 	queued, err := queuedomain.EnqueueRetry(ctx, s.dagRunRepository, s.queueStore, nil, listed, queuedomain.EnqueueRetryOptions{
 		AutoRetry: true,
 		Processes: s.processes,
+		Leases:    s.leases,
 	})
 	if err != nil {
 		if errors.Is(err, queuedomain.ErrRetryDisabled) {
@@ -289,6 +292,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 	queued, err := queuedomain.EnqueueRetry(ctx, s.dagRunRepository, s.queueStore, dagSnapshot, latestStatus, queuedomain.EnqueueRetryOptions{
 		AutoRetry: true,
 		Processes: s.processes,
+		Leases:    s.leases,
 	})
 	if err != nil {
 		if errors.Is(err, queuedomain.ErrRetryDisabled) {

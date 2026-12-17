@@ -105,6 +105,8 @@ type DAGRunCreateAttemptRequest struct {
 	// UniqueAttemptID refuses an AttemptID that an attempt of the run already
 	// holds, with dagrun.ErrAttemptIDExists.
 	UniqueAttemptID bool
+	// RetrySource guards root retry creation under the run lock.
+	RetrySource *ir.DAGRunStatus
 }
 
 // DAGRunLatestAttemptQuery selects the newest visible attempt for a DAG.
@@ -124,12 +126,14 @@ type DAGRunLatestStatusesQuery struct {
 
 // DAGRunCompareAndSwapStatusRequest describes an atomic latest-attempt status update.
 type DAGRunCompareAndSwapStatusRequest struct {
-	DAGRun             ir.DAGRunRef
-	RootDAGRun         ir.DAGRunRef
-	ExpectedAttemptID  string
-	ExpectedAttemptKey string
-	ExpectedStatus     ir.Status
-	Mutate             func(*ir.DAGRunStatus) error
+	DAGRun                ir.DAGRunRef
+	RootDAGRun            ir.DAGRunRef
+	ExpectedAttemptID     string
+	ExpectedAttemptKey    string
+	ExpectedStatus        ir.Status
+	CheckRetryReservation bool
+	Mutate                func(*ir.DAGRunStatus) error
+	AfterWrite            func(*ir.DAGRunStatus)
 }
 
 // DAGRunRetentionRequest describes normalized DAG-run cleanup policy.
@@ -317,6 +321,8 @@ type DAGRunCreateAttemptOptions struct {
 	// UniqueAttemptID refuses an AttemptID that an attempt of the run already
 	// holds, with dagrun.ErrAttemptIDExists.
 	UniqueAttemptID bool
+	// RetrySource guards root retry creation under the run lock.
+	RetrySource *ir.DAGRunStatus
 	// Ephemeral creates the run in the ephemeral store, where no listing,
 	// retention pass or event reaches it. It applies only to a new root run.
 	Ephemeral bool
@@ -366,6 +372,11 @@ type DAGRunCompareAndSwapOptions struct {
 	RootDAGRun ir.DAGRunRef
 	// ExpectedAttemptKey rejects an update when the persisted key differs.
 	ExpectedAttemptKey string
+	// CheckRetryReservation fences an enqueue against a newer unpublished direct retry.
+	CheckRetryReservation bool
+	// AfterWrite runs under the same lock after a successful swap, including a
+	// matching status that needs no rewrite. It must not acquire the run lock.
+	AfterWrite func(*ir.DAGRunStatus)
 }
 
 // DAGRunRetentionOptions configures retention cleanup.

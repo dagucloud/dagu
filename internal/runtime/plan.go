@@ -561,8 +561,8 @@ func clearNodeForRetry(node *Node, step ir.Step) {
 
 // --- Accessors ---
 
-// inRetrySelection reports whether this plan set out to run node.
-func (p *Plan) inRetrySelection(node *Node) bool {
+// IsRetrySelected reports whether this plan set out to run node.
+func (p *Plan) IsRetrySelected(node *Node) bool {
 	if p.retrySelection == nil {
 		return true
 	}

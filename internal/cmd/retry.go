@@ -321,7 +321,7 @@ func runRetry(ctx *Context, args []string) error {
 						return queuedAttempt, nil
 					}
 				}
-				opts := persis.DAGRunCreateAttemptOptions{Retry: true}
+				opts := persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: attemptID, UniqueAttemptID: attemptID != ""}
 				if !rootRun.Zero() && rootRun.ID != dagRunID {
 					opts.RootDAGRun = rootRun
 				}
@@ -561,6 +561,7 @@ func enqueueRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, triggerAct
 		return err
 	}
 	if _, err := queue.EnqueueRetry(ctx.Context, ctx.Persistence.DAGRunRepository, ctx.Persistence.QueueStore, dag, status, queue.EnqueueRetryOptions{
+		Leases:       ctx.Persistence.DAGRunLeaseStore,
 		TriggerActor: &triggerActor,
 		Processes:    ctx.Persistence.ProcRepository,
 	}); err != nil {

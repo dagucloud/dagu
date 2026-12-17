@@ -702,12 +702,12 @@ func (m *Manager) GetLatestStatus(ctx context.Context, dag *ir.DAG) (ir.DAGRunSt
 // without a run from a latest run that cannot be read: it returns the initial
 // status only for the first, and the read error for the second.
 func (m *Manager) ReadLatestStatus(ctx context.Context, dag *ir.DAG) (ir.DAGRunStatus, error) {
-	return m.readLatestStatus(ctx, dag, false)
+	return m.readLatestStatus(ctx, dag, false, true)
 }
 
 // readLatestStatus is ReadLatestStatus. With backfill, a backfill run whose
 // process is fresh stands for the DAG too, as no run it shows does.
-func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bool) (ir.DAGRunStatus, error) {
+func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill, repair bool) (ir.DAGRunStatus, error) {
 	if m.dagRunRepository == nil {
 		return ir.InitialStatus(dag), nil
 	}
@@ -734,7 +734,9 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 				// queued meanwhile. The next fresh run may stand for the DAG.
 				continue
 			}
-			st = m.resolveRunningStatus(ctx, dag, attempt, st, entry.IsRoot())
+			if repair {
+				st = m.resolveRunningStatus(ctx, dag, attempt, st, entry.IsRoot())
+			}
 			return *st, nil
 		}
 	}
@@ -751,7 +753,10 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 		return ir.DAGRunStatus{}, fmt.Errorf("read the latest status of %s: %w", dag.Name, err)
 	}
 
-	if st.Status == ir.Running && isLocalWorkerID(st.WorkerID) {
+	if !repair || st.Status != ir.Running {
+		return *st, nil
+	}
+	if isLocalWorkerID(st.WorkerID) {
 		runDAG, err := attempt.ReadDAG(ctx)
 		if err != nil {
 			logger.Debug(ctx, "Failed to read DAG for current status lookup", tag.Error(err))
@@ -759,24 +764,30 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 			dag = runDAG
 		}
 	}
-	if st.Status == ir.Running {
-		st = m.resolveRunningStatus(ctx, dag, attempt, st, st.Parent.Zero())
-	}
-
-	return *st, nil
+	return *m.resolveRunningStatus(ctx, dag, attempt, st, st.Parent.Zero()), nil
 }
 
 // CheckServiceRun returns ErrServiceRunActive when dag sets restart_policy and a
 // run other than dagRunID is active. A latest run that cannot be read does not
 // count, so that it cannot keep an operator from bringing the DAG back.
 func (m *Manager) CheckServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	return m.checkServiceRun(ctx, dag, dagRunID, true)
+}
+
+// CheckServiceRunReadOnly checks stored service-run status without repairing
+// it. A run still recorded as running is considered active.
+func (m *Manager) CheckServiceRunReadOnly(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	return m.checkServiceRun(ctx, dag, dagRunID, false)
+}
+
+func (m *Manager) checkServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string, repair bool) error {
 	if !dag.RestartPolicy.Enabled() {
 		return nil
 	}
 	allHistory := m.AllHistory()
 	// A running backfill run is active too, though it is not the DAG's
 	// latest run.
-	status, err := allHistory.readLatestStatus(ctx, dag, true)
+	status, err := allHistory.readLatestStatus(ctx, dag, true, repair)
 	if err != nil {
 		logger.Warn(ctx, "Failed to read the latest run of a service DAG", tag.DAG(dag.Name), tag.Error(err))
 		return nil

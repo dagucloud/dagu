@@ -244,6 +244,10 @@ func (dr DAGRun) ListSubDAGRuns(ctx context.Context) ([]*DAGRun, error) {
 // It searches through all run directories and returns the first valid Attempt found.
 // It skips hidden attempts (dequeued ones).
 func (dr DAGRun) LatestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DAGRunStatus]) (*Attempt, error) {
+	return dr.latestAttempt(ctx, cache, true)
+}
+
+func (dr DAGRun) latestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DAGRunStatus], requireStatus bool) (*Attempt, error) {
 	attDirs, err := dr.listAttemptDirs()
 	if err != nil {
 		return nil, fmt.Errorf("failed to list run directories: %w", err)
@@ -261,7 +265,7 @@ func (dr DAGRun) LatestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DA
 		if att.Hidden() {
 			continue
 		}
-		if att.Exists() {
+		if !requireStatus || att.Exists() {
 			return att, nil
 		}
 	}
@@ -665,6 +669,16 @@ var reAttemptDir = regexp.MustCompile(`^(?:` + regexp.QuoteMeta(AttemptDirPrefix
 
 func attemptDirName(ts persis.TimeInUTC, attemptID string) string {
 	return AttemptDirPrefix + formatAttemptTimestamp(ts) + "_" + attemptID
+}
+
+func attemptTimestampFromDir(name string) (time.Time, error) {
+	parts := reAttemptDir.FindStringSubmatch(strings.TrimPrefix(name, "."))
+	if len(parts) != 3 {
+		return time.Time{}, fmt.Errorf("invalid attempt directory %q", name)
+	}
+	stamp := parts[1]
+	milliseconds := strings.LastIndexByte(stamp, '_')
+	return time.Parse("20060102_150405.000Z", stamp[:milliseconds]+"."+stamp[milliseconds+1:])
 }
 
 func attemptIDFromDir(name string) (string, bool) {

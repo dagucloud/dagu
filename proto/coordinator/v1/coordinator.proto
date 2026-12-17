@@ -188,7 +188,8 @@ message DispatchRequest {
 
 // Response message for dispatching a task.
 message DispatchResponse {
-  // No field
+  // The admitted attempt, which may differ from the requested attempt ID.
+  string attempt_id = 1;
 }
 
 // Task to process.

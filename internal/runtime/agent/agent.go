@@ -1979,6 +1979,11 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 	defer a.lock.RUnlock()
 
 	source := a.statusSourceTarget()
+	var queuedAt string
+	if source != nil && (source.Status == ir.Queued || source.AttemptID == a.dagRunAttemptID) {
+		// A new direct retry must not inherit another execution's queue identity.
+		queuedAt = source.QueuedAt
+	}
 	parallelItem := a.parallelItem
 	if parallelItem == "" && source != nil {
 		parallelItem = source.ParallelItem
@@ -2008,7 +2013,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 		}
 		if source != nil {
 			statusOpts = append(statusOpts,
-				ir.WithQueuedAt(source.QueuedAt),
+				ir.WithQueuedAt(queuedAt),
 				ir.WithCreatedAt(source.CreatedAt),
 				ir.WithAgentSessions(source.AgentSessions),
 				ir.WithEphemeral(source.Ephemeral),
@@ -2080,7 +2085,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 	// Otherwise, use the schedule time provided directly via CLI flag.
 	if source != nil {
 		opts = append(opts,
-			ir.WithQueuedAt(source.QueuedAt),
+			ir.WithQueuedAt(queuedAt),
 			ir.WithCreatedAt(source.CreatedAt),
 			ir.WithAgentSessions(source.AgentSessions),
 			ir.WithEphemeral(source.Ephemeral),
@@ -3368,28 +3373,7 @@ func (a *Agent) setupFreshPlan() (*runtime.Plan, error) {
 }
 
 func (a *Agent) retryNodes() ([]*runtime.Node, error) {
-	steps := make(map[string]ir.Step, len(a.dag.Steps))
-	for _, step := range a.dag.Steps {
-		steps[step.Name] = step
-	}
-
-	nodes := make([]*runtime.Node, 0, len(a.retryTarget.Nodes))
-	for _, node := range a.retryTarget.Nodes {
-		if node == nil {
-			continue
-		}
-		step, ok := steps[node.Step.Name]
-		if !ok {
-			return nil, fmt.Errorf("%w: %s", runtime.ErrMissingNode, node.Step.Name)
-		}
-		// Carry the persisted human-task snapshot; the retry plan decides
-		// whether the task keeps it.
-		if step.HumanTask != nil && node.Step.HumanTask != nil {
-			step.HumanTask = node.Step.HumanTask
-		}
-		nodes = append(nodes, transform.ToNodeWithStep(node, step))
-	}
-	return nodes, nil
+	return transform.RetryNodes(a.dag, a.retryTarget.Nodes)
 }
 
 // setupStepRetryPlan sets up the plan for retrying a specific step.

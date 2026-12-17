@@ -86,6 +86,21 @@ func (s *ActiveDistributedRunStore) Delete(ctx context.Context, attemptKey strin
 	return s.col.Delete(ctx, distributedRecordKey(attemptKey))
 }
 
+func (s *ActiveDistributedRunStore) DeleteSnapshot(ctx context.Context, expected dispatch.ActiveDistributedRun) error {
+	record, err := s.col.Get(ctx, distributedRecordKey(expected.AttemptKey))
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var current dispatch.ActiveDistributedRun
+	if err := persis.Decode(record, &current); err != nil || current != expected {
+		return err
+	}
+	return compareAndDeleteSnapshot(ctx, s.col, record)
+}
+
 func (s *ActiveDistributedRunStore) Get(ctx context.Context, attemptKey string) (*dispatch.ActiveDistributedRun, error) {
 	rec, err := s.col.Get(ctx, distributedRecordKey(attemptKey))
 	if err != nil {

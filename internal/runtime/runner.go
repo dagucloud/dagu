@@ -1751,7 +1751,7 @@ func (r *Runner) noListedNode(ctx context.Context) bool {
 
 func blockedByUpstream(plan *Plan, node *Node) bool {
 	err := node.State().Error
-	return plan.inRetrySelection(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
+	return plan.IsRetrySelected(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
 }
 
 // settleBlockedNodes ends every node that the restored state of a retry blocks

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/google/uuid"
@@ -19,6 +21,10 @@ var ErrRetryStaleLatest = errors.New("retry target is no longer the latest attem
 
 // ErrRetryDisabled indicates the run is terminal and does not accept retries.
 var ErrRetryDisabled = errors.New("this run cannot be retried; start a new run instead")
+
+// ErrRetryLeaseOutstanding means a previous claim still uses the attempt key
+// that the queue would reuse.
+var ErrRetryLeaseOutstanding = errors.New("a previous distributed claim still holds this attempt; verify the previous execution has stopped and the lease has cleared, then start a new run with a new run ID")
 
 // ErrAutoRetryUnsettled indicates an automatic DAG-level retry was refused
 // because a failed step left an unconfirmed action unsettled. Manual retries
@@ -89,6 +95,11 @@ type EnqueueRetryOptions struct {
 	// the run. User retries wait briefly; automatic retries defer immediately.
 	// Nil skips the check.
 	Processes RunProcesses
+	// Leases prevents reusing a physical attempt while an earlier claim still
+	// occupies its dispatch key. The check runs under the retry admission lock.
+	Leases dispatch.DAGRunLeaseStore
+
+	requireNewAdmission bool
 }
 
 // awaitSourceRelease reports whether the execution that recorded status has
@@ -155,14 +166,44 @@ func EnqueueRetry(
 	status *ir.DAGRunStatus,
 	opts EnqueueRetryOptions,
 ) (bool, error) {
+	queued, _, err := enqueueRetry(ctx, dagRunRepository, queueStore, dag, status, opts)
+	return queued, err
+}
+
+// EnqueueRetryWithReceipt returns the generation this call queued. It fails
+// when another retry already owns the source, so a waiter cannot adopt it.
+func EnqueueRetryWithReceipt(
+	ctx context.Context,
+	dagRunRepository *persis.DAGRunRepository,
+	queueStore QueueStore,
+	dag *ir.DAG,
+	status *ir.DAGRunStatus,
+	opts EnqueueRetryOptions,
+) (string, error) {
+	opts.requireNewAdmission = true
+	_, receipt, err := enqueueRetry(ctx, dagRunRepository, queueStore, dag, status, opts)
+	return receipt, err
+}
+
+func enqueueRetry(
+	ctx context.Context,
+	dagRunRepository *persis.DAGRunRepository,
+	queueStore QueueStore,
+	dag *ir.DAG,
+	status *ir.DAGRunStatus,
+	opts EnqueueRetryOptions,
+) (bool, string, error) {
 	if queueStore == nil {
-		return false, errors.New("enqueue retry: queue store is not configured")
+		return false, "", errors.New("enqueue retry: queue store is not configured")
 	}
 	admissionStore, recoverable := queueStore.(RetryAdmissionStore)
 	recoverable = recoverable && opts.Resume
+	if opts.requireNewAdmission && opts.Resume {
+		return false, "", errors.New("a retry receipt requires an ordinary retry")
+	}
 	admission, err := prepareRetry(ctx, dagRunRepository, dag, status, opts, recoverable)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if recoverable {
 		target := status
@@ -191,17 +232,20 @@ func EnqueueRetry(
 		}
 		queued, enqueueErr := ensureResumeAdmission(ctx, dagRunRepository, admissionStore, dag, target, opts.RootDAGRun)
 		if enqueueErr == nil {
-			return queued, nil
+			return queued, "", nil
 		}
 		if admission != nil {
 			if rollbackErr := admission.Rollback(ctx); rollbackErr != nil {
-				return false, fmt.Errorf("enqueue retry: %w; rollback queued retry status: %w", enqueueErr, rollbackErr)
+				return false, "", fmt.Errorf("enqueue retry: %w; rollback queued retry status: %w", enqueueErr, rollbackErr)
 			}
 		}
-		return false, fmt.Errorf("enqueue retry: %w", enqueueErr)
+		return false, "", fmt.Errorf("enqueue retry: %w", enqueueErr)
 	}
 	if admission == nil {
-		return false, nil
+		if opts.requireNewAdmission {
+			return false, "", ErrRetryStaleLatest
+		}
+		return false, "", nil
 	}
 	var enqueueErr error
 	if procGroup := retryProcGroup(dag, admission.Status); procGroup == "" {
@@ -210,12 +254,12 @@ func EnqueueRetry(
 		enqueueErr = queueStore.Enqueue(ctx, procGroup, PriorityOf(admission.Status), admission.Status.DAGRun())
 	}
 	if enqueueErr == nil {
-		return true, nil
+		return true, admission.Status.QueuedAt, nil
 	}
 	if rollbackErr := admission.Rollback(ctx); rollbackErr != nil {
-		return false, fmt.Errorf("enqueue retry: %w; rollback queued retry status: %w", enqueueErr, rollbackErr)
+		return false, "", fmt.Errorf("enqueue retry: %w; rollback queued retry status: %w", enqueueErr, rollbackErr)
 	}
-	return false, fmt.Errorf("enqueue retry: %w", enqueueErr)
+	return false, "", fmt.Errorf("enqueue retry: %w", enqueueErr)
 }
 
 // PrepareRetry accepts a retry only while the caller's attempt and status still
@@ -270,6 +314,9 @@ func prepareRetry(
 		status.AttemptID,
 		status.Status,
 		func(latest *ir.DAGRunStatus) error {
+			if opts.requireNewAdmission && !latest.SameRetrySource(*status) {
+				return ErrRetryStaleLatest
+			}
 			// The caller's status may be a summary without the attribute or nodes.
 			if err := CheckRetryable(latest); err != nil {
 				return err
@@ -277,15 +324,29 @@ func prepareRetry(
 			if opts.AutoRetry && latest.HasUnsettledFailure() {
 				return ErrAutoRetryUnsettled
 			}
+			if opts.Leases != nil {
+				key := dispatch.AttemptKeyForStatus(latest, status.AttemptID)
+				if key != "" {
+					_, err := opts.Leases.Get(ctx, key)
+					if err == nil {
+						return ErrRetryLeaseOutstanding
+					}
+					if !errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+						return fmt.Errorf("check previous distributed claim: %w", err)
+					}
+				}
+			}
 			snapshot := *latest
 			originalStatus = &snapshot
 			now := time.Now()
 			latest.Status = ir.Queued
 			latest.QueuedAt = nextRetryQueuedAt(latest.QueuedAt, now)
+			latest.DispatchHeld = false
 			latest.Conditions = nil
 			// The queued attempt belongs to no process or worker until the next
 			// execution claims it; a stale owner would make it look abandoned.
 			latest.WorkerID = ""
+			latest.ClaimToken = ""
 			latest.PID = 0
 			latest.PIDStartedAt = 0
 			latest.LeaseAt = 0
@@ -305,8 +366,11 @@ func prepareRetry(
 				latest.Root = status.Root
 			}
 			return nil
-		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: opts.RootDAGRun},
+		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: opts.RootDAGRun, CheckRetryReservation: true},
 	)
+	if errors.Is(err, dagrun.ErrRetrySourceChanged) {
+		return nil, ErrRetryStaleLatest
+	}
 	if errors.Is(err, ErrRetryDisabled) {
 		return nil, ErrRetryDisabled
 	}
@@ -329,12 +393,10 @@ func prepareRetry(
 }
 
 func nextRetryQueuedAt(previous string, now time.Time) string {
-	now = now.UTC()
-	queuedAt := now.Format(time.RFC3339Nano)
-	if queuedAt == previous {
-		queuedAt = now.Add(time.Nanosecond).Format(time.RFC3339Nano)
+	if prior, err := time.Parse(time.RFC3339Nano, previous); err == nil && !now.After(prior) {
+		now = prior.Add(time.Nanosecond)
 	}
-	return queuedAt
+	return now.UTC().Format(time.RFC3339Nano)
 }
 
 func rollbackQueuedRetry(
@@ -368,8 +430,10 @@ func rollbackQueuedRetry(
 			}
 			latest.Status = original.Status
 			latest.QueuedAt = original.QueuedAt
+			latest.DispatchHeld = original.DispatchHeld
 			latest.Conditions = original.Conditions
 			latest.WorkerID = original.WorkerID
+			latest.ClaimToken = original.ClaimToken
 			latest.PID = original.PID
 			latest.PIDStartedAt = original.PIDStartedAt
 			latest.LeaseAt = original.LeaseAt

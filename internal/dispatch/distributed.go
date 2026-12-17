@@ -108,6 +108,12 @@ type DispatchAdmissionStore interface {
 	CleanupAdmissions(ctx context.Context, staleThreshold time.Duration) error
 }
 
+// PendingDispatch identifies a pending record and its task.
+type PendingDispatch struct {
+	*DispatchTask
+	RecordID string
+}
+
 // DispatchTaskStore manages the shared distributed dispatch queue.
 type DispatchTaskStore interface {
 	Enqueue(ctx context.Context, task *DispatchTask) error
@@ -136,23 +142,25 @@ type DispatchTaskStore interface {
 	// reconciled its cache. It returns nil when there is none.
 	ProjectTask(ctx context.Context, projectID string) (*DispatchTask, error)
 	// ListExpiredHeld returns the pending tasks whose HoldUntil has passed at
-	// now. They are no longer claimable; the coordinator fails their runs and
-	// removes them with DeletePending.
-	ListExpiredHeld(ctx context.Context, now time.Time) ([]*DispatchTask, error)
+	// now. Use ReapExpiredHeld to settle and remove the exact listed record.
+	ListExpiredHeld(ctx context.Context, now time.Time) ([]*PendingDispatch, error)
+	// ReapExpiredHeld fences claims of one expired pending record, calls fail
+	// with its expiry reason, and deletes only that record after fail succeeds.
+	ReapExpiredHeld(ctx context.Context, recordID, reason string, now time.Time, fail func(string) error) error
 	// ListStalePending returns the pending tasks, held ones aside, enqueued
 	// before cutoff. They stay claimable; the coordinator removes, with
 	// DeletePending, the ones whose runs no longer await them.
 	ListStalePending(ctx context.Context, cutoff time.Time) ([]*DispatchTask, error)
 	// ListBoundPending returns the pending tasks bound to a worker node,
 	// held ones aside, enqueued before cutoff.
-	ListBoundPending(ctx context.Context, cutoff time.Time) ([]*DispatchTask, error)
-	// ExpirePending ends the wait of the pending task of an attempt, enqueued
+	ListBoundPending(ctx context.Context, cutoff time.Time) ([]*PendingDispatch, error)
+	// ExpirePending ends the wait of the pending record with recordID, enqueued
 	// before cutoff, at now: the task becomes unclaimable and ListExpiredHeld
 	// returns it, with reason, which must not be empty, as its ExpiredReason.
 	// It reports false when no such task remains to expire, as when a worker
 	// claimed it first or it was requeued at or after cutoff, and is
 	// repeatable for a task already expired.
-	ExpirePending(ctx context.Context, attemptKey, reason string, cutoff, now time.Time) (bool, error)
+	ExpirePending(ctx context.Context, recordID, reason string, cutoff, now time.Time) (bool, error)
 	// DeletePending removes the pending task of an attempt, if any. A task
 	// already claimed is left alone.
 	DeletePending(ctx context.Context, attemptKey string) error
@@ -315,16 +323,19 @@ type WorkerHeartbeatStore interface {
 
 // DAGRunLease is the shared liveness record for an accepted worker claim.
 type DAGRunLease struct {
-	AttemptKey            string              `json:"attemptKey"`
-	DAGRun                ir.DAGRunRef        `json:"dagRun"`
-	Root                  ir.DAGRunRef        `json:"root,omitzero"`
-	AttemptID             string              `json:"attemptId"`
-	ProfileName           string              `json:"profileName,omitempty"`
-	QueueName             string              `json:"queueName"`
-	WorkerID              string              `json:"workerId"`
-	Owner                 CoordinatorEndpoint `json:"owner"`
-	ClaimToken            string              `json:"claimToken,omitempty"`
-	WorkspaceBundleDigest string              `json:"workspaceBundleDigest,omitempty"`
+	AttemptKey  string              `json:"attemptKey"`
+	DAGRun      ir.DAGRunRef        `json:"dagRun"`
+	Root        ir.DAGRunRef        `json:"root,omitzero"`
+	AttemptID   string              `json:"attemptId"`
+	ProfileName string              `json:"profileName,omitempty"`
+	QueueName   string              `json:"queueName"`
+	WorkerID    string              `json:"workerId"`
+	Owner       CoordinatorEndpoint `json:"owner"`
+	ClaimToken  string              `json:"claimToken,omitempty"`
+	QueuedAt    string              `json:"queuedAt,omitempty"`
+	// Reaping fences the expired claim against renewal while its status is recovered.
+	Reaping               bool   `json:"reaping,omitempty"`
+	WorkspaceBundleDigest string `json:"workspaceBundleDigest,omitempty"`
 	// CertificateID is the worker certificate the claim was accepted with,
 	// or empty for a worker on the peer token or a lease that a
 	// coordinator predating it wrote.
@@ -354,7 +365,7 @@ func (l DAGRunLease) LastHeartbeatTime() time.Time {
 
 // IsFresh reports whether the lease is still alive.
 func (l DAGRunLease) IsFresh(now time.Time, staleThreshold time.Duration) bool {
-	if staleThreshold <= 0 || l.LastHeartbeatAt == 0 {
+	if l.Reaping || staleThreshold <= 0 || l.LastHeartbeatAt == 0 {
 		return false
 	}
 	return now.Sub(l.LastHeartbeatTime()) < staleThreshold
@@ -365,6 +376,10 @@ type DAGRunLeaseStore interface {
 	Upsert(ctx context.Context, lease DAGRunLease) error
 	Touch(ctx context.Context, attemptKey string, observedAt time.Time) error
 	Delete(ctx context.Context, attemptKey string) error
+	// FenceForRecovery seals the observed lease, or reserves its missing key,
+	// only while it remains exactly as observed.
+	FenceForRecovery(ctx context.Context, expected *DAGRunLease, candidate DAGRunLease) (*DAGRunLease, error)
+	DeleteSnapshot(ctx context.Context, lease DAGRunLease) error
 	Get(ctx context.Context, attemptKey string) (*DAGRunLease, error)
 	ListByQueue(ctx context.Context, queueName string) ([]DAGRunLease, error)
 	ListAll(ctx context.Context) ([]DAGRunLease, error)
@@ -392,6 +407,7 @@ type ActiveDistributedRun struct {
 	Root       ir.DAGRunRef `json:"root,omitzero"`
 	AttemptID  string       `json:"attemptId"`
 	WorkerID   string       `json:"workerId"`
+	ClaimToken string       `json:"claimToken,omitempty"`
 	Status     ir.Status    `json:"status"`
 	UpdatedAt  int64        `json:"updatedAt"`
 	// Project is the project whose run the attempt runs.
@@ -403,6 +419,7 @@ type ActiveDistributedRun struct {
 type ActiveDistributedRunStore interface {
 	Upsert(ctx context.Context, record ActiveDistributedRun) error
 	Delete(ctx context.Context, attemptKey string) error
+	DeleteSnapshot(ctx context.Context, record ActiveDistributedRun) error
 	Get(ctx context.Context, attemptKey string) (*ActiveDistributedRun, error)
 	ListAll(ctx context.Context) ([]ActiveDistributedRun, error)
 }
@@ -494,6 +511,13 @@ func LeaseIdentityMatchesStatus(
 		return false
 	}
 	if status.WorkerID != "" && lease.WorkerID != "" && lease.WorkerID != status.WorkerID {
+		return false
+	}
+
+	if lease.ClaimToken != "" && status.ClaimToken != "" && lease.ClaimToken != status.ClaimToken {
+		return false
+	}
+	if lease.QueuedAt != "" && lease.QueuedAt != status.RetryExecution().QueuedAt {
 		return false
 	}
 

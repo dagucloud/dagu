@@ -16,7 +16,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/stretchr/testify/require"
 )
 
@@ -327,4 +329,118 @@ func createStatuslessRunDir(t testing.TB, baseDir, dagName string, ts time.Time,
 	)
 	require.NoError(t, os.MkdirAll(runDir, 0750))
 	return filepath.Join(runDir, filedagrun.JSONLStatusFile)
+}
+
+func TestRetryAttemptKeepsSource(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repository := newFileRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "guarded-retry"}
+	const runID = "run"
+	timestamp := time.Now()
+	attempt, err := repository.CreateAttempt(ctx, dag, timestamp, runID, persis.DAGRunCreateAttemptOptions{AttemptID: "source"})
+	require.NoError(t, err)
+	source := ir.DAGRunStatus{Name: dag.Name, DAGRunID: runID, AttemptID: attempt.ID(), Status: ir.Failed}
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, source))
+	require.NoError(t, attempt.Close(ctx))
+
+	changed := source
+	changed.QueuedAt = "2026-12-17T01:00:00Z"
+	_, err = repository.CreateAttempt(ctx, dag, timestamp, runID,
+		persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: "wrong-generation", RetrySource: &changed})
+	require.ErrorIs(t, err, dagrun.ErrRetrySourceChanged)
+	next, err := repository.CreateAttempt(ctx, dag, timestamp, runID,
+		persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: "accepted", RetrySource: &source})
+	require.NoError(t, err)
+	require.Equal(t, "accepted", next.ID())
+	_, err = repository.CreateAttempt(ctx, dag, timestamp, runID,
+		persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: "independent", RetrySource: &source})
+	require.ErrorIs(t, err, dagrun.ErrRetrySourceChanged)
+}
+
+func TestRetryIgnoresExpiredEmptyAttempt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repository := newFileRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "guarded-retry"}
+	const runID = "run"
+	stale := time.Now().Add(-filedagrun.LockStaleThreshold - time.Second)
+	attempt, err := repository.CreateAttempt(ctx, dag, stale.Add(-time.Second), runID, persis.DAGRunCreateAttemptOptions{AttemptID: "source"})
+	require.NoError(t, err)
+	source := ir.DAGRunStatus{Name: dag.Name, DAGRunID: runID, AttemptID: attempt.ID(), Status: ir.Failed}
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, source))
+	require.NoError(t, attempt.Close(ctx))
+	_, err = repository.CreateAttempt(ctx, dag, stale, runID,
+		persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: "abandoned", RetrySource: &source})
+	require.NoError(t, err)
+	_, err = repository.CreateAttempt(ctx, dag, time.Now(), runID,
+		persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: "recovered", RetrySource: &source})
+	require.NoError(t, err)
+}
+
+func TestMixedRetryAdmission(t *testing.T) {
+	t.Parallel()
+	for _, order := range []string{"direct first", "queue first", "expired reservation"} {
+		t.Run(order, func(t *testing.T) {
+			ctx := t.Context()
+			repo := newFileRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+			items := store.NewQueueStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionQueue))
+			dag := &ir.DAG{Name: "mixed", Queue: "queue"}
+			now := time.Now()
+			attempt, err := repo.CreateAttempt(ctx, dag, now.Add(-2*filedagrun.LockStaleThreshold), "run", persis.DAGRunCreateAttemptOptions{AttemptID: "source"})
+			require.NoError(t, err)
+			source := ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run", AttemptID: attempt.ID(), Status: ir.Failed}
+			require.NoError(t, attempt.Open(ctx))
+			require.NoError(t, attempt.Write(ctx, source))
+			require.NoError(t, attempt.Close(ctx))
+			reserve := func(at time.Time) (dagrun.Attempt, error) {
+				return repo.CreateAttempt(ctx, dag, at, source.DAGRunID,
+					persis.DAGRunCreateAttemptOptions{AttemptID: "direct", Retry: true, UniqueAttemptID: true, RetrySource: &source})
+			}
+			var direct dagrun.Attempt
+			if order != "queue first" {
+				reservedAt := now
+				if order == "expired reservation" {
+					reservedAt = now.Add(-filedagrun.LockStaleThreshold - time.Second)
+				}
+				direct, err = reserve(reservedAt)
+				require.NoError(t, err)
+			}
+			generation, err := queue.EnqueueRetryWithReceipt(ctx, repo, items, dag, &source, queue.EnqueueRetryOptions{})
+			if order == "direct first" {
+				require.ErrorIs(t, err, queue.ErrRetryStaleLatest)
+				require.Empty(t, generation)
+				initial := source
+				initial.AttemptID, initial.Status = direct.ID(), ir.NotStarted
+				require.NoError(t, direct.Open(ctx))
+				require.NoError(t, direct.Write(ctx, initial))
+				require.NoError(t, direct.Close(ctx))
+			} else {
+				require.NoError(t, err)
+				require.NotEmpty(t, generation)
+				if order == "queue first" {
+					_, err := reserve(now)
+					require.ErrorIs(t, err, dagrun.ErrRetrySourceChanged)
+				}
+			}
+			current, err := repo.FindAttempt(ctx, source.DAGRun())
+			require.NoError(t, err)
+			saved, err := attempt.ReadStatus(ctx)
+			require.NoError(t, err)
+			length, err := items.Len(ctx, dag.Queue)
+			require.NoError(t, err)
+			if order == "direct first" {
+				require.Equal(t, direct.ID(), current.ID())
+				require.Equal(t, ir.Failed, saved.Status)
+				require.Zero(t, length)
+			} else {
+				require.Equal(t, source.AttemptID, current.ID())
+				require.Equal(t, ir.Queued, saved.Status)
+				require.Equal(t, generation, saved.QueuedAt)
+				require.Equal(t, 1, length)
+			}
+		})
+	}
 }

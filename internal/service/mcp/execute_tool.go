@@ -84,6 +84,7 @@ type executeInput struct {
 	TargetNodes        []string
 	StepName           string
 	IncludeDownstream  bool
+	DryRun             bool
 	Wait               bool
 	WaitTimeoutSeconds int
 	SubDAGRunID        string
@@ -168,11 +169,11 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"includeDownstream": {
 				"type": "boolean",
-				"description": "When true, retry the selected step and every reachable descendant. Requires stepName."
+				"description": "When true, retry the selected step and every reachable descendant in the DAG run that owns the step. Requires stepName."
 			},
 			"subDAGRunId": {
 				"type": "string",
-				"description": "For approve, reject, and push_back: ID of the sub-DAG run that owns the waiting step, when the step is inside a sub-DAG run of dagRunId."
+				"description": "For retry, approve, reject, and push_back: ID of the child run of dagRunId that owns stepName. For retry, a nested child ID is supported and requires stepName."
 			},
 			"inputs": {
 				"type": "object",
@@ -228,7 +229,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"dryRun": {
 				"type": "boolean",
-				"description": "For backfill and backfill_resume: return the plan and start nothing."
+				"description": "For retry with stepName, backfill, and backfill_resume: return the plan and start nothing."
 			},
 			"revision": {
 				"type": "string",
@@ -355,9 +356,11 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	}
 
 	var (
-		dagRunID string
-		warnings []string
-		err      error
+		dagRunID  string
+		warnings  []string
+		retryPlan []frontendapi.StepRetryImpact
+		retryWait frontendapi.RetryWaitTarget
+		err       error
 	)
 
 	switch input.Action {
@@ -366,8 +369,18 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	case executeActionEnqueue:
 		dagRunID, warnings, err = svc.enqueueDAG(ctx, input.TargetType, input)
 	case executeActionRetry:
-		err = svc.retryDAGRun(ctx, input)
 		dagRunID = input.DAGRunID
+		if input.DryRun {
+			retryPlan, err = svc.apiIn(ctx).PreviewStepRetry(ctx, retryDAGRunRequest(input))
+			if err == nil {
+				dagRunID = retryPlan[0].DAGRunID
+			}
+		} else if input.Wait {
+			retryWait, err = svc.apiIn(ctx).RetryDAGRunForWait(ctx, retryDAGRunRequest(input))
+			dagRunID = retryWait.DAGRunID
+		} else {
+			err = svc.retryDAGRun(ctx, input)
+		}
 	case executeActionStop:
 		err = svc.stopDAGRun(ctx, input)
 		dagRunID = input.DAGRunID
@@ -399,11 +412,18 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	links := []resourceLink{}
 	message := "Dagu execute action completed."
 	decision := isStepDecisionAction(input.Action)
-	if decision {
+	if input.DryRun {
+		output["dryRun"] = true
+		output["retryPlan"] = retryPlan
+		message = "Dagu execute action completed. Retry preview only."
+	}
+	if decision || (input.Action == executeActionRetry && input.StepName != "") {
 		output["stepName"] = input.StepName
 		if input.SubDAGRunID != "" {
 			output["subDAGRunId"] = input.SubDAGRunID
 		}
+	}
+	if decision {
 		message = stepDecisionMessage(input)
 	}
 	if input.Name != "" && dagRunID != "" {
@@ -425,8 +445,8 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 			mimeType:    resourceMIMEJSON,
 		})
 		if input.Wait {
-			message = svc.waitForRun(ctx, input, dagRunID, output)
-		} else {
+			message = svc.waitForRun(ctx, input, dagRunID, retryWait, output)
+		} else if !input.DryRun {
 			output["subscribe"] = "Subscribe to " + run + " to receive an MCP resource update notification when the run reaches a terminal state or stops at a waiting checkpoint."
 			if decision {
 				svc.recordRunStatus(ctx, input.Name, dagRunID, output)
@@ -441,7 +461,7 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 // at a waiting checkpoint, or the requested timeout elapses, records the
 // outcome in output, and returns the result message. Poll errors end the wait
 // but never fail the already successful execute action.
-func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
+func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID string, retry frontendapi.RetryWaitTarget, output map[string]any) string {
 	timeoutSeconds := input.WaitTimeoutSeconds
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = executeWaitDefaultTimeoutSeconds
@@ -466,26 +486,28 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 				output["waitError"] = detailsErr.Error()
 				return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
 			}
-			output["status"] = run.Status
-			output["statusLabel"] = run.StatusLabel
+			if retry.RetryExecution == (ir.RetryExecution{}) || retry.Matches(result.Execution) {
+				output["status"] = run.Status
+				output["statusLabel"] = run.StatusLabel
 
-			// A run at a waiting checkpoint makes no further progress until an
-			// operator resolves its waiting steps.
-			terminal := isTerminalStatus(int(run.Status))
-			waiting := ir.Status(run.Status).IsWaiting() && hasWaitingStep(run)
-			if terminal || waiting {
-				details, normalizeErr := normalizeRunDetails(raw, runAddress{name: input.Name, dagRunID: dagRunID})
-				if normalizeErr != nil {
-					output["waitError"] = normalizeErr.Error()
-					return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
+				// A run at a waiting checkpoint makes no further progress until an
+				// operator resolves its waiting steps.
+				terminal := isTerminalStatus(int(run.Status))
+				waiting := ir.Status(run.Status).IsWaiting() && hasWaitingStep(run)
+				if terminal || waiting {
+					details, normalizeErr := normalizeRunDetails(raw, runAddress{name: input.Name, dagRunID: dagRunID})
+					if normalizeErr != nil {
+						output["waitError"] = normalizeErr.Error()
+						return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
+					}
+					maps.Copy(details, runOutputFields(result, run))
+					output["completed"] = terminal
+					output["run"] = details
+					if waiting {
+						return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details."
+					}
+					return "Dagu execute action completed. The run finished with status " + string(run.StatusLabel) + "."
 				}
-				maps.Copy(details, runOutputFields(result, run))
-				output["completed"] = terminal
-				output["run"] = details
-				if waiting {
-					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details."
-				}
-				return "Dagu execute action completed. The run finished with status " + string(run.StatusLabel) + "."
 			}
 		} else if !isTransientWaitError(input.Action, err) {
 			output["waitError"] = err.Error()
@@ -517,10 +539,10 @@ func hasWaitingStep(run daguapi.DAGRunDetails) bool {
 	return false
 }
 
-// isTransientWaitError reports whether a run-details poll error can resolve on
-// a later poll: an enqueued run has no status data until a worker picks it up.
+// isTransientWaitError reports lookup errors that can resolve when an enqueued
+// run or a new retry attempt publishes its first status.
 func isTransientWaitError(action string, err error) bool {
-	if action != executeActionEnqueue {
+	if action != executeActionEnqueue && action != executeActionRetry {
 		return false
 	}
 	return isDAGNotFound(err) ||
@@ -593,6 +615,12 @@ func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *e
 			input.StepName, parseErr = executeStringField(field, value)
 		case executeFieldIncludeDownstream:
 			input.IncludeDownstream, parseErr = executeBoolField(field, value)
+		case executeFieldDryRun:
+			if isBackfillAction(input.Action) {
+				parseErr = parseBackfillField(&input.Backfill, field, value)
+			} else {
+				input.DryRun, parseErr = executeBoolField(field, value)
+			}
 		case executeFieldWait:
 			input.Wait, parseErr = executeBoolField(field, value)
 		case executeFieldWaitTimeoutSeconds:
@@ -701,6 +729,12 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		return executeInputError("Unsupported execute action.", executeFieldAction)
 	}
 	for field := range provided {
+		if field == executeFieldDryRun {
+			if input.Action != executeActionRetry {
+				return executeInputError("The dryRun field is only valid for retry, backfill, and backfill_resume.", field)
+			}
+			continue
+		}
 		if isBackfillField(field) {
 			return executeInputError("The "+field+" field is only valid for backfill, backfill_resume, and backfill_cancel.", field)
 		}
@@ -786,8 +820,8 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	}
 	if !decision {
 		switch {
-		case input.SubDAGRunID != "":
-			return executeInputError("The subDAGRunId field is only valid for approve, reject, and push_back.", executeFieldSubDAGRunID)
+		case input.SubDAGRunID != "" && input.Action != executeActionRetry:
+			return executeInputError("The subDAGRunId field is only valid for retry, approve, reject, and push_back.", executeFieldSubDAGRunID)
 		case input.AttemptID != "":
 			return executeInputError("The attemptId field is only valid for approve, reject, and push_back.", executeFieldAttemptID)
 		}
@@ -806,6 +840,22 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	}
 	if input.IncludeDownstream && strings.TrimSpace(input.StepName) == "" {
 		return executeInputError("includeDownstream requires stepName", executeFieldStepName)
+	}
+	if input.Action == executeActionRetry {
+		if input.SubDAGRunID != "" {
+			if input.StepName == "" {
+				return executeInputError("subDAGRunId requires stepName", executeFieldStepName)
+			}
+			if err := ir.ValidateDAGRunID(input.SubDAGRunID); err != nil {
+				return executeInputError(err.Error(), executeFieldSubDAGRunID)
+			}
+		}
+		if input.DryRun && input.StepName == "" {
+			return executeInputError("retry dryRun requires stepName", executeFieldStepName)
+		}
+		if input.DryRun && input.Wait {
+			return executeInputError("retry dryRun cannot wait for execution", executeFieldWait)
+		}
 	}
 	if provided[executeFieldWaitTimeoutSeconds] {
 		if !input.Wait {

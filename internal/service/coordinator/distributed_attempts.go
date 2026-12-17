@@ -304,6 +304,8 @@ func (o *attemptOwnership) upsertLeaseFromStatus(
 		QueueName:       queueName,
 		WorkerID:        workerID,
 		Owner:           o.owner,
+		ClaimToken:      status.ClaimToken,
+		QueuedAt:        status.RetryExecution().QueuedAt,
 		ClaimedAt:       now.UnixMilli(),
 		LastHeartbeatAt: now.UnixMilli(),
 		Project:         scopeOf(ctx),
@@ -418,6 +420,7 @@ func (o *attemptOwnership) upsertActiveFromStatus(
 		DAGRun:     runStatus.DAGRun(),
 		Root:       runStatus.Root,
 		AttemptID:  attemptID,
+		ClaimToken: runStatus.ClaimToken,
 		WorkerID:   workerID,
 		Status:     runStatus.Status,
 		UpdatedAt:  o.now().UnixMilli(),
@@ -472,12 +475,13 @@ func (o *attemptOwnership) upsertActiveFromTask(
 			Name: task.Target,
 			ID:   task.DagRunId,
 		},
-		Root:      root,
-		AttemptID: task.AttemptId,
-		WorkerID:  workerID,
-		Status:    ir.Queued,
-		UpdatedAt: now.UnixMilli(),
-		Project:   convert.ProtoToProjectScope(task.GetProject()),
+		Root:       root,
+		AttemptID:  task.AttemptId,
+		ClaimToken: task.ClaimToken,
+		WorkerID:   workerID,
+		Status:     ir.Queued,
+		UpdatedAt:  now.UnixMilli(),
+		Project:    convert.ProtoToProjectScope(task.GetProject()),
 	}
 	if err := o.activeRunStore.Upsert(ctx, record); err != nil {
 		logger.Warn(ctx, "Failed to upsert active distributed run from task claim",
@@ -509,6 +513,10 @@ func (o *attemptOwnership) leaseFromTask(
 	if queueName == "" {
 		queueName = task.Target
 	}
+	var queuedAt string
+	if source, err := queueDispatchStatusForTask(task); err == nil && source != nil {
+		queuedAt = source.RetryExecution().QueuedAt
+	}
 	return dispatch.DAGRunLease{
 		AttemptKey: task.AttemptKey,
 		DAGRun: ir.DAGRunRef{
@@ -522,6 +530,7 @@ func (o *attemptOwnership) leaseFromTask(
 		WorkerID:              workerID,
 		Owner:                 owner,
 		ClaimToken:            task.ClaimToken,
+		QueuedAt:              queuedAt,
 		WorkspaceBundleDigest: task.WorkspaceBundleDigest,
 		ClaimedAt:             now.UnixMilli(),
 		LastHeartbeatAt:       now.UnixMilli(),
@@ -529,56 +538,29 @@ func (o *attemptOwnership) leaseFromTask(
 	}
 }
 
-func (o *attemptOwnership) deleteTracking(
-	ctx context.Context,
-	storeCtx context.Context,
-	dagRun ir.DAGRunRef,
-	attemptKey string,
-	leaseMessage string,
-	activeRunMessage string,
-) {
-	// Removing the lease wakes the scheduler, and the active-run record
-	// keeps the attempt's admission slot, so the record goes first.
-	o.deleteActiveRun(ctx, storeCtx, dagRun, attemptKey, activeRunMessage)
-	o.deleteLease(ctx, storeCtx, dagRun, attemptKey, leaseMessage)
+// activeSnapshot finds the index record for the observed claim, before a
+// recovery can publish its terminal status and let a subsequent claim in.
+func (o *attemptOwnership) activeSnapshot(ctx context.Context, key, token string) *dispatch.ActiveDistributedRun {
+	if o.activeRunStore == nil || key == "" {
+		return nil
+	}
+	record, err := o.activeRunStore.Get(ctx, key)
+	if err != nil || record == nil || (record.ClaimToken != "" && record.ClaimToken != token) {
+		return nil
+	}
+	return record
 }
 
-func (o *attemptOwnership) deleteLease(
-	ctx context.Context,
-	storeCtx context.Context,
-	dagRun ir.DAGRunRef,
-	attemptKey string,
-	message string,
-) {
-	if o.leaseStore == nil || attemptKey == "" {
-		return
+func (o *attemptOwnership) deleteTracking(ctx context.Context, lease *dispatch.DAGRunLease, active *dispatch.ActiveDistributedRun) {
+	if active != nil {
+		if err := o.activeRunStore.DeleteSnapshot(ctx, *active); err != nil {
+			logger.Warn(ctx, "Failed to delete observed active distributed run", tag.AttemptKey(active.AttemptKey), tag.Error(err))
+		}
 	}
-	if err := o.leaseStore.Delete(storeCtx, attemptKey); err != nil &&
-		!errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
-		logger.Warn(ctx, message,
-			tag.RunID(dagRun.ID),
-			tag.Error(err),
-		)
-	}
-}
-
-func (o *attemptOwnership) deleteActiveRun(
-	ctx context.Context,
-	storeCtx context.Context,
-	dagRun ir.DAGRunRef,
-	attemptKey string,
-	message string,
-) {
-	if o.activeRunStore == nil || attemptKey == "" {
-		return
-	}
-	if err := o.activeRunStore.Delete(storeCtx, attemptKey); err != nil &&
-		!errors.Is(err, dispatch.ErrActiveRunNotFound) {
-		logger.Warn(ctx, message,
-			tag.RunID(dagRun.ID),
-			tag.AttemptKey(attemptKey),
-			tag.Error(err),
-		)
+	if lease != nil {
+		if err := o.leaseStore.DeleteSnapshot(ctx, *lease); err != nil {
+			logger.Warn(ctx, "Failed to delete observed distributed lease", tag.AttemptKey(lease.AttemptKey), tag.Error(err))
+		}
 	}
 }
 
@@ -586,6 +568,9 @@ func (o *attemptOwnership) indexedRunMatchesStatus(
 	record dispatch.ActiveDistributedRun,
 	runStatus *ir.DAGRunStatus,
 ) bool {
+	if record.ClaimToken != "" && runStatus != nil && runStatus.ClaimToken != "" && record.ClaimToken != runStatus.ClaimToken {
+		return false
+	}
 	if _, ok := remoteWorkerID(runStatus, record.WorkerID); !ok {
 		return false
 	}

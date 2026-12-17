@@ -126,7 +126,7 @@ Detailed tool references:
 - dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, and add_worker contract.
 - dagu://reference/apps: interactive run inspector behavior for MCP Apps hosts.
 
-Use dagu_execute action=retry with name and dagRunId for retry. Use action=stop with name and dagRunId for stop. Use action=start or action=enqueue with targetType=dag for a stored DAG, or targetType=inline_spec with spec for an ad hoc run. Use action=approve, reject, or push_back with name, dagRunId, stepName, and the attemptId read from the run to decide a step waiting for a person.`,
+Use dagu_execute action=retry with name and dagRunId for retry. Add stepName and the owning subDAGRunId to target a nested step, or dryRun=true to preview a step retry. Use action=stop with name and dagRunId for stop. Use action=start or action=enqueue with targetType=dag for a stored DAG, or targetType=inline_spec with spec for an ad hoc run. Use action=approve, reject, or push_back with name, dagRunId, stepName, and the attemptId read from the run to decide a step waiting for a person.`,
 		},
 		{
 			topic:       "apps",
@@ -311,8 +311,9 @@ Fields:
 - labels: labels for start and enqueue, each key=value or key-only. For add_worker, worker labels put into the commands, each key or key=value as a worker accepts at start: a key holds only letters, digits, -, _, and ., a value only those and /, each key once, and not os or arch. A refusal names a label by its position.
 - targetNodes: for start and enqueue, the nodes the run is narrowed to. Its steps with nodes, and those of its child runs, run only on listed nodes; a step none of whose nodes is listed is skipped without blocking later steps, and a run whose list leaves every such step without a node fails. A node: required DAG needs exactly one node and runs bound to it, on that worker for a worker node. Each name must be a node, inventory or worker.
 - stepName: optional step name for retry. Required for approve, reject, and push_back: the waiting step to decide.
-- includeDownstream: when true, retry the selected step and every reachable descendant. Requires stepName.
-- subDAGRunId: for approve, reject, and push_back, the sub-DAG run that owns the waiting step when it runs inside a sub-DAG run of dagRunId.
+- includeDownstream: when true, retry the selected step and every reachable descendant in the run that owns that step. Requires stepName.
+- subDAGRunId: for retry, approve, reject, and push_back, the child DAG run of dagRunId that owns stepName. For retry, it may be nested at any depth and requires stepName. Keep name and dagRunId set to the root run.
+- dryRun: for retry with stepName, preview the impact without starting a retry. Omit wait. Also used for backfill and backfill_resume.
 - inputs: object for approve and push_back. An approval gate takes string values for the names its input list declares; a human task takes its form values on approve and its push-back feedback on push_back.
 - reason: optional reason for reject.
 - attemptId: for approve, reject, and push_back, the attemptId from the run details the decision is based on. When the run has moved to another attempt, the decision is refused with conflict.
@@ -324,22 +325,23 @@ Action behavior:
 
 - start runs a stored DAG when targetType=dag and runs an inline spec when targetType=inline_spec.
 - enqueue enqueues a stored DAG or inline spec.
-- retry retries an existing DAG-run and may target a step with stepName, optionally including downstream steps.
+- retry retries an existing DAG-run and may target a root or child step with stepName. A child retry re-enters the ancestor invocation steps and reuses the other parallel child runs. includeDownstream applies inside the target run.
 - stop stops an existing DAG-run.
 - approve, reject, and push_back decide a step that dagu_read target=run reports as waiting with approval or humanTask. For an approval gate, approve lets the step continue with inputs, reject rejects it with reason, and push_back sends it back for re-execution with inputs as feedback. For a human task, approve completes it and push_back pushes it back; human tasks cannot be rejected.
-- Fields unsupported by an action are invalid. params, singleton, noReuse, profile, and targetNodes apply only to start and enqueue; labels only to start, enqueue, and add_worker; queue only to enqueue; includeDownstream only to retry; stepName only to retry, approve, reject, and push_back; subDAGRunId and attemptId only to approve, reject, and push_back; inputs only to approve and push_back; reason only to reject.
+- Fields unsupported by an action are invalid. params, singleton, noReuse, profile, and targetNodes apply only to start and enqueue; labels only to start, enqueue, and add_worker; queue only to enqueue; includeDownstream only to retry; stepName only to retry, approve, reject, and push_back; subDAGRunId only to retry, approve, reject, and push_back; attemptId only to approve, reject, and push_back; inputs only to approve and push_back; reason only to reject.
 - add_worker is admin only and takes only address, reusable, expiresIn, and labels. It walks through Add worker as the Workers section of System status does:
   1. Call it without address. coordinators lists each coordinator with ready, its report, and, when not ready, changes or error and errorReason to show the user. Each change needs a restart of the coordinator; call add_worker again after it. notes hold reminders that apply even when ready, such as publishing the port of a container.
   2. Ask the user for the address workers dial. addressOptions.initial is the address of the last invite or coordinator.advertise; addressOptions.suggestions are the coordinators' own addresses. In a container there are none, and addressOptions.note says to ask for the address of the machine that runs it. Never fill in a host name the result does not give.
   3. Call it with address, reusable, and labels. Once every coordinator is ready, it creates the invite and returns inviteId, invite, kind, expiresAt when the invite expires, and commands: linux and docker, and kubernetes (a manifest) for a reusable invite only, since a new pod has no certificate. The container commands use the image of this server's release; a development build has no published image, so commands has only linux and imageUnavailable says why. While a coordinator is not ready, it creates nothing and returns step 1 again.
 - The docker command mounts the volume dagu-worker. For a second worker on the same host, change the volume name, since two workers cannot share one.
 - Only the add_worker result that creates the invite contains it. Show it to the user once; no later read returns it. A worker that joins with it lists its inviteId.
-- With wait=true, the call returns once the run reaches a terminal state, stops at a waiting checkpoint, or the timeout elapses. A run stopped at a checkpoint has completed=false and reports each waiting step under run.steps as humanTask or approval with its prompt; resolve them to resume the run. On timeout the run keeps executing and the output has completed=false.
+- With wait=true, the call returns once the run reaches a terminal state, stops at a waiting checkpoint, or the timeout elapses. A retry waits for its dispatched attempt or the queue timestamp recorded at admission. Distributed queued retries may execute in the source attempt. A run stopped at a checkpoint has completed=false and reports each waiting step under run.steps as humanTask or approval with its prompt; resolve them to resume the run. On timeout the run keeps executing and the output has completed=false.
 
 Output:
 
 - For every action except add_worker, successful result text begins with Dagu execute action completed, and structured output has action, targetType, dagName, dagRunId, and references.
-- When a run is identified, output includes runUri and logsUri. Without wait, it also includes subscribe guidance.
+- When a run is identified, output includes runUri and logsUri. Without wait, execution calls also include subscribe guidance.
+- A targeted retry returns stepName and subDAGRunId when provided. A preview also returns dryRun=true and retryPlan in root-to-target order. Each entry has dagName, dagRunId, attemptId, rerunSteps (steps reset for execution), preservedSteps (existing step results or state carried forward), pendingSteps (unstarted steps that may still run when ready), and reusedSubDAGRunIds (parallel siblings reused at that invocation). The plan reflects persisted state. A preview returns conflict when a child definition has changed or cannot be verified, including an external definition resolved on a distributed worker. Runtime conditions and changes since the preview can affect execution. Build DAGs with includeDownstream require runtime path resolution and cannot be previewed with that option.
 - approve, reject, and push_back output also has stepName, subDAGRunId when given, and, without wait, the run status and statusLabel observed after the decision.
 - With wait=true, output has completed plus the last observed status and statusLabel, and a completed run includes the run detail summary under run with per-step statuses, errors, and the run's outputs.
 - add_worker output has action, ready, coordinators, addressOptions, and references, and once it creates the invite also inviteId, invite, kind, expiresAt when the invite expires, commands, and imageUnavailable on a development build.

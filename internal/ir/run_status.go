@@ -259,6 +259,7 @@ type DAGRunStatus struct {
 	AttemptID    string            `json:"attemptId"`
 	AttemptKey   string            `json:"attemptKey,omitempty"` // Globally unique attempt identifier
 	ClaimKey     string            `json:"claimKey,omitempty"`   // Worker claim that executes this attempt
+	ClaimToken   string            `json:"claimToken,omitempty"` // Claim generation of a distributed execution
 	Status       Status            `json:"status"`
 	Conditions   []DAGRunCondition `json:"conditions,omitempty"`
 	TriggerType  TriggerType       `json:"triggerType,omitempty"`
@@ -284,7 +285,10 @@ type DAGRunStatus struct {
 	OnWait             *Node  `json:"onWait,omitempty"`
 	CreatedAt          int64  `json:"createdAt,omitempty"`
 	QueuedAt           string `json:"queuedAt,omitempty"`
-	ScheduleTime       string `json:"scheduleTime,omitempty"`
+	// DispatchHeld distinguishes a direct dispatch waiting for a worker
+	// from a new execution admitted by the run queue.
+	DispatchHeld bool   `json:"dispatchHeld,omitempty"`
+	ScheduleTime string `json:"scheduleTime,omitempty"`
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
 	// window the run's schedule slot owns. See ScheduleWindow.
 	IntervalStart    string `json:"intervalStart,omitempty"`

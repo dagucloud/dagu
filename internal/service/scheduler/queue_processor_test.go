@@ -1725,15 +1725,19 @@ func (*mockDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.Di
 
 func (*mockDispatchTaskStore) NotifyLeaseRelease() {}
 
-func (m *mockDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+func (m *mockDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
 	return nil, nil
+}
+
+func (m *mockDispatchTaskStore) ReapExpiredHeld(context.Context, string, string, time.Time, func(string) error) error {
+	return nil
 }
 
 func (m *mockDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
-func (m *mockDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+func (m *mockDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
 	return nil, nil
 }
 

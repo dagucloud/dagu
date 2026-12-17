@@ -63,6 +63,9 @@ func (s *DAGRunLeaseStore) Upsert(ctx context.Context, lease dispatch.DAGRunLeas
 			if err := persis.Decode(existing, &storedLease); err != nil {
 				return fmt.Errorf("dag-run lease store: decode %q: %w", lease.AttemptKey, err)
 			}
+			if storedLease.Reaping {
+				return dispatch.ErrDAGRunLeaseConflict
+			}
 			var err error
 			current, err = mergeDAGRunLease(storedLease, lease)
 			if err != nil {
@@ -105,7 +108,7 @@ func (s *DAGRunLeaseStore) RequestStop(ctx context.Context, attemptKey, certific
 		if err := persis.Decode(existing, &lease); err != nil {
 			return fmt.Errorf("dag-run lease store: decode %q: %w", attemptKey, err)
 		}
-		if lease.CertificateID == "" || lease.CertificateID != certificateID {
+		if lease.Reaping || lease.CertificateID == "" || lease.CertificateID != certificateID {
 			return nil
 		}
 		requested = true
@@ -150,6 +153,9 @@ func (s *DAGRunLeaseStore) Touch(ctx context.Context, attemptKey string, observe
 		if err := persis.Decode(existing, &lease); err != nil {
 			return fmt.Errorf("dag-run lease store: decode %q: %w", attemptKey, err)
 		}
+		if lease.Reaping {
+			return dispatch.ErrDAGRunLeaseNotFound
+		}
 		lease.LastHeartbeatAt = max(lease.LastHeartbeatAt, observedAt.UTC().UnixMilli())
 		next, err := persis.Encode(lease)
 		if err != nil {
@@ -168,6 +174,72 @@ func (s *DAGRunLeaseStore) Delete(ctx context.Context, attemptKey string) error 
 	return s.col.Delete(ctx, distributedRecordKey(attemptKey))
 }
 
+func (s *DAGRunLeaseStore) FenceForRecovery(ctx context.Context, expected *dispatch.DAGRunLease, candidate dispatch.DAGRunLease) (*dispatch.DAGRunLease, error) {
+	id := distributedRecordKey(candidate.AttemptKey)
+	record, err := s.col.Get(ctx, id)
+	switch {
+	case errors.Is(err, persis.ErrNotFound) && expected == nil:
+		candidate.Reaping = true
+		data, err := persis.Encode(candidate)
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now().UTC()
+		err = s.col.Create(ctx, &persis.Record{ID: id, Data: data, CreatedAt: now, UpdatedAt: now})
+		if errors.Is(err, persis.ErrConflict) {
+			return nil, nil
+		}
+		return &candidate, err
+	case errors.Is(err, persis.ErrNotFound), err == nil && expected == nil:
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	var observed dispatch.DAGRunLease
+	if err := persis.Decode(record, &observed); err != nil {
+		return nil, err
+	}
+	if observed != *expected {
+		return nil, nil
+	}
+	if observed.Reaping {
+		return &observed, nil
+	}
+	observed.Reaping = true
+	data, err := persis.Encode(observed)
+	if err != nil {
+		return nil, err
+	}
+	err = s.col.CompareAndSwap(ctx, id, record.Data, data)
+	if errors.Is(err, persis.ErrConflict) || errors.Is(err, persis.ErrNotFound) {
+		return nil, nil
+	}
+	return &observed, err
+}
+
+func (s *DAGRunLeaseStore) DeleteSnapshot(ctx context.Context, expected dispatch.DAGRunLease) error {
+	record, err := s.col.Get(ctx, distributedRecordKey(expected.AttemptKey))
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var lease dispatch.DAGRunLease
+	if err := persis.Decode(record, &lease); err != nil || lease != expected {
+		return err
+	}
+	return compareAndDeleteSnapshot(ctx, s.col, record)
+}
+
+func compareAndDeleteSnapshot(ctx context.Context, col persis.Collection, record *persis.Record) error {
+	err := col.CompareAndDelete(ctx, record)
+	if errors.Is(err, persis.ErrConflict) || errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 func mergeDAGRunLease(current, incoming dispatch.DAGRunLease) (dispatch.DAGRunLease, error) {
 	if current.AttemptKey != incoming.AttemptKey || current.Project != incoming.Project ||
 		(current.DAGRun != (ir.DAGRunRef{}) && incoming.DAGRun != (ir.DAGRunRef{}) && current.DAGRun != incoming.DAGRun) ||
@@ -176,6 +248,7 @@ func mergeDAGRunLease(current, incoming dispatch.DAGRunLease) (dispatch.DAGRunLe
 		(current.WorkerID != "" && incoming.WorkerID != "" && current.WorkerID != incoming.WorkerID) ||
 		(current.ProfileName != "" && incoming.ProfileName != "" && current.ProfileName != incoming.ProfileName) ||
 		(current.ClaimToken != "" && incoming.ClaimToken != "" && current.ClaimToken != incoming.ClaimToken) ||
+		(current.QueuedAt != "" && incoming.QueuedAt != "" && current.QueuedAt != incoming.QueuedAt) ||
 		(current.WorkspaceBundleDigest != "" && incoming.WorkspaceBundleDigest != "" && current.WorkspaceBundleDigest != incoming.WorkspaceBundleDigest) ||
 		(current.CertificateID != "" && incoming.CertificateID != "" && current.CertificateID != incoming.CertificateID) {
 		return dispatch.DAGRunLease{}, dispatch.ErrDAGRunLeaseConflict
@@ -207,6 +280,9 @@ func mergeDAGRunLease(current, incoming dispatch.DAGRunLease) (dispatch.DAGRunLe
 	}
 	if current.ClaimToken == "" {
 		current.ClaimToken = incoming.ClaimToken
+	}
+	if current.QueuedAt == "" {
+		current.QueuedAt = incoming.QueuedAt
 	}
 	if current.WorkspaceBundleDigest == "" {
 		current.WorkspaceBundleDigest = incoming.WorkspaceBundleDigest

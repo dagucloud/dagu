@@ -14,7 +14,7 @@ import (
 
 var attemptIDFlag = commandLineFlag{
 	name:   "attempt-id",
-	usage:  "[only for distributed worker execution] exact attempt ID",
+	usage:  "Exact attempt ID for a worker or tracked local retry",
 	hidden: true,
 }
 
