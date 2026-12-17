@@ -112,6 +112,14 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		e.acpCancel, e.acpClient = nil, nil
 		e.mu.Unlock()
 	}()
+	gateway, err := e.startACPGateway(ctx, cfg, e.stderrWriter())
+	if err != nil {
+		return nil, err
+	}
+	if gateway != nil {
+		defer gateway.close()
+		client.gateway = gateway
+	}
 	switch cfg.definition.Transport {
 	case ir.HarnessTransportWebSocket, ir.HarnessTransportHTTP:
 		if err = e.runACPRemote(ctx, cfg, client, prompt); err != nil {
@@ -138,6 +146,9 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		// An agent of agent.run gets no variable that holds a secret and no
 		// variable of Dagu (Spec 103).
 		cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), tw)
+	}
+	if gateway != nil {
+		cmd.Env = agentcli.LoopbackNoProxy(cmd.Env)
 	}
 	cmd.Dir, err = filepath.Abs(cmd.Dir)
 	if err != nil {
@@ -212,6 +223,11 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
+	}
+	if gateway != nil {
+		if err = gateway.verify(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = spool.Seek(0, io.SeekStart); err != nil {
 		return nil, err
@@ -345,6 +361,8 @@ type acpHarnessClient struct {
 	load    acp.SessionId
 	loading bool
 	config  []acpConfigOption
+	// gateway is the MCP gateway of the attempt, or nil for none.
+	gateway *acpGateway
 }
 
 var _ acp.Client = (*acpHarnessClient)(nil)
@@ -428,6 +446,9 @@ func (c *acpHarnessClient) RequestPermission(_ context.Context, params acp.Reque
 	// ACP requires cancelled outcomes for requests pending after session/cancel.
 	if c.cancelled {
 		return cancelled, nil
+	}
+	if response, ok := c.approveGatewayTool(params); ok {
+		return response, nil
 	}
 	if params.SessionId == c.session && c.allow {
 		if response, ok := selectPermission(params.Options, acp.PermissionOptionKindAllowOnce); ok {

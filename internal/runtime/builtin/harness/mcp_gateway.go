@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -177,7 +178,9 @@ func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig, prompt
 			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessMCPSwitchValue(keys[0]))
 		}
 	}
-	if strings.HasPrefix(prompt, "-") {
+	// An ACP agent takes the prompt in a message, not in its arguments.
+	cliPrompt := slices.ContainsFunc(configs, func(cfg providerConfig) bool { return cfg.cli != nil })
+	if cliPrompt && strings.HasPrefix(prompt, "-") {
 		return fmt.Errorf("step %q: %w", step.Name, errMCPPromptSwitch)
 	}
 	return nil

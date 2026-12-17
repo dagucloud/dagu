@@ -48,8 +48,12 @@ func takeACPSession(flags map[string]any) (string, error) {
 // failed load ends the step without a fallback, so a conversation is never
 // replaced by a new one or moved to another agent.
 func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client *acpHarnessClient, init acp.InitializeResponse, directory string) (acp.SessionId, []acp.SessionConfigOption, error) {
+	servers, err := client.mcpServers(init)
+	if err != nil {
+		return "", nil, err
+	}
 	if client.load == "" {
-		session, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: directory, McpServers: []acp.McpServer{}})
+		session, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: directory, McpServers: servers})
 		if err != nil {
 			return "", nil, fmt.Errorf("new session (authenticate the adapter before running Dagu): %w", err)
 		}
@@ -65,7 +69,7 @@ func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client 
 	client.mu.Lock()
 	client.conn, client.session, client.loading = conn, client.load, true
 	client.mu.Unlock()
-	loaded, err := conn.LoadSession(ctx, acp.LoadSessionRequest{Cwd: directory, McpServers: []acp.McpServer{}, SessionId: client.load})
+	loaded, err := conn.LoadSession(ctx, acp.LoadSessionRequest{Cwd: directory, McpServers: servers, SessionId: client.load})
 	client.mu.Lock()
 	client.loading = false
 	client.mu.Unlock()
@@ -73,7 +77,7 @@ func openACPSession(ctx context.Context, conn *acp.ClientSideConnection, client 
 		if ctx.Err() != nil {
 			return "", nil, err
 		}
-		masked := masking.NewValueMasker(runSecrets(ctx)).MaskString(fmt.Sprintf("load session %q: %v", client.load, err))
+		masked := masking.NewValueMasker(client.maskedSecrets(runSecrets(ctx))).MaskString(fmt.Sprintf("load session %q: %v", client.load, err))
 		return "", nil, noFallbackError{errors.New(masked)}
 	}
 	return client.load, loaded.ConfigOptions, nil

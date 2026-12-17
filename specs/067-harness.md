@@ -309,6 +309,9 @@ The step fails before its first attempt starts when:
 
 - an attempt of the step, `fallback` entries included, runs a provider
   without an MCP adapter, or a remote ACP agent
+- an ACP agent of the step does not advertise HTTP MCP support
+  (`mcpCapabilities.http`) when its session starts, or ends its turn
+  without a request to the gateway with the secret of the attempt
 - the step runs in a container
 - an option of an attempt names a setting of the CLI's MCP servers or tool
   permissions. Dagu reads the options of the step, of each `fallback`
@@ -325,9 +328,9 @@ The step fails before its first attempt starts when:
 `dagu validate` checks the option values as written, and the step checks
 them again, with the prompt, after references resolve.
 
-In this version only the adapter of `claude` is implemented; `codex` and a
-local ACP agent come later, as Spec 095 [Status](095-mcp-servers.md#status)
-states. `dagu validate` makes these checks for each attempt whose provider
+In this version the adapters of `claude` and of a local ACP agent are
+implemented; `codex` comes later, as Spec 095
+[Status](095-mcp-servers.md#status) states. `dagu validate` makes these checks for each attempt whose provider
 is not a reference.
 
 An attempt whose CLI exits with 0 before the gateway accepted a request
@@ -644,8 +647,39 @@ code (143 for graceful termination, 137 for forced termination); timeouts report
 124. A local adapter that exits on its own after a failed turn keeps its exit code.
 Session updates report progress at most once per second during long turns.
 
-Client filesystem/terminal callbacks, local ACP adapters in containers, `session/resume`, interactive authentication, and MCP injection are not included. Remote
+Client filesystem/terminal callbacks, local ACP adapters in containers, `session/resume`, and interactive authentication are not included. MCP injection is limited to the gateway of `mcp_servers` ([MCP servers for a local ACP agent](#mcp-servers-for-a-local-acp-agent)). Remote
 steps ignore a DAG-level `container:`. Adapters authenticate beforehand.
+
+### MCP servers for a local ACP agent
+
+A `harness.run` or `agent.run` step with `mcp_servers` on a local ACP agent
+(stdio transport, outside a container, in a local run) gives the agent the
+MCP gateway of the attempt ([Spec 095](095-mcp-servers.md#mcp-gateway)).
+The step takes the same `with.mcp_servers` as for `claude`; nothing else is
+configured.
+
+- Each attempt starts a gateway with a secret of its own before the agent
+  starts, and the agent process gets `NO_PROXY` entries for the loopback
+  addresses. The gateway ends with the attempt.
+- `session/new` and `session/load` both carry one HTTP MCP server named
+  `dagu_gateway`, with the secret in an `Authorization: Bearer` header. A
+  step with no `mcp_servers` sends an empty list on both, so a loaded
+  session loses access that the step no longer names. The gateway
+  enforces the tool restrictions and approvals of the current step.
+- The agent must advertise `mcpCapabilities.http` in its `initialize`
+  response; otherwise the step fails with `gateway_unavailable`, with no
+  fallback attempt and no new or loaded session.
+- A permission request for a tool of the gateway is accepted, with its
+  `allow_once` option, whatever `acp_permission` says. A request counts
+  only when the agent names the server in the structured metadata of the
+  tool call, `toolCall._meta.claudeCode.mcpServer.name`, which
+  `claude-agent-acp` sends. Titles and tool names decide nothing. Every
+  other request keeps `acp_permission`.
+- A turn that ends without a request to the gateway with the secret of the
+  attempt, as when the agent ignored the server, fails the step with
+  `gateway_unavailable` and no fallback attempt.
+- A remote ACP agent and a step in a container are refused, as for `claude`.
+  A step on a worker is not supported yet.
 
 ### Verification
 
