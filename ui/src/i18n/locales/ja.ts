@@ -2361,8 +2361,6 @@ export const baseJapanese = {
   'Used for CI/CD pipeline': 'CI/CD パイプラインで使用',
   User: 'ユーザー',
   'User ID': 'ユーザー ID',
-  'User management features (create, edit, delete) require a':
-    'ユーザー管理機能（作成、編集、削除）には',
   'User owned': 'ユーザー所有',
   Username: 'ユーザー名',
   Users: 'ユーザー',
@@ -2705,8 +2703,6 @@ export const baseJapanese = {
   'Update “{name}”': '「{name}」を更新',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     '更新があります：v{current} → {latest} {guideLink} · {command} を実行して更新',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'ユーザー管理機能（作成・編集・削除）には{licenseLink}が必要です。すべての管理者がパスワードをリセットできます。',
   'Value is unavailable in this context':
     'このコンテキストでは値を利用できません',
   Viewer: '閲覧者',

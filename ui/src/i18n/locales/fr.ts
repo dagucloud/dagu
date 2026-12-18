@@ -2398,8 +2398,6 @@ export const baseFrench = {
   'Used for CI/CD pipeline': 'Pour le pipeline CI/CD',
   User: 'Utilisateur',
   'User ID': 'ID de l’utilisateur',
-  'User management features (create, edit, delete) require a':
-    'Les fonctionnalités de gestion des utilisateurs (création, modification, suppression) nécessitent une',
   'User owned': 'Utilisateur propriétaire',
   Username: 'Nom d’utilisateur',
   Users: 'Utilisateurs',
@@ -2751,8 +2749,6 @@ export const baseFrench = {
   'Update “{name}”': 'Mettre à jour «\u00a0{name}\u00a0»',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · Exécutez {command} pour mettre à jour',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'Les fonctionnalités de gestion des utilisateurs (création, modification, suppression) nécessitent une {licenseLink}. La réinitialisation du mot de passe est disponible pour tous les administrateurs.',
   'Value is unavailable in this context':
     'La valeur n’est pas disponible dans ce contexte',
   Viewer: 'Lecteur',

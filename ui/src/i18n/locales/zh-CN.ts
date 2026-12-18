@@ -2272,8 +2272,6 @@ export const baseChinese = {
   'Used for CI/CD pipeline': '用于 CI/CD 流水线',
   User: '用户',
   'User ID': '用户 ID',
-  'User management features (create, edit, delete) require a':
-    '用户管理功能（创建、编辑、删除）需要',
   'User owned': '用户所有',
   Username: '用户名',
   Users: '用户',
@@ -2606,8 +2604,6 @@ export const baseChinese = {
   'Update “{name}”': '更新“{name}”',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     '有可用更新：v{current} → {latest} {guideLink} · 运行 {command} 进行更新',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    '用户管理功能（创建、编辑、删除）需要{licenseLink}。所有管理员均可重置密码。',
   'Value is unavailable in this context': '该值在此上下文中不可用',
   Viewer: '查看者',
   'View artifacts for {name} {runId}': '查看 {name} {runId} 的制品',

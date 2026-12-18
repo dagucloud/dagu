@@ -2335,8 +2335,6 @@ export const baseEnglish = {
   'Used for CI/CD pipeline': 'Used for CI/CD pipeline',
   User: 'User',
   'User ID': 'User ID',
-  'User management features (create, edit, delete) require a':
-    'User management features (create, edit, delete) require a',
   'User owned': 'User owned',
   Username: 'Username',
   Users: 'Users',
@@ -2678,8 +2676,6 @@ export const baseEnglish = {
   'Update “{name}”': 'Update “{name}”',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     'Update available: v{current} → {latest} {guideLink} · Run {command} to update',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.',
   'Value is unavailable in this context':
     'Value is unavailable in this context',
   Viewer: 'Viewer',

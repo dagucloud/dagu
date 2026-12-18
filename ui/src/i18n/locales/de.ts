@@ -2365,8 +2365,6 @@ export const baseGerman = {
   'Used for CI/CD pipeline': 'Für CI/CD-Pipeline verwendet',
   User: 'Benutzer',
   'User ID': 'Benutzer-ID',
-  'User management features (create, edit, delete) require a':
-    'Benutzerverwaltung (anlegen, bearbeiten, löschen) braucht eine',
   'User owned': 'Benutzereigen',
   Username: 'Benutzername',
   Users: 'Benutzer',
@@ -2711,8 +2709,6 @@ export const baseGerman = {
   'Update “{name}”': '„{name}“ aktualisieren',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     'Update verfügbar: v{current} → {latest} {guideLink} · Zum Aktualisieren {command} ausführen',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'Benutzerverwaltung (anlegen, bearbeiten, löschen) braucht eine {licenseLink}. Passwort zurücksetzen ist für alle Admins möglich.',
   'Value is unavailable in this context': 'Wert ist hier nicht verfügbar',
   Viewer: 'Betrachter',
   'View artifacts for {name} {runId}': 'Artefakte von {name} {runId} ansehen',
