@@ -603,6 +603,7 @@ export const baseEnglish = {
   'Delete entry': 'Delete entry',
   'Delete incident connection': 'Delete incident connection',
   'Delete incident connection?': 'Delete incident connection?',
+  'Copy profile': 'Copy profile',
   'Delete profile': 'Delete profile',
   'Delete remote node': 'Delete remote node',
   'Delete request accepted': 'Delete request accepted',

@@ -618,6 +618,7 @@ export const baseGerman = {
   'Delete entry': 'Eintrag löschen',
   'Delete incident connection': 'Störungs-Verbindung löschen',
   'Delete incident connection?': 'Störungs-Verbindung löschen?',
+  'Copy profile': 'Profil kopieren',
   'Delete profile': 'Profil löschen',
   'Delete remote node': 'Entfernten Knoten löschen',
   'Delete request accepted': 'Löschanfrage angenommen',

@@ -27612,6 +27612,10 @@ components:
         protected:
           type: boolean
           default: false
+        copyFrom:
+          allOf:
+            - $ref: "#/components/schemas/RuntimeProfileName"
+          description: "Source profile whose status, variables, and secrets are copied. Source protection is preserved."
 
     UpdateRuntimeProfileRequest:
       type: object
