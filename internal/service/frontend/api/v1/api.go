@@ -1429,7 +1429,7 @@ var (
 	errRBACNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       api.ErrorCodeForbidden,
-		Message:    "User roles other than admin require a Dagu Pro license",
+		Message:    "Roles and access other than admin require a Dagu Pro license",
 	}
 	errAuditNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
@@ -1479,28 +1479,6 @@ func (a *API) RequireDAGAuthoring(ctx context.Context) error {
 func (a *API) requireUserManagement() error {
 	if a.authService == nil {
 		return errUserManagementDisabled
-	}
-	return nil
-}
-
-// requireLicensedAccess checks that, without an RBAC license, a user request
-// either leaves access as it is or makes the user an admin of every
-// workspace. A nil field leaves that part of access as it is.
-func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.ProjectGrants) error {
-	if a.licenseManager != nil && a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
-		return nil
-	}
-	if role == nil && access == nil && grants == nil {
-		return nil
-	}
-	if role == nil || *role != api.UserRoleAdmin {
-		return errRBACNotLicensed
-	}
-	if access != nil && !access.All {
-		return errRBACNotLicensed
-	}
-	if grants != nil && len(*grants) > 0 {
-		return errRBACNotLicensed
 	}
 	return nil
 }

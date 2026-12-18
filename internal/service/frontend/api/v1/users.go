@@ -121,6 +121,28 @@ func (a *API) oidcSyncEnabled(mapping config.OIDCRoleMapping) bool {
 		!mapping.SkipOrgRoleSync
 }
 
+// requireLicensedAccess checks that, without an RBAC license, a user request
+// either leaves access as it is or makes the user an admin of every
+// workspace. A nil field leaves that part of access as it is.
+func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.ProjectGrants) error {
+	if a.licenseManager != nil && a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
+		return nil
+	}
+	if role == nil && access == nil && grants == nil {
+		return nil
+	}
+	if role == nil || *role != api.UserRoleAdmin {
+		return errRBACNotLicensed
+	}
+	if access != nil && !access.All {
+		return errRBACNotLicensed
+	}
+	if grants != nil && len(*grants) > 0 {
+		return errRBACNotLicensed
+	}
+	return nil
+}
+
 // CreateUser creates a new user. Requires admin role.
 func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObject) (api.CreateUserResponseObject, error) {
 	if err := a.requireUserManagement(); err != nil {
