@@ -1383,10 +1383,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// A run bound to an inventory node reaches it as DAG-level ssh does.
 	if a.binding != nil && a.binding.connects {
-		cfg, err := a.binding.sshConfig(a.hostKeys)
-		if err == nil {
-			ctx, err = ssh.WithNodeConnection(ctx, cfg)
-		}
+		var err error
+		ctx, err = ssh.WithNodeConnection(ctx, a.binding.sshConfig(a.hostKeys))
 		if err != nil {
 			initErr = fmt.Errorf("failed to set up the connection to node %q: %w", a.binding.node.Name, err)
 			return initErr

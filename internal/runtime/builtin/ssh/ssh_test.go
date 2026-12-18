@@ -49,10 +49,9 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		config        map[string]any
-		expectedShell string
-		expectedArgs  []string
+		name            string
+		config          map[string]any
+		expectedCommand string
 	}{
 		{
 			name: "ShellFromConfig",
@@ -64,7 +63,7 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 				"strict_host_key": false,
 				"shell":           "/bin/bash",
 			},
-			expectedShell: "/bin/bash",
+			expectedCommand: "/bin/bash",
 		},
 		{
 			name: "ShellFromConfigWithArgs",
@@ -76,8 +75,22 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 				"strict_host_key": false,
 				"shell":           "/bin/bash -e",
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
+		},
+		{
+			// The remote shell reads shell as written; each shell_args item
+			// reaches it as one argument.
+			name: "ShellAsWrittenWithShellArgs",
+			config: map[string]any{
+				"user":            "testuser",
+				"ip":              "testip",
+				"port":            22,
+				"password":        "testpassword",
+				"strict_host_key": false,
+				"shell":           `~/bin/bash --rcfile '/opt/my rc'`,
+				"shell_args":      []any{"-o", "two words"},
+			},
+			expectedCommand: `~/bin/bash --rcfile '/opt/my rc' -o 'two words'`,
 		},
 		{
 			name: "NoShellInConfig",
@@ -88,7 +101,7 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 				"password":        "testpassword",
 				"strict_host_key": false,
 			},
-			expectedShell: "/bin/sh", // Fallback to POSIX shell when no shell configured
+			expectedCommand: "/bin/sh", // Fallback to POSIX shell when no shell configured
 		},
 	}
 
@@ -107,8 +120,7 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 
 			sshExec, ok := exec.(*sshExecutor)
 			require.True(t, ok)
-			assert.Equal(t, tt.expectedShell, sshExec.shell)
-			assert.Equal(t, tt.expectedArgs, sshExec.shellArgs)
+			assert.Equal(t, tt.expectedCommand, sshExec.buildShellCommand())
 		})
 	}
 }
@@ -156,8 +168,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 					},
 				},
 			},
-			expectedShell: "/bin/zsh",
-			expectedArgs:  []string{"-o", "pipefail"},
+			expectedShell: "/bin/zsh -o pipefail",
 		},
 		{
 			name: "StepShellFallbackWhenNoSSHConfigShell",

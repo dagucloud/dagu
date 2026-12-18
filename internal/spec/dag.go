@@ -3115,10 +3115,7 @@ func buildSSH(_ buildContext, d *dag) (*ir.SSHConfig, error) {
 		return nil, nil
 	}
 
-	shell, shellArgs, err := parseSSHShell(d.SSH.Shell)
-	if err != nil {
-		return nil, err
-	}
+	shell, shellArgs := parseSSHShell(d.SSH.Shell)
 	auth, err := ir.ParseSSHAuth("ssh", d.SSH.Key, d.SSH.Password, d.SSH.Passphrase)
 	if err != nil {
 		return nil, err
@@ -3142,26 +3139,15 @@ func buildSSH(_ buildContext, d *dag) (*ir.SSHConfig, error) {
 	}, nil
 }
 
-// parseSSHShell parses shell configuration from ShellValue.
-func parseSSHShell(shellVal types.ShellValue) (string, []string, error) {
-	if shellVal.IsZero() {
-		return "", nil, nil
-	}
-
+// parseSSHShell returns the remote shell and its arguments. A string is a
+// command line that the remote shell reads as written, so it is not split.
+// In a list, each item after the first is one argument.
+func parseSSHShell(shellVal types.ShellValue) (string, []string) {
 	command := strings.TrimSpace(shellVal.Command())
 	if command == "" {
-		return "", nil, nil
+		return "", nil
 	}
-
-	if shellVal.IsArray() {
-		return command, shellVal.Arguments(), nil
-	}
-
-	parsed, args, err := cmdutil.SplitCommand(command)
-	if err != nil {
-		return "", nil, ir.NewValidationError("ssh.shell", shellVal.Value(), fmt.Errorf("failed to parse shell command: %w", err))
-	}
-	return strings.TrimSpace(parsed), args, nil
+	return command, shellVal.Arguments()
 }
 
 // buildBastionConfig builds bastion configuration from spec.

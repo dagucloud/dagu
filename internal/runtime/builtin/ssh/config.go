@@ -6,13 +6,11 @@ package ssh
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sshconn"
 	"github.com/go-viper/mapstructure/v2"
@@ -70,11 +68,6 @@ func configFromMap(mapCfg map[string]any) (sshconn.Config, error) {
 		return sshconn.Config{}, fmt.Errorf("failed to decode ssh config: %w", err)
 	}
 
-	shell, shellArgs, err := parseShellConfig(def.Shell, def.ShellArgs)
-	if err != nil {
-		return sshconn.Config{}, fmt.Errorf("failed to parse shell config: %w", err)
-	}
-
 	timeout, err := parseTimeout(def.Timeout)
 	if err != nil {
 		return sshconn.Config{}, err
@@ -96,8 +89,8 @@ func configFromMap(mapCfg map[string]any) (sshconn.Config, error) {
 		SSHAuth:       auth,
 		StrictHostKey: def.StrictHostKey,
 		KnownHostFile: def.KnownHostFile,
-		Shell:         shell,
-		ShellArgs:     shellArgs,
+		Shell:         strings.TrimSpace(def.Shell),
+		ShellArgs:     def.ShellArgs,
 		Timeout:       timeout,
 		Bastion:       bastion,
 	}, nil
@@ -144,24 +137,6 @@ func coalesce(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func parseShellConfig(shell string, args []string) (string, []string, error) {
-	shell = strings.TrimSpace(shell)
-	if shell == "" {
-		return "", slices.Clone(args), nil
-	}
-
-	parsedShell, parsedArgs, err := cmdutil.SplitCommand(shell)
-	if err != nil {
-		return "", nil, err
-	}
-
-	allArgs := append(parsedArgs, args...)
-	if len(allArgs) == 0 {
-		return strings.TrimSpace(parsedShell), nil, nil
-	}
-	return strings.TrimSpace(parsedShell), allArgs, nil
 }
 
 func portValueSchema(description string) *jsonschema.Schema {

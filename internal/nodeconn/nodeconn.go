@@ -88,10 +88,7 @@ func (s *Service) test(ctx context.Context, nodes []inventory.ResolvedNode, node
 	if err != nil {
 		return sshconn.ConnectionTest{}, err
 	}
-	cfg, err := sshconn.NodeConfig(node, bastion, s.hostKeys)
-	if err != nil {
-		return sshconn.ConnectionTest{}, err
-	}
+	cfg := sshconn.NodeConfig(node, bastion, s.hostKeys)
 	values, err := secrets.resolve(ctx, sshconn.NodeSecretRefs(node, bastion))
 	if err != nil {
 		return sshconn.ConnectionTest{}, err
@@ -188,10 +185,7 @@ func (s *Service) readHostKey(ctx context.Context, nodes []inventory.ResolvedNod
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := sshconn.NodeConfig(node, bastion, s.hostKeys)
-	if err != nil {
-		return nil, err
-	}
+	cfg := sshconn.NodeConfig(node, bastion, s.hostKeys)
 	var values map[string]string
 	if bastion != nil {
 		if values, err = secrets.resolve(ctx, sshconn.NodeSecretRefs(*bastion, nil)); err != nil {

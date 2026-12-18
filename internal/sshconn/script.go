@@ -14,15 +14,14 @@ import (
 const DefaultShell = "/bin/sh"
 
 // ShellCommand returns the command that starts shell with args on the
-// server, which then reads its script from stdin. The server parses the
-// command with its own shell, so each word is quoted to keep the argument
-// boundaries that SplitCommand produced.
+// server, which then reads its script from stdin. shell is a command line in
+// the syntax of the server's shell, such as "bash -e", and is sent as written.
+// Each of args reaches the shell as one argument.
 func ShellCommand(shell string, args []string) string {
-	command := cmdutil.ShellQuote(shell)
 	if len(args) == 0 {
-		return command
+		return shell
 	}
-	return command + " " + cmdutil.ShellQuoteArgs(args)
+	return shell + " " + cmdutil.ShellQuoteArgs(args)
 }
 
 // Script wraps body in a function, so the shell reads the whole script before

@@ -115,9 +115,7 @@ func (n *nodeConnection) configWith(with map[string]any) (sshconn.Config, error)
 	}
 	switch {
 	case has("shell"):
-		if cfg.Shell, cfg.ShellArgs, err = parseShellConfig(def.Shell, def.ShellArgs); err != nil {
-			return sshconn.Config{}, fmt.Errorf("failed to parse shell config: %w", err)
-		}
+		cfg.Shell, cfg.ShellArgs = strings.TrimSpace(def.Shell), def.ShellArgs
 	case has("shell_args"):
 		// shell_args adds arguments to the node's shell.
 		cfg.ShellArgs = append(slices.Clone(cfg.ShellArgs), def.ShellArgs...)

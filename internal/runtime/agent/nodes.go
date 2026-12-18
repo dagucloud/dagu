@@ -219,7 +219,7 @@ func (b *nodeBinding) credentialRefs() []secretref.Ref {
 }
 
 // sshConfig returns the connection to the node, through its bastion.
-func (b *nodeBinding) sshConfig(trusted sshconn.TrustedHostKeys) (sshconn.Config, error) {
+func (b *nodeBinding) sshConfig(trusted sshconn.TrustedHostKeys) sshconn.Config {
 	return sshconn.NodeConfig(b.node, b.bastion, trusted)
 }
 
