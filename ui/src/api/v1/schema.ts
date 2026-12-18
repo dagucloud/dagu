@@ -8198,6 +8198,8 @@ export interface components {
             restartPolicy?: components["schemas"]["RestartPolicy"];
             /** @description Seconds the scheduler waits after a run ends before it starts the next one. Used with restartPolicy. */
             restartWaitSec?: number;
+            /** @description True when the DAG sets disabled: true, which refuses every new run; omitted otherwise */
+            disabled?: boolean;
             /** @description Human-readable description of the DAG's purpose and behavior */
             description?: string;
             /** @description List of parameter names that can be passed to DAG-runs created from this DAG */

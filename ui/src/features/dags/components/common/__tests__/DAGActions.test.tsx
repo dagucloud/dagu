@@ -409,6 +409,32 @@ describe('DAGActions', () => {
     ).toBeDisabled();
   });
 
+  // A DAG list row gets the list's DAG, which marks a disabled DAG too.
+  it('disables Start and Retry of a disabled DAG', () => {
+    const view = render(
+      <DAGActions
+        status={{
+          name: 'off-dag',
+          dagRunId: 'run-1',
+          status: Status.Failed,
+          statusLabel: StatusLabel.failed,
+          artifactsAvailable: false,
+          autoRetryCount: 0,
+          startedAt: '',
+          finishedAt: '',
+        }}
+        fileName="off-dag.yaml"
+        dag={{ name: 'off-dag', disabled: true }}
+        displayMode="full"
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    const queries = within(view.container);
+    expect(queries.getByRole('button', { name: 'Start' })).toBeDisabled();
+    expect(queries.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  });
+
   it('hides whole-run retry for child DAG runs', () => {
     const view = render(
       <DAGActions

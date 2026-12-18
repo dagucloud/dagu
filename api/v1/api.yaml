@@ -21202,6 +21202,9 @@ components:
         restartWaitSec:
           type: integer
           description: "Seconds the scheduler waits after a run ends before it starts the next one. Used with restartPolicy."
+        disabled:
+          type: boolean
+          description: "True when the DAG sets disabled: true, which refuses every new run; omitted otherwise"
         description:
           type: string
           description: "Human-readable description of the DAG's purpose and behavior"
