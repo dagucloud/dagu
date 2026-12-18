@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,6 +60,25 @@ func TestACPAgent(_ *testing.T) {
 	var promptID any
 	sid := "test-session"
 	model, configLog := "small", ""
+	// mcpURL and mcpAuth are the gateway that the session request named.
+	mcpURL, mcpAuth := "", ""
+	takeMCP := func(name string, params json.RawMessage) {
+		if !strings.HasPrefix(mode, "mcp") {
+			return
+		}
+		_ = os.WriteFile(name, params, 0o600)
+		var request struct {
+			McpServers []struct {
+				URL     string
+				Headers []struct{ Name, Value string }
+			}
+		}
+		_ = json.Unmarshal(params, &request)
+		if len(request.McpServers) > 0 {
+			mcpURL = request.McpServers[0].URL
+			mcpAuth = request.McpServers[0].Headers[0].Value
+		}
+	}
 	configOptions := func() []any {
 		options := []any{map[string]any{"type": "select", "id": "model", "name": "Model", "currentValue": model, "options": []any{
 			map[string]any{"value": "small", "name": "Small"}, map[string]any{"value": "big", "name": "Big"},
@@ -105,6 +125,9 @@ func TestACPAgent(_ *testing.T) {
 			if closeMode != "" {
 				caps["sessionCapabilities"] = map[string]any{"close": map[string]any{}}
 			}
+			if strings.HasPrefix(mode, "mcp") {
+				caps["mcpCapabilities"] = map[string]any{"http": mode != "mcp-nohttp"}
+			}
 			respond(map[string]any{"protocolVersion": version, "agentCapabilities": caps})
 		case "session/load":
 			var params struct {
@@ -118,6 +141,7 @@ func TestACPAgent(_ *testing.T) {
 			}
 			sid = params.SessionID
 			_ = os.WriteFile("loaded", []byte(sid), 0o600)
+			takeMCP("mcp-load.json", msg.Params)
 			if mode == "slow-load" {
 				_ = os.WriteFile("loading", nil, 0o600)
 				time.Sleep(time.Minute)
@@ -134,6 +158,7 @@ func TestACPAgent(_ *testing.T) {
 			if !filepath.IsAbs(params.Cwd) {
 				os.Exit(3)
 			}
+			takeMCP("mcp-new.json", msg.Params)
 			created := map[string]any{"sessionId": "test-session"}
 			if mode == "config" {
 				created["configOptions"] = configOptions()
@@ -156,6 +181,38 @@ func TestACPAgent(_ *testing.T) {
 			if mode == "wait" {
 				// Marks the turn as in flight for stop and deadline tests.
 				_ = os.WriteFile("prompted", nil, 0o600)
+				continue
+			}
+			if strings.HasPrefix(mode, "mcp") && mode != "mcp-ignore" && mode != "mcp-nohttp" && (mcpURL != "" || mode == "mcp-always") {
+				if mcpURL != "" {
+					request, _ := http.NewRequest(http.MethodPost, mcpURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+					request.Header.Set("Content-Type", "application/json")
+					request.Header.Set("Accept", "application/json, text/event-stream")
+					request.Header.Set("Authorization", mcpAuth)
+					if response, err := http.DefaultClient.Do(request); err == nil {
+						_ = os.WriteFile("mcp-status", []byte(response.Status), 0o600)
+						_ = response.Body.Close()
+					}
+				}
+				// The metadata that claude-agent-acp sends: the server of the
+				// tool and the source of its definition, "dynamic" for a server
+				// of the session request and "project" for one of .mcp.json.
+				server, source := "dagu_gateway", "dynamic"
+				switch mode {
+				case "mcp-spoof":
+					server = "other"
+				case "mcp-config":
+					source = "project"
+				}
+				send(map[string]any{"jsonrpc": "2.0", "id": "permission-1", "method": "session/request_permission", "params": map[string]any{
+					"sessionId": sid,
+					"toolCall": map[string]any{"toolCallId": "tool-1", "title": "mcp__dagu_gateway__docs__search",
+						"_meta": map[string]any{"claudeCode": map[string]any{"mcpServer": map[string]any{"name": server, "source": source}}}},
+					"options": []any{
+						map[string]any{"optionId": "once", "name": "Allow", "kind": "allow_once"},
+						map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+					},
+				}})
 				continue
 			}
 			if mode == "permission" {
@@ -240,6 +297,17 @@ func TestACPAgent(_ *testing.T) {
 				// Without a session/cancel, every answer must select an offered option.
 				if !strings.Contains(string(msg.Result), "selected") {
 					os.Exit(4)
+				}
+				if strings.HasPrefix(mode, "mcp") {
+					// The gateway tool gets allow_once; any other request is rejected.
+					want := "reject"
+					if mode == "mcp" {
+						want = "once"
+					}
+					if !strings.Contains(string(msg.Result), `"optionId":"`+want+`"`) {
+						os.Exit(5)
+					}
+					chunk("mcp-done")
 				}
 				finish("end_turn")
 			}

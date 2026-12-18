@@ -364,7 +364,7 @@ The error of `output_schema` names the step key `output_schema`.
 | `tools` | control of its built-in tools |
 | `skills` | a skill delivery |
 | `max_tool_iterations` | a turn limit |
-| `mcp_servers` | an MCP gateway |
+| `mcp_servers` | an MCP gateway (a driven provider with one, or an ACP agent that runs on this host) |
 | `session_config` | an ACP session |
 | `output_schema` | a schema input |
 | `connection`, `model`, `effort` | a model adapter |
@@ -390,7 +390,10 @@ on its own sign-in.
   `error` and the reason `turn_failed`. `with.session` continues an ACP session as
   [Spec 067](067-harness.md#session-continuation) states: only an ACP provider takes the key, a
   failed `session/load` fails the step with no new session, and a step that declares the output
-  `session_id` publishes the session ID of a successful turn.
+  `session_id` publishes the session ID of a successful turn. An ACP agent that runs on this
+  host takes `mcp_servers` as [Spec 067](067-harness.md#mcp-servers-for-a-local-acp-agent) states,
+  and a step that its agent ignores fails with the reason `gateway_unavailable`. Dagu then
+  accepts the permission requests for the tools of that gateway, and no other.
   `with.session_config` sets the session configuration options of an ACP agent before the prompt,
   for a new and a loaded session, as [Spec 067](067-harness.md#session-configuration) states for
   `harness.run`: a list of single-key maps from an option ID to a string value. An option or
