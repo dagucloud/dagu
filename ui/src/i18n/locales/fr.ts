@@ -51,8 +51,8 @@ export const baseFrench = {
     'Cette licence est configurée par une variable d’environnement (DAGU_LICENSE ou DAGU_LICENSE_KEY). Pour la désactiver, supprimez la variable d’environnement et redémarrez Dagu.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'La licence sera désactivée sur ce serveur. Les fonctionnalités payantes deviendront indisponibles. Les clés d’API existantes restent actives.',
-  'Password reset remains available to administrators.':
-    'Les administrateurs peuvent toujours réinitialiser les mots de passe.',
+  'Without a license, every user you add is an admin.':
+    'Sans licence, chaque utilisateur que vous ajoutez est administrateur.',
   'contact your administrator': 'contacter votre administrateur',
   'Artifact preview': 'Aperçu de l’artefact',
   'Task artifacts': 'Artefacts de la tâche',
@@ -2398,8 +2398,6 @@ export const baseFrench = {
   'Used for CI/CD pipeline': 'Pour le pipeline CI/CD',
   User: 'Utilisateur',
   'User ID': 'ID de l’utilisateur',
-  'User management features (create, edit, delete) require a':
-    'Les fonctionnalités de gestion des utilisateurs (création, modification, suppression) nécessitent une',
   'User owned': 'Utilisateur propriétaire',
   Username: 'Nom d’utilisateur',
   Users: 'Utilisateurs',
@@ -2751,8 +2749,6 @@ export const baseFrench = {
   'Update “{name}”': 'Mettre à jour «\u00a0{name}\u00a0»',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · Exécutez {command} pour mettre à jour',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'Les fonctionnalités de gestion des utilisateurs (création, modification, suppression) nécessitent une {licenseLink}. La réinitialisation du mot de passe est disponible pour tous les administrateurs.',
   'Value is unavailable in this context':
     'La valeur n’est pas disponible dans ce contexte',
   Viewer: 'Lecteur',
