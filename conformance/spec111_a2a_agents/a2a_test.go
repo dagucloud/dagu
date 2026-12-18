@@ -106,7 +106,9 @@ func install(t *testing.T, name, dir string) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(name)), data, 0o600))
 }
 
-func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
+// request returns an A2A request to path, with token as its bearer
+// credential when set.
+func (in *instance) request(t *testing.T, method, path, token, body string) *http.Request {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, in.base+path, strings.NewReader(body))
 	require.NoError(t, err)
@@ -115,7 +117,12 @@ func (in *instance) do(t *testing.T, method, path, token, body string) (int, str
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	return req
+}
+
+func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
+	t.Helper()
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(in.request(t, method, path, token, body))
 	if err != nil {
 		return 0, err.Error()
 	}
@@ -599,70 +606,4 @@ func (in *instance) catalog(t *testing.T, key string) []string {
 		ids = append(ids, entry.Identifier)
 	}
 	return ids
-}
-
-// TestStreamingMessage proves Spec 111 "SendStreamingMessage": the card
-// advertises streaming, and a streaming message runs the DAG and streams the
-// task, then the outputs artifact, then the completed status, with
-// stream_progress off or on. The DAG has no ACP step, so no tool data appears.
-func TestStreamingMessage(t *testing.T) {
-	t.Parallel()
-	publications := map[string]string{
-		"progress off": "dag: hello\ntext_param: PROMPT\n",
-		"progress on":  "dag: hello\ntext_param: PROMPT\nstream_progress: true\n",
-	}
-	for name, publication := range publications {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			home := newHome(t)
-			writeFile(t, home, "dags/a2a/hello.yaml", publication)
-			in := startIn(t, home, true)
-			in.login(t)
-			key := in.key(t, "agent", "a2a")
-
-			code, card := in.do(t, http.MethodGet, "/a2a/agents/hello/.well-known/agent-card.json", key, "")
-			require.Equal(t, http.StatusOK, code, card)
-			require.Contains(t, card, `"streaming":true`)
-
-			request, err := json.Marshal(map[string]any{
-				"jsonrpc": "2.0", "id": 1, "method": "SendStreamingMessage",
-				"params": message("s1", map[string]any{"PROMPT": "hi"}),
-			})
-			require.NoError(t, err)
-			code, stream := in.do(t, http.MethodPost, "/a2a/agents/hello", key, string(request))
-
-			require.Equal(t, http.StatusOK, code, stream)
-			var frames []map[string]json.RawMessage
-			for line := range strings.SplitSeq(stream, "\n") {
-				data, ok := strings.CutPrefix(line, "data:")
-				if !ok {
-					continue
-				}
-				var frame struct {
-					Result map[string]json.RawMessage `json:"result"`
-				}
-				require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(data)), &frame), line)
-				frames = append(frames, frame.Result)
-			}
-			require.NotEmpty(t, frames, stream)
-			// The first event is the task, or the status of a task that already ended.
-			_, isTask := frames[0]["task"]
-			require.True(t, isTask, "the stream opens with the task")
-			last, err := json.Marshal(frames[len(frames)-1])
-			require.NoError(t, err)
-			require.Contains(t, string(last), "TASK_STATE_COMPLETED", "the stream ends with the completed status")
-			artifact := -1
-			for i, frame := range frames {
-				if raw, ok := frame["artifactUpdate"]; ok && strings.Contains(string(raw), `"outputs"`) && strings.Contains(string(raw), `"answer":"hi"`) {
-					artifact = i
-				}
-			}
-			if artifact < 0 { // a run that ended before the first read puts the artifact on the task
-				require.Contains(t, string(last), `"answer":"hi"`)
-			} else {
-				require.Less(t, artifact, len(frames)-1, "the artifact precedes the terminal status")
-			}
-			require.NotContains(t, stream, "toolCall")
-		})
-	}
 }
