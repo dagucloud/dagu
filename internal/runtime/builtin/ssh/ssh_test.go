@@ -402,18 +402,16 @@ func TestSSHExecutor_ResolveShell_Fallback(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		step          ir.Step
-		client        *sshconn.Client
-		expectedShell string
-		expectedArgs  []string
+		name            string
+		step            ir.Step
+		client          *sshconn.Client
+		expectedCommand string
 	}{
 		{
-			name:          "FallbackToSh",
-			step:          ir.Step{},
-			client:        &sshconn.Client{},
-			expectedShell: "/bin/sh",
-			expectedArgs:  nil,
+			name:            "FallbackToSh",
+			step:            ir.Step{},
+			client:          &sshconn.Client{},
+			expectedCommand: "/bin/sh",
 		},
 		{
 			name: "ClientShellTakesPriority",
@@ -422,23 +420,19 @@ func TestSSHExecutor_ResolveShell_Fallback(t *testing.T) {
 				Shell:     "/bin/bash",
 				ShellArgs: []string{"-e"},
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
 		},
 		{
-			name:          "StepShellWhenNoClient",
-			step:          ir.Step{Shell: "/bin/zsh", ShellArgs: []string{"-x"}},
-			client:        &sshconn.Client{},
-			expectedShell: "/bin/zsh",
-			expectedArgs:  []string{"-x"},
+			name:            "StepShellWhenNoClient",
+			step:            ir.Step{Shell: "/bin/zsh", ShellArgs: []string{"-x"}},
+			client:          &sshconn.Client{},
+			expectedCommand: "/bin/zsh -x",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			shell, args := resolveShell(tt.step, tt.client)
-			assert.Equal(t, tt.expectedShell, shell)
-			assert.Equal(t, tt.expectedArgs, args)
+			assert.Equal(t, tt.expectedCommand, sshconn.ShellCommand(resolveShell(tt.step, tt.client)))
 		})
 	}
 }
