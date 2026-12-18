@@ -118,6 +118,7 @@ func (a *API) CreateRuntimeProfile(ctx context.Context, request api.CreateRuntim
 	if request.Body == nil {
 		return api.CreateRuntimeProfile400JSONResponse(runtimeProfileBadRequest("Request body is required")), nil
 	}
+	description := valueOf(request.Body.Description)
 	protected := valueOf(request.Body.Protected)
 	if protected {
 		if err := a.requireAdmin(ctx); err != nil {
@@ -125,11 +126,27 @@ func (a *API) CreateRuntimeProfile(ctx context.Context, request api.CreateRuntim
 		}
 	}
 
+	var source *profilepkg.Profile
+	if request.Body.CopyFrom != nil {
+		var err error
+		source, err = a.getRuntimeProfileForManage(ctx, string(*request.Body.CopyFrom))
+		if errors.Is(err, profilepkg.ErrNotFound) || errors.Is(err, profilepkg.ErrInvalidName) {
+			return api.CreateRuntimeProfile400JSONResponse(runtimeProfileBadRequest("Invalid source profile")), nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		protected = protected || source.Protected
+		if request.Body.Description == nil {
+			description = source.Description
+		}
+	}
+
 	now := time.Now().UTC()
 	actor := currentActorID(ctx)
 	item, err := profilepkg.New(profilepkg.CreateInput{
 		Name:        strings.TrimSpace(request.Body.Name),
-		Description: valueOf(request.Body.Description),
+		Description: description,
 		Protected:   protected,
 		CreatedBy:   actor,
 	}, now)
@@ -137,7 +154,12 @@ func (a *API) CreateRuntimeProfile(ctx context.Context, request api.CreateRuntim
 		return api.CreateRuntimeProfile400JSONResponse(runtimeProfileBadRequest(err.Error())), nil
 	}
 
-	if err := a.profileStore.Create(ctx, item); err != nil {
+	if source != nil {
+		err = profilepkg.NewManager(a.profileStore, a.secretStore).Copy(ctx, item, source)
+	} else {
+		err = a.profileStore.Create(ctx, item)
+	}
+	if err != nil {
 		if errors.Is(err, profilepkg.ErrAlreadyExists) {
 			return api.CreateRuntimeProfile409JSONResponse(runtimeProfileConflict("Runtime profile already exists")), nil
 		}

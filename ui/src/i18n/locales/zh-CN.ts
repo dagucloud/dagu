@@ -594,6 +594,7 @@ export const baseChinese = {
   'Delete entry': '删除条目',
   'Delete incident connection': '删除事件连接',
   'Delete incident connection?': '删除事件连接？',
+  'Copy profile': '复制配置文件',
   'Delete profile': '删除配置文件',
   'Delete remote node': '删除远程节点',
   'Delete request accepted': '删除请求已接受',

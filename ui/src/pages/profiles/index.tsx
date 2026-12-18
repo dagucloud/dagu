@@ -65,6 +65,7 @@ import {
   Building2,
   Globe2,
   KeyRound,
+  Copy,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -381,6 +382,7 @@ export default function ProfilesPage(): React.ReactNode {
 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [copyingProfile, setCopyingProfile] = useState(false);
   const [profileFormOpen, setProfileFormOpen] = useState(false);
   const [editingProfile, setEditingProfile] =
     useState<RuntimeProfileResponse | null>(null);
@@ -1110,6 +1112,16 @@ export default function ProfilesPage(): React.ReactNode {
                                   <I18nText text={'Edit'} />
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
+                                  onClick={() => {
+                                    setEditingProfile(profile);
+                                    setCopyingProfile(true);
+                                    setProfileFormOpen(true);
+                                  }}
+                                >
+                                  <Copy className="mr-2 h-4 w-4" />
+                                  <I18nText text={'Copy profile'} />
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
                                   onClick={() => toggleStatus(profile)}
                                 >
                                   <Power className="mr-2 h-4 w-4" />
@@ -1154,16 +1166,19 @@ export default function ProfilesPage(): React.ReactNode {
       <ProfileFormDialog
         open={profileFormOpen}
         profile={editingProfile}
+        copying={copyingProfile}
         remoteNode={remoteNode}
         canSetProtected={canManageProtectedProfiles}
         onClose={() => {
           setProfileFormOpen(false);
+          setCopyingProfile(false);
           setEditingProfile(null);
         }}
         onSaved={(message) => {
           setSuccess(message);
           setError(null);
           setProfileFormOpen(false);
+          setCopyingProfile(false);
           setEditingProfile(null);
           reload();
         }}
@@ -1399,6 +1414,7 @@ function ProfileEntriesCell({
 function ProfileFormDialog({
   open,
   profile,
+  copying,
   remoteNode,
   canSetProtected,
   onClose,
@@ -1406,13 +1422,14 @@ function ProfileFormDialog({
 }: {
   open: boolean;
   profile: RuntimeProfileResponse | null;
+  copying: boolean;
   remoteNode: string;
   canSetProtected: boolean;
   onClose: () => void;
   onSaved: (message: string) => void;
 }): React.ReactElement {
   const client = useClient();
-  const isEditing = !!profile;
+  const isEditing = !!profile && !copying;
   const [form, setForm] = useState<ProfileFormState>(() =>
     initialProfileForm()
   );
@@ -1425,9 +1442,10 @@ function ProfileFormDialog({
       setError(null);
       return;
     }
-    setForm(profile ? formFromProfile(profile) : initialProfileForm());
+    const initial = profile ? formFromProfile(profile) : initialProfileForm();
+    setForm(copying ? { ...initial, name: '' } : initial);
     setError(null);
-  }, [open, profile]);
+  }, [open, profile, copying]);
 
   async function handleSubmit(event: React.FormEvent): Promise<void> {
     event.preventDefault();
@@ -1462,6 +1480,7 @@ function ProfileFormDialog({
           params: { query: { remoteNode } },
           body: {
             name: form.name.trim(),
+            copyFrom: copying ? profile?.name : undefined,
             description: form.description,
             protected: form.protected,
           },
@@ -1484,7 +1503,9 @@ function ProfileFormDialog({
         <form onSubmit={(event) => void handleSubmit(event)}>
           <DialogHeader>
             <DialogTitle>
-              {isEditing ? (
+              {copying ? (
+                <I18nText text={'Copy profile'} />
+              ) : isEditing ? (
                 <I18nText text={'Edit profile'} />
               ) : (
                 <I18nText text={'Add profile'} />
@@ -1540,7 +1561,9 @@ function ProfileFormDialog({
               <Checkbox
                 id="profile-protected"
                 checked={form.protected}
-                disabled={isSaving || !canSetProtected}
+                disabled={
+                  isSaving || !canSetProtected || (copying && !!profile?.protected)
+                }
                 onCheckedChange={(checked) =>
                   setForm((prev) => ({ ...prev, protected: checked === true }))
                 }

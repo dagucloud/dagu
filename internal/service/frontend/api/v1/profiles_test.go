@@ -372,6 +372,36 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultsAuthorizeBeforeWorkspaceLookup(t *t
 		WithBearerToken(viewerToken).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
+func TestRuntimeProfilesAPI_CopyProtected(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	adminToken := getAdminToken(t, server)
+	managerToken := createRuntimeProfileUserToken(
+		t, server, adminToken, "copy-manager", "managerpass1", apigen.UserRoleManager,
+	)
+	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
+		Name:        "prod",
+		Description: new("Production profile"),
+		Protected:   new(true),
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+
+	request := apigen.CreateRuntimeProfileJSONRequestBody{
+		Name:      "staging",
+		CopyFrom:  new("prod"),
+		Protected: new(false),
+	}
+	server.Client().Post("/api/v1/profiles", request).
+		WithBearerToken(managerToken).ExpectStatus(http.StatusForbidden).Send(t)
+	response := server.Client().Post("/api/v1/profiles", request).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	var copied apigen.RuntimeProfileResponse
+	response.Unmarshal(t, &copied)
+	assert.True(t, copied.Protected)
+	assert.Equal(t, new("Production profile"), copied.Description)
+	server.Client().Post("/api/v1/profiles", request).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusConflict).Send(t)
+}
+
 func TestRuntimeProfilesAPI_ProtectedProfileUseRequiresAdmin(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)

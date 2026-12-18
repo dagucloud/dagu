@@ -11648,6 +11648,8 @@ export interface components {
             description?: string;
             /** @default false */
             protected: boolean;
+            /** @description Source profile whose status, variables, and secrets are copied. Source protection is preserved. */
+            copyFrom?: components["schemas"]["RuntimeProfileName"];
         };
         UpdateRuntimeProfileRequest: {
             description?: string;
