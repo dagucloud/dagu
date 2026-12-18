@@ -487,6 +487,99 @@ func TestService_DeleteUser_CannotDeleteSelf(t *testing.T) {
 	}
 }
 
+// The last enabled admin cannot be deleted, disabled, or demoted, even by a
+// caller that is not that admin, such as an admin API key. A disabled admin
+// does not count.
+func TestService_KeepsLastAdmin(t *testing.T) {
+	t.Parallel()
+	svc, cleanup := setupTestService(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	admin, err := svc.CreateUser(ctx, CreateUserInput{Username: "admin", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+	former, err := svc.CreateUser(ctx, CreateUserInput{Username: "former", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+	_, err = svc.UpdateUser(ctx, former.ID, UpdateUserInput{IsDisabled: new(true)})
+	require.NoError(t, err)
+
+	viewer := auth.RoleViewer
+	removals := map[string]func() error{
+		"delete": func() error { return svc.DeleteUser(ctx, admin.ID, "api-key") },
+		"disable": func() error {
+			_, err := svc.UpdateUser(ctx, admin.ID, UpdateUserInput{IsDisabled: new(true)})
+			return err
+		},
+		"demote": func() error {
+			_, err := svc.UpdateUser(ctx, admin.ID, UpdateUserInput{Role: &viewer})
+			return err
+		},
+	}
+	for name, remove := range removals {
+		require.ErrorIs(t, remove(), ErrLastAdmin, name)
+	}
+	kept, err := svc.GetUser(ctx, admin.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, kept.Role)
+	assert.False(t, kept.IsDisabled)
+
+	// With another enabled admin, the same removal succeeds.
+	_, err = svc.UpdateUser(ctx, former.ID, UpdateUserInput{IsDisabled: new(false)})
+	require.NoError(t, err)
+	require.NoError(t, svc.DeleteUser(ctx, admin.ID, "api-key"))
+}
+
+// pauseBeforeDeleteUserStore holds the first Delete until resume closes.
+type pauseBeforeDeleteUserStore struct {
+	auth.UserStore
+	reached chan struct{}
+	resume  chan struct{}
+	once    sync.Once
+}
+
+func (s *pauseBeforeDeleteUserStore) Delete(ctx context.Context, id string) error {
+	s.once.Do(func() {
+		close(s.reached)
+		<-s.resume
+	})
+	return s.UserStore.Delete(ctx, id)
+}
+
+// Two admins removing each other at once leave one of them: the second
+// removal waits until the first is written, then finds no other admin.
+func TestService_SerializesAdminRemoval(t *testing.T) {
+	t.Parallel()
+	base, err := persiststore.NewUserStore(testutil.NewMemoryBackend().Collection("users"))
+	require.NoError(t, err)
+	store := &pauseBeforeDeleteUserStore{UserStore: base, reached: make(chan struct{}), resume: make(chan struct{})}
+	svc := New(store, Config{TokenSecret: mustTokenSecret("test-secret-key-for-jwt-signing"), TokenTTL: time.Hour, BcryptCost: 4})
+	ctx := context.Background()
+
+	alice, err := svc.CreateUser(ctx, CreateUserInput{Username: "alice", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+	bob, err := svc.CreateUser(ctx, CreateUserInput{Username: "bob", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+
+	deleted := make(chan error, 1)
+	go func() { deleted <- svc.DeleteUser(ctx, bob.ID, alice.ID) }()
+	<-store.reached
+
+	disabled := make(chan error, 1)
+	go func() {
+		_, err := svc.UpdateUser(ctx, alice.ID, UpdateUserInput{IsDisabled: new(true)})
+		disabled <- err
+	}()
+	select {
+	case err := <-disabled:
+		t.Fatalf("disable finished while the delete was being written: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(store.resume)
+	require.NoError(t, <-deleted)
+	require.ErrorIs(t, <-disabled, ErrLastAdmin)
+}
+
 func TestService_UpdateUser(t *testing.T) {
 	t.Parallel()
 

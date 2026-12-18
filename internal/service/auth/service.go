@@ -20,6 +20,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -35,6 +36,7 @@ var (
 	ErrWeakPassword                      = errors.New("password does not meet requirements")
 	ErrExternalAuthPasswordManagement    = errors.New("passwords for externally authenticated users are managed by their authentication provider")
 	ErrCannotDeleteSelf                  = errors.New("cannot delete your own account")
+	ErrLastAdmin                         = errors.New("at least one enabled admin must remain")
 	ErrInvalidAPIKey                     = errors.New("invalid API key")
 	ErrAPIKeyNotConfigured               = errors.New("API key management is not configured")
 	ErrInvalidCreatorID                  = errors.New("creator ID is required")
@@ -114,7 +116,10 @@ type Service struct {
 	serviceAccountStore auth.ServiceAccountStore
 	webhookStore        auth.WebhookStore
 	config              Config
-	apiKeyMigrationMu   sync.Mutex
+	// userLock serializes the user changes that can take away an enabled
+	// admin, so a check across every user and its write do not interleave.
+	userLock          persis.Lock
+	apiKeyMigrationMu sync.Mutex
 	// now gives the time that key expiry is checked against.
 	now func() time.Time
 }
@@ -138,6 +143,15 @@ func WithWebhookStore(store auth.WebhookStore) Option {
 	}
 }
 
+// WithUserLock sets the lock that serializes user changes across every
+// server sharing the user store. Without it, they are serialized only within
+// this service.
+func WithUserLock(lock persis.Lock) Option {
+	return func(s *Service) {
+		s.userLock = lock
+	}
+}
+
 // New creates a new auth service using the provided user store and configuration.
 // If TokenTTL or BcryptCost are not set (<= 0) they are replaced with package defaults.
 func New(store auth.UserStore, config Config, opts ...Option) *Service {
@@ -153,14 +167,26 @@ func New(store auth.UserStore, config Config, opts ...Option) *Service {
 		}
 	}
 	svc := &Service{
-		store:  store,
-		config: config,
-		now:    time.Now,
+		store:    store,
+		config:   config,
+		userLock: &localLock{},
+		now:      time.Now,
 	}
 	for _, opt := range opts {
 		opt(svc)
 	}
 	return svc
+}
+
+// localLock serializes holders within one process.
+type localLock struct {
+	mu sync.Mutex
+}
+
+func (l *localLock) Do(_ context.Context, fn func(held func() error) error) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return fn(func() error { return nil })
 }
 
 // dummyHash is a valid bcrypt hash used for timing attack prevention.
@@ -382,8 +408,25 @@ type UpdateUserInput struct {
 	IsDisabled    *bool
 }
 
-// UpdateUser updates an existing user.
+// UpdateUser updates an existing user. It returns [ErrLastAdmin] when the
+// change would leave no enabled admin.
 func (s *Service) UpdateUser(ctx context.Context, id string, input UpdateUserInput) (*auth.User, error) {
+	// Only a role or status change can take away an admin.
+	if input.Role == nil && input.IsDisabled == nil {
+		return s.updateUser(ctx, id, input, func() error { return nil })
+	}
+	var user *auth.User
+	err := s.userLock.Do(ctx, func(held func() error) error {
+		var err error
+		user, err = s.updateUser(ctx, id, input, held)
+		return err
+	})
+	return user, err
+}
+
+// updateUser applies input to the user with id, calling beforeWrite right
+// before the write.
+func (s *Service) updateUser(ctx context.Context, id string, input UpdateUserInput, beforeWrite func() error) (*auth.User, error) {
 	user, err := s.store.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -439,21 +482,65 @@ func (s *Service) UpdateUser(ctx context.Context, id string, input UpdateUserInp
 		patch.PasswordHash = &hash
 	}
 
+	effectiveDisabled := user.IsDisabled
 	if input.IsDisabled != nil {
 		disabled := *input.IsDisabled
 		patch.IsDisabled = &disabled
+		effectiveDisabled = disabled
 	}
 
+	if isEnabledAdmin(user) && (!effectiveRole.IsAdmin() || effectiveDisabled) {
+		if err := s.requireOtherAdmin(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	if err := beforeWrite(); err != nil {
+		return nil, err
+	}
 	return s.store.Patch(ctx, id, patch)
 }
 
 // DeleteUser deletes a user by ID.
-// The currentUserID prevents users from deleting themselves.
+// The currentUserID prevents users from deleting themselves. It returns
+// [ErrLastAdmin] when the user is the last enabled admin.
 func (s *Service) DeleteUser(ctx context.Context, id string, currentUserID string) error {
 	if id == currentUserID {
 		return ErrCannotDeleteSelf
 	}
-	return s.store.Delete(ctx, id)
+	return s.userLock.Do(ctx, func(held func() error) error {
+		user, err := s.store.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if isEnabledAdmin(user) {
+			if err := s.requireOtherAdmin(ctx, id); err != nil {
+				return err
+			}
+		}
+		if err := held(); err != nil {
+			return err
+		}
+		return s.store.Delete(ctx, id)
+	})
+}
+
+func isEnabledAdmin(user *auth.User) bool {
+	return user.Role.IsAdmin() && !user.IsDisabled
+}
+
+// requireOtherAdmin returns [ErrLastAdmin] unless an enabled admin other
+// than the user with id exists.
+func (s *Service) requireOtherAdmin(ctx context.Context, id string) error {
+	users, err := s.store.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, user := range users {
+		if user.ID != id && isEnabledAdmin(user) {
+			return nil
+		}
+	}
+	return ErrLastAdmin
 }
 
 // ChangePassword changes a user's password after verifying the old password.
