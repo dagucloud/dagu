@@ -309,6 +309,55 @@ func TestEnqueueRefusesADisabledDAG(t *testing.T) {
 	assert.Empty(t, items)
 }
 
+// A local DAG is never disabled by itself, even when the base config disables
+// DAGs: its queued run keeps a definition the queue does not take for
+// disabled, though it is reloaded from its own document with that base config.
+func TestEnqueueKeepsALocalDAGEnabled(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
+		cfg.Queues.Enabled = true
+	}))
+	require.NotEmpty(t, th.Config.Paths.BaseConfig)
+	require.NoError(t, os.WriteFile(th.Config.Paths.BaseConfig, []byte("disabled: true\n"), 0o600))
+	parent := &ir.DAG{
+		Name: "parent",
+		LocalDAGs: map[string]*ir.DAG{
+			"child": {
+				Name:     "child",
+				YamlData: []byte("name: child\nsteps:\n  - name: step\n    run: echo child\n"),
+				Steps:    []ir.Step{{Name: "step", ExecutorConfig: ir.ExecutorConfig{Type: "noop"}}},
+			},
+		},
+	}
+	root := ir.NewDAGRunRef(parent.Name, "parent-run")
+	ctx := runtime.NewContext(
+		th.Context,
+		parent,
+		root.ID,
+		filepath.Join(th.Config.Paths.LogDir, "parent.log"),
+		runtime.WithRootDAGRun(root),
+		runtime.WithDAGRunLogDir(th.Config.Paths.LogDir),
+		runtime.WithDAGRunArtifactDir(th.Config.Paths.ArtifactDir),
+	)
+	ctx = withEnqueuer(ctx, th.DAGRunRepository, th.QueueStore, th.Config)
+
+	execImpl, err := executor.NewExecutor(ctx, ir.Step{
+		Name:           "enqueue-child",
+		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeDAGEnqueue},
+		SubDAG:         &ir.SubDAG{Name: "child"},
+	})
+	require.NoError(t, err)
+	execImpl.(executor.DAGExecutor).SetParams(executor.RunParams{RunID: "child-run"})
+
+	require.NoError(t, execImpl.Run(ctx))
+	attempt, err := th.DAGRunRepository.FindAttempt(ctx, ir.NewDAGRunRef("child", "child-run"))
+	require.NoError(t, err)
+	child, err := attempt.ReadDAG(ctx)
+	require.NoError(t, err)
+	assert.False(t, child.Disabled)
+}
+
 func TestEnqueueExecutorParallelHonorsMaxConcurrent(t *testing.T) {
 	t.Parallel()
 
