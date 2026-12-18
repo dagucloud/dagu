@@ -320,6 +320,8 @@ describe('UsersPage', () => {
             authProvider: UserAuthProvider.builtin,
           }),
         ],
+        managedRoleProviders: [],
+        managedWorkspaceAccessProviders: [],
       },
       { features: [] }
     );
