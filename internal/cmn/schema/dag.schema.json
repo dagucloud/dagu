@@ -216,7 +216,7 @@
     "disabled": {
       "type": "boolean",
       "default": false,
-      "description": "When true, the DAG gets no new run: not from its schedule, a retry, a backfill, the API, the UI, a webhook, the CLI, or a parent DAG, whose step that calls it fails. Queued runs are aborted when their turn comes; runs already in progress finish, and its stop schedule does not stop them, as for a suspended DAG. A DAG sets false to override true in the base config."
+      "description": "When true, the DAG gets no new run: not from its schedule, a retry, a backfill, the API, the UI, a webhook, the CLI, or a parent DAG, whose step that calls it fails. Queued runs are aborted when their turn comes; runs already in progress keep running until they end or its stop schedule stops them. A DAG sets false to override true in the base config."
     },
     "catchup_window": {
       "type": "string",
