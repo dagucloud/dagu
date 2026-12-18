@@ -529,8 +529,9 @@ func dateRange(now time.Time, args []string) bool {
 	start := from.resolve(now, time.January, 1)
 	// The end day is included whole, through the last day of its month
 	// when only the month is named.
-	end := to.resolve(now, time.December, 0).AddDate(0, 0, 1)
-	if !start.After(end) {
+	endDay := to.resolve(now, time.December, 0)
+	end := endDay.AddDate(0, 0, 1)
+	if !start.After(endDay) {
 		return !now.Before(start) && now.Before(end)
 	}
 	return !now.Before(start) || now.Before(end)
