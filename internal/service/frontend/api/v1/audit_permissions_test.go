@@ -167,9 +167,16 @@ func TestCommunityMode_ManageAdminUsers(t *testing.T) {
 		server.Client().Post("/api/v1/users", request).
 			WithBearerToken(adminToken).ExpectStatus(http.StatusForbidden).Send(t)
 	}
+	// Access that is not admin everywhere, including a widening that keeps
+	// the role, is refused.
 	operator := api.UserRoleOperator
-	server.Client().Patch(userPath, api.UpdateUserRequest{Role: &operator}).
-		WithBearerToken(adminToken).ExpectStatus(http.StatusForbidden).Send(t)
+	for _, request := range []api.UpdateUserRequest{
+		{Role: &operator},
+		{WorkspaceAccess: &api.WorkspaceAccess{All: true}},
+	} {
+		server.Client().Patch(userPath, request).
+			WithBearerToken(adminToken).ExpectStatus(http.StatusForbidden).Send(t)
+	}
 
 	username, disabled := "alice-renamed", true
 	server.Client().Patch(userPath, api.UpdateUserRequest{Username: &username, IsDisabled: &disabled}).

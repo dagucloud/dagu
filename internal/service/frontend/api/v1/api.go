@@ -1483,14 +1483,17 @@ func (a *API) requireUserManagement() error {
 	return nil
 }
 
-// requireLicensedAccess checks that a user request asking for any access
-// other than admin of every workspace comes with an RBAC license. A nil
-// field asks for nothing.
+// requireLicensedAccess checks that, without an RBAC license, a user request
+// either leaves access as it is or makes the user an admin of every
+// workspace. A nil field leaves that part of access as it is.
 func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.ProjectGrants) error {
 	if a.licenseManager != nil && a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
 		return nil
 	}
-	if role != nil && *role != api.UserRoleAdmin {
+	if role == nil && access == nil && grants == nil {
+		return nil
+	}
+	if role == nil || *role != api.UserRoleAdmin {
 		return errRBACNotLicensed
 	}
 	if access != nil && !access.All {
