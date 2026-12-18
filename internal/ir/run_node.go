@@ -129,6 +129,9 @@ type Node struct {
 	// SkippedByNodeList marks a step with nodes that the run's node list left
 	// with no node. Like SkippedByRetry, it does not block later steps.
 	SkippedByNodeList bool `json:"skippedByNodeList,omitempty"`
+	// NotRoutedBy names the routers that did not route the skipped step
+	// (Spec 040).
+	NotRoutedBy []string `json:"notRoutedBy,omitempty"`
 	// RetryNodeRunsDir is the directory of the node run records whose nodes
 	// a retry of this step with nodes keeps: those of the step's latest
 	// attempt that recorded its nodes (RFC 013 §Retry).
