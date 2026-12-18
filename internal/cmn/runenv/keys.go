@@ -43,6 +43,10 @@ const (
 	// EnvKeyDAGWaitingSteps holds comma-separated step names that require manual action.
 	EnvKeyDAGWaitingSteps = "DAG_WAITING_STEPS"
 
+	// EnvKeyDAGFailedSteps holds comma-separated names of the steps that failed,
+	// for the lifecycle handlers that run after the steps.
+	EnvKeyDAGFailedSteps = "DAG_FAILED_STEPS"
+
 	// EnvKeyDAGParamsJSON exposes the resolved parameters encoded as JSON.
 	// When params were provided as JSON, the original payload is preserved.
 	EnvKeyDAGParamsJSON = "DAG_PARAMS_JSON"
@@ -173,6 +177,7 @@ var nonTransferableExtraNames = []string{
 	EnvKeyPWD,
 	EnvKeyDAGUOutputFile,
 	EnvKeyDAGWaitingSteps,
+	EnvKeyDAGFailedSteps,
 	EnvKeyDAGDefinitionID,
 	EnvKeyParallelItem,
 }
