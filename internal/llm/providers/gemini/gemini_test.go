@@ -794,3 +794,25 @@ func TestStreamResponse_PrematureEOF(t *testing.T) {
 	require.NotNil(t, got[1].Usage)
 	assert.Equal(t, 10, got[1].Usage.PromptTokens)
 }
+
+func TestStreamResponse_PromptBlocked(t *testing.T) {
+	t.Parallel()
+
+	stream := `data: {"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}` + "\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var got []llm.StreamEvent
+	for event := range events {
+		got = append(got, event)
+	}
+
+	require.Len(t, got, 1)
+	assert.True(t, got[0].Done)
+	require.ErrorContains(t, got[0].Error, "blocked: SAFETY")
+	assert.False(t, llm.IsRetryable(got[0].Error))
+	require.NotNil(t, got[0].Usage)
+	assert.Equal(t, 12, got[0].Usage.PromptTokens)
+}
