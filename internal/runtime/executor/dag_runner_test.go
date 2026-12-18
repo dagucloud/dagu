@@ -402,6 +402,31 @@ func TestSubDAGExecutor_DisabledChild(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// The child of a node step runs within the run of its DAG, which was already
+// admitted. It starts even when that DAG reads as disabled, as a local DAG
+// does in its own child run under a base config that sets disabled: true.
+func TestNodeStepExecutor_DisabledRunDAG(t *testing.T) {
+	t.Parallel()
+
+	dagCtx := runctx.Context{
+		DAG: &ir.DAG{Name: "deploy", Disabled: true, Steps: []ir.Step{{
+			Name:     "restart",
+			Commands: []ir.CommandEntry{{CmdWithArgs: "systemctl restart app"}},
+			Nodes:    &ir.NodeTargets{Selector: "web", MaxConcurrent: 1},
+		}}},
+		RootDAGRun: ir.NewDAGRunRef("deploy", "root-123"),
+		DAGRunID:   "root-123",
+	}
+	runner := &mockSubWorkflowRunner{shouldRun: true, runResult: &ir.RunStatus{Status: ir.Succeeded}}
+	ctx := WithSubWorkflowRunner(runctx.WithContext(context.Background(), dagCtx), runner)
+
+	executor, err := NewNodeStepExecutor(ctx, "restart")
+	require.NoError(t, err)
+	_, err = executor.Execute(ctx, RunParams{RunID: "child-1"}, "")
+	require.NoError(t, err)
+	assert.Len(t, runner.runRequests, 1)
+}
+
 // A child run's model usage counts toward the step that ran it, as the
 // child's latest total: a retry of the same child replaces it rather than
 // adding to it, since the child's total already covers its earlier attempts.
