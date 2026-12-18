@@ -27,12 +27,13 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // fields is the content of a publishing file.
 type fields struct {
-	DAG         string   `yaml:"dag"`
-	Name        string   `yaml:"name"`
-	Description string   `yaml:"description"`
-	Tags        []string `yaml:"tags"`
-	TextParam   string   `yaml:"text_param"`
-	Retired     bool     `yaml:"retired"`
+	DAG            string   `yaml:"dag"`
+	Name           string   `yaml:"name"`
+	Description    string   `yaml:"description"`
+	Tags           []string `yaml:"tags"`
+	TextParam      string   `yaml:"text_param"`
+	Retired        bool     `yaml:"retired"`
+	StreamProgress bool     `yaml:"stream_progress"`
 }
 
 // ValidateID checks an agent ID, the base name of a publishing file.

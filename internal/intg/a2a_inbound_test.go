@@ -880,3 +880,43 @@ func TestA2ACatalogReflectsAccessAndChanges(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(env.dir, "hello.yaml")))
 	assert.Empty(t, catalogURLs(t, env, operator.secret))
 }
+
+// A streaming message runs the DAG and the stream ends with the outputs
+// artifact and the completed status, with or without stream_progress. The DAG
+// has no ACP step, so no tool progress appears.
+func TestA2AStreamingMessageEndsWithOutputsAndCompletion(t *testing.T) {
+	for _, extra := range []string{"", "stream_progress: true\n"} {
+		// The stream is bounded by max_wait, which starts before the run does.
+		env := newA2AEnv(t, true, test.WithConfigMutator(func(cfg *config.Config) {
+			cfg.Server.A2A.MaxWait = 30 * time.Second
+		}))
+		env.publish(t, "hello", "dag: hello\ntext_param: PROMPT\n"+extra)
+		alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+		type reply struct {
+			body []byte
+			err  error
+		}
+		got := make(chan reply, 1)
+		go func() {
+			body, err := env.rpcRaw(alice.secret, "hello", "SendStreamingMessage", a2aMessage("s1", map[string]any{"PROMPT": "hi"}, nil))
+			got <- reply{body, err}
+		}()
+		require.Eventually(t, func() bool {
+			items, err := env.server.QueueStore.List(env.server.Context, "hello")
+			return err == nil && len(items) == 1
+		}, 10*time.Second, 20*time.Millisecond)
+
+		test.ProcessQueuedInlineRun(t, env.server, "hello")
+
+		select {
+		case r := <-got:
+			require.NoError(t, r.err)
+			stream := string(r.body)
+			assert.Contains(t, stream, `"outputs"`)
+			assert.Contains(t, stream, "TASK_STATE_COMPLETED")
+			assert.NotContains(t, stream, "toolCall")
+		case <-time.After(60 * time.Second):
+			t.Fatal("the stream did not end with the run")
+		}
+	}
+}

@@ -132,6 +132,7 @@ func newNode(node runtime.NodeData) *ir.Node {
 		Error:                  errText,
 		Unsettled:              node.State.Unsettled || executor.IsUnsettled(node.State.Error),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), node.State.StatusDetails...),
+		ToolProgress:           slices.Clone(node.State.ToolProgress),
 		Build:                  node.State.Build,
 		SubRuns:                children,
 		SubRunsRepeated:        childrenRepeated,

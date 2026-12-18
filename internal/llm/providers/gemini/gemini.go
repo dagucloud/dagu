@@ -558,8 +558,8 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		return
 	}
 
-	// Signal completion
-	events <- llm.StreamEvent{Done: true, Usage: usage}
+	// Stream ended without a finish reason; treat as an unexpected closure.
+	events <- llm.StreamEvent{Error: llm.WrapError(providerName, llm.ErrStreamClosed), Done: true, Usage: usage}
 }
 
 // API request/response types

@@ -43,6 +43,7 @@ func BuildCard(entry a2apub.Entry, url string, maxWait time.Duration) *a2a.Agent
 			a2a.NewAgentInterface(url, a2a.TransportProtocolJSONRPC),
 		},
 		Capabilities: a2a.AgentCapabilities{
+			Streaming:  true,
 			Extensions: []a2a.AgentExtension{{URI: ExtensionURI, Params: contract}},
 		},
 		DefaultInputModes:  inputModes,
@@ -142,7 +143,7 @@ func digest(entry a2apub.Entry, schema any, outputs map[string]string) string {
 		yaml = entry.Target.YamlData
 	}
 	data, _ := json.Marshal([]any{entry.ID, entry.DAG, entry.Name, entry.Description, tags,
-		entry.TextParam, entry.Retired, schema, outputs, strings.TrimSpace(string(yaml))})
+		entry.TextParam, entry.Retired, entry.StreamProgress, schema, outputs, strings.TrimSpace(string(yaml))})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:4])
 }

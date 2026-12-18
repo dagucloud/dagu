@@ -72,6 +72,7 @@ func TestRegistryValid(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, res.Problems)
 	require.Len(t, res.Entries, 2)
+	assert.False(t, res.Entries[0].StreamProgress, "omitted means off")
 
 	e := res.Entries[0]
 	assert.Equal(t, "incident-diagnostics", e.ID)
@@ -104,6 +105,7 @@ func TestRegistryInvalidFiles(t *testing.T) {
 		"missingdag":            "dag: nope\n",
 		"badparam":              "dag: other\ntext_param: PROMPT\n",
 		"badtype":               "dag: incident\nretired: maybe\n",
+		"badstream":             "dag: incident\nstream_progress: \"yes\"\n",
 		"twodocs":               "dag: incident\n---\ndag: other\n",
 		"dupkey":                "dag: incident\ndag: other\n",
 		"bad id":                "dag: incident\n",
@@ -657,4 +659,15 @@ func TestTextParamMayBeDeclaredInTheParamSchema(t *testing.T) {
 	require.Len(t, res.Entries, 1)
 	assert.Equal(t, "a", res.Entries[0].ID)
 	assert.Equal(t, []string{"b"}, problemIDs(res))
+}
+
+func TestRegistryStreamProgress(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "on.yaml", "dag: incident\nstream_progress: true\n")
+
+	res, err := New(dir, fakeResolver, nil).Load(t.Context())
+
+	require.NoError(t, err)
+	require.Len(t, res.Entries, 1)
+	assert.True(t, res.Entries[0].StreamProgress)
 }

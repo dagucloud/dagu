@@ -175,7 +175,7 @@ func ParsePipedCommand(cmdString string) ([][]string, error) {
 		case inEscape:
 			current = append(current, r)
 			inEscape = false
-		case r == '\\':
+		case r == '\\' && !inSingleQuote:
 			current = append(current, r)
 			inEscape = true
 		case r == '"' && !inBacktick && !inSingleQuote:
