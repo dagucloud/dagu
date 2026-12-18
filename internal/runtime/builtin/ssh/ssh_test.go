@@ -129,11 +129,10 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		client        *sshconn.Client
-		step          ir.Step
-		expectedShell string
-		expectedArgs  []string
+		name            string
+		client          *sshconn.Client
+		step            ir.Step
+		expectedCommand string
 	}{
 		{
 			name: "DAGLevelShell",
@@ -145,8 +144,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 				Name:           "ssh-step",
 				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
 		},
 		{
 			name: "StepLevelShellOverridesDAGLevel",
@@ -168,7 +166,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 					},
 				},
 			},
-			expectedShell: "/bin/zsh -o pipefail",
+			expectedCommand: "/bin/zsh -o pipefail",
 		},
 		{
 			name: "StepShellFallbackWhenNoSSHConfigShell",
@@ -181,8 +179,20 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 				ShellArgs:      []string{"-e"},
 				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
+		},
+		{
+			// The step's shell reaches the executor split into words, which
+			// keep their shell syntax for the server's shell to read.
+			name:   "StepShellWordsAsWritten",
+			client: &sshconn.Client{},
+			step: ir.Step{
+				Name:           "ssh-step",
+				Shell:          "bash",
+				ShellArgs:      []string{"--rcfile", "~/.rc", "--opt='a b'", "HOME=$HOME"},
+				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
+			},
+			expectedCommand: "bash --rcfile ~/.rc --opt='a b' HOME=$HOME",
 		},
 		{
 			name: "SSHConfigShellTakesPriorityOverStepShell",
@@ -196,8 +206,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 				ShellArgs:      []string{"-o", "pipefail"},
 				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
 			},
-			expectedShell: "/bin/zsh",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/zsh -e",
 		},
 		{
 			name: "StepSSHConfigWithoutShellIgnoresDAGShell",
@@ -217,8 +226,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 					},
 				},
 			},
-			expectedShell: "/bin/sh",
-			expectedArgs:  nil,
+			expectedCommand: "/bin/sh",
 		},
 	}
 
@@ -230,8 +238,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 
 			sshExec, ok := exec.(*sshExecutor)
 			require.True(t, ok)
-			assert.Equal(t, tt.expectedShell, sshExec.shell)
-			assert.Equal(t, tt.expectedArgs, sshExec.shellArgs)
+			assert.Equal(t, tt.expectedCommand, sshExec.buildShellCommand())
 		})
 	}
 }
