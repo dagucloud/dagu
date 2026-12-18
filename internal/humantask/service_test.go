@@ -594,6 +594,12 @@ func TestCompleteResumesUnblockedBranch(t *testing.T) {
 			waitingHumanTaskNode("Other"),
 			stepNode("after", ir.NodeNotStarted, "Review", "ok", "side"),
 		)},
+		// mid is not routed once Review completes, which lets join run.
+		{name: "joins picked route after a step not routed", nodes: append(routedBranches(),
+			waitingHumanTaskNode("Other"),
+			stepNode("mid", ir.NodeNotStarted, "side", "Review"),
+			stepNode("join", ir.NodeNotStarted, "mid", "ok"),
+		)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
