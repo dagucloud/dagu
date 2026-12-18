@@ -439,6 +439,9 @@ func TestService_DeleteUser(t *testing.T) {
 
 	ctx := context.Background()
 
+	_, err := svc.CreateUser(ctx, CreateUserInput{Username: "admin", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+
 	// Create user
 	user, err := svc.CreateUser(ctx, CreateUserInput{
 		Username: "testuser",
@@ -527,6 +530,20 @@ func TestService_KeepsLastAdmin(t *testing.T) {
 	_, err = svc.UpdateUser(ctx, former.ID, UpdateUserInput{IsDisabled: new(false)})
 	require.NoError(t, err)
 	require.NoError(t, svc.DeleteUser(ctx, admin.ID, "api-key"))
+}
+
+// While no enabled admin exists, as after a login sync demotes the last one,
+// even a viewer cannot be deleted: deletes never empty the store and reopen
+// first-run setup.
+func TestService_DeleteNeedsEnabledAdmin(t *testing.T) {
+	t.Parallel()
+	svc, cleanup := setupTestService(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	viewer, err := svc.CreateUser(ctx, CreateUserInput{Username: "viewer", Password: "password123", Role: auth.RoleViewer})
+	require.NoError(t, err)
+	require.ErrorIs(t, svc.DeleteUser(ctx, viewer.ID, "api-key"), ErrLastAdmin)
 }
 
 // pauseBeforeDeleteUserStore holds the first Delete until resume closes.
@@ -960,6 +977,8 @@ func TestService_GetUserFromToken_UserDeleted(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
+	_, err := svc.CreateUser(ctx, CreateUserInput{Username: "admin", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
 
 	// Create user
 	user, err := svc.CreateUser(ctx, CreateUserInput{

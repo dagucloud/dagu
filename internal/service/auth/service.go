@@ -502,20 +502,20 @@ func (s *Service) updateUser(ctx context.Context, id string, input UpdateUserInp
 
 // DeleteUser deletes a user by ID.
 // The currentUserID prevents users from deleting themselves. It returns
-// [ErrLastAdmin] when the user is the last enabled admin.
+// [ErrLastAdmin] unless an enabled admin other than the user remains.
 func (s *Service) DeleteUser(ctx context.Context, id string, currentUserID string) error {
 	if id == currentUserID {
 		return ErrCannotDeleteSelf
 	}
 	return s.userLock.Do(ctx, func(held func() error) error {
-		user, err := s.store.GetByID(ctx, id)
-		if err != nil {
+		if _, err := s.store.GetByID(ctx, id); err != nil {
 			return err
 		}
-		if isEnabledAdmin(user) {
-			if err := s.requireOtherAdmin(ctx, id); err != nil {
-				return err
-			}
+		// Every delete needs another enabled admin, not only the delete of an
+		// admin: a login sync can leave none, and deletes must still never
+		// empty the store and reopen first-run setup.
+		if err := s.requireOtherAdmin(ctx, id); err != nil {
+			return err
 		}
 		if err := held(); err != nil {
 			return err
