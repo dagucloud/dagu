@@ -164,37 +164,26 @@ func TestTransportKeepsAnswerReason(t *testing.T) {
 }
 
 // The read that ends a cut answer returns only once the transport gives the
-// request's reason, so the step's error names it. The client stops reading
-// while the gateway writes, so the idle timeout ends the call through the
-// blocked write. The ordering itself cannot be forced; the test checks the
-// contract on that path.
+// request's reason, so the step's error names it. The client reads nothing
+// until the idle timeout passes, so the timeout ends the call through the
+// blocked write. The provider never ends the answer, so any other ordering
+// of the scheduler also ends in upstream_timeout.
 func TestTransportReasonBeforeEnd(t *testing.T) {
 	t.Parallel()
-	firstRead := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("x"))
-		w.(http.Flusher).Flush()
-		select {
-		case <-firstRead:
-		case <-r.Context().Done():
-			return
-		}
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 64<<10))
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	}))
 	defer upstream.Close()
 	limits := testLimits()
-	limits.IdleTimeout = 300 * time.Millisecond
+	limits.IdleTimeout = 100 * time.Millisecond
 	client, transport, _ := stepClientWith(t, sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), limits)
 
 	resp, err := client.Post("http://model-gateway/v1/messages", "application/json", strings.NewReader(`{}`))
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
-	_, err = resp.Body.Read(make([]byte, 1))
-	require.NoError(t, err)
-	close(firstRead)
-	time.Sleep(2 * limits.IdleTimeout)
+	time.Sleep(3 * limits.IdleTimeout)
 	_, err = io.ReadAll(resp.Body)
 	require.Error(t, err)
 	assert.ErrorIs(t, transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonUpstreamTimeout})
