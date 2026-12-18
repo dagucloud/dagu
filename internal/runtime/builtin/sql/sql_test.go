@@ -199,6 +199,30 @@ func TestConvertNamedToPositional(t *testing.T) {
 			wantParams:  []any{42},
 			wantErr:     false,
 		},
+		{
+			name:        "postgres escape string",
+			query:       `SELECT E'it\'s :x', :id`,
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   `SELECT E'it\'s :x', $1`,
+			wantParams:  []any{42},
+		},
+		{
+			name:        "postgres dollar-quoted strings",
+			query:       "SELECT $$ :x $$, $tag$ :y $tag$, :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   "SELECT $$ :x $$, $tag$ :y $tag$, $1",
+			wantParams:  []any{42},
+		},
+		{
+			name:        "sqlite bracket identifier",
+			query:       "SELECT 1 AS [it's :x], :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "?",
+			wantQuery:   "SELECT 1 AS [it's :x], ?",
+			wantParams:  []any{42},
+		},
 	}
 
 	for _, tt := range tests {
@@ -260,26 +284,6 @@ func TestExtractParamNames(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
-}
-
-func TestConvertPositionalParamsIgnoresLiteralsAndComments(t *testing.T) {
-	t.Parallel()
-
-	got, err := sqlexec.ConvertPositionalParams(
-		"SELECT * FROM links WHERE url = 'https://example.com?a=1' /* ? */ -- ?\nAND id = ?",
-		[]any{42},
-		"?",
-	)
-	require.NoError(t, err)
-	assert.Equal(t, []any{42}, got)
-
-	got, err = sqlexec.ConvertPositionalParams(
-		"SELECT '$100', \"$99\" /* $50 */ -- $20\nFROM items WHERE id = $1",
-		[]any{42},
-		"$",
-	)
-	require.NoError(t, err)
-	assert.Equal(t, []any{42}, got)
 }
 
 func TestJSONLWriter(t *testing.T) {
@@ -2195,6 +2199,54 @@ func TestConvertPositionalParams(t *testing.T) {
 			params:      []any{1}, // Not enough params
 			placeholder: "$",
 			wantErr:     true,
+		},
+		{
+			name:        "? in literals and comments",
+			query:       "SELECT * FROM links WHERE url = 'https://example.com?a=1' /* ? */ -- ?\nAND id = ?",
+			params:      []any{42},
+			placeholder: "?",
+		},
+		{
+			name:        "$N in literals and comments",
+			query:       "SELECT '$100', \"$99\", $$ $3 $$ /* $50 */ -- $20\nFROM items WHERE id = $1",
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "postgres escape string",
+			query:       `SELECT E'it\'s $2', $1`,
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "postgres dollar sign inside identifier",
+			query:       "SELECT foo$bar$ FROM t WHERE id = $1",
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "postgres nested block comment",
+			query:       "SELECT 1 /* outer /* inner */ $2 */, $1",
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "sqlite block comments do not nest",
+			query:       "SELECT 1 /* outer /* inner */, ?",
+			params:      []any{42},
+			placeholder: "?",
+		},
+		{
+			name:        "sqlite line comment ends only at newline",
+			query:       "SELECT ? -- note\r?\n",
+			params:      []any{42},
+			placeholder: "?",
+		},
+		{
+			name:        "sqlite bracket and backtick identifiers",
+			query:       "SELECT 1 AS [it's], 2 AS `why?`, ?",
+			params:      []any{42},
+			placeholder: "?",
 		},
 	}
 
