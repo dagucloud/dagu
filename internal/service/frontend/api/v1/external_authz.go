@@ -41,7 +41,7 @@ var (
 	errExternalNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       api.ErrorCodeForbidden,
-		Message:    "External authorization requires a Dagu Pro license",
+		Message:    "External authorization requires an active Dagu license or trial",
 	}
 )
 
@@ -423,7 +423,7 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	case errors.Is(err, extauthz.ErrDenied):
 		return errors.New("access to the event stream ended: the external authorization policy denies it")
 	case errors.Is(err, extauthz.ErrUnlicensed):
-		return errors.New("access to the event stream ended: external authorization requires a Dagu Pro license")
+		return errors.New("access to the event stream ended: external authorization requires an active Dagu license or trial")
 	default:
 		return errors.New("access to the event stream ended: the external authorization policy gave no decision; see the server log")
 	}
