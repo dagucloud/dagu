@@ -37,6 +37,10 @@ func NewResultWriter(w io.Writer, format, nullValue string) *ResultWriter {
 
 // Write writes a result value to the output.
 func (rw *ResultWriter) Write(value any) error {
+	if rw.format == "csv" {
+		return rw.writeCSV(value)
+	}
+
 	normalized := rw.normalize(value)
 
 	switch rw.format {
@@ -46,8 +50,6 @@ func (rw *ResultWriter) Write(value any) error {
 		return rw.writeJSONL(normalized)
 	case "raw":
 		return rw.writeRaw(normalized)
-	case "csv":
-		return rw.writeCSV(normalized)
 	default:
 		return rw.writeJSON(normalized)
 	}
@@ -79,6 +81,13 @@ func (rw *ResultWriter) writeJSONL(value any) error {
 		}
 		return nil
 	case []string:
+		for _, item := range v {
+			if err := rw.writeSingleJSONL(item); err != nil {
+				return err
+			}
+		}
+		return nil
+	case []map[string]any:
 		for _, item := range v {
 			if err := rw.writeSingleJSONL(item); err != nil {
 				return err
