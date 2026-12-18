@@ -1112,6 +1112,43 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
+			name: "MultipleHostBindingsForSameContainerPort",
+			input: ir.Container{
+				Image: "nginx",
+				Ports: []string{"127.0.0.1:8080:80/tcp", "[::1]:8080:80/tcp", "8081:80"},
+			},
+			expected: &Config{
+				Image:      "nginx",
+				AutoRemove: true,
+				Container: &container.Config{
+					Image: "nginx",
+					ExposedPorts: network.PortSet{
+						mustPort("80/tcp"): {},
+					},
+				},
+				Host: &container.HostConfig{
+					PortBindings: network.PortMap{
+						mustPort("80/tcp"): []network.PortBinding{
+							{
+								HostIP:   mustAddr("127.0.0.1"),
+								HostPort: "8080",
+							},
+							{
+								HostIP:   mustAddr("::1"),
+								HostPort: "8080",
+							},
+							{
+								HostIP:   mustAddr("0.0.0.0"),
+								HostPort: "8081",
+							},
+						},
+					},
+				},
+				Network:     &network.NetworkingConfig{},
+				ExecOptions: &client.ExecCreateOptions{},
+			},
+		},
+		{
 			name: "UdpPort",
 			input: ir.Container{
 				Image: "dns-server",
