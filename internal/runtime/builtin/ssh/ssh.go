@@ -218,7 +218,10 @@ func resolveShell(step ir.Step, client *sshconn.Client) (string, []string) {
 		return client.Shell, slices.Clone(client.ShellArgs)
 	}
 	if step.Shell != "" {
-		return step.Shell, slices.Clone(step.ShellArgs)
+		// The step's shell is split into words when the DAG loads, and the
+		// words keep their shell syntax, such as ~ and $VAR. They are joined
+		// and sent as written, for the server's shell to read.
+		return strings.Join(append([]string{step.Shell}, step.ShellArgs...), " "), nil
 	}
 	return sshconn.DefaultShell, nil
 }
