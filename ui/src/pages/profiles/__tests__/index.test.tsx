@@ -18,19 +18,21 @@ import { useQuery } from '@/hooks/api';
 import ProfilesPage from '..';
 
 const mutateMock = vi.fn();
+const postMock = vi.fn();
+const isAdminMock = vi.fn(() => false);
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageProfiles: () => true,
   useCanManageSecrets: () => true,
   useCanWriteWorkspaceSettings: () => false,
-  useIsAdmin: () => false,
+  useIsAdmin: () => isAdminMock(),
 }));
 
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({
     DELETE: vi.fn(),
     PATCH: vi.fn(),
-    POST: vi.fn(),
+    POST: postMock,
     PUT: vi.fn(),
   }),
   useQuery: vi.fn(),
@@ -40,14 +42,14 @@ const useQueryMock = useQuery as unknown as {
   mockImplementation: (fn: (path: string) => unknown) => void;
 };
 
-function renderPage(initialEntry = '/profiles') {
+function renderPage(initialEntry = '/profiles', remoteNode = 'local') {
   render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <AppBarContext.Provider
         value={
           {
             setTitle: vi.fn(),
-            selectedRemoteNode: 'local',
+            selectedRemoteNode: remoteNode,
           } as never
         }
       >
@@ -98,6 +100,7 @@ function renderInProject() {
 describe('ProfilesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    isAdminMock.mockReturnValue(false);
     useQueryMock.mockImplementation((path: string) => {
       if (path === '/profiles') {
         return {
@@ -205,6 +208,72 @@ describe('ProfilesPage', () => {
     const global = calls.filter(([path]) => path === '/profiles/_global');
     expect(global.length).toBeGreaterThan(0);
     expect(global.every(([, init]) => init != null)).toBe(true);
+  });
+
+  it('copies a profile through its actions menu', async () => {
+    isAdminMock.mockReturnValue(true);
+    postMock.mockResolvedValue({
+      data: { name: 'prod-copy' },
+      response: { status: 201 },
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole('button', { name: 'Actions for prod' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Copy profile' }));
+
+    expect(screen.getByRole('dialog', { name: 'Copy profile' })).toBeVisible();
+    expect(
+      screen.getByText('Add your secrets to the new profile after copying.')
+    ).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Protected' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Protected' })).toBeDisabled();
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'prod-copy');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(postMock).toHaveBeenCalledWith('/profiles/{profileName}/copies', {
+      params: {
+        path: { profileName: 'prod' },
+        query: { remoteNode: 'local' },
+      },
+      body: {
+        name: 'prod-copy',
+        description: 'Production credentials',
+        protected: true,
+      },
+    });
+    expect(mutateMock).toHaveBeenCalled();
+  });
+
+  it('keeps the form open when an older remote rejects the copy route', async () => {
+    isAdminMock.mockReturnValue(true);
+    postMock.mockResolvedValue({
+      error: { code: 'bad_gateway' },
+      response: { status: 404 },
+    });
+    const user = userEvent.setup();
+    renderPage('/profiles', 'legacy');
+
+    await user.click(screen.getByRole('button', { name: 'Actions for prod' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Copy profile' }));
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'prod-copy');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(
+      await screen.findByText(/selected node may not support profile copying/)
+    ).toBeVisible();
+    expect(screen.getByRole('dialog', { name: 'Copy profile' })).toBeVisible();
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(postMock).toHaveBeenCalledWith(
+      '/profiles/{profileName}/copies',
+      expect.objectContaining({
+        params: {
+          path: { profileName: 'prod' },
+          query: { remoteNode: 'legacy' },
+        },
+      })
+    );
+    expect(mutateMock).not.toHaveBeenCalled();
   });
 
   it('disables protected profile mutations for non-admin managers', async () => {
