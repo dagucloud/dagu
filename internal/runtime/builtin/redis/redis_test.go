@@ -6,12 +6,15 @@ package redis_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -865,6 +868,89 @@ func TestResultWriter_CSV(t *testing.T) {
 	output := buf.String()
 	assert.Contains(t, output, "value1")
 	assert.Contains(t, output, "value2")
+}
+
+func TestResultWriter_SortedSetAndStreams(t *testing.T) {
+	t.Parallel()
+
+	t.Run("csv sorted set writes member and score columns", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		writer := redisexec.NewResultWriter(&buf, "csv", "NULL")
+		err := writer.Write([]goredis.Z{
+			{Member: "alice", Score: 10},
+			{Member: "bob", Score: 20.5},
+		})
+		require.NoError(t, err)
+		require.NoError(t, writer.Flush())
+
+		assert.Equal(t, "alice,10\nbob,20.5\n", buf.String())
+	})
+
+	t.Run("jsonl sorted set writes one json object per line", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		writer := redisexec.NewResultWriter(&buf, "jsonl", "null")
+		err := writer.Write([]goredis.Z{
+			{Member: "alice", Score: 10},
+			{Member: "bob", Score: 20},
+		})
+		require.NoError(t, err)
+		require.NoError(t, writer.Flush())
+
+		lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+		require.Len(t, lines, 2)
+
+		var first, second map[string]any
+		require.NoError(t, json.Unmarshal([]byte(lines[0]), &first))
+		require.NoError(t, json.Unmarshal([]byte(lines[1]), &second))
+		assert.Equal(t, "alice", first["member"])
+		assert.Equal(t, float64(10), first["score"])
+		assert.Equal(t, "bob", second["member"])
+		assert.Equal(t, float64(20), second["score"])
+	})
+
+	t.Run("jsonl stream messages write one json object per line", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		writer := redisexec.NewResultWriter(&buf, "jsonl", "null")
+		err := writer.Write([]goredis.XMessage{
+			{ID: "1-0", Values: map[string]any{"k": "v1"}},
+			{ID: "2-0", Values: map[string]any{"k": "v2"}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, writer.Flush())
+
+		lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+		require.Len(t, lines, 2)
+
+		var msg map[string]any
+		require.NoError(t, json.Unmarshal([]byte(lines[0]), &msg))
+		assert.Equal(t, "1-0", msg["id"])
+	})
+
+	t.Run("jsonl streams write one json object per line", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		writer := redisexec.NewResultWriter(&buf, "jsonl", "null")
+		err := writer.Write([]goredis.XStream{
+			{Stream: "s1", Messages: []goredis.XMessage{{ID: "1-0", Values: map[string]any{"a": "1"}}}},
+			{Stream: "s2", Messages: []goredis.XMessage{{ID: "2-0", Values: map[string]any{"b": "2"}}}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, writer.Flush())
+
+		lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+		require.Len(t, lines, 2)
+
+		var stream map[string]any
+		require.NoError(t, json.Unmarshal([]byte(lines[1]), &stream))
+		assert.Equal(t, "s2", stream["stream"])
+	})
 }
 
 func TestResultWriter_NilValue(t *testing.T) {
