@@ -42,3 +42,22 @@ func TestHTMLToTextUnmatchedEndTagDoesNotCloseOuterSkip(t *testing.T) {
 	assert.NotContains(t, got, "hidden")
 	assert.Contains(t, got, "visible")
 }
+
+func TestHTMLToTextOmittedHeadEndTag(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		html string
+		want string
+	}{
+		{"title before body", "<html><head><title>Subject</title><body><p>Hello world</p></body></html>", "Hello world"},
+		{"style before body", "<head><style>p{color:red}</style><body>Visible text</body>", "Visible text"},
+		{"hidden head text still dropped", "<head>hidden<body>visible</body>", "visible"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := htmlToText(strings.NewReader(tc.html))
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

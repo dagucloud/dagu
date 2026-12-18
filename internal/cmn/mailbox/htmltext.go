@@ -43,6 +43,10 @@ func htmlToText(r io.Reader) string {
 				} else {
 					skipped = append(skipped, tag)
 				}
+			case "body":
+				for len(skipped) > 0 && skipped[len(skipped)-1] == "head" {
+					skipped = skipped[:len(skipped)-1]
+				}
 			case "br":
 				b.WriteString("\n")
 			case "li":
