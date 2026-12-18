@@ -168,6 +168,20 @@ func TestACPAgent(_ *testing.T) {
 				}})
 				continue
 			}
+			if mode == "tool" {
+				// Holds the tool call open until the test has read its progress.
+				send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+					"sessionId": sid, "update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "agent-call-id",
+						"title": "agent-title", "kind": "read", "status": "in_progress", "rawInput": map[string]any{"token": "agent-input"}},
+				}})
+				for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+					if _, err := os.Stat("released"); err == nil {
+						break
+					}
+				}
+				finish("end_turn")
+				continue
+			}
 			var params struct {
 				Prompt []struct{ Text string }
 			}
