@@ -163,6 +163,42 @@ func TestConvertNamedToPositional(t *testing.T) {
 			wantParams:  nil,
 			wantErr:     false,
 		},
+		{
+			name:        "postgres type cast is not a parameter",
+			query:       "SELECT id::text, created_at::timestamptz FROM users WHERE id = :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   "SELECT id::text, created_at::timestamptz FROM users WHERE id = $1",
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "colon inside string literal is preserved",
+			query:       "SELECT * FROM events WHERE tag = 'env:prod' AND note = 'it''s :fine' AND id = :id",
+			params:      map[string]any{"id": 42, "prod": "wrong", "fine": "wrong"},
+			placeholder: "$",
+			wantQuery:   "SELECT * FROM events WHERE tag = 'env:prod' AND note = 'it''s :fine' AND id = $1",
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "colon inside quoted identifier is preserved",
+			query:       `SELECT "col:name" FROM events WHERE id = :id`,
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   `SELECT "col:name" FROM events WHERE id = $1`,
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "colon inside line and block comments is ignored",
+			query:       "SELECT * FROM users -- filter :note\n/* also :ignored */ WHERE id = :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   "SELECT * FROM users -- filter :note\n/* also :ignored */ WHERE id = $1",
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -209,6 +245,11 @@ func TestExtractParamNames(t *testing.T) {
 			query: "SELECT * FROM users",
 			want:  nil,
 		},
+		{
+			name:  "ignores casts literals and comments",
+			query: "SELECT id::text, 'a:b' /* :c */ FROM users -- :d\nWHERE id = :id",
+			want:  []string{"id"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -219,6 +260,26 @@ func TestExtractParamNames(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestConvertPositionalParamsIgnoresLiteralsAndComments(t *testing.T) {
+	t.Parallel()
+
+	got, err := sqlexec.ConvertPositionalParams(
+		"SELECT * FROM links WHERE url = 'https://example.com?a=1' /* ? */ -- ?\nAND id = ?",
+		[]any{42},
+		"?",
+	)
+	require.NoError(t, err)
+	assert.Equal(t, []any{42}, got)
+
+	got, err = sqlexec.ConvertPositionalParams(
+		"SELECT '$100', \"$99\" /* $50 */ -- $20\nFROM items WHERE id = $1",
+		[]any{42},
+		"$",
+	)
+	require.NoError(t, err)
+	assert.Equal(t, []any{42}, got)
 }
 
 func TestJSONLWriter(t *testing.T) {

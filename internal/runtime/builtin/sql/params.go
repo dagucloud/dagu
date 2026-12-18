@@ -5,17 +5,138 @@ package sql
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-// namedParamRegex matches named parameters like :param_name or :paramName
-var namedParamRegex = regexp.MustCompile(`:([a-zA-Z_][a-zA-Z0-9_]*)`)
+type namedParamSpan struct {
+	start int
+	end   int
+	name  string
+}
 
-// positionalParamRegex matches positional parameters like $1, $2, etc.
-var positionalParamRegex = regexp.MustCompile(`\$(\d+)`)
+func isParamStart(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+func isParamPart(c byte) bool {
+	return isParamStart(c) || (c >= '0' && c <= '9')
+}
+
+func matchDollarQuoteTag(s string, start int) (string, bool) {
+	if start+1 >= len(s) || s[start] != '$' {
+		return "", false
+	}
+	if s[start+1] == '$' {
+		return "$$", true
+	}
+	if !isParamStart(s[start+1]) {
+		return "", false
+	}
+	j := start + 2
+	for j < len(s) && isParamPart(s[j]) {
+		j++
+	}
+	if j < len(s) && s[j] == '$' {
+		return s[start : j+1], true
+	}
+	return "", false
+}
+
+// scanSQLCode walks query outside SQL string literals ('...', $tag$...$tag$),
+// quoted identifiers ("..."), and comments (-- ..., /* ... */), invoking visit
+// at each unquoted code position. If visit returns next > i, scanning resumes
+// at next; otherwise it advances by one byte.
+func scanSQLCode(query string, visit func(i int) int) {
+	n := len(query)
+	for i := 0; i < n; {
+		c := query[i]
+		switch {
+		case c == '\'' || c == '"':
+			quote := c
+			i++
+			for i < n {
+				if query[i] == quote {
+					if i+1 < n && query[i+1] == quote {
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
+		case c == '-' && i+1 < n && query[i+1] == '-':
+			i += 2
+			for i < n && query[i] != '\n' && query[i] != '\r' {
+				i++
+			}
+		case c == '/' && i+1 < n && query[i+1] == '*':
+			depth := 1
+			i += 2
+			for i < n && depth > 0 {
+				if query[i] == '/' && i+1 < n && query[i+1] == '*' {
+					depth++
+					i += 2
+				} else if query[i] == '*' && i+1 < n && query[i+1] == '/' {
+					depth--
+					i += 2
+				} else {
+					i++
+				}
+			}
+		case c == '$':
+			if tag, ok := matchDollarQuoteTag(query, i); ok {
+				i += len(tag)
+				if end := strings.Index(query[i:], tag); end >= 0 {
+					i += end + len(tag)
+				} else {
+					i = n
+				}
+				continue
+			}
+			if next := visit(i); next > i {
+				i = next
+			} else {
+				i++
+			}
+		default:
+			if next := visit(i); next > i {
+				i = next
+			} else {
+				i++
+			}
+		}
+	}
+}
+
+func findNamedParams(query string) []namedParamSpan {
+	var spans []namedParamSpan
+	scanSQLCode(query, func(i int) int {
+		if query[i] != ':' {
+			return 0
+		}
+		if i+1 < len(query) && query[i+1] == ':' {
+			// PostgreSQL ::type cast operator.
+			return i + 2
+		}
+		if i+1 < len(query) && isParamStart(query[i+1]) {
+			j := i + 2
+			for j < len(query) && isParamPart(query[j]) {
+				j++
+			}
+			spans = append(spans, namedParamSpan{
+				start: i,
+				end:   j,
+				name:  query[i+1 : j],
+			})
+			return j
+		}
+		return 0
+	})
+	return spans
+}
 
 // ConvertNamedToPositional converts named parameters (:param) to positional parameters ($1, $2, ...).
 // Returns the converted query and ordered parameter values.
@@ -24,9 +145,9 @@ func ConvertNamedToPositional(query string, params map[string]any, placeholder s
 		return query, nil, nil
 	}
 
-	// Find all named parameters in the query
-	matches := namedParamRegex.FindAllStringSubmatchIndex(query, -1)
-	if len(matches) == 0 {
+	// Find all named parameters in the query outside literals, comments, and :: casts
+	spans := findNamedParams(query)
+	if len(spans) == 0 {
 		return query, nil, nil
 	}
 
@@ -36,14 +157,8 @@ func ConvertNamedToPositional(query string, params map[string]any, placeholder s
 	var result strings.Builder
 
 	lastEnd := 0
-	for _, match := range matches {
-		// match[0:2] is the full match, match[2:4] is the capture group
-		paramStart := match[0]
-		paramEnd := match[1]
-		nameStart := match[2]
-		nameEnd := match[3]
-
-		paramName := query[nameStart:nameEnd]
+	for _, span := range spans {
+		paramName := span.name
 
 		// Check if parameter exists in params map
 		value, ok := params[paramName]
@@ -52,7 +167,7 @@ func ConvertNamedToPositional(query string, params map[string]any, placeholder s
 		}
 
 		// Write text before this parameter
-		result.WriteString(query[lastEnd:paramStart])
+		result.WriteString(query[lastEnd:span.start])
 
 		// Get or assign position for this parameter
 		pos, exists := paramPositions[paramName]
@@ -75,7 +190,7 @@ func ConvertNamedToPositional(query string, params map[string]any, placeholder s
 			result.WriteString(placeholder + strconv.Itoa(pos))
 		}
 
-		lastEnd = paramEnd
+		lastEnd = span.end
 	}
 
 	// Write remaining text after last parameter
@@ -91,21 +206,29 @@ func ConvertPositionalParams(query string, params []any, placeholder string) ([]
 		return nil, nil
 	}
 
-	// Count placeholders in query
+	// Count placeholders outside SQL string literals, quoted identifiers, and comments
 	var count int
 	if placeholder == "?" {
-		count = strings.Count(query, "?")
-	} else {
-		// Count $N placeholders using regex to find the highest numbered placeholder
-		matches := positionalParamRegex.FindAllStringSubmatch(query, -1)
-		for _, match := range matches {
-			if len(match) > 1 {
-				n, err := strconv.Atoi(match[1])
-				if err == nil && n > count {
-					count = n
-				}
+		scanSQLCode(query, func(i int) int {
+			if query[i] == '?' {
+				count++
 			}
-		}
+			return 0
+		})
+	} else {
+		scanSQLCode(query, func(i int) int {
+			if query[i] != '$' || i+1 >= len(query) || query[i+1] < '0' || query[i+1] > '9' {
+				return 0
+			}
+			j := i + 1
+			for j < len(query) && query[j] >= '0' && query[j] <= '9' {
+				j++
+			}
+			if n, err := strconv.Atoi(query[i+1 : j]); err == nil && n > count {
+				count = n
+			}
+			return j
+		})
 	}
 
 	if count != len(params) {
@@ -160,17 +283,14 @@ func SanitizeIdentifier(identifier string) (string, error) {
 // ExtractParamNames extracts parameter names from a query with named parameters.
 // Returns the names in the order they appear.
 func ExtractParamNames(query string) []string {
-	matches := namedParamRegex.FindAllStringSubmatch(query, -1)
+	spans := findNamedParams(query)
 	seen := make(map[string]bool)
 	var names []string
 
-	for _, match := range matches {
-		if len(match) > 1 {
-			name := match[1]
-			if !seen[name] {
-				seen[name] = true
-				names = append(names, name)
-			}
+	for _, span := range spans {
+		if !seen[span.name] {
+			seen[span.name] = true
+			names = append(names, span.name)
 		}
 	}
 
