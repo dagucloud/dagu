@@ -1429,12 +1429,12 @@ var (
 	errRBACNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       api.ErrorCodeForbidden,
-		Message:    "Roles and access other than admin require a Dagu Pro license",
+		Message:    "Roles and access other than admin require an active Dagu license or trial",
 	}
 	errAuditNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       api.ErrorCodeForbidden,
-		Message:    "Audit logs require a Dagu Pro license",
+		Message:    "Audit logs require an active Dagu license or trial",
 	}
 	errIncidentManagementNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
