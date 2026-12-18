@@ -227,6 +227,30 @@ func TestBuild_KeepsTheQueueOfEveryDAG(t *testing.T) {
 	}
 }
 
+// A DAG read from the index is disabled as its file is, so a listing projects
+// no next run for it.
+func TestBuild_KeepsDisabled(t *testing.T) {
+	dir := t.TempDir()
+	files := []YAMLFileMeta{}
+	for name, content := range map[string]string{
+		"off.yaml": "disabled: true\nschedule: \"0 * * * *\"\nsteps:\n  - name: step1\n    command: echo hi\n",
+		"on.yaml":  "schedule: \"0 * * * *\"\nsteps:\n  - name: step1\n    command: echo hi\n",
+	} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		files = append(files, YAMLFileMeta{Name: name, Size: info.Size(), ModTime: info.ModTime().UnixNano()})
+	}
+
+	idx := Build(context.Background(), dir, files, nil)
+	require.Len(t, idx.Entries, 2)
+	for _, entry := range idx.Entries {
+		dag := DAGFromEntry(entry, dir)
+		assert.Equal(t, entry.Name == "off", dag.Disabled, entry.Name)
+	}
+}
+
 func TestDAGFromEntry(t *testing.T) {
 	baseDir := filepath.FromSlash("/dags")
 	entry := &indexv1.DAGIndexEntry{
