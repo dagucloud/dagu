@@ -436,6 +436,7 @@ Status and wait-handler projection:
 | --- | --- | --- |
 | `DAG_RUN_STATUS` | `context.run.status` | Lifecycle handlers and status-aware surfaces only. |
 | `DAG_WAITING_STEPS` | Waiting step names | Wait handler only. |
+| `DAG_FAILED_STEPS` | Failed step names, comma-separated, empty when none failed | `success`, `failure`, `abort`, and `exit` handlers only. |
 
 Push-back projection:
 

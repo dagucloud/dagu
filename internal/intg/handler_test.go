@@ -378,6 +378,7 @@ steps:
 // | DAG_RUN_LOG_FILE           | ✓      | ✓         | ✓          | ✓       | ✓         |
 // | DAG_RUN_STEP_NAME          | onInit | onSuccess | onFailure  | onAbort| onExit    |
 // | DAG_RUN_STATUS             | running| succeeded | failed     | aborted | succeeded/failed |
+// | DAG_FAILED_STEPS           | ✗      | ✓         | ✓          | ✓       | ✓         |
 // | DAG_RUN_STEP_STDOUT_FILE   | ✗      | ✗         | ✗          | ✗       | ✗         |
 // | DAG_RUN_STEP_STDERR_FILE   | ✗      | ✗         | ✗          | ✗       | ✗         |
 //
@@ -481,7 +482,7 @@ steps:
 handler_on:
   success:
     run: |
-      echo "name:${DAG_NAME}|status:${DAG_RUN_STATUS}|stepname:${DAG_RUN_STEP_NAME}"
+      echo "name:${DAG_NAME}|status:${DAG_RUN_STATUS}|stepname:${DAG_RUN_STEP_NAME}|failed:${DAG_FAILED_STEPS}"
     output: SUCCESS_ENV_OUTPUT
 
 steps:
@@ -509,6 +510,9 @@ steps:
 
 		// Verify DAG_RUN_STEP_NAME is "onSuccess"
 		assert.Contains(t, outputStr, "stepname:onSuccess", "DAG_RUN_STEP_NAME should be 'onSuccess'")
+
+		// Verify DAG_FAILED_STEPS is empty
+		assert.True(t, strings.HasSuffix(outputStr, "|failed:"), "DAG_FAILED_STEPS should be empty")
 	})
 
 	t.Run("FailureHandler_AllEnvVars", func(t *testing.T) {
@@ -522,7 +526,7 @@ retry_policy:
 handler_on:
   failure:
     run: |
-      echo "name:${DAG_NAME}|status:${DAG_RUN_STATUS}|stepname:${DAG_RUN_STEP_NAME}"
+      echo "name:${DAG_NAME}|status:${DAG_RUN_STATUS}|stepname:${DAG_RUN_STEP_NAME}|failed:${DAG_FAILED_STEPS}"
     output: FAILURE_ENV_OUTPUT
 
 steps:
@@ -550,6 +554,9 @@ steps:
 
 		// Verify DAG_RUN_STEP_NAME is "onFailure"
 		assert.Contains(t, outputStr, "stepname:onFailure", "DAG_RUN_STEP_NAME should be 'onFailure'")
+
+		// Verify DAG_FAILED_STEPS names the failed step
+		assert.True(t, strings.HasSuffix(outputStr, "|failed:failing-step"), "DAG_FAILED_STEPS should name the failed step")
 	})
 
 	t.Run("ExitHandler_AllEnvVars_OnSuccess", func(t *testing.T) {
