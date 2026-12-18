@@ -117,7 +117,9 @@ func (l *MCPListener) route(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 		l.markReached()
 		switch method {
 		case "tools/list":
-			return &mcpsdk.ListToolsResult{Tools: l.tools}, nil
+			// The SDK sets cacheScope only on the results that it builds, and
+			// the list is of this attempt alone, so only its client may cache it.
+			return &mcpsdk.ListToolsResult{Tools: l.tools, Cacheable: mcpsdk.Cacheable{CacheScope: "private"}}, nil
 		case "tools/call":
 			if call, ok := req.(*mcpsdk.CallToolRequest); ok {
 				return l.call(ctx, call), nil
