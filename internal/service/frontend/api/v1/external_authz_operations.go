@@ -274,6 +274,7 @@ var externalOperations = map[string][]externalCheck{
 	"GetWorkspaceRuntimeProfileDefaults": {{extauthz.ActionProfilesRead, scopeProject}},
 
 	"CreateRuntimeProfile":                      {{extauthz.ActionProfilesWrite, scopeProject}},
+	"CopyRuntimeProfile":                        {{extauthz.ActionProfilesRead, scopeProject}, {extauthz.ActionProfilesWrite, scopeProject}},
 	"UpdateRuntimeProfile":                      {{extauthz.ActionProfilesWrite, scopeProject}},
 	"DeleteRuntimeProfile":                      {{extauthz.ActionProfilesWrite, scopeProject}},
 	"DeleteRuntimeProfileEntry":                 {{extauthz.ActionProfilesWrite, scopeProject}},

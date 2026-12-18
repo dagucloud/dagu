@@ -1429,12 +1429,12 @@ var (
 	errRBACNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       api.ErrorCodeForbidden,
-		Message:    "User management requires a Dagu Pro license",
+		Message:    "Roles and access other than admin require an active Dagu license or trial",
 	}
 	errAuditNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       api.ErrorCodeForbidden,
-		Message:    "Audit logs require a Dagu Pro license",
+		Message:    "Audit logs require an active Dagu license or trial",
 	}
 	errIncidentManagementNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
@@ -1479,17 +1479,6 @@ func (a *API) RequireDAGAuthoring(ctx context.Context) error {
 func (a *API) requireUserManagement() error {
 	if a.authService == nil {
 		return errUserManagementDisabled
-	}
-	return nil
-}
-
-// requireLicensedRBAC checks if the RBAC feature is licensed.
-func (a *API) requireLicensedRBAC() error {
-	if a.licenseManager == nil {
-		return errRBACNotLicensed
-	}
-	if !a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
-		return errRBACNotLicensed
 	}
 	return nil
 }

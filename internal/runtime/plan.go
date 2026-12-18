@@ -701,13 +701,13 @@ func (p *Plan) NodeStates() PlanNodeStates {
 	return states
 }
 
-// WaitingStepNames returns the names of steps that require manual action.
-func (p *Plan) WaitingStepNames() []string {
+// StepNames returns the names of the steps with the given status.
+func (p *Plan) StepNames(status ir.NodeStatus) []string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	var names []string
 	for _, node := range p.nodes {
-		if node.State().Status == ir.NodeWaiting {
+		if node.State().Status == status {
 			names = append(names, node.Name())
 		}
 	}

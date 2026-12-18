@@ -374,6 +374,9 @@ func (s *Service) syncUserAccess(
 	if !syncResult.Changed {
 		return nil
 	}
+	if syncResult.PreviousRole.IsAdmin() && !updated.Role.IsAdmin() {
+		s.warnIfNoEnabledAdmin(ctx)
+	}
 
 	if accessPolicyActive {
 		attrs := []any{
@@ -568,4 +571,21 @@ func (s *Service) sanitizeUsername(username string) string {
 
 	// Trim leading/trailing underscores
 	return strings.Trim(result.String(), "_")
+}
+
+// warnIfNoEnabledAdmin warns when a login sync has left no enabled admin.
+// The provider decides synced roles, so the sync stands; mapping someone to
+// admin in the provider, or an admin API key, restores one.
+func (s *Service) warnIfNoEnabledAdmin(ctx context.Context) {
+	users, err := s.userStore.List(ctx)
+	if err != nil {
+		s.logger.Warn("Could not check for an enabled admin after a role sync", slog.String("error", err.Error()))
+		return
+	}
+	for _, user := range users {
+		if user.Role.IsAdmin() && !user.IsDisabled {
+			return
+		}
+	}
+	s.logger.Warn("No enabled admin remains: a login sync removed the admin role from the last enabled admin")
 }

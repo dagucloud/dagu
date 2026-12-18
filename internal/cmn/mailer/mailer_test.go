@@ -1679,6 +1679,58 @@ func TestSendWithRequiredSTARTTLSRefusesPlainServer(t *testing.T) {
 	assert.Empty(t, server.RecordedRecipients())
 }
 
+// Required STARTTLS also applies without credentials: a server that does not
+// offer it receives no message.
+func TestSendNoAuthStartTLSRefusesPlain(t *testing.T) {
+	t.Parallel()
+
+	server, err := newSMTPRecordingServer()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = server.Close() })
+	go server.Serve()
+	host, port, err := net.SplitHostPort(server.Address())
+	require.NoError(t, err)
+
+	client := New(Config{
+		Host: host, Port: port, Security: SecurityStartTLS,
+	})
+
+	err = client.Send(context.Background(), "sender@example.com", []string{"to@example.com"}, "Subject", "Body", nil)
+	require.ErrorContains(t, err, "SMTP server does not offer STARTTLS")
+	assert.Empty(t, server.RecordedRecipients())
+}
+
+// Without credentials, required STARTTLS upgrades the connection and checks
+// the certificate pin before the message is sent.
+func TestSendNoAuthStartTLSUpgradesPin(t *testing.T) {
+	t.Parallel()
+
+	server, err := newSMTPRecordingServer()
+	require.NoError(t, err)
+	cert := newTestTLSCertificate(t)
+	server.advertiseSTARTTLS = true
+	server.upgradeTLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	t.Cleanup(func() { _ = server.Close() })
+	go server.Serve()
+	host, port, err := net.SplitHostPort(server.Address())
+	require.NoError(t, err)
+	sum := sha256.Sum256(cert.Certificate[0])
+
+	send := func(pin string) error {
+		client := New(Config{
+			Host: host, Port: port, Security: SecurityStartTLS, TLSCertSHA256: pin,
+		})
+		return client.Send(context.Background(), "sender@example.com", []string{"to@example.com"}, "Subject", "Body", nil)
+	}
+
+	require.ErrorContains(t, send(strings.Repeat("00", 32)), "does not match tls_cert_sha256")
+	assert.Empty(t, server.RecordedRecipients())
+
+	require.NoError(t, send(hex.EncodeToString(sum[:])))
+	assert.GreaterOrEqual(t, server.StartTLSCount(), 1)
+	assert.Equal(t, []string{"to@example.com"}, server.RecordedRecipients())
+}
+
 // With RequireAttachments, a listed file that cannot be read fails the send
 // before the server sees anything, and an empty file is attached as it is.
 func TestSendRequireAttachments(t *testing.T) {

@@ -738,6 +738,11 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 	}
 	logger.Debug(ctx, "Executing dag-run retry")
 
+	// Intake records the log path of a queued or seeded run without creating
+	// its directory.
+	if err := os.MkdirAll(filepath.Dir(status.Log), 0o750); err != nil {
+		return fmt.Errorf("failed to create log directory: %w", err)
+	}
 	logFile, err := fileutil.OpenOrCreateFile(status.Log)
 	if err != nil {
 		return fmt.Errorf("failed to open log file: %w", err)

@@ -130,10 +130,11 @@ func PackDirectoryToFile(root, stagingDir string, opts PackOptions) (*Descriptor
 }
 
 func packDirectory(root string, opts PackOptions, dest io.Writer) (*Descriptor, error) {
-	root = filepath.Clean(strings.TrimSpace(root))
+	root = strings.TrimSpace(root)
 	if root == "" {
 		return nil, fmt.Errorf("workspace root is required")
 	}
+	root = filepath.Clean(root)
 	info, err := os.Stat(root)
 	if err != nil {
 		return nil, fmt.Errorf("stat workspace root: %w", err)
@@ -287,10 +288,11 @@ func Extract(data []byte, dest string, desc Descriptor, limits Limits) error {
 	if int64(len(data)) > limits.MaxCompressedSize {
 		return fmt.Errorf("workspace bundle exceeds compressed size limit %d", limits.MaxCompressedSize)
 	}
-	dest = filepath.Clean(strings.TrimSpace(dest))
+	dest = strings.TrimSpace(dest)
 	if dest == "" {
 		return fmt.Errorf("workspace destination is required")
 	}
+	dest = filepath.Clean(dest)
 
 	parent := filepath.Dir(dest)
 	if err := os.MkdirAll(parent, 0o750); err != nil {
