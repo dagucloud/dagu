@@ -80,6 +80,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	}
 
 	choice := resp.Choices[0]
+	if choice.Message.Content == "" && choice.Message.Refusal != "" {
+		// The call is billed even though its answer cannot be used.
+		llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.Usage.LLM()})
+		return nil, declined(choice.Message.Refusal)
+	}
 	result := &llm.ChatResponse{
 		Content:      choice.Message.Content,
 		FinishReason: choice.FinishReason,
@@ -227,6 +232,16 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	var usage *llm.Usage
 	var finishReason string
+	// A stream that sends only refusal text ends with that refusal as its
+	// error.
+	var refusal strings.Builder
+	answered := false
+	end := func() llm.StreamEvent {
+		if !answered && refusal.Len() > 0 {
+			return llm.StreamEvent{Error: declined(refusal.String()), Done: true, Usage: usage}
+		}
+		return llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+	}
 
 	for scanner.Scan() {
 		select {
@@ -246,7 +261,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 		if data == streamDoneMarker {
-			events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+			events <- end()
 			return
 		}
 
@@ -272,8 +287,11 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			if chunk.Choices[0].FinishReason != "" {
 				finishReason = chunk.Choices[0].FinishReason
 			}
-			if chunk.Choices[0].Delta.Content != "" {
-				events <- llm.StreamEvent{Delta: chunk.Choices[0].Delta.Content}
+			if delta := chunk.Choices[0].Delta; delta.Content != "" {
+				answered = true
+				events <- llm.StreamEvent{Delta: delta.Content}
+			} else {
+				refusal.WriteString(delta.Refusal)
 			}
 		}
 	}
@@ -288,7 +306,12 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		return
 	}
 
-	events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
+	events <- end()
+}
+
+// declined is the error for a request the model refused to answer.
+func declined(refusal string) error {
+	return fmt.Errorf("%s: the model declined the request: %s", providerName, refusal)
 }
 
 // API request/response types (OpenAI-compatible)
@@ -345,6 +368,7 @@ type chatCompletionRequest struct {
 type responseMessage struct {
 	Role      string     `json:"role"`
 	Content   string     `json:"content"`
+	Refusal   string     `json:"refusal,omitempty"`
 	ToolCalls []toolCall `json:"tool_calls,omitempty"`
 }
 
@@ -372,6 +396,7 @@ type streamChunk struct {
 		Delta struct {
 			Role    string `json:"role,omitempty"`
 			Content string `json:"content,omitempty"`
+			Refusal string `json:"refusal,omitempty"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason,omitempty"`
 	} `json:"choices"`
