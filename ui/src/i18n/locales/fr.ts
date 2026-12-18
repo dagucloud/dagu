@@ -51,8 +51,8 @@ export const baseFrench = {
     'Cette licence est configurée par une variable d’environnement (DAGU_LICENSE ou DAGU_LICENSE_KEY). Pour la désactiver, supprimez la variable d’environnement et redémarrez Dagu.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'La licence sera désactivée sur ce serveur. Les fonctionnalités payantes deviendront indisponibles. Les clés d’API existantes restent actives.',
-  'Password reset remains available to administrators.':
-    'Les administrateurs peuvent toujours réinitialiser les mots de passe.',
+  'Without a license, every user you add is an admin.':
+    'Sans licence, chaque utilisateur que vous ajoutez est administrateur.',
   'contact your administrator': 'contacter votre administrateur',
   'Artifact preview': 'Aperçu de l’artefact',
   'Task artifacts': 'Artefacts de la tâche',

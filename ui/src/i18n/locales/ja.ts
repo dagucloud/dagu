@@ -51,8 +51,8 @@ export const baseJapanese = {
     'このライセンスは環境変数（DAGU_LICENSEまたはDAGU_LICENSE_KEY）で設定されています。無効にするには環境変数を削除してDaguを再起動してください。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'このサーバーのライセンスを無効にします。有料機能は利用できなくなります。既存のAPIキーは引き続き有効です。',
-  'Password reset remains available to administrators.':
-    '管理者は引き続きパスワードをリセットできます。',
+  'Without a license, every user you add is an admin.':
+    'ライセンスがない場合、追加するユーザーはすべて管理者です。',
   'contact your administrator': '管理者にお問い合わせください',
   'Artifact preview': '成果物プレビュー',
   'Task artifacts': 'タスク成果物',

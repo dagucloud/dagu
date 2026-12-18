@@ -27,7 +27,7 @@ vi.mock('@/contexts/AuthContext', () => ({
 type User = components['schemas']['User'];
 type UsersListResponse = components['schemas']['UsersListResponse'];
 
-function makeConfig(): Config {
+function makeConfig(features: string[] = ['rbac']): Config {
   return {
     apiURL: '/api/v1',
     basePath: '/',
@@ -61,7 +61,7 @@ function makeConfig(): Config {
       valid: true,
       plan: 'pro',
       expiry: '2027-01-01T00:00:00Z',
-      features: ['rbac'],
+      features,
       gracePeriod: false,
       community: false,
       source: 'file',
@@ -113,7 +113,10 @@ const appBarValue = {
 
 function renderPage(
   response: components['schemas']['UsersListResponse'],
-  { projectsOn = false }: { projectsOn?: boolean } = {}
+  {
+    projectsOn = false,
+    features,
+  }: { projectsOn?: boolean; features?: string[] } = {}
 ) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -123,7 +126,7 @@ function renderPage(
 
   render(
     <MemoryRouter>
-      <ConfigContext.Provider value={makeConfig()}>
+      <ConfigContext.Provider value={makeConfig(features)}>
         <AppBarContext.Provider value={appBarValue}>
           <ProjectContext.Provider
             value={{
@@ -303,6 +306,100 @@ describe('UsersPage', () => {
     expect(
       screen.getByRole('menuitem', { name: 'Reset password' })
     ).toBeVisible();
+  });
+
+  it('manages users without a license', async () => {
+    const user = userEvent.setup();
+    renderPage(
+      {
+        users: [
+          makeUser({
+            id: 'local-user',
+            username: 'local-user',
+            authProvider: UserAuthProvider.builtin,
+          }),
+        ],
+      },
+      { features: [] }
+    );
+
+    expect(
+      await screen.findByRole('button', { name: 'Add user' })
+    ).toBeVisible();
+    expect(
+      screen.getByText('Without a license, every user you add is an admin.')
+    ).toBeVisible();
+    await user.click(
+      screen.getByRole('button', { name: 'Actions for local-user' })
+    );
+    for (const name of ['Edit', 'Disable', 'Delete']) {
+      expect(screen.getByRole('menuitem', { name })).toBeVisible();
+    }
+  });
+
+  it('creates an admin without a license', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ConfigContext.Provider value={makeConfig([])}>
+        <AppBarContext.Provider value={appBarValue}>
+          <UserFormModal
+            open
+            onClose={() => undefined}
+            onSuccess={() => undefined}
+          />
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
+    );
+
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.getByText('admin')).toBeVisible();
+    await user.type(screen.getByLabelText('Username'), 'alice');
+    await user.type(screen.getByLabelText('Password'), 'password123');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(request.body as string)).toEqual({
+      username: 'alice',
+      password: 'password123',
+      role: UserRole.admin,
+    });
+  });
+
+  // A user given another role under a license that has since lapsed keeps
+  // it through an edit.
+  it('keeps the role of a user it edits without a license', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(
+      <ConfigContext.Provider value={makeConfig([])}>
+        <AppBarContext.Provider value={appBarValue}>
+          <UserFormModal
+            open
+            user={makeUser({
+              authProvider: UserAuthProvider.builtin,
+              workspaceAccess: { all: true, grants: [] },
+            })}
+            onClose={() => undefined}
+            onSuccess={() => undefined}
+          />
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
+    );
+
+    expect(screen.getByText('viewer')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(request.body as string)).toEqual({
+      username: 'oidc-user@example.com',
+    });
   });
 
   it('clears managed user state when a node refresh fails', async () => {

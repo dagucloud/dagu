@@ -50,7 +50,8 @@ export const baseChinese = {
     '此许可证通过环境变量（DAGU_LICENSE 或 DAGU_LICENSE_KEY）配置。要停用，请删除环境变量并重启 Dagu。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     '这将停用此服务器上的许可证。付费功能将不可用。现有 API 密钥仍保持有效。',
-  'Password reset remains available to administrators.': '管理员仍可重置密码。',
+  'Without a license, every user you add is an admin.':
+    '没有许可证时，您添加的每个用户都是管理员。',
   'contact your administrator': '联系您的管理员',
   'Artifact preview': '产物预览',
   'Task artifacts': '任务产物',
