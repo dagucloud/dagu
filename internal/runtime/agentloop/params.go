@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 )
 
 // ParamString renders tool-call arguments as the "key=value" parameter string a
@@ -79,6 +81,8 @@ func formatArgValue(value any) string {
 		return v
 	case bool:
 		return strconv.FormatBool(v)
+	case json.Number:
+		return cmnvalue.FormatScalar(v)
 	case float64:
 		// JSON numbers decode as float64; render whole numbers without a fraction.
 		if v == float64(int64(v)) {
