@@ -141,14 +141,6 @@ func (s *LiveRetryInbox) transition(ctx context.Context, root ir.DAGRunRef, id, 
 	if req.State != from {
 		return req, ErrConflict
 	}
-	if to == dagrun.LiveRetryAuthorized && !time.Now().Before(req.DecisionDeadline) {
-		return req, errors.New(dagrun.LiveRetryOwnerGone)
-	}
-	if check != nil {
-		if err := check(req); err != nil {
-			return req, err
-		}
-	}
 	now := time.Now()
 	if to == dagrun.LiveRetryClaimed {
 		if !now.Before(req.PickupDeadline) {
@@ -313,40 +305,30 @@ func (r *DAGRunRepository) PruneLiveRetries(ctx context.Context, now time.Time) 
 		return nil
 	}
 	cutoff := now.Add(-liveRetryRetention)
-	offerCutoff := now.Add(-dagrun.LiveRetryPickupWindow)
+	query := ListQuery{Until: new(now.Add(-dagrun.LiveRetryPickupWindow))}
 	var pruneErr error
-	for _, records := range append([]Collection{r.liveRetries}, r.retiredLiveRetries...) {
-		// The file backend scans this namespace for every List and returns
-		// all matches with its default limit.
-		query := ListQuery{Until: &offerCutoff}
-		for {
+	for {
+		page, err := r.liveRetries.List(ctx, query)
+		if err != nil {
+			return errors.Join(pruneErr, err)
+		}
+		for _, record := range page.Records {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			page, err := records.List(ctx, query)
-			if err != nil {
+			if !record.CreatedAt.Before(cutoff) && !strings.HasPrefix(record.ID, liveRetryOfferPrefix) {
+				continue
+			}
+			if err := r.liveRetries.CompareAndDelete(ctx, record); err != nil &&
+				!errors.Is(err, ErrConflict) && !errors.Is(err, ErrNotFound) {
 				pruneErr = errors.Join(pruneErr, err)
-				break
 			}
-			for _, record := range page.Records {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if !record.CreatedAt.Before(cutoff) && !strings.HasPrefix(record.ID, liveRetryOfferPrefix) {
-					continue
-				}
-				if err := records.CompareAndDelete(ctx, record); err != nil &&
-					!errors.Is(err, ErrConflict) && !errors.Is(err, ErrNotFound) {
-					pruneErr = errors.Join(pruneErr, err)
-				}
-			}
-			if page.NextCursor == "" {
-				break
-			}
-			query.Cursor = page.NextCursor
 		}
+		if page.NextCursor == "" {
+			return pruneErr
+		}
+		query.Cursor = page.NextCursor
 	}
-	return pruneErr
 }
 
 // Deliver claims the record before looking up the in-process owner.
@@ -358,7 +340,7 @@ func (s *LiveRetryInbox) Deliver(ctx context.Context, req dagrun.LiveRetry, regi
 	err = registry.Deliver(ctx, dagrun.LiveRetryDelivery{
 		Request: req,
 		Accept: func(ctx context.Context) error {
-			return s.Accept(ctx, req.Root, req.ID, "", "", nil)
+			return s.Accept(ctx, req.Root, req.ID, "", "", LiveRetryCarrier{})
 		},
 		Confirm: func(ctx context.Context) error {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
@@ -373,12 +355,6 @@ func (s *LiveRetryInbox) Deliver(ctx context.Context, req dagrun.LiveRetry, regi
 	}
 }
 
-// Accept authorizes a retry while holding the cancellation locks of the
-// root and owner at publication.
-func (s *LiveRetryInbox) Accept(ctx context.Context, root ir.DAGRunRef, id, worker, carrier string, checkCarrier func() error) error {
-	return s.AcceptWithCarrier(ctx, root, id, worker, carrier, LiveRetryCarrier{Check: checkCarrier})
-}
-
 // LiveRetryCarrier protects the remote task that hosts the owner.
 type LiveRetryCarrier struct {
 	Run   ir.DAGRunRef
@@ -386,11 +362,8 @@ type LiveRetryCarrier struct {
 	Lock  func() (held func() error, unlock func(), err error)
 }
 
-// AcceptWithCarrier includes the carrier's cancellation and lease in the
-// authorization decision.
-func (s *LiveRetryInbox) AcceptWithCarrier(ctx context.Context, root ir.DAGRunRef, id, worker, carrier string, task LiveRetryCarrier) error {
-	// Discovery is repeated under the cancellation locks. The initial
-	// checks avoid staging writes for requests that already lost admission.
+// Accept checks attempts and cancellation once, under the locks held at publication.
+func (s *LiveRetryInbox) Accept(ctx context.Context, root ir.DAGRunRef, id, worker, carrier string, task LiveRetryCarrier) error {
 	check := func(req dagrun.LiveRetry) error {
 		if err := s.checkAttempts(ctx, req); err != nil {
 			return err

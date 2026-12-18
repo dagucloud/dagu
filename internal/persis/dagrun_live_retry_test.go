@@ -284,6 +284,7 @@ func TestLiveRetryDeadlines(t *testing.T) {
 		Nodes: []*ir.Node{{Step: ir.Step{Name: "work"}, Status: ir.NodeFailed}},
 	}))
 
+	task := persis.LiveRetryCarrier{}
 	req := dagrun.LiveRetry{
 		Root: root, Owner: root, RootAttempt: rootAttempt.ID(), OwnerAttempt: rootAttempt.ID(),
 		TargetAttempt: childAttempt, OwnerWorker: "worker", State: dagrun.LiveRetryPending, CreatedAt: now,
@@ -306,7 +307,7 @@ func TestLiveRetryDeadlines(t *testing.T) {
 		req.ID, req.State, req.CarrierAttemptKey = "stale-claim", dagrun.LiveRetryClaimed, "carrier"
 		req.DecisionDeadline = now.Add(-time.Second)
 		require.NoError(t, writer.Create(ctx, req))
-		require.ErrorContains(t, reader.Accept(ctx, root, req.ID, "worker", "carrier", nil), dagrun.LiveRetryOwnerGone)
+		require.ErrorContains(t, reader.Accept(ctx, root, req.ID, "worker", "carrier", task), dagrun.LiveRetryOwnerGone)
 	})
 
 	t.Run("lost replies", func(t *testing.T) {
@@ -319,17 +320,16 @@ func TestLiveRetryDeadlines(t *testing.T) {
 		require.NoError(t, err)
 		_, err = writer.Claim(ctx, root, req.ID, "worker", "sibling")
 		require.ErrorIs(t, err, persis.ErrConflict)
-		require.ErrorIs(t, writer.Accept(ctx, root, req.ID, "worker", "sibling", nil), persis.ErrConflict)
-		require.NoError(t, reader.Accept(ctx, root, req.ID, "worker", "carrier", nil))
+		require.ErrorIs(t, writer.Accept(ctx, root, req.ID, "worker", "sibling", task), persis.ErrConflict)
+		require.NoError(t, reader.Accept(ctx, root, req.ID, "worker", "carrier", task))
 		observed, err := writer.Get(ctx, root, req.ID)
 		require.NoError(t, err)
 		require.Equal(t, dagrun.LiveRetryAuthorized, observed.State)
 		_, err = writer.Reject(ctx, root, req.ID, "worker", dagrun.LiveRetryClaimed, "timed out")
 		require.ErrorIs(t, err, persis.ErrConflict)
-		require.NoError(t, writer.Accept(ctx, root, req.ID, "worker", "carrier", func() error {
-			t.Error("authorization was already committed")
-			return nil
-		}))
+		require.NoError(t, writer.Accept(ctx, root, req.ID, "worker", "carrier", persis.LiveRetryCarrier{Check: func() error {
+			return errors.New("authorization was already committed")
+		}}))
 		require.ErrorIs(t, reader.Confirm(ctx, root, req.ID, "worker", "sibling"), persis.ErrConflict)
 		require.NoError(t, reader.Confirm(ctx, root, req.ID, "worker", "carrier"))
 		require.NoError(t, writer.Confirm(ctx, root, req.ID, "worker", "carrier"))
@@ -346,7 +346,7 @@ func TestLiveRetryDeadlines(t *testing.T) {
 			err:        errors.New("directory sync failed"),
 		}
 		inbox := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{LiveRetries: records}).LiveRetryInbox()
-		require.ErrorIs(t, inbox.Accept(ctx, root, req.ID, "worker", "carrier", nil), records.err)
+		require.ErrorIs(t, inbox.Accept(ctx, root, req.ID, "worker", "carrier", task), records.err)
 		_, err = reader.RejectClaim(ctx, root, req.ID, "worker", "carrier", "not scheduled")
 		require.NoError(t, err)
 		stored, err := writer.Get(ctx, root, req.ID)
@@ -366,7 +366,7 @@ func TestLiveRetryDeadlines(t *testing.T) {
 			skipFirst:  true,
 		}
 		inbox := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{LiveRetries: records}).LiveRetryInbox()
-		require.NoError(t, inbox.Accept(ctx, root, req.ID, "worker", "carrier", nil))
+		require.NoError(t, inbox.Accept(ctx, root, req.ID, "worker", "carrier", task))
 		require.NoError(t, reader.Confirm(ctx, root, req.ID, "worker", "carrier"))
 	})
 
@@ -392,7 +392,7 @@ func TestLiveRetryDeadlines(t *testing.T) {
 				// Let the replay read the first publication before sync fails.
 				checked := make(chan struct{})
 				go func() {
-					result <- replay.Accept(ctx, root, req.ID, "worker", "carrier", func() error {
+					guarded := persis.WithWriteGuard(ctx, func() error {
 						select {
 						case <-checked:
 						default:
@@ -400,6 +400,7 @@ func TestLiveRetryDeadlines(t *testing.T) {
 						}
 						return nil
 					})
+					result <- replay.Accept(guarded, root, req.ID, "worker", "carrier", task)
 				}()
 				select {
 				case <-checked:
@@ -409,7 +410,7 @@ func TestLiveRetryDeadlines(t *testing.T) {
 					t.Fatal("replay did not reach admission")
 				}
 			}
-			require.ErrorIs(t, inbox.Accept(ctx, root, req.ID, "worker", "carrier", nil), records.err)
+			require.ErrorIs(t, inbox.Accept(ctx, root, req.ID, "worker", "carrier", task), records.err)
 			err = <-result
 			if failReplay {
 				require.ErrorIs(t, err, records.err)
@@ -433,7 +434,7 @@ func TestLiveRetryDeadlines(t *testing.T) {
 		start, result := make(chan struct{}), make(chan error, 2)
 		go func() {
 			<-start
-			result <- reader.Accept(ctx, root, req.ID, "worker", "carrier", nil)
+			result <- reader.Accept(ctx, root, req.ID, "worker", "carrier", task)
 		}()
 		go func() {
 			<-start
@@ -475,7 +476,7 @@ func TestLiveRetryDeadlines(t *testing.T) {
 			time.Sleep(time.Until(req.DecisionDeadline))
 			return nil
 		})
-		require.ErrorContains(t, reader.Accept(guarded, root, req.ID, "worker", "carrier", nil), dagrun.LiveRetryOwnerGone)
+		require.ErrorContains(t, reader.Accept(guarded, root, req.ID, "worker", "carrier", task), dagrun.LiveRetryOwnerGone)
 		stored, err := reader.Get(ctx, root, req.ID)
 		require.NoError(t, err)
 		require.Equal(t, dagrun.LiveRetryClaimed, stored.State)
@@ -492,9 +493,9 @@ func TestLiveRetryDeadlines(t *testing.T) {
 			err:        errors.New("directory sync failed"),
 		}
 		inbox := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{LiveRetries: records}).LiveRetryInbox()
-		require.ErrorIs(t, inbox.Accept(ctx, root, req.ID, "worker", "carrier", nil), records.err)
+		require.ErrorIs(t, inbox.Accept(ctx, root, req.ID, "worker", "carrier", task), records.err)
 		require.NoError(t, rootAttempt.Abort(ctx))
-		require.ErrorContains(t, reader.Accept(ctx, root, req.ID, "worker", "carrier", nil), "stopping")
+		require.ErrorContains(t, reader.Accept(ctx, root, req.ID, "worker", "carrier", task), "stopping")
 		_, err = writer.RejectClaim(ctx, root, req.ID, "worker", "carrier", "stopped")
 		require.NoError(t, err)
 	})

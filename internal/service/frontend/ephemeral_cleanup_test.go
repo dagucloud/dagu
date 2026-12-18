@@ -54,9 +54,7 @@ func TestLiveRetryCleanup(t *testing.T) {
 
 			var inboxes []*persisfile.Collection
 			for _, dir := range runsDirs {
-				for _, namespace := range []string{".live-retries", ".live-retries-v2", ".live-retries-v3"} {
-					inboxes = append(inboxes, persisfile.NewCollection(filepath.Join(dir, namespace)))
-				}
+				inboxes = append(inboxes, persisfile.NewCollection(filepath.Join(dir, ".live-retries-v3")))
 			}
 			now := time.Now()
 			for _, inbox := range inboxes {

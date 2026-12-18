@@ -105,10 +105,6 @@ func newDAGRunRepository(
 		LiveRetries: NewCollection(filepath.Join(p.DAGRunsDir, ".live-retries-v3"), func(c *Collection) {
 			c.lockByParent = true
 		}),
-		RetiredLiveRetries: []persis.Collection{
-			NewCollection(filepath.Join(p.DAGRunsDir, ".live-retries-v2")),
-			NewCollection(filepath.Join(p.DAGRunsDir, ".live-retries")),
-		},
 		Location:        cfg.Core.Location,
 		RetentionDays:   cfg.DAGRuns.RetentionDays,
 		RemovalEnqueuer: options.RemovalEnqueuer,

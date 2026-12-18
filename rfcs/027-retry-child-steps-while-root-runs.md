@@ -312,9 +312,9 @@ an ended owner attempt.
   stored definition of each such child.
 - **Growth.** Worker decisions and abandoned requests expire after ten
   minutes and the next sweep. Each frontend scans each run store's inbox
-  and its retired namespaces at startup and once per minute on its
+  at startup and once per minute on its
   existing ephemeral run cleanup tick. On the file backend, a sweep lists
-  each namespace once and conditionally deletes each expired record,
+  the inbox once and conditionally deletes each expired record,
   including abandoned offer pointers after the pickup window.
   The work grows with inbox entries and stops with the frontend. A record
   grows with the length of its retry path. Cleanup does not scan run history.

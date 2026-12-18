@@ -89,15 +89,6 @@ func TestLiveRetryInboxIsolation(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, offered, 1)
 	require.Equal(t, req.ID, offered[0].ID)
-
-	retired := persis.NewDAGRunRepository(nil, nil, persis.DAGRunRepositoryOptions{
-		LiveRetries: persisfile.NewCollection(filepath.Join(cfg.Paths.DAGRunsDir, ".live-retries-v2")),
-	}).LiveRetryInbox()
-	require.NoError(t, retired.Create(ctx, req))
-	// The new inbox scans its own requests, and the janitor retires old ones.
-	require.NoError(t, repository.PruneLiveRetries(ctx, time.Now().Add(11*time.Minute)))
-	_, err = retired.Get(ctx, req.Root, req.ID)
-	require.ErrorIs(t, err, persis.ErrNotFound)
 }
 
 func TestPruneLiveRetriesAcrossRoots(t *testing.T) {

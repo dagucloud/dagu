@@ -186,7 +186,7 @@ func (h *Handler) TransitionLiveRetry(ctx context.Context, req *coordinatorv1.Tr
 			resp.RequestJson, err = json.Marshal(request)
 		}
 	case coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_ACCEPT:
-		err = inbox.AcceptWithCarrier(ctx, root, id, worker, carrier, h.liveRetryCarrier(ctx, repo, root, lease))
+		err = inbox.Accept(ctx, root, id, worker, carrier, h.liveRetryCarrier(ctx, repo, root, lease))
 	case coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CONFIRM:
 		err = inbox.Confirm(ctx, root, id, worker, carrier)
 	case coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_REJECT:
@@ -234,7 +234,6 @@ func (h *Handler) liveRetryCarrier(ctx context.Context, repo *persis.DAGRunRepos
 	}
 	carrier := lease.AttemptKey
 	var lockedRootKey string
-	var locked bool
 	return persis.LiveRetryCarrier{
 		Run: lease.DAGRun,
 		Check: func() error {
@@ -246,20 +245,18 @@ func (h *Handler) liveRetryCarrier(ctx context.Context, repo *persis.DAGRunRepos
 			if current.StopRequested {
 				return errors.New("the DAG-run is stopping")
 			}
-			if locked {
-				key, worker, err := rootLease()
-				if err != nil || key != lockedRootKey {
+			key, worker, err := rootLease()
+			if err != nil || key != lockedRootKey {
+				return errors.New(dagrun.LiveRetryOwnerGone)
+			}
+			if key != "" && key != carrier {
+				parent, err := h.dagRunLeaseStore.Get(ctx, key)
+				if err != nil || !parent.MatchesClaim(key, worker) ||
+					!parent.IsFresh(time.Now(), h.staleLeaseThreshold) {
 					return errors.New(dagrun.LiveRetryOwnerGone)
 				}
-				if key != "" && key != carrier {
-					parent, err := h.dagRunLeaseStore.Get(ctx, key)
-					if err != nil || !parent.MatchesClaim(key, worker) ||
-						!parent.IsFresh(time.Now(), h.staleLeaseThreshold) {
-						return errors.New(dagrun.LiveRetryOwnerGone)
-					}
-					if parent.StopRequested {
-						return errors.New("the root DAG-run is stopping")
-					}
+				if parent.StopRequested {
+					return errors.New("the root DAG-run is stopping")
 				}
 			}
 			return nil
@@ -275,15 +272,8 @@ func (h *Handler) liveRetryCarrier(ctx context.Context, repo *persis.DAGRunRepos
 			if err != nil {
 				return nil, nil, err
 			}
-			held, unlock, err := locker.LockLeases(ctx, carrier, key)
-			if err != nil {
-				return nil, nil, err
-			}
-			lockedRootKey, locked = key, true
-			return held, func() {
-				locked = false
-				unlock()
-			}, nil
+			lockedRootKey = key
+			return locker.LockLeases(ctx, carrier, key)
 		},
 	}
 }
