@@ -3062,3 +3062,7 @@ with `session/close` before transport teardown when the agent advertises
 `sessionCapabilities.close`. The request is bounded and best effort; its failure
 is a step-log warning and does not change the result, the output or fallback.
 A closed session stays loadable where the agent supports `session/load`.
+
+## A2A tool progress
+
+`agent.run` steps that drive an ACP agent use the same shared handler as `harness.run`, so the A2A tool progress of [Spec 067](067-harness.md#a2a-tool-progress) applies to them unchanged.

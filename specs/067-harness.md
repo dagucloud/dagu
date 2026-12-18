@@ -661,6 +661,10 @@ unknown session counts as already closed. Agents without the capability see no
 change. Closing releases active resources only, so a closed session can still
 be loaded where the agent supports `session/load`.
 
+### A2A tool progress
+
+For an A2A run (one with a stored A2A contextId, which survives a resume), the ACP session update handler also records the status of tool calls in the step's node status ([Spec 111](111-a2a-agents.md#tool-progress-stream_progress)): up to 8 snapshots of an opaque ID, a known ACP kind, and a known ACP status, taken only from `tool_call` and `tool_call_update` notifications of the active session. They are persisted with the existing throttled progress notification, add no writes or timers, and are cleared when the step ends. Other runs record nothing. Replayed history and notifications after the turn, such as those of `session/close`, are ignored.
+
 ### Verification
 
 Package tests cover stdio, WSS certificate verification, HTTP cookies and scoped

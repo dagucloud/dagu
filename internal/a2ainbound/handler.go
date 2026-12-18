@@ -25,20 +25,22 @@ const (
 )
 
 // Handler is the Dagu-owned a2asrv.RequestHandler of one published agent. It
-// implements SendMessage, GetTask, and CancelTask; every other method is
-// unsupported.
+// implements SendMessage, SendStreamingMessage, GetTask, SubscribeToTask, and
+// CancelTask; every other method is unsupported.
 type Handler struct {
 	entry   a2apub.Entry
 	backend Backend
 	maxWait time.Duration
+	// poll is the first interval between status reads of a stream.
+	poll time.Duration
 }
 
 var _ a2asrv.RequestHandler = (*Handler)(nil)
 
 // NewHandler returns the handler of an agent. maxWait bounds a blocking
-// SendMessage.
+// SendMessage and a stream.
 func NewHandler(entry a2apub.Entry, backend Backend, maxWait time.Duration) *Handler {
-	return &Handler{entry: entry, backend: backend, maxWait: maxWait}
+	return &Handler{entry: entry, backend: backend, maxWait: maxWait, poll: pollStart}
 }
 
 func unsupported(method string) error {
@@ -51,19 +53,19 @@ func internal(ctx context.Context, err error) error {
 	return a2a.ErrInternalError
 }
 
-// SendMessage admits one run, or finds the run of an identical earlier
-// message, and answers with its task.
-func (h *Handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
+// admit validates a message and admits its run, or finds the run of an
+// identical earlier message, and returns the run ID.
+func (h *Handler) admit(ctx context.Context, req *a2a.SendMessageRequest) (string, error) {
 	subject, ok := SubjectFrom(ctx)
 	if !ok {
-		return nil, a2a.ErrUnauthenticated
+		return "", a2a.ErrUnauthenticated
 	}
 	if req == nil {
-		return nil, invalid("message is required")
+		return "", invalid("message is required")
 	}
 	params, err := parseMessage(req.Message, h.entry.TextParam)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	runID := RunID(subject, req.Message.ID)
 	err = h.backend.Admit(ctx, h.entry, Admission{
@@ -72,19 +74,29 @@ func (h *Handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) 
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrAgentNotFound):
-		return nil, fmt.Errorf("%w: agent not found", a2a.ErrInvalidRequest)
+		return "", fmt.Errorf("%w: agent not found", a2a.ErrInvalidRequest)
 	case errors.Is(err, ErrBusy):
-		return nil, fmt.Errorf("%w: %s", a2a.ErrUnsupportedOperation, strings.TrimPrefix(err.Error(), ErrBusy.Error()+": "))
+		return "", fmt.Errorf("%w: %s", a2a.ErrUnsupportedOperation, strings.TrimPrefix(err.Error(), ErrBusy.Error()+": "))
 	case errors.Is(err, ErrRetired):
-		return nil, fmt.Errorf("%w: the agent is retired and accepts no new message", a2a.ErrUnsupportedOperation)
+		return "", fmt.Errorf("%w: the agent is retired and accepts no new message", a2a.ErrUnsupportedOperation)
 	case errors.Is(err, ErrParamsConflict):
-		return nil, invalid("messageId %q was already used with other parameters", req.Message.ID)
+		return "", invalid("messageId %q was already used with other parameters", req.Message.ID)
 	case errors.Is(err, ErrInvalidParams):
-		return nil, invalid("%s", strings.TrimPrefix(err.Error(), ErrInvalidParams.Error()+": "))
+		return "", invalid("%s", strings.TrimPrefix(err.Error(), ErrInvalidParams.Error()+": "))
 	default:
-		return nil, internal(ctx, err)
+		return "", internal(ctx, err)
 	}
 	h.backend.Audit(ctx, "a2a_send_message", h.entry, runID)
+	return runID, nil
+}
+
+// SendMessage admits one run, or finds the run of an identical earlier
+// message, and answers with its task.
+func (h *Handler) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
+	runID, err := h.admit(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 
 	if req.Config == nil || !req.Config.ReturnImmediately {
 		return h.wait(ctx, runID)
@@ -175,14 +187,6 @@ func (h *Handler) CancelTask(ctx context.Context, req *a2a.CancelTaskRequest) (*
 
 func (h *Handler) ListTasks(context.Context, *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
 	return nil, unsupported("ListTasks")
-}
-
-func (h *Handler) SubscribeToTask(context.Context, *a2a.SubscribeToTaskRequest) iter.Seq2[a2a.Event, error] {
-	return failed(unsupported("SubscribeToTask"))
-}
-
-func (h *Handler) SendStreamingMessage(context.Context, *a2a.SendMessageRequest) iter.Seq2[a2a.Event, error] {
-	return failed(unsupported("SendStreamingMessage"))
 }
 
 func failed(err error) iter.Seq2[a2a.Event, error] {

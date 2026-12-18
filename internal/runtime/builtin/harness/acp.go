@@ -88,6 +88,10 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	}()
 	client, releaseClient := e.newACPClient(spool, policy == "allow")
 	defer releaseClient()
+	// The stored contextId survives a resume, which runs under another trigger.
+	if runtime.GetDAGContext(ctx).A2AContextID != "" {
+		client.tools = &toolTracker{}
+	}
 	client.load = acp.SessionId(session)
 	client.config = sessionConfig
 	defer func() {
@@ -351,6 +355,8 @@ type acpHarnessClient struct {
 	load    acp.SessionId
 	loading bool
 	config  []acpConfigOption
+	// tools is set only for A2A-triggered runs.
+	tools *toolTracker
 }
 
 var _ acp.Client = (*acpHarnessClient)(nil)
@@ -409,6 +415,9 @@ func (c *acpHarnessClient) SessionUpdate(_ context.Context, params acp.SessionNo
 	defer c.mu.Unlock()
 	if params.SessionId != c.session || c.finished || c.loading {
 		return nil
+	}
+	if c.tools != nil {
+		c.tools.update(params.Update)
 	}
 	select {
 	case c.progress <- struct{}{}:
