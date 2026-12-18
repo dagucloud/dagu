@@ -40,11 +40,6 @@ func (m *mockLeaseStore) Upsert(context.Context, dispatch.DAGRunLease) error { r
 func (m *mockLeaseStore) Touch(context.Context, string, time.Time) error     { return nil }
 func (m *mockLeaseStore) Delete(context.Context, string) error               { return nil }
 
-func (m *mockLeaseStore) FenceForRecovery(context.Context, *dispatch.DAGRunLease, dispatch.DAGRunLease) (*dispatch.DAGRunLease, error) {
-	return nil, nil
-}
-func (m *mockLeaseStore) DeleteSnapshot(context.Context, dispatch.DAGRunLease) error { return nil }
-
 func (m *mockLeaseStore) Get(ctx context.Context, attemptKey string) (*dispatch.DAGRunLease, error) {
 	if m.getFunc != nil {
 		return m.getFunc(ctx, attemptKey)

@@ -29,7 +29,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
@@ -730,28 +729,6 @@ func TestMCPGatewayAttemptState(t *testing.T) {
 
 	require.NoError(t, r.leases.Delete(context.Background(), r.caller.AttemptKey))
 	require.Eventually(t, func() bool { _, ended := r.gateway.counts(); return ended == 2 }, 5*time.Second, 20*time.Millisecond)
-}
-
-func TestMCPGatewayEndsOnTerminalStatus(t *testing.T) {
-	t.Parallel()
-	r := newMCPRun(t, mcpRunOptions{})
-	require.Nil(t, r.list(t, r.caller, "docs", "").GetError())
-
-	ctx := t.Context()
-	saved, err := r.attempt.ReadStatus(ctx)
-	require.NoError(t, err)
-	finished := *saved
-	finished.Status = ir.Failed
-	finished.WorkerID = r.caller.WorkerId
-	finished.ClaimToken = r.caller.ClaimToken
-	wire, err := convert.DAGRunStatusToProto(&finished)
-	require.NoError(t, err)
-	resp, err := r.handler.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{WorkerId: r.caller.WorkerId, Status: wire})
-	require.NoError(t, err)
-	require.True(t, resp.GetAccepted(), resp.GetError())
-	started, ended := r.gateway.counts()
-	require.Equal(t, 1, started)
-	require.Equal(t, started, ended, "terminal reports must not wait for lease polling to close the gateway")
 }
 
 // A call whose answer is over 8 MiB gets result_too_large, a failed call

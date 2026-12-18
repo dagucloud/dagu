@@ -215,40 +215,7 @@ Rules:
 - Wait applies after the requested action succeeds and only when a run is
   identified by `name` and a DAG-run ID.
 - The call returns when the run reaches a terminal state, stops at a waiting
-  checkpoint, or the timeout elapses, whichever comes first. A retry waits
-  for the attempt identified by its launch or coordinator receipt. Older
-  shared-queue coordinators honor the caller's attempt ID without returning
-  it. A queued retry matches the queue timestamp recorded at admission,
-  including when a worker executes in the source attempt. A direct dispatch
-  held for a worker still belongs to its original execution. A later queue
-  admission starts a separate execution even if it keeps the same attempt ID.
-  An expired dispatch can only fail its own execution. For distributed runs,
-  a status report must belong to the current worker claim before it can
-  update the run or release its tracking. For a non-queued execution, an
-  older worker may omit the token only if neither the lease nor the saved
-  status records one. Otherwise the coordinator rejects the report even
-  when the worker and attempt ID match. For a queued retry, a worker that
-  omits the token must supply the exact admission timestamp. A report
-  missing both identifiers cannot settle a queued retry.
-  A lease recovery can fail only the execution
-  that owned the expired claim. A renewal that wins before recovery or a
-  later claim keeps its run status and tracking.
-  A legacy worker can omit both identifiers when it fails to load a queued
-  retry. In this case a waiter may time out before the coordinator recovers
-  the expired claim. The worker log records the original load error. The
-  recovered run records the lease-expired error. If a queued run has no
-  recorded claim token, recovery requires a lease with the same admission
-  timestamp. Older coordinators on the same store may omit that timestamp
-  and lack the lease recovery guard. After an upgrade, such an unreported
-  claim can leave its run queued when its worker disappears. Recovery keeps
-  the unverified claim. An enqueue retry that would reuse a dispatch key
-  still occupied by a prior lease returns `conflict` before changing the
-  queue admission or publishing a task. After the old lease has cleared and
-  capacity is available, a fresh run ID avoids the cancellation marker on
-  the old attempt. See the operator guidance for preparing a coordinator
-  cutover and handling an unverified claim.
-  An independent retry cannot claim another request's receipt. If the
-  matching execution is no longer visible when polled, the wait can time out.
+  checkpoint, or the timeout elapses, whichever comes first.
 - A waiting checkpoint is a run with at least one step waiting on manual
   action. A run that reports the waiting status with no such step resumes on
   its own, and the wait continues.

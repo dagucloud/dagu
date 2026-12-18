@@ -126,9 +126,6 @@ func (h *Handler) validateStatusLease(
 		lease, err := h.dagRunLeaseStore.Get(ctx, identity.claimKey)
 		switch {
 		case err == nil:
-			if token := runStatus.ClaimToken; token != "" && lease.ClaimToken != "" && token != lease.ClaimToken {
-				return nil, false, status.Error(codes.FailedPrecondition, remoteAttemptRejectedSuperseded)
-			}
 			return lease, false, h.validateAttemptLease(ctx, lease, identity)
 		case !errors.Is(err, dispatch.ErrDAGRunLeaseNotFound):
 			return nil, false, status.Error(codes.Internal, "failed to load distributed run lease: "+err.Error())
@@ -251,7 +248,7 @@ func (h *Handler) validateAttemptLease(ctx context.Context, lease *dispatch.DAGR
 	if err := h.checkLeaseProject(ctx, lease); err != nil {
 		return err
 	}
-	if lease.Reaping || !lease.MatchesClaim(identity.claimKey, identity.workerID) || !h.heldByCaller(ctx, lease) {
+	if !lease.MatchesClaim(identity.claimKey, identity.workerID) || !h.heldByCaller(ctx, lease) {
 		return status.Error(codes.FailedPrecondition, remoteAttemptRejectedSuperseded)
 	}
 	leaseRoot := lease.Root

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -270,26 +269,17 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		}
 	}
 
-	var attempt *Attempt
-	if req.CheckRetryReservation {
-		attempt, _, err = store.latestRetryReservation(ctx, run)
-		if err == nil && !attempt.Exists() {
-			return nil, false, dagrun.ErrRetrySourceChanged
-		}
-	} else {
-		attempt, err = run.LatestAttempt(ctx, store.cache)
-	}
+	attempt, err := run.LatestAttempt(ctx, store.cache)
 	if err != nil {
 		return nil, false, err
 	}
 
 	// Mutate changes the status in place, so it must not be the one shared
 	// through the cache with other readers.
-	snapshot, err := attempt.readStatusUncached(ctx)
+	status, err := attempt.ReadStatusUncached(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	status := snapshot.Status
 	if req.ExpectedAttemptID != "" && status.AttemptID != req.ExpectedAttemptID {
 		return status, false, nil
 	}
@@ -316,43 +306,28 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	if err != nil {
 		return nil, false, fmt.Errorf("encode status: %w", err)
 	}
-	// Mutate may wait on side effects, such as a queue publication, past
-	// the lock's stale threshold. Both a write and an AfterWrite callback
-	// require ownership, even when the status itself needs no rewrite.
-	same := bytes.Equal(unchanged, mutated)
-	if !same || req.AfterWrite != nil {
-		if err := root.Heartbeat(ctx); err != nil {
-			return nil, false, fmt.Errorf("lock for dag-run %s was lost before committing the swap: %w", dagRun.ID, err)
-		}
-	}
-	if same {
-		if req.AfterWrite != nil {
-			req.AfterWrite(status)
-		}
+	if bytes.Equal(unchanged, mutated) {
+		// The stored status already is the requested one: report the swap,
+		// but leave the file as it was.
 		return status, true, nil
 	}
+	// Mutate may wait on side effects, such as a queue publication, and nothing
+	// renews the lock meanwhile. Past the stale threshold a contender can take
+	// the lock and write a newer status, which this snapshot would overwrite.
+	// Renewing first fails once ownership is lost and restarts the lease.
+	if err := root.Heartbeat(ctx); err != nil {
+		return nil, false, fmt.Errorf("lock for dag-run %s was lost before the status write: %w", dagRun.ID, err)
+	}
 
+	// Open only once there is a status to write: Close compacts the file, and
+	// a swap that writes nothing must leave it as it was.
 	if err := attempt.Open(ctx); err != nil {
 		return nil, false, fmt.Errorf("open attempt: %w", err)
 	}
-	compact := false
-	defer func() { _ = attempt.close(ctx, compact) }()
+	defer func() { _ = attempt.Close(ctx) }()
 
 	if err := attempt.Write(ctx, *status); err != nil {
 		return nil, false, err
-	}
-	// Each swap owns a fresh writer. Keep progress append-only until the
-	// size limit or a checkpoint. Like compactIfLargeLocked, allow two
-	// appends after compaction so an oversized record doesn't force a
-	// rewrite on every report. The previous read already counted the base.
-	compact = status.Status.IsTerminal() || (status.Status.IsWaiting() && !req.ExpectedStatus.IsWaiting()) ||
-		(!snapshot.OnlyRecord && attempt.writer.end > attempt.maxSize)
-	if req.AfterWrite != nil {
-		if err := root.Heartbeat(ctx); err != nil {
-			compact = false
-			return status, true, fmt.Errorf("lock for dag-run %s was lost after writing the swap: %w", dagRun.ID, err)
-		}
-		req.AfterWrite(status)
 	}
 	return status, true, nil
 }
@@ -413,140 +388,13 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
-	var reservation *retryReservation
-	if source := req.RetrySource; source != nil {
-		latest, createdAt, err := store.latestRetryReservation(ctx, run)
-		if err != nil {
-			return nil, err
-		}
-		if latest.ID() != source.AttemptID {
-			return nil, dagrun.ErrRetrySourceChanged
-		}
-		current, err := latest.ReadStatusUncached(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if current == nil || !current.SameRetrySource(*source) {
-			return nil, dagrun.ErrRetrySourceChanged
-		}
-		reservation = &retryReservation{root: &dataRoot, run: run, source: latest, snapshot: current, onRetry: req.OnReservedRetry}
-		// Directory order is only precise to a millisecond. Reserve a strictly
-		// newer name even when the caller's clock ties or lags the source.
-		if ts.UnixMilli() <= createdAt.UnixMilli() {
-			ts = persis.NewUTC(createdAt.Add(time.Millisecond))
-		}
-	}
 	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create attempt: %w", err)
 	}
 	attempt.SetDAG(req.DAG)
-	attempt.reservation = reservation
 
 	return attempt, nil
-}
-
-// A retry is not visible until its first complete status line. After an empty
-// reservation expires another retry may reserve a newer directory or queue
-// the source in place. A takeover revokes the staged file before it can admit
-// a competitor, even if publication stalls after the last heartbeat.
-type retryReservation struct {
-	root     *DataRoot
-	run      *DAGRun
-	source   *Attempt
-	snapshot *ir.DAGRunStatus
-	onRetry  func(context.Context, *ir.DAGRunStatus) error
-}
-
-const stagedRetryStatus = ".retry-status.pending"
-
-func (r *retryReservation) publish(ctx context.Context, attempt *Attempt, status ir.DAGRunStatus) error {
-	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := r.root.Lock(lockCtx); err != nil {
-		return fmt.Errorf("lock retry reservation: %w", err)
-	}
-	defer func() {
-		if err := r.root.Unlock(); err != nil {
-			logger.Error(ctx, "Failed to unlock retry reservation", tag.RunID(r.run.dagRunID), tag.Error(err))
-		}
-	}()
-
-	latest, err := r.run.latestAttempt(ctx, nil, false)
-	if err != nil {
-		return err
-	}
-	// An abandoned reservation's ID can be reused in another directory.
-	if latest.file != attempt.file {
-		return dagrun.ErrRetrySourceChanged
-	}
-	current, err := r.source.ReadStatusUncached(ctx)
-	if err != nil {
-		return err
-	}
-	if !current.SameRetrySource(*r.snapshot) {
-		return dagrun.ErrRetrySourceChanged
-	}
-
-	// Close the empty destination for Windows replacement. The next append
-	// opens the published file, not the inode of the empty reservation.
-	if err := attempt.writer.close(); err != nil {
-		return err
-	}
-	path := filepath.Join(attempt.Dir(), stagedRetryStatus)
-	staged := NewWriter(path)
-	if err := staged.Open(); err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(path) }()
-	if err := staged.Write(ctx, status); err != nil {
-		_ = staged.close()
-		return err
-	}
-	if err := staged.close(); err != nil {
-		return err
-	}
-	if err := r.root.Heartbeat(ctx); err != nil {
-		return fmt.Errorf("lost retry reservation lock: %w", err)
-	}
-	if r.onRetry != nil {
-		if err := r.onRetry(ctx, &status); err != nil {
-			return err
-		}
-		r.onRetry = nil
-		if err := r.root.Heartbeat(ctx); err != nil {
-			return fmt.Errorf("lost retry reservation lock: %w", err)
-		}
-	}
-	if err := fileutil.ReplaceFile(path, attempt.file); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return dagrun.ErrRetrySourceChanged
-		}
-		return fmt.Errorf("publish retry status: %w", err)
-	}
-	return nil
-}
-
-// latestRetryReservation must be called with the run's data-root lock held.
-// A live reservation owns admission before it publishes its first status.
-func (store *Store) latestRetryReservation(ctx context.Context, run *DAGRun) (*Attempt, time.Time, error) {
-	latest, err := run.latestAttempt(ctx, store.cache, false)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	createdAt, err := attemptTimestampFromDir(filepath.Base(latest.Dir()))
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	if time.Since(createdAt) >= LockStaleThreshold && !latest.Exists() {
-		// Remove and rename race on the same directory entry. If rename won,
-		// the fresh lookup sees the committed retry, not its old source.
-		if err := os.Remove(filepath.Join(latest.Dir(), stagedRetryStatus)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, time.Time{}, fmt.Errorf("revoke expired retry reservation: %w", err)
-		}
-		latest, err = run.LatestAttempt(ctx, store.cache)
-	}
-	return latest, createdAt, err
 }
 
 func (store *Store) newChildAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {

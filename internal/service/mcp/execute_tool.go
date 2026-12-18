@@ -359,7 +359,6 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		dagRunID  string
 		warnings  []string
 		retryPlan []frontendapi.StepRetryImpact
-		retryWait frontendapi.RetryWaitTarget
 		err       error
 	)
 
@@ -369,15 +368,11 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	case executeActionEnqueue:
 		dagRunID, warnings, err = svc.enqueueDAG(ctx, input.TargetType, input)
 	case executeActionRetry:
-		dagRunID = input.DAGRunID
 		if input.DryRun {
 			retryPlan, err = svc.apiIn(ctx).PreviewStepRetry(ctx, retryDAGRunRequest(input))
 			if err == nil {
 				dagRunID = retryPlan[0].DAGRunID
 			}
-		} else if input.Wait {
-			retryWait, err = svc.apiIn(ctx).RetryDAGRunForWait(ctx, retryDAGRunRequest(input))
-			dagRunID = retryWait.DAGRunID
 		} else {
 			dagRunID, err = svc.retryDAGRun(ctx, input)
 		}
@@ -434,8 +429,6 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 		description := "Subscribe to this resource for completion notification."
 		if input.DryRun {
 			description = "Inspect the source run used for the retry preview."
-		} else if input.Action == executeActionRetry {
-			description = "Run context only. A later retry can replace this execution."
 		}
 		links = append(links, resourceLink{
 			uri:         run,
@@ -451,13 +444,9 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 			mimeType:    resourceMIMEJSON,
 		})
 		if input.Wait {
-			message = svc.waitForRun(ctx, input, dagRunID, retryWait, output)
+			message = svc.waitForRun(ctx, input, dagRunID, output)
 		} else if !input.DryRun {
-			if input.Action == executeActionRetry {
-				output["subscribe"] = "Subscribe to " + run + " for run updates. " + retryRunGuidance
-			} else {
-				output["subscribe"] = "Subscribe to " + run + " to receive an MCP resource update notification when the run reaches a terminal state or stops at a waiting checkpoint."
-			}
+			output["subscribe"] = "Subscribe to " + run + " to receive an MCP resource update notification when the run reaches a terminal state or stops at a waiting checkpoint."
 			if decision {
 				svc.recordRunStatus(ctx, input.Name, dagRunID, output)
 			}
@@ -467,13 +456,11 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	return resultWithLinks(message, links...), output, nil
 }
 
-const retryRunGuidance = "The runUri shows run context only; it cannot confirm this retry."
-
 // waitForRun polls the identified run until it reaches a terminal state, stops
 // at a waiting checkpoint, or the requested timeout elapses, records the
 // outcome in output, and returns the result message. Poll errors end the wait
 // but never fail the already successful execute action.
-func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID string, retry frontendapi.RetryWaitTarget, output map[string]any) string {
+func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
 	timeoutSeconds := input.WaitTimeoutSeconds
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = executeWaitDefaultTimeoutSeconds
@@ -483,67 +470,57 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 		pollInterval = defaultRunWatchPollInterval
 	}
 
-	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
-	defer cancel()
-	guidance := "Poll the runUri resource for completion."
-	if input.Action == executeActionRetry {
-		guidance = retryRunGuidance
-	}
+	deadline := time.NewTimer(time.Duration(timeoutSeconds) * time.Second)
+	defer deadline.Stop()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
 	output["completed"] = false
-	for waitCtx.Err() == nil {
-		result, err := svc.apiIn(waitCtx).GetRootRunWithOutputs(waitCtx, input.Name, dagRunID, retry.RetryExecution)
-		if waitCtx.Err() != nil {
-			break
-		}
+	for {
+		result, err := svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(ctx, input.Name, dagRunID, "")
 		if err == nil {
 			raw := result.Details
 			run, detailsErr := dagRunDetailsFromResponse(raw)
 			if detailsErr != nil {
 				output["waitError"] = detailsErr.Error()
-				return "Dagu execute action completed, but waiting for the run failed. " + guidance
+				return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
 			}
-			if retry.RetryExecution == (ir.RetryExecution{}) || retry.Matches(result.Execution) {
-				output["status"] = run.Status
-				output["statusLabel"] = run.StatusLabel
+			output["status"] = run.Status
+			output["statusLabel"] = run.StatusLabel
 
-				// A run at a waiting checkpoint makes no further progress until an
-				// operator resolves its waiting steps.
-				terminal := isTerminalStatus(int(run.Status))
-				waiting := ir.Status(run.Status).IsWaiting() && hasWaitingStep(run)
-				if terminal || waiting {
-					details, normalizeErr := normalizeRunDetails(raw, runAddress{name: input.Name, dagRunID: dagRunID})
-					if normalizeErr != nil {
-						output["waitError"] = normalizeErr.Error()
-						return "Dagu execute action completed, but waiting for the run failed. " + guidance
-					}
-					maps.Copy(details, runOutputFields(result, run))
-					output["completed"] = terminal
-					output["run"] = details
-					if waiting {
-						return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details."
-					}
-					return "Dagu execute action completed. The run finished with status " + string(run.StatusLabel) + "."
+			// A run at a waiting checkpoint makes no further progress until an
+			// operator resolves its waiting steps.
+			terminal := isTerminalStatus(int(run.Status))
+			waiting := ir.Status(run.Status).IsWaiting() && hasWaitingStep(run)
+			if terminal || waiting {
+				details, normalizeErr := normalizeRunDetails(raw, runAddress{name: input.Name, dagRunID: dagRunID})
+				if normalizeErr != nil {
+					output["waitError"] = normalizeErr.Error()
+					return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
 				}
+				maps.Copy(details, runOutputFields(result, run))
+				output["completed"] = terminal
+				output["run"] = details
+				if waiting {
+					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details."
+				}
+				return "Dagu execute action completed. The run finished with status " + string(run.StatusLabel) + "."
 			}
 		} else if !isTransientWaitError(input.Action, err) {
 			output["waitError"] = err.Error()
-			return "Dagu execute action completed, but waiting for the run failed. " + guidance
+			return "Dagu execute action completed, but waiting for the run failed. Poll the runUri resource for completion."
 		}
 
 		select {
-		case <-waitCtx.Done():
+		case <-ctx.Done():
+			output["waitError"] = ctx.Err().Error()
+			return "Dagu execute action completed, but waiting was interrupted. Poll the runUri resource for completion."
+		case <-deadline.C:
+			return "Dagu execute action completed. The run did not reach a terminal state within " +
+				strconv.Itoa(timeoutSeconds) + "s; poll the runUri resource for completion."
 		case <-ticker.C:
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		output["waitError"] = err.Error()
-		return "Dagu execute action completed, but waiting was interrupted. " + guidance
-	}
-	return "Dagu execute action completed. The run did not reach a terminal state within " +
-		strconv.Itoa(timeoutSeconds) + "s. " + guidance
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual
@@ -559,10 +536,10 @@ func hasWaitingStep(run daguapi.DAGRunDetails) bool {
 	return false
 }
 
-// isTransientWaitError reports lookup errors that can resolve when an enqueued
-// run or a new retry attempt publishes its first status.
+// isTransientWaitError reports whether a run-details poll error can resolve on
+// a later poll: an enqueued run has no status data until a worker picks it up.
 func isTransientWaitError(action string, err error) bool {
-	if action != executeActionEnqueue && action != executeActionRetry {
+	if action != executeActionEnqueue {
 		return false
 	}
 	return isDAGNotFound(err) ||

@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -1646,65 +1645,6 @@ func TestCreateAttemptLookupError(t *testing.T) {
 	// A later year is writable, so only the failed lookup can stop this.
 	_, err = repository.CreateAttempt(ctx, dag, ts.AddDate(1, 0, 0), "first", persis.DAGRunCreateAttemptOptions{})
 	require.ErrorContains(t, err, "failed to check for an existing dag-run")
-}
-
-type takeoverOnHeartbeat struct {
-	dirlock.DirLock
-	takeover func()
-}
-
-func (l takeoverOnHeartbeat) Heartbeat(ctx context.Context) error {
-	if err := l.DirLock.Heartbeat(ctx); err != nil {
-		return err
-	}
-	l.takeover()
-	return nil
-}
-
-func TestExpiredRetryCannotPublishAfterFinalHeartbeat(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	store := NewStore(t.TempDir())
-	dag := &ir.DAG{Name: "stalled"}
-	source := ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run", AttemptID: "source", Status: ir.Failed}
-	create := persis.DAGRunCreateAttemptRequest{
-		DAG: dag, DAGRunID: source.DAGRunID, AttemptID: source.AttemptID,
-		Timestamp: time.Now().Add(-3 * LockStaleThreshold),
-	}
-	original, err := store.CreateAttempt(ctx, create)
-	require.NoError(t, err)
-	require.NoError(t, original.Open(ctx))
-	require.NoError(t, original.Write(ctx, source))
-	require.NoError(t, original.Close(ctx))
-
-	create.Timestamp = time.Now().Add(-2 * LockStaleThreshold)
-	create.Retry, create.RetrySource, create.AttemptID = true, &source, "direct"
-	reserved, err := store.CreateAttempt(ctx, create)
-	require.NoError(t, err)
-	require.NoError(t, reserved.Open(ctx))
-	attempt := reserved.(*Attempt)
-	root := attempt.reservation.root
-	root.DirLock = takeoverOnHeartbeat{DirLock: root.DirLock, takeover: func() {
-		require.NoError(t, dirlock.ForceUnlock(root.dagRunsDir))
-		_, ok, err := store.CompareAndSwapLatestAttemptStatus(ctx, persis.DAGRunCompareAndSwapStatusRequest{
-			DAGRun: source.DAGRun(), RootDAGRun: source.DAGRun(), CheckRetryReservation: true,
-			ExpectedAttemptID: source.AttemptID, ExpectedStatus: source.Status,
-			Mutate: func(current *ir.DAGRunStatus) error {
-				current.Status = ir.Queued
-				return nil
-			},
-		})
-		require.NoError(t, err)
-		require.True(t, ok)
-	}}
-	initial := source
-	initial.AttemptID, initial.Status = reserved.ID(), ir.NotStarted
-	require.ErrorIs(t, reserved.Write(ctx, initial), dagrun.ErrRetrySourceChanged)
-	require.NoError(t, reserved.Close(ctx))
-	require.False(t, attempt.Exists())
-	saved, err := original.ReadStatusUncached(ctx)
-	require.NoError(t, err)
-	require.Equal(t, ir.Queued, saved.Status)
 }
 
 // A unique attempt ID is refused once an attempt of the run holds it with a

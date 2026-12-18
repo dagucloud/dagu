@@ -338,7 +338,6 @@ func (h *remoteTaskHandler) reportTaskLoadFailure(ctx context.Context, run remot
 		DefinitionID: task.DefinitionId,
 		TriggerActor: task.TriggerActor,
 		TriggerType:  run.triggerType(),
-		QueuedAt:     run.queuedRetryAt(),
 		TargetNodes:  run.targetNodes(),
 		NodeList:     run.nodeList(),
 		// The run ended before any step could use a model.
@@ -399,7 +398,6 @@ func (h *remoteTaskHandler) reportDAGRunInitFailure(
 		DefinitionID: task.DefinitionId,
 		TriggerActor: task.TriggerActor,
 		TriggerType:  run.triggerType(),
-		QueuedAt:     run.queuedRetryAt(),
 		TargetNodes:  run.targetNodes(),
 		NodeList:     run.nodeList(),
 		// The run ended before any step could use a model.
@@ -466,14 +464,6 @@ func (r remoteRun) triggerType() ir.TriggerType {
 		return r.retry.triggerType
 	}
 	return ir.ParseTriggerType(r.task.TriggerType)
-}
-
-// queuedRetryAt keeps the current admission on failure before the agent starts.
-func (r remoteRun) queuedRetryAt() string {
-	if r.retry == nil || r.retry.target == nil || r.retry.target.Status != ir.Queued || r.retry.target.DispatchHeld {
-		return ""
-	}
-	return r.retry.target.QueuedAt
 }
 
 // targetNodes is the run's node list: the task's, or for a retry from a

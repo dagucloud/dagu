@@ -90,9 +90,8 @@ type Attempt struct {
 	cache     *fileutil.Cache[*ir.DAGRunStatus] // Optional cache for read operations
 	isClosing atomic.Bool                       // Flag to prevent writes during Close/Compact
 	// appended counts the records written since the file was opened or compacted.
-	appended    int
-	dag         *ir.DAG // DAG associated with the status file
-	reservation *retryReservation
+	appended int
+	dag      *ir.DAG // DAG associated with the status file
 
 	// artifactRoot is the configured global artifact directory, where this
 	// attempt records its run in the artifact index. Empty disables indexing.
@@ -323,12 +322,7 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	ir.NormalizeDAGRunConditions(&status)
 
 	stored := storedPaths(att.paths, status)
-	if att.reservation != nil {
-		if err := att.reservation.publish(ctx, att, stored); err != nil {
-			return fmt.Errorf("%w: %w", ErrWriteFailed, err)
-		}
-		att.reservation = nil
-	} else if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
+	if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
 		return fmt.Errorf("%w: %w", ErrWriteFailed, writeErr)
 	}
 
@@ -413,10 +407,6 @@ func (att *Attempt) updateArtifactIndex(status ir.DAGRunStatus) error {
 // Close properly closes the status file, performs compaction, and invalidates the cache.
 // It's safe to call Close multiple times. The context can be used to cancel the operation.
 func (att *Attempt) Close(ctx context.Context) error {
-	return att.close(ctx, true)
-}
-
-func (att *Attempt) close(ctx context.Context, compact bool) error {
 	// Set the closing flag to prevent new writes
 	att.isClosing.Store(true)
 	defer att.isClosing.Store(false)
@@ -437,11 +427,11 @@ func (att *Attempt) close(ctx context.Context, compact bool) error {
 		return fmt.Errorf("failed to close writer: %w", closeErr)
 	}
 
-	if compact {
-		if compactErr := att.compactLocked(ctx); compactErr != nil {
-			logger.Warn(ctx, "Failed to compact file during close",
-				tag.Error(compactErr))
-		}
+	// Attempt to compact the file
+	if compactErr := att.compactLocked(ctx); compactErr != nil {
+		logger.Warn(ctx, "Failed to compact file during close",
+			tag.Error(compactErr))
+		// Continue with close even if compaction fails
 	}
 
 	// Invalidate the cache
@@ -612,11 +602,6 @@ func (att *Attempt) ReadStatus(ctx context.Context) (*ir.DAGRunStatus, error) {
 
 // ReadStatusUncached reads the latest status without retaining it in the shared cache.
 func (att *Attempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunStatus, error) {
-	latest, err := att.readStatusUncached(ctx)
-	return latest.Status, err
-}
-
-func (att *Attempt) readStatusUncached(ctx context.Context) (statusfile.Latest, error) {
 	att.mu.RLock()
 	latest, noLine, parseErr := readLatestStatusSnapshot(ctx, att.file)
 	att.mu.RUnlock()
@@ -627,15 +612,15 @@ func (att *Attempt) readStatusUncached(ctx context.Context) (statusfile.Latest, 
 			// the first write of a new attempt, so the error matches
 			// ErrNoStatusData too.
 			if noLine {
-				return statusfile.Latest{}, fmt.Errorf("%w: %w", dagrun.ErrCorruptedStatusData, dagrun.ErrNoStatusData)
+				return nil, fmt.Errorf("%w: %w", dagrun.ErrCorruptedStatusData, dagrun.ErrNoStatusData)
 			}
-			return statusfile.Latest{}, dagrun.ErrCorruptedStatusData
+			return nil, dagrun.ErrCorruptedStatusData
 		}
-		return statusfile.Latest{}, fmt.Errorf("failed to parse status file: %w", parseErr)
+		return nil, fmt.Errorf("failed to parse status file: %w", parseErr)
 	}
 
 	resolvePaths(att.paths, latest.Status)
-	return latest, nil
+	return latest.Status, nil
 }
 
 // parseLocked reads the status file and returns the last valid status.

@@ -44,20 +44,6 @@ func (a *API) PreviewStepRetry(ctx context.Context, request api.RetryDAGRunReque
 	return result.preview, err
 }
 
-// RetryWaitTarget identifies the admitted retry. A queued retry carries its
-// queue generation across both in-place and new-attempt execution.
-type RetryWaitTarget struct {
-	DAGRunID string
-	ir.RetryExecution
-}
-
-// RetryDAGRunForWait submits the same retry as RetryDAGRun and returns the
-// attempt information a caller needs to wait without accepting an old result.
-func (a *API) RetryDAGRunForWait(ctx context.Context, request api.RetryDAGRunRequestObject) (RetryWaitTarget, error) {
-	result, err := a.retryDAGRunRequest(ctx, request, retryDAGRunOptions{wait: true})
-	return result.wait, err
-}
-
 // checkServiceRetryPreview uses the saved definition and observes service
 // status without performing the regular service check's stale-run repair.
 func (a *API) checkServiceRetryPreview(ctx context.Context, dag *ir.DAG, runID string) error {

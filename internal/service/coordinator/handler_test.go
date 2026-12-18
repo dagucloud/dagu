@@ -4,7 +4,6 @@
 package coordinator
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -75,17 +74,6 @@ type hookedLeaseStore struct {
 	dispatch.DAGRunLeaseStore
 	onDelete    func()
 	afterDelete func()
-}
-
-func (s hookedLeaseStore) DeleteSnapshot(ctx context.Context, lease dispatch.DAGRunLease) error {
-	if s.onDelete != nil {
-		s.onDelete()
-	}
-	err := s.DAGRunLeaseStore.DeleteSnapshot(ctx, lease)
-	if err == nil && s.afterDelete != nil {
-		s.afterDelete()
-	}
-	return err
 }
 
 func (s hookedLeaseStore) Delete(ctx context.Context, attemptKey string) error {
@@ -195,7 +183,6 @@ type mockDAGRunStore struct {
 	// beforeCompareAndSwap runs at the start of each compare-and-swap, so a
 	// test can change the run between a caller's read and its swap.
 	beforeCompareAndSwap func()
-	swapMu               sync.Mutex
 	mu                   sync.Mutex
 }
 
@@ -419,9 +406,8 @@ func (m *mockDAGRunStore) CompareAndSwapLatestAttemptStatus(
 		m.beforeCompareAndSwap()
 	}
 
-	m.swapMu.Lock()
-	defer m.swapMu.Unlock()
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.compareAndSwapCalls++
 
 	root := req.RootDAGRun
@@ -437,15 +423,11 @@ func (m *mockDAGRunStore) CompareAndSwapLatestAttemptStatus(
 	} else {
 		attempt, ok = m.attempts[req.DAGRun.ID]
 	}
-	m.mu.Unlock()
-	if !ok {
+	if !ok || attempt.status == nil {
 		return nil, false, nil
 	}
-	saved, err := attempt.ReadStatus(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	current := *saved
+
+	current := *attempt.status
 	if req.ExpectedAttemptID != "" && current.AttemptID != req.ExpectedAttemptID {
 		return &current, false, nil
 	}
@@ -455,29 +437,11 @@ func (m *mockDAGRunStore) CompareAndSwapLatestAttemptStatus(
 	if current.Status != req.ExpectedStatus {
 		return &current, false, nil
 	}
-	before, err := json.Marshal(&current)
-	if err != nil {
-		return nil, false, err
-	}
 	if err := req.Mutate(&current); err != nil {
 		return nil, false, err
 	}
-	after, err := json.Marshal(&current)
-	if err != nil {
-		return nil, false, err
-	}
-	if !bytes.Equal(before, after) {
-		if err := attempt.Open(ctx); err != nil {
-			return nil, false, err
-		}
-		defer func() { _ = attempt.Close(ctx) }()
-		if err := attempt.Write(ctx, current); err != nil {
-			return nil, false, err
-		}
-	}
-	if req.AfterWrite != nil {
-		req.AfterWrite(&current)
-	}
+	attempt.status = &current
+	attempt.written = true
 	return &current, true, nil
 }
 func (m *mockDAGRunStore) FindSubAttempt(_ context.Context, rootRef ir.DAGRunRef, subDAGRunID string) (dagrun.Attempt, error) {
@@ -1061,7 +1025,6 @@ func TestDispatchQueueIdentity(t *testing.T) {
 				running.Status = ir.Running
 				running.AttemptID = task.AttemptId
 				running.AttemptKey = task.AttemptKey
-				running.ClaimToken = polled.Task.ClaimToken
 				running.WorkerID = "worker-1"
 				running.ProcGroup = dag.ProcGroup()
 				protoStatus, err := convert.DAGRunStatusToProto(&running)
@@ -2015,19 +1978,15 @@ func (*failingDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch
 
 func (*failingDispatchTaskStore) NotifyLeaseRelease() {}
 
-func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
+func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
-}
-
-func (s *failingDispatchTaskStore) ReapExpiredHeld(context.Context, string, string, time.Time, func(string) error) error {
-	return nil
 }
 
 func (s *failingDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
-func (s *failingDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
+func (s *failingDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
@@ -3188,70 +3147,6 @@ func TestHandler_GetWorkers(t *testing.T) {
 
 func TestHandler_ZombieDetection(t *testing.T) {
 	t.Parallel()
-
-	t.Run("LocalPresenceCannotOverrideSharedLease", func(t *testing.T) {
-		t.Parallel()
-		ctx := t.Context()
-		store := newMockDAGRunStore()
-		leases := newTestDAGRunLeaseStore(t.TempDir())
-		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository, DAGRunLeaseStore: leases})
-		ref := ir.NewDAGRunRef("test-dag", "run-123")
-		const workerID, attemptID, claimKey = "worker-1", "attempt-1", "attempt-key-1"
-		attempt := store.addAttempt(ref, &ir.DAGRunStatus{
-			Name: ref.Name, DAGRunID: ref.ID, Root: ref, AttemptID: attemptID, AttemptKey: claimKey,
-			WorkerID: workerID, Status: ir.Running,
-		})
-		h.heartbeats[workerID] = &heartbeatInfo{
-			workerID: workerID, lastHeartbeatAt: time.Now().Add(-2 * h.staleHeartbeatThreshold),
-			stats: &coordinatorv1.WorkerStats{RunningTasks: []*coordinatorv1.RunningTask{
-				{DagName: ref.Name, DagRunId: ref.ID, AttemptKey: claimKey},
-			}},
-		}
-		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
-			DAGRun: ref, Root: ref, AttemptID: attemptID, AttemptKey: claimKey, WorkerID: workerID,
-		}))
-
-		h.detectAndCleanupZombies(ctx)
-
-		saved, err := attempt.ReadStatus(ctx)
-		require.NoError(t, err)
-		require.Equal(t, ir.Running, saved.Status)
-		_, err = leases.Get(ctx, claimKey)
-		require.NoError(t, err)
-	})
-
-	t.Run("OldIndexCannotClaimQueuedRetry", func(t *testing.T) {
-		t.Parallel()
-		ctx := t.Context()
-		store := newMockDAGRunStore()
-		baseDir := t.TempDir()
-		leases := newTestDAGRunLeaseStore(baseDir)
-		active := newTestActiveDistributedRunStore(baseDir)
-		h := NewHandler(HandlerConfig{
-			DAGRunRepository: store.repository, DAGRunLeaseStore: leases, ActiveDistributedRunStore: active,
-		})
-		ref := ir.NewDAGRunRef("test-dag", "run-123")
-		const attemptID, claimKey = "attempt-1", "attempt-key-1"
-		queuedAt := time.Now().UTC().Format(time.RFC3339Nano)
-		attempt := store.addAttempt(ref, &ir.DAGRunStatus{
-			Name: ref.Name, DAGRunID: ref.ID, Root: ref, AttemptID: attemptID, AttemptKey: claimKey,
-			Status: ir.Queued, TriggerType: ir.TriggerTypeRetry, QueuedAt: queuedAt,
-		})
-		require.NoError(t, active.Upsert(ctx, dispatch.ActiveDistributedRun{
-			DAGRun: ref, Root: ref, AttemptID: attemptID, AttemptKey: claimKey,
-			ClaimToken: "old-claim", WorkerID: "worker-1", Status: ir.Running,
-		}))
-
-		h.detectAndCleanupZombies(ctx)
-
-		saved, err := attempt.ReadStatus(ctx)
-		require.NoError(t, err)
-		require.Equal(t, ir.Queued, saved.Status)
-		require.Equal(t, queuedAt, saved.QueuedAt)
-		require.Empty(t, saved.WorkerID)
-		_, err = leases.Get(ctx, claimKey)
-		require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
-	})
 
 	t.Run("MarkRunFailedUpdatesStatus", func(t *testing.T) {
 		t.Parallel()
@@ -5207,38 +5102,6 @@ func TestHandler_ReportStatus(t *testing.T) {
 		assert.False(t, attempt.WasWritten())
 		_, err = leaseStore.Get(ctx, "attempt-key-1")
 		require.NoError(t, err)
-	})
-
-	t.Run("TokenlessReportCannotBootstrapUnderClaim", func(t *testing.T) {
-		t.Parallel()
-		ctx := t.Context()
-		runs := newMockDAGRunStore()
-		leases := newTestDAGRunLeaseStore(t.TempDir())
-		h := NewHandler(HandlerConfig{DAGRunRepository: runs.repository, DAGRunLeaseStore: leases})
-		defer h.Close(ctx)
-		root := ir.NewDAGRunRef("root", "parent")
-		runs.addAttempt(root, &ir.DAGRunStatus{
-			Name: root.Name, DAGRunID: root.ID, Root: root, AttemptID: "attempt", AttemptKey: "key",
-			WorkerID: "worker", Status: ir.Running,
-		})
-		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
-			DAGRun: root, Root: root, AttemptID: "attempt", AttemptKey: "key", WorkerID: "worker", ClaimToken: "new",
-		}))
-		report := func(token string) bool {
-			t.Helper()
-			wire, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
-				Name: "sub", DAGRunID: "child", Root: root, AttemptID: "sub-attempt", ClaimKey: "key",
-				Status: ir.Running, WorkerID: "worker", ClaimToken: token,
-			})
-			require.NoError(t, err)
-			resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: wire, WorkerId: "worker"})
-			require.NoError(t, err)
-			return resp.Accepted
-		}
-		require.False(t, report(""))
-		_, err := runs.FindSubAttempt(ctx, root, "child")
-		require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
-		require.True(t, report("new"))
 	})
 
 	t.Run("BootstrapsMissingSubAttemptFromRemoteStatus", func(t *testing.T) {
@@ -7581,13 +7444,11 @@ func TestDispatchDynamicQueue(t *testing.T) {
 	pollAndAck := func(t *testing.T, h *Handler, ls dispatch.DAGRunLeaseStore, task *coordinatorv1.Task, wantQueue string) {
 		t.Helper()
 		ctx := t.Context()
-		receipt, err := h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
+		_, err := h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
 		require.NoError(t, err)
 		polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
 		require.NoError(t, err)
 		require.NotNil(t, polled.Task)
-		require.NotEmpty(t, receipt.GetAttemptId())
-		require.Equal(t, polled.Task.GetAttemptId(), receipt.GetAttemptId())
 		assert.Equal(t, wantQueue, polled.Task.QueueName)
 		ack, err := h.AckTaskClaim(ctx, &coordinatorv1.AckTaskClaimRequest{WorkerId: "worker-1", ClaimToken: polled.Task.ClaimToken, AttemptKey: polled.Task.AttemptKey})
 		require.NoError(t, err)
@@ -7604,9 +7465,9 @@ func TestDispatchDynamicQueue(t *testing.T) {
 	require.NoError(t, err)
 	pollAndAck(t, h, ls, &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_RETRY, DagRunId: "run-q", Target: "dyn-dag", QueueName: "bench-bench-a", Definition: def, PreviousStatus: protoPrev}, "bench-bench-a")
 
-	admittedID, err := h.admittedRepeat(t.Context(), &coordinatorv1.Task{DagRunId: "run-q", Target: "dyn-dag", AttemptId: "att-q", Definition: def}, false)
+	admitted, err := h.admittedRepeat(t.Context(), &coordinatorv1.Task{DagRunId: "run-q", Target: "dyn-dag", AttemptId: "att-q", Definition: def}, false)
 	require.NoError(t, err)
-	assert.Equal(t, "att-q", admittedID)
+	assert.True(t, admitted)
 
 	pollAndAck(t, h, ls, &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-s", Target: "dyn-dag", Params: "DEVICE_ID=bench-b", Definition: def}, "bench-bench-b")
 }

@@ -110,18 +110,12 @@ func ensureResumeAdmission(
 // succeeds; acknowledgement is not an execution claim.
 func MatchesRetryAdmission(item QueuedItemData, status *ir.DAGRunStatus) bool {
 	identity := itemRetryAdmission(item)
-	return (status == nil || status.PendingRetryID == "") && (identity == nil || identity.matches(status))
-}
-
-func (identity *RetryAdmissionIdentity) matches(status *ir.DAGRunStatus) bool {
-	if status == nil || status.AttemptID != identity.AttemptID ||
-		status.AttemptKey != identity.AttemptKey || status.QueuedAt != identity.QueuedAt {
-		return false
+	if identity == nil {
+		return true
 	}
-	if identity.Ordinary {
-		return !status.Resume && status.ResumeAdmission == nil
-	}
-	return status.Resume && status.ResumeAdmission != nil && status.ResumeAdmission.ID == identity.ID
+	return status != nil && status.Resume && status.ResumeAdmission != nil &&
+		status.ResumeAdmission.ID == identity.ID && status.AttemptID == identity.AttemptID &&
+		status.AttemptKey == identity.AttemptKey && status.QueuedAt == identity.QueuedAt
 }
 
 // AcknowledgeRetryAdmission records dispatcher acknowledgement before the
@@ -137,18 +131,7 @@ func AcknowledgeRetryAdmission(ctx context.Context, repository *persis.DAGRunRep
 	if err != nil {
 		return nil // Invalid items are discarded, never admitted by recovery.
 	}
-	saved, readErr := readAdmissionStatus(ctx, repository, *ref, identity.Root)
-	if identity.Ordinary {
-		if readErr != nil && !errors.Is(readErr, dagrun.ErrDAGRunIDNotFound) &&
-			!errors.Is(readErr, dagrun.ErrNoStatusData) && !errors.Is(readErr, dagrun.ErrCorruptedStatusData) {
-			return readErr
-		}
-		if saved != nil && saved.Status == ir.Queued && saved.PendingRetryID == identity.ID {
-			return errors.New("retry publication has not committed")
-		}
-		return nil
-	}
-	if readErr == nil && MatchesRetryAdmission(item, saved) && saved.ResumeAdmission.Admitted {
+	if retryAdmissionAcknowledged(ctx, repository, *ref, identity.Root, item) {
 		return nil
 	}
 	_, _, err = repository.CompareAndSwapLatestAttemptStatus(
@@ -171,9 +154,10 @@ func AcknowledgeRetryAdmission(ctx context.Context, repository *persis.DAGRunRep
 	return nil
 }
 
-// readAdmissionStatus bypasses the cache: a pending publication and its
-// commit share the same attempt and queue timestamp.
-func readAdmissionStatus(ctx context.Context, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef) (*ir.DAGRunStatus, error) {
+// retryAdmissionAcknowledged reads the item's run without the DAG's lock.
+// Only a newer attempt or generation replaces an acknowledged admission, so
+// a match here means the locked write would change nothing.
+func retryAdmissionAcknowledged(ctx context.Context, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef, item QueuedItemData) bool {
 	var (
 		attempt dagrun.Attempt
 		err     error
@@ -184,9 +168,10 @@ func readAdmissionStatus(ctx context.Context, repository *persis.DAGRunRepositor
 		attempt, err = repository.FindSubAttempt(ctx, root, ref.ID)
 	}
 	if err != nil {
-		return nil, err
+		return false
 	}
-	return attempt.ReadStatusUncached(ctx)
+	status, err := attempt.ReadStatus(ctx)
+	return err == nil && MatchesRetryAdmission(item, status) && status.ResumeAdmission.Admitted
 }
 
 func itemRetryAdmission(item QueuedItemData) *RetryAdmissionIdentity {

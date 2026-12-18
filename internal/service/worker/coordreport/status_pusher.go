@@ -45,7 +45,6 @@ type StatusPusher struct {
 	workerID   string
 	owner      serviceregistry.HostInfo
 	claimKey   string
-	claimToken string
 	sourceFile string
 	labels     string
 }
@@ -56,7 +55,6 @@ func NewTaskStatusPusher(client coordinator.Client, workerID string, task *coord
 		return NewStatusPusher(client, workerID, "", owner...)
 	}
 	pusher := NewStatusPusher(client, workerID, task.AttemptKey, owner...)
-	pusher.claimToken = task.ClaimToken
 	pusher.sourceFile = task.SourceFile
 	pusher.labels = task.Labels
 	return pusher
@@ -109,7 +107,6 @@ func (p *StatusPusher) Push(ctx context.Context, status ir.DAGRunStatus) error {
 func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunStatus) (string, error) {
 	if p.claimKey != "" {
 		status.ClaimKey = p.claimKey
-		status.ClaimToken = p.claimToken
 	}
 	protoStatus, err := convert.DAGRunStatusToProto(&status)
 	if err != nil {

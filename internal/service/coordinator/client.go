@@ -42,7 +42,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health/grpc_health_v1"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -314,8 +313,7 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 			defer cancel()
 
 			// Try to dispatch
-			resp, err := client.client.Dispatch(dispatchCtx, protoReq)
-			if err != nil {
+			if _, err := client.client.Dispatch(dispatchCtx, protoReq); err != nil {
 				logger.Warn(ctx, "Failed to dispatch task to coordinator",
 					tag.RunID(task.DAGRunID),
 					tag.Target(task.Target),
@@ -336,10 +334,6 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 
 				// Unavailable and other transient errors will be retried.
 				return wrapped
-			}
-
-			if req.AdmittedAttemptID != nil {
-				*req.AdmittedAttemptID = resp.GetAttemptId()
 			}
 
 			logger.Info(ctx, "Task dispatched successfully",
@@ -1505,7 +1499,6 @@ func (cli *clientImpl) AckTaskClaimTo(ctx context.Context, owner serviceregistry
 	var resp *coordinatorv1.AckTaskClaimResponse
 	err := cli.callOwner(ctx, owner, false, func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
 		var callErr error
-		ctx = metadata.AppendToOutgoingContext(ctx, claimReportingHeader, "1")
 		resp, callErr = client.client.AckTaskClaim(ctx, req)
 		if callErr != nil {
 			return fmt.Errorf("ack task claim failed: %w", callErr)

@@ -213,12 +213,6 @@ func runRetry(ctx *Context, args []string) error {
 		}
 	}
 
-	// A whole-run retry can enter the queue before the direct step retry
-	// subprocess reads its source. It must not consume that admission.
-	if workerID == "local" && !queueDispatchRetry && status.Parent.Zero() && stepName != "" && status.Status == ir.Queued {
-		return fmt.Errorf("%w: the run is already queued", dagrun.ErrRetrySourceChanged)
-	}
-
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read DAG from record: %w", err)
@@ -323,25 +317,15 @@ func runRetry(ctx *Context, args []string) error {
 					if err != nil {
 						return nil, err
 					}
-					if !queuedStatus.SameRetrySource(*status) {
-						return nil, newQueueDispatchNotQueuedError(nil)
-					}
 					if shouldUseQueuedDispatchAttempt(queuedStatus) {
 						return queuedAttempt, nil
 					}
 				}
-				opts := persis.DAGRunCreateAttemptOptions{Retry: true, AttemptID: attemptID, UniqueAttemptID: attemptID != ""}
+				opts := persis.DAGRunCreateAttemptOptions{Retry: true}
 				if !rootRun.Zero() && rootRun.ID != dagRunID {
 					opts.RootDAGRun = rootRun
-				} else if status.AttemptID != "" {
-					// Queue admission and stop use the run lock, not the process lock.
-					opts.RetrySource = status
 				}
-				created, err := ctx.Persistence.DAGRunRepository.CreateAttempt(execCtx, dag, time.Now(), dagRunID, opts)
-				if queueDispatchRetry && errors.Is(err, dagrun.ErrRetrySourceChanged) {
-					return nil, newQueueDispatchNotQueuedError(nil)
-				}
-				return created, err
+				return ctx.Persistence.DAGRunRepository.CreateAttempt(execCtx, dag, time.Now(), dagRunID, opts)
 			},
 			func(preparedAttempt dagrun.Attempt) error {
 				prepared := run
@@ -577,7 +561,6 @@ func enqueueRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, triggerAct
 		return err
 	}
 	if _, err := queue.EnqueueRetry(ctx.Context, ctx.Persistence.DAGRunRepository, ctx.Persistence.QueueStore, dag, status, queue.EnqueueRetryOptions{
-		Leases:       ctx.Persistence.DAGRunLeaseStore,
 		TriggerActor: &triggerActor,
 		Processes:    ctx.Persistence.ProcRepository,
 	}); err != nil {

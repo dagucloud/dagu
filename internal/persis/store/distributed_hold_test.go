@@ -195,11 +195,7 @@ func TestDispatchTaskStore_ExpirePending(t *testing.T) {
 	// The store keeps enqueue times in milliseconds, and expires only tasks
 	// enqueued before the cutoff, so the cutoff is a millisecond later.
 	now := time.Now().Add(time.Millisecond)
-	pending, err := s.ListBoundPending(ctx, now)
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	recordID := pending[0].RecordID
-	expired, err := s.ExpirePending(ctx, recordID, "worker node is offline", now, now)
+	expired, err := s.ExpirePending(ctx, "key-gone", "worker node is offline", now, now)
 	require.NoError(t, err)
 	assert.True(t, expired)
 
@@ -216,7 +212,7 @@ func TestDispatchTaskStore_ExpirePending(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, bound, "an expired task is no longer a bound wait")
 
-	expired, err = s.ExpirePending(ctx, recordID, "again", now, now)
+	expired, err = s.ExpirePending(ctx, "key-gone", "again", now, now)
 	require.NoError(t, err)
 	assert.True(t, expired)
 	listed, err = s.ListExpiredHeld(ctx, now)
@@ -230,29 +226,20 @@ func TestDispatchTaskStore_ExpirePending(t *testing.T) {
 	assert.Empty(t, listed)
 }
 
-// A stale sweep cannot expire a replacement that reused the claimed task's key.
+// A task a worker claimed first cannot be expired.
 func TestDispatchTaskStore_ExpirePendingLosesToClaim(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := heldStore(t, time.Hour)
 
 	require.NoError(t, s.Enqueue(ctx, boundTask("taken")))
-	pending, err := s.ListBoundPending(ctx, time.Now().Add(time.Second))
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
 	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "node-a", PollerID: "p"})
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 
-	require.NoError(t, s.Enqueue(ctx, boundTask("taken")))
-	now := time.Now().Add(time.Second)
-	expired, err := s.ExpirePending(ctx, pending[0].RecordID, "gone", now, now)
+	expired, err := s.ExpirePending(ctx, "key-taken", "gone", time.Now(), time.Now())
 	require.NoError(t, err)
-	require.False(t, expired)
-	replacement, err := s.ListBoundPending(ctx, now)
-	require.NoError(t, err)
-	require.Len(t, replacement, 1)
-	require.NotEqual(t, pending[0].RecordID, replacement[0].RecordID)
+	assert.False(t, expired)
 }
 
 // A task enqueued at or after the cutoff, as one requeued after a lapsed
@@ -265,14 +252,11 @@ func TestDispatchTaskStore_ExpirePendingAfterCutoff(t *testing.T) {
 	cutoff := time.Now().Add(-time.Minute)
 
 	require.NoError(t, s.Enqueue(ctx, boundTask("fresh")))
-	pending, err := s.ListBoundPending(ctx, time.Now().Add(time.Second))
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	expired, err := s.ExpirePending(ctx, pending[0].RecordID, "gone", cutoff, time.Now())
+	expired, err := s.ExpirePending(ctx, "key-fresh", "gone", cutoff, time.Now())
 	require.NoError(t, err)
 	assert.False(t, expired)
 
-	_, err = s.ExpirePending(ctx, pending[0].RecordID, "", time.Now().Add(time.Minute), time.Now())
+	_, err = s.ExpirePending(ctx, "key-fresh", "", time.Now().Add(time.Minute), time.Now())
 	require.Error(t, err)
 
 	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "node-a", PollerID: "p"})
@@ -289,10 +273,7 @@ func TestDispatchTaskStore_ExpiredRefusedOnEarlierClock(t *testing.T) {
 	now := time.Now()
 
 	require.NoError(t, s.Enqueue(ctx, boundTask("skew")))
-	pending, err := s.ListBoundPending(ctx, now.Add(time.Minute))
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	expired, err := s.ExpirePending(ctx, pending[0].RecordID, "gone", now.Add(time.Minute), now.Add(time.Minute))
+	expired, err := s.ExpirePending(ctx, "key-skew", "gone", now.Add(time.Minute), now.Add(time.Minute))
 	require.NoError(t, err)
 	require.True(t, expired)
 

@@ -6,9 +6,7 @@ package coordinator
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,22 +14,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
-
 	// The mcp.call and http.request steps of the definitions above declare
 	// connections.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/http"
@@ -129,12 +121,9 @@ func (f *holdFixture) pollNoneWith(t *testing.T, req *coordinatorv1.PollRequest)
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	polled, err := f.h.Poll(ctx, req)
-	if err != nil {
-		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
-		require.True(t, errors.Is(err, context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded, "unexpected poll error: %v", err)
-		return
+	if err == nil {
+		assert.Nil(t, polled.Task, "worker %s must not be handed a task", req.WorkerId)
 	}
-	assert.Nil(t, polled.GetTask(), "worker %s must not be handed a task", req.WorkerId)
 }
 
 // ackFirstClaim has a matching worker poll for the held task and acknowledge
@@ -243,12 +232,10 @@ func TestDispatchHoldsWhenNoWorkerIsAvailable(t *testing.T) {
 
 	task := cpuTask("run-nobody")
 	task.WorkerSelector = nil
-	receipt, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 
 	runStatus := f.status(t, "run-nobody")
-	require.NotEmpty(t, receipt.GetAttemptId())
-	assert.Equal(t, runStatus.AttemptID, receipt.GetAttemptId())
 	assert.Equal(t, ir.Queued, runStatus.Status)
 	workerReady, ok := conditionOf(runStatus.Conditions, ir.DAGRunConditionWorkerReady)
 	require.True(t, ok)
@@ -1144,7 +1131,7 @@ func TestBoundDispatchExpiredTaskFailedByHeldPass(t *testing.T) {
 	tasks, err := f.dispatches.ListBoundPending(t.Context(), now)
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
-	expired, err := f.dispatches.ExpirePending(t.Context(), tasks[0].RecordID, "worker node is gone", now, now)
+	expired, err := f.dispatches.ExpirePending(t.Context(), tasks[0].AttemptKey, "worker node is gone", now, now)
 	require.NoError(t, err)
 	require.True(t, expired)
 	assert.Equal(t, ir.NotStarted, f.status(t, "run-crash").Status)
@@ -1153,434 +1140,4 @@ func TestBoundDispatchExpiredTaskFailedByHeldPass(t *testing.T) {
 	runStatus := f.status(t, "run-crash")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Equal(t, "worker node is gone", runStatus.Error)
-}
-
-type competingRetryAdmission struct {
-	persis.DAGRunStore
-	reserveFirst bool
-	enqueue      func()
-}
-
-func (s competingRetryAdmission) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {
-	if !s.reserveFirst {
-		s.enqueue()
-		return s.DAGRunStore.CreateAttempt(ctx, req)
-	}
-	req.Timestamp = time.Now().Add(-filedagrun.LockStaleThreshold - time.Second)
-	attempt, err := s.DAGRunStore.CreateAttempt(ctx, req)
-	if err == nil {
-		s.enqueue()
-	}
-	return attempt, err
-}
-
-// A whole-run retry can win before the direct reservation, or after the
-// reservation expires but before the coordinator writes its initial status.
-func TestStepDispatchLosesToQueueAdmission(t *testing.T) {
-	t.Parallel()
-	t.Run("queue first", func(t *testing.T) { stepDispatchLosesToQueue(t, false) })
-	t.Run("expired direct reservation", func(t *testing.T) { stepDispatchLosesToQueue(t, true) })
-}
-
-func stepDispatchLosesToQueue(t *testing.T, reserveFirst bool) {
-	ctx := t.Context()
-	registerCommandExecutorCapsForCoordinatorTest()
-	dir := t.TempDir()
-	repo := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{})
-	task := cpuTask("run")
-	task.Definition = "queue: shared\n" + task.Definition
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), spec.WithName(task.Target))
-	require.NoError(t, err)
-	source := ir.DAGRunStatus{Name: dag.Name, DAGRunID: task.DagRunId, AttemptID: "source", Status: ir.Failed}
-	attempt, err := repo.CreateAttempt(ctx, dag, time.Now().Add(-2*filedagrun.LockStaleThreshold), source.DAGRunID, persis.DAGRunCreateAttemptOptions{AttemptID: source.AttemptID})
-	require.NoError(t, err)
-	require.NoError(t, attempt.Open(ctx))
-	require.NoError(t, attempt.Write(ctx, source))
-	require.NoError(t, attempt.Close(ctx))
-
-	var generation string
-	competing := competingRetryAdmission{DAGRunStore: filedagrun.NewStore(dir), reserveFirst: reserveFirst, enqueue: func() {
-		q := store.NewQueueStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionQueue))
-		var err error
-		generation, err = queue.EnqueueRetryWithReceipt(ctx, repo, q, dag, &source, queue.EnqueueRetryOptions{})
-		require.NoError(t, err)
-	}}
-	h := NewHandler(HandlerConfig{DAGRunRepository: persis.NewDAGRunRepository(competing, nil, persis.DAGRunRepositoryOptions{})})
-	defer h.Close(ctx)
-	task.Operation, task.AttemptId, task.Step = coordinatorv1.Operation_OPERATION_RETRY, "direct", "wait"
-	task.PreviousStatus, err = convert.DAGRunStatusToProto(&source)
-	require.NoError(t, err)
-	_, err = h.createAttemptForTask(ctx, task)
-	require.ErrorIs(t, err, dagrun.ErrRetrySourceChanged)
-	require.NotEmpty(t, generation)
-	latest, err := repo.FindAttempt(ctx, source.DAGRun())
-	require.NoError(t, err)
-	saved, err := latest.ReadStatusUncached(ctx)
-	require.NoError(t, err)
-	require.Equal(t, ir.Queued, saved.Status)
-	require.Equal(t, generation, saved.RetryExecution().QueuedAt)
-}
-
-func TestHeldRetryReceiptOwnership(t *testing.T) {
-	for _, test := range []struct {
-		name         string
-		stepA, stepB string
-		pathA, pathB string
-	}{
-		{name: "step", stepA: "a", stepB: "b"},
-		{
-			name: "child path", stepA: "a", stepB: "a",
-			pathA: (dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "a", RunID: "child-a"}}, Step: "build"}).Encode(),
-			pathB: (dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "a", RunID: "child-b"}}, Step: "build"}).Encode(),
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			f := newHoldFixture(t, holdWait)
-			ctx := t.Context()
-			const id = "held-retry"
-			definition := "steps:\n  - name: a\n    run: echo a\n  - name: b\n    run: echo b\n"
-			dag, err := spec.LoadYAML(ctx, []byte(definition), spec.WithName("routed"))
-			require.NoError(t, err)
-			previous := &ir.DAGRunStatus{Name: "routed", DAGRunID: id, AttemptID: "source", Status: ir.Failed}
-			f.runs.addAttempt(previous.DAGRun(), previous).SetDAG(dag)
-			snapshot, err := convert.DAGRunStatusToProto(previous)
-			require.NoError(t, err)
-			request := func(idempotencyID, step, path string) (*coordinatorv1.DispatchResponse, error) {
-				task := cpuTask(id)
-				task.Definition = definition
-				task.Operation = coordinatorv1.Operation_OPERATION_RETRY
-				task.PreviousStatus = snapshot
-				task.AttemptId = idempotencyID
-				task.Step = step
-				task.RetryPath = path
-				return f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
-			}
-
-			first, err := request("request-a", test.stepA, test.pathA)
-			require.NoError(t, err)
-			require.Equal(t, "request-a", first.GetAttemptId())
-			repeated, err := request("request-a", test.stepA, test.pathA)
-			require.NoError(t, err)
-			require.Equal(t, first.GetAttemptId(), repeated.GetAttemptId())
-			conflict, err := request("request-b", test.stepB, test.pathB)
-			require.Equal(t, codes.FailedPrecondition, status.Code(err))
-			require.Nil(t, conflict)
-
-			labels := map[string]string{"type": "cpu"}
-			f.heartbeat(t, "worker-cpu", labels)
-			pollCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			poll, err := f.h.Poll(pollCtx, &coordinatorv1.PollRequest{WorkerId: "worker-cpu", PollerId: "p-cpu", Labels: labels})
-			require.NoError(t, err)
-			require.Equal(t, first.GetAttemptId(), poll.GetTask().GetAttemptId())
-			require.Equal(t, test.stepA, poll.GetTask().GetStep())
-			require.Equal(t, test.pathA, poll.GetTask().GetRetryPath())
-			f.pollNone(t, "worker-cpu", labels)
-		})
-	}
-}
-
-func TestLegacyWorkerCannotStartUnreportableTask(t *testing.T) {
-	t.Parallel()
-	f := newHoldFixture(t, holdWait)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	labels := map[string]string{"type": "cpu"}
-	f.heartbeat(t, "old", labels)
-	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: cpuTask("mixed")})
-	require.NoError(t, err)
-	take := func(worker string, md metadata.MD) (*coordinatorv1.Task, *coordinatorv1.AckTaskClaimResponse) {
-		t.Helper()
-		call := metadata.NewIncomingContext(ctx, md)
-		poll, err := f.h.Poll(call, &coordinatorv1.PollRequest{WorkerId: worker, PollerId: worker, Labels: labels})
-		require.NoError(t, err)
-		task := poll.GetTask()
-		require.NotNil(t, task)
-		ack, err := f.h.AckTaskClaim(call, &coordinatorv1.AckTaskClaimRequest{
-			WorkerId: worker, AttemptKey: task.AttemptKey, ClaimToken: task.ClaimToken,
-		})
-		require.NoError(t, err)
-		return task, ack
-	}
-	old, ack := take("old", metadata.MD{})
-	require.False(t, ack.Accepted)
-	require.Contains(t, ack.Error, "upgrade worker")
-	_, err = f.leases.Get(ctx, old.AttemptKey)
-	require.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
-	f.heartbeat(t, "new", labels)
-	current, ack := take("new", metadata.Pairs(claimReportingHeader, "1"))
-	require.True(t, ack.Accepted, ack.Error)
-	require.Equal(t, old.AttemptKey, current.AttemptKey)
-	require.NotEqual(t, old.ClaimToken, current.ClaimToken)
-}
-
-func TestQueuedRetryClaimGeneration(t *testing.T) {
-	f := newHoldFixture(t, holdWait)
-	ctx := t.Context()
-	const id = "queued-retry"
-	labels := map[string]string{"type": "cpu"}
-	f.heartbeat(t, "worker-cpu", labels)
-	queued := &ir.DAGRunStatus{Name: "routed", DAGRunID: id, Status: ir.Queued, AttemptID: "source", QueuedAt: "2026-12-17T01:00:00.1Z", TriggerType: ir.TriggerTypeRetry}
-	attempt := f.runs.addAttempt(queued.DAGRun(), queued)
-	attempt.SetDAG(&ir.DAG{Name: "routed"})
-	dispatchQueued := func(requestID string, snapshot *ir.DAGRunStatus) (*coordinatorv1.DispatchResponse, error) {
-		task := cpuTask(id)
-		task.Operation = coordinatorv1.Operation_OPERATION_RETRY
-		task.AttemptId = requestID
-		var err error
-		task.PreviousStatus, err = convert.DAGRunStatusToProto(snapshot)
-		require.NoError(t, err)
-		return f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
-	}
-	stale := *queued
-	stale.QueuedAt = "2026-12-17T01:00:00.0Z"
-	receipt, err := dispatchQueued("stale", &stale)
-	require.Equal(t, codes.FailedPrecondition, status.Code(err))
-	require.Nil(t, receipt)
-	for _, idempotencyID := range []string{"scheduler-first", "scheduler-repeat"} {
-		receipt, err := dispatchQueued(idempotencyID, queued)
-		require.NoError(t, err)
-		require.Equal(t, queued.AttemptID, receipt.GetAttemptId())
-	}
-	pollCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	poll, err := f.h.Poll(pollCtx, &coordinatorv1.PollRequest{WorkerId: "worker-cpu", PollerId: "p-cpu", Labels: labels})
-	require.NoError(t, err)
-	require.Equal(t, queued.AttemptID, poll.GetTask().GetAttemptId())
-	claimed, err := convert.ProtoToDAGRunStatus(poll.GetTask().GetPreviousStatus())
-	require.NoError(t, err)
-	require.Equal(t, queued.QueuedAt, claimed.QueuedAt)
-	// A legacy worker can report this exact generation. Its claim records
-	// a lease under the run lock without reopening the unchanged status.
-	attempt.openError = errors.New("unexpected status rewrite")
-	task := poll.GetTask()
-	ack, err := f.h.AckTaskClaim(metadata.NewIncomingContext(ctx, metadata.MD{}), &coordinatorv1.AckTaskClaimRequest{
-		WorkerId: "worker-cpu", ClaimToken: task.ClaimToken, AttemptKey: task.AttemptKey,
-	})
-	require.NoError(t, err)
-	require.True(t, ack.Accepted, ack.Error)
-	f.pollNone(t, "worker-cpu", labels)
-}
-
-func TestLateDirectRetryCannotClaimNewQueueRound(t *testing.T) {
-	for _, schedulerFirst := range []bool{false, true} {
-		t.Run(fmt.Sprintf("scheduler first=%t", schedulerFirst), func(t *testing.T) {
-			f := newHoldFixture(t, holdWait)
-			ctx := t.Context()
-			labels := map[string]string{"type": "cpu"}
-			_, err := f.heartbeats.DeleteStale(ctx, time.Now().Add(time.Second))
-			require.NoError(t, err)
-			const id = "late"
-			queued := ir.DAGRunStatus{Name: "routed", DAGRunID: id, Status: ir.Queued,
-				AttemptID: "direct-a", QueuedAt: "2026-12-17T01:00:00.1Z", TriggerType: ir.TriggerTypeRetry}
-			old := ir.DAGRunStatus{Name: queued.Name, DAGRunID: id, AttemptID: "original", Status: ir.Failed}
-			dag, err := spec.LoadYAML(ctx, []byte(cpuTask(id).Definition), spec.WithName(queued.Name))
-			require.NoError(t, err)
-			f.runs.addAttempt(queued.DAGRun(), &queued).SetDAG(dag)
-
-			send := func(requestID, step string, source ir.DAGRunStatus) (*coordinatorv1.DispatchResponse, error) {
-				t.Helper()
-				task := cpuTask(id)
-				task.Operation = coordinatorv1.Operation_OPERATION_RETRY
-				task.AttemptId, task.Step = requestID, step
-				var err error
-				task.PreviousStatus, err = convert.DAGRunStatusToProto(&source)
-				require.NoError(t, err)
-				return f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
-			}
-			assertLate := func() {
-				t.Helper()
-				reply, err := send(queued.AttemptID, "wait", old)
-				require.Equal(t, codes.FailedPrecondition, status.Code(err))
-				require.ErrorContains(t, err, "different execution")
-				require.Nil(t, reply)
-			}
-			assertClaim := func(requestID string) {
-				t.Helper()
-				reply, err := send(requestID, "", queued)
-				require.NoError(t, err)
-				require.Equal(t, queued.AttemptID, reply.GetAttemptId())
-			}
-			assertLate()
-			reply, err := send("scheduler", "", queued)
-			require.Equal(t, codes.Unavailable, status.Code(err))
-			require.Nil(t, reply)
-			f.heartbeat(t, "worker-cpu", labels)
-			if schedulerFirst {
-				assertClaim("scheduler")
-				assertLate()
-			} else {
-				assertLate()
-				assertClaim("scheduler")
-			}
-			assertClaim(queued.AttemptID)
-
-			pollCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			poll, err := f.h.Poll(pollCtx, &coordinatorv1.PollRequest{WorkerId: "worker-cpu", PollerId: "p", Labels: labels})
-			require.NoError(t, err)
-			task := poll.GetTask()
-			require.Equal(t, queued.AttemptID, task.GetAttemptId())
-			require.Empty(t, task.GetStep())
-			got, err := convert.ProtoToDAGRunStatus(task.GetPreviousStatus())
-			require.NoError(t, err)
-			require.True(t, got.SameRetrySource(queued))
-			f.pollNone(t, "worker-cpu", labels)
-		})
-	}
-}
-
-type pausedHoldReap struct {
-	dispatch.DispatchTaskStore
-	started      chan struct{}
-	continueReap chan struct{}
-}
-
-func (s pausedHoldReap) ReapExpiredHeld(ctx context.Context, id, reason string, now time.Time, fail func(string) error) error {
-	return s.DispatchTaskStore.ReapExpiredHeld(ctx, id, reason, now, func(reason string) error {
-		close(s.started)
-		<-s.continueReap
-		return fail(reason)
-	})
-}
-
-func TestLateHoldSweep(t *testing.T) {
-	for _, sealed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("sealed=%t", sealed), func(t *testing.T) {
-			testLateHoldSweep(t, sealed)
-		})
-	}
-}
-
-func testLateHoldSweep(t *testing.T, sealed bool) {
-	ctx := t.Context()
-	f := newHoldFixture(t, holdWait)
-	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
-	create := func(dispatches dispatch.DispatchTaskStore) *Handler {
-		h := NewHandler(HandlerConfig{
-			DAGRunRepository: repo, DispatchTaskStore: dispatches, DAGRunLeaseStore: f.leases,
-			WorkerHeartbeatStore: f.heartbeats, WorkerWaitTimeout: holdWait,
-		})
-		t.Cleanup(func() { h.Close(context.Background()) })
-		return h
-	}
-	firstStore, secondStore := f.dispatches, newTestDispatchTaskStore(f.baseDir)
-	pause := pausedHoldReap{DispatchTaskStore: secondStore, started: make(chan struct{}), continueReap: make(chan struct{})}
-	release := sync.OnceFunc(func() { close(pause.continueReap) })
-	defer release()
-	first, second := create(firstStore), create(pause)
-	const id = "expired-a"
-	task := cpuTask(id)
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), spec.WithName("routed"))
-	require.NoError(t, err)
-	old := ir.DAGRunStatus{Name: "routed", DAGRunID: id, AttemptID: "source", Status: ir.Failed, Nodes: ir.NewNodesFromSteps(dag.Steps)}
-	st, err := repo.CreateAttempt(ctx, dag, time.Now().Add(-time.Second), id, persis.DAGRunCreateAttemptOptions{AttemptID: old.AttemptID})
-	require.NoError(t, err)
-	require.NoError(t, st.Open(ctx))
-	require.NoError(t, st.Write(ctx, old))
-	require.NoError(t, st.Close(ctx))
-	read := func() *ir.DAGRunStatus {
-		attempt, err := repo.FindAttempt(ctx, old.DAGRun())
-		require.NoError(t, err)
-		status, err := attempt.ReadStatusUncached(ctx)
-		require.NoError(t, err)
-		return status
-	}
-	task.AttemptId = "direct-a"
-	task.Operation = coordinatorv1.Operation_OPERATION_RETRY
-	task.Step = "wait"
-	task.PreviousStatus, err = convert.DAGRunStatusToProto(&old)
-	require.NoError(t, err)
-	res, err := first.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
-	require.NoError(t, err)
-	require.Equal(t, "direct-a", res.GetAttemptId())
-	require.True(t, read().DispatchHeld)
-	if !sealed {
-		_, changed, err := repo.CompareAndSwapLatestAttemptStatus(ctx, old.DAGRun(), res.GetAttemptId(), ir.Queued,
-			func(saved *ir.DAGRunStatus) error {
-				saved.DispatchHeld = false
-				saved.TriggerType = ir.TriggerTypeUnknown
-				return nil
-			}, persis.DAGRunCompareAndSwapOptions{})
-		require.NoError(t, err)
-		require.True(t, changed)
-	}
-	future := time.Now().Add(2 * holdWait)
-	pending, err := secondStore.ListExpiredHeld(ctx, future)
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	var done chan struct{}
-	if sealed {
-		done = make(chan struct{})
-		go func() {
-			defer close(done)
-			second.failHeldDispatch(ctx, pending[0], future)
-		}()
-		select {
-		case <-pause.started:
-		case <-time.After(3 * time.Second):
-			t.Fatal("the second coordinator did not fence the expired dispatch")
-		}
-	}
-	first.expireHeldDispatches(ctx, future)
-	terminal := read()
-	require.Equal(t, ir.Failed, terminal.Status)
-	qs := store.NewQueueStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionQueue))
-	receipt, err := queue.EnqueueRetryWithReceipt(ctx, repo, qs, dag, terminal, queue.EnqueueRetryOptions{})
-	require.NoError(t, err)
-	b := read()
-	require.Equal(t, receipt, b.QueuedAt)
-	require.False(t, b.DispatchHeld)
-	f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
-	scheduler := cpuTask(id)
-	scheduler.Operation = coordinatorv1.Operation_OPERATION_RETRY
-	scheduler.AttemptId = "scheduler"
-	scheduler.PreviousStatus, err = convert.DAGRunStatusToProto(b)
-	require.NoError(t, err)
-	ack, err := first.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: scheduler})
-	require.NoError(t, err)
-	require.Equal(t, "direct-a", ack.GetAttemptId())
-	if sealed {
-		release()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			t.Fatal("the second coordinator did not finish the sweep")
-		}
-	} else {
-		release()
-		second.failHeldDispatch(ctx, pending[0], future)
-	}
-	after := read()
-	require.Equal(t, receipt, after.RetryExecution().QueuedAt)
-	require.Equal(t, ir.Queued, after.Status)
-	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	poll, err := first.Poll(pctx, &coordinatorv1.PollRequest{WorkerId: "worker-cpu", PollerId: "p", Labels: map[string]string{"type": "cpu"}})
-	require.NoError(t, err)
-	claimed := poll.GetTask()
-	require.NotNil(t, claimed)
-	require.Empty(t, claimed.Step)
-	require.Equal(t, b.AttemptID, claimed.AttemptId)
-	previous, err := convert.ProtoToDAGRunStatus(claimed.PreviousStatus)
-	require.NoError(t, err)
-	require.Equal(t, receipt, previous.QueuedAt)
-	accepted, err := first.AckTaskClaim(ctx, &coordinatorv1.AckTaskClaimRequest{
-		WorkerId: "worker-cpu", ClaimToken: claimed.ClaimToken, AttemptKey: claimed.AttemptKey,
-	})
-	require.NoError(t, err)
-	require.True(t, accepted.GetAccepted())
-	// A legacy worker can fail to load the DAG without reporting the queue timestamp.
-	report := *after
-	report.Status, report.QueuedAt, report.ClaimKey = ir.Failed, "", claimed.AttemptKey
-	report.ClaimToken = claimed.ClaimToken
-	wire, err := convert.DAGRunStatusToProto(&report)
-	require.NoError(t, err)
-	result, err := second.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{WorkerId: "worker-cpu", Status: wire})
-	require.NoError(t, err)
-	require.True(t, result.GetAccepted(), result.GetError())
-	failed := read()
-	require.Equal(t, ir.Failed, failed.Status)
-	require.True(t, (ir.RetryExecution{QueuedAt: receipt}).Matches(failed.RetryExecution()))
-	require.False(t, (ir.RetryExecution{AttemptID: b.AttemptID}).Matches(failed.RetryExecution()))
 }

@@ -60,7 +60,7 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 			reason, gone, err = h.boundWorkerGone(ctx, task.BoundNode, lastSeen, now, grace)
 		}
 		if err == nil && !gone && record != nil {
-			reason, gone = boundWorkerCannotServe(task.DispatchTask, *record)
+			reason, gone = boundWorkerCannotServe(task, *record)
 		}
 		if err != nil {
 			logger.Warn(ctx, "Failed to tell whether a bound worker is gone",
@@ -70,7 +70,7 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 		if !gone {
 			continue
 		}
-		expired, err := h.dispatchTaskStore.ExpirePending(context.WithoutCancel(ctx), task.RecordID, reason, cutoff, now)
+		expired, err := h.dispatchTaskStore.ExpirePending(context.WithoutCancel(ctx), task.AttemptKey, reason, cutoff, now)
 		if err != nil {
 			logger.Warn(ctx, "Failed to expire a dispatch bound to a gone worker",
 				tag.WorkerID(task.BoundNode), tag.RunID(task.DAGRunID), tag.Error(err))

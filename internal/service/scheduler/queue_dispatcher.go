@@ -835,7 +835,7 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	// Acknowledgement does not claim execution: launch failures leave this
 	// same item runnable on the next pass.
 	if err := queuedomain.AcknowledgeRetryAdmission(ctx, d.dagRunRepository, item); err != nil {
-		logger.Error(ctx, "Failed to acknowledge retry admission", tag.Error(err))
+		logger.Error(ctx, "Failed to acknowledge resume admission", tag.Error(err))
 		return false
 	}
 
@@ -864,14 +864,7 @@ func (d *queueDispatcher) dispatchQueuedItem(
 		return true
 	}
 
-	// A different process can commit a staged retry without changing its
-	// attempt ID or queue timestamp. Do not discard it on a cached read.
-	var status *ir.DAGRunStatus
-	if admitted, ok := item.(queuedomain.RetryAdmissionItem); ok && admitted.RetryAdmission() != nil {
-		status, err = attempt.ReadStatusUncached(ctx)
-	} else {
-		status, err = attempt.ReadStatus(ctx)
-	}
+	status, err := attempt.ReadStatus(ctx)
 	if err != nil {
 		if errors.Is(err, dagrun.ErrCorruptedStatusData) {
 			logger.Error(ctx, "Status file is corrupted, marking as invalid", tag.Error(err))
@@ -886,7 +879,7 @@ func (d *queueDispatcher) dispatchQueuedItem(
 		return true
 	}
 	if !queuedomain.MatchesRetryAdmission(item, status) {
-		logger.Info(ctx, "Retry admission was superseded, discarding")
+		logger.Info(ctx, "Resume admission was superseded, discarding")
 		return true
 	}
 

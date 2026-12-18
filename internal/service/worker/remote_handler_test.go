@@ -1518,9 +1518,9 @@ func TestHandleStart(t *testing.T) {
 
 // A run executed from a queued status records the trigger a local
 // execution would: a queued run keeps its own, a retry records retry, and a
-// retried backfill run stays a backfill run. The first failure report keeps
-// the admitted retry's queue generation even when no agent ever starts.
-func TestRetryLoadErrorKeepsExecution(t *testing.T) {
+// retried backfill run stays a backfill run. The load failure is the first
+// status a worker reports.
+func TestHandleRetryLoadErrorRecordsTrigger(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -1529,9 +1529,8 @@ func TestRetryLoadErrorKeepsExecution(t *testing.T) {
 		want     ir.TriggerType
 	}{
 		{"queued run", ir.DAGRunStatus{Status: ir.Queued, TriggerType: ir.TriggerTypeManual}, ir.TriggerTypeManual},
-		{"retry", ir.DAGRunStatus{Status: ir.Queued, TriggerType: ir.TriggerTypeRetry, QueuedAt: "2026-03-15T12:00:00.000Z"}, ir.TriggerTypeRetry},
-		{"backfill retry", ir.DAGRunStatus{Status: ir.Queued, TriggerType: ir.TriggerTypeRetry, QueuedAt: "2026-03-15T12:00:00.000Z", BackfillID: "bf123456"}, ir.TriggerTypeBackfill},
-		{"direct after queue", ir.DAGRunStatus{Status: ir.Failed, TriggerType: ir.TriggerTypeRetry, QueuedAt: "2026-03-15T12:00:00.000Z"}, ir.TriggerTypeRetry},
+		{"retry", ir.DAGRunStatus{Status: ir.Queued, TriggerType: ir.TriggerTypeRetry}, ir.TriggerTypeRetry},
+		{"backfill retry", ir.DAGRunStatus{Status: ir.Queued, TriggerType: ir.TriggerTypeRetry, BackfillID: "bf123456"}, ir.TriggerTypeBackfill},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1562,11 +1561,6 @@ func TestRetryLoadErrorKeepsExecution(t *testing.T) {
 			require.ErrorContains(t, err, "failed to load DAG")
 			require.NotNil(t, reported)
 			assert.Equal(t, tc.want, reported.TriggerType)
-			if tc.previous.Status == ir.Queued {
-				assert.Equal(t, tc.previous.QueuedAt, reported.RetryExecution().QueuedAt)
-			} else {
-				assert.Empty(t, reported.RetryExecution().QueuedAt)
-			}
 		})
 	}
 }

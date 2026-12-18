@@ -14,7 +14,6 @@ type OutputsMetadata struct {
 	DAGName     string `json:"dagName"`
 	DAGRunID    string `json:"dagRunId"`
 	AttemptID   string `json:"attemptId"`
-	QueuedAt    string `json:"queuedAt,omitempty"`
 	Status      string `json:"status"`
 	CompletedAt string `json:"completedAt"`
 	Params      string `json:"params,omitempty"`

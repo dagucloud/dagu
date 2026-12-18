@@ -1743,19 +1743,15 @@ func (*queueConditionDispatchTaskStore) ProjectTask(context.Context, string) (*d
 
 func (*queueConditionDispatchTaskStore) NotifyLeaseRelease() {}
 
-func (s *queueConditionDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
+func (s *queueConditionDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
-}
-
-func (s *queueConditionDispatchTaskStore) ReapExpiredHeld(context.Context, string, string, time.Time, func(string) error) error {
-	return nil
 }
 
 func (s *queueConditionDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
-func (s *queueConditionDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
+func (s *queueConditionDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

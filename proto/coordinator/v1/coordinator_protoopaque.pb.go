@@ -850,10 +850,9 @@ func (b0 DispatchRequest_builder) Build() *DispatchRequest {
 
 // Response message for dispatching a task.
 type DispatchResponse struct {
-	state                protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_AttemptId string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"opaque.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DispatchResponse) Reset() {
@@ -881,29 +880,15 @@ func (x *DispatchResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-func (x *DispatchResponse) GetAttemptId() string {
-	if x != nil {
-		return x.xxx_hidden_AttemptId
-	}
-	return ""
-}
-
-func (x *DispatchResponse) SetAttemptId(v string) {
-	x.xxx_hidden_AttemptId = v
-}
-
 type DispatchResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// The admitted attempt, which may differ from the requested attempt ID.
-	AttemptId string
 }
 
 func (b0 DispatchResponse_builder) Build() *DispatchResponse {
 	m0 := &DispatchResponse{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_AttemptId = b.AttemptId
 	return m0
 }
 
@@ -13344,10 +13329,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\bprojects\x18\x02 \x01(\bR\bprojects\"{\n" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
-	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"1\n" +
-	"\x10DispatchResponse\x12\x1d\n" +
-	"\n" +
-	"attempt_id\x18\x01 \x01(\tR\tattemptId\"\xf6\x12\n" +
+	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
+	"\x10DispatchResponse\"\xf6\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +

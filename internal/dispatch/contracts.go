@@ -148,9 +148,6 @@ type DAGRunStatusResult struct {
 type DispatchRequest struct {
 	Task                      *DispatchTask
 	AdmissionReservationToken string
-	// AdmittedAttemptID receives the accepted attempt ID on success, when
-	// requested and the coordinator reports one.
-	AdmittedAttemptID *string
 }
 
 // ErrCoordinatorUnavailable reports a call that no coordinator can serve now:

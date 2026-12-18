@@ -486,19 +486,11 @@ func TestChildRetryInput(t *testing.T) {
 
 type retryDispatchRecorder struct {
 	coordinator.Client
-	tasks        []*dispatch.DispatchTask
-	omitReceipt  bool
-	staleReceipt string
+	tasks []*dispatch.DispatchTask
 }
 
 func (r *retryDispatchRecorder) Dispatch(_ context.Context, req dispatch.DispatchRequest) error {
 	r.tasks = append(r.tasks, req.Task)
-	if req.AdmittedAttemptID != nil && !r.omitReceipt {
-		*req.AdmittedAttemptID = r.staleReceipt
-		if r.staleReceipt == "" {
-			*req.AdmittedAttemptID = req.Task.AttemptID
-		}
-	}
 	return nil
 }
 
@@ -685,18 +677,10 @@ func TestNestedChildRetry(t *testing.T) {
 	}
 
 	delete(args, "dryRun")
-	args["wait"] = true
-	args["waitTimeoutSeconds"] = 1
 	result = callTool(t, ctx, session, toolExecute, args)
 	require.False(t, result.IsError, "%+v", result.StructuredContent)
 	require.Len(t, dispatches.tasks, 1)
-	out = structuredMap(t, result)
-	require.Equal(t, false, out["completed"])
-	require.NotContains(t, out, "run")
-	require.NotContains(t, out, "status")
-	require.NotContains(t, out, "waitError")
-	require.Contains(t, result.Content[0].(*mcpsdk.TextContent).Text, "within 1s")
-	require.Contains(t, result.Content[0].(*mcpsdk.TextContent).Text, "cannot confirm this retry")
+	require.Equal(t, leaf.ID, structuredMap(t, result)["subDAGRunId"])
 	task := dispatches.tasks[0]
 	require.True(t, task.IncludeDownstream)
 	require.Equal(t, "outer", task.Step)
@@ -706,17 +690,13 @@ func TestNestedChildRetry(t *testing.T) {
 		Step: "build", Hops: []dagrun.RetryHop{{Step: "outer", RunID: middle.ID}, {Step: "inner", RunID: leaf.ID}},
 	}, path)
 
-	noWait := maps.Clone(args)
-	delete(noWait, "wait")
-	delete(noWait, "waitTimeoutSeconds")
-	noWait["dagRunId"] = "latest"
-	result = callTool(t, ctx, session, toolExecute, noWait)
+	args["dagRunId"] = "latest"
+	result = callTool(t, ctx, session, toolExecute, args)
 	require.False(t, result.IsError, "%+v", result.StructuredContent)
 	submitted := structuredMap(t, result)
 	require.Equal(t, root.ID, submitted["dagRunId"])
 	require.Equal(t, runURI(root.Name, root.ID), submitted["runUri"])
 	require.Equal(t, runLogsURI(root.Name, root.ID), submitted["logsUri"])
-	require.Contains(t, submitted["subscribe"], "cannot confirm this retry")
 	require.Len(t, dispatches.tasks, 2)
 	require.Equal(t, task.RetryPath, dispatches.tasks[1].RetryPath)
 
@@ -730,82 +710,6 @@ func TestNestedChildRetry(t *testing.T) {
 	require.Len(t, dispatches.tasks, 3)
 	require.Empty(t, dispatches.tasks[2].RetryPath)
 	require.Empty(t, dispatches.tasks[2].Step)
-
-	dispatches.staleReceipt = task.AttemptID
-	args["stepName"] = "independent"
-	result = callTool(t, ctx, session, toolExecute, args)
-	require.True(t, result.IsError)
-	require.Equal(t, executeErrorConflict, structuredMap(t, result)["code"])
-}
-
-func TestRetryWaitAttemptIdentity(t *testing.T) {
-	t.Parallel()
-	direct := ir.RetryExecution{AttemptID: "admitted"}
-	queued := ir.RetryExecution{QueuedAt: "queue-generation"}
-	for _, test := range []struct {
-		name   string
-		target ir.RetryExecution
-		status ir.DAGRunStatus
-		match  bool
-	}{
-		{name: "empty status", target: direct},
-		{name: "superseded", target: direct, status: ir.DAGRunStatus{AttemptID: "unrelated"}},
-		{name: "direct", target: direct, status: ir.DAGRunStatus{AttemptID: "admitted"}, match: true},
-		{name: "held direct", target: direct, status: ir.DAGRunStatus{AttemptID: "admitted", QueuedAt: "held", DispatchHeld: true, TriggerType: ir.TriggerTypeRetry}, match: true},
-		{name: "legacy held direct", target: direct, status: ir.DAGRunStatus{AttemptID: "admitted", QueuedAt: "held"}, match: true},
-		{name: "same ID but new queue generation", target: direct, status: ir.DAGRunStatus{AttemptID: "admitted", QueuedAt: queued.QueuedAt, TriggerType: ir.TriggerTypeRetry}},
-		{name: "worker reused source", target: queued, status: ir.DAGRunStatus{AttemptID: "source", QueuedAt: queued.QueuedAt, TriggerType: ir.TriggerTypeRetry}, match: true},
-		{name: "local retry made attempt", target: queued, status: ir.DAGRunStatus{AttemptID: "new", QueuedAt: queued.QueuedAt, TriggerType: ir.TriggerTypeRetry}, match: true},
-		{name: "later queued retry", target: queued, status: ir.DAGRunStatus{AttemptID: "source", QueuedAt: "other-generation", TriggerType: ir.TriggerTypeRetry}},
-		{name: "later direct retry", target: queued, status: ir.DAGRunStatus{AttemptID: "new"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, test.match, test.target.Matches(test.status.RetryExecution()))
-		})
-	}
-}
-
-func TestWaitWithOlderCoordinator(t *testing.T) {
-	t.Parallel()
-	for _, superseded := range []bool{false, true} {
-		t.Run(fmt.Sprintf("superseded=%t", superseded), func(t *testing.T) {
-			ctx := t.Context()
-			repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
-			dag := &ir.DAG{Name: "workflow", Steps: []ir.Step{{Name: "build"}}, WorkerSelector: map[string]string{"region": "test"}}
-			const runID = "retry-run"
-			timestamp := time.Now()
-			write := func(id string, state ir.Status, retry bool) {
-				t.Helper()
-				timestamp = timestamp.Add(time.Millisecond)
-				attempt, err := repo.CreateAttempt(ctx, dag, timestamp, runID, persis.DAGRunCreateAttemptOptions{AttemptID: id, Retry: retry})
-				require.NoError(t, err)
-				require.NoError(t, attempt.Open(ctx))
-				require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: runID, AttemptID: attempt.ID(),
-					Status: state, Nodes: ir.NewNodesFromSteps(dag.Steps)}))
-				require.NoError(t, attempt.Close(ctx))
-			}
-			write("source", ir.Failed, false)
-			coordinator := &retryDispatchRecorder{omitReceipt: true}
-			cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
-			api := frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, coordinator, nil, prometheus.NewRegistry(), nil)
-			input := executeInput{Action: executeActionRetry, Name: dag.Name, DAGRunID: runID, StepName: "build", Wait: true, WaitTimeoutSeconds: 1}
-			target, err := api.RetryDAGRunForWait(ctx, retryDAGRunRequest(input))
-			require.NoError(t, err)
-			require.Len(t, coordinator.tasks, 1)
-			require.NotEmpty(t, target.AttemptID)
-			require.Equal(t, coordinator.tasks[0].AttemptID, target.AttemptID)
-			write(target.AttemptID, ir.Succeeded, true)
-			if superseded {
-				write("other-retry", ir.Failed, true)
-			}
-			service := &Service{api: api, watchPollInterval: 10 * time.Millisecond}
-			out := map[string]any{}
-			message := service.waitForRun(ctx, input, runID, target, out)
-			require.Equal(t, true, out["completed"], "%v", out)
-			require.Equal(t, daguapi.StatusLabelSucceeded, out["statusLabel"])
-			require.Contains(t, message, "finished")
-		})
-	}
 }
 
 // An external child definition resolved by a worker is outside the local
@@ -2734,106 +2638,4 @@ func TestWithRunOutputs(t *testing.T) {
 		Details: details,
 		Outputs: runOutputs("a1", map[string]string{"greeting": "hello"}),
 	}))
-}
-
-func TestDirectWaitDoesNotObserveLaterQueuedExecution(t *testing.T) {
-	ctx := t.Context()
-	cfg := &config.Config{}
-	cfg.Paths.DataDir = t.TempDir()
-	cfg.Paths.DAGRunsDir = filepath.Join(cfg.Paths.DataDir, "runs")
-	cfg.Paths.ProcDir = filepath.Join(cfg.Paths.DataDir, "proc")
-	cfg.Queues.Enabled = true
-	cfg.Queues.Config = []config.QueueConfig{{Name: "queue", MaxActiveRuns: 1}}
-	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
-	repo := persisfile.NewDAGRunRepository(cfg)
-	procs := persisfile.NewProcRepository(cfg)
-	manager := runtime.NewManager(repo, procs, cfg)
-	qs := persiststore.NewQueueStore(persisttestutil.NewMemoryBackend().Collection(persis.CollectionQueue))
-	recorder := &retryDispatchRecorder{}
-	api := frontendapi.New(nil, repo, qs, procs, manager, cfg, recorder, nil, prometheus.NewRegistry(), nil)
-	dag := &ir.DAG{Name: "queued", Queue: "queue", WorkerSelector: map[string]string{"type": "cpu"}, Steps: []ir.Step{{Name: "a"}}}
-	ref := ir.NewDAGRunRef("queued", "run")
-	timestamp := time.Now()
-	write := func(id string, retry bool) {
-		t.Helper()
-		timestamp = timestamp.Add(time.Millisecond)
-		att, err := repo.CreateAttempt(ctx, dag, timestamp, ref.ID, persis.DAGRunCreateAttemptOptions{AttemptID: id, Retry: retry})
-		require.NoError(t, err)
-		st := ir.DAGRunStatus{Name: ref.Name, DAGRunID: ref.ID, AttemptID: att.ID(), Root: ref, Status: ir.Failed, Nodes: ir.NewNodesFromSteps(dag.Steps)}
-		require.NoError(t, att.Open(ctx))
-		require.NoError(t, att.Write(ctx, st))
-		require.NoError(t, att.Close(ctx))
-	}
-	write("original", false)
-	in := executeInput{Action: executeActionRetry, Name: ref.Name, DAGRunID: ref.ID, StepName: "a", Wait: true, WaitTimeoutSeconds: 1}
-	a, err := api.RetryDAGRunForWait(ctx, retryDAGRunRequest(in))
-	require.NoError(t, err)
-	write(a.AttemptID, true)
-	svc := &Service{api: api, watchPollInterval: 10 * time.Millisecond}
-	finished, err := manager.GetSavedStatus(ctx, ref)
-	require.NoError(t, err)
-	held := *finished
-	held.Status, held.DispatchHeld = ir.Queued, true
-	held.TriggerType, held.QueuedAt = ir.TriggerTypeRetry, time.Now().Format(time.RFC3339Nano)
-	require.NoError(t, manager.UpdateStatus(ctx, ref, held))
-	heldOut := map[string]any{}
-	require.Contains(t, svc.waitForRun(ctx, in, ref.ID, a, heldOut), "within 1s")
-	require.Equal(t, false, heldOut["completed"])
-	require.Equal(t, daguapi.StatusLabelQueued, heldOut["statusLabel"])
-	require.NoError(t, manager.UpdateStatus(ctx, ref, *finished))
-	finishedOut := map[string]any{}
-	svc.waitForRun(ctx, in, ref.ID, a, finishedOut)
-	require.Equal(t, true, finishedOut["completed"])
-	require.Equal(t, daguapi.StatusLabelFailed, finishedOut["statusLabel"])
-
-	whole := in
-	whole.StepName = ""
-	b, err := api.RetryDAGRunForWait(ctx, retryDAGRunRequest(whole))
-	require.NoError(t, err)
-	queued, err := manager.GetSavedStatus(ctx, ref)
-	require.NoError(t, err)
-	require.Equal(t, ir.Queued, queued.Status)
-	require.Equal(t, a.AttemptID, queued.AttemptID)
-	finishedAt := time.Now()
-	queued.Status, queued.FinishedAt = ir.Succeeded, finishedAt.Format(time.RFC3339Nano)
-	require.NoError(t, manager.UpdateStatus(ctx, ref, *queued))
-	directOut := map[string]any{}
-	message := svc.waitForRun(ctx, in, ref.ID, a, directOut)
-	require.Contains(t, message, "within 1s")
-	require.Equal(t, false, directOut["completed"])
-	require.NotContains(t, directOut, "status")
-	require.NotContains(t, directOut, "run")
-	attempt, err := repo.FindAttempt(ctx, ref)
-	require.NoError(t, err)
-	outputs := runOutputs(attempt.ID(), map[string]string{"result": "old"})
-	outputs.Metadata.DAGName, outputs.Metadata.DAGRunID = ref.Name, ref.ID
-	outputs.Metadata.Status = queued.Status.String()
-	outputs.Metadata.CompletedAt = finishedAt.Add(-time.Second).Format(time.RFC3339Nano)
-	require.NoError(t, attempt.WriteOutputs(ctx, outputs))
-	stale, err := api.GetDAGRunDetailsWithOutputsData(ctx, ref.Name, ref.ID, "")
-	require.NoError(t, err)
-	require.Error(t, stale.OutputsErr)
-	require.Nil(t, stale.Outputs)
-	outputs.Metadata.CompletedAt = finishedAt.Add(time.Millisecond).Format(time.RFC3339Nano)
-	require.NoError(t, attempt.WriteOutputs(ctx, outputs))
-	legacy, err := api.GetDAGRunDetailsWithOutputsData(ctx, ref.Name, ref.ID, "")
-	require.NoError(t, err)
-	require.NoError(t, legacy.OutputsErr)
-	require.Equal(t, outputs.Outputs, legacy.Outputs.Outputs)
-	queuedOut := map[string]any{}
-	svc.waitForRun(ctx, whole, ref.ID, b, queuedOut)
-	run := queuedOut["run"].(map[string]any)
-	require.NotContains(t, run, "outputs")
-	require.Contains(t, run, "outputsError")
-	outputs.Metadata.QueuedAt = b.QueuedAt
-	outputs.Outputs["result"] = "current"
-	require.NoError(t, attempt.WriteOutputs(ctx, outputs))
-	// A later retry can finish between polls. The queue receipt still
-	// identifies the retained attempt, not the new failed execution.
-	write("later-direct", true)
-	queuedOut = map[string]any{}
-	svc.waitForRun(ctx, whole, ref.ID, b, queuedOut)
-	require.Equal(t, outputs.Outputs, queuedOut["run"].(map[string]any)["outputs"])
-	require.Equal(t, true, queuedOut["completed"])
-	require.Equal(t, daguapi.StatusLabelSucceeded, queuedOut["statusLabel"])
 }

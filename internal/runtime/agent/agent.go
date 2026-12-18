@@ -1293,13 +1293,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 	}
 
-	// A local root retry must publish its reservation before running steps.
-	// Another retry may already have reclaimed the empty attempt.
+	// Update the initial persisted status. A failed write is logged, and
+	// later status writes record the run again.
 	st := a.Status(ctx)
 	st.Status = ir.Running
-	if err := a.writeStatus(ctx, attempt, st); err != nil && a.statusPusher == nil && a.retryTarget != nil && !a.isSubDAGRun.Load() {
-		return fmt.Errorf("publish retry attempt: %w", err)
-	}
+	_ = a.writeStatus(ctx, attempt, st)
 
 	// If there was an error resolving secrets, stop execution here
 	if secretErr != nil {
@@ -1670,7 +1668,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	)
 
 	// Collect and write step outputs BEFORE finalizing status (per spec)
-	if dagOutputs := a.buildOutputs(ctx, &finishedStatus); dagOutputs != nil {
+	if dagOutputs := a.buildOutputs(ctx, finishedStatus.Status); dagOutputs != nil {
 		if err := attempt.RecordOutputs(ctx, dagOutputs); err != nil {
 			logger.Error(ctx, "Failed to write outputs", tag.Error(err))
 		}
@@ -1861,7 +1859,7 @@ func (a *Agent) collectOutputs(ctx context.Context) map[string]string {
 
 // buildOutputs creates the full DAGRunOutputs structure with metadata.
 // Returns nil if no outputs were collected.
-func (a *Agent) buildOutputs(ctx context.Context, finalStatus *ir.DAGRunStatus) *ir.DAGRunOutputs {
+func (a *Agent) buildOutputs(ctx context.Context, finalStatus ir.Status) *ir.DAGRunOutputs {
 	outputs := a.collectOutputs(ctx)
 
 	if len(outputs) == 0 {
@@ -1902,8 +1900,7 @@ func (a *Agent) buildOutputs(ctx context.Context, finalStatus *ir.DAGRunStatus) 
 			DAGName:     a.dag.Name,
 			DAGRunID:    a.dagRunID,
 			AttemptID:   a.dagRunAttemptID,
-			QueuedAt:    finalStatus.RetryExecution().QueuedAt,
-			Status:      finalStatus.Status.String(),
+			Status:      finalStatus.String(),
 			CompletedAt: stringutil.FormatTime(time.Now()),
 			Params:      paramsJSON,
 		},
@@ -1982,11 +1979,6 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 	defer a.lock.RUnlock()
 
 	source := a.statusSourceTarget()
-	var queuedAt string
-	if source != nil && (source.Status == ir.Queued || source.AttemptID == a.dagRunAttemptID) {
-		// A new direct retry must not inherit another execution's queue identity.
-		queuedAt = source.QueuedAt
-	}
 	parallelItem := a.parallelItem
 	if parallelItem == "" && source != nil {
 		parallelItem = source.ParallelItem
@@ -2016,7 +2008,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 		}
 		if source != nil {
 			statusOpts = append(statusOpts,
-				ir.WithQueuedAt(queuedAt),
+				ir.WithQueuedAt(source.QueuedAt),
 				ir.WithCreatedAt(source.CreatedAt),
 				ir.WithAgentSessions(source.AgentSessions),
 				ir.WithEphemeral(source.Ephemeral),
@@ -2088,7 +2080,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 	// Otherwise, use the schedule time provided directly via CLI flag.
 	if source != nil {
 		opts = append(opts,
-			ir.WithQueuedAt(queuedAt),
+			ir.WithQueuedAt(source.QueuedAt),
 			ir.WithCreatedAt(source.CreatedAt),
 			ir.WithAgentSessions(source.AgentSessions),
 			ir.WithEphemeral(source.Ephemeral),

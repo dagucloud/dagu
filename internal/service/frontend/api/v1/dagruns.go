@@ -49,7 +49,6 @@ import (
 	spectypes "github.com/dagucloud/dagu/v2/internal/spec/types"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/parser"
-	"github.com/google/uuid"
 )
 
 var filenameUnsafeChars = regexp.MustCompile(`[^a-zA-Z0-9._-]`)
@@ -1265,8 +1264,6 @@ type DAGRunDetailsWithOutputs struct {
 	// Details is the same value GetDAGRunDetailsData or
 	// GetSubDAGRunDetailsData returns.
 	Details any
-	// Execution identifies the execution that produced the root status.
-	Execution ir.RetryExecution
 	// Outputs is nil when the run has no outputs or has not finished yet.
 	Outputs *ir.DAGRunOutputs
 	// OutputsErr is set when the outputs could not be read. Details are still
@@ -1284,92 +1281,26 @@ func (a *API) GetDAGRunDetailsWithOutputsData(ctx context.Context, name, dagRunI
 	if subDAGRunID != "" {
 		return a.getSubDAGRunDetails(ctx, name, dagRunID, subDAGRunID, true)
 	}
-	return a.GetRootRunWithOutputs(ctx, name, dagRunID, ir.RetryExecution{})
-}
-
-// GetRootRunWithOutputs reads the admitted execution, or the current run for
-// an ordinary read. A queue generation can move to another physical attempt.
-func (a *API) GetRootRunWithOutputs(ctx context.Context, name, dagRunID string, target ir.RetryExecution) (DAGRunDetailsWithOutputs, error) {
 	return withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint: "/dag-runs/{name}/{dagRunId}",
 		dagName:  name,
 		dagRunID: dagRunID,
 	}, func(readCtx context.Context) (DAGRunDetailsWithOutputs, error) {
-		attempt, saved, err := a.loadRootDAGRunDetailsAttemptAndStatus(readCtx, name, dagRunID)
+		details, err := a.getDAGRunDetailsData(readCtx, name, dagRunID)
 		if err != nil {
 			return DAGRunDetailsWithOutputs{}, err
 		}
-		ordinary := target == (ir.RetryExecution{})
-		if ordinary {
-			target = saved.RetryExecution()
-		}
-		if (saved.AttemptID != "" && attempt.ID() != saved.AttemptID) || !target.Matches(saved.RetryExecution()) {
-			attempt, saved, err = a.readRetryAttempt(readCtx, saved.DAGRun(), target)
-			if err != nil {
-				return DAGRunDetailsWithOutputs{}, err
-			}
-		}
-		result := DAGRunDetailsWithOutputs{
-			Details:   api.GetDAGRunDetails200JSONResponse{DagRunDetails: a.toDAGRunDetailsWithSpecSource(readCtx, attempt, *saved)},
-			Execution: saved.RetryExecution(),
-		}
-		if saved.Status.IsTerminal() {
-			result.Outputs, result.OutputsErr = readAttemptOutputs(readCtx, attempt, tag.DAG(name), tag.RunID(saved.DAGRunID))
-			if outputs := result.Outputs; outputs != nil && !outputsMatchRun(outputs.Metadata, saved, attempt.ID(), ordinary) {
-				result.Outputs = nil
-				result.OutputsErr = errors.New("outputs belong to a different execution")
-			}
+		result := DAGRunDetailsWithOutputs{Details: details.response}
+		// The outputs file is written before the final status, so a run
+		// with a terminal status has its outputs on disk.
+		if details.status.Status.IsTerminal() {
+			result.Outputs, result.OutputsErr = readAttemptOutputs(readCtx, details.attempt,
+				tag.DAG(name),
+				tag.RunID(details.status.DAGRunID),
+			)
 		}
 		return result, nil
 	})
-}
-
-func outputsMatchRun(meta ir.OutputsMetadata, saved *ir.DAGRunStatus, attemptID string, ordinary bool) bool {
-	if meta.AttemptID != "" && meta.AttemptID != attemptID {
-		return false
-	}
-	if meta.QueuedAt == saved.RetryExecution().QueuedAt {
-		return true
-	}
-	// Old agents timestamped outputs when saving them, after the plan
-	// finished. A file predating this checkpoint is from an earlier run.
-	if !ordinary || meta.QueuedAt != "" || attemptID == "" || meta.AttemptID != attemptID ||
-		meta.DAGName != saved.Name || meta.DAGRunID != saved.DAGRunID || meta.Status != saved.Status.String() {
-		return false
-	}
-	finished, err := stringutil.ParseTime(saved.FinishedAt)
-	if err != nil || finished.IsZero() {
-		return false
-	}
-	completed, err := stringutil.ParseTime(meta.CompletedAt)
-	return err == nil && !completed.Before(finished)
-}
-
-func (a *API) readRetryAttempt(ctx context.Context, ref ir.DAGRunRef, target ir.RetryExecution) (dagrun.Attempt, *ir.DAGRunStatus, error) {
-	attempts, err := a.dagRunRepository.ListAttempts(ctx, ref)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, attempt := range attempts {
-		if target.AttemptID != "" && attempt.ID() != target.AttemptID {
-			continue
-		}
-		saved, err := attempt.ReadStatusUncached(ctx)
-		if errors.Is(err, dagrun.ErrNoStatusData) || errors.Is(err, os.ErrNotExist) {
-			continue // An empty reservation has not published an execution yet.
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if saved.AttemptID != attempt.ID() || !target.Matches(saved.RetryExecution()) {
-			continue
-		}
-		if err := a.requireDAGRunStatusVisible(ctx, saved); err != nil {
-			return nil, nil, err
-		}
-		return attempt, saved, nil
-	}
-	return nil, nil, dagrun.ErrNoStatusData
 }
 
 // readAttemptOutputs reads the outputs of attempt and logs a read error with
@@ -2654,28 +2585,20 @@ func (a *API) repairStaleRunOnRead(
 		fallbackWorkerID = a.workerIDFromClaim(ctx, status, attemptID)
 	}
 
-	access, _ := projectScopeFrom(ctx)
-	reconciled, swapped, err := runtime.RepairStaleRemoteRun(ctx, runtime.StaleRunRepairConfig{
+	reconciled, _, err := runtime.RepairStaleRemoteRun(ctx, runtime.StaleRunRepairConfig{
 		DAGRunRepository:     a.dagRunRepository,
 		DAGRunLeaseStore:     a.dagRunLeaseStore,
 		WorkerHeartbeatStore: a.workerHeartbeatStore,
 		StaleLeaseThreshold:  a.leaseStaleThreshold,
-		Project:              dispatch.ProjectScope{ID: queuedProjectID(access.Project), Library: inLibraryScope(ctx)},
 	}, status, attemptID, fallbackWorkerID)
 	if err != nil {
-		message := "Failed to auto-repair stale distributed run on read"
-		if swapped {
-			message = "Failed to clean up lease after repairing stale distributed run on read"
-		}
-		logger.Warn(ctx, message,
+		logger.Warn(ctx, "Failed to auto-repair stale distributed run on read",
 			tag.DAG(status.Name),
 			tag.RunID(status.DAGRunID),
 			tag.AttemptID(status.AttemptID),
 			tag.Error(err),
 		)
-		if !swapped {
-			return status
-		}
+		return status
 	}
 	if reconciled != nil {
 		return reconciled
@@ -3408,7 +3331,7 @@ func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
 // SubmitRetry submits a retry without waiting and returns its concrete run ID.
 func (a *API) SubmitRetry(ctx context.Context, request api.RetryDAGRunRequestObject) (string, error) {
 	result, err := a.retryDAGRunRequest(ctx, request, retryDAGRunOptions{})
-	return result.wait.DAGRunID, err
+	return result.runID, err
 }
 
 func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObject) (api.RetryDAGRunResponseObject, error) {
@@ -3492,13 +3415,12 @@ type retryDAGRunOptions struct {
 	includeDownstream   bool
 	bypassPreconditions bool
 	preview             bool
-	wait                bool
 }
 
 type retryDAGRunResult struct {
 	queued  bool
+	runID   string
 	preview []StepRetryImpact
-	wait    RetryWaitTarget
 }
 
 func (a *API) resolveAttemptForDAGRun(
@@ -3577,15 +3499,6 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		if prevStatus.Status == ir.Waiting {
 			message = fmt.Sprintf("DAG-run %s is waiting and cannot be retried", prevStatus.DAGRun())
 		}
-		if !opts.preview && prevStatus.Status == ir.Queued && prevStatus.RetryExecution().QueuedAt != "" &&
-			prevStatus.ClaimToken == "" && a.dagRunLeaseStore != nil {
-			key := dispatch.AttemptKeyForStatus(prevStatus, attempt.ID())
-			if key != "" {
-				if lease, err := a.dagRunLeaseStore.Get(ctx, key); err == nil && lease != nil && lease.QueuedAt == "" {
-					message = "this queued retry has a legacy claim whose execution cannot be verified; verify the worker has stopped, stop the run, and wait for lease cleanup before starting a new run with a new run ID"
-				}
-			}
-		}
 		return retryDAGRunResult{}, &Error{
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeConflict,
@@ -3628,21 +3541,17 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		return retryDAGRunResult{}, err
 	}
 
-	waitTarget := RetryWaitTarget{DAGRunID: retryDagRunID}
-
 	// For DAGs using a global queue, enqueue the retry so it respects queue capacity.
 	// Step retry is not supported via queue (queue processor does not pass step name).
 	if stepName == "" && a.config.FindQueueConfig(dag.ProcGroup()) != nil {
 		if err := a.checkLibraryRetry(ctx, dagName, true, false); err != nil {
 			return retryDAGRunResult{}, err
 		}
-		queuedAt, err := a.enqueueRetry(ctx, prevStatus, dag, opts.wait)
-		if err != nil {
+		if err := a.enqueueRetry(ctx, prevStatus, dag); err != nil {
 			return retryDAGRunResult{}, err
 		}
 		a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, false, false)
-		waitTarget.QueuedAt = queuedAt
-		return retryDAGRunResult{queued: true, wait: waitTarget}, nil
+		return retryDAGRunResult{queued: true, runID: retryDagRunID}, nil
 	}
 
 	// A run bound to a worker node is retried on that worker.
@@ -3672,7 +3581,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 			return retryDAGRunResult{}, err
 		}
 		// Create and dispatch retry task to coordinator
-		taskOpts := []executor.TaskOption{
+		opts := []executor.TaskOption{
 			executor.WithWorkerSelector(dag.WorkerSelector),
 			executor.WithPreviousStatus(prevStatus),
 			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
@@ -3684,60 +3593,51 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 			owner = ir.RetryPathAgentOwnerWorkerID(prevStatus, stepName, retryValidationStatus, retryPath.Step, includeDownstream)
 		}
 		if worker != "" {
-			taskOpts = append(taskOpts, executor.WithTargetWorkerID(worker), executor.WithBoundNode(worker, ""))
+			opts = append(opts, executor.WithTargetWorkerID(worker), executor.WithBoundNode(worker, ""))
 		} else if owner != "" {
-			taskOpts = append(taskOpts, executor.WithTargetWorkerID(owner))
+			opts = append(opts, executor.WithTargetWorkerID(owner))
 		}
 		if dag.SourceFile != "" {
-			taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile))
+			opts = append(opts, executor.WithSourceFile(dag.SourceFile))
 		}
 		if stepName != "" {
-			taskOpts = append(taskOpts, executor.WithStep(stepName))
+			opts = append(opts, executor.WithStep(stepName))
 		}
 		if includeDownstream {
-			taskOpts = append(taskOpts, executor.WithIncludeDownstream(true))
+			opts = append(opts, executor.WithIncludeDownstream(true))
 		}
 		if bypassPreconditions {
-			taskOpts = append(taskOpts, executor.WithBypassPreconditions(true))
+			opts = append(opts, executor.WithBypassPreconditions(true))
 		}
 		if len(retryPath.Hops) > 0 {
-			taskOpts = append(taskOpts, executor.WithRetryPath(retryPath))
+			opts = append(opts, executor.WithRetryPath(retryPath))
 		}
 		if profileName != "" {
-			taskOpts = append(taskOpts, executor.WithProfileName(profileName))
+			opts = append(opts, executor.WithProfileName(profileName))
 		}
 		if triggerActor := triggerActorFromContext(ctx); triggerActor != "" {
-			taskOpts = append(taskOpts, executor.WithTriggerActor(triggerActor))
+			opts = append(opts, executor.WithTriggerActor(triggerActor))
 		}
 		if retryValidationStatus.ParallelItem != "" {
-			taskOpts = append(taskOpts, executor.WithParallelItem(retryValidationStatus.ParallelItem))
+			opts = append(opts, executor.WithParallelItem(retryValidationStatus.ParallelItem))
 		}
 		task := executor.CreateTask(
 			dag.Name,
 			string(dag.YamlData),
 			dispatch.DispatchOperationRetry,
 			retryDagRunID,
-			taskOpts...,
+			opts...,
 		)
 
-		dispatchRequest := dispatch.DispatchRequest{Task: task}
-		var receipt string
-		if opts.wait {
-			task.AttemptID = uuid.NewString()
-			waitTarget.AttemptID = task.AttemptID
-			dispatchRequest.AdmittedAttemptID = &receipt
-		}
-		if err := a.coordinatorCli.Dispatch(ctx, dispatchRequest); err != nil {
-			return retryDAGRunResult{}, fmt.Errorf("error dispatching retry to coordinator: %w", workerDispatchError(err))
-		}
-		// Older shared-queue coordinators honor the caller's ID without a receipt.
-		// A different receipt cannot establish ownership of this request.
-		if receipt != "" && receipt != waitTarget.AttemptID {
-			return retryDAGRunResult{}, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "coordinator returned a different retry attempt"}
+		if err := a.coordinatorCli.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
+			if worker != "" {
+				err = workerDispatchError(err)
+			}
+			return retryDAGRunResult{}, fmt.Errorf("error dispatching retry to coordinator: %w", err)
 		}
 
 		a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, bypassPreconditions, true)
-		return retryDAGRunResult{wait: waitTarget}, nil
+		return retryDAGRunResult{runID: retryDagRunID}, nil
 	}
 
 	// Local retry path: launch the retry subprocess asynchronously so the API
@@ -3749,11 +3649,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		return retryDAGRunResult{}, fmt.Errorf("error preparing DAG retry env: %w", err)
 	}
 
-	if opts.wait {
-		waitTarget.AttemptID = uuid.NewString()
-	}
 	spec := a.subCmdBuilder.Retry(prepared, launcher.RetryOptions{
-		AttemptID:           waitTarget.AttemptID,
 		DAGRunID:            retryDagRunID,
 		Step:                stepName,
 		IncludeDownstream:   includeDownstream,
@@ -3771,12 +3667,10 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 
 	// Wait briefly for the retry process to start, matching the pattern used
 	// by the start endpoint to confirm the subprocess launched successfully.
-	if !opts.wait {
-		a.waitForRetryStarted(ctx, dag, retryDagRunID)
-	}
+	a.waitForRetryStarted(ctx, dag, retryDagRunID)
 
 	a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, bypassPreconditions, false)
-	return retryDAGRunResult{wait: waitTarget}, nil
+	return retryDAGRunResult{runID: retryDagRunID}, nil
 }
 
 func retryDisabledError(err error) *Error {
@@ -3797,36 +3691,26 @@ func retryPathRequestError(err error) error {
 // enqueueRetry queues the validated attempt only if its status still matches.
 // Retries respect global queue capacity because the queue processor picks them up
 // when capacity is available.
-func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir.DAG, wait bool) (string, error) {
+func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir.DAG) error {
 	eventCtx := a.withEventContext(ctx)
-	opts := queue.EnqueueRetryOptions{Processes: a.procRepository, Leases: a.dagRunLeaseStore}
+	opts := queue.EnqueueRetryOptions{Processes: a.procRepository}
 	if actor := triggerActorFromContext(ctx); actor != "" {
 		opts.TriggerActor = &actor
 	}
-	var queuedAt string
-	var err error
-	if wait {
-		queuedAt, err = queue.EnqueueRetryWithReceipt(eventCtx, a.dagRunRepository, a.queueStore, dag, status, opts)
-	} else {
-		_, err = queue.EnqueueRetry(eventCtx, a.dagRunRepository, a.queueStore, dag, status, opts)
-	}
-	if err != nil {
-		if errors.Is(err, queue.ErrRetryDisabled) || errors.Is(err, queue.ErrRetryLeaseOutstanding) {
-			return "", retryDisabledError(err)
+	if _, err := queue.EnqueueRetry(eventCtx, a.dagRunRepository, a.queueStore, dag, status, opts); err != nil {
+		if errors.Is(err, queue.ErrRetryDisabled) {
+			return retryDisabledError(err)
 		}
 		if errors.Is(err, queue.ErrRetryStaleLatest) {
-			if wait {
-				return "", &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "dag-run state changed before retry could be queued"}
-			}
-			return "", &Error{
+			return &Error{
 				HTTPStatus: http.StatusBadRequest,
 				Code:       api.ErrorCodeBadRequest,
 				Message:    "dag-run state changed before retry could be queued",
 			}
 		}
-		return "", err
+		return err
 	}
-	return queuedAt, nil
+	return nil
 }
 
 func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName string, includeDownstream, bypassPreconditions, distributed bool) {

@@ -383,19 +383,15 @@ func (*claimReleaseStore) ProjectTask(context.Context, string) (*dispatch.Dispat
 
 func (*claimReleaseStore) NotifyLeaseRelease() {}
 
-func (s *claimReleaseStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
+func (s *claimReleaseStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
-}
-
-func (s *claimReleaseStore) ReapExpiredHeld(context.Context, string, string, time.Time, func(string) error) error {
-	return nil
 }
 
 func (s *claimReleaseStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
-func (s *claimReleaseStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
+func (s *claimReleaseStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
@@ -459,19 +455,15 @@ func (*pollingDispatchStore) ProjectTask(context.Context, string) (*dispatch.Dis
 
 func (*pollingDispatchStore) NotifyLeaseRelease() {}
 
-func (s *pollingDispatchStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
+func (s *pollingDispatchStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
-}
-
-func (s *pollingDispatchStore) ReapExpiredHeld(context.Context, string, string, time.Time, func(string) error) error {
-	return nil
 }
 
 func (s *pollingDispatchStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
-func (s *pollingDispatchStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.PendingDispatch, error) {
+func (s *pollingDispatchStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

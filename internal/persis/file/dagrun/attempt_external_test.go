@@ -4,18 +4,15 @@
 package dagrun_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -214,59 +211,8 @@ func TestCompareAndSwapLatestAttemptStatusLeavesCachedStatusAlone(t *testing.T) 
 	require.Equal(t, ir.Aborted, reread.Status)
 }
 
-func TestCompareAndSwapLatestAttemptStatusCompactsProgressAtCheckpoints(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	dir := t.TempDir()
-	cache := fileutil.NewCache[*ir.DAGRunStatus]("dag-run-status", 10, time.Minute)
-	repo := persis.NewDAGRunRepository(filedagrun.NewStore(dir, filedagrun.WithHistoryFileCache(cache)), nil, persis.DAGRunRepositoryOptions{})
-	dag := &ir.DAG{Name: "progress"}
-	ref := ir.NewDAGRunRef(dag.Name, "run")
-	attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{})
-	require.NoError(t, err)
-	require.NoError(t, attempt.Open(ctx))
-	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
-		Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Status: ir.Running,
-	}))
-	require.NoError(t, attempt.Close(ctx))
-
-	path := findOnlyStatusFile(t, dir)
-	before, err := os.Stat(path)
-	require.NoError(t, err)
-	report := func(state ir.Status, message string, records int) {
-		t.Helper()
-		_, swapped, err := repo.CompareAndSwapLatestAttemptStatus(ctx, ref, attempt.ID(), ir.Running,
-			func(current *ir.DAGRunStatus) error {
-				current.Status, current.Error = state, message
-				return nil
-			}, persis.DAGRunCompareAndSwapOptions{})
-		require.NoError(t, err)
-		require.True(t, swapped)
-		saved, err := attempt.ReadStatus(ctx)
-		require.NoError(t, err)
-		require.Equal(t, state, saved.Status)
-		require.Equal(t, message, saved.Error)
-		data, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, records, bytes.Count(data, []byte{'\n'}))
-	}
-	report(ir.Running, "one", 2)
-	report(ir.Running, "two", 3)
-	after, err := os.Stat(path)
-	require.NoError(t, err)
-	require.True(t, os.SameFile(before, after), "progress should append to the existing file")
-
-	// A single report can be larger than the rolling size limit.
-	large := strings.Repeat("x", 1<<20)
-	report(ir.Running, large, 1)
-	report(ir.Running, "three", 2)
-	report(ir.Running, "four", 1)
-	report(ir.Running, "five", 2)
-	report(ir.Succeeded, "", 1)
-}
-
-// A failed or unchanged swap must not compact the status file: that rewrite
-// could replace a newer writer's file.
+// A swap whose Mutate fails writes nothing, so it must not compact the status
+// file either: that rewrite could replace a newer writer's file.
 func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t *testing.T) {
 	t.Parallel()
 
@@ -274,7 +220,6 @@ func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t 
 	tests := []struct {
 		name        string
 		mutate      func(*ir.DAGRunStatus) error
-		loseLock    bool
 		wantErr     error
 		wantSwapped bool
 	}{
@@ -287,11 +232,6 @@ func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t 
 			name:        "MutateChangesNothing",
 			mutate:      func(*ir.DAGRunStatus) error { return nil },
 			wantSwapped: true,
-		},
-		{
-			name:     "UnchangedAfterLockLoss",
-			loseLock: true,
-			wantErr:  dirlock.ErrLockNotHeld,
 		},
 	}
 
@@ -324,22 +264,13 @@ func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t 
 			beforeInfo, err := os.Stat(statusFile)
 			require.NoError(t, err)
 
-			mutate := tt.mutate
-			if tt.loseLock {
-				mutate = func(*ir.DAGRunStatus) error {
-					return dirlock.ForceUnlock(filepath.Join(baseDir, dag.Name, "dag-runs"))
-				}
-			}
-			var committed *ir.DAGRunStatus
 			_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(
 				ctx,
 				ir.NewDAGRunRef(dag.Name, "run-cas"),
 				attempt.ID(),
 				ir.Queued,
-				mutate,
-				persis.DAGRunCompareAndSwapOptions{AfterWrite: func(status *ir.DAGRunStatus) {
-					committed = status
-				}},
+				tt.mutate,
+				persis.DAGRunCompareAndSwapOptions{},
 			)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
@@ -347,12 +278,6 @@ func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t 
 				require.NoError(t, err)
 			}
 			require.Equal(t, tt.wantSwapped, swapped)
-			if tt.wantSwapped {
-				require.NotNil(t, committed)
-				require.Equal(t, queued.AttemptID, committed.AttemptID)
-			} else {
-				require.Nil(t, committed)
-			}
 
 			after, err := os.ReadFile(statusFile)
 			require.NoError(t, err)

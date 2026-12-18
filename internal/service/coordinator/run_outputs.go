@@ -60,7 +60,6 @@ func runOutputs(status *ir.DAGRunStatus) *ir.DAGRunOutputs {
 			DAGName:     status.Name,
 			DAGRunID:    status.DAGRunID,
 			AttemptID:   status.AttemptID,
-			QueuedAt:    status.RetryExecution().QueuedAt,
 			Status:      status.Status.String(),
 			CompletedAt: status.FinishedAt,
 			Params:      params,

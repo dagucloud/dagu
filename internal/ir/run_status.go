@@ -259,23 +259,19 @@ type DAGRunStatus struct {
 	AttemptID    string            `json:"attemptId"`
 	AttemptKey   string            `json:"attemptKey,omitempty"` // Globally unique attempt identifier
 	ClaimKey     string            `json:"claimKey,omitempty"`   // Worker claim that executes this attempt
-	ClaimToken   string            `json:"claimToken,omitempty"` // Claim generation of a distributed execution
 	Status       Status            `json:"status"`
 	Conditions   []DAGRunCondition `json:"conditions,omitempty"`
 	TriggerType  TriggerType       `json:"triggerType,omitempty"`
 	TriggerActor string            `json:"triggerActor,omitempty"`
 	// Resume marks a queued checkpoint resume. Retry planning honors it only
 	// while the attempt is queued, so retries of finished runs reset as usual.
-	Resume          bool             `json:"resume,omitempty"`
-	ResumeAdmission *ResumeAdmission `json:"resumeAdmission,omitempty"`
-	// PendingRetryID prevents dispatch while a receipt-bearing retry is
-	// staged in the queue but not yet committed by its publisher.
-	PendingRetryID string                 `json:"pendingRetryId,omitempty"`
-	WorkerID       string                 `json:"workerId,omitempty"`
-	PID            PID                    `json:"pid,omitempty"`
-	PIDStartedAt   int64                  `json:"pidStartedAt,omitempty"`
-	Nodes          []*Node                `json:"nodes,omitempty"`
-	AgentSessions  []AgentSessionResource `json:"agentSessions,omitempty"`
+	Resume          bool                   `json:"resume,omitempty"`
+	ResumeAdmission *ResumeAdmission       `json:"resumeAdmission,omitempty"`
+	WorkerID        string                 `json:"workerId,omitempty"`
+	PID             PID                    `json:"pid,omitempty"`
+	PIDStartedAt    int64                  `json:"pidStartedAt,omitempty"`
+	Nodes           []*Node                `json:"nodes,omitempty"`
+	AgentSessions   []AgentSessionResource `json:"agentSessions,omitempty"`
 	// ModelUsageRecorded marks a status written by an engine that records
 	// each step's model usage, so a run that shows none used no model
 	// rather than ran before the engine recorded it.
@@ -288,10 +284,7 @@ type DAGRunStatus struct {
 	OnWait             *Node  `json:"onWait,omitempty"`
 	CreatedAt          int64  `json:"createdAt,omitempty"`
 	QueuedAt           string `json:"queuedAt,omitempty"`
-	// DispatchHeld distinguishes a direct dispatch waiting for a worker
-	// from a new execution admitted by the run queue.
-	DispatchHeld bool   `json:"dispatchHeld,omitempty"`
-	ScheduleTime string `json:"scheduleTime,omitempty"`
+	ScheduleTime       string `json:"scheduleTime,omitempty"`
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
 	// window the run's schedule slot owns. See ScheduleWindow.
 	IntervalStart    string `json:"intervalStart,omitempty"`
