@@ -6,6 +6,7 @@ package dag_test
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -268,6 +269,46 @@ func TestSubDAGExecutorsRejectHumanTasks(t *testing.T) {
 	require.ErrorContains(t, err, "human task steps are not allowed in sub-DAGs")
 }
 
+// A step that enqueues a DAG that sets disabled: true fails, as a step that
+// calls it does, and queues no run.
+func TestEnqueueRefusesADisabledDAG(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
+		cfg.Queues.Enabled = true
+	}))
+	off := &ir.DAG{
+		Name:     "off",
+		Disabled: true,
+		Steps:    []ir.Step{{Name: "step", ExecutorConfig: ir.ExecutorConfig{Type: "noop"}}},
+	}
+	parent := &ir.DAG{Name: "parent"}
+	root := ir.NewDAGRunRef(parent.Name, "parent-run")
+	ctx := runtime.NewContext(
+		th.Context,
+		parent,
+		root.ID,
+		"",
+		runtime.WithRootDAGRun(root),
+		runtime.WithDAGLoader(dagsByName{off.Name: off}),
+	)
+	ctx = withEnqueuer(ctx, th.DAGRunRepository, th.QueueStore, th.Config)
+
+	step := ir.Step{
+		Name:           "enqueue-off",
+		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeDAGEnqueue},
+		SubDAG:         &ir.SubDAG{Name: off.Name},
+	}
+	execImpl, err := executor.NewExecutor(ctx, step)
+	require.NoError(t, err)
+	execImpl.(executor.DAGExecutor).SetParams(executor.RunParams{RunID: "child-run"})
+
+	require.ErrorIs(t, execImpl.Run(ctx), ir.ErrDAGDisabled)
+	items, err := th.QueueStore.List(ctx, off.Name)
+	require.NoError(t, err)
+	assert.Empty(t, items)
+}
+
 func TestEnqueueExecutorParallelHonorsMaxConcurrent(t *testing.T) {
 	t.Parallel()
 
@@ -375,6 +416,16 @@ func withEnqueuer(
 		subflow.WithLocalDAGRunDirs(cfg.Paths.LogDir, cfg.Paths.ArtifactDir),
 	)
 	return executor.WithSubWorkflowRunner(ctx, runner)
+}
+
+// dagsByName is a DAG loader that knows the DAGs it holds, by name.
+type dagsByName map[string]*ir.DAG
+
+func (d dagsByName) GetDAG(_ context.Context, name string) (*ir.DAG, error) {
+	if dag, ok := d[name]; ok {
+		return dag, nil
+	}
+	return nil, os.ErrNotExist
 }
 
 type recordingQueueStore struct {
