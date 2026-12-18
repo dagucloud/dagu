@@ -40,6 +40,7 @@ export const DAG_KEY_ORDER: readonly string[] = [
   'group',
   'labels',
   'tags',
+  'disabled',
   'schedule',
   'skip_if_successful',
   'catchup_window',

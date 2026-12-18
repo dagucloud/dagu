@@ -92,7 +92,7 @@ function DAGAttributes({ dag }: Props) {
   return (
     <div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* enabled: false, which refuses every new run */}
+        {/* disabled: true, which refuses every new run */}
         {dag.disabled && (
           <div className="md:col-span-2">
             <Badge variant="warning">

@@ -1225,14 +1225,14 @@ func mapsKeys[M ~map[string]V, V any](m M) []string {
 	return keys
 }
 
-// A webhook starts no run of a DAG that sets enabled: false.
+// A webhook starts no run of a DAG that sets disabled: true.
 func TestWebhooks_DisabledDAG(t *testing.T) {
 	t.Parallel()
 	server := setupWebhookTestServer(t)
 	token := getWebhookAdminToken(t, server)
 
 	const dagName = "webhook-disabled"
-	createTestDAGWithSpec(t, server, token, dagName, `enabled: false
+	createTestDAGWithSpec(t, server, token, dagName, `disabled: true
 steps:
   - run: echo ok
 `)

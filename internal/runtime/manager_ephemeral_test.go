@@ -145,17 +145,17 @@ func TestLatestStatusSkipsARunningBackfillRun(t *testing.T) {
 	}
 }
 
-// A DAG that sets enabled: false gets no new run.
+// A DAG that sets disabled: true gets no new run.
 func TestCheckNewRunRefusesADisabledDAG(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	dag, err := spec.LoadYAML(ctx, []byte("name: off\nenabled: false\nsteps:\n  - run: echo hi\n"))
+	dag, err := spec.LoadYAML(ctx, []byte("name: off\ndisabled: true\nsteps:\n  - run: echo hi\n"))
 	require.NoError(t, err)
 	repo := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{})
 
 	mgr := runtime.NewManager(repo, freshProcesses{}, &config.Config{})
-	require.ErrorIs(t, mgr.CheckNewRun(ctx, dag, "new-run"), runtime.ErrDAGDisabled)
+	require.ErrorIs(t, mgr.CheckNewRun(ctx, dag, "new-run"), ir.ErrDAGDisabled)
 }
 
 // A service DAG has one active run at a time, a backfill run included: a

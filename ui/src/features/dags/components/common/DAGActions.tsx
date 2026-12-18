@@ -357,7 +357,7 @@ function DAGActions({
   }
 
   // Determine which buttons should be enabled based on current status
-  // A DAG that sets enabled: false gets no new run, so it can be neither
+  // A DAG that sets disabled: true gets no new run, so it can be neither
   // started nor retried.
   const disabled = !!dag && 'disabled' in dag && dag.disabled === true;
   const buttonState = {

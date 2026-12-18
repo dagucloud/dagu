@@ -213,10 +213,10 @@
       "type": "boolean",
       "description": "When true, Dagu checks if this DAG has already succeeded since the last scheduled time. If it has, Dagu will skip the current scheduled run. This is useful for resource-intensive tasks or data processing jobs that shouldn't run twice. Note: Manual triggers always run regardless of this setting."
     },
-    "enabled": {
+    "disabled": {
       "type": "boolean",
-      "default": true,
-      "description": "When false, the DAG gets no new run: not from its schedule, the API, the UI, a webhook, or the CLI. Runs already in progress finish."
+      "default": false,
+      "description": "When true, the DAG gets no new run: not from its schedule, a retry, a backfill, the API, the UI, a webhook, the CLI, or a parent DAG, whose step that calls it fails. Queued runs are aborted when their turn comes; runs already in progress finish. A DAG sets false to override true in the base config."
     },
     "catchup_window": {
       "type": "string",

@@ -288,7 +288,7 @@ func (f *fingerprint) changes(earlier *fingerprint, name string) []ir.StepChange
 // gave, so a change of them does not count. The web UI leaves out the same keys
 // (runSpecDiff.ts).
 var metadataKeys = []string{
-	"group", "description", "labels", "tags",
+	"group", "description", "labels", "tags", "disabled",
 	"schedule", "skip_if_successful", "catchup_window", "overlap_policy", "webhook", "watch",
 	"smtp", "mail_accounts", "mail_on", "error_mail", "info_mail", "wait_mail",
 	"hist_retention_days", "hist_retention_runs", "slot_retention_days", "log_dir", "otel",

@@ -927,10 +927,10 @@ func TestSchedulingInheritance(t *testing.T) {
 	}
 }
 
-// enabled: false disables a DAG, also when it comes from the base config,
+// disabled: true disables a DAG, also when it comes from the base config,
 // and a DAG file can enable itself again. Metadata loads, which the scheduler
 // uses, read it too.
-func TestEnabled(t *testing.T) {
+func TestDisabled(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -938,10 +938,10 @@ func TestEnabled(t *testing.T) {
 		disabled             bool
 	}{
 		{name: "Default"},
-		{name: "True", authored: "enabled: true\n"},
-		{name: "False", authored: "enabled: false\n", disabled: true},
-		{name: "Inherit", base: "enabled: false\n", disabled: true},
-		{name: "Override", base: "enabled: false\n", authored: "enabled: true\n"},
+		{name: "True", authored: "disabled: true\n", disabled: true},
+		{name: "False", authored: "disabled: false\n"},
+		{name: "Inherit", base: "disabled: true\n", disabled: true},
+		{name: "Override", base: "disabled: true\n", authored: "disabled: false\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
