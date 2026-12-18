@@ -42,7 +42,11 @@ var keyGenerationOff atomic.Bool
 // 3. Auto-generates and persists a new random key, unless
 // DisableKeyGeneration was called
 func ResolveKey(dataDir string) (string, error) {
-	if key, err := LookupKey(dataDir); err == nil && key != "" {
+	key, err := LookupKey(dataDir)
+	if err != nil {
+		return "", err
+	}
+	if key != "" {
 		return key, nil
 	}
 	keyPath := KeyFile(dataDir)
@@ -54,7 +58,7 @@ func ResolveKey(dataDir string) (string, error) {
 	if _, err := rand.Read(rawKey); err != nil {
 		return "", fmt.Errorf("crypto: failed to generate random key: %w", err)
 	}
-	key := base64.StdEncoding.EncodeToString(rawKey)
+	key = base64.StdEncoding.EncodeToString(rawKey)
 
 	if err := os.MkdirAll(filepath.Dir(keyPath), keyDirPerms); err != nil {
 		return "", fmt.Errorf("crypto: failed to create key directory: %w", err)
