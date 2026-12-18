@@ -1898,6 +1898,9 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	rootStatus := ir.InitialStatus(rootDAG)
 	rootStatus.DAGRunID = rootRef.ID
 	rootStatus.AttemptID = rootAttempt.ID()
+	rootStatus.Status = ir.Failed
+	rootStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeFailed,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: "child-run"}}}}
 	require.NoError(t, rootAttempt.Write(ctx, rootStatus))
 	require.NoError(t, rootAttempt.Close(ctx))
 
@@ -1911,7 +1914,8 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	childStatus.Root = rootRef
 	childStatus.DAGRunID = "child-run"
 	childStatus.AttemptID = childAttempt.ID()
-	childStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "main"}}}
+	childStatus.Status = ir.Failed
+	childStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "main"}, Status: ir.NodeFailed, Error: "secret failure"}}
 	require.NoError(t, childAttempt.Write(ctx, childStatus))
 	require.NoError(t, childAttempt.Close(ctx))
 
@@ -1934,6 +1938,12 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	var apiErr *Error
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, http.StatusNotFound, apiErr.HTTPStatus)
+
+	// Diagnosis reports the hidden child as a gap and leaves its failure out.
+	diagnosis, err := a.DiagnoseDAGRun(ctx, rootRef.Name, rootRef.ID)
+	require.NoError(t, err)
+	require.Equal(t, []DiagnosisGap{{Path: []DiagnosisHop{{Run: rootRef, Step: "call"}}, SubRunID: "child-run"}}, diagnosis.Gaps)
+	require.NotContains(t, fmt.Sprint(diagnosis), "secret failure")
 
 	ctx = auth.WithUser(t.Context(), &auth.User{
 		Role: auth.RoleViewer,

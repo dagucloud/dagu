@@ -364,7 +364,7 @@ The error of `output_schema` names the step key `output_schema`.
 | `tools` | control of its built-in tools |
 | `skills` | a skill delivery |
 | `max_tool_iterations` | a turn limit |
-| `mcp_servers` | an MCP gateway |
+| `mcp_servers` | an MCP gateway (a driven provider with one, or an ACP agent that runs on this host) |
 | `session_config` | an ACP session |
 | `output_schema` | a schema input |
 | `connection`, `model`, `effort` | a model adapter |
@@ -390,7 +390,10 @@ on its own sign-in.
   `error` and the reason `turn_failed`. `with.session` continues an ACP session as
   [Spec 067](067-harness.md#session-continuation) states: only an ACP provider takes the key, a
   failed `session/load` fails the step with no new session, and a step that declares the output
-  `session_id` publishes the session ID of a successful turn.
+  `session_id` publishes the session ID of a successful turn. An ACP agent that runs on this
+  host takes `mcp_servers` as [Spec 067](067-harness.md#mcp-servers-for-a-local-acp-agent) states,
+  and a step that its agent ignores fails with the reason `gateway_unavailable`. Dagu then
+  accepts the permission requests for the tools of that gateway, and no other.
   `with.session_config` sets the session configuration options of an ACP agent before the prompt,
   for a new and a loaded session, as [Spec 067](067-harness.md#session-configuration) states for
   `harness.run`: a list of single-key maps from an option ID to a string value. An option or
@@ -3055,3 +3058,14 @@ Each item of this table has a default. The default applies until the owner decid
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
 | A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object`, `properties`, `patternProperties`, `additionalProperties` or `unevaluatedProperties`. A schema with only keywords that restrict an object, such as `required`, is not an object schema. |
 
+## ACP session close
+
+`agent.run` over ACP shares the executor of Spec 067: an opened session is closed
+with `session/close` before transport teardown when the agent advertises
+`sessionCapabilities.close`. The request is bounded and best effort; its failure
+is a step-log warning and does not change the result, the output or fallback.
+A closed session stays loadable where the agent supports `session/load`.
+
+## A2A tool progress
+
+`agent.run` steps that drive an ACP agent use the same shared handler as `harness.run`, so the A2A tool progress of [Spec 067](067-harness.md#a2a-tool-progress) applies to them unchanged.

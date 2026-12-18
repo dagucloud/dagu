@@ -222,6 +222,7 @@ const operations = [
   'DELETE /profiles/{profileName}',
   'GET /profiles/{profileName}',
   'PATCH /profiles/{profileName}',
+  'POST /profiles/{profileName}/copies',
   'DELETE /profiles/{profileName}/entries/{key}',
   'PUT /profiles/{profileName}/secrets/{key}',
   'PUT /profiles/{profileName}/variables/{key}',

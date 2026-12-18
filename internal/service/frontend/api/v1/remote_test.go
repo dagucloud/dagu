@@ -743,6 +743,38 @@ func TestRemoteNodeProxyKeepsEscapedPath(t *testing.T) {
 	assert.Equal(t, "/api/v1/dag-runs/job%2Frun-1%2Fdequeue", <-received)
 }
 
+func TestRemoteNodeProxyCopyProfileOnLegacyServer(t *testing.T) {
+	t.Parallel()
+
+	const createPath = "/api/v1/profiles"
+	const copyPath = "/api/v1/profiles/prod/copies"
+	paths := make(chan string, 2)
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.Path
+		if r.Method == http.MethodPost && r.URL.Path == createPath {
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(legacy.Close)
+	resolver := remotenode.NewResolver([]config.RemoteNode{{
+		Name:       "legacy",
+		APIBaseURL: legacy.URL + "/api/v1",
+	}}, nil)
+	handler := withRemoteNode(resolver, "/api/v1", nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "local handler called", http.StatusInternalServerError)
+	}))
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, copyPath+"?remoteNode=legacy", strings.NewReader(`{"name":"staging"}`))
+	handler.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+	require.Len(t, paths, 1)
+	assert.Equal(t, copyPath, <-paths)
+}
+
 func TestRemoteNodeProxyPreservesStructuredError(t *testing.T) {
 	t.Parallel()
 	const responseBody = `{

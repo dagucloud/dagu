@@ -86,6 +86,8 @@ type NodeState struct {
 	PreconditionResults []ir.ConditionResult
 	// StatusDetails tracks independently executed items within the node.
 	StatusDetails []ir.NodeStatusDetail
+	// ToolProgress is the live tool state of an A2A-triggered ACP step.
+	ToolProgress []ir.ToolProgress
 	// Build explains the materialization decision for this node.
 	Build *ir.BuildExecution
 	// ExitCode is the exit code that the command exited with.
@@ -324,6 +326,14 @@ func (d *Data) SetStatusDetails(details []ir.NodeStatusDetail) {
 	defer d.mu.Unlock()
 
 	d.inner.State.StatusDetails = append([]ir.NodeStatusDetail(nil), details...)
+}
+
+// SetToolProgress replaces the live tool snapshots of the step.
+func (d *Data) SetToolProgress(tools []ir.ToolProgress) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.ToolProgress = slices.Clone(tools)
 }
 
 // setExecutionStart records where the latest execution's output begins in

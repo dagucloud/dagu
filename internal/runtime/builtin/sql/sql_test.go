@@ -163,6 +163,66 @@ func TestConvertNamedToPositional(t *testing.T) {
 			wantParams:  nil,
 			wantErr:     false,
 		},
+		{
+			name:        "postgres type cast is not a parameter",
+			query:       "SELECT id::text, created_at::timestamptz FROM users WHERE id = :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   "SELECT id::text, created_at::timestamptz FROM users WHERE id = $1",
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "colon inside string literal is preserved",
+			query:       "SELECT * FROM events WHERE tag = 'env:prod' AND note = 'it''s :fine' AND id = :id",
+			params:      map[string]any{"id": 42, "prod": "wrong", "fine": "wrong"},
+			placeholder: "$",
+			wantQuery:   "SELECT * FROM events WHERE tag = 'env:prod' AND note = 'it''s :fine' AND id = $1",
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "colon inside quoted identifier is preserved",
+			query:       `SELECT "col:name" FROM events WHERE id = :id`,
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   `SELECT "col:name" FROM events WHERE id = $1`,
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "colon inside line and block comments is ignored",
+			query:       "SELECT * FROM users -- filter :note\n/* also :ignored */ WHERE id = :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   "SELECT * FROM users -- filter :note\n/* also :ignored */ WHERE id = $1",
+			wantParams:  []any{42},
+			wantErr:     false,
+		},
+		{
+			name:        "postgres escape string",
+			query:       `SELECT E'it\'s :x', :id`,
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   `SELECT E'it\'s :x', $1`,
+			wantParams:  []any{42},
+		},
+		{
+			name:        "postgres dollar-quoted strings",
+			query:       "SELECT $$ :x $$, $tag$ :y $tag$, :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "$",
+			wantQuery:   "SELECT $$ :x $$, $tag$ :y $tag$, $1",
+			wantParams:  []any{42},
+		},
+		{
+			name:        "sqlite bracket identifier",
+			query:       "SELECT 1 AS [it's :x], :id",
+			params:      map[string]any{"id": 42},
+			placeholder: "?",
+			wantQuery:   "SELECT 1 AS [it's :x], ?",
+			wantParams:  []any{42},
+		},
 	}
 
 	for _, tt := range tests {
@@ -208,6 +268,11 @@ func TestExtractParamNames(t *testing.T) {
 			name:  "no params",
 			query: "SELECT * FROM users",
 			want:  nil,
+		},
+		{
+			name:  "ignores casts literals and comments",
+			query: "SELECT id::text, 'a:b' /* :c */ FROM users -- :d\nWHERE id = :id",
+			want:  []string{"id"},
 		},
 	}
 
@@ -2134,6 +2199,54 @@ func TestConvertPositionalParams(t *testing.T) {
 			params:      []any{1}, // Not enough params
 			placeholder: "$",
 			wantErr:     true,
+		},
+		{
+			name:        "? in literals and comments",
+			query:       "SELECT * FROM links WHERE url = 'https://example.com?a=1' /* ? */ -- ?\nAND id = ?",
+			params:      []any{42},
+			placeholder: "?",
+		},
+		{
+			name:        "$N in literals and comments",
+			query:       "SELECT '$100', \"$99\", $$ $3 $$ /* $50 */ -- $20\nFROM items WHERE id = $1",
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "postgres escape string",
+			query:       `SELECT E'it\'s $2', $1`,
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "postgres dollar sign inside identifier",
+			query:       "SELECT foo$bar$ FROM t WHERE id = $1",
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "postgres nested block comment",
+			query:       "SELECT 1 /* outer /* inner */ $2 */, $1",
+			params:      []any{42},
+			placeholder: "$",
+		},
+		{
+			name:        "sqlite block comments do not nest",
+			query:       "SELECT 1 /* outer /* inner */, ?",
+			params:      []any{42},
+			placeholder: "?",
+		},
+		{
+			name:        "sqlite line comment ends only at newline",
+			query:       "SELECT ? -- note\r?\n",
+			params:      []any{42},
+			placeholder: "?",
+		},
+		{
+			name:        "sqlite bracket and backtick identifiers",
+			query:       "SELECT 1 AS [it's], 2 AS `why?`, ?",
+			params:      []any{42},
+			placeholder: "?",
 		},
 	}
 

@@ -121,15 +121,41 @@ func (a *API) oidcSyncEnabled(mapping config.OIDCRoleMapping) bool {
 		!mapping.SkipOrgRoleSync
 }
 
+// requireLicensedAccess checks that, without an RBAC license, a user request
+// either leaves access as it is or makes the user an admin of every
+// workspace. A nil field leaves that part of access as it is.
+func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.ProjectGrants) error {
+	if a.licenseManager != nil && a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
+		return nil
+	}
+	if role == nil && access == nil && grants == nil {
+		return nil
+	}
+	if role == nil || *role != api.UserRoleAdmin {
+		return errRBACNotLicensed
+	}
+	if access != nil && !access.All {
+		return errRBACNotLicensed
+	}
+	if grants != nil && len(*grants) > 0 {
+		return errRBACNotLicensed
+	}
+	return nil
+}
+
+// errLastAdmin refuses a change that would leave no enabled admin.
+var errLastAdmin = &Error{
+	Code:       api.ErrorCodeForbidden,
+	Message:    "At least one enabled admin must remain",
+	HTTPStatus: http.StatusForbidden,
+}
+
 // CreateUser creates a new user. Requires admin role.
 func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObject) (api.CreateUserResponseObject, error) {
 	if err := a.requireUserManagement(); err != nil {
 		return nil, err
 	}
 	if err := a.requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	if err := a.requireLicensedRBAC(); err != nil {
 		return nil, err
 	}
 
@@ -139,6 +165,9 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 			Message:    "Invalid request body",
 			HTTPStatus: http.StatusBadRequest,
 		}
+	}
+	if err := a.requireLicensedAccess(&request.Body.Role, request.Body.WorkspaceAccess, request.Body.ProjectGrants); err != nil {
+		return nil, err
 	}
 
 	role, err := auth.ParseRole(string(request.Body.Role))
@@ -263,9 +292,6 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.requireLicensedRBAC(); err != nil {
-		return nil, err
-	}
 
 	if request.Body == nil {
 		return nil, &Error{
@@ -273,6 +299,9 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			Message:    "Invalid request body",
 			HTTPStatus: http.StatusBadRequest,
 		}
+	}
+	if err := a.requireLicensedAccess(request.Body.Role, request.Body.WorkspaceAccess, request.Body.ProjectGrants); err != nil {
+		return nil, err
 	}
 
 	grants, err := a.userGrants(ctx)
@@ -383,6 +412,9 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 				HTTPStatus: http.StatusNotFound,
 			}
 		}
+		if errors.Is(err, authservice.ErrLastAdmin) {
+			return nil, errLastAdmin
+		}
 		if errors.Is(err, auth.ErrUserAlreadyExists) {
 			return nil, &Error{
 				Code:       api.ErrorCodeAlreadyExists,
@@ -437,9 +469,6 @@ func (a *API) DeleteUser(ctx context.Context, request api.DeleteUserRequestObjec
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.requireLicensedRBAC(); err != nil {
-		return nil, err
-	}
 
 	// Get current user to prevent self-deletion
 	currentUser, ok := auth.UserFromContext(ctx)
@@ -469,6 +498,9 @@ func (a *API) DeleteUser(ctx context.Context, request api.DeleteUserRequestObjec
 				Message:    "Cannot delete your own account",
 				HTTPStatus: http.StatusForbidden,
 			}
+		}
+		if errors.Is(err, authservice.ErrLastAdmin) {
+			return nil, errLastAdmin
 		}
 		return nil, err
 	}

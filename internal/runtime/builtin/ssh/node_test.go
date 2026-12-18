@@ -37,7 +37,7 @@ func TestNodeConnectionWithOverrides(t *testing.T) {
 		{name: "NodeFields", with: map[string]any{"timeout": "5s"}, user: "deploy", shell: "bash", shellArgs: []string{"-e"}},
 		{name: "User", with: map[string]any{"user": "root"}, user: "root", shell: "bash", shellArgs: []string{"-e"}},
 		{name: "ShellArgs", with: map[string]any{"shell_args": []string{"-o", "pipefail"}}, user: "deploy", shell: "bash", shellArgs: []string{"-e", "-o", "pipefail"}},
-		{name: "Shell", with: map[string]any{"shell": "zsh -u"}, user: "deploy", shell: "zsh", shellArgs: []string{"-u"}},
+		{name: "Shell", with: map[string]any{"shell": "zsh -u"}, user: "deploy", shell: "zsh -u"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

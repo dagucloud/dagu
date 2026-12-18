@@ -88,6 +88,10 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	}()
 	client, releaseClient := e.newACPClient(spool, policy == "allow")
 	defer releaseClient()
+	// The stored contextId survives a resume, which runs under another trigger.
+	if runtime.GetDAGContext(ctx).A2AContextID != "" {
+		client.tools = &toolTracker{}
+	}
 	client.load = acp.SessionId(session)
 	client.config = sessionConfig
 	defer func() {
@@ -112,6 +116,14 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		e.acpCancel, e.acpClient = nil, nil
 		e.mu.Unlock()
 	}()
+	gateway, err := e.startACPGateway(ctx, cfg, e.stderrWriter())
+	if err != nil {
+		return nil, err
+	}
+	if gateway != nil {
+		defer gateway.close()
+		client.gateway = gateway
+	}
 	switch cfg.definition.Transport {
 	case ir.HarnessTransportWebSocket, ir.HarnessTransportHTTP:
 		if err = e.runACPRemote(ctx, cfg, client, prompt); err != nil {
@@ -138,6 +150,9 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		// An agent of agent.run gets no variable that holds a secret and no
 		// variable of Dagu (Spec 103).
 		cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), tw)
+	}
+	if gateway != nil {
+		cmd.Env = agentcli.LoopbackNoProxy(cmd.Env)
 	}
 	cmd.Dir, err = filepath.Abs(cmd.Dir)
 	if err != nil {
@@ -205,13 +220,18 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 	})()
 	if err = e.acpTurn(ctx, conn, client, cmd.Dir, prompt); err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err()
+		if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
+			err = ctxErr
 		}
 		return nil, fmt.Errorf("harness: ACP: %w", err)
 	}
-	if err = ctx.Err(); err != nil {
+	if err = client.turnContextErr(ctx); err != nil {
 		return nil, err
+	}
+	if gateway != nil {
+		if err = gateway.verify(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = spool.Seek(0, io.SeekStart); err != nil {
 		return nil, err
@@ -288,6 +308,8 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if err != nil {
 		return err
 	}
+	defer e.closeACPSession(ctx, conn, init, sessionID)
+	defer client.endTurn(ctx)
 	client.mu.Lock()
 	client.conn, client.session = conn, sessionID
 	client.mu.Unlock()
@@ -336,6 +358,10 @@ type acpHarnessClient struct {
 	err       error
 	cancelled bool
 	finished  bool
+	// ended and endErr record the context error when the turn ended, so that
+	// session cleanup running into a deadline cannot replace the turn outcome.
+	ended  bool
+	endErr error
 	// prompting is set once the prompt is about to be submitted; a stop before
 	// that cancels the setup instead.
 	prompting bool
@@ -345,6 +371,10 @@ type acpHarnessClient struct {
 	load    acp.SessionId
 	loading bool
 	config  []acpConfigOption
+	// tools is set only for A2A-triggered runs.
+	tools *toolTracker
+	// gateway is the MCP gateway of the attempt, or nil for none.
+	gateway *acpGateway
 }
 
 var _ acp.Client = (*acpHarnessClient)(nil)
@@ -404,6 +434,9 @@ func (c *acpHarnessClient) SessionUpdate(_ context.Context, params acp.SessionNo
 	if params.SessionId != c.session || c.finished || c.loading {
 		return nil
 	}
+	if c.tools != nil {
+		c.tools.update(params.Update)
+	}
 	select {
 	case c.progress <- struct{}{}:
 	default:
@@ -426,8 +459,13 @@ func (c *acpHarnessClient) RequestPermission(_ context.Context, params acp.Reque
 	defer c.mu.Unlock()
 	cancelled := acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}
 	// ACP requires cancelled outcomes for requests pending after session/cancel.
-	if c.cancelled {
+	// A permission requested after the turn ended, such as during session
+	// cleanup, is never granted.
+	if c.cancelled || c.finished {
 		return cancelled, nil
+	}
+	if response, ok := c.approveGatewayTool(params); ok {
+		return response, nil
 	}
 	if params.SessionId == c.session && c.allow {
 		if response, ok := selectPermission(params.Options, acp.PermissionOptionKindAllowOnce); ok {

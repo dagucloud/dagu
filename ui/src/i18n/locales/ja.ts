@@ -51,8 +51,8 @@ export const baseJapanese = {
     'このライセンスは環境変数（DAGU_LICENSEまたはDAGU_LICENSE_KEY）で設定されています。無効にするには環境変数を削除してDaguを再起動してください。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'このサーバーのライセンスを無効にします。有料機能は利用できなくなります。既存のAPIキーは引き続き有効です。',
-  'Password reset remains available to administrators.':
-    '管理者は引き続きパスワードをリセットできます。',
+  'Without a license, every user you add is an admin.':
+    'ライセンスがない場合、追加するユーザーはすべて管理者です。',
   'contact your administrator': '管理者にお問い合わせください',
   'Artifact preview': '成果物プレビュー',
   'Task artifacts': 'タスク成果物',
@@ -613,6 +613,9 @@ export const baseJapanese = {
   'Delete entry': 'エントリを削除',
   'Delete incident connection': 'インシデント接続を削除',
   'Delete incident connection?': 'インシデント接続を削除しますか？',
+  'Add your secrets to the new profile after copying.':
+    'コピー後、新しいプロファイルにシークレットを追加してください。',
+  'Copy profile': 'プロファイルをコピー',
   'Delete profile': 'プロファイルを削除',
   'Delete remote node': 'リモートノードを削除',
   'Delete request accepted': '削除リクエストが受け入れられました',
@@ -2361,8 +2364,6 @@ export const baseJapanese = {
   'Used for CI/CD pipeline': 'CI/CD パイプラインで使用',
   User: 'ユーザー',
   'User ID': 'ユーザー ID',
-  'User management features (create, edit, delete) require a':
-    'ユーザー管理機能（作成、編集、削除）には',
   'User owned': 'ユーザー所有',
   Username: 'ユーザー名',
   Users: 'ユーザー',
@@ -2705,8 +2706,6 @@ export const baseJapanese = {
   'Update “{name}”': '「{name}」を更新',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     '更新があります：v{current} → {latest} {guideLink} · {command} を実行して更新',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'ユーザー管理機能（作成・編集・削除）には{licenseLink}が必要です。すべての管理者がパスワードをリセットできます。',
   'Value is unavailable in this context':
     'このコンテキストでは値を利用できません',
   Viewer: '閲覧者',

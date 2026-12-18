@@ -1749,7 +1749,7 @@ steps:
 - An entry is a connection name, or `{connection, tools, unattended}`. A bare name offers every tool but lets the step call none, since it has no `unattended`. `tools` limits the tools offered; left out, every tool of the server is offered. Names are literals.
 - Every tool of an `mcp` connection counts as a write tool, and these steps refuse a call of a tool that `unattended` does not name (`approval_required`). List in `unattended` each tool the step should call.
 - A name in `tools` or `unattended` that the server does not list fails the step when it starts.
-- Supported on `chat.completion`, on `agent.run` with a driven CLI (see `agent.run`), and on `harness.run` when every attempt, `fallback` entries included, is `claude` outside a container; in a local run and on a worker. Declare it on the step, not in `harness:` defaults or `fallback`. `dagu validate` refuses it on any other provider.
+- Supported on `chat.completion`, on `agent.run` with a driven CLI (see `agent.run`), and on `harness.run` when every attempt, `fallback` entries included, is `claude` or a local ACP agent outside a container; in a local run, and for `claude` on a worker. Declare it on the step, not in `harness:` defaults or `fallback`. `dagu validate` refuses it on any other provider, and on a remote ACP agent.
 
 An inline entry has `name` (required, a connection-style name, not `dagu`), `url` (required, `http` or `https`, no user information), optional `headers` (string values, at most 16), and `tools` and `unattended` as above. An entry has `connection` or `url`, never both.
 
@@ -1966,7 +1966,7 @@ steps:
 
 The table of the built-in agent CLIs in the AI Steps section gives the keys that each CLI takes and its built-in tools.
 
-- `provider` is a literal name, as on `harness.run`: a `harnesses:` entry, which wins over a built-in CLI of its name, or a built-in CLI. A CLI that the table of the AI Steps section marks `driven` is driven. One that it marks `text`, and an entry without `protocol`, are text agents whose stdout is the result; on a connection, a failed latest model request fails such an attempt with the gateway's reason even when the CLI exits 0; an entry with `protocol: acp` is an ACP agent whose answer is the result. Text and ACP agents take none of `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, and `output_schema`, and publish no `tool_calls`. They take `skills` as `harness.run` does, but a remote ACP agent takes none. A key the provider cannot honor fails validation with `the provider "<name>" lacks <capability>, which <key> needs`.
+- `provider` is a literal name, as on `harness.run`: a `harnesses:` entry, which wins over a built-in CLI of its name, or a built-in CLI. A CLI that the table of the AI Steps section marks `driven` is driven. One that it marks `text`, and an entry without `protocol`, are text agents whose stdout is the result; on a connection, a failed latest model request fails such an attempt with the gateway's reason even when the CLI exits 0; an entry with `protocol: acp` is an ACP agent whose answer is the result. Text and ACP agents take none of `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, and `output_schema`, and publish no `tool_calls`; an ACP agent that runs on this host takes `mcp_servers`, and a text agent and a remote ACP agent do not. They take `skills` as `harness.run` does, but a remote ACP agent takes none. A key the provider cannot honor fails validation with `the provider "<name>" lacks <capability>, which <key> needs`.
 - The model comes from `connection` and `model`, or from `llm.connection` and `llm.model`. Without one, a step of a CLI with a model adapter (each CLI with protocols in the table of the AI Steps section) fails `dagu validate` with `connection_required`. Any other provider runs on the CLI's own sign-in and takes none of `connection`, `model`, and `effort`. The AI Steps section lists the protocols and `effort` levels of each CLI.
 - A driven CLI runs in an empty folder of the attempt unless `tools.builtin` names a tool; then it runs in the step's working directory. See the AI Steps section above.
 - `tools.builtin` picks the CLI's own tools of the table of the AI Steps section; it is the only key of `tools`. `read`, `write`, `edit`, and `search` are each `true`. `shell` takes `allow`, a non-empty list of command prefixes where a final ` *` means any arguments, and an optional `deny` that wins over `allow`. `shell: true` and a `*` pattern are invalid; on `codex`, a pattern with another `*`, a quote, or a backslash fails the attempt. A tool the step does not name has no effect.
@@ -3330,7 +3330,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 - `with.stdin` is optional supplementary input. Each built-in adapter either pipes it to stdin or folds it into the prompt as shown above, on the host and in a container alike.
 - Built-in provider adapters are those of the table above. Non-reserved `with` keys become CLI flags.
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
-- `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`.
+- `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`. A step with `mcp_servers` runs no fallback after a `gateway_unavailable` failure, such as an ACP agent without HTTP MCP support or one that makes no gateway request.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
 - `provider`, `fallback`, `skills`, and `mcp_servers` are harness control keys, and so is `connection` on a CLI with a model adapter, one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`. They are not passed as CLI flags.
 
@@ -3478,7 +3478,7 @@ successful turn (also for a new session); the same applies to `action: agent.run
 ACP provider. Remote steps accept `session` and `session_config`.
 `with.stdin` is appended to the prompt after a blank line. `with.acp_permission`
 defaults to `deny`; `allow` selects only an offered `allow_once` permission and
-never grants persistent approval. `with.session_config` (also in `agent.run`) is a
+never grants persistent approval. With `mcp_servers`, a request whose tool-call metadata attributes it to the session's gateway server `dagu_gateway`, as `claude-agent-acp` reports it, gets `allow_once` even when `acp_permission` is `deny`; the gateway still applies the tool restrictions. `with.session_config` (also in `agent.run`) is a
 list of single-key maps from an option ID that the agent advertises to one of its
 values, set with `session/set_config_option` in list order before the prompt, for a new and a loaded
 (`session`) session alike; a
@@ -3569,7 +3569,7 @@ See the AI Steps section of `references/steptypes.md` for protocols, errors, and
 
 ## MCP Servers
 
-`with.mcp_servers` gives a `claude` step the MCP servers of `mcp` connections, or of inline entries with `name` and `url`, through Dagu's MCP gateway, in a local run and on a worker. The visual editor does not edit it on `harness.run`; set it in YAML:
+`with.mcp_servers` gives a `claude` step, or a step of a local ACP agent (`protocol: acp`, stdio, advertising HTTP MCP support), the MCP servers of `mcp` connections, or of inline entries with `name` and `url`, through Dagu's MCP gateway, in a local run, and for `claude` also on a worker (a local ACP agent runs only locally). The visual editor does not edit it on `harness.run`; set it in YAML:
 
 ```yaml
 steps:
@@ -3586,7 +3586,7 @@ steps:
           unattended: [search, read_page]
 ```
 
-- Declare it on the step, not in `harness:` defaults or in `fallback`. Every attempt, `fallback` entries included, must be `claude`, outside a container.
+- Declare it on the step, not in `harness:` defaults or in `fallback`. Every attempt, `fallback` entries included, must be `claude` or a local ACP agent (`protocol: acp`, stdio), outside a container.
 - List in `unattended` each tool the agent should call; the gateway refuses any other tool.
 - An inline entry's `url` and headers cannot refer to a secret on `harness.run` or `agent.run`, since the CLI would hold it; `dagu validate` refuses it. Use an `mcp` connection for a server that needs a key. See `references/steptypes.md` for inline entries.
 - Do not also set the CLI's own MCP or permission flags, such as `mcp_config`, `strict_mcp_config`, `allowed_tools`, or `disallowed_tools`.
@@ -3970,6 +3970,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Rename or delete a DAG (ask first) | `dagu_change` `rename_dag` / `delete_dag` | `POST /dags/{fileName}/rename`, `DELETE /dags/{fileName}` | no |
 | Start, enqueue, retry, stop | `dagu_execute` | DAG and DAG-run endpoints | `start`, `enqueue`, `retry`, `stop`, `restart`, `dequeue` |
 | Run status, history, logs | `dagu_read` (`runs`, `run`, `run_logs`) | `GET /dag-runs`, `GET /dag-runs/{name}/{id}` | `history`, `status` |
+| Run diagnosis | `dagu_read` (`diagnose`) | Use the run and child-run endpoints separately | no |
 | List or read connections | `dagu_read` (`connections`, `connection`) | `GET /connections`, `GET /connections/{name}`, `GET /connections/{name}/tools` | `dagu connection list`, `show`, `tools` |
 | List, read, or change skills (`skills/<name>/`; ask before delete) | `dagu_read` (`skills`, `skill`, `skill_file`); `dagu_change` `upsert_skill` (`SKILL.md`, creates a missing skill), `upsert_skill_file`, `delete_skill_file`, `delete_skill`: preview, then apply | `GET /skills`, `GET /skills/{name}`; `PUT /skills/{name}` writes `SKILL.md`, `PUT`/`DELETE /skills/{name}/files?path=<path>` one file, `DELETE /skills/{name}` the skill; each write and delete sends `If-Match` with the hash read (428 without), and only a create of `SKILL.md` sends `If-None-Match: *` instead | no |
 | List or read nodes and inventories | `dagu_read` (`nodes`, `node`, `inventories`) | `GET /nodes`, `GET /nodes/{name}`, `GET /inventories` | nodes: `dagu nodes list`, `show`; inventories: `dagu nodes export` prints them with their nodes |
@@ -3986,6 +3987,7 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 ## Practical notes
 
 - MCP is JSON-RPC over HTTP: `initialize`, `notifications/initialized`, then `tools/call`, sending the returned `Mcp-Session-Id` header on every later request and `Accept: application/json, text/event-stream`. Tool arguments are flat, for example `dagu_change` `{type, name, spec, mode}` and `dagu_execute` `{action, name, dagRunId}`, `dagu_read` `{target: "dags"}`; `mode` defaults to `preview`, so send `mode=apply` to write.
+- For failure diagnosis, call `dagu_read` with `{"target":"diagnose","name":"pipeline","dagRunId":"latest"}` and the same project and library fields used to read the run. Each entry of `failures` and `aborts` has the `path` of steps from the root to where a branch ended, the recorded `error`, and a `logUri` to read next. Check `gaps` and `truncated` before treating the result as complete.
 - For create and update, preview, check `valid`, apply, then read the DAG back.
 - To preview a step retry, call `dagu_execute` with `action: "retry"`, `name`, `dagRunId`, `stepName`, and `dryRun: true`. For a nested step, use the root run and add the owning `subDAGRunId`. `includeDownstream: true` includes descendants in that run. Check `retryPlan`, then omit `dryRun` and use the concrete root `dagRunId` to submit.
 - Report a run's `statusLabel` (such as `succeeded`), not the numeric `status`.
@@ -4024,6 +4026,7 @@ Publishing file fields:
 | `tags` | List of strings shown to callers. |
 | `text_param` | The declared param a plain-text message fills. |
 | `retired` | `true` refuses new messages and hides the card and catalog entry. Existing tasks stay readable with direct `GetTask` by the original caller with workspace access, but `a2a.get_task` fails because it reads the card first. |
+| `stream_progress` | `true` lets `SendStreamingMessage` streams carry filtered ACP tool progress (kind and status only). Default `false`. |
 
 Unknown fields make the file invalid.
 
@@ -4032,7 +4035,7 @@ Endpoints, under `public_url`:
 | Path | Purpose |
 |---|---|
 | `GET /a2a/agents/<id>/.well-known/agent-card.json` | Agent Card |
-| `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `GetTask`, `CancelTask` |
+| `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `SendStreamingMessage`, `GetTask`, `SubscribeToTask`, `CancelTask` |
 | `GET /.well-known/ai-catalog.json` | Agents this key may run |
 
 - A message holds exactly one part. A data part (a JSON object) becomes the DAG's params. A text part fills `text_param`, and is refused when the file sets none.
@@ -4040,6 +4043,7 @@ Endpoints, under `public_url`:
 - A `TASK_STATE_COMPLETED` task's `outputs` artifact holds the DAG's root `outputs`. It is absent when the DAG has none, when every result is missing, skipped, or masked, or when they exceed `max_output_size` (the status message then says so).
 - A partially succeeded run is also `TASK_STATE_COMPLETED`. Check the run in Dagu when that difference matters.
 - A blocking `SendMessage` returns when the run ends or waits for a person, or after `a2a.max_wait` (default `30s`, counted from admission). Poll `GetTask` while the task is still submitted or working.
+- `SendStreamingMessage` streams the task until it ends, or for `a2a.max_wait`. `SubscribeToTask` streams a task that has not ended, so a client follows a long run by subscribing again.
 - Another Dagu DAG calls the agent with `a2a.send` and `a2a.get_task` (`steptypes.md`). They need an `https` agent URL. `a2a.send` sends a text part, so the publishing file needs `text_param`.
 
 ## Ask first

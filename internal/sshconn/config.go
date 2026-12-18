@@ -25,8 +25,8 @@ type Config struct {
 	ir.SSHAuth
 	StrictHostKey bool           // Enable strict host key checking (defaults to true)
 	KnownHostFile string         // Path to known_hosts file (defaults to ~/.ssh/known_hosts)
-	Shell         string         // Shell for remote command execution (e.g., "/bin/bash")
-	ShellArgs     []string       // Additional shell arguments (e.g., -e, -o pipefail)
+	Shell         string         // Remote shell command line, sent as written (e.g., "/bin/bash -e")
+	ShellArgs     []string       // Arguments after Shell, each sent as one argument
 	Timeout       time.Duration  // Connection timeout (defaults to 30s)
 	Bastion       *BastionConfig // Optional bastion/jump host configuration
 	// NodeHostKey, when set, checks the host key against an inventory

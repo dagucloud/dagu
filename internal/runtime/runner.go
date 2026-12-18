@@ -389,7 +389,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 		if handlerNode != nil {
 			// Set DAG_WAITING_STEPS environment variable
-			waitingSteps := strings.Join(plan.WaitingStepNames(), ",")
+			waitingSteps := strings.Join(plan.StepNames(ir.NodeWaiting), ",")
 
 			logger.Info(handlerCtx, "Executing onWait handler",
 				slog.String("waitingSteps", waitingSteps),
@@ -434,11 +434,15 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 	r.handlerMu.RUnlock()
 
+	// The handlers that run after the steps learn which of them failed.
+	failedSteps := map[string]string{
+		runenv.EnvKeyDAGFailedSteps: strings.Join(plan.StepNames(ir.NodeFailed), ","),
+	}
 	for _, handlerNode := range handlerNodes {
 		logger.Debug(handlerCtx, "Handler execution started",
 			tag.Handler(handlerNode.Name()),
 		)
-		if err := r.runEventHandler(handlerCtx, plan, handlerNode, nil, progressCh); err != nil {
+		if err := r.runEventHandler(handlerCtx, plan, handlerNode, failedSteps, progressCh); err != nil {
 			r.setLastError(err)
 		}
 
@@ -455,7 +459,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			logger.Debug(handlerCtx, "Handler execution started",
 				tag.Handler(failureHandler.Name()),
 			)
-			if err := r.runEventHandler(handlerCtx, plan, failureHandler, nil, progressCh); err != nil {
+			if err := r.runEventHandler(handlerCtx, plan, failureHandler, failedSteps, progressCh); err != nil {
 				r.setLastError(err)
 			}
 

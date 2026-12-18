@@ -664,6 +664,15 @@ func TestAgentRunNeeds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []any{map[string]any{"model": "big"}, map[string]any{"effort": "high"}}, dag.Steps[0].ExecutorConfig.Config["session_config"])
 
+	// A local ACP agent takes mcp_servers, as the gateway of its sessions; a
+	// remote one cannot reach the gateway.
+	dag, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, mcp_servers: [docs] }\n")
+	require.NoError(t, err)
+	assert.Equal(t, []ir.MCPServer{{Connection: "docs"}}, dag.Steps[0].AgentRun.MCPServers)
+	_, err = loadAgentRun(t, t.TempDir(), "harnesses:\n  remote: { protocol: acp, transport: websocket, url: wss://agent.example/acp, cwd: /work }\n"+
+		"steps:\n  - id: s\n    action: agent.run\n    with: { provider: remote, prompt: hello, mcp_servers: [docs] }\n")
+	require.ErrorContains(t, err, `with.mcp_servers': the provider "remote" lacks an MCP gateway, which mcp_servers needs`)
+
 	// null is rejected, an empty list is valid.
 	_, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: null }\n")
 	require.ErrorContains(t, err, "session_config must be a list")

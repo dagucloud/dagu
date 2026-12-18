@@ -1485,19 +1485,19 @@ func TestBuildSSH(t *testing.T) {
 			},
 		},
 		{
-			name: "ShellStringWithArgs",
+			// The remote shell reads a string as written, so it is not split.
+			name: "ShellStringAsWritten",
 			input: &ssh{
 				User:  "admin",
 				Host:  "server.example.com",
-				Shell: shellValue("/bin/bash -e"),
+				Shell: shellValue(`~/bin/bash --rcfile '/opt/my rc' -e`),
 			},
 			expected: &ir.SSHConfig{
 				User:          "admin",
 				Host:          "server.example.com",
 				Port:          "22",
 				StrictHostKey: true,
-				Shell:         "/bin/bash",
-				ShellArgs:     []string{"-e"},
+				Shell:         `~/bin/bash --rcfile '/opt/my rc' -e`,
 			},
 		},
 		{

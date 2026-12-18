@@ -151,6 +151,13 @@ func (s *ServerStores) UserStore() (*store.UserStore, error) {
 	return store.NewUserStore(s.backend.Collection(persis.CollectionUsers))
 }
 
+// UserLock returns the lock that serializes changes across the users of
+// builtin authentication, honored by every server sharing the data
+// directory.
+func (s *ServerStores) UserLock() persis.Lock {
+	return s.backend.Lock(persis.CollectionUsers)
+}
+
 // Users reads the users of builtin authentication once, creating nothing.
 func (s *ServerStores) Users(ctx context.Context) ([]*auth.User, error) {
 	return store.ListUsers(ctx, s.backend.Collection(persis.CollectionUsers))

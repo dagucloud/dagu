@@ -117,6 +117,7 @@ var volatileRuntimeEnvironment = map[string]bool{
 	runenv.EnvKeyDAGUOutputFile:                true,
 	runenv.EnvKeyDAGRunStatus:                  true,
 	runenv.EnvKeyDAGWaitingSteps:               true,
+	runenv.EnvKeyDAGFailedSteps:                true,
 	runenv.EnvKeyDAGRunWorkDir:                 true,
 	runenv.EnvKeyDAGRunArtifactsDir:            true,
 	runenv.EnvKeyDAGPushBack:                   true,

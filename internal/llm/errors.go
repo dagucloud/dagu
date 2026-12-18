@@ -186,7 +186,7 @@ func IsRetryable(err error) bool {
 	}
 
 	// Check for known retryable sentinel errors
-	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrServerError) || errors.Is(err, ErrTimeout) {
+	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrServerError) || errors.Is(err, ErrTimeout) || errors.Is(err, ErrStreamClosed) {
 		return true
 	}
 

@@ -281,9 +281,9 @@ func changeToolDescription(projects bool) string {
 // while they are on.
 func readToolDescription(connections bool) string {
 	if connections {
-		return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, logs, list views, node inventories, connections, and Dagu MCP reference resources."
+		return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, failure diagnosis (target=diagnose), logs, list views, node inventories, connections, and Dagu MCP reference resources."
 	}
-	return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, logs, list views, node inventories, and Dagu MCP reference resources."
+	return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, failure diagnosis (target=diagnose), logs, list views, node inventories, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {

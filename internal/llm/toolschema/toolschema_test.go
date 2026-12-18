@@ -4,6 +4,7 @@
 package toolschema_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -390,4 +391,22 @@ func TestInferTypeFromDefault_MalformedQuotes(t *testing.T) {
 			assert.Equal(t, value, decoded, "a value that is not a quoted literal is kept as is")
 		})
 	}
+}
+
+func TestInferTypeFromDefault_NonFiniteFloatsRemainStrings(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"NaN", "nan", "Inf", "+Inf", "-Inf", "inf", "Infinity", "-Infinity"} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			decoded, kind := toolschema.InferTypeFromDefault(value)
+			assert.Equal(t, "string", kind)
+			assert.Equal(t, value, decoded)
+		})
+	}
+
+	schema, err := toolschema.ForDAG(&ir.DAG{DefaultParams: "mode=inf region=nan limit=-Infinity"})
+	require.NoError(t, err)
+	_, err = json.Marshal(schema)
+	require.NoError(t, err)
 }

@@ -531,7 +531,9 @@ var agentRunNeedTable = []agentRunNeed{
 	{"max_tool_iterations", "a turn limit",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Turns != nil }},
 	{mcpServersKey, "an MCP gateway",
-		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.GatewayMissed != nil }},
+		func(p agentcli.Provider, d *agentcli.Driver) bool {
+			return d != nil && d.GatewayMissed != nil || p.Type() == ir.AgentACP && !p.Definition.IsRemote()
+		}},
 	{"session_config", "an ACP session",
 		func(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Type() == ir.AgentACP }},
 	{outputSchemaKey, "a schema input",
