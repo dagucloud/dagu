@@ -251,24 +251,15 @@ func New(registry serviceregistry.ServiceRegistry, config *Config) Client {
 }
 
 // Dispatch sends a task to the coordinator.
-func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchRequest) (err error) {
+func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchRequest) error {
 	task := req.Task
 	if task == nil {
 		return fmt.Errorf("dispatch task is nil")
 	}
-	restoring := task.PreviousStatus != nil && task.PreviousStatus.RestorationPending
-	outcomeUnknown := false
-	if restoring {
-		defer func() {
-			if err != nil {
-				err = &dispatchOutcomeError{cause: err, unknown: outcomeUnknown}
-			}
-		}()
-	}
 	// Uploading the workspace admits nothing, so it ends as soon as the
 	// call's attempts stop.
 	prepareCtx, cancelPrepare := contextUntilAttemptStop(ctx)
-	err = cli.prepareTaskWorkspace(prepareCtx, task)
+	err := cli.prepareTaskWorkspace(prepareCtx, task)
 	cancelPrepare()
 	if err != nil && !errors.Is(err, runtimeexec.ErrDAGWorkspaceSourceUnavailable) {
 		return err
@@ -323,7 +314,6 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 
 			// Try to dispatch
 			if _, err := client.client.Dispatch(dispatchCtx, protoReq); err != nil {
-				outcomeUnknown = outcomeUnknown || (restoring && DispatchOutcomeUnknown(err))
 				logger.Warn(ctx, "Failed to dispatch task to coordinator",
 					tag.RunID(task.DAGRunID),
 					tag.Target(task.Target),
@@ -332,9 +322,6 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 				)
 
 				wrapped := fmt.Errorf("failed to dispatch task to coordinator %s: %w", member.ID, err)
-				if restoring && RefusalReason(err) == reasonDispatchNoWorkers {
-					return backoff.PermanentError(wrapped)
-				}
 
 				// FailedPrecondition means permanent misconfiguration (e.g. selector mismatch).
 				// Stop retrying across coordinators and across the outer backoff loop.
@@ -372,10 +359,10 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 		return !errors.Is(err, backoff.ErrPermanent) && !attemptsStopped(ctx)
 	})
 	if err != nil && ctx.Err() == nil && attemptsStopped(ctx) {
-		err = lastErr
-		if err == nil {
-			err = errAttemptsStopped
+		if lastErr != nil {
+			return lastErr
 		}
+		return errAttemptsStopped
 	}
 	return err
 }

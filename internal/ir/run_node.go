@@ -92,12 +92,11 @@ type BuildExecution struct {
 
 // StepRestoration records an operator's successful restoration of a failed step.
 type StepRestoration struct {
-	AttemptID  string                 `json:"attemptId"`
-	Checkpoint *RestorationCheckpoint `json:"checkpoint,omitempty"`
-	Reason     string                 `json:"reason"`
-	At         string                 `json:"at"`
-	By         string                 `json:"by,omitempty"`
-	ByID       string                 `json:"byId,omitempty"`
+	AttemptID string `json:"attemptId"`
+	Reason    string `json:"reason"`
+	At        string `json:"at"`
+	By        string `json:"by,omitempty"`
+	ByID      string `json:"byId,omitempty"`
 }
 
 // Node represents a DAG step with its execution state for persistence

@@ -300,7 +300,7 @@ func TestRunningWriterCannotOverwriteRestoration(t *testing.T) {
 	t.Cleanup(func() { _ = other.Close(ctx) })
 	stopped := createTestStatus(ir.Failed)
 	require.NoError(t, other.Write(ctx, stopped))
-	require.ErrorIs(t, runner.Write(ctx, running), fileutil.ErrLocked)
+	require.ErrorIs(t, runner.Write(ctx, running), ErrWriteFailed)
 	// An I/O failure drops the stale writer's descriptor before the operator
 	// saves the restoration. Reopening onto the new file must not authorize it.
 	runner.writer.mu.Lock()
@@ -342,14 +342,14 @@ func TestCachedWriterAfterResume(t *testing.T) {
 	require.NoError(t, old.Write(ctx, first))
 	active := open()
 	resumed := first
-	resumed.QueuedAt, resumed.RestorationClaimDigest = "second", "new-claim"
+	resumed.QueuedAt = "second"
 	require.NoError(t, active.Write(ctx, resumed))
 	require.ErrorIs(t, old.Write(ctx, first), ErrWriteFailed)
 	resumed.Nodes[0].RetryCount++
 	require.NoError(t, active.Write(ctx, resumed))
 	saved, err := ParseStatusFile(file)
 	require.NoError(t, err)
-	require.Equal(t, resumed.RestorationClaimDigest, saved.RestorationClaimDigest)
+	require.Equal(t, resumed.QueuedAt, saved.QueuedAt)
 	require.Equal(t, resumed.Nodes[0].RetryCount, saved.Nodes[0].RetryCount)
 }
 

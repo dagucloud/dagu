@@ -2125,7 +2125,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a failed step
-         * @description Records a failed step as successful with supplied outputs on a stopped run. Optionally resumes the original run. A child restore also requires rootAttemptId.
+         * @description Records a failed step as successful with supplied outputs on a stopped local run. Optionally resumes the original run. A child restore also requires rootAttemptId.
          */
         post: operations["restoreDAGRunStep"];
         delete?: never;
@@ -2626,7 +2626,7 @@ export interface paths {
         put?: never;
         /**
          * Restore a failed step
-         * @description Records a failed step as successful with supplied outputs on a stopped run. Optionally resumes the original run. A child restore also requires rootAttemptId.
+         * @description Records a failed step as successful with supplied outputs on a stopped local run. Optionally resumes the original run. A child restore also requires rootAttemptId.
          */
         post: operations["restoreSubDAGRunStep"];
         delete?: never;

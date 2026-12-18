@@ -4,39 +4,9 @@
 package transform
 
 import (
-	"encoding/json"
-
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
-
-// WorkerOutputs builds the output file from the masked nodes of a terminal
-// worker report. Local statuses need a separate secret masker.
-func WorkerOutputs(status *ir.DAGRunStatus) *ir.DAGRunOutputs {
-	nodes := status.NodesInRunOrder()
-	data := make([]runtime.NodeData, 0, len(nodes))
-	for _, node := range nodes {
-		if node != nil {
-			data = append(data, ToNode(node).NodeData())
-		}
-	}
-	outputs := runtime.RunOutputs(data)
-	if len(outputs) == 0 {
-		return nil
-	}
-	var params string
-	if len(status.ParamsList) > 0 {
-		encoded, _ := json.Marshal(status.ParamsList) // []string always marshals
-		params = string(encoded)
-	}
-	return &ir.DAGRunOutputs{
-		Metadata: ir.OutputsMetadata{
-			DAGName: status.Name, DAGRunID: status.DAGRunID, AttemptID: status.AttemptID,
-			Status: status.Status.String(), CompletedAt: status.FinishedAt, QueuedAt: status.QueuedAt, Params: params,
-		},
-		Outputs: outputs,
-	}
-}
 
 // WithNodes converts runtime node data into persisted DAG-run nodes.
 func WithNodes(nodes []runtime.NodeData) ir.StatusOption {

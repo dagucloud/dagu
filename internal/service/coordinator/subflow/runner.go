@@ -305,7 +305,7 @@ func (r *Runner) dispatchStart(ctx context.Context, req executor.SubWorkflowRequ
 }
 
 func (r *Runner) dispatchRetry(ctx context.Context, req executor.SubWorkflowRetryRequest) error {
-	previousStatus, err := getFullStatus(ctx, r.dispatcher, req.SubWorkflowRequest)
+	previousStatus, err := r.getFullStatus(ctx, req.SubWorkflowRequest)
 	if err != nil {
 		return fmt.Errorf("failed to load child workflow status for retry: %w", err)
 	}
@@ -558,7 +558,7 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 			// never answers cannot hold the wait.
 			polledAt := time.Now()
 			lookupCtx, cancelLookup := context.WithTimeout(ctx, r.unavailableLimit)
-			status, err := getFullStatus(lookupCtx, r.dispatcher, req)
+			status, err := r.getFullStatus(lookupCtx, req)
 			cancelLookup()
 			if errors.Is(err, dispatch.ErrCoordinatorUnavailable) {
 				// The child's outcome is unknown, not failed, so the wait
@@ -679,19 +679,18 @@ func (r *Runner) waitForCancellation(
 }
 
 func (r *Runner) getStatus(ctx context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
-	status, err := getFullStatus(ctx, r.dispatcher, req)
+	status, err := r.getFullStatus(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	return statusToRunStatus(status, req.RunID), nil
 }
 
-func getFullStatus(
+func (r *Runner) getFullStatus(
 	ctx context.Context,
-	source dispatch.Dispatcher,
 	req executor.SubWorkflowRequest,
 ) (*ir.DAGRunStatus, error) {
-	result, err := source.GetDAGRunStatus(ctx, req.DAG.Name, req.RunID, &req.RootDAGRun)
+	result, err := r.dispatcher.GetDAGRunStatus(ctx, req.DAG.Name, req.RunID, &req.RootDAGRun)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get DAG run status from coordinator: %w", err)
 	}

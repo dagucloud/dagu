@@ -56,7 +56,6 @@ type Local struct {
 	profileResolver          func(*ir.DAG) profilepkg.RuntimeResolver
 	serviceRegistry          serviceregistry.ServiceRegistry
 	statusPusher             runtime.StatusPusher
-	statusSource             dispatch.Dispatcher
 	logWriterFactory         runctx.LogWriterFactory
 	artifactFinalizer        runtime.ArtifactFinalizer
 	subWorkflowRunnerFactory rtagent.SubWorkflowRunnerFactory
@@ -192,12 +191,10 @@ func WithLocalServiceRegistry(registry serviceregistry.ServiceRegistry) LocalOpt
 	}
 }
 
-// WithLocalStatusPusher sets where inline workers report status and read
-// the checkpoints they resume.
-func WithLocalStatusPusher(pusher runtime.StatusPusher, source dispatch.Dispatcher) LocalOption {
+// WithLocalStatusPusher sets the status pusher used by child workflow agents.
+func WithLocalStatusPusher(pusher runtime.StatusPusher) LocalOption {
 	return func(r *Local) {
 		r.statusPusher = pusher
-		r.statusSource = source
 	}
 }
 
@@ -536,22 +533,6 @@ func (r *Local) existingChildStatus(
 	ctx context.Context,
 	req executor.SubWorkflowRequest,
 ) (*ir.DAGRunStatus, error) {
-	if r.statusPusher != nil && r.statusSource != nil {
-		// An isolated worker keeps no child history. The coordinator holds
-		// both the restored invocation and the parallel siblings to reuse.
-		parent, _ := runctx.LookupContext(ctx)
-		path := parent.RetryPath
-		if hop, ok := path.Current(); ok && path.Leaf == dagrun.RetryLeafRestore && (hop.RunID == req.RunID || req.Reuse) {
-			saved, err := getFullStatus(ctx, r.statusSource, req)
-			if err != nil || req.Reuse || saved.ArchiveDir == "" {
-				return saved, err
-			}
-			// The coordinator's archive is not a worker staging directory.
-			checkpoint := *saved
-			checkpoint.ArchiveDir = ""
-			return &checkpoint, nil
-		}
-	}
 	if req.RootDAGRun.ID != "" && req.RunID != "" {
 		status, err := r.dagRunMgr.FindSubDAGRunStatus(ctx, req.RootDAGRun, req.RunID)
 		if err == nil {
@@ -678,12 +659,6 @@ func (r *Local) newAgent(
 	opts.WorkerID = r.workerID
 	if opts.StatusPusher == nil {
 		opts.StatusPusher = r.statusPusher
-	}
-	if opts.StatusPusher != nil && opts.RetryTarget != nil &&
-		(opts.RetryTarget.RestorationPending || opts.RetryPath.Leaf == dagrun.RetryLeafRestore) {
-		// An inline worker continues the saved child attempt, not a new
-		// transient attempt named after the child run.
-		opts.AttemptID = opts.RetryTarget.AttemptID
 	}
 	opts.SubWorkflowRunnerFactory = r.subWorkflowRunnerFactory
 	opts.RemoteDAGLoader = r.remoteDAGLoader

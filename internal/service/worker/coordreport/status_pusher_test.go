@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -131,18 +130,14 @@ func TestPush(t *testing.T) {
 
 		var capturedReq *coordinatorv1.ReportStatusRequest
 		client := &mockCoordinatorClient{
-			reportStatusFunc: func(ctx context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+			reportStatusFunc: func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
 				capturedReq = req
-				md, _ := metadata.FromOutgoingContext(ctx)
-				assert.Equal(t, []string{"fixture-token"}, md.Get(coordinator.ReportClaimMetadataKey))
-				assert.NotContains(t, req.Status.JsonData, "fixture-token")
 				return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
 			},
 		}
 
 		pusher := coordreport.NewTaskStatusPusher(client, "worker-1", &coordinatorv1.Task{
 			AttemptKey: "claim-key",
-			ClaimToken: "fixture-token",
 			SourceFile: "/dags/daily-file.yaml",
 			Labels:     "workspace=ops,team=platform",
 		})

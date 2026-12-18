@@ -464,42 +464,9 @@ func TestActiveDistributedRunStore_UpsertListGetAndDelete(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, records, 2)
 
-	require.NoError(t, s.DeleteForExecution(ctx, "attempt-key-1", ""))
+	require.NoError(t, s.Delete(ctx, "attempt-key-1"))
 	_, err = s.Get(ctx, "attempt-key-1")
 	assert.ErrorIs(t, err, dispatch.ErrActiveRunNotFound)
-}
-
-type replaceBeforeActiveDelete struct {
-	persis.Collection
-	replace func()
-}
-
-func (c *replaceBeforeActiveDelete) CompareAndDelete(ctx context.Context, expected *persis.Record) error {
-	if replace := c.replace; replace != nil {
-		c.replace = nil
-		replace()
-	}
-	return c.Collection.CompareAndDelete(ctx, expected)
-}
-
-func TestActiveDistributedRunStore_ReplacementDuringCleanup(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	col := &replaceBeforeActiveDelete{Collection: testutil.NewMemoryBackend().Collection("active_runs")}
-	active := store.NewActiveDistributedRunStore(col)
-	record := dispatch.ActiveDistributedRun{AttemptKey: "same-key", RestorationQueuedAt: "2026-01-01T00:00:00Z"}
-	require.NoError(t, active.Upsert(ctx, record))
-	next := record
-	next.RestorationQueuedAt = "2026-01-01T00:01:00Z"
-	col.replace = func() { require.NoError(t, active.Upsert(ctx, next)) }
-
-	require.NoError(t, active.DeleteForExecution(ctx, record.AttemptKey, record.RestorationQueuedAt))
-	current, err := active.Get(ctx, record.AttemptKey)
-	require.NoError(t, err)
-	require.Equal(t, next.RestorationQueuedAt, current.RestorationQueuedAt)
-	require.NoError(t, active.DeleteForExecution(ctx, next.AttemptKey, next.RestorationQueuedAt))
-	_, err = active.Get(ctx, next.AttemptKey)
-	require.ErrorIs(t, err, dispatch.ErrActiveRunNotFound)
 }
 
 func TestActiveDistributedRunStore_UpsertRefreshesUpdatedAt(t *testing.T) {

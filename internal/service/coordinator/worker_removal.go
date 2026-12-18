@@ -1342,7 +1342,8 @@ func (h *Handler) workerRemoved(ctx context.Context, workerID string) (bool, err
 	return latest == nil || latest.State != persis.WorkerCertificateActive, nil
 }
 
-// dropClaim deletes a refused claim even if the acknowledgement was canceled.
+// dropClaim deletes the claim claimToken, whose acceptance was refused after
+// its lease was written.
 func (h *Handler) dropClaim(ctx context.Context, claimToken string) {
 	if err := h.dispatchTaskStore.DeleteClaim(context.WithoutCancel(ctx), claimToken); err != nil && !errors.Is(err, dispatch.ErrDispatchTaskNotFound) {
 		logger.Warn(ctx, "Failed to drop a refused task claim", tag.Error(err))

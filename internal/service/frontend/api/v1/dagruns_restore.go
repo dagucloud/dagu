@@ -6,7 +6,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"reflect"
@@ -70,14 +69,12 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 
 	resume := body.Resume != nil && *body.Resume
 	if resume {
-		// Leave 10s for rollback (or recording an uncertain dispatch), 5s for
-		// the status probe and 5s to write the response before the 60s limit.
+		// Reserve time for rollback, the status probe and the response.
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
 	}
 	replacesOutputs := body.Stdout != nil || (body.Outputs != nil && len(*body.Outputs) != 0)
-	allowAdmittedResume := resume
 	rootAttempt, err := a.findRunAttempt(ctx, root.Name, root.ID)
 	if err != nil {
 		return result, dagRunLookupError(err, "DAG-run %s not found", root.ID)
@@ -110,7 +107,7 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 			return result, err
 		}
 	}
-	if err := validateRestoreCheckpoint(rootStatus, rootAttemptID, allowAdmittedResume); err != nil {
+	if err := validateRestoreCheckpoint(rootStatus, rootAttemptID, resume && childID == ""); err != nil {
 		return result, err
 	}
 
@@ -144,14 +141,12 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 		}
 	}
 
-	if rootStatus.Status == ir.Queued && rootStatus.RestorationReplay == nil &&
-		(childID != "" || rootStatus.ResumeAdmission == nil) {
-		return result, unconfirmedRestoreResume()
-	}
-
 	rootDAG, err := rootAttempt.ReadDAG(ctx)
 	if err != nil {
 		return result, err
+	}
+	if dispatch.ShouldDispatchToCoordinator(rootDAG, true, a.defaultExecMode) {
+		return result, restoreConflict("Only local DAG-runs can be restored")
 	}
 	targetDAG := rootDAG
 	if childID != "" {
@@ -161,6 +156,9 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 		targetDAG, err = targetAttempt.ReadDAG(ctx)
 		if err != nil {
 			return result, err
+		}
+		if dispatch.ShouldDispatchToCoordinator(targetDAG, true, a.defaultExecMode) {
+			return result, restoreConflict("Only local DAG-runs can be restored")
 		}
 	}
 	if resume {
@@ -200,11 +198,10 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 	}
 	username, userID := manualActionSubject(ctx)
 	fresh := false
-	var restored *ir.Node
 	updated, swapped, err := a.dagRunRepository.CompareAndSwapLatestAttemptStatus(
 		a.withEventContext(ctx), target.DAGRun(), target.AttemptID, target.Status,
 		func(latest *ir.DAGRunStatus) error {
-			if err := validateRestoreCheckpoint(latest, body.AttemptId, allowAdmittedResume && childID == ""); err != nil {
+			if err := validateRestoreCheckpoint(latest, body.AttemptId, resume && childID == ""); err != nil {
 				return err
 			}
 			if !target.SameExecutionCheckpoint(latest) {
@@ -219,16 +216,15 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 			}
 			node := latest.Nodes[index]
 			fresh = node.Restoration == nil
-			if !fresh && (!latest.RestorationPending || !latest.MatchesStepRestoration(node.Restoration)) {
+			if !fresh && !latest.MatchesStepRestoration(node.Restoration) {
 				return restoreConflict("This restoration has already been consumed")
 			}
 			if rootStatus.Status == ir.Queued && (fresh || node.Status != ir.NodeSucceeded) {
 				return restoreConflict("Only an existing restoration can be resumed while queued")
 			}
-			if err := applyStepRestoration(ctx, targetDAG, node, body, latest.RestorationCheckpoint(), reason, username, userID); err != nil {
+			if err := applyStepRestoration(ctx, targetDAG, node, body, reason, username, userID); err != nil {
 				return err
 			}
-			restored = node
 			latest.RestorationPending = true
 			return nil
 		}, opts)
@@ -255,7 +251,7 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 			path.Step = ""
 			path.Leaf = dagrun.RetryLeafRestore
 		}
-		admitted, err := a.resumeRestoration(ctx, rootDAG, checkpoint, updated, path, restored)
+		admitted, err := a.resumeRestoration(ctx, rootDAG, checkpoint, path)
 		if err != nil {
 			if errors.Is(err, queue.ErrRetryStaleLatest) {
 				conflict := unconfirmedRestoreResume()
@@ -280,7 +276,7 @@ func (a *API) restoreStep(ctx context.Context, root ir.DAGRunRef, childID, stepN
 	return result, nil
 }
 
-func applyStepRestoration(ctx context.Context, dag *ir.DAG, node *ir.Node, body *api.RestoreStepRequest, checkpoint ir.RestorationCheckpoint, reason, username, userID string) error {
+func applyStepRestoration(ctx context.Context, dag *ir.DAG, node *ir.Node, body *api.RestoreStepRequest, reason, username, userID string) error {
 	if node.Status != ir.NodeFailed && (node.Status != ir.NodeSucceeded || node.Restoration == nil) {
 		return restoreConflict("Only a failed step can be restored")
 	}
@@ -311,7 +307,7 @@ func applyStepRestoration(ctx context.Context, dag *ir.DAG, node *ir.Node, body 
 	replacement.Unsettled = false
 	replacement.ConnectionCause = nil
 	replacement.Restoration = &ir.StepRestoration{
-		AttemptID: body.AttemptId, Checkpoint: &checkpoint, Reason: reason, At: time.Now().UTC().Format(time.RFC3339Nano), By: username, ByID: userID,
+		AttemptID: body.AttemptId, Reason: reason, At: time.Now().UTC().Format(time.RFC3339Nano), By: username, ByID: userID,
 	}
 	*node = replacement
 	return nil
@@ -340,7 +336,10 @@ func validateRestoreCheckpoint(status *ir.DAGRunStatus, attemptID string, allowA
 	if err := rejectEphemeralRun(status, "restored"); err != nil {
 		return err
 	}
-	if allowAdmittedResume && status.Status == ir.Queued && status.Resume && status.RestorationPending {
+	if dispatch.IsRemoteWorkerID(status.WorkerID) || status.BoundWorker != "" || len(status.TargetNodes) != 0 {
+		return restoreConflict("Only local DAG-runs can be restored")
+	}
+	if allowAdmittedResume && status.Status == ir.Queued && status.Resume && status.RestorationPending && status.ResumeAdmission != nil {
 		return nil
 	}
 	if !status.Status.IsTerminal() || status.FinishedAt == "" || status.AwaitsAutoRetry() {
@@ -381,14 +380,15 @@ func (a *API) validateRestoreAncestors(ctx context.Context, root *ir.DAGRunStatu
 		if err := queue.CheckRetryable(parent); resume && err != nil {
 			return retryDisabledError(err)
 		}
-		if replacesOutputs {
-			dag, err := attempt.ReadDAG(ctx)
-			if err != nil {
-				return err
-			}
-			if restorationUsesSecretMasking(dag, parent) {
-				return restoreInputError("replacement outputs cannot be verified against inherited secret masking rules")
-			}
+		dag, err := attempt.ReadDAG(ctx)
+		if err != nil {
+			return err
+		}
+		if dispatch.ShouldDispatchToCoordinator(dag, true, a.defaultExecMode) {
+			return restoreConflict("Only local DAG-runs can be restored")
+		}
+		if replacesOutputs && restorationUsesSecretMasking(dag, parent) {
+			return restoreInputError("replacement outputs cannot be verified against inherited secret masking rules")
 		}
 	}
 	return nil
@@ -425,7 +425,7 @@ func (a *API) restoreRootStillStopped(ctx context.Context, checkpoint *ir.DAGRun
 
 // resumeRestoration admits only the root. The restored child's checkpoint
 // remains terminal until the targeted call consumes it.
-func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root, target *ir.DAGRunStatus, path dagrun.RetryPath, restored *ir.Node) (bool, error) {
+func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root *ir.DAGRunStatus, path dagrun.RetryPath) (bool, error) {
 	// Detach from a client disconnect, not from the remaining response budget.
 	deadline := time.Now().Add(manualResumeTimeout)
 	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
@@ -458,8 +458,7 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root, target *
 	if actor := triggerActorFromContext(ctx); actor != "" {
 		opts.TriggerActor = &actor
 	}
-	directReplay := root.Status == ir.Queued && root.RestorationReplay != nil
-	if len(path.Hops) == 0 && !directReplay && (a.config.FindQueueConfig(group) != nil || root.ResumeAdmission != nil) {
+	if len(path.Hops) == 0 && (a.config.FindQueueConfig(group) != nil || root.ResumeAdmission != nil) {
 		created, err := queue.EnqueueRetry(ctx, a.dagRunRepository, a.queueStore, dag, root, opts)
 		if err != nil || created {
 			return created, err
@@ -489,101 +488,21 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root, target *
 		}
 		return false, nil
 	}
-	var owner string
-	if len(path.Hops) != 0 {
-		owner = ir.RetryPathAgentOwnerWorkerID(root, path.RootStep(), target, "", false)
-	}
-	worker, err := a.boundWorker(ctx, dag, root.TargetNodes, root.BoundWorker, false)
+	admission, err := queue.PrepareRetry(ctx, a.dagRunRepository, dag, root, opts)
 	if err != nil {
 		return false, err
 	}
-	replay := ir.RestorationReplay{
-		AttemptID: target.AttemptID, Step: restored.Step.Name,
-		RestoredAt: restored.Restoration.At, RetryPath: path.Encode(),
+	if admission == nil {
+		return false, queue.ErrRetryStaleLatest
 	}
-	if directReplay {
-		replay.QueuedAt = root.QueuedAt
-		replay.OwnerUntil = root.RestorationReplay.OwnerUntil
-		if *root.RestorationReplay != replay || replay.OwnerUntil > time.Now().UnixNano() {
-			return false, queue.ErrRetryStaleLatest
-		}
-		// Keep the durable intent. Only the bounded RPC owns this handoff;
-		// another frontend can reclaim it after the RPC deadline.
-		replay.OwnerUntil = deadline.UnixNano()
-		root, err = a.swapRestorationReplay(ctx, root, &replay, opts.AdmissionGuard)
-		if err != nil {
-			return false, err
-		}
-		// Even a definitive refusal here cannot disprove the first admission.
-		err = a.launchManagedResume(ctx, dag, root, root.DAGRunID, nil, path, owner, worker)
-	} else {
-		if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
-			replay.OwnerUntil = deadline.UnixNano()
-			opts.RestorationReplay = &replay
-		}
-		admission, prepareErr := queue.PrepareRetry(ctx, a.dagRunRepository, dag, root, opts)
-		if prepareErr != nil {
-			return false, prepareErr
-		}
-		if admission == nil {
-			return false, queue.ErrRetryStaleLatest
-		}
-		root = admission.Status
-		err = a.launchManagedResume(ctx, dag, root, root.DAGRunID, admission, path, owner, worker)
-		if err != nil && !errors.Is(err, errRestoreDispatchUnknown) {
-			return false, fmt.Errorf("admit restoration resume: %w", rollbackFailedResume(ctx, admission, err))
-		}
-	}
+	err = a.requireAdmission()
 	if err == nil {
-		if followErr := a.dagRunRepository.FollowRestoration(ctx, root); followErr != nil {
-			return false, followErr
-		}
+		err = a.resumeManagedAttempt(ctx, dag, admission.Status, root.DAGRunID, admission, path, "")
 	}
-	if root.RestorationReplay == nil {
-		return err == nil, err
-	}
-	// A lost acknowledgement or failed release still leaves the original
-	// identity on disk. The coordinator deduplicates it by attempt and QueuedAt.
-	var next *ir.RestorationReplay
 	if err != nil {
-		released := *root.RestorationReplay
-		released.OwnerUntil = 0
-		next = &released
+		return false, errors.Join(err, admission.Rollback(ctx))
 	}
-	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	_, saveErr := a.swapRestorationReplay(recovery, root, next, nil)
-	if saveErr != nil && !errors.Is(saveErr, queue.ErrRetryStaleLatest) {
-		logger.Warn(ctx, "Failed to release restoration handoff", tag.RunID(root.DAGRunID), tag.Error(saveErr))
-	}
-	return err == nil, err
-}
-
-// swapRestorationReplay never changes QueuedAt: the coordinator uses it with
-// the attempt key to recognize a dispatch whose response was lost.
-func (a *API) swapRestorationReplay(ctx context.Context, root *ir.DAGRunStatus, next *ir.RestorationReplay, guard func(context.Context, *ir.DAGRunStatus) error) (*ir.DAGRunStatus, error) {
-	updated, swapped, err := a.dagRunRepository.CompareAndSwapLatestAttemptStatus(
-		ctx, root.DAGRun(), root.AttemptID, ir.Queued, func(latest *ir.DAGRunStatus) error {
-			if !root.SameExecutionCheckpoint(latest) || !latest.RestorationPending || !latest.Resume ||
-				latest.ResumeAdmission != nil || latest.QueuedAt == "" || latest.WorkerID != "" ||
-				!reflect.DeepEqual(latest.RestorationReplay, root.RestorationReplay) {
-				return queue.ErrRetryStaleLatest
-			}
-			if guard != nil {
-				if err := guard(ctx, latest); err != nil {
-					return err
-				}
-			}
-			latest.RestorationReplay = next
-			return nil
-		}, persis.DAGRunCompareAndSwapOptions{ExpectedAttemptKey: root.AttemptKey})
-	if err != nil {
-		return nil, err
-	}
-	if !swapped {
-		return nil, queue.ErrRetryStaleLatest
-	}
-	return updated, nil
+	return true, a.dagRunRepository.FollowRestoration(ctx, admission.Status)
 }
 
 func unconfirmedRestoreResume() *Error {

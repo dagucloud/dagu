@@ -99,7 +99,7 @@ func NewSubWorkflowRunnerFactory(cfg SubWorkflowRunnerConfig) func(context.Conte
 				subflow.WithLocalProfileStore(cfg.ProfileStore),
 				subflow.WithLocalProfileResolver(cfg.ProfileResolver),
 				subflow.WithLocalServiceRegistry(cfg.ServiceRegistry),
-				subflow.WithLocalStatusPusher(cfg.StatusPusher, cfg.Dispatcher),
+				subflow.WithLocalStatusPusher(cfg.StatusPusher),
 				subflow.WithLocalLogWriterFactory(cfg.LogWriterFactory),
 				subflow.WithLocalArtifactFinalizer(cfg.ArtifactFinalizer),
 				subflow.WithLocalSubWorkflowRunnerFactory(factory),

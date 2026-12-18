@@ -16,8 +16,6 @@ import (
 
 const defaultStaleWorkerHeartbeatThreshold = 30 * time.Second
 
-var errStaleRepairSuperseded = errors.New("execution changed before stale repair")
-
 // StaleRunRepairConfig provides the stores, thresholds, and clock used to
 // confirm and repair stale remote runs.
 type StaleRunRepairConfig struct {
@@ -103,24 +101,16 @@ func RepairStaleRemoteRun(
 	}
 
 	reason := dispatch.DistributedLeaseExpiredReason(workerID)
-	var advanced *ir.DAGRunStatus
 	currentStatus, swapped, err := cfg.DAGRunRepository.CompareAndSwapLatestAttemptStatus(
 		ctx,
 		status.DAGRun(),
 		attemptID,
 		status.Status,
 		func(current *ir.DAGRunStatus) error {
-			if !status.SameExecutionCheckpoint(current) {
-				advanced = current
-				return errStaleRepairSuperseded
-			}
-			MarkActiveStatusFailed(current, reason, now)
+			markActiveStatusFailed(current, reason, now)
 			return nil
 		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: status.Root, ExpectedAttemptKey: attemptKey},
 	)
-	if errors.Is(err, errStaleRepairSuperseded) {
-		return advanced, false, nil
-	}
 	if err != nil {
 		return nil, false, err
 	}

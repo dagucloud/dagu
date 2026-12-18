@@ -511,7 +511,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 			// operator resolves its waiting steps.
 			terminal := isTerminalStatus(int(run.Status))
 			waiting := ir.Status(run.Status).IsWaiting() && hasWaitingStep(run)
-			if (terminal && !errors.Is(result.OutputsErr, frontendapi.ErrRunOutputsPending)) || waiting {
+			if terminal || waiting {
 				details, normalizeErr := normalizeRunDetails(raw, runAddress{name: input.Name, dagRunID: dagRunID})
 				if normalizeErr != nil {
 					output["waitError"] = normalizeErr.Error()
@@ -535,9 +535,6 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 			output["waitError"] = ctx.Err().Error()
 			return "Dagu execute action completed, but waiting was interrupted. Poll the runUri resource for completion."
 		case <-deadline.C:
-			if errors.Is(result.OutputsErr, frontendapi.ErrRunOutputsPending) {
-				return "Dagu execute action completed. The run finished but its outputs are not available yet; poll the runUri resource."
-			}
 			return "Dagu execute action completed. The run did not reach a terminal state within " +
 				strconv.Itoa(timeoutSeconds) + "s; poll the runUri resource for completion."
 		case <-ticker.C:

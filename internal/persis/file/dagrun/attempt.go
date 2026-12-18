@@ -89,8 +89,7 @@ type Attempt struct {
 	mu        sync.RWMutex                      // Mutex for thread safety
 	cache     *fileutil.Cache[*ir.DAGRunStatus] // Optional cache for read operations
 	isClosing atomic.Bool                       // Flag to prevent writes during Close/Compact
-	// finalizing excludes restorations during appends and stays held from
-	// the first terminal write through Close, even past a heartbeat timeout.
+	// Keep the final status and Close atomic with respect to restoration.
 	finalizing *fileutil.FileLock
 	// appended counts the records written since the file was opened or compacted.
 	appended int
@@ -340,19 +339,15 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	return nil
 }
 
-// A paused runner must not append between a restoration's write and Close.
-// Hold the same lock from the checkpoint check through the append, retaining
-// it until Close for a writer that has made a terminal checkpoint visible.
 func (att *Attempt) appendStatus(ctx context.Context, status *ir.DAGRunStatus) error {
-	if att.finalizing == nil {
+	// Ordinary progress writes do not need a lock: only stopped local
+	// attempts are eligible for restoration.
+	if att.finalizing == nil && (status.Status.IsTerminal() || status.RestorationPending) {
 		lock, err := att.lockStatus(ctx)
 		if err != nil {
 			return fmt.Errorf("%w: lock status: %w", ErrWriteFailed, err)
 		}
 		att.finalizing = lock
-		if !status.Status.IsTerminal() && !status.RestorationPending {
-			defer att.unlockStatus()
-		}
 	}
 	if !att.writer.IsOpen() {
 		if err := att.writer.Open(); err != nil {

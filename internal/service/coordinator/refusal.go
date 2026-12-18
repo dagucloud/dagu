@@ -4,7 +4,6 @@
 package coordinator
 
 import (
-	"context"
 	"errors"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -25,7 +24,6 @@ const (
 	reasonPeerAuthWorker     = "peer_token_worker"
 	reasonCertificateChanged = "certificate_changed"
 	reasonRetryLater         = "retry_later"
-	reasonDispatchNoWorkers  = "dispatch_no_available_workers"
 )
 
 // legacyPeerTokenMissing is how coordinators of an earlier release refuse
@@ -86,34 +84,4 @@ func detailReason(st *status.Status) string {
 		}
 	}
 	return ""
-}
-
-// dispatchOutcomeUnknown identifies RPC failures that can hide an accepted task.
-func dispatchOutcomeUnknown(err error) bool {
-	st, ok := status.FromError(err)
-	if !ok || RefusalReason(err) == reasonDispatchNoWorkers {
-		return false
-	}
-	code := st.Code()
-	return code == codes.Canceled || code == codes.DeadlineExceeded ||
-		code == codes.Unavailable || code == codes.Internal || code == codes.Unknown
-}
-
-type dispatchOutcomeError struct {
-	cause   error
-	unknown bool
-}
-
-func (e *dispatchOutcomeError) Error() string { return e.cause.Error() }
-func (e *dispatchOutcomeError) Unwrap() error { return e.cause }
-
-// DispatchOutcomeUnknown reports whether a dispatch response leaves admission uncertain.
-func DispatchOutcomeUnknown(err error) bool {
-	if outcome, ok := errors.AsType[*dispatchOutcomeError](err); ok {
-		return outcome.unknown
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	return dispatchOutcomeUnknown(err)
 }

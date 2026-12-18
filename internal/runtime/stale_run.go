@@ -46,7 +46,7 @@ func RepairStaleLocalRun(
 		repairedStatus.Nodes = ir.NewNodesFromSteps(dag.Steps)
 	}
 
-	MarkActiveStatusFailed(repairedStatus, staleLocalRunError, time.Now())
+	markActiveStatusFailed(repairedStatus, staleLocalRunError, time.Now())
 
 	if err := writeAttemptStatus(ctx, attempt, *repairedStatus); err != nil {
 		return nil, false, err
@@ -76,29 +76,19 @@ func cloneStatusForStaleRunRepair(status *ir.DAGRunStatus) *ir.DAGRunStatus {
 	return &cloned
 }
 
-// MarkActiveStatusFailed fails a stale run and its unfinished nodes in place,
-// keeping unconsumed restorations resumable at the new stop time.
-func MarkActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt time.Time) {
+func markActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt time.Time) {
 	if status == nil {
 		return
 	}
 
 	finishedAtFormatted := stringutil.FormatTime(finishedAt)
 	status.Status = ir.Failed
+	status.FinishedAt = finishedAtFormatted
 	status.Error = reason
 
 	for _, node := range status.Nodes {
 		if node == nil {
 			continue
-		}
-		// A worker lost before its first report did not consume the saved
-		// restoration. Match against the old finish time before advancing it.
-		if status.RestorationPending && status.MatchesStepRestoration(node.Restoration) {
-			checkpoint := status.RestorationCheckpoint()
-			checkpoint.FinishedAt = finishedAtFormatted
-			restoration := *node.Restoration
-			restoration.Checkpoint = &checkpoint
-			node.Restoration = &restoration
 		}
 		switch node.Status {
 		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
@@ -109,7 +99,6 @@ func MarkActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt t
 			// Leave terminal nodes unchanged when failing the enclosing run.
 		}
 	}
-	status.FinishedAt = finishedAtFormatted
 }
 
 func writeAttemptStatus(ctx context.Context, attempt dagrun.Attempt, status ir.DAGRunStatus) error {

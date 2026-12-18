@@ -2173,9 +2173,6 @@ func runOutputFields(result frontendapi.DAGRunDetailsWithOutputs, run daguapi.DA
 // The read error itself is logged by the API and not returned, since it can
 // name server paths.
 func boundedRunOutputs(outputs *ir.DAGRunOutputs, attemptID string, err error) map[string]any {
-	if errors.Is(err, frontendapi.ErrRunOutputsPending) {
-		return map[string]any{"outputsError": frontendapi.ErrRunOutputsPending.Error()}
-	}
 	if err != nil {
 		return map[string]any{"outputsError": "outputs could not be read"}
 	}

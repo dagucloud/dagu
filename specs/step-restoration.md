@@ -2,7 +2,8 @@
 
 Restore a step when you have verified its successful outcome outside Dagu and
 can supply the outputs that its downstream steps need. The run must have
-stopped. A run still waiting for an approval, an active run, and a failed run
+stopped and run locally. Worker runs, worker-bound runs, and runs targeting
+inventory nodes are not eligible. A run waiting for approval, an active run, and a failed run
 with an automatic retry pending cannot be restored. Automatic retry at the
 DAG level applies to eligible root runs. A child run's retry policy does not
 block restoration of its stopped attempt.
@@ -57,11 +58,6 @@ execution resumes, the run keeps its terminal status and the restored step
 shows as successful. REST run outputs and MCP run reads show the restored
 checkpoint's run-level outputs, including when the request only saves it.
 Normal run-order precedence still applies to repeated output keys.
-If a coordinator stops before publishing a worker's outputs, REST and MCP
-recover them from the masked nodes of the same committed execution. If neither
-source is available, the REST outputs route returns `503` and MCP run reads
-report `outputsError`.
-MCP `wait: true` keeps waiting for those outputs within the requested timeout.
 Set `resume: true` to continue from the checkpoint,
 preserving completed steps. A child resume continues the ancestor call steps
 and their unfinished downstream steps in the original root run. Ancestor
@@ -69,35 +65,20 @@ steps that call children in parallel reuse the other recorded child results.
 Calls made by repeating ancestor steps cannot be addressed individually.
 Child restoration admits the root with a targeted retry path. The child
 checkpoint remains stopped until its ancestor call reaches it. A root-only
-resume uses the run's configured queue when applicable. Distributed resumes
-require workers and coordinators that support restoration. The coordinator
-verifies that each status report for a restored distributed attempt belongs to
-the claim that resumed it. A later retry of the same attempt gets a fresh claim.
-When a worker fails before building its plan, the saved steps, their masking
-rules, and any pending restorations remain available.
+resume uses the run's configured queue when applicable.
 
 Repeating the same reason and outputs against the same stopped checkpoint is
 idempotent. A repeat can confirm a root resume once its configured queue has a
 published admission. A direct resume in progress can return `409` with
 `resumeUnconfirmed: true` before launch can be confirmed. A stale attempt,
 consumed checkpoint, different restoration for the same step, or ineligible
-state also returns `409`. Saving another step at a later stop does not reopen
-restorations consumed at an earlier stop of the same attempt. If an older
-restoration record lacks a checkpoint identifier after a worker claimed the
-attempt, the API cannot confirm a replay. The recorded step still appears in
-the run history.
+state also returns `409`. Earlier attempts' restorations remain in the run history.
 
 If admission fails after saving the restoration, REST returns `503` with
 `restorationStored: true`. When `resumePending: true` is present, the root
-remains stopped and the same payload can retry admission. This includes a
-failed coordinator health check before any dispatch RPC or a coordinator
-refusal for lack of workers before accepting the dispatch. If an earlier RPC
-may have been accepted, a later refusal leaves the outcome unconfirmed.
-If the handoff or rollback could not be confirmed, the response contains
-`resumeUnconfirmed: true`. Check the root run's state before retrying.
-If the frontend stops during a direct coordinator handoff, repeat the same
-request after the in-flight dispatch expires. Dagu reuses the saved route
-and queue timestamp so the coordinator can recognize an accepted dispatch.
+remains stopped and the same payload can retry admission. If launch or rollback
+could not be confirmed, the response contains `resumeUnconfirmed: true`.
+Check the root run's state before retrying.
 
 ## MCP
 

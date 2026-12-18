@@ -19,7 +19,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	grpcstatus "google.golang.org/grpc/status"
 )
 
@@ -46,7 +45,6 @@ type StatusPusher struct {
 	workerID   string
 	owner      serviceregistry.HostInfo
 	claimKey   string
-	claimToken string
 	sourceFile string
 	labels     string
 }
@@ -57,7 +55,6 @@ func NewTaskStatusPusher(client coordinator.Client, workerID string, task *coord
 		return NewStatusPusher(client, workerID, "", owner...)
 	}
 	pusher := NewStatusPusher(client, workerID, task.AttemptKey, owner...)
-	pusher.claimToken = task.ClaimToken
 	pusher.sourceFile = task.SourceFile
 	pusher.labels = task.Labels
 	return pusher
@@ -125,9 +122,6 @@ func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunSta
 
 	var resp *coordinatorv1.ReportStatusResponse
 	report := func(ctx context.Context) error {
-		if p.claimToken != "" {
-			ctx = metadata.AppendToOutgoingContext(ctx, coordinator.ReportClaimMetadataKey, p.claimToken)
-		}
 		if p.owner.Host != "" {
 			resp, err = p.client.ReportStatusTo(ctx, p.owner, req)
 		} else {

@@ -16,6 +16,5 @@ type OutputsMetadata struct {
 	AttemptID   string `json:"attemptId"`
 	Status      string `json:"status"`
 	CompletedAt string `json:"completedAt"`
-	QueuedAt    string `json:"queuedAt,omitempty"`
 	Params      string `json:"params,omitempty"`
 }

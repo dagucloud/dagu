@@ -83,18 +83,6 @@ func TestAttemptOwnershipStatusDecision(t *testing.T) {
 		assert.Empty(t, reason)
 	})
 
-	t.Run("rejects duplicate terminal report after restoration", func(t *testing.T) {
-		t.Parallel()
-
-		ownership := newAttemptOwnership(attemptOwnershipConfig{})
-		reported := ir.DAGRunStatus{AttemptID: "attempt-1", AttemptKey: "attempt-key-1", Status: ir.Failed}
-		restored := reported
-		restored.RestorationPending = true
-		accepted, reason := ownership.statusDecision(ctx, &restored, &reported, statusDecisionOptions{})
-		assert.False(t, accepted)
-		assert.Equal(t, remoteAttemptRejectedManualAction, reason)
-	})
-
 	t.Run("rejects terminal change without cancellation request", func(t *testing.T) {
 		t.Parallel()
 
@@ -397,14 +385,11 @@ func TestDeleteTrackingRemovesLeaseLast(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, slot.Reserved)
-	const queuedAt = "2026-01-01T12:00:00Z"
 	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
 		AttemptKey: "stale-key", AttemptID: "a", DAGRun: ref, WorkerID: "worker-1", QueueName: "queue",
-		RestorationQueuedAt: queuedAt,
 	}))
 	require.NoError(t, active.Upsert(ctx, dispatch.ActiveDistributedRun{
 		AttemptKey: "stale-key", AttemptID: "a", DAGRun: ref, WorkerID: "worker-1", Status: ir.Running,
-		RestorationQueuedAt: queuedAt,
 	}))
 	time.Sleep(10 * expired)
 
@@ -421,7 +406,7 @@ func TestDeleteTrackingRemovesLeaseLast(t *testing.T) {
 		}},
 		ActiveRunStore: active,
 	})
-	ownership.deleteTracking(ctx, ctx, ref, "stale-key", queuedAt, "lease", "active run")
+	ownership.deleteTracking(ctx, ctx, ref, "stale-key", "lease", "active run")
 
 	require.NotNil(t, next)
 	require.True(t, next.Reserved, "lease removal woke a full queue: %s", next.Reason)

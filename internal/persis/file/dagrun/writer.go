@@ -172,8 +172,8 @@ func (w *Writer) prepareAppend(ctx context.Context, incoming *ir.DAGRunStatus) e
 			return readErr
 		}
 		if saved := latest.Status; saved != nil && (saved.RestorationPending ||
-			saved.RestorationClaimDigest != incoming.RestorationClaimDigest || saved.QueuedAt != incoming.QueuedAt) {
-			return errors.New("status writer superseded by a step restoration")
+			saved.QueuedAt != incoming.QueuedAt || (saved.Status.IsTerminal() && !incoming.Status.IsTerminal())) {
+			return errors.New("status writer superseded by a newer checkpoint")
 		}
 	}
 	w.recheck = false

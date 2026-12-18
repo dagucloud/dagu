@@ -311,17 +311,10 @@ type DAGRunStatus struct {
 	RetryDisabled bool   `json:"retryDisabled,omitempty"`
 	StartedAt     string `json:"startedAt,omitempty"`
 	FinishedAt    string `json:"finishedAt,omitempty"`
-	// WorkerHasOutputs distinguishes a terminal report awaiting its output
-	// file from an empty result. Local and older checkpoints omit it.
-	WorkerHasOutputs *bool `json:"workerHasOutputs,omitempty"`
 	// RestorationPending holds a restored checkpoint for an explicit resume.
 	RestorationPending bool `json:"restorationPending,omitempty"`
-	// RestorationReplay identifies a queued coordinator handoff until confirmed.
-	RestorationReplay *RestorationReplay `json:"restorationReplay,omitempty"`
-	// RestorationClaimDigest identifies the worker claim that resumed this attempt.
-	RestorationClaimDigest string `json:"restorationClaimDigest,omitempty"`
-	AutoRetryCount         int    `json:"autoRetryCount,omitempty"`
-	AutoRetryLimit         int    `json:"autoRetryLimit,omitempty"`
+	AutoRetryCount     int  `json:"autoRetryCount,omitempty"`
+	AutoRetryLimit     int  `json:"autoRetryLimit,omitempty"`
 	// AutoRetryInterval is stored as a duration snapshot for retry scanner decisions.
 	AutoRetryInterval time.Duration `json:"autoRetryInterval,omitempty"`
 	AutoRetryBackoff  float64       `json:"autoRetryBackoff,omitempty"`
@@ -783,46 +776,12 @@ func (st *DAGRunStatus) HasUnsettledFailure() bool {
 func (st *DAGRunStatus) SameExecutionCheckpoint(other *DAGRunStatus) bool {
 	return st != nil && other != nil && st.AttemptID == other.AttemptID &&
 		st.AttemptKey == other.AttemptKey && st.Status == other.Status &&
-		st.QueuedAt == other.QueuedAt && st.FinishedAt == other.FinishedAt &&
-		st.RestorationClaimDigest == other.RestorationClaimDigest
+		st.QueuedAt == other.QueuedAt && st.FinishedAt == other.FinishedAt
 }
 
-// RestorationReplay binds a direct dispatch to the saved step and the exact
-// route to it. A queue-store resume uses ResumeAdmission instead.
-type RestorationReplay struct {
-	QueuedAt   string `json:"queuedAt"`
-	AttemptID  string `json:"attemptId"`
-	Step       string `json:"step"`
-	RestoredAt string `json:"restoredAt"`
-	RetryPath  string `json:"retryPath,omitempty"`
-	// OwnerUntil is the dispatch RPC deadline in Unix nanoseconds. A lost
-	// frontend cannot keep the same queued checkpoint claimed indefinitely.
-	OwnerUntil int64 `json:"ownerUntil,omitempty"`
-}
-
-// RestorationCheckpoint identifies one stop within an attempt. Its fields
-// survive queue admission and rollback; QueuedAt identifies the handoff instead.
-type RestorationCheckpoint struct {
-	FinishedAt  string `json:"finishedAt,omitempty"`
-	ClaimDigest string `json:"claimDigest,omitempty"`
-}
-
-// RestorationCheckpoint returns the stopped checkpoint behind this status.
-func (st *DAGRunStatus) RestorationCheckpoint() RestorationCheckpoint {
-	return RestorationCheckpoint{FinishedAt: st.FinishedAt, ClaimDigest: st.RestorationClaimDigest}
-}
-
-// MatchesStepRestoration reports whether this checkpoint still owns the restoration.
+// MatchesStepRestoration excludes restorations inherited from earlier local attempts.
 func (st *DAGRunStatus) MatchesStepRestoration(restoration *StepRestoration) bool {
-	if restoration == nil || restoration.AttemptID != st.AttemptID {
-		return false
-	}
-	if restoration.Checkpoint == nil {
-		// Older records lack an execution checkpoint. With no protected claim,
-		// the pending marker still proves that no same-ID worker consumed it.
-		return st.RestorationPending && st.RestorationClaimDigest == ""
-	}
-	return *restoration.Checkpoint == st.RestorationCheckpoint()
+	return st.RestorationPending && restoration != nil && restoration.AttemptID == st.AttemptID
 }
 
 // AwaitsAutoRetry reports whether a failed root can still retry from its
