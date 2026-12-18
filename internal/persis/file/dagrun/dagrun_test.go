@@ -237,7 +237,7 @@ func TestListLogFiles(t *testing.T) {
 		require.NoError(t, att.Write(run.Context, dagRunStatus))
 		require.NoError(t, att.Close(run.Context))
 
-		logFiles, err := run.listLogFiles(run.Context)
+		logFiles, _, err := run.listLogFiles(run.Context)
 		require.NoError(t, err)
 
 		expectedFiles := []string{
@@ -284,7 +284,7 @@ func TestListLogFiles(t *testing.T) {
 		require.NoError(t, att.Write(run.Context, dagRunStatus))
 		require.NoError(t, att.Close(run.Context))
 
-		logFiles, err := run.listLogFiles(run.Context)
+		logFiles, _, err := run.listLogFiles(run.Context)
 		require.NoError(t, err)
 
 		expectedFiles := []string{
@@ -368,67 +368,38 @@ func TestRemoveLogFiles(t *testing.T) {
 		}
 	})
 
-	t.Run("RemoveWorkerCoordinatorAndQueuedLogDirs", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		dagLogDir := filepath.Join(tmpDir, "remote")
-		runID := "worker-run-1"
-		attemptID := "attempt-1"
-
-		queuedDir := filepath.Join(dagLogDir, "dag-run_20261217_134441Z_"+runID)
-		require.NoError(t, os.MkdirAll(queuedDir, 0750))
-		queuedLog := filepath.Join(queuedDir, "dag-run_20261217.134441.000.worker-r.log")
-
+	// A coordinator keeps the logs of a worker run in <dag>/<run>/<attempt>/.
+	t.Run("RemoveWorkerRunLogDir", func(t *testing.T) {
+		dagLogDir := filepath.Join(t.TempDir(), "remote")
+		runID, attemptID := "worker-run-1", "attempt-1"
 		runLogDir := filepath.Join(dagLogDir, runID)
 		attemptLogDir := filepath.Join(runLogDir, attemptID)
 		require.NoError(t, os.MkdirAll(attemptLogDir, 0750))
-		coordLog := filepath.Join(attemptLogDir, "scheduler.log")
-		coordStdout := filepath.Join(attemptLogDir, "step1.stdout.log")
-		coordStderr := filepath.Join(attemptLogDir, "step1.stderr.log")
-		for _, f := range []string{coordLog, coordStdout, coordStderr} {
+		schedulerLog := filepath.Join(attemptLogDir, "scheduler.log")
+		stepLog := filepath.Join(attemptLogDir, "step1.stdout.log")
+		for _, f := range []string{schedulerLog, stepLog} {
 			require.NoError(t, os.WriteFile(f, []byte("worker log"), 0600))
 		}
 
 		root := setupTestDataRoot(t)
 		run := root.CreateTestDAGRun(t, runID, persis.NewUTC(time.Now()))
+		status := ir.InitialStatus(&ir.DAG{Name: "remote"})
+		status.DAGRunID = runID
+		status.AttemptID = attemptID
+		status.Status = ir.Succeeded
+		status.Log = schedulerLog
+		status.Nodes = []*ir.Node{{Step: ir.Step{Name: "step1"}, Stdout: stepLog}}
 
-		dag := &ir.DAG{Name: "remote"}
-		queuedStatus := ir.InitialStatus(dag)
-		queuedStatus.DAGRunID = runID
-		queuedStatus.AttemptID = attemptID
-		queuedStatus.Status = ir.Queued
-		queuedStatus.Log = queuedLog
-
-		finalStatus := ir.InitialStatus(dag)
-		finalStatus.DAGRunID = runID
-		finalStatus.AttemptID = attemptID
-		finalStatus.Status = ir.Succeeded
-		finalStatus.Log = coordLog
-		finalStatus.Nodes = []*ir.Node{
-			{
-				Step:   ir.Step{Name: "step1"},
-				Stdout: coordStdout,
-				Stderr: coordStderr,
-			},
-		}
-
-		ts := persis.NewUTC(time.Now())
-		att, err := run.CreateAttempt(run.Context, ts, nil, "")
+		att, err := run.CreateAttempt(run.Context, persis.NewUTC(time.Now()), nil, "")
 		require.NoError(t, err)
 		require.NoError(t, att.Open(run.Context))
-		require.NoError(t, att.Write(run.Context, queuedStatus))
-		require.NoError(t, att.Write(run.Context, finalStatus))
+		require.NoError(t, att.Write(run.Context, status))
 		require.NoError(t, att.Close(run.Context))
 
 		require.NoError(t, run.removeLogFiles(run.Context))
 
-		_, err = os.Stat(attemptLogDir)
-		assert.True(t, os.IsNotExist(err), "attempt log directory should be removed")
-		_, err = os.Stat(runLogDir)
-		assert.True(t, os.IsNotExist(err), "worker run log directory should be removed")
-		_, err = os.Stat(queuedDir)
-		assert.True(t, os.IsNotExist(err), "empty queued dag-run directory should be removed")
-		_, err = os.Stat(dagLogDir)
-		assert.NoError(t, err, "DAG log directory should remain")
+		assert.NoDirExists(t, runLogDir)
+		assert.DirExists(t, dagLogDir)
 	})
 
 	t.Run("RemoveSubDAGRunLogFiles", func(t *testing.T) {
