@@ -928,9 +928,9 @@ func TestSchedulingInheritance(t *testing.T) {
 }
 
 // disabled: true disables a DAG, also when it comes from the base config,
-// and a DAG file can enable itself again. A later document of the file is
-// disabled with the first. Metadata loads, which the scheduler uses, read it
-// too.
+// and a DAG file can enable itself again. A later document of the file runs
+// only within a run of the first, so it is never disabled by itself.
+// Metadata loads, which the scheduler uses, read it too.
 func TestDisabled(t *testing.T) {
 	t.Parallel()
 
@@ -958,7 +958,7 @@ func TestDisabled(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, tc.disabled, dag.Disabled, "metadata=%t", metadata)
 				require.Contains(t, dag.LocalDAGs, "child")
-				assert.Equal(t, tc.disabled, dag.LocalDAGs["child"].Disabled, "local DAG, metadata=%t", metadata)
+				assert.False(t, dag.LocalDAGs["child"].Disabled, "local DAG, metadata=%t", metadata)
 			}
 		})
 	}

@@ -73,12 +73,13 @@ steps:
 	assert.Equal(t, before, dirSnapshot(t, home))
 }
 
-// A test case runs a DAG that sets disabled: true.
+// A test case runs a DAG that sets disabled: true, and the local DAGs it
+// calls.
 func TestCaseRunsADisabledDAG(t *testing.T) {
 	t.Parallel()
 
 	ctx, _ := newCaseTestContext(t)
-	dag := writeCaseDAG(t, ctx, "off", "disabled: true\nsteps:\n  - run: echo ok\n")
+	dag := writeCaseDAG(t, ctx, "off", "disabled: true\nsteps:\n  - call: child\n---\nname: child\nsteps:\n  - run: echo ok\n")
 	require.True(t, dag.Disabled)
 	tc := openTestCase(t, ctx, caseOptions{tempDir: t.TempDir()})
 

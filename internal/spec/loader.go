@@ -575,8 +575,9 @@ func assembleLoadedDAGs(dags []*ir.DAG, emptyErr error) (*ir.DAG, error) {
 }
 
 // attachLocalDAGs registers secondary documents as named local DAGs. A local
-// DAG runs only within a run of the main DAG, so it is disabled exactly when
-// the main DAG is, whatever the base config gave it.
+// DAG runs only within a run of the main DAG, which disabled: true already
+// refuses, so a local DAG is never disabled by itself, whatever the base
+// config gave it.
 func attachLocalDAGs(mainDAG *ir.DAG, localDAGs []*ir.DAG) error {
 	if len(localDAGs) == 0 {
 		return nil
@@ -588,7 +589,7 @@ func attachLocalDAGs(mainDAG *ir.DAG, localDAGs []*ir.DAG) error {
 		if dag.Name == "" {
 			return fmt.Errorf("child ir.DAG at index %d must have a name", index)
 		}
-		dag.Disabled = mainDAG.Disabled
+		dag.Disabled = false
 		mainDAG.LocalDAGs[dag.Name] = dag
 	}
 	return nil
