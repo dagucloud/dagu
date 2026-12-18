@@ -199,14 +199,14 @@ func TestParseNumberAndDate(t *testing.T) {
 	_, ok := parseNumber("価格未定")
 	assert.False(t, ok)
 
-	for text, want := range map[string]string{"1983年5月": "1983-05-01", "昭和58年5月": "1983-05-01", "平成元年": "1989-01-01", "情報更新日：2026/11/12": "2026-11-12", "築2001年": "2001-01-01"} {
+	for text, want := range map[string]string{"1983年5月": "1983-05-01", "昭和58年5月": "1983-05-01", "平成元年": "1989-01-01", "情報更新日：2026/11/12": "2026-11-12", "築2001年": "2001-01-01", "2026/11/12（1983年5月築）": "2026-11-12", "1. 2026/11/12": "2026-11-12"} {
 		got, ok := parseDate(text)
 		assert.True(t, ok, text)
 		assert.Equal(t, want, got.start().Format("2006-01-02"), text)
 	}
-	for _, text := range []string{"2026/02/31", "2026/11/0", "2026年13月", "21000.02", "12345-06-07", "2026-05-123", "12000年", "2026/11-12", "令和0年"} {
+	for _, text := range []string{"2026/02/31", "2026/11/0", "2026年13月", "21000.02", "12345-06-07", "2026-05-123", "12000年", "2026/11-12", "2026年11/12", "2026/11月12日", "令和0年"} {
 		_, ok := parseDate(text)
-		assert.False(t, ok, "a day or month the calendar lacks: %s", text)
+		assert.False(t, ok, "not a date: %s", text)
 	}
 	got, ok := parseDate("1983年5月 2階")
 	assert.True(t, ok)

@@ -579,10 +579,10 @@ func (d dateValue) end() time.Time {
 }
 
 var (
-	// kanjiDate is 1983年5月 or 2026年11月12日.
-	kanjiDate = regexp.MustCompile(`(?:^|\D)(\d{4})\s*年\s*(\d+)\s*月(?:\s*(\d+)\s*日)?`)
-	// westernDate is 2026/11/12, 2026-11-12, 2026.11.12, or year-month 1981-06.
-	westernDate = regexp.MustCompile(`(\d+)\s*([/.\-])\s*(\d+)(?:\s*([/.\-])\s*(\d+))?`)
+	// westernDate is a four-digit year and a month, with a day or not:
+	// 2026/11/12, 2026-11, 2026.11.12, 1983年5月, or 2026年11月12日.
+	// parseDate checks that its separators agree, which RE2 cannot.
+	westernDate = regexp.MustCompile(`(?:^|\D)(\d{4})\s*([年/.\-])\s*(\d+)(?:\s*([月/.\-])(?:\s*(\d+)(\s*日)?)?)?`)
 	// eraDate is a date of a Japanese era, such as 昭和58年5月.
 	eraDate = regexp.MustCompile(`(明治|大正|昭和|平成|令和)\s*(元|\d{1,2})\s*年(?:\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日)?)?`)
 	// yearOnly is a year alone, such as 1983年 or 1983.
@@ -608,25 +608,27 @@ func parseDate(text string) (dateValue, bool) {
 		d.month, d.day, d.precision = dateParts(m[3], m[4], d.precision)
 		return d, d.valid()
 	}
-	if m := kanjiDate.FindStringSubmatch(s); m != nil {
-		if len(m[2]) > 2 || len(m[3]) > 2 {
+	if m := westernDate.FindStringSubmatch(s); m != nil {
+		month, day := m[3], m[5]
+		switch {
+		case m[2] == "年" && m[4] == "":
+			// A year and a number that is no month, as in 2026年 3棟.
+			month, day = "", ""
+		case m[2] == "年" && m[4] == "月":
+			// A day after 年 and 月 is written with 日: 1983年5月 2階 is May.
+			if m[6] == "" {
+				day = ""
+			}
+		case m[4] != "" && m[4] != m[2]:
+			// Mixed separators, as in 2026/11-12 or 2026年11/12.
+			return dateValue{}, false
+		}
+		if len(month) > 2 || len(day) > 2 {
 			return dateValue{}, false
 		}
 		year, _ := strconv.Atoi(m[1])
 		d := dateValue{year: year, precision: precisionYear}
-		d.month, d.day, d.precision = dateParts(m[2], m[3], d.precision)
-		return d, d.valid()
-	}
-	for _, m := range westernDate.FindAllStringSubmatch(s, -1) {
-		if len(m[1]) != 4 {
-			continue
-		}
-		if (m[4] != "" && m[4] != m[2]) || len(m[3]) > 2 || len(m[5]) > 2 {
-			return dateValue{}, false
-		}
-		year, _ := strconv.Atoi(m[1])
-		d := dateValue{year: year, precision: precisionYear}
-		d.month, d.day, d.precision = dateParts(m[3], m[5], d.precision)
+		d.month, d.day, d.precision = dateParts(month, day, d.precision)
 		return d, d.valid()
 	}
 	if m := yearOnly.FindStringSubmatch(s); m != nil {
