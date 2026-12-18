@@ -6,6 +6,7 @@ package a2ainbound
 import (
 	"context"
 	"encoding/json"
+	"iter"
 	"testing"
 	"time"
 
@@ -22,13 +23,22 @@ func streamMessage() *a2a.SendMessageRequest {
 	return &a2a.SendMessageRequest{Message: m}
 }
 
-func collect(ctx context.Context, t *testing.T, h *Handler) []a2a.Event {
-	t.Helper()
+// drain collects the events of a stream until it ends or fails.
+func drain(seq iter.Seq2[a2a.Event, error]) ([]a2a.Event, error) {
 	var events []a2a.Event
-	for ev, err := range h.SendStreamingMessage(ctx, streamMessage()) {
-		require.NoError(t, err)
+	for ev, err := range seq {
+		if err != nil {
+			return events, err
+		}
 		events = append(events, ev)
 	}
+	return events, nil
+}
+
+func collect(ctx context.Context, t *testing.T, h *Handler) []a2a.Event {
+	t.Helper()
+	events, err := drain(h.SendStreamingMessage(ctx, streamMessage()))
+	require.NoError(t, err)
 	return events
 }
 
@@ -160,4 +170,41 @@ func TestStreamingSendsLifecycleUpdateBeforeProgress(t *testing.T) {
 	require.True(t, ok)
 	require.NotNil(t, progress.Status.Message, "so the progress message stays the current status")
 	assert.Equal(t, a2a.Text("Running read"), progress.Status.Message.Parts[0].Content)
+}
+
+// subscribe subscribes alice to her run r1 through h.
+func subscribe(h *Handler) ([]a2a.Event, error) {
+	h.backend.(*fakeBackend).runs["r1"] = &fakeRun{subject: alice}
+	return drain(h.SubscribeToTask(WithSubject(context.Background(), alice), &a2a.SubscribeToTaskRequest{ID: "r1"}))
+}
+
+// A subscription starts with the task as it is, reports the tool snapshots
+// the run still holds, and ends with the terminal status. It needs no
+// permission to run the agent.
+func TestSubscribeToTaskStreamsTheTaskAsItRuns(t *testing.T) {
+	h := newStreamHandler(true, running(tool("tool-1", "read", "in_progress")), running(tool("tool-1", "read", "in_progress")), fakeState{status: ir.Succeeded})
+	h.backend.(*fakeBackend).mayRun = false
+
+	events, err := subscribe(h)
+
+	require.NoError(t, err)
+	require.Len(t, events, 3)
+	task, ok := events[0].(*a2a.Task)
+	require.True(t, ok, "the stream opens with the task")
+	assert.Equal(t, a2a.TaskStateWorking, task.Status.State)
+	messages := workingMessages(events)
+	require.Len(t, messages, 1)
+	assert.Equal(t, a2a.Text("Running read"), messages[0].Parts[0].Content)
+	last, ok := events[2].(*a2a.TaskStatusUpdateEvent)
+	require.True(t, ok)
+	assert.Equal(t, a2a.TaskStateCompleted, last.Status.State)
+}
+
+func TestSubscribeToTaskRefusesATerminalTask(t *testing.T) {
+	h := newStreamHandler(false, fakeState{status: ir.Failed})
+
+	events, err := subscribe(h)
+
+	require.ErrorIs(t, err, a2a.ErrUnsupportedOperation)
+	assert.Empty(t, events)
 }

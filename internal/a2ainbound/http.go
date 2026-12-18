@@ -108,12 +108,12 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot read request body", http.StatusBadRequest)
 		return
 	}
-	// Only a single valid GetTask or CancelTask request is answered to a caller
-	// who may not run the agent; any other body, a batch or a malformed one
-	// included, is answered as if the agent did not exist.
+	// Only a single valid request about a task is answered to a caller who may
+	// not run the agent; any other body, a batch or a malformed one included,
+	// is answered as if the agent did not exist.
 	var call rpcRequest
 	valid := json.Unmarshal(body, &call) == nil && call.valid()
-	known := valid && (call.Method == "GetTask" || call.Method == "CancelTask")
+	known := valid && taskMethods[call.Method]
 	if !known && !project.Backend.MayRun(r.Context(), entry) {
 		http.NotFound(w, r)
 		return
@@ -130,7 +130,7 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 				writeRPCError(r, w, call.ID, invalidParamsCode, invalid("%v", err))
 				return
 			}
-		case omitted && (call.Method == "GetTask" || call.Method == "CancelTask"):
+		case omitted && taskMethods[call.Method]:
 			writeRPCError(r, w, call.ID, invalidParamsCode, invalid("id is required"))
 			return
 		case call.Method == "GetExtendedAgentCard" || omitted && unsupportedMethods[call.Method]:
@@ -144,10 +144,14 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 	a2asrv.NewJSONRPCHandler(NewHandler(entry, project.Backend, s.MaxWait)).ServeHTTP(w, r)
 }
 
+// taskMethods are the A2A methods about an existing task. The access rules of
+// the task, not permission to run the agent, decide their answer.
+var taskMethods = map[string]bool{"GetTask": true, "SubscribeToTask": true, "CancelTask": true}
+
 // unsupportedMethods are the A2A methods every agent answers with
 // UnsupportedOperationError.
 var unsupportedMethods = map[string]bool{
-	"ListTasks": true, "SubscribeToTask": true, "GetExtendedAgentCard": true,
+	"ListTasks": true, "GetExtendedAgentCard": true,
 	"CreateTaskPushNotificationConfig": true, "GetTaskPushNotificationConfig": true,
 	"ListTaskPushNotificationConfigs": true, "DeleteTaskPushNotificationConfig": true,
 }

@@ -25,8 +25,8 @@ const (
 )
 
 // Handler is the Dagu-owned a2asrv.RequestHandler of one published agent. It
-// implements SendMessage, GetTask, and CancelTask; every other method is
-// unsupported.
+// implements SendMessage, SendStreamingMessage, GetTask, SubscribeToTask, and
+// CancelTask; every other method is unsupported.
 type Handler struct {
 	entry   a2apub.Entry
 	backend Backend
@@ -38,7 +38,7 @@ type Handler struct {
 var _ a2asrv.RequestHandler = (*Handler)(nil)
 
 // NewHandler returns the handler of an agent. maxWait bounds a blocking
-// SendMessage.
+// SendMessage and a stream.
 func NewHandler(entry a2apub.Entry, backend Backend, maxWait time.Duration) *Handler {
 	return &Handler{entry: entry, backend: backend, maxWait: maxWait, poll: pollStart}
 }
@@ -187,10 +187,6 @@ func (h *Handler) CancelTask(ctx context.Context, req *a2a.CancelTaskRequest) (*
 
 func (h *Handler) ListTasks(context.Context, *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
 	return nil, unsupported("ListTasks")
-}
-
-func (h *Handler) SubscribeToTask(context.Context, *a2a.SubscribeToTaskRequest) iter.Seq2[a2a.Event, error] {
-	return failed(unsupported("SubscribeToTask"))
 }
 
 func failed(err error) iter.Seq2[a2a.Event, error] {

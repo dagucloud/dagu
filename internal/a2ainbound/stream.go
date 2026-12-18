@@ -5,6 +5,7 @@ package a2ainbound
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"time"
 
@@ -12,32 +13,53 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// SendStreamingMessage admits a run as SendMessage does and streams its task:
-// the task first, then a status update for each change of state, then the
-// outputs artifact and the terminal status. The stream ends at the terminal
-// state, when the client disconnects, or after the wait limit; a client then
-// continues with GetTask. With stream_progress, each status poll also
-// forwards the tool status changes the run's node statuses show.
+// SendStreamingMessage admits a run as SendMessage does and streams its task
+// until the task is terminal, the client disconnects, or the wait limit passes.
 func (h *Handler) SendStreamingMessage(ctx context.Context, req *a2a.SendMessageRequest) iter.Seq2[a2a.Event, error] {
 	runID, err := h.admit(ctx, req)
 	if err != nil {
 		return failed(err)
 	}
 	return func(yield func(a2a.Event, error) bool) {
-		h.stream(ctx, runID, yield)
+		task, err := h.task(ctx, runID, AccessExecute)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		h.follow(ctx, task, AccessExecute, yield)
 	}
 }
 
-func (h *Handler) stream(ctx context.Context, runID string, yield func(a2a.Event, error) bool) {
-	run, err := h.read(ctx, runID, AccessExecute)
-	if err != nil {
-		yield(nil, err)
-		return
+// SubscribeToTask streams the task of a run the caller owns and may read, as
+// SendStreamingMessage does. A terminal task answers UnsupportedOperationError,
+// since it has nothing left to stream.
+func (h *Handler) SubscribeToTask(ctx context.Context, req *a2a.SubscribeToTaskRequest) iter.Seq2[a2a.Event, error] {
+	if req == nil || req.ID == "" {
+		return failed(invalid("id is required"))
 	}
-	task := BuildTask(run)
+	return func(yield func(a2a.Event, error) bool) {
+		task, err := h.task(ctx, string(req.ID), AccessRead)
+		if err == nil && task.Status.State.Terminal() {
+			err = fmt.Errorf("%w: the task is in a terminal state", a2a.ErrUnsupportedOperation)
+		}
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		h.follow(ctx, task, AccessRead, yield)
+	}
+}
+
+// follow streams task: the task first, then a status update for each change
+// of state, then the outputs artifact and the terminal status. Each poll reads
+// the run with access. The stream ends at the terminal state, when the client
+// disconnects, or after the wait limit. With stream_progress, each poll also
+// forwards the tool status changes the run's node statuses show.
+func (h *Handler) follow(ctx context.Context, task *a2a.Task, access Access, yield func(a2a.Event, error) bool) {
 	if !yield(task, nil) || task.Status.State.Terminal() {
 		return
 	}
+	runID := string(task.ID)
 	last := task.Status
 	var diff progressDiff
 	deadline := time.NewTimer(h.maxWait)
@@ -51,7 +73,7 @@ func (h *Handler) stream(ctx context.Context, runID string, yield func(a2a.Event
 			return
 		case <-time.After(interval):
 		}
-		run, err := h.read(ctx, runID, AccessExecute)
+		run, err := h.read(ctx, runID, access)
 		if err != nil {
 			yield(nil, err)
 			return

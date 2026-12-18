@@ -4,6 +4,7 @@
 package a2ainbound
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -457,7 +458,7 @@ func TestUnsupportedMethods(t *testing.T) {
 		assert.Equal(t, -32004, out.Error.Code, method)
 	}
 	// Params may be omitted; the answer is still the method's own.
-	for method, code := range map[string]int{"GetExtendedAgentCard": -32004, "ListTasks": -32004, "GetTask": -32602, "CancelTask": -32602} {
+	for method, code := range map[string]int{"GetExtendedAgentCard": -32004, "ListTasks": -32004, "GetTask": -32602, "SubscribeToTask": -32602, "CancelTask": -32602} {
 		out := g.rawCall(t, `{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`)
 		require.NotNil(t, out.Error, method)
 		assert.Equal(t, code, out.Error.Code, method)
@@ -512,6 +513,56 @@ func TestEndpointStatus(t *testing.T) {
 	g.backend.mayRun = false
 	got, _ := taskOf(t, g.rawCall(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":null,"method":"GetTask","params":{"id":%q}}`, id)))
 	assert.Equal(t, id, got)
+}
+
+// stream calls a streaming method of the incident agent and decodes the
+// JSON-RPC answer of each event of its stream.
+func (g *rig) stream(t *testing.T, subject, method string, params any) []rpcResponse {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	require.NoError(t, err)
+	resp := g.post(t, "incident", subject, body)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var events []rpcResponse
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		data, ok := strings.CutPrefix(scanner.Text(), "data:")
+		if !ok {
+			continue
+		}
+		var event rpcResponse
+		require.NoError(t, json.Unmarshal([]byte(data), &event), data)
+		events = append(events, event)
+	}
+	require.NoError(t, scanner.Err())
+	return events
+}
+
+// The owner of a task follows it with SubscribeToTask, also without
+// permission to run the agent, until the wait limit. Another subject finds no
+// task, and a terminal task has nothing to stream.
+func TestSubscribeToTask(t *testing.T) {
+	g := newRig(t, 200*time.Millisecond)
+	id, _ := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
+	g.backend.mayRun = false
+
+	events := g.stream(t, "", "SubscribeToTask", map[string]any{"id": id})
+	require.Len(t, events, 1)
+	got, state := taskOf(t, events[0])
+	assert.Equal(t, id, got)
+	assert.Equal(t, "TASK_STATE_SUBMITTED", state)
+
+	events = g.stream(t, "bob", "SubscribeToTask", map[string]any{"id": id})
+	require.Len(t, events, 1)
+	requireErr(t, events[0], -32001)
+
+	g.backend.mu.Lock()
+	g.backend.runs[id].status = ir.Succeeded
+	g.backend.mu.Unlock()
+	events = g.stream(t, "", "SubscribeToTask", map[string]any{"id": id})
+	require.Len(t, events, 1)
+	requireErr(t, events[0], -32004)
 }
 
 // rawCall posts body to the incident agent and decodes the JSON-RPC answer.
