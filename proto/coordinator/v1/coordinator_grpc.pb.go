@@ -31,6 +31,7 @@ const (
 	CoordinatorService_ClaimAgentSessionCleanup_FullMethodName    = "/coordinator.v1.CoordinatorService/ClaimAgentSessionCleanup"
 	CoordinatorService_CompleteAgentSessionCleanup_FullMethodName = "/coordinator.v1.CoordinatorService/CompleteAgentSessionCleanup"
 	CoordinatorService_RunHeartbeat_FullMethodName                = "/coordinator.v1.CoordinatorService/RunHeartbeat"
+	CoordinatorService_TransitionLiveRetry_FullMethodName         = "/coordinator.v1.CoordinatorService/TransitionLiveRetry"
 	CoordinatorService_ReportStatus_FullMethodName                = "/coordinator.v1.CoordinatorService/ReportStatus"
 	CoordinatorService_StreamLogs_FullMethodName                  = "/coordinator.v1.CoordinatorService/StreamLogs"
 	CoordinatorService_StreamArtifacts_FullMethodName             = "/coordinator.v1.CoordinatorService/StreamArtifacts"
@@ -87,6 +88,8 @@ type CoordinatorServiceClient interface {
 	// RunHeartbeat is called by workers to refresh leases for tasks owned by a
 	// specific coordinator instance.
 	RunHeartbeat(ctx context.Context, in *RunHeartbeatRequest, opts ...grpc.CallOption) (*RunHeartbeatResponse, error)
+	// TransitionLiveRetry claims an offered retry or records the owner's decision.
+	TransitionLiveRetry(ctx context.Context, in *TransitionLiveRetryRequest, opts ...grpc.CallOption) (*TransitionLiveRetryResponse, error)
 	// ReportStatus is called by workers to push DAG run status updates.
 	ReportStatus(ctx context.Context, in *ReportStatusRequest, opts ...grpc.CallOption) (*ReportStatusResponse, error)
 	// StreamLogs is called by workers to stream step logs to the coordinator.
@@ -270,6 +273,16 @@ func (c *coordinatorServiceClient) RunHeartbeat(ctx context.Context, in *RunHear
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RunHeartbeatResponse)
 	err := c.cc.Invoke(ctx, CoordinatorService_RunHeartbeat_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) TransitionLiveRetry(ctx context.Context, in *TransitionLiveRetryRequest, opts ...grpc.CallOption) (*TransitionLiveRetryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TransitionLiveRetryResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_TransitionLiveRetry_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -612,6 +625,8 @@ type CoordinatorServiceServer interface {
 	// RunHeartbeat is called by workers to refresh leases for tasks owned by a
 	// specific coordinator instance.
 	RunHeartbeat(context.Context, *RunHeartbeatRequest) (*RunHeartbeatResponse, error)
+	// TransitionLiveRetry claims an offered retry or records the owner's decision.
+	TransitionLiveRetry(context.Context, *TransitionLiveRetryRequest) (*TransitionLiveRetryResponse, error)
 	// ReportStatus is called by workers to push DAG run status updates.
 	ReportStatus(context.Context, *ReportStatusRequest) (*ReportStatusResponse, error)
 	// StreamLogs is called by workers to stream step logs to the coordinator.
@@ -737,6 +752,9 @@ func (UnimplementedCoordinatorServiceServer) CompleteAgentSessionCleanup(context
 }
 func (UnimplementedCoordinatorServiceServer) RunHeartbeat(context.Context, *RunHeartbeatRequest) (*RunHeartbeatResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RunHeartbeat not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) TransitionLiveRetry(context.Context, *TransitionLiveRetryRequest) (*TransitionLiveRetryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method TransitionLiveRetry not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) ReportStatus(context.Context, *ReportStatusRequest) (*ReportStatusResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReportStatus not implemented")
@@ -1001,6 +1019,24 @@ func _CoordinatorService_RunHeartbeat_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(CoordinatorServiceServer).RunHeartbeat(ctx, req.(*RunHeartbeatRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_TransitionLiveRetry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TransitionLiveRetryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).TransitionLiveRetry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_TransitionLiveRetry_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).TransitionLiveRetry(ctx, req.(*TransitionLiveRetryRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1493,6 +1529,10 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RunHeartbeat",
 			Handler:    _CoordinatorService_RunHeartbeat_Handler,
+		},
+		{
+			MethodName: "TransitionLiveRetry",
+			Handler:    _CoordinatorService_TransitionLiveRetry_Handler,
 		},
 		{
 			MethodName: "ReportStatus",

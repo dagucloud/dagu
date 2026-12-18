@@ -37,6 +37,9 @@ type Plan struct {
 	// retrySelection holds the steps a step retry selected. It is nil for every
 	// other plan, which sets out to run all of its steps.
 	retrySelection map[int]struct{}
+	// preserveRetryFailures keeps restored failures in the outcome of a live retry.
+	preserveRetryFailures bool
+	liveChildPath         bool
 
 	// Adjacency lists (immutable after planning; exposed for unit tests)
 	DependencyMap map[int][]int // node ID -> list of dependency node IDs (upstream)
@@ -157,6 +160,11 @@ func NewPlanFromNodes(nodes ...*Node) (*Plan, error) {
 
 // StepRetryPlanOptions configures a targeted step retry plan.
 type StepRetryPlanOptions struct {
+	// PreserveFailures counts failures that the retry leaves in place.
+	PreserveFailures bool
+	// LiveChildPath recovers blocked dependents of an invocation in a
+	// finished intermediate run on a live child retry path.
+	LiveChildPath bool
 	// IncludeDownstream resets the selected step and every reachable descendant.
 	// Unrelated branches keep their existing status.
 	IncludeDownstream bool
@@ -210,15 +218,19 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 		targetNode.SetBypassPreconditions(true)
 	}
 	p.retrySelection = map[int]struct{}{targetNode.id: {}}
+	p.liveChildPath = opts.LiveChildPath
+	p.preserveRetryFailures = opts.PreserveFailures
 
-	if opts.IncludeDownstream {
+	if opts.IncludeDownstream || opts.LiveChildPath {
 		p.stepRetry = &stepRetrySelection{
 			targetID:            targetNode.id,
 			resetIDs:            p.retrySelection,
 			bypassPreconditions: opts.BypassPreconditions,
 			steps:               steps,
 		}
-		p.expandStepRetrySelection()
+		if err := p.expandStepRetrySelection(); err != nil {
+			return nil, err
+		}
 	}
 
 	return p, nil
@@ -243,11 +255,18 @@ func resetStepRetryNode(node *Node, template ir.Step, resumeRetry bool) {
 	node.retryPolicy = RetryPolicy{} // manual step retries start with a fresh retry budget
 }
 
-func (p *Plan) expandStepRetrySelection() {
+func (p *Plan) expandStepRetrySelection() error {
 	if p.stepRetry == nil {
-		return
+		return nil
 	}
-	for _, node := range p.reachableDescendants(p.nodeByID[p.stepRetry.targetID]) {
+	target := p.nodeByID[p.stepRetry.targetID]
+	descendants := p.reachableDescendants(target)
+	if p.liveChildPath {
+		if err := checkLiveRetryDependents(target, descendants, nil); err != nil {
+			return err
+		}
+	}
+	for _, node := range descendants {
 		if _, reset := p.stepRetry.resetIDs[node.id]; reset {
 			continue
 		}
@@ -257,12 +276,16 @@ func (p *Plan) expandStepRetrySelection() {
 		}
 		p.stepRetry.resetIDs[node.id] = struct{}{}
 	}
-	p.markSkippedSidePrerequisites(p.stepRetry.resetIDs)
+	if !p.liveChildPath {
+		p.markSkippedSidePrerequisites(p.stepRetry.resetIDs)
+	}
+	return nil
 }
 
-func (p *Plan) finalizeStepRetrySelection() {
-	p.expandStepRetrySelection()
+func (p *Plan) finalizeStepRetrySelection() error {
+	err := p.expandStepRetrySelection()
 	p.stepRetry = nil
+	return err
 }
 
 // reachableDescendants returns nodes reachable from the given node through

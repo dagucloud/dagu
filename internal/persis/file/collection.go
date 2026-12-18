@@ -33,10 +33,11 @@ const recordLockDirectoryName = ".dagu_record_locks"
 // "/" in record IDs maps to the OS path separator, so hierarchical IDs
 // become nested subdirectories on disk.
 type Collection struct {
-	dir        string
-	idPrefixes []string
-	indent     bool
-	mu         sync.RWMutex
+	dir          string
+	idPrefixes   []string
+	indent       bool
+	lockByParent bool
+	mu           sync.RWMutex
 
 	// beforeHeldCheck is a test seam. When set, it runs just before a write
 	// verifies that the record lock is still held, so tests can lose the lock
@@ -223,31 +224,23 @@ func (c *Collection) RecordVersion(_ context.Context, id string) (string, error)
 	return fmt.Sprintf("%d/%d", info.ModTime().UTC().UnixNano(), info.Size()), nil
 }
 
-// withDirLock runs fn while holding the directory lock in lockDir. fn receives
-// a check that returns an error once the lock is no longer held by this
-// process, for example because stale-lock recovery handed it to another one.
-// A caller that writes shared state calls it right before the write. The
-// check followed by the write is not atomic, so it only narrows the window in
-// which a lost lock goes unnoticed; it does not close it.
-func withDirLock(ctx context.Context, lockDir string, fn func(held func() error) error) error {
+// lockDirectory returns an ownership check and an unlock function. Check
+// ownership just before writing in case stale-lock recovery moved the lock
+// to another process. The check and the write are not atomic.
+func lockDirectory(ctx context.Context, lockDir string) (func() error, func(), error) {
 	lock := dirlock.New(lockDir, &dirlock.LockOptions{
 		StaleThreshold: 30 * time.Second,
 		RetryInterval:  50 * time.Millisecond,
 	})
 	if err := lock.Lock(ctx); err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer func() {
-		_ = lock.Unlock()
-	}()
-	return fn(func() error {
+	return func() error {
 		if !lock.IsHeldByMe() {
-			// Deliberately not persis.ErrConflict: callers treat that as
-			// "the record changed, drop it", but nothing was written here.
 			return fmt.Errorf("file backend: record lock lost before the write: %w", dirlock.ErrLockNotHeld)
 		}
 		return nil
-	})
+	}, func() { _ = lock.Unlock() }, nil
 }
 
 func (c *Collection) List(_ context.Context, q persis.ListQuery) (*persis.Page, error) {
@@ -442,23 +435,86 @@ func (c *Collection) withRecordLock(ctx context.Context, id string, fn func() er
 }
 
 // withHeldRecordLock is like withRecordLock, but fn also receives the check
-// described on withDirLock.
+// described on lockDirectory.
 func (c *Collection) withHeldRecordLock(ctx context.Context, id string, fn func(held func() error) error) error {
-	if _, err := c.writePath(id); err != nil {
+	held, unlock, err := c.LockRecord(ctx, id)
+	if err != nil {
 		return err
 	}
-	// The first hash byte bounds lock metadata while distributing unrelated
-	// records across 256 buckets.
-	sum := sha256.Sum256([]byte(id))
-	lockDir := filepath.Join(c.dir, recordLockDirectoryName, fmt.Sprintf("%02x", sum[0]))
-	return withDirLock(ctx, lockDir, func(held func() error) error {
-		return fn(func() error {
-			if c.beforeHeldCheck != nil {
-				c.beforeHeldCheck()
-			}
-			return held()
-		})
+	defer unlock()
+	return fn(func() error {
+		if c.beforeHeldCheck != nil {
+			c.beforeHeldCheck()
+		}
+		return held()
 	})
+}
+
+// LockRecord excludes writers of id across collection instances. The caller
+// can read the record and must release the lock when it has finished.
+func (c *Collection) LockRecord(ctx context.Context, id string) (held func() error, unlock func(), err error) {
+	bucket, err := c.recordBucket(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c.lockBucket(ctx, bucket)
+}
+
+func (c *Collection) recordBucket(id string) (byte, error) {
+	if _, err := c.writePath(id); err != nil {
+		return 0, err
+	}
+	key := id
+	if c.lockByParent {
+		// Deletion may prune the shared directory of records for one root.
+		key, _, _ = strings.Cut(id, "/")
+	}
+	return sha256.Sum256([]byte(key))[0], nil
+}
+
+func (c *Collection) lockBucket(ctx context.Context, bucket byte) (func() error, func(), error) {
+	return lockDirectory(ctx, filepath.Join(c.dir, recordLockDirectoryName, fmt.Sprintf("%02x", bucket)))
+}
+
+// LockRecords locks the buckets of ids once each in a stable order.
+func (c *Collection) LockRecords(ctx context.Context, ids ...string) (held func() error, unlock func(), err error) {
+	buckets := make(map[byte]bool, len(ids))
+	for _, id := range ids {
+		bucket, err := c.recordBucket(id)
+		if err != nil {
+			return nil, nil, err
+		}
+		buckets[bucket] = true
+	}
+	var order []byte
+	for bucket := range buckets {
+		order = append(order, bucket)
+	}
+	slices.Sort(order)
+	var checks []func() error
+	var releases []func()
+	unlock = func() {
+		for _, release := range slices.Backward(releases) {
+			release()
+		}
+	}
+	for _, bucket := range order {
+		check, release, err := c.lockBucket(ctx, bucket)
+		if err != nil {
+			unlock()
+			return nil, nil, err
+		}
+		checks = append(checks, check)
+		releases = append(releases, release)
+	}
+	return func() error {
+		for _, check := range checks {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, unlock, nil
 }
 
 func pathUnderRoot(root, rel, id, kind string) (string, error) {

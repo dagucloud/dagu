@@ -68,7 +68,11 @@ import NodeStatusChip from '../common/NodeStatusChip';
 import { useOpenSubRun } from '../common/SubRunStackModal';
 import { InlineLogViewer } from '../common/InlineLogViewer';
 import { StepRetryDialog } from '../common/StepRetryDialog';
-import { canChangeStepStatus, canRetryStep } from '../../lib/stepStatusGate';
+import {
+  canChangeStepStatus,
+  canRetryStep,
+  LIVE_CHILD_RETRY_HINT,
+} from '../../lib/stepStatusGate';
 import StatusUpdateModal from '../dag-execution/StatusUpdateModal';
 import HarnessStepSummary from './HarnessStepSummary';
 import { LogStepMessage } from './LogStepMessage';
@@ -385,11 +389,15 @@ function NodeStatusTableRow({
   const retryGate = canRetryStep(dagRun, node, {
     runDags: config.permissions.runDags,
     rootRunning,
+    rootRetryDisabled: dagRunContext.rootRetryDisabled,
   });
   const canRetry = showStepActions && retryGate.ok;
   const retryDisabled = retryGate.disabled;
-  const retryTitle =
-    rootRunning || retryGate.disabled ? retryGate.reason : 'Retry this step';
+  const retryTitle = retryGate.disabled
+    ? retryGate.reason && ts(retryGate.reason)
+    : rootRunning
+      ? ts(LIVE_CHILD_RETRY_HINT)
+      : 'Retry this step';
 
   const subDAGLogQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/log',
@@ -574,6 +582,9 @@ function NodeStatusTableRow({
       dagRun={dagRun}
       stepName={node.step.name}
       disabled={retryDisabled || !canRetry}
+      onRetried={
+        rootRunning ? () => dagRunContext.refresh(dagRun.attemptId) : undefined
+      }
     />
   );
 

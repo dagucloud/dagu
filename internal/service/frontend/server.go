@@ -202,6 +202,7 @@ type Server struct {
 	tunnelService        *tunnel.Service
 	dagRepository        *persis.DAGRepository
 	dagRunRepository     *persis.DAGRunRepository
+	projectStores        *persisfile.ProjectStoreCache
 	ephemeralCleanup     ephemeralCleanupConfig
 	licenseManager       *license.Manager
 	remoteNodeResolver   *remotenode.Resolver
@@ -948,6 +949,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		metricsRegistry:      mr,
 		dagRepository:        dr,
 		dagRunRepository:     dagRunRepository,
+		projectStores:        setup.ProjectStores,
 		remoteNodeResolver:   remoteNodeResolver,
 		upgradeStore:         upgradeStore,
 		restartRequested:     restartRequested,

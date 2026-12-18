@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -61,6 +62,55 @@ func TestDAGRunRepositoryRunPaths(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, logFile, status.Log)
 		})
+	}
+}
+
+func TestLiveRetryInboxIsolation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	cfg := &config.Config{}
+	cfg.Paths.DAGRunsDir = filepath.Join(t.TempDir(), "dag-runs")
+	repository := persisfile.NewDAGRunRepository(cfg)
+	current := repository.LiveRetryInbox()
+	preview := persis.NewDAGRunRepository(nil, nil, persis.DAGRunRepositoryOptions{
+		LiveRetries: persisfile.NewCollection(filepath.Join(cfg.Paths.DAGRunsDir, ".live-retries")),
+	}).LiveRetryInbox()
+	req := dagrun.LiveRetry{
+		ID: "live-retry", Root: ir.NewDAGRunRef("sample", "run"), State: dagrun.LiveRetryPending,
+	}
+	require.NoError(t, current.Create(ctx, req))
+	offered, err := preview.Pending(ctx, ir.DAGRunRef{})
+	require.NoError(t, err)
+	require.Empty(t, offered)
+
+	_, err = preview.Get(ctx, req.Root, req.ID)
+	require.ErrorIs(t, err, persis.ErrNotFound)
+	offered, err = current.Pending(ctx, req.Root)
+	require.NoError(t, err)
+	require.Len(t, offered, 1)
+	require.Equal(t, req.ID, offered[0].ID)
+}
+
+func TestPruneLiveRetriesAcrossRoots(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	cfg := &config.Config{}
+	cfg.Paths.DAGRunsDir = filepath.Join(t.TempDir(), "dag-runs")
+	writer := persisfile.NewDAGRunRepository(cfg)
+	reader := persisfile.NewDAGRunRepository(cfg)
+	inbox := writer.LiveRetryInbox()
+	now := time.Now()
+	for _, state := range []dagrun.LiveRetryState{dagrun.LiveRetryPending, dagrun.LiveRetryAuthorized, dagrun.LiveRetryAccepted} {
+		root := ir.NewDAGRunRef("sample", string(state))
+		require.NoError(t, inbox.Create(ctx, dagrun.LiveRetry{ID: "request", Root: root, State: state, OwnerWorker: "worker", CarrierAttemptKey: "carrier"}))
+	}
+	require.NoError(t, reader.PruneLiveRetries(ctx, now.Add(9*time.Minute)))
+	accepted := ir.NewDAGRunRef("sample", string(dagrun.LiveRetryAccepted))
+	require.NoError(t, inbox.Confirm(ctx, accepted, "request", "worker", "carrier"))
+	require.NoError(t, reader.PruneLiveRetries(ctx, now.Add(11*time.Minute)))
+	for _, state := range []dagrun.LiveRetryState{dagrun.LiveRetryPending, dagrun.LiveRetryAuthorized, dagrun.LiveRetryAccepted} {
+		_, err := inbox.Get(ctx, ir.NewDAGRunRef("sample", string(state)), "request")
+		require.ErrorIs(t, err, persis.ErrNotFound)
 	}
 }
 

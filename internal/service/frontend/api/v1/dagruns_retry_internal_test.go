@@ -852,6 +852,8 @@ func TestRetryDAGRunSchema_StepScopedOptionsRequireStepName(t *testing.T) {
 
 	require.NoError(t, validate(map[string]any{"dagRunId": "run-1"}))
 	require.NoError(t, validate(map[string]any{"dagRunId": "run-1", "stepName": "build"}))
+	require.Error(t, validate(map[string]any{"dagRunId": "run-1", "subDAGRunId": "child"}))
+	require.NoError(t, validate(map[string]any{"dagRunId": "run-1", "subDAGRunId": "child", "stepName": "build"}))
 	require.NoError(t, validate(map[string]any{"dagRunId": "run-1", "includeDownstream": false}))
 	require.NoError(t, validate(map[string]any{"dagRunId": "run-1", "bypassPreconditions": false}))
 	require.NoError(t, validate(map[string]any{
@@ -1022,4 +1024,80 @@ steps:
 	task := coordinatorCli.dispatched[0]
 	require.Equal(t, "gated", task.Step)
 	require.True(t, task.BypassPreconditions)
+}
+
+func TestRetryDAGRun_LiveChildStatusBeforeStepLookup(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		root   ir.Status
+		target ir.Status
+		ended  bool
+		absent bool
+		code   int
+		reason string
+	}{
+		{"initial attempt", ir.Running, ir.NotStarted, false, false, http.StatusConflict, "not_started"},
+		{"running attempt", ir.Running, ir.Running, false, false, http.StatusConflict, "running"},
+		{"finalizing attempt", ir.Running, ir.Failed, false, false, http.StatusConflict, "has not finished"},
+		{"unknown child", ir.Running, ir.NotStarted, false, true, http.StatusNotFound, "find child DAG run"},
+		{"finished child missing step", ir.Running, ir.Failed, true, false, http.StatusNotFound, "retry step not found"},
+		{"ordinary retry missing step", ir.Failed, ir.NotStarted, false, false, http.StatusNotFound, "retry step not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			now := time.Now()
+			repo := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{})
+			root := ir.NewDAGRunRef("root", "root-run")
+			childID, stepName := "child-run", "work"
+			invoke := ir.Step{Name: "invoke", SubDAG: &ir.SubDAG{Name: "child"}}
+			rootAttempt, err := repo.CreateAttempt(ctx, &ir.DAG{Name: root.Name, Steps: []ir.Step{invoke}}, now, root.ID, persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			require.NoError(t, rootAttempt.Open(ctx))
+			require.NoError(t, rootAttempt.Write(ctx, ir.DAGRunStatus{
+				Root: root, Name: root.Name, DAGRunID: root.ID, AttemptID: rootAttempt.ID(), Status: tc.root,
+				Nodes: []*ir.Node{{Step: invoke, SubRuns: []ir.SubDAGRun{{DAGRunID: childID, DAGName: "child"}}}},
+			}))
+			require.NoError(t, rootAttempt.Close(ctx))
+			if !tc.absent {
+				child := &ir.DAG{Name: "child", Steps: []ir.Step{{Name: stepName}}}
+				// Seed an earlier finished attempt and then the new snapshot with no nodes.
+				for _, current := range []bool{false, true} {
+					started := now
+					if !current {
+						started = now.Add(-time.Minute)
+					}
+					attempt, err := repo.CreateAttempt(ctx, child, started, childID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+					require.NoError(t, err)
+					status := ir.DAGRunStatus{
+						Root: root, Parent: root, Name: child.Name, DAGRunID: childID, AttemptID: attempt.ID(), Status: tc.target,
+					}
+					if !current {
+						status.Status = ir.Failed
+						status.Nodes = []*ir.Node{{Step: child.Steps[0], Status: ir.NodeFailed}}
+					}
+					if !current || tc.ended {
+						status.FinishedAt = started.Format(time.RFC3339)
+					}
+					require.NoError(t, attempt.Open(ctx))
+					require.NoError(t, attempt.Write(ctx, status))
+					require.NoError(t, attempt.Close(ctx))
+				}
+			}
+			apiServer := &API{
+				dagRunRepository: repo,
+				config: &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{
+					config.PermissionRunDAGs: true,
+				}}},
+			}
+			_, err = apiServer.RetryDAGRun(ctx, openapiv1.RetryDAGRunRequestObject{
+				Name: root.Name, DagRunId: root.ID,
+				Body: &openapiv1.RetryDAGRunJSONRequestBody{SubDAGRunId: &childID, StepName: &stepName},
+			})
+			var response *Error
+			require.ErrorAs(t, err, &response)
+			require.Equal(t, tc.code, response.HTTPStatus)
+			require.Contains(t, response.Message, tc.reason)
+		})
+	}
 }

@@ -4970,7 +4970,7 @@ paths:
   /dag-runs/{name}/{dagRunId}/retry:
     post:
       summary: "Retry DAG-run execution"
-      description: "Retries the existing DAG-run by reusing its DAG-run ID rather than creating a new DAG-run. Resets only the selected step or reachable descendants."
+      description: "Retries the existing DAG-run. While the root is running, a request with subDAGRunId and stepName can retry a failed or aborted step in a finished child run."
       operationId: "retryDAGRun"
       tags:
         - "dag-runs"
@@ -5005,10 +5005,13 @@ paths:
                 subDAGRunId:
                   allOf:
                     - $ref: "#/components/schemas/DAGRunId"
-                    - description: "Optional. Persisted child DAG-run containing the step. Requires stepName; the path and dagRunId remain the root DAG-run."
+                    - description: "Optional. Identifies the persisted child DAG-run containing the step to retry. Requires stepName. Use the root DAG-run ID in the URL and in dagRunId."
               not:
                 allOf:
                   - anyOf:
+                      - type: object
+                        required:
+                          - subDAGRunId
                       - type: object
                         required:
                           - includeDownstream
@@ -5033,7 +5036,13 @@ paths:
         "200":
           description: "A successful response"
         "409":
-          description: "Conflict: the DAG-run is ephemeral"
+          description: "The run or step cannot be retried in its current state. The response message explains the conflict."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "504":
+          description: "The owner authorized a live child retry, but scheduling could not be confirmed. Check the child run before retrying again."
           content:
             application/json:
               schema:
@@ -23429,6 +23438,9 @@ components:
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"
+        liveRetryUnsupported:
+          type: boolean
+          description: "True if the step executor cannot be retried while the root DAG-run is running."
         continuous:
           type: boolean
           description: "True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints)."

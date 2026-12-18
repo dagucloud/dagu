@@ -437,10 +437,17 @@ func (r *Runner) taskOptions(
 	req executor.SubWorkflowRequest,
 	extra ...executor.TaskOption,
 ) ([]executor.TaskOption, error) {
+	selector := cloneMap(req.WorkerSelector)
+	if req.RetryPath.Live {
+		if selector == nil {
+			selector = make(map[string]string, 1)
+		}
+		selector[dispatch.LiveRetryWorkerLabel] = "true"
+	}
 	options := []executor.TaskOption{
 		executor.WithRootDagRun(req.RootDAGRun),
 		executor.WithParentDagRun(req.ParentDAGRun),
-		executor.WithWorkerSelector(cloneMap(req.WorkerSelector)),
+		executor.WithWorkerSelector(selector),
 		executor.WithSkills(childSkills(req)),
 	}
 	if req.TargetWorkerID != "" {
@@ -469,7 +476,7 @@ func (r *Runner) taskOptions(
 	if req.ExternalStepRetry {
 		options = append(options, executor.WithExternalStepRetry(true))
 	}
-	if len(req.RetryPath.Hops) > 0 {
+	if req.RetryPath.Live || len(req.RetryPath.Hops) > 0 {
 		options = append(options, executor.WithRetryPath(req.RetryPath))
 	}
 	if req.ProfileName != "" {

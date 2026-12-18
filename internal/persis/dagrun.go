@@ -278,6 +278,7 @@ type ArtifactPruneResult struct {
 
 // DAGRunRepositoryOptions configures application-level DAG-run behavior.
 type DAGRunRepositoryOptions struct {
+	LiveRetries       Collection
 	LatestStatusToday bool
 	Location          *time.Location
 	Now               func() time.Time

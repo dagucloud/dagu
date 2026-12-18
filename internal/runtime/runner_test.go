@@ -4380,6 +4380,44 @@ func TestRunner_RetryPolicyDefaults(t *testing.T) {
 	assert.Equal(t, 1, node.State().RetryCount)
 }
 
+func TestStepRetryPreservedAbort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		live      bool
+		tolerated bool
+		want      ir.Status
+	}{
+		{name: "live", live: true, want: ir.Failed},
+		{name: "live with tolerated failure", live: true, tolerated: true, want: ir.Failed},
+		{name: "completed run", want: ir.Succeeded},
+		{name: "completed run with tolerated failure", tolerated: true, want: ir.PartiallySucceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work, other := successStep("work"), successStep("other")
+			dag := &ir.DAG{Steps: []ir.Step{work, other}}
+			nodes := []*runtime.Node{
+				runtime.NodeWithData(runtime.NodeData{Step: work, State: runtime.NodeState{Status: ir.NodeFailed}}),
+				runtime.NodeWithData(runtime.NodeData{Step: other, State: runtime.NodeState{Status: ir.NodeAborted}}),
+			}
+			if tc.tolerated {
+				step := failStep("tolerated")
+				step.ContinueOn.Failure = true
+				dag.Steps = append(dag.Steps, step)
+				nodes = append(nodes, runtime.NodeWithData(runtime.NodeData{Step: step, State: runtime.NodeState{Status: ir.NodeFailed}}))
+			}
+			plan, err := runtime.CreateStepRetryPlanWithOptions(dag, nodes, work.Name, runtime.StepRetryPlanOptions{PreserveFailures: tc.live})
+			require.NoError(t, err)
+			result := planHelper{testHelper: setupRunner(t), Plan: plan, steps: dag.Steps}.assertRun(t, tc.want)
+			result.assertNodeStatus(t, work.Name, ir.NodeSucceeded)
+			result.assertNodeStatus(t, other.Name, ir.NodeAborted)
+			if tc.live {
+				require.ErrorContains(t, result.Error, `step "other" aborted`)
+			}
+		})
+	}
+}
+
 func TestRunner_StepRetryExecution(t *testing.T) {
 	t.Parallel()
 

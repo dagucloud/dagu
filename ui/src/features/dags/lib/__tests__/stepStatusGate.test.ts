@@ -98,7 +98,25 @@ describe('canRetryStep', () => {
     ['aborted run', Status.Aborted, plain, true, false, true, false],
     ['run not started', Status.NotStarted, plain, true, false, true, false],
     ['running run', Status.Running, plain, true, false, true, true],
-    ['root run running', Status.Success, plain, true, true, true, true],
+    ['successful child step', Status.Success, plain, true, true, true, true],
+    [
+      'failed child step',
+      Status.Failed,
+      node(NodeStatus.Failed),
+      true,
+      true,
+      true,
+      false,
+    ],
+    [
+      'running child',
+      Status.Running,
+      node(NodeStatus.Failed),
+      true,
+      true,
+      true,
+      true,
+    ],
     ['waiting run', Status.Waiting, plain, true, false, false, true],
     ['queued run', Status.Queued, plain, true, false, false, true],
     ['human task step', Status.Success, humanTask, true, false, false, true],
@@ -123,10 +141,14 @@ describe('canRetryStep', () => {
     ['no runDags permission', Status.Success, plain, false, false, false, true],
     ['no run', null, plain, true, false, false, true],
   ])('%s', (_, status, n, runDags, rootRunning, ok, disabled) => {
-    const gate = canRetryStep(status === null ? null : { status }, n, {
-      runDags,
-      rootRunning,
-    });
+    const gate = canRetryStep(
+      status === null ? null : { status, finishedAt: '2026-10-01T00:01:00Z' },
+      n,
+      {
+        runDags,
+        rootRunning,
+      }
+    );
     expect(gate.ok).toBe(ok);
     expect(gate.disabled).toBe(disabled);
     if (disabled) {
@@ -134,6 +156,28 @@ describe('canRetryStep', () => {
     } else {
       expect(gate.reason).toBeUndefined();
     }
+  });
+
+  it.each([
+    [undefined, node(NodeStatus.Failed)],
+    [
+      '2026-10-01T00:01:00Z',
+      { ...node(NodeStatus.Failed), liveRetryUnsupported: true },
+    ],
+    [
+      '2026-10-01T00:01:00Z',
+      {
+        ...node(NodeStatus.Failed),
+        step: { name: 'agent', executorConfig: { type: 'agent' } },
+      },
+    ],
+  ])('requires a finished child and a supported executor', (finishedAt, n) => {
+    expect(
+      canRetryStep({ status: Status.Failed, finishedAt }, n, {
+        runDags: true,
+        rootRunning: true,
+      })
+    ).toMatchObject({ ok: true, disabled: true });
   });
 
   it('disables the step retry of a run that cannot be retried', () => {
@@ -146,12 +190,24 @@ describe('canRetryStep', () => {
     expect(gate.reason).toContain('cannot be retried');
   });
 
+  it('disables a child step retry when the root cannot be retried', () => {
+    const gate = canRetryStep(
+      { status: Status.Failed, finishedAt: '2026-10-01T00:01:00Z' },
+      node(NodeStatus.Failed),
+      { runDags: true, rootRunning: true, rootRetryDisabled: true }
+    );
+    expect(gate.disabled).toBe(true);
+    expect(gate.reason).toContain('cannot be retried');
+  });
+
   it('gives the root run reason the step table shows', () => {
     expect(
       canRetryStep({ status: Status.Success }, plain, {
         runDags: true,
         rootRunning: true,
       }).reason
-    ).toBe('Retry unavailable while the root DAG run is running.');
+    ).toBe(
+      'Only failed or aborted steps in finished child runs can be retried while the root runs.'
+    );
   });
 });

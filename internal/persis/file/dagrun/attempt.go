@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -803,13 +804,44 @@ func (att *Attempt) Abort(ctx context.Context) error {
 	if _, err := os.Stat(cancelFile); err == nil {
 		return nil
 	}
-	if err := fileutil.WriteFileAtomic(cancelFile, []byte{}, 0600); err != nil {
+	held, unlock, err := att.LockCancellation(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := os.Stat(cancelFile); err == nil {
+		return nil
+	}
+	if err := fileutil.WriteFileAtomicChecked(cancelFile, nil, 0600, false, held); err != nil {
 		return fmt.Errorf("failed to create cancel request file: %w", err)
 	}
 	logger.Info(ctx, "Cancel request created for attempt",
 		tag.AttemptID(att.id),
 		tag.File(cancelFile))
 	return nil
+}
+
+// LockCancellation serializes cancellation and live retry authorization.
+func (att *Attempt) LockCancellation(ctx context.Context) (held func() error, unlock func(), err error) {
+	dir := filepath.Dir(att.file)
+	if _, err := os.Stat(dir); err != nil {
+		return nil, nil, err
+	}
+	// Create only the lock target, never the run if removal won the race.
+	lockDir := filepath.Join(filepath.Dir(dir), ".cancel-lock")
+	if err := os.Mkdir(lockDir, 0750); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, nil, err
+	}
+	lock := dirlock.New(lockDir, &dirlock.LockOptions{RequireExistingDir: true})
+	if err := lock.Lock(ctx); err != nil {
+		return nil, nil, err
+	}
+	return func() error {
+		if !lock.IsHeldByMe() {
+			return dirlock.ErrLockNotHeld
+		}
+		return ctx.Err()
+	}, func() { _ = lock.Unlock() }, nil
 }
 
 // IsAborting checks if a cancel request has been made for this attempt.

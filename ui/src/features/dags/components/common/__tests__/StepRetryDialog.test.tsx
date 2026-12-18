@@ -9,6 +9,7 @@ import type { components } from '@/api/v1/schema';
 import { Status, StatusLabel } from '@/api/v1/schema';
 import { ToastProvider } from '@/components/ui/simple-toast';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
+import { RequestTimeoutError } from '@/lib/requestTimeout';
 import { DAGContext } from '../../../contexts/DAGContext';
 import { StepRetryDialog } from '../StepRetryDialog';
 
@@ -219,17 +220,22 @@ describe('StepRetryDialog', () => {
     });
   });
 
-  it('keeps the dialog open with the error inline when the API rejects', async () => {
+  it('keeps the dialog open with the live retry conflict inline', async () => {
     postMock.mockResolvedValueOnce({
-      error: { message: 'The DAG run cannot be retried' },
+      error: {
+        message: 'The child DAG-run must be finished before retrying a step',
+      },
+      response: { status: 409 },
     });
-    const { user, refresh } = renderDialog();
+    const { user, refresh } = renderDialog({ dagRun: childRun });
     const dialog = await openDialog(user);
 
     await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
 
     expect(
-      await within(dialog).findByText('The DAG run cannot be retried')
+      await within(dialog).findByText(
+        'The child DAG-run must be finished before retrying a step'
+      )
     ).toBeVisible();
     expect(screen.getByRole('dialog')).toBeVisible();
     expect(refresh).not.toHaveBeenCalled();
@@ -264,6 +270,19 @@ describe('StepRetryDialog', () => {
       within(dialog).getByRole('radio', { name: /This step only/ })
     ).toBeChecked();
     expect(within(dialog).queryByText('Rejected')).not.toBeInTheDocument();
+  });
+
+  it('warns about an uncertain child retry when the client times out', async () => {
+    postMock.mockRejectedValueOnce(new RequestTimeoutError(30_000));
+    const { user, refresh } = renderDialog({ dagRun: childRun });
+    const dialog = await openDialog(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+
+    expect(
+      await screen.findByText(/check the child run before retrying/i)
+    ).toBeVisible();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(postMock).toHaveBeenCalledTimes(1);
   });
 
   it('calls onRetried in place of the DAG refresh', async () => {

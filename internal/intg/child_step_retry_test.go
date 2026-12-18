@@ -5,11 +5,15 @@ package intg_test
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -113,15 +117,20 @@ func TestChildStepRetryReExecutesTargetedChildRun(t *testing.T) {
         - CODE: "1"
 ---
 name: child_step_retry
+type: graph
 params:
   - CODE: "0"
 steps:
   - name: work
     run: |
-%s
+%[1]s
     with:
-      shell: %s
-`, indentCommandBlock(work, 6), test.ForOS("sh", "powershell")))
+      shell: %[2]s
+  - name: independent
+    run: %[3]q
+    with:
+      shell: %[2]s
+`, indentCommandBlock(work, 6), test.ForOS("sh", "powershell"), test.ForOS("exit ${CODE}", "exit $env:CODE")))
 
 	dagAgent := dag.Agent()
 	dagAgent.RunError(t)
@@ -173,6 +182,15 @@ steps:
 	require.Equal(t, ir.Succeeded, targetStatus)
 	require.NotEqual(t, targetAttempt, retriedTargetAttempt, "targeted child DAG run was not re-executed")
 
+	// Ordinary targeted retries keep their existing outcome semantics.
+	targetHistory, err := th.DAGRunRepository.FindSubAttempt(th.Context, rootRef, target)
+	require.NoError(t, err)
+	child, err := targetHistory.ReadStatus(th.Context)
+	require.NoError(t, err)
+	preserved, err := child.NodeByName("independent")
+	require.NoError(t, err)
+	require.Equal(t, ir.NodeFailed, preserved.Status)
+
 	_, retriedSiblingAttempt := readChildRun(t, th, rootRef, sibling)
 	require.Equal(t, siblingAttempt, retriedSiblingAttempt, "sibling child DAG run was re-executed instead of reused")
 }
@@ -185,4 +203,200 @@ func readChildRun(t *testing.T, th test.Helper, root ir.DAGRunRef, runID string)
 	status, err := attempt.ReadStatus(th.Context)
 	require.NoError(t, err)
 	return status.Status, attempt.ID()
+}
+
+// A retry can reopen a completed fan-out while another root branch runs.
+func TestLiveChildStepRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell commands")
+	}
+	for _, scenario := range []struct {
+		name, independent string
+		leaf              bool
+		status            ir.Status
+		join              ir.NodeStatus
+		handler           string
+	}{
+		{"recovered", "", false, ir.Succeeded, ir.NodeSucceeded, "recovered"},
+		{"preserved failure", "", false, ir.Failed, ir.NodeAborted, "failed"},
+		{"allowed failure", "    continue_on:\n      failure: true\n", false, ir.PartiallySucceeded, ir.NodeSucceeded, "recovered"},
+		{"leaf failure", "", true, ir.Failed, ir.NodeAborted, "failed"},
+		{"leaf allowed failure", "    continue_on:\n      failure: true\n", true, ir.PartiallySucceeded, ir.NodeSucceeded, "recovered"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			testLiveChildStepRetry(t, scenario.name != "recovered", scenario.independent, scenario.leaf, scenario.status, scenario.join, scenario.handler)
+		})
+	}
+}
+
+func testLiveChildStepRetry(t *testing.T, independentFailure bool, continueOn string, leafFailure bool, expected ir.Status, expectedJoin ir.NodeStatus, expectedHandler string) {
+	t.Helper()
+	server := test.SetupServer(t)
+	dir := t.TempDir()
+	retry := filepath.Join(dir, "retry")
+	release := filepath.Join(dir, "release")
+	handlers := test.PosixQuote(filepath.Join(dir, "handlers"))
+	independent := ""
+	if independentFailure {
+		independent = "  - id: independent\n    run: '[ \"${params.ITEM}\" != fail ]'\n" + continueOn
+	}
+	stageExtra, leafExtra := independent, ""
+	if leafFailure {
+		stageExtra, leafExtra = "", independent
+	}
+	const name = "live-child-retry"
+	spec := fmt.Sprintf(`type: graph
+handler_on:
+  exit:
+    run: echo exit >> %[1]s
+  success:
+    run: echo recovered >> %[1]s
+  failure:
+    run: echo failed >> %[1]s
+steps:
+  - id: fanout
+    action: dag.run
+    with:
+      dag: stage
+    parallel:
+      items:
+        - ITEM: fail
+        - ITEM: pass
+  - id: hold
+    run: |
+      while [ ! -f %[2]s ]; do sleep 0.1; done
+  - id: join
+    depends: [fanout, hold]
+    run: echo joined
+---
+name: stage
+type: graph
+params:
+  - ITEM: pass
+steps:
+  - id: invoke
+    action: dag.run
+    with:
+      dag: child
+      params: "ITEM=${params.ITEM}"
+  - id: complete
+    depends: [invoke]
+    run: echo child recovered
+%[3]s---
+name: child
+type: graph
+params:
+  - ITEM: pass
+steps:
+  - id: work
+    run: |
+      [ "${params.ITEM}" != fail ] || [ -f %[4]s ]
+%[5]s`, handlers, test.PosixQuote(release), stageExtra, test.PosixQuote(retry), leafExtra)
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: name, Spec: &spec,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+	var started api.ExecuteDAG200JSONResponse
+	server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+	root := ir.NewDAGRunRef(name, started.DagRunId)
+	ctx := server.Context
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
+
+	var stage, sibling, rootAttempt string
+	require.Eventually(t, func() bool {
+		attempt, err := server.DAGRunRepository.FindAttempt(ctx, root)
+		if err != nil {
+			return false
+		}
+		status, err := attempt.ReadStatus(ctx)
+		if err != nil || status == nil || status.Status != ir.Running {
+			return false
+		}
+		fanout, err := status.NodeByName("fanout")
+		if err != nil || fanout.Status != ir.NodeFailed || len(fanout.SubRuns) != 2 {
+			return false
+		}
+		rootAttempt = attempt.ID()
+		for _, child := range fanout.SubRuns {
+			state, _ := readChildRun(t, server.Helper, root, child.DAGRunID)
+			switch state {
+			case ir.Failed:
+				stage = child.DAGRunID
+			case ir.Succeeded:
+				sibling = child.DAGRunID
+			case ir.NotStarted, ir.Running, ir.Aborted, ir.Queued, ir.PartiallySucceeded, ir.Waiting, ir.Rejected:
+				continue
+			}
+		}
+		return stage != "" && sibling != ""
+	}, 15*time.Second, 50*time.Millisecond)
+	stageAttempt, err := server.DAGRunRepository.FindSubAttempt(ctx, root, stage)
+	require.NoError(t, err)
+	stageStatus, err := stageAttempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	invoke, err := stageStatus.NodeByName("invoke")
+	require.NoError(t, err)
+	require.Len(t, invoke.SubRuns, 1)
+	target := invoke.SubRuns[0].DAGRunID
+	_, targetAttempt := readChildRun(t, server.Helper, root, target)
+	_, siblingAttempt := readChildRun(t, server.Helper, root, sibling)
+
+	require.NoError(t, os.WriteFile(retry, nil, 0o600))
+	server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", root.Name, root.ID), map[string]string{
+		"dagRunId":    root.ID,
+		"subDAGRunId": target,
+		"stepName":    "work",
+	}).ExpectStatus(http.StatusOK).Send(t)
+
+	require.NoError(t, os.WriteFile(release, nil, 0o600))
+	waitForAPIRunStatus(t, server, root.Name, root.ID, []ir.Status{expected}, intgTestTimeout(15*time.Second), false)
+	attempt, err := server.DAGRunRepository.FindAttempt(ctx, root)
+	require.NoError(t, err)
+	var status *ir.DAGRunStatus
+	require.Eventually(t, func() bool {
+		var err error
+		status, err = attempt.ReadStatus(ctx)
+		return err == nil && status != nil && status.FinishedAt != ""
+	}, intgTestTimeout(10*time.Second), 50*time.Millisecond)
+	require.Equal(t, rootAttempt, status.AttemptID)
+	handled, err := os.ReadFile(filepath.Join(dir, "handlers"))
+	require.NoError(t, err)
+	require.Equal(t, []string{expectedHandler, "exit"}, strings.Fields(string(handled)))
+
+	join, err := status.NodeByName("join")
+	require.NoError(t, err)
+	require.Equal(t, expectedJoin, join.Status)
+	state, latest := readChildRun(t, server.Helper, root, target)
+	expectedLeaf, expectedComplete := ir.Succeeded, ir.NodeSucceeded
+	if leafFailure {
+		expectedLeaf = expected
+		if expected == ir.Failed {
+			expectedComplete = ir.NodeAborted
+		}
+	}
+	require.Equal(t, expectedLeaf, state)
+	require.NotEqual(t, targetAttempt, latest)
+	_, latest = readChildRun(t, server.Helper, root, sibling)
+	require.Equal(t, siblingAttempt, latest)
+	newStageAttempt, err := server.DAGRunRepository.FindSubAttempt(ctx, root, stage)
+	require.NoError(t, err)
+	require.NotEqual(t, stageAttempt.ID(), newStageAttempt.ID())
+	newStage, err := newStageAttempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	complete, err := newStage.NodeByName("complete")
+	require.NoError(t, err)
+	require.Equal(t, expectedComplete, complete.Status)
+	require.Equal(t, expected, newStage.Status)
+	if independentFailure {
+		run := newStage
+		if leafFailure {
+			leaf, err := server.DAGRunRepository.FindSubAttempt(ctx, root, target)
+			require.NoError(t, err)
+			run, err = leaf.ReadStatus(ctx)
+			require.NoError(t, err)
+		}
+		node, err := run.NodeByName("independent")
+		require.NoError(t, err)
+		require.Equal(t, ir.NodeFailed, node.Status)
+	}
 }

@@ -45,6 +45,10 @@ type Worker struct {
 	labels         map[string]string
 	labelErr       error
 	cfg            *config.Config
+
+	liveRetryRegistry dagrun.LiveRetryRegistry
+	liveRetryOffers   sync.Map
+
 	// host names the machine the worker runs on; empty when unknown.
 	host string
 	// machine samples that machine for heartbeats; nil sends no sample.
@@ -880,7 +884,8 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 	}
 
 	// Execute the task with cancellable context
-	return t.handler.Handle(taskCtx, task)
+	taskCtx = dagrun.WithLiveRetryRegistry(taskCtx, &t.worker.liveRetryRegistry)
+	return t.handler.Handle(dagrun.WithLiveRetryCarrier(taskCtx, attemptKey), task)
 }
 
 func (w *Worker) validateClaimedTask(ctx context.Context, owner serviceregistry.HostInfo, task *coordinatorv1.RunningTask) (bool, error) {
@@ -893,6 +898,7 @@ func (w *Worker) validateClaimedTask(ctx context.Context, owner serviceregistry.
 		WorkerId:           w.id,
 		OwnerCoordinatorId: owner.ID,
 		RunningTasks:       []*coordinatorv1.RunningTask{task},
+		LiveRetryWithLeaf:  true,
 	})
 	cancel()
 	if err != nil {
@@ -1012,6 +1018,7 @@ func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 			WorkerId:           w.id,
 			OwnerCoordinatorId: group.owner.ID,
 			RunningTasks:       group.tasks,
+			LiveRetryWithLeaf:  true,
 		})
 		cancel()
 
@@ -1024,6 +1031,7 @@ func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 		if resp != nil && len(resp.CancelledRuns) > 0 {
 			w.processCancellations(ctx, resp.CancelledRuns, cancelByCoordinator)
 		}
+		w.processLiveRetries(ctx, resp.GetLiveRetries())
 	}
 }
 
@@ -1099,6 +1107,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 		Environment:         coordinator.ProcessEnvironment(),
 		Projects:            w.projectsEnabled(),
+		LiveRetryWithLeaf:   true,
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)
@@ -1111,6 +1120,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		w.processCancellations(ctx, resp.CancelledRuns, cancelByCoordinator)
 	}
 
+	w.processLiveRetries(ctx, resp.GetLiveRetries())
 	return nil
 }
 

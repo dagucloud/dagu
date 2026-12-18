@@ -5,6 +5,7 @@ package persis
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"path/filepath"
 	"sync"
@@ -108,6 +109,14 @@ func (a *eventingAttempt) Dir() string {
 		return p.Dir()
 	}
 	return ""
+}
+
+func (a *eventingAttempt) LockCancellation(ctx context.Context) (func() error, func(), error) {
+	locker, ok := a.Attempt.(dagrun.CancellationLocker)
+	if !ok {
+		return nil, nil, errors.New("run store cannot lock live retry authorization")
+	}
+	return locker.LockCancellation(ctx)
 }
 
 func (a *eventingAttempt) SetDAG(dag *ir.DAG) {

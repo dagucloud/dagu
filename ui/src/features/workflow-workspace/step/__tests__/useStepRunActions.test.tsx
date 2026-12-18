@@ -1008,6 +1008,7 @@ describe('useStepRunActions on a sub-run', () => {
     rootDAGRunId: 'run-1',
     status: Status.Failed,
     statusLabel: StatusLabel.failed,
+    finishedAt: '2026-10-01T00:01:00Z',
     autoRetryCount: 0,
     nodes: [
       node('load', {
@@ -1061,6 +1062,41 @@ describe('useStepRunActions on a sub-run', () => {
         body: { dagRunId: 'run-1', stepName: 'load', subDAGRunId: 'c-1' },
       })
     );
+  });
+
+  it('follows the accepted live retry from the failed child attempt', async () => {
+    const onChanged = vi.fn();
+    probeSubRun = { holder: { ...subRun, attemptId: 'failed' }, onChanged };
+    renderActions(runValue(details(Status.Running)));
+
+    act(() => actions.retryStep('load'));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith('failed'));
+  });
+
+  it('disables unsupported live child retries before opening the dialog', () => {
+    probeSubRun = {
+      holder: {
+        ...subRun,
+        nodes: [
+          node('load', {
+            status: NodeStatus.Failed,
+            liveRetryUnsupported: true,
+          }),
+        ],
+      },
+    };
+    renderActions(runValue(details(Status.Running)));
+
+    expect(actions.can('load')).toMatchObject({
+      retry: true,
+      retryDisabled: true,
+      reason:
+        'This step does not support retry while the root DAG run is running.',
+    });
+    act(() => actions.retryStep('load'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   // The lifecycle handlers of a child run are its steps, as on the root run.

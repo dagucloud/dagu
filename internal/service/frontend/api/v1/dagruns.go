@@ -3459,7 +3459,8 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	if err := rejectEphemeralRun(prevStatus, "retried"); err != nil {
 		return retryDAGRunResult{}, err
 	}
-	if prevStatus.Status.IsActive() {
+	liveChildRetry := prevStatus.Status == ir.Running && subDAGRunID != ""
+	if prevStatus.Status.IsActive() && !liveChildRetry {
 		message := fmt.Sprintf("DAG-run %s is active and cannot be retried", prevStatus.DAGRun())
 		if prevStatus.Status == ir.Waiting {
 			message = fmt.Sprintf("DAG-run %s is waiting and cannot be retried", prevStatus.DAGRun())
@@ -3481,17 +3482,14 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	var retryPath dagrun.RetryPath
 	retryValidationStatus := prevStatus
 	if subDAGRunID != "" {
-		var targetStatus *ir.DAGRunStatus
-		retryPath, targetStatus, err = a.dagRunRepository.ResolveRetryPath(
-			ctx,
-			ir.NewDAGRunRef(dagName, sourceDagRunID),
-			subDAGRunID,
-			stepName,
-		)
+		resolvePath := a.dagRunRepository.ResolveRetryPath
+		if liveChildRetry {
+			resolvePath = a.dagRunRepository.ResolveLiveRetryPath
+		}
+		retryPath, retryValidationStatus, err = resolvePath(ctx, ir.NewDAGRunRef(dagName, sourceDagRunID), subDAGRunID, stepName)
 		if err != nil {
 			return retryDAGRunResult{}, retryPathRequestError(err)
 		}
-		retryValidationStatus = targetStatus
 		auditStepName = retryPath.Step
 		stepName = retryPath.RootStep()
 	}
@@ -3501,6 +3499,29 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 			Code:       api.ErrorCodeConflict,
 			Message:    err.Error(),
 		}
+	}
+	if liveChildRetry {
+		if err := a.retryLiveChild(ctx, prevStatus, retryPath, retryValidationStatus, includeDownstream, bypassPreconditions); !errors.Is(err, errLiveRetryRootFinished) {
+			return retryDAGRunResult{}, err
+		}
+		latest, err := a.dagRunRepository.FindAttempt(ctx, prevStatus.DAGRun())
+		if err != nil {
+			return retryDAGRunResult{}, err
+		}
+		updated, err := latest.ReadStatus(ctx)
+		if err != nil {
+			return retryDAGRunResult{}, err
+		}
+		if updated == nil || updated.AttemptID != prevStatus.AttemptID || !updated.Status.IsTerminal() || updated.Status == ir.Aborted || updated.FinishedAt == "" {
+			return retryDAGRunResult{}, liveRetryConflict(dagrun.LiveRetryOwnerGone)
+		}
+		if err := queue.CheckRetryable(updated); err != nil {
+			return retryDAGRunResult{}, retryDisabledError(err)
+		}
+		if err := a.checkLiveRetryTarget(ctx, updated.DAGRun(), subDAGRunID, retryValidationStatus.AttemptID); err != nil {
+			return retryDAGRunResult{}, err
+		}
+		prevStatus = updated
 	}
 	profileName, err := a.inheritedRunProfileName(ctx, prevStatus.ProfileName)
 	if err != nil {

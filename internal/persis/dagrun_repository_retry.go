@@ -36,6 +36,27 @@ func (r *DAGRunRepository) ResolveRetryPath(
 	targetRunID string,
 	stepName string,
 ) (dagrun.RetryPath, *ir.DAGRunStatus, error) {
+	return r.resolveRetryPath(ctx, root, targetRunID, stepName, false)
+}
+
+// ResolveLiveRetryPath checks that the target has finished before looking up
+// the step in the same status snapshot.
+func (r *DAGRunRepository) ResolveLiveRetryPath(
+	ctx context.Context,
+	root ir.DAGRunRef,
+	targetRunID string,
+	stepName string,
+) (dagrun.RetryPath, *ir.DAGRunStatus, error) {
+	return r.resolveRetryPath(ctx, root, targetRunID, stepName, true)
+}
+
+func (r *DAGRunRepository) resolveRetryPath(
+	ctx context.Context,
+	root ir.DAGRunRef,
+	targetRunID string,
+	stepName string,
+	live bool,
+) (dagrun.RetryPath, *ir.DAGRunStatus, error) {
 	if r == nil {
 		return dagrun.RetryPath{}, nil, errors.New("retry path: DAG-run repository is not configured")
 	}
@@ -62,6 +83,14 @@ func (r *DAGRunRepository) ResolveRetryPath(
 	targetStatus, err := readRetryStatus(ctx, targetAttempt)
 	if err != nil {
 		return dagrun.RetryPath{}, nil, fmt.Errorf("read child DAG run %s: %w", targetRunID, err)
+	}
+	if live && (!targetStatus.Status.IsTerminal() || targetStatus.FinishedAt == "") {
+		return dagrun.RetryPath{}, nil, fmt.Errorf(
+			"%w: child DAG-run %s has not finished (%s)",
+			dagrun.ErrInvalidRetryPath,
+			targetStatus.DAGRun(),
+			targetStatus.Status,
+		)
 	}
 
 	targetNode, err := targetStatus.NodeByName(stepName)

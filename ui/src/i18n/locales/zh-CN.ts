@@ -1874,8 +1874,14 @@ export const baseChinese = {
   'Retry this step?': '重试此步骤？',
   'Retry unavailable while the DAG run is running.':
     'DAG 运行正在运行，无法重试。',
-  'Retry unavailable while the root DAG run is running.':
-    '顶层 DAG 运行正在运行，无法重试。',
+  'Scheduling could not be confirmed. Check the child run before retrying again.':
+    '无法确认是否已调度。请先检查子运行的状态，再决定是否重试。',
+  'This step does not support retry while the root DAG run is running.':
+    '根 DAG 运行期间无法重试此步骤。',
+  'Retry this step inside the running root DAG run.':
+    '在正在运行的根 DAG 中重试此步骤。',
+  'Only failed or aborted steps in finished child runs can be retried while the root runs.':
+    '根 DAG 运行期间，只能重试已结束的子运行中失败或中止的步骤。',
   'Retrying...': '正在重试...',
   'Reuse previous output': '重用上次输出',
   Revert: '还原',

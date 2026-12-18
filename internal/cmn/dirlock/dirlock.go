@@ -75,6 +75,10 @@ type LockOptions struct {
 	// RetryInterval for lock acquisition attempts (default: 50ms)
 	RetryInterval time.Duration
 
+	// RequireExistingDir makes acquisition fail rather than recreate a
+	// missing target directory, including on retries after contention.
+	RequireExistingDir bool
+
 	// OnWait is called once when Lock transitions into retry/wait mode after
 	// encountering a lock conflict.
 	OnWait func()
@@ -618,8 +622,10 @@ func containsEntry(entries []os.DirEntry, name string) bool {
 // into it. Creating the directory is exclusive, as in older releases, so a new
 // lock never replaces another one. start is when the acquisition began.
 func (l *dirLock) createLock(start time.Time) error {
-	if err := fileutil.MkdirAll(l.targetDir, 0750); err != nil {
-		return fmt.Errorf("failed to create target directory: %w", err)
+	if !l.opts.RequireExistingDir {
+		if err := fileutil.MkdirAll(l.targetDir, 0750); err != nil {
+			return fmt.Errorf("failed to create target directory: %w", err)
+		}
 	}
 	if err := os.Mkdir(l.lockPath, 0700); err != nil {
 		if os.IsExist(err) || fileutil.IsTransientFileError(err) {

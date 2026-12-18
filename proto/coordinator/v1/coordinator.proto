@@ -31,6 +31,8 @@ service CoordinatorService {
   // RunHeartbeat is called by workers to refresh leases for tasks owned by a
   // specific coordinator instance.
   rpc RunHeartbeat (RunHeartbeatRequest) returns (RunHeartbeatResponse);
+  // TransitionLiveRetry claims an offered retry or records the owner's decision.
+  rpc TransitionLiveRetry (TransitionLiveRetryRequest) returns (TransitionLiveRetryResponse);
 
   // ReportStatus is called by workers to push DAG run status updates.
   rpc ReportStatus (ReportStatusRequest) returns (ReportStatusResponse);
@@ -169,6 +171,9 @@ message PollRequest {
   bool projects = 6;
   reserved 7;
   reserved "sandbox_mode";
+  reserved 8;
+  reserved "confirmed_live_retry";
+  bool live_retry_with_leaf = 9;
 }
 
 // Response message for polling a task.
@@ -412,6 +417,11 @@ message HeartbeatRequest {
   bool projects = 10; // As PollRequest.projects
   reserved 11;
   reserved "sandbox_mode";
+  reserved 12;
+  reserved "live_child_retry";
+  reserved 13;
+  reserved "confirmed_live_retry";
+  bool live_retry_with_leaf = 14;
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -451,6 +461,7 @@ message HeartbeatResponse {
   // Workers check this on each heartbeat and cancel matching running tasks.
   repeated CancelledRun cancelled_runs = 1;
   bool projects = 2; // As PollResponse.projects
+  repeated LiveRetryOffer live_retries = 3;
 }
 
 message AckTaskClaimRequest {
@@ -497,10 +508,48 @@ message RunHeartbeatRequest {
   string worker_id = 1;
   string owner_coordinator_id = 2;
   repeated RunningTask running_tasks = 3;
+  reserved 4;
+  reserved "live_child_retry";
+  reserved 5;
+  reserved "confirmed_live_retry";
+  bool live_retry_with_leaf = 6;
 }
 
 message RunHeartbeatResponse {
   repeated CancelledRun cancelled_runs = 1;
+  repeated LiveRetryOffer live_retries = 2;
+}
+
+// A retry available to the process hosting this owner attempt.
+message LiveRetryOffer {
+  string id = 1;
+  // The worker supplies the lease that carries the owner when claiming.
+  string attempt_key = 2;
+  string root_name = 3;
+  string root_run_id = 4;
+  string owner_name = 5;
+  string owner_run_id = 6;
+  string owner_attempt_id = 7;
+}
+
+enum LiveRetryDecision {
+  LIVE_RETRY_DECISION_UNSPECIFIED = 0;
+  LIVE_RETRY_DECISION_CLAIM = 1;
+  LIVE_RETRY_DECISION_ACCEPT = 2;
+  LIVE_RETRY_DECISION_REJECT = 3;
+  LIVE_RETRY_DECISION_CONFIRM = 4;
+}
+
+message TransitionLiveRetryRequest {
+  string worker_id = 1;
+  LiveRetryOffer offer = 2;
+  LiveRetryDecision decision = 3;
+  string reason = 4;
+}
+
+message TransitionLiveRetryResponse {
+  // JSON-encoded live retry record, returned only for a successful claim.
+  bytes request_json = 1;
 }
 
 // Information about a cancelled DAG run.

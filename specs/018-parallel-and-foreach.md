@@ -119,6 +119,34 @@ An item run is one represented child DAG run or enqueue request created by
 
 ### Parallel
 
+#### Retrying child steps while the root runs
+
+In a finished child run, the **Retry step** action can retry a failed or
+aborted step while its root is running. The equivalent API call is
+`POST /dag-runs/{name}/{dagRunId}/retry` with the root run in the URL and
+`dagRunId`, the child ID in `subDAGRunId`, and the step in `stepName`.
+`includeDownstream` and `bypassPreconditions` apply inside the child retry.
+
+The nearest running ancestor schedules the retry. A running `dag.run`
+fan-out retries the selected child within its existing concurrency limit.
+A finished `dag.run` step can reopen when its downstream steps have yet to
+start. The reopened step reuses sibling results and re-evaluates its
+dependents once the selected child finishes. A finished intermediate run on
+the retry path also reopens dependents that were blocked by its prior result.
+The root and the running ancestor keep their attempts and use the final step
+outcomes for their own status and lifecycle handlers.
+
+The retry API returns HTTP 409 with a reason if the child is active, an
+attempt is already pending for that child, the owner is stopping, or a
+downstream step has started. Live retry applies to ordinary `dag.run`
+invocations. Steps with `nodes`, repeating invocations, and agent DAG
+invocations are outside this scope.
+
+Local runners receive requests through the shared run store. Distributed
+workers receive them through their coordinator heartbeats. During a rolling
+upgrade a request can fail if its runner, worker, or coordinator still uses
+an older version.
+
 #### Field Shape
 
 `parallel` is an optional step field.

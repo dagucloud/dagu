@@ -32,7 +32,7 @@ type UseBoundedDAGRunDetailsResult = {
   error: Error | null;
   isLoading: boolean;
   isValidating: boolean;
-  refresh: () => Promise<void>;
+  refresh: (retriedAttemptId?: string) => Promise<void>;
 };
 
 function shouldKeepPolling(run: DAGRunDetails | null): boolean {
@@ -95,6 +95,7 @@ export function useBoundedDAGRunDetails({
   const usePollingFallbackRef = useRef(shouldUsePollingFallback(sseState));
   const inFlightRef = useRef<Promise<void> | null>(null);
   const pendingRef = useRef(false);
+  const retryRef = useRef<{ attemptId: string; until: number } | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
@@ -126,6 +127,16 @@ export function useBoundedDAGRunDetails({
     }
   }, []);
 
+  // The owner may acknowledge scheduling before the new attempt is visible.
+  const needsPoll = useCallback(() => {
+    const run = dataRef.current;
+    const retry = retryRef.current;
+    return (
+      (retry !== null && retry.attemptId === run?.attemptId) ||
+      shouldKeepPolling(run)
+    );
+  }, []);
+
   const schedulePoll = useCallback(
     (runFetch: () => Promise<void>) => {
       clearPollTimer();
@@ -133,7 +144,7 @@ export function useBoundedDAGRunDetails({
         !enabledRef.current ||
         pollIntervalRef.current <= 0 ||
         !usePollingFallbackRef.current ||
-        !shouldKeepPolling(dataRef.current)
+        !needsPoll()
       ) {
         return;
       }
@@ -141,7 +152,7 @@ export function useBoundedDAGRunDetails({
         void runFetch();
       }, pollIntervalRef.current);
     },
-    [clearPollTimer]
+    [clearPollTimer, needsPoll]
   );
 
   const runFetch = useCallback(async (): Promise<void> => {
@@ -195,12 +206,22 @@ export function useBoundedDAGRunDetails({
         shouldContinue = mountedRef.current;
         shouldRunPending = pendingRef.current;
         pendingRef.current = false;
+        // Check the deadline after a read, not when resuming a hidden tab:
+        // the retry may have finished while fallback polling was paused.
+        const retry = retryRef.current;
+        if (
+          retry &&
+          (retry.attemptId !== dataRef.current?.attemptId ||
+            Date.now() >= retry.until)
+        ) {
+          retryRef.current = null;
+        }
         shouldScheduleNextPoll =
           !shouldRunPending &&
           enabledRef.current &&
           targetRef.current != null &&
           pollIntervalRef.current > 0 &&
-          shouldKeepPolling(dataRef.current);
+          needsPoll();
 
         if (shouldContinue) {
           setIsLoading(false);
@@ -222,10 +243,11 @@ export function useBoundedDAGRunDetails({
 
     inFlightRef.current = promise;
     return promise;
-  }, [schedulePoll]);
+  }, [needsPoll, schedulePoll]);
 
   useEffect(() => {
     dataRef.current = null;
+    retryRef.current = null;
     setData(null);
     setError(null);
     setIsLoading(false);
@@ -269,6 +291,9 @@ export function useBoundedDAGRunDetails({
     abortActiveRequest();
     pendingRef.current = false;
     dataRef.current = liveDetails;
+    if (retryRef.current?.attemptId !== liveDetails.attemptId) {
+      retryRef.current = null;
+    }
     setData(liveDetails);
     setError(null);
     setIsLoading(false);
@@ -281,7 +306,7 @@ export function useBoundedDAGRunDetails({
       target == null ||
       pollIntervalMs <= 0 ||
       !usePollingFallbackRef.current ||
-      !shouldKeepPolling(dataRef.current)
+      !needsPoll()
     ) {
       clearPollTimer();
       return;
@@ -293,6 +318,7 @@ export function useBoundedDAGRunDetails({
   }, [
     clearPollTimer,
     enabled,
+    needsPoll,
     pollIntervalMs,
     requestKey,
     runFetch,
@@ -311,11 +337,20 @@ export function useBoundedDAGRunDetails({
     };
   }, [abortActiveRequest, clearPollTimer]);
 
-  const refresh = useCallback(async (): Promise<void> => {
-    clearPollTimer();
-    pendingRef.current = false;
-    await runFetch();
-  }, [clearPollTimer, runFetch]);
+  const refresh = useCallback(
+    async (retriedAttemptId?: string): Promise<void> => {
+      if (retriedAttemptId && targetRef.current?.subDAGRunId) {
+        retryRef.current = {
+          attemptId: retriedAttemptId,
+          until: Date.now() + 30_000,
+        };
+      }
+      clearPollTimer();
+      pendingRef.current = false;
+      await runFetch();
+    },
+    [clearPollTimer, runFetch]
+  );
 
   return {
     data,

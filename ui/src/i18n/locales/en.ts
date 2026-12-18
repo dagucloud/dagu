@@ -1924,8 +1924,14 @@ export const baseEnglish = {
   'Retry this step?': 'Retry this step?',
   'Retry unavailable while the DAG run is running.':
     'Retry unavailable while the DAG run is running.',
-  'Retry unavailable while the root DAG run is running.':
-    'Retry unavailable while the root DAG run is running.',
+  'Scheduling could not be confirmed. Check the child run before retrying again.':
+    'Scheduling could not be confirmed. Check the child run before retrying again.',
+  'This step does not support retry while the root DAG run is running.':
+    'This step does not support retry while the root DAG run is running.',
+  'Retry this step inside the running root DAG run.':
+    'Retry this step inside the running root DAG run.',
+  'Only failed or aborted steps in finished child runs can be retried while the root runs.':
+    'Only failed or aborted steps in finished child runs can be retried while the root runs.',
   'Retrying...': 'Retrying...',
   'Reuse previous output': 'Reuse previous output',
   Revert: 'Revert',

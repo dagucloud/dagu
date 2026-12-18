@@ -1474,19 +1474,21 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	// durability boundary, so senders are released before the push instead of
 	// after it; waiting would stall every node transition on a round-trip.
 	ackBeforeWrite := a.statusPusher != nil
-	go execWithRecovery(ctx, func() {
+	// Execution setup below derives new contexts while status writers run.
+	statusCtx := ctx
+	go execWithRecovery(statusCtx, func() {
 		defer close(progressDone)
 		for update := range progressCh {
 			node := update.Node
 			if ackBeforeWrite {
 				update.Ack(nil)
 			}
-			status, writeErr := a.recordCurrentStatus(ctx, attempt)
+			status, writeErr := a.recordCurrentStatus(statusCtx, attempt)
 			if !ackBeforeWrite {
 				update.Ack(writeErr)
 			}
-			if err := a.reporter.reportStep(ctx, a.dag, status, node); err != nil {
-				logger.Error(ctx, "Failed to report step", tag.Error(err))
+			if err := a.reporter.reportStep(statusCtx, a.dag, status, node); err != nil {
+				logger.Error(statusCtx, "Failed to report step", tag.Error(err))
 			}
 			// Update progress display if enabled
 			if a.progressDisplay != nil {
@@ -1519,7 +1521,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		case <-snapshot:
 		}
 
-		_, _ = a.recordCurrentStatus(ctx, attempt)
+		_, _ = a.recordCurrentStatus(statusCtx, attempt)
 	})
 
 	// Start the dag-run.
@@ -1536,8 +1538,12 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		)
 	}
 
-	go execWithRecovery(ctx, func() {
-		a.watchCancelRequested(ctx, attempt)
+	inbox := a.localLiveRetryInbox()
+	ctx, unregisterLiveRetry := a.registerLiveRetry(ctx, inbox)
+	defer unregisterLiveRetry()
+	watchCtx := ctx
+	go execWithRecovery(watchCtx, func() {
+		a.watchCancelRequested(watchCtx, attempt, inbox)
 	})
 
 	// Add registry authentication to context for docker executors
@@ -2430,13 +2436,14 @@ func (a *Agent) writeStatusLocally(ctx context.Context, attempt runstate.Attempt
 }
 
 // watchCancelRequested is a goroutine that watches for cancel requests
-func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attempt) {
+func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attempt, inbox *persis.LiveRetryInbox) {
 	interval := cancelRequestPollInterval
 	if a.cancelRequestPoll > 0 {
 		interval = a.cancelRequestPoll
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	registry := dagrun.LiveRetryRegistryFrom(ctx)
 
 	for {
 		select {
@@ -2458,6 +2465,8 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 		case <-ticker.C:
 			if cancelled, _ := attempt.CancelRequested(ctx); cancelled {
 				a.stopChildren(ctx, syscall.SIGTERM, true)
+			} else if inbox != nil && registry != nil {
+				a.pickUpLiveRetries(ctx, inbox, registry)
 			}
 		}
 	}
@@ -3398,9 +3407,12 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	// expand that container's siblings. Downstream expansion applies in the
 	// DAG that contains the selected step (empty remaining retry hops).
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
+	liveChildPath := a.retryPath.Live && len(a.retryPath.Hops) > 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
 		IncludeDownstream:   includeDownstream,
-		BypassPreconditions: a.bypassPreconditions,
+		BypassPreconditions: a.bypassPreconditions && !liveChildPath,
+		LiveChildPath:       liveChildPath,
+		PreserveFailures:    a.retryPath.Live,
 	})
 	if err != nil {
 		return nil, err

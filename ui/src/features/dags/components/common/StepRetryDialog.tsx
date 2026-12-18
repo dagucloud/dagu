@@ -14,8 +14,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
+import { RequestTimeoutError } from '@/lib/requestTimeout';
 import { Play, X } from 'lucide-react';
 import { useContext, useState } from 'react';
 import { components } from '../../../../api/v1/schema';
@@ -50,6 +52,7 @@ export function StepRetryDialog({
   const dagContext = useContext(DAGContext);
   const remoteNode = useRemoteNode();
   const { showToast } = useSimpleToast();
+  const { ts } = useI18n();
   const [includeDownstream, setIncludeDownstream] = useState(false);
   const [bypassPreconditions, setBypassPreconditions] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -109,6 +112,14 @@ export function StepRetryDialog({
         dagContext.refresh();
       }
     } catch (e) {
+      if (isSubDAGRun && e instanceof RequestTimeoutError) {
+        setError(
+          ts(
+            'Scheduling could not be confirmed. Check the child run before retrying again.'
+          )
+        );
+        return;
+      }
       const requestError = e as {
         data?: { message?: string };
         message?: string;

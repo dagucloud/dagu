@@ -21,6 +21,7 @@ import (
 // DAGRunRepository provides application-level access to persisted DAG runs.
 type DAGRunRepository struct {
 	store             DAGRunStore
+	liveRetries       Collection
 	workDirs          dagrun.WorkDirStore
 	latestStatusToday bool
 	location          *time.Location
@@ -48,6 +49,7 @@ func NewDAGRunRepository(store DAGRunStore, workDirs dagrun.WorkDirStore, option
 	}
 	return &DAGRunRepository{
 		store:             store,
+		liveRetries:       options.LiveRetries,
 		workDirs:          workDirs,
 		latestStatusToday: options.LatestStatusToday,
 		location:          location,

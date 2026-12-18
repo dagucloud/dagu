@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -164,10 +165,11 @@ type DispatchTaskStore interface {
 
 // WorkerHeartbeatRecord is the shared presence record for a worker.
 type WorkerHeartbeatRecord struct {
-	WorkerID        string            `json:"workerId"`
-	Labels          map[string]string `json:"labels,omitempty"`
-	Stats           *WorkerStats      `json:"stats,omitempty"`
-	LastHeartbeatAt int64             `json:"lastHeartbeatAt"`
+	LiveRetryWithLeaf bool              `json:"liveRetryWithLeaf,omitempty"`
+	WorkerID          string            `json:"workerId"`
+	Labels            map[string]string `json:"labels,omitempty"`
+	Stats             *WorkerStats      `json:"stats,omitempty"`
+	LastHeartbeatAt   int64             `json:"lastHeartbeatAt"`
 	// Host names the machine the worker runs on; empty when unknown.
 	Host string `json:"host,omitempty"`
 	// Machine is the worker's latest machine sample; nil when the worker
@@ -196,6 +198,11 @@ type WorkerHeartbeatRecord struct {
 	// InviteID is the invite that certificate names.
 	InviteID string `json:"inviteId,omitempty"`
 }
+
+// LiveRetryWorkerLabel is an internal dispatch selector. Its key cannot be
+// declared in workflow selectors or worker labels. Older coordinators cannot
+// match it, so they cannot silently route this task without the capability.
+const LiveRetryWorkerLabel = "@dagu/live-retry-leaf"
 
 // WorkerConnection is how a worker's heartbeat reaches the coordinator.
 type WorkerConnection string
@@ -290,6 +297,13 @@ func WorkerHeartbeatFresh(record WorkerHeartbeatRecord, now time.Time, staleThre
 func WorkerHeartbeatMatches(record WorkerHeartbeatRecord, selector map[string]string, targetWorkerID string) bool {
 	if targetWorkerID != "" && record.WorkerID != targetWorkerID {
 		return false
+	}
+	if _, required := selector[LiveRetryWorkerLabel]; required {
+		if !record.LiveRetryWithLeaf {
+			return false
+		}
+		selector = maps.Clone(selector)
+		delete(selector, LiveRetryWorkerLabel)
 	}
 	return ir.MatchWorkerSelector(record.Labels, selector)
 }
