@@ -13,25 +13,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCollectionWriteFileSyncsCreatedParentDirs(t *testing.T) {
-	baseDir := t.TempDir()
-	col := NewCollection(baseDir)
-
+// The first write to a collection creates its directory, and any missing
+// parents, while taking the record's lock, then the record's own directory.
+// Each new entry must reach stable storage with the record.
+func TestCollectionPutDurable(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "server", "queues")
+	col := NewCollection(root)
 	var synced []string
 	fileutil.OnSyncDirForTest(t, func(path string) error {
-		synced = append(synced, filepath.Clean(path))
+		synced = append(synced, path)
 		return nil
 	})
 
-	rec := &persis.Record{
-		ID:   "queue/my-queue/item-1",
-		Data: []byte(`{"id":"item-1"}`),
-	}
-	require.NoError(t, col.Put(context.Background(), rec))
+	require.NoError(t, col.Put(context.Background(), &persis.Record{
+		ID: "default/item-1", Data: []byte(`{"id":"item-1"}`),
+	}))
 
-	leafDir := filepath.Join(baseDir, "queue", "my-queue")
-	queueDir := filepath.Join(baseDir, "queue")
-	require.Contains(t, synced, leafDir, "WriteFileAtomicChecked must sync leaf directory")
-	require.Contains(t, synced, queueDir, "writeFile must sync newly created queue directory")
-	require.Contains(t, synced, baseDir, "writeFile must sync base directory when queue dir is created")
+	for _, dir := range []string{parent, filepath.Dir(root), root, filepath.Join(root, "default")} {
+		require.Contains(t, synced, dir)
+	}
 }
