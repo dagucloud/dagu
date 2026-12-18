@@ -59,7 +59,6 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		Unsettled:              n.Unsettled,
 		PreconditionResults:    slices.Clone(n.PreconditionResults),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), n.StatusDetails...),
-		ToolProgress:           slices.Clone(n.ToolProgress),
 		Build:                  n.Build,
 		SubRuns:                children,
 		SubRunsRepeated:        childrenRepeated,
