@@ -960,11 +960,12 @@ func TestResultWriter_SortedSetAndStreams(t *testing.T) {
 		err := writer.Write([]goredis.Z{
 			{Member: "alice", Score: 10},
 			{Member: "bob", Score: 20.5},
+			{Member: "line1\nline2", Score: 30},
 		})
 		require.NoError(t, err)
 		require.NoError(t, writer.Flush())
 
-		assert.Equal(t, "alice 10\nbob 20.5\n", buf.String())
+		assert.Equal(t, "alice 10\nbob 20.5\n\"line1\\nline2\" 30\n", buf.String())
 	})
 
 	t.Run("raw stream messages write one json object per line", func(t *testing.T) {
