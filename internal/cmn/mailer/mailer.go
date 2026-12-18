@@ -293,6 +293,8 @@ func (m *Client) prepareSession(ctx context.Context, c *smtp.Client) error {
 	return nil
 }
 
+// negotiateStartTLS greets the server and upgrades the connection with
+// STARTTLS as the security mode requires.
 func (m *Client) negotiateStartTLS(c *smtp.Client) error {
 	if err := c.Hello("localhost"); err != nil {
 		return fmt.Errorf("HELO failed: %w", err)

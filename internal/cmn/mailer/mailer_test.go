@@ -1679,6 +1679,8 @@ func TestSendWithRequiredSTARTTLSRefusesPlainServer(t *testing.T) {
 	assert.Empty(t, server.RecordedRecipients())
 }
 
+// Required STARTTLS also applies without credentials: a server that does not
+// offer it receives no message.
 func TestSendNoAuthStartTLSRefusesPlain(t *testing.T) {
 	t.Parallel()
 
@@ -1698,6 +1700,8 @@ func TestSendNoAuthStartTLSRefusesPlain(t *testing.T) {
 	assert.Empty(t, server.RecordedRecipients())
 }
 
+// Without credentials, required STARTTLS upgrades the connection and checks
+// the certificate pin before the message is sent.
 func TestSendNoAuthStartTLSUpgradesPin(t *testing.T) {
 	t.Parallel()
 
