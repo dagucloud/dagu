@@ -14,6 +14,7 @@ import {
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import { LicenseContext } from '@/contexts/LicenseContext';
 import { ProjectContext } from '@/contexts/ProjectContext';
 import UsersPage from '..';
 import { UserFormModal } from '../UserFormModal';
@@ -367,6 +368,27 @@ describe('UsersPage', () => {
       password: 'password123',
       role: UserRole.admin,
     });
+  });
+
+  // A server whose license has not loaded may allow other roles, so the form
+  // waits instead of creating an admin.
+  it('waits for the license before saving', () => {
+    render(
+      <ConfigContext.Provider value={makeConfig([])}>
+        <LicenseContext.Provider value={{ mutate: vi.fn() }}>
+          <AppBarContext.Provider value={appBarValue}>
+            <UserFormModal
+              open
+              onClose={() => undefined}
+              onSuccess={() => undefined}
+            />
+          </AppBarContext.Provider>
+        </LicenseContext.Provider>
+      </ConfigContext.Provider>
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Checking license…');
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
   });
 
   // A user given another role under a license that has since lapsed keeps

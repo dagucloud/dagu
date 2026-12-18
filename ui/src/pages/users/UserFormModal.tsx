@@ -5,7 +5,7 @@ import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useProjects } from '@/contexts/ProjectContext';
-import { useHasFeature } from '@/hooks/useLicense';
+import { useHasFeature, useLicenseState } from '@/hooks/useLicense';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { components, UserAuthProvider, UserRole } from '@/api/v1/schema';
 import {
@@ -99,6 +99,9 @@ export function UserFormModal({
   const appBarContext = useContext(AppBarContext);
   const projects = useProjects();
   const hasRbac = useHasFeature('rbac');
+  const { loading: licenseLoading, error: licenseError } = useLicenseState();
+  // Until the license is known, the form cannot tell which access it may set.
+  const licenseUnknown = licenseLoading || !!licenseError;
   const isEditing = !!user;
   const roleManaged =
     isEditing &&
@@ -297,7 +300,15 @@ export function UserFormModal({
             </div>
           )}
 
-          {!hasRbac ? (
+          {licenseUnknown ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {ts(
+                licenseLoading
+                  ? 'Checking license…'
+                  : 'License status unavailable'
+              )}
+            </p>
+          ) : !hasRbac ? (
             <div className="space-y-1.5">
               <Label className="text-sm">
                 <I18nText text={'Role'} />
@@ -401,7 +412,11 @@ export function UserFormModal({
               <X className="h-4 w-4" />
               <I18nText text={'Cancel'} />
             </Button>
-            <Button type="submit" variant="primary" disabled={isLoading}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={isLoading || licenseUnknown}
+            >
               {isEditing ? (
                 <Check className="h-4 w-4" />
               ) : (
