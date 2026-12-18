@@ -221,6 +221,31 @@ func TestSubstituteCommands_Extended(t *testing.T) {
 			input: "`echo -n hello`",
 			want:  "hello",
 		},
+		{
+			name:  "EscapedBacktickInsideCmd",
+			input: "`echo \\`hi\\``",
+			want:  "`hi`",
+		},
+		{
+			name:  "BackslashBeforeClose",
+			input: "`printf '%s' \\\\`",
+			want:  "\\",
+		},
+		{
+			name:  "EvenBackslashBeforeOpen",
+			input: "\\\\`echo hi`",
+			want:  "\\\\hi",
+		},
+		{
+			name:  "TripleBackslashBeforeOpen",
+			input: "\\\\\\`echo hi\\`",
+			want:  "\\\\\\`echo hi\\`",
+		},
+		{
+			name:  "UnclosedEscaped",
+			input: "`echo hi\\`",
+			want:  "`echo hi\\`",
+		},
 	}
 
 	for _, tt := range tests {
