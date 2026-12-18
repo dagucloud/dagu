@@ -647,6 +647,20 @@ Session updates report progress at most once per second during long turns.
 Client filesystem/terminal callbacks, local ACP adapters in containers, `session/resume`, interactive authentication, and MCP injection are not included. Remote
 steps ignore a DAG-level `container:`. Adapters authenticate beforehand.
 
+### Session close
+
+After a session is opened, ACP executions send `session/close` before the
+transport is torn down when the agent advertises `sessionCapabilities.close`.
+The request is best effort and bounded to two seconds, including a blocked write;
+a request still pending then is ended by transport teardown. It is skipped when
+the step context is already done (Stop, timeout or cancellation) and abandoned if
+the context ends while it is pending; a turn that finished keeps its result either
+way, and no permission is granted once the turn has ended. A failure is reported
+as a warning in the step log and never changes the step result or output; an
+unknown session counts as already closed. Agents without the capability see no
+change. Closing releases active resources only, so a closed session can still
+be loaded where the agent supports `session/load`.
+
 ### Verification
 
 Package tests cover stdio, WSS certificate verification, HTTP cookies and scoped

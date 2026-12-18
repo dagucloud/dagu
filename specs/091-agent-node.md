@@ -3055,3 +3055,10 @@ Each item of this table has a default. The default applies until the owner decid
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
 | A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object`, `properties`, `patternProperties`, `additionalProperties` or `unevaluatedProperties`. A schema with only keywords that restrict an object, such as `required`, is not an object schema. |
 
+## ACP session close
+
+`agent.run` over ACP shares the executor of Spec 067: an opened session is closed
+with `session/close` before transport teardown when the agent advertises
+`sessionCapabilities.close`. The request is bounded and best effort; its failure
+is a step-log warning and does not change the result, the output or fallback.
+A closed session stays loadable where the agent supports `session/load`.
