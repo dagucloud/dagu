@@ -489,7 +489,8 @@ func (s *Service) updateUser(ctx context.Context, id string, input UpdateUserInp
 		effectiveDisabled = disabled
 	}
 
-	if isEnabledAdmin(user) && (!effectiveRole.IsAdmin() || effectiveDisabled) {
+	removesAdmin := isEnabledAdmin(user) && (!effectiveRole.IsAdmin() || effectiveDisabled)
+	if removesAdmin {
 		if err := s.requireOtherAdmin(ctx, id); err != nil {
 			return nil, err
 		}
@@ -497,7 +498,11 @@ func (s *Service) updateUser(ctx context.Context, id string, input UpdateUserInp
 	if err := beforeWrite(); err != nil {
 		return nil, err
 	}
-	return s.store.Patch(ctx, id, patch)
+	updated, err := s.store.Patch(ctx, id, patch)
+	if err == nil && removesAdmin {
+		s.warnIfNoOtherAdmin(ctx, id)
+	}
+	return updated, err
 }
 
 // DeleteUser deletes a user by ID.
@@ -508,7 +513,8 @@ func (s *Service) DeleteUser(ctx context.Context, id string, currentUserID strin
 		return ErrCannotDeleteSelf
 	}
 	return s.userLock.Do(ctx, func(held func() error) error {
-		if _, err := s.store.GetByID(ctx, id); err != nil {
+		user, err := s.store.GetByID(ctx, id)
+		if err != nil {
 			return err
 		}
 		// Every delete needs another enabled admin, not only the delete of an
@@ -520,7 +526,13 @@ func (s *Service) DeleteUser(ctx context.Context, id string, currentUserID strin
 		if err := held(); err != nil {
 			return err
 		}
-		return s.store.Delete(ctx, id)
+		if err := s.store.Delete(ctx, id); err != nil {
+			return err
+		}
+		if isEnabledAdmin(user) {
+			s.warnIfNoOtherAdmin(ctx, id)
+		}
+		return nil
 	})
 }
 
@@ -541,6 +553,15 @@ func (s *Service) requireOtherAdmin(ctx context.Context, id string) error {
 		}
 	}
 	return ErrLastAdmin
+}
+
+// warnIfNoOtherAdmin warns when no enabled admin other than the user with id
+// remains after that user lost the role. A login sync, which does not take
+// the users lock, can demote the admin that the check counted on.
+func (s *Service) warnIfNoOtherAdmin(ctx context.Context, id string) {
+	if errors.Is(s.requireOtherAdmin(ctx, id), ErrLastAdmin) {
+		slog.Warn("No enabled admin remains: a login sync removed the admin role from the last enabled admin")
+	}
 }
 
 // ChangePassword changes a user's password after verifying the old password.

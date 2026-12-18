@@ -339,7 +339,8 @@ func (s *UserStore) Update(ctx context.Context, user *auth.User) error {
 	return nil
 }
 
-// Patch atomically applies selected account fields.
+// Patch atomically applies selected account fields. A change that another
+// client writes to the user meanwhile is kept.
 func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) (*auth.User, error) {
 	if id == "" {
 		return nil, auth.ErrInvalidUserID
@@ -348,41 +349,61 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var (
+		user        *auth.User
+		updateIndex func()
+	)
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		var err error
+		user, updateIndex, err = s.patchRecord(ctx, id, patch)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	updateIndex()
+	return user, nil
+}
+
+// patchRecord applies patch to the user's record as read now. It returns
+// [persis.ErrConflict] when the record changed before the write, and the
+// username index update to run once the write stands.
+func (s *UserStore) patchRecord(ctx context.Context, id string, patch auth.UserPatch) (*auth.User, func(), error) {
 	rec, err := s.col.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, persis.ErrNotFound) {
-			return nil, auth.ErrUserNotFound
+			return nil, nil, auth.ErrUserNotFound
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	var stored auth.UserForStorage
 	if err := persis.Decode(rec, &stored); err != nil {
-		return nil, fmt.Errorf("user store: decode for patch: %w", err)
+		return nil, nil, fmt.Errorf("user store: decode for patch: %w", err)
 	}
 	if err := validateTrustedProxyIdentity(stored.AuthProvider, stored.TrustedProxySource, stored.TrustedProxyUser, stored.OIDCIssuer, stored.OIDCSubject); err != nil {
-		return nil, fmt.Errorf("user store: existing user: %w", err)
+		return nil, nil, fmt.Errorf("user store: existing user: %w", err)
 	}
 
 	oldUsername := stored.Username
 	if patch.Username != nil {
 		if *patch.Username == "" {
-			return nil, auth.ErrInvalidUsername
+			return nil, nil, auth.ErrInvalidUsername
 		}
 		stored.Username = *patch.Username
 	}
 	if stored.Username == "" {
-		return nil, auth.ErrInvalidUsername
+		return nil, nil, auth.ErrInvalidUsername
 	}
 	release := func() {}
 	if stored.Username != oldUsername {
 		if existingID, taken := s.byUsername[stored.Username]; taken && existingID != id {
-			return nil, auth.ErrUserAlreadyExists
+			return nil, nil, auth.ErrUserAlreadyExists
 		}
 		if err := s.findStoredConflict(ctx, id, userKeys{username: stored.Username}); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if release, err = s.releaseUsername(ctx, oldUsername, id); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -397,7 +418,7 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 	}
 	if patch.Role != nil || patch.WorkspaceAccess != nil || patch.ProjectGrants != nil {
 		if err := auth.ValidateAccess(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -413,24 +434,25 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 
 	data, err := persis.Encode(&stored)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := s.col.Put(ctx, &persis.Record{
-		ID:        id,
-		Data:      data,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: now,
-	}); err != nil {
-		return nil, err
+	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil, nil, auth.ErrUserNotFound
 	}
-	if stored.Username != oldUsername {
-		release()
-		s.byUsername[stored.Username] = id
+	if err != nil {
+		return nil, nil, err
 	}
-	return stored.ToUser(), nil
+	return stored.ToUser(), func() {
+		if stored.Username != oldUsername {
+			release()
+			s.byUsername[stored.Username] = id
+		}
+	}, nil
 }
 
-// SyncAuthorization updates only externally managed authorization fields.
+// SyncAuthorization updates only externally managed authorization fields. A
+// change that another client writes to the user meanwhile is kept.
 func (s *UserStore) SyncAuthorization(
 	ctx context.Context,
 	id string,
@@ -448,6 +470,28 @@ func (s *UserStore) SyncAuthorization(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var result auth.AuthorizationSyncResult
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		var err error
+		result, err = s.syncAuthorizationRecord(ctx, id, role, workspaceAccess, projectGrants)
+		return err
+	})
+	if err != nil {
+		return auth.AuthorizationSyncResult{}, err
+	}
+	return result, nil
+}
+
+// syncAuthorizationRecord applies the authorization to the user's record as
+// read now. It returns [persis.ErrConflict] when the record changed before
+// the write.
+func (s *UserStore) syncAuthorizationRecord(
+	ctx context.Context,
+	id string,
+	role auth.Role,
+	workspaceAccess *auth.WorkspaceAccess,
+	projectGrants *[]auth.ProjectGrant,
+) (auth.AuthorizationSyncResult, error) {
 	rec, err := s.col.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, persis.ErrNotFound) {
@@ -490,12 +534,11 @@ func (s *UserStore) SyncAuthorization(
 	if err != nil {
 		return auth.AuthorizationSyncResult{}, err
 	}
-	if err := s.col.Put(ctx, &persis.Record{
-		ID:        id,
-		Data:      data,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: stored.UpdatedAt,
-	}); err != nil {
+	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
+	if errors.Is(err, persis.ErrNotFound) {
+		return auth.AuthorizationSyncResult{}, auth.ErrUserNotFound
+	}
+	if err != nil {
 		return auth.AuthorizationSyncResult{}, err
 	}
 	result.User = stored.ToUser()
