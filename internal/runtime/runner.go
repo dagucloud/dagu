@@ -1782,7 +1782,8 @@ func isReady(ctx context.Context, plan *Plan, node *Node) bool {
 	routing := false
 	for _, depID := range plan.Dependencies(node.id) {
 		dep := plan.GetNode(depID)
-		status := dep.State().Status
+		state := dep.State()
+		status := state.Status
 
 		switch status {
 		case ir.NodeSucceeded, ir.NodePartiallySucceeded:
@@ -1816,7 +1817,7 @@ func isReady(ctx context.Context, plan *Plan, node *Node) bool {
 					tag.Step(node.Name()), tag.Dependency(dep.Name()))
 				continue
 			}
-			if len(dep.State().NotRoutedBy) > 0 {
+			if len(state.NotRoutedBy) > 0 {
 				logger.Debug(ctx, "Dependency not routed",
 					tag.Step(node.Name()), tag.Dependency(dep.Name()))
 				routing = true

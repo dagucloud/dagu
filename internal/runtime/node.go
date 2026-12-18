@@ -2046,13 +2046,6 @@ func (e *notRoutedError) Error() string {
 
 func (e *notRoutedError) Unwrap() error { return ErrConditionNotMet }
 
-// markNotRouted skips the node as one that routers did not route.
-func (n *Node) markNotRouted(routers []string) {
-	n.SetStatus(ir.NodeSkipped)
-	n.SetNotRoutedBy(routers)
-	n.SetError(&notRoutedError{routers: routers})
-}
-
 // evalRoutes checks that each router in routes picks the node. When one does
 // not, it returns a *notRoutedError naming every router that does not.
 func (n *Node) evalRoutes(ctx context.Context, routes []stepRoute) error {

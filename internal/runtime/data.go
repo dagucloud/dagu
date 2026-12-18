@@ -871,12 +871,16 @@ func (d *Data) SetSkippedByNodeList(skipped bool) {
 	d.inner.State.SkippedByNodeList = skipped
 }
 
-// SetNotRoutedBy records the routers that did not route the skipped step.
-func (d *Data) SetNotRoutedBy(routers []string) {
+// markNotRouted skips the step as one that routers did not route. It sets
+// the status, the routers, and the error together, so a reader that sees the
+// step skipped also sees why.
+func (d *Data) markNotRouted(routers []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	d.inner.State.Status = ir.NodeSkipped
 	d.inner.State.NotRoutedBy = slices.Clone(routers)
+	d.inner.State.Error = &notRoutedError{routers: slices.Clone(routers)}
 }
 
 func (d *Data) IsRepeated() bool {
