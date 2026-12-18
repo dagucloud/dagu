@@ -114,6 +114,26 @@ func TestResumeRunsSlotsThatDidNotSucceed(t *testing.T) {
 	assert.NotEqual(t, f.queued[0], f.queued[1])
 }
 
+// A backfill of a DAG that now sets disabled: true does not resume until the
+// DAG is enabled again.
+func TestResumeRefusesADisabledDAG(t *testing.T) {
+	t.Parallel()
+	f := newDispatchFixture(t)
+	record := f.submit(backfill.Options{})
+	f.tick()
+	f.finish(f.queued[0], ir.Failed)
+	f.tick()
+	require.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
+
+	disabled := *f.dag
+	disabled.Disabled = true
+	var stopped []string
+	_, err := f.service.Resume(f.ctx, backfill.ResumeRequest{ID: record.ID, DAG: &disabled, Schedule: f.sched}, f.control(&stopped))
+	require.ErrorIs(t, err, backfill.ErrInvalidRequest)
+	require.ErrorIs(t, err, ir.ErrDAGDisabled)
+	assert.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
+}
+
 // A resume of a DAG edited since the backfill started says so, and marks the
 // slot whose run, still active, runs the earlier definition. The slots it
 // queues again run the current one.
