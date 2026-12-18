@@ -1511,6 +1511,37 @@ func TestQueueProcessor_DisabledDAGQueuedRunsAreAborted(t *testing.T) {
 	}
 }
 
+// A run that waits for a person started before its DAG was disabled, so the
+// resume an approval queues for it still starts.
+func TestQueueProcessor_DisabledDAGResumeStarts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launches a shell script as the executable")
+	}
+	dir := t.TempDir()
+	launched := filepath.Join(dir, "launched")
+	executable := filepath.Join(dir, "dagu")
+	require.NoError(t, os.WriteFile(executable, fmt.Appendf(nil, "#!/bin/sh\ntouch %q\nexit 1\n", launched), 0o700))
+	dagName := "disabled-resume-dag"
+	f := newQueueFixture(t).
+		withDAG(dagName, 1).
+		withProcessor(config.Queues{}, WithIsDisabled(func(context.Context, *ir.DAGRunStatus, *ir.DAG) bool {
+			return true
+		})).
+		simulateQueue(1, false).
+		withExecutable(executable)
+	f.enqueueRunWithTrigger("run-1", ir.TriggerTypeRetry, func(st *ir.DAGRunStatus) {
+		st.Resume = true
+	})
+
+	f.processor.ProcessQueueItems(f.ctx, dagName)
+	select {
+	case <-f.processor.runEndCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resume of a waiting run of a disabled DAG did not start")
+	}
+	assert.FileExists(t, launched)
+}
+
 func TestQueueProcessor_SuspendedCleanupPreservesNewRetry(t *testing.T) {
 	dagName := "suspended-retry-race-dag"
 	f := newQueueFixture(t).withDAG(dagName, 1)

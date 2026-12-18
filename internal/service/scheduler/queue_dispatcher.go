@@ -925,8 +925,9 @@ func (d *queueDispatcher) dispatchQueuedItem(
 
 	// A run of a DAG disabled since it was queued is aborted, whatever
 	// queued it. Held, it would keep the head of a shared queue until the
-	// DAG is enabled again, and then start late.
-	if d.isDisabled != nil && d.isDisabled(ctx, status, dag) {
+	// DAG is enabled again, and then start late. A resume continues a run
+	// that started before, which finishes.
+	if d.isDisabled != nil && !status.Resume && d.isDisabled(ctx, status, dag) {
 		if err := d.abortQueuedRun(ctx, queueName, runRef, item.ID(), attempt.ID(), status, disabledQueueDropReason); err != nil {
 			logger.Error(ctx, "Failed to abort a queued run of a disabled DAG", tag.Error(err))
 		}
