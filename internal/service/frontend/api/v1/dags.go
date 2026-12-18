@@ -180,7 +180,7 @@ func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*ap
 	a.redactDAGEnvValues(ctx, details)
 	if details != nil {
 		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, name, dag)
-		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, name, details.UpcomingRuns)
+		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, name, dag, details.UpcomingRuns)
 	}
 
 	notices := a.specValueReferenceNotices(ctx, name, source)
@@ -390,11 +390,12 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 			projectionDAG = &ir.DAG{
 				Name:     a.resolveDAGName(ctx, request.FileName),
 				Schedule: dag.Schedule,
+				Disabled: dag.Disabled,
 			}
 		}
 		details.NextRun = a.projectNextRun(ctx, projectionDAG)
 		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, request.FileName, dag)
-		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, request.FileName, details.UpcomingRuns)
+		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, request.FileName, dag, details.UpcomingRuns)
 	}
 
 	return &api.GetDAGSpec200JSONResponse{
@@ -731,7 +732,7 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 	if details != nil {
 		details.NextRun = a.projectNextRun(ctx, dag)
 		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, fileName, dag)
-		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, fileName, details.UpcomingRuns)
+		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, fileName, dag, details.UpcomingRuns)
 		details.RecentFires = a.recentFires(ctx, fileName, dag)
 	}
 
@@ -3126,12 +3127,15 @@ func (a *API) fireDates(dag *ir.DAG, fire ir.ScheduleFire, location *time.Locati
 	return toAPIRunDates(dates)
 }
 
-// upcomingRunsHold reports why listed upcoming runs will not start: the
-// scheduler is paused, or the DAG is suspended. fileName may name a DAG that
-// is not saved yet, which is never suspended.
-func (a *API) upcomingRunsHold(ctx context.Context, fileName string, runs *[]api.UpcomingRun) *api.UpcomingRunsHold {
+// upcomingRunsHold reports why listed upcoming runs of dag will not start:
+// the DAG is disabled, the scheduler is paused, or the DAG is suspended.
+// fileName may name a DAG that is not saved yet, which is never suspended.
+func (a *API) upcomingRunsHold(ctx context.Context, fileName string, dag *ir.DAG, runs *[]api.UpcomingRun) *api.UpcomingRunsHold {
 	if runs == nil || len(*runs) == 0 {
 		return nil
+	}
+	if dag != nil && dag.Disabled {
+		return ptrOf(api.UpcomingRunsHoldDisabled)
 	}
 	if a.schedulerPauseStore != nil {
 		if paused, err := a.schedulerPauseStore.IsPaused(ctx); err == nil && paused {

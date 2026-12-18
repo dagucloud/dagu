@@ -364,6 +364,29 @@ describe('DAGRunActions', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
   });
 
+  // A disabled workflow gets no new run, so Retry stays disabled and says why.
+  it('disables Retry on a run of a disabled workflow', () => {
+    const run = {
+      ...runningRun,
+      status: Status.Failed,
+      statusLabel: StatusLabel.failed,
+    };
+    const dag = { name: 'etl', disabled: true };
+    render(
+      <DAGRunActions
+        dagRun={run}
+        name="etl"
+        displayMode="full"
+        hideUnavailable
+        service={{ dag, latestRun: run }}
+      />
+    );
+
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(retry).toBeDisabled();
+    expect(retry.parentElement).toHaveAttribute('tabindex', '0');
+  });
+
   describe('the nodes a retry runs again', () => {
     const noNodeRuns = {
       total: 0,

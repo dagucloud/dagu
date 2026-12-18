@@ -8368,7 +8368,7 @@ export interface components {
             name?: string;
         };
         /**
-         * @description Why none of the upcoming runs will start: the scheduler is paused, or the DAG is suspended
+         * @description Why none of the upcoming runs will start: the DAG is disabled, the scheduler is paused, or the DAG is suspended
          * @enum {string}
          */
         UpcomingRunsHold: UpcomingRunsHold;
@@ -8621,7 +8621,7 @@ export interface components {
             dateNames?: string[];
             /** @description Latest fire times of the recurring start schedules at or before now, latest first, for the DAG's default runtime profile. These are the slots a manual run can be started for with scheduleTime. */
             recentFires?: components["schemas"]["RecentFire"][];
-            /** @description Whether the DAG sets enabled: false. A disabled DAG gets no new run: not from its schedule, the API, the UI, a webhook, or the CLI */
+            /** @description Whether the DAG sets disabled: true. A disabled DAG gets no new run: not from its schedule, a retry, a backfill, the API, the UI, a webhook, the CLI, or a parent DAG */
             disabled?: boolean;
             /** @description Logical grouping of related DAGs for organizational purposes */
             group?: string;
@@ -34922,6 +34922,7 @@ export enum CalendarWeekday {
     SUN = "SUN"
 }
 export enum UpcomingRunsHold {
+    disabled = "disabled",
     schedulerPaused = "schedulerPaused",
     suspended = "suspended"
 }

@@ -3302,6 +3302,10 @@ export const baseChinese = {
   'business day {n} of the month': '当月第 {n} 个工作日',
   'extra business day': '额外工作日',
   'skips {day}': '跳过 {day}',
+  'This DAG is disabled, so it gets no new run.':
+    '此 DAG 已禁用，不会开始新的运行。',
+  'This DAG is disabled. None of these runs will start.':
+    '此 DAG 已禁用。这些运行都不会开始。',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     '此 DAG 已暂停。恢复之前，这些运行都不会开始。',
   'A calendar named {name} already exists.': '已存在名为 {name} 的日历。',

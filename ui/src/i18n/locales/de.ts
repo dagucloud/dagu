@@ -3439,6 +3439,10 @@ export const baseGerman = {
   'business day {n} of the month': '{n}. Arbeitstag im Monat',
   'extra business day': 'zusätzlicher Arbeitstag',
   'skips {day}': 'überspringt {day}',
+  'This DAG is disabled, so it gets no new run.':
+    'Dieser DAG ist deaktiviert und erhält keinen neuen Lauf.',
+  'This DAG is disabled. None of these runs will start.':
+    'Dieser DAG ist deaktiviert. Keiner dieser Läufe startet.',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'Dieser DAG ist angehalten. Keiner dieser Läufe startet, bis er fortgesetzt wird.',
   'A calendar named {name} already exists.':

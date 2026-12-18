@@ -21521,8 +21521,9 @@ components:
 
     UpcomingRunsHold:
       type: string
-      description: "Why none of the upcoming runs will start: the scheduler is paused, or the DAG is suspended"
+      description: "Why none of the upcoming runs will start: the DAG is disabled, the scheduler is paused, or the DAG is suspended"
       enum:
+        - "disabled"
         - "schedulerPaused"
         - "suspended"
 
@@ -21945,7 +21946,7 @@ components:
             $ref: "#/components/schemas/RecentFire"
         disabled:
           type: boolean
-          description: "Whether the DAG sets enabled: false. A disabled DAG gets no new run: not from its schedule, the API, the UI, a webhook, or the CLI"
+          description: "Whether the DAG sets disabled: true. A disabled DAG gets no new run: not from its schedule, a retry, a backfill, the API, the UI, a webhook, the CLI, or a parent DAG"
         group:
           type: string
           description: "Logical grouping of related DAGs for organizational purposes"

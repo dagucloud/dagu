@@ -3397,6 +3397,10 @@ export const baseEnglish = {
   'business day {n} of the month': 'business day {n} of the month',
   'extra business day': 'extra business day',
   'skips {day}': 'skips {day}',
+  'This DAG is disabled, so it gets no new run.':
+    'This DAG is disabled, so it gets no new run.',
+  'This DAG is disabled. None of these runs will start.':
+    'This DAG is disabled. None of these runs will start.',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'This DAG is suspended. None of these runs will start until it is resumed.',
   'A calendar named {name} already exists.':
