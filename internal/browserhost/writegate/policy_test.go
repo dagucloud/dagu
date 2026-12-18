@@ -152,6 +152,13 @@ func TestDescribeHidesSensitiveValues(t *testing.T) {
 		{"form pin", "application/x-www-form-urlencoded", "user=a&pin=0000", "https://x/y", "user=a", "0000"},
 		{"multipart", "multipart/form-data; boundary=B", "--B\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nhello\r\n--B\r\nContent-Disposition: form-data; name=\"authenticity_token\"\r\n\r\nzzz\r\n--B--\r\n", "https://x/y", "hello", "zzz"},
 		{"cut json", "application/json", `{"user":"a","password":"hunt`, "https://x/y", `"user":"a"`, "hunt"},
+		{"nested json object", "application/json", `{"auth":{"user":"a","password":"hunter2"}}`, "https://x/y", `"user":"a"`, "hunter2"},
+		{"nested json first key", "application/json", `{"auth":{"password":"hunter2"},"user":"a"}`, "https://x/y", `"user":"a"`, "hunter2"},
+		{"nested json spaced", "application/json", `{"auth": {"password": "hunter2", "user": "a"}}`, "https://x/y", `"user": "a"`, "hunter2"},
+		{"nested json array", "application/json", `{"items":[{"user":"a","token":"secret-jwt","otp":123456}]}`, "https://x/y", `"user":"a"`, "secret-jwt"},
+		{"nested json array otp", "application/json", `{"items":[{"user":"a","token":"secret-jwt","otp":123456}]}`, "https://x/y", `"user":"a"`, "123456"},
+		{"sensitive json object value", "application/json", `{"user":"a","token":{"access":"abc-secret","refresh":"xyz-secret"}}`, "https://x/y", `"user":"a"`, "xyz-secret"},
+		{"cut nested json", "application/json", `{"auth":{"user":"a","password":"hunt`, "https://x/y", `"user":"a"`, "hunt"},
 		{"query", "", "", "https://x/y?user=a&access_token=abc", "user=a", "abc"},
 		{"secret", "text/plain", "key is sk-live-42", "https://x/y?k=sk-live-42", "key is", "sk-live-42"},
 	}

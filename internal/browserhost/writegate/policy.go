@@ -303,7 +303,6 @@ func maskQuery(u *url.URL) *url.URL {
 }
 
 var (
-	jsonPair      = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"(\s*:\s*)("(?:[^"\\]|\\.)*"?|[^,}\]\s]+)`)
 	formPair      = regexp.MustCompile(`(^|&)([^=&]*)=([^&]*)`)
 	multipartPart = regexp.MustCompile(`(?s)(name="([^"]*)"[^\r\n]*\r\n(?:[^\r\n]+\r\n)*\r\n)(.*?)(\r\n--|$)`)
 )
@@ -333,15 +332,141 @@ func maskBody(contentType string, body []byte) []byte {
 	}
 	trimmed := bytes.TrimSpace(body)
 	if strings.Contains(mediaType, "json") || len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
-		return jsonPair.ReplaceAllFunc(body, func(m []byte) []byte {
-			parts := jsonPair.FindSubmatch(m)
-			if !sensitiveField(string(parts[1])) {
-				return m
-			}
-			return slices.Concat([]byte(`"`), parts[1], []byte(`"`), parts[2], []byte(`"`+hidden+`"`))
-		})
+		return maskJSON(body)
 	}
 	return body
+}
+
+func maskJSON(body []byte) []byte {
+	out := make([]byte, 0, len(body))
+	for i := 0; i < len(body); {
+		if body[i] != '"' {
+			out = append(out, body[i])
+			i++
+			continue
+		}
+		strEnd := scanJSONString(body, i)
+		colon := skipJSONSpace(body, strEnd)
+		if colon >= len(body) || body[colon] != ':' {
+			out = append(out, body[i:strEnd]...)
+			i = strEnd
+			continue
+		}
+		key := decodeJSONString(body[i:strEnd])
+		valStart := skipJSONSpace(body, colon+1)
+		out = append(out, body[i:valStart]...)
+		if sensitiveField(key) {
+			if valStart < len(body) {
+				out = append(out, '"')
+				out = append(out, hidden...)
+				out = append(out, '"')
+				i = skipJSONValue(body, valStart)
+			} else {
+				i = valStart
+			}
+			continue
+		}
+		if valStart < len(body) && body[valStart] == '"' {
+			valEnd := scanJSONString(body, valStart)
+			out = append(out, body[valStart:valEnd]...)
+			i = valEnd
+			continue
+		}
+		i = valStart
+	}
+	return out
+}
+
+func scanJSONKeys(body []byte) []string {
+	var keys []string
+	for i := 0; i < len(body); {
+		if body[i] != '"' {
+			i++
+			continue
+		}
+		strEnd := scanJSONString(body, i)
+		colon := skipJSONSpace(body, strEnd)
+		if colon >= len(body) || body[colon] != ':' {
+			i = strEnd
+			continue
+		}
+		keys = append(keys, decodeJSONString(body[i:strEnd]))
+		valStart := skipJSONSpace(body, colon+1)
+		if valStart < len(body) && body[valStart] == '"' {
+			i = scanJSONString(body, valStart)
+			continue
+		}
+		i = valStart
+	}
+	return keys
+}
+
+func scanJSONString(b []byte, start int) int {
+	for i := start + 1; i < len(b); i++ {
+		if b[i] == '\\' {
+			i++
+			continue
+		}
+		if b[i] == '"' {
+			return i + 1
+		}
+	}
+	return len(b)
+}
+
+func skipJSONSpace(b []byte, i int) int {
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n') {
+		i++
+	}
+	return i
+}
+
+func skipJSONValue(b []byte, start int) int {
+	if start >= len(b) {
+		return start
+	}
+	switch b[start] {
+	case '"':
+		return scanJSONString(b, start)
+	case '{', '[':
+		depth := 0
+		for i := start; i < len(b); {
+			switch b[i] {
+			case '"':
+				i = scanJSONString(b, i)
+			case '{', '[':
+				depth++
+				i++
+			case '}', ']':
+				depth--
+				i++
+				if depth == 0 {
+					return i
+				}
+			default:
+				i++
+			}
+		}
+		return len(b)
+	default:
+		i := start
+		for i < len(b) && b[i] != ',' && b[i] != '}' && b[i] != ']' &&
+			b[i] != ' ' && b[i] != '\t' && b[i] != '\r' && b[i] != '\n' {
+			i++
+		}
+		return i
+	}
+}
+
+func decodeJSONString(raw []byte) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		return string(raw[1 : len(raw)-1])
+	}
+	return string(raw)
 }
 
 // Discriminators: fields whose value, not only their name, tells one kind
@@ -395,8 +520,8 @@ func bodyFields(contentType string, body []byte, complete bool) ([]string, []str
 			}
 			break
 		}
-		for _, m := range jsonPair.FindAllSubmatch(body, -1) {
-			names[templateKey(string(m[1]))] = true
+		for _, key := range scanJSONKeys(body) {
+			names[templateKey(key)] = true
 		}
 	}
 	return sortedKeys(names), discriminators
