@@ -129,9 +129,6 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.requireLicensedRBAC(); err != nil {
-		return nil, err
-	}
 
 	if request.Body == nil {
 		return nil, &Error{
@@ -139,6 +136,9 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 			Message:    "Invalid request body",
 			HTTPStatus: http.StatusBadRequest,
 		}
+	}
+	if err := a.requireLicensedAccess(&request.Body.Role, request.Body.WorkspaceAccess, request.Body.ProjectGrants); err != nil {
+		return nil, err
 	}
 
 	role, err := auth.ParseRole(string(request.Body.Role))
@@ -263,9 +263,6 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.requireLicensedRBAC(); err != nil {
-		return nil, err
-	}
 
 	if request.Body == nil {
 		return nil, &Error{
@@ -273,6 +270,9 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			Message:    "Invalid request body",
 			HTTPStatus: http.StatusBadRequest,
 		}
+	}
+	if err := a.requireLicensedAccess(request.Body.Role, request.Body.WorkspaceAccess, request.Body.ProjectGrants); err != nil {
+		return nil, err
 	}
 
 	grants, err := a.userGrants(ctx)
@@ -435,9 +435,6 @@ func (a *API) DeleteUser(ctx context.Context, request api.DeleteUserRequestObjec
 		return nil, err
 	}
 	if err := a.requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	if err := a.requireLicensedRBAC(); err != nil {
 		return nil, err
 	}
 

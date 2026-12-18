@@ -141,14 +141,41 @@ func TestCommunityMode_ListUsersAndResetPassword(t *testing.T) {
 	var newLoginResult api.LoginResponse
 	resp.Unmarshal(t, &newLoginResult)
 	require.NotEmpty(t, newLoginResult.Token)
-	freshToken := newLoginResult.Token
+}
 
-	// CreateUser should fail — RBAC-gated (community mode has no license for user management).
+// A server without a license adds, edits, and deletes any number of users,
+// all of them admins: another role or a limit on access needs the license.
+func TestCommunityMode_ManageAdminUsers(t *testing.T) {
+	t.Parallel()
+	server := setupAuditTestServer(t)
+	adminToken := getWebhookAdminToken(t, server)
+
+	var created api.UserResponse
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
-		Username: "should-fail",
+		Username: "alice",
 		Password: "password123",
-		Role:     api.UserRoleViewer,
-	}).WithBearerToken(freshToken).ExpectStatus(http.StatusForbidden).Send(t)
+		Role:     api.UserRoleAdmin,
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+	userPath := "/api/v1/users/" + created.User.Id
+
+	for _, request := range []api.CreateUserRequest{
+		{Username: "bob", Password: "password123", Role: api.UserRoleViewer},
+		{Username: "bob", Password: "password123", Role: api.UserRoleAdmin, WorkspaceAccess: &api.WorkspaceAccess{
+			Grants: []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleViewer}},
+		}},
+	} {
+		server.Client().Post("/api/v1/users", request).
+			WithBearerToken(adminToken).ExpectStatus(http.StatusForbidden).Send(t)
+	}
+	operator := api.UserRoleOperator
+	server.Client().Patch(userPath, api.UpdateUserRequest{Role: &operator}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusForbidden).Send(t)
+
+	username, disabled := "alice-renamed", true
+	server.Client().Patch(userPath, api.UpdateUserRequest{Username: &username, IsDisabled: &disabled}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Delete(userPath).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusNoContent).Send(t)
 }
 
 // A failed sign-in is recorded as failed, and the server masks the values
