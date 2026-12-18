@@ -84,6 +84,8 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 
 	choice := resp.Choices[0]
 	if choice.Message.Content == "" && choice.Message.Refusal != "" {
+		// The call is billed even though its answer cannot be used.
+		llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.Usage.LLM()})
 		return nil, declined(choice.Message.Refusal)
 	}
 	result := &llm.ChatResponse{
@@ -326,7 +328,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	answered := false
 	end := func() llm.StreamEvent {
 		if !answered && refusal.Len() > 0 {
-			return llm.StreamEvent{Error: declined(refusal.String()), Done: true}
+			return llm.StreamEvent{Error: declined(refusal.String()), Done: true, Usage: usage, FinishReason: finishReason}
 		}
 		return llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
 	}

@@ -676,19 +676,24 @@ func TestChatSendsNoReasoningDetailsWithoutThem(t *testing.T) {
 	assert.NotContains(t, assistant, "reasoning_details")
 }
 
+type usageRecords []llm.UsageRecord
+
+func (r *usageRecords) RecordLLMUsage(record llm.UsageRecord) { *r = append(*r, record) }
+
 // A refusal is a final, non-retryable error so a step can fall back to its
-// next model; answer text takes precedence over a refusal.
+// next model, and its billed usage is still recorded; answer text takes
+// precedence over a refusal.
 func TestChat_Refusal(t *testing.T) {
 	t.Parallel()
 
 	server := &llmtest.Server{
 		Path: defaultChatEndpoint,
 		Responses: []string{
-			`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":"I cannot assist with that."},"finish_reason":"stop"}]}`,
+			`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":"I cannot assist with that."},"finish_reason":"stop"}],"usage":{"prompt_tokens":500,"completion_tokens":20,"total_tokens":520}}`,
 			`{"choices":[{"index":0,"message":{"role":"assistant","content":"Allowed response","refusal":"ignored"},"finish_reason":"stop"}]}`,
 		},
 	}
-	provider, err := New(llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	provider, err := llm.NewProvider(llm.ProviderOpenRouter, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
 	require.NoError(t, err)
 
 	req := &llm.ChatRequest{
@@ -696,9 +701,15 @@ func TestChat_Refusal(t *testing.T) {
 		Messages: []llm.Message{{Role: llm.RoleUser, Content: "test"}},
 	}
 
-	_, err = provider.Chat(context.Background(), req)
+	var records usageRecords
+	_, err = provider.Chat(llm.WithUsageSink(context.Background(), &records), req)
 	require.ErrorContains(t, err, "declined the request: I cannot assist with that.")
 	assert.False(t, llm.ShouldRetryRequest(context.Background(), err))
+	assert.Equal(t, usageRecords{{
+		Provider: "openrouter",
+		Model:    "openai/gpt-4o",
+		Usage:    llm.Usage{PromptTokens: 500, CompletionTokens: 20, TotalTokens: 520},
+	}}, records)
 
 	resp, err := provider.Chat(context.Background(), req)
 	require.NoError(t, err)
@@ -711,6 +722,7 @@ func TestStreamResponse_Refusal(t *testing.T) {
 	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"refusal\":\"I cannot \"}}]}\n\n" +
 		"data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"assist with that.\"}}]}\n\n" +
 		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":500,\"completion_tokens\":20,\"total_tokens\":520}}\n\n" +
 		"data: [DONE]\n\n"
 
 	provider := &Provider{}
@@ -725,6 +737,47 @@ func TestStreamResponse_Refusal(t *testing.T) {
 	}
 	assert.Empty(t, deltas.String())
 	assert.True(t, last.Done)
+	assert.Equal(t, "stop", last.FinishReason)
 	require.ErrorContains(t, last.Error, "declined the request: I cannot assist with that.")
 	assert.False(t, llm.ShouldRetryRequest(context.Background(), last.Error))
+	require.NotNil(t, last.Usage)
+	assert.Equal(t, llm.Usage{PromptTokens: 500, CompletionTokens: 20, TotalTokens: 520}, *last.Usage)
+}
+
+// A refused stream still reports its billed usage once to the context's sink.
+func TestChatStream_Refusal(t *testing.T) {
+	t.Parallel()
+
+	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"refusal\":\"I cannot \"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"assist with that.\"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":500,\"completion_tokens\":20,\"total_tokens\":520}}\n\n" +
+		"data: [DONE]\n\n"
+
+	server := &llmtest.Server{
+		Path:      defaultChatEndpoint,
+		Responses: []string{stream},
+	}
+	provider, err := llm.NewProvider(llm.ProviderOpenRouter, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	var records usageRecords
+	events, err := provider.ChatStream(llm.WithUsageSink(context.Background(), &records), &llm.ChatRequest{
+		Model:    "openai/gpt-4o",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "test"}},
+	})
+	require.NoError(t, err)
+
+	var last llm.StreamEvent
+	for event := range events {
+		last = event
+	}
+	assert.True(t, last.Done)
+	assert.Equal(t, "stop", last.FinishReason)
+	require.ErrorContains(t, last.Error, "declined the request: I cannot assist with that.")
+	assert.Equal(t, usageRecords{{
+		Provider: "openrouter",
+		Model:    "openai/gpt-4o",
+		Usage:    llm.Usage{PromptTokens: 500, CompletionTokens: 20, TotalTokens: 520},
+	}}, records)
 }
