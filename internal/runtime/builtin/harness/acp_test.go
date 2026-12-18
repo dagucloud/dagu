@@ -194,14 +194,20 @@ func TestACPAgent(_ *testing.T) {
 						_ = response.Body.Close()
 					}
 				}
-				server := "dagu_gateway"
-				if mode == "mcp-spoof" {
+				// The metadata that claude-agent-acp sends: the server of the
+				// tool and the source of its definition, "dynamic" for a server
+				// of the session request and "project" for one of .mcp.json.
+				server, source := "dagu_gateway", "dynamic"
+				switch mode {
+				case "mcp-spoof":
 					server = "other"
+				case "mcp-config":
+					source = "project"
 				}
 				send(map[string]any{"jsonrpc": "2.0", "id": "permission-1", "method": "session/request_permission", "params": map[string]any{
 					"sessionId": sid,
 					"toolCall": map[string]any{"toolCallId": "tool-1", "title": "mcp__dagu_gateway__docs__search",
-						"_meta": map[string]any{"claudeCode": map[string]any{"mcpServer": map[string]any{"name": server, "source": "session"}}}},
+						"_meta": map[string]any{"claudeCode": map[string]any{"mcpServer": map[string]any{"name": server, "source": source}}}},
 					"options": []any{
 						map[string]any{"optionId": "once", "name": "Allow", "kind": "allow_once"},
 						map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},

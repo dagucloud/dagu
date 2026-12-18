@@ -3478,7 +3478,7 @@ successful turn (also for a new session); the same applies to `action: agent.run
 ACP provider. Remote steps accept `session` and `session_config`.
 `with.stdin` is appended to the prompt after a blank line. `with.acp_permission`
 defaults to `deny`; `allow` selects only an offered `allow_once` permission and
-never grants persistent approval. With `mcp_servers`, a request that names the gateway server `dagu_gateway` in its tool-call metadata gets `allow_once` even when `acp_permission` is `deny`; the gateway still applies the tool restrictions. `with.session_config` (also in `agent.run`) is a
+never grants persistent approval. With `mcp_servers`, a request whose tool-call metadata attributes it to the session's gateway server `dagu_gateway`, as `claude-agent-acp` reports it, gets `allow_once` even when `acp_permission` is `deny`; the gateway still applies the tool restrictions. `with.session_config` (also in `agent.run`) is a
 list of single-key maps from an option ID that the agent advertises to one of its
 values, set with `session/set_config_option` in list order before the prompt, for a new and a loaded
 (`session`) session alike; a

@@ -193,6 +193,7 @@ func TestACPMCPFailures(t *testing.T) {
 		{name: "no HTTP capability", mode: "mcp-nohttp", want: "does not advertise HTTP MCP support"},
 		{name: "ignored", mode: "mcp-ignore", want: "gateway_unavailable"},
 		{name: "other server", mode: "mcp-spoof", want: "permission request denied"},
+		{name: "server of the agent's config", mode: "mcp-config", want: "permission request denied"},
 		{name: "no gateway in the run", mode: "mcp", noGateway: true, want: "gateway_unavailable"},
 		{name: "no mcp_servers", mode: "mcp-always", noServers: true, want: "permission request denied"},
 	} {

@@ -693,10 +693,13 @@ configured.
   reported by the agent and Dagu cannot verify it: the trust is limited to
   `allow_once` for the single server `dagu_gateway`, whose tools the
   gateway still restricts. A request counts
-  only when the agent names the server in the structured metadata of the
-  tool call, `toolCall._meta.claudeCode.mcpServer.name`, which
-  `claude-agent-acp` sends. Titles and tool names decide nothing. Every
-  other request keeps `acp_permission`.
+  only when the structured metadata of the tool call,
+  `toolCall._meta.claudeCode.mcpServer`, which `claude-agent-acp` sends,
+  has the name `dagu_gateway` and the source `dynamic` of a server of the
+  session request. A server of the agent's own configuration has another
+  source, such as `user` or `project`, so one with the same name does not
+  count. Titles and tool names decide nothing. Every other request keeps
+  `acp_permission`.
 - A turn that ends without a request to the gateway with the secret of the
   attempt, as when the agent ignored the server, fails the step with
   `gateway_unavailable` and no fallback attempt. So does an agent that

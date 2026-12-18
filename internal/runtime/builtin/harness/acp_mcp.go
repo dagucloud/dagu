@@ -97,26 +97,35 @@ func (c *acpHarnessClient) mcpServers(init acp.InitializeResponse) ([]acp.McpSer
 	}}}, nil
 }
 
+// sessionServerSource is the source that claude-agent-acp reports for an MCP
+// server of session/new or session/load. A server of the agent's own
+// configuration has another source, such as user or project.
+const sessionServerSource = "dynamic"
+
 // approveGatewayTool selects the allow_once option of a permission request
 // for a tool of the MCP gateway of the attempt, whatever acp_permission says.
 // The gateway enforces the tool restrictions and approvals itself. A request
-// counts only when the agent names the server in the structured metadata of
-// the tool call, as claude-agent-acp does with _meta.claudeCode.mcpServer;
-// the title and the tool name are display text and decide nothing.
+// counts only when the structured metadata of the tool call attributes it to
+// the gateway; the title and the tool name are display text and decide
+// nothing.
 func (c *acpHarnessClient) approveGatewayTool(params acp.RequestPermissionRequest) (acp.RequestPermissionResponse, bool) {
-	if c.gateway == nil || params.SessionId != c.session || toolCallMCPServer(params.ToolCall.Meta) != agentcli.GatewayServer {
+	if c.gateway == nil || params.SessionId != c.session || !gatewayToolCall(params.ToolCall.Meta) {
 		return acp.RequestPermissionResponse{}, false
 	}
 	return selectPermission(params.Options, acp.PermissionOptionKindAllowOnce)
 }
 
-// toolCallMCPServer returns the MCP server that the metadata of a tool call
-// names, or "".
-func toolCallMCPServer(meta map[string]any) string {
+// gatewayToolCall reports whether the metadata of a tool call attributes it
+// to the gateway: _meta.claudeCode.mcpServer, as claude-agent-acp sends it,
+// names the gateway server with the source of a server of the session
+// request. The name alone decides nothing, since the agent's own
+// configuration can give a server the same name.
+func gatewayToolCall(meta map[string]any) bool {
 	claude, _ := meta["claudeCode"].(map[string]any)
 	server, _ := claude["mcpServer"].(map[string]any)
 	name, _ := server["name"].(string)
-	return name
+	source, _ := server["source"].(string)
+	return name == agentcli.GatewayServer && source == sessionServerSource
 }
 
 // maskedSecrets returns secrets with the secret of the gateway of the attempt.
