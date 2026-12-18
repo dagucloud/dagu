@@ -58,6 +58,9 @@ execution resumes, the run keeps its terminal status and the restored step
 shows as successful. REST run outputs and MCP run reads show the restored
 checkpoint's run-level outputs, including when the request only saves it.
 Normal run-order precedence still applies to repeated output keys.
+If the original output file is unreadable, the output read reports an error
+instead of returning a partial result. The restored step remains in the saved
+run details.
 Set `resume: true` to continue from the checkpoint,
 preserving completed steps. A child resume continues the ancestor call steps
 and their unfinished downstream steps in the original root run. Ancestor

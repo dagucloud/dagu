@@ -5000,6 +5000,9 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 	}
 	retrySpec := a.subCmdBuilder.Retry(prepared, opts)
 	retrySpec.Env = append(retrySpec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
+	if err := a.requireAdmission(); err != nil {
+		return err
+	}
 	started, err := launcher.StartProcess(ctx, retrySpec)
 	if err != nil {
 		return err

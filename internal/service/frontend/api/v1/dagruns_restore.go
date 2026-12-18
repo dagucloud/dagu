@@ -495,11 +495,7 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root *ir.DAGRu
 	if admission == nil {
 		return false, queue.ErrRetryStaleLatest
 	}
-	err = a.requireAdmission()
-	if err == nil {
-		err = a.resumeManagedAttempt(ctx, dag, admission.Status, root.DAGRunID, admission, path, "")
-	}
-	if err != nil {
+	if err := a.resumeManagedAttempt(ctx, dag, admission.Status, root.DAGRunID, admission, path, ""); err != nil {
 		return false, errors.Join(err, admission.Rollback(ctx))
 	}
 	return true, a.dagRunRepository.FollowRestoration(ctx, admission.Status)
