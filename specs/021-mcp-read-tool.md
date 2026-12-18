@@ -189,9 +189,9 @@ absence of additional fields.
 the repair of a stale running run, then the child runs under its steps that
 failed, were rejected, or were aborted while they ran. A step aborted
 because a step it depends on did not succeed never ran and is not walked.
-The children of a successful step, children that succeeded or partially
-succeeded, and the child of a `dag.enqueue` step are not read. Each child
-run is read once, from its own saved status.
+The children of a successful step and the child of a `dag.enqueue` step
+are not read. A child that succeeded or partially succeeded is read but not
+walked. Each child run is read once, from its own saved status.
 
 A finding is where a branch of the tree ended: a step whose child runs do
 not account for how it ended, or a run that failed or was aborted outside
