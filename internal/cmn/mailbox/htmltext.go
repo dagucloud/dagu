@@ -14,6 +14,15 @@ import (
 var (
 	blankLines = regexp.MustCompile(`\n{3,}`)
 	spaceRuns  = regexp.MustCompile(`[ \t\r\f\v]+`)
+
+	// headTags are the start tags HTML keeps inside <head>. Any other start
+	// tag, <body> included, implies a missing </head>.
+	headTags = map[string]bool{
+		"base": true, "basefont": true, "bgsound": true, "head": true,
+		"html": true, "link": true, "meta": true, "noframes": true,
+		"noscript": true, "script": true, "style": true, "template": true,
+		"title": true,
+	}
 )
 
 // htmlToText renders an HTML email body as plain text: block elements start
@@ -33,8 +42,14 @@ func htmlToText(r io.Reader) string {
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, _ := tokenizer.TagName()
-			switch tag := string(name); tag {
-			case "script", "style", "head", "title":
+			tag := string(name)
+			if !headTags[tag] {
+				for len(skipped) > 0 && skipped[len(skipped)-1] == "head" {
+					skipped = skipped[:len(skipped)-1]
+				}
+			}
+			switch tag {
+			case "script", "style", "head", "title", "template":
 				if tokenType == html.SelfClosingTagToken {
 					// Without this the tokenizer stays in raw-text mode and
 					// returns the rest of the document as literal text. The
@@ -42,10 +57,6 @@ func htmlToText(r io.Reader) string {
 					tokenizer.NextIsNotRawText()
 				} else {
 					skipped = append(skipped, tag)
-				}
-			case "body":
-				for len(skipped) > 0 && skipped[len(skipped)-1] == "head" {
-					skipped = skipped[:len(skipped)-1]
 				}
 			case "br":
 				b.WriteString("\n")
@@ -60,7 +71,7 @@ func htmlToText(r io.Reader) string {
 		case html.EndTagToken:
 			name, _ := tokenizer.TagName()
 			switch tag := string(name); tag {
-			case "script", "style", "head", "title":
+			case "script", "style", "head", "title", "template":
 				// Only a matching open tag may be closed; an unmatched end
 				// tag must not expose text hidden by an outer <head>.
 				if n := len(skipped); n > 0 && skipped[n-1] == tag {
