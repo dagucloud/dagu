@@ -311,6 +311,47 @@ func TestSSHExecutorCommandResolution(t *testing.T) {
 	}
 }
 
+func TestSSHStepShellResolution(t *testing.T) {
+	t.Parallel()
+
+	t.Run("StepShellWithConfig", func(t *testing.T) {
+		step := ir.Step{
+			Shell: "/bin/bash",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "ssh",
+				Config: map[string]any{"host": "prod", "user": "deploy"},
+			},
+		}
+		require.True(t, registry.CommandResolution(context.Background(), step).ShellConfigured)
+		require.True(t, registry.ScriptResolution(context.Background(), step).ShellConfigured)
+	})
+
+	t.Run("NodeClearedByEmptyWithShell", func(t *testing.T) {
+		ctx, err := WithNodeConnection(context.Background(), sshconn.Config{
+			Host: "prod", User: "deploy", Password: "pw", Shell: "/bin/bash",
+		})
+		require.NoError(t, err)
+
+		cleared := ir.Step{
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "ssh",
+				Config: map[string]any{"shell": ""},
+			},
+		}
+		require.False(t, registry.CommandResolution(ctx, cleared).ShellConfigured)
+		require.False(t, registry.ScriptResolution(ctx, cleared).ShellConfigured)
+
+		withStepShell := ir.Step{
+			Shell: "/bin/zsh",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "ssh",
+				Config: map[string]any{"shell": ""},
+			},
+		}
+		require.True(t, registry.CommandResolution(ctx, withStepShell).ShellConfigured)
+	})
+}
+
 func TestSSHExecutor_BuildScript_WithWorkingDir(t *testing.T) {
 	t.Parallel()
 
