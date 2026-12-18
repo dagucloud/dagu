@@ -1325,8 +1325,25 @@ func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (co
 		)
 	}
 
-	// Load output variables and approval inputs from predecessor nodes.
-	for _, predNode := range planPredecessorNodes(plan, node) {
+	if err := addStepVariables(ctx, &env, planPredecessorNodes(plan, node)); err != nil {
+		return ctx, err
+	}
+	if ct := env.stepContainer(); ct != nil {
+		if err := addContainerEnvFileVars(ctx, &env, ct); err != nil {
+			return ctx, err
+		}
+	}
+	if _, err := env.ResolveShell(ctx); err != nil {
+		return ctx, err
+	}
+
+	return WithEnv(ctx, env), nil
+}
+
+// addStepVariables layers saved predecessor outputs and declared step values
+// without fetching secrets, reading environment files, or setting up a shell.
+func addStepVariables(ctx context.Context, env *Env, predecessors []*Node) error {
+	for _, predNode := range predecessors {
 		// Add predecessor outputs to scope
 		if outputs := predNode.OutputVariablesMap(); len(outputs) > 0 {
 			stepID := predNode.Step().ID
@@ -1339,36 +1356,28 @@ func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (co
 
 	// Path-dependent environment values are resolved after build paths
 	// enter scope. Output-dependent values are refreshed for every attempt.
-	stepEnv := node.Step().Env
+	stepEnv := env.Step.Env
 	if env.DAG != nil && env.DAG.Type == ir.TypeBuild {
-		_, hasPathOutput := node.Step().PathOutput()
-		if len(node.Step().Inputs) > 0 || hasPathOutput {
+		_, hasPathOutput := env.Step.PathOutput()
+		if len(env.Step.Inputs) > 0 || hasPathOutput {
 			stepEnv = environmentWithoutAttemptPaths(stepEnv)
 		}
 	}
-	if err := addResolvedEnvVars(ctx, &env, stepEnv, "env.", cmnvalue.StepEnvField); err != nil {
-		return ctx, err
+	if err := addResolvedEnvVars(ctx, env, stepEnv, "env.", cmnvalue.StepEnvField); err != nil {
+		return err
 	}
 
-	// Add container environment variables (step-level takes precedence over DAG-level)
-	// This ensures container env vars are available when evaluating command arguments
-	ct := node.Step().Container
-	if ct == nil && env.DAG != nil {
-		ct = env.DAG.Container
+	if ct := env.stepContainer(); ct != nil {
+		return addResolvedEnvVars(ctx, env, ct.Env, "container.env.", cmnvalue.ContainerEnvField)
 	}
-	if ct != nil {
-		if err := addResolvedEnvVars(ctx, &env, ct.Env, "container.env.", cmnvalue.ContainerEnvField); err != nil {
-			return ctx, err
-		}
-		if err := addContainerEnvFileVars(ctx, &env, ct); err != nil {
-			return ctx, err
-		}
-	}
-	if _, err := env.ResolveShell(ctx); err != nil {
-		return ctx, err
-	}
+	return nil
+}
 
-	return WithEnv(ctx, env), nil
+func (env *Env) stepContainer() *ir.Container {
+	if env.Step.Container != nil || env.DAG == nil {
+		return env.Step.Container
+	}
+	return env.DAG.Container
 }
 
 func environmentWithoutAttemptPaths(values []string) []string {
@@ -1755,7 +1764,7 @@ func (r *Runner) noListedNode(ctx context.Context) bool {
 
 func blockedByUpstream(plan *Plan, node *Node) bool {
 	err := node.State().Error
-	return plan.inRetrySelection(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
+	return plan.IsRetrySelected(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
 }
 
 // settleBlockedNodes ends every node that the restored state of a retry blocks

@@ -5,6 +5,7 @@ package transform
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -13,6 +14,32 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
+
+// RetryNodes restores attempt state using the DAG definition's step configuration.
+func RetryNodes(dag *ir.DAG, previous []*ir.Node) ([]*runtime.Node, error) {
+	steps := make(map[string]ir.Step, len(dag.Steps))
+	for _, step := range dag.Steps {
+		steps[step.Name] = step
+	}
+
+	nodes := make([]*runtime.Node, 0, len(previous))
+	for _, node := range previous {
+		if node == nil {
+			continue
+		}
+		step, ok := steps[node.Step.Name]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", runtime.ErrMissingNode, node.Step.Name)
+		}
+		// Carry the persisted human-task snapshot; the retry plan decides
+		// whether the task keeps it.
+		if step.HumanTask != nil && node.Step.HumanTask != nil {
+			step.HumanTask = node.Step.HumanTask
+		}
+		nodes = append(nodes, ToNodeWithStep(node, step))
+	}
+	return nodes, nil
+}
 
 // ToNode converts a persistence Node back to a runtime Node
 func ToNode(n *ir.Node) *runtime.Node {

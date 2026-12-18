@@ -17,11 +17,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -31,6 +35,7 @@ import (
 	persisttestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -447,12 +452,447 @@ func TestRetryRequiresStepNameForIncludeDownstream(t *testing.T) {
 	require.True(t, input.IncludeDownstream)
 
 	svc := &Service{}
-	err := svc.retryDAGRun(context.Background(), executeInput{
+	_, err := svc.retryDAGRun(context.Background(), executeInput{
 		Name:              "example",
 		DAGRunID:          "run-1",
 		IncludeDownstream: true,
 	})
 	require.EqualError(t, err, "includeDownstream requires stepName")
+}
+
+func TestChildRetryInput(t *testing.T) {
+	t.Parallel()
+
+	input, err := parseExecuteToolInput(json.RawMessage(
+		`{"action":"retry","name":"example","dagRunId":"root","subDAGRunId":"leaf","stepName":"build","includeDownstream":true,"dryRun":true}`,
+	), false)
+	require.Nil(t, err)
+	require.Equal(t, "leaf", input.SubDAGRunID)
+	require.Equal(t, "build", input.StepName)
+	require.True(t, input.IncludeDownstream)
+
+	for _, tt := range []struct{ args, field string }{
+		{`"action":"retry","subDAGRunId":"leaf"`, executeFieldStepName},
+		{`"action":"retry","subDAGRunId":"invalid/child","stepName":"build"`, executeFieldSubDAGRunID},
+		{`"action":"retry","dryRun":true`, executeFieldStepName},
+		{`"action":"retry","stepName":"build","dryRun":true,"wait":true`, executeFieldWait},
+		{`"action":"stop","subDAGRunId":"leaf"`, executeFieldSubDAGRunID},
+		{`"action":"stop","dryRun":true`, executeFieldDryRun},
+	} {
+		_, err := parseExecuteToolInput(json.RawMessage(`{"name":"example","dagRunId":"root",`+tt.args+`}`), false)
+		require.NotNil(t, err, tt.args)
+		require.Equal(t, tt.field, err.Field, tt.args)
+	}
+}
+
+type retryDispatchRecorder struct {
+	coordinator.Client
+	tasks []*dispatch.DispatchTask
+}
+
+func (r *retryDispatchRecorder) Dispatch(_ context.Context, req dispatch.DispatchRequest) error {
+	r.tasks = append(r.tasks, req.Task)
+	return nil
+}
+
+type slowRunLookup struct{ testutil.DAGRunStoreStub }
+
+func (slowRunLookup) FindAttempt(ctx context.Context, _ ir.DAGRunRef) (dagrun.Attempt, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestRetryWaitDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo := persis.NewDAGRunRepository(slowRunLookup{}, nil, persis.DAGRunRepositoryOptions{})
+		cfg := &config.Config{}
+		svc := &Service{api: frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)}
+		out := map[string]any{}
+		start := time.Now()
+		message := svc.waitForRun(t.Context(), executeInput{Action: executeActionRetry, Name: "root", WaitTimeoutSeconds: 1}, "run", out)
+		require.Equal(t, time.Second, time.Since(start))
+		require.Contains(t, message, "within 1s")
+		require.Equal(t, false, out["completed"])
+		require.NotContains(t, out, "waitError")
+	})
+}
+
+func TestNestedChildRetry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	root := ir.NewDAGRunRef("workflow", "root-run")
+	childID := func(parent ir.DAGRunRef, step, name, item string) string {
+		env := runtime.WithEnv(ctx, runtime.Env{Context: runtime.Context{DAGRunID: parent.ID}, Step: ir.Step{Name: step}})
+		return runtime.GenerateSubDAGRunIDForTarget(env, name, item, false)
+	}
+	middle := ir.NewDAGRunRef("middle", childID(root, "outer", "middle", "target"))
+	leaf := ir.NewDAGRunRef("leaf", childID(middle, "inner", "leaf", "target"))
+	middleSibling := childID(root, "outer", "middle", "sibling")
+	leafSibling := childID(middle, "inner", "leaf", "sibling")
+
+	save := func(run, parent ir.DAGRunRef, nodes ...*ir.Node) dagrun.Attempt {
+		t.Helper()
+		dag := &ir.DAG{Name: run.Name, YamlData: []byte("name: " + run.Name)}
+		switch run {
+		case root:
+			dag.LocalDAGs = map[string]*ir.DAG{middle.Name: {Name: middle.Name, YamlData: []byte("name: " + middle.Name)}}
+		case middle:
+			dag.LocalDAGs = map[string]*ir.DAG{leaf.Name: {Name: leaf.Name, YamlData: []byte("name: " + leaf.Name)}}
+		}
+		for _, n := range nodes {
+			dag.Steps = append(dag.Steps, n.Step)
+		}
+		opts := persis.DAGRunCreateAttemptOptions{}
+		if !parent.Zero() {
+			opts.RootDAGRun = root
+		} else {
+			dag.WorkerSelector = map[string]string{"region": "test"}
+		}
+		attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), run.ID, opts)
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+			Name: run.Name, DAGRunID: run.ID, Root: root, Parent: parent,
+			Labels:    []string{"workspace=" + run.Name},
+			AttemptID: attempt.ID(), Status: ir.Failed, Nodes: nodes,
+			OnSuccess: &ir.Node{Step: ir.Step{Name: "onSuccess"}, Status: ir.NodeSucceeded},
+		}))
+		require.NoError(t, attempt.Close(ctx))
+		return attempt
+	}
+	step := func(name string, deps ...string) *ir.Node {
+		return &ir.Node{Step: ir.Step{Name: name, Depends: deps}, Status: ir.NodeSucceeded}
+	}
+	fanout := func(name string, target ir.DAGRunRef, sibling string) *ir.Node {
+		return &ir.Node{
+			Step:    ir.Step{Name: name, SubDAG: &ir.SubDAG{Name: target.Name}, Parallel: &ir.ParallelConfig{Variable: "sibling,target"}},
+			Status:  ir.NodeFailed,
+			SubRuns: []ir.SubDAGRun{{DAGRunID: sibling, DAGName: target.Name, Params: "sibling"}, {DAGRunID: target.ID, DAGName: target.Name, Params: "target"}},
+		}
+	}
+
+	pending := step("root-pending", "outer")
+	pending.Status = ir.NodeNotStarted
+	repeated := ir.NewDAGRunRef("leaf", "repeated-leaf")
+	repeat := &ir.Node{
+		Step:            ir.Step{Name: "repeat", SubDAG: &ir.SubDAG{Name: repeated.Name}},
+		Status:          ir.NodeSucceeded,
+		SubRunsRepeated: []ir.SubDAGRun{{DAGRunID: repeated.ID, DAGName: repeated.Name}},
+	}
+	rootAttempt := save(root, ir.DAGRunRef{}, fanout("outer", middle, middleSibling), step("root-join", "outer"), pending, repeat)
+	middleAttempt := save(middle, root, fanout("inner", leaf, leafSibling), step("middle-join", "inner"))
+	leafAttempt := save(leaf, middle, step("build"), step("independent"), step("publish", "build", "independent"), step("notify", "publish"))
+	save(repeated, root, step("build"))
+	save(ir.NewDAGRunRef("leaf", "unrelated-leaf"), middle, step("build"))
+	save(ir.NewDAGRunRef("leaf", "orphan-leaf"), ir.NewDAGRunRef("middle", "missing-middle"), step("build"))
+	attempts := []dagrun.Attempt{rootAttempt, middleAttempt, leafAttempt}
+	previous := make([]*ir.DAGRunStatus, len(attempts))
+	for i, attempt := range attempts {
+		status, err := attempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		previous[i] = status
+	}
+	dispatches := &retryDispatchRecorder{}
+	newAPI := func(allow bool) *frontendapi.API {
+		cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: allow}}}
+		return frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, dispatches, nil, prometheus.NewRegistry(), nil)
+	}
+	allowed := &Service{api: newAPI(true)}
+	session := connectTestClient(t, ctx, NewServer(allowed.api))
+	args := map[string]any{
+		"action": "retry", "name": root.Name, "dagRunId": root.ID, "subDAGRunId": leaf.ID,
+		"stepName": "build", "includeDownstream": true, "dryRun": true,
+	}
+	result := callTool(t, ctx, session, toolExecute, args)
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	out := structuredMap(t, result)
+	require.Equal(t, true, out["dryRun"])
+	require.Equal(t, leaf.ID, out["subDAGRunId"])
+	levels := out["retryPlan"].([]any)
+	require.Len(t, levels, 3)
+	require.Equal(t, []any{"root-pending"}, levels[0].(map[string]any)["pendingSteps"])
+	for i, want := range []struct {
+		runID                    string
+		rerun, preserved, reused []any
+	}{
+		{root.ID, []any{"outer"}, []any{"root-join", "repeat"}, []any{middleSibling}},
+		{middle.ID, []any{"inner"}, []any{"middle-join"}, []any{leafSibling}},
+		{leaf.ID, []any{"build", "publish", "notify"}, []any{"independent"}, []any{}},
+	} {
+		level := levels[i].(map[string]any)
+		require.Equal(t, want.runID, level["dagRunId"])
+		require.Equal(t, want.rerun, level["rerunSteps"])
+		require.Equal(t, want.preserved, level["preservedSteps"])
+		require.Equal(t, want.reused, level["reusedSubDAGRunIds"])
+	}
+
+	stepOnly := maps.Clone(args)
+	stepOnly["includeDownstream"] = false
+	result = callTool(t, ctx, session, toolExecute, stepOnly)
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	levels = structuredMap(t, result)["retryPlan"].([]any)
+	require.Equal(t, []any{"build"}, levels[2].(map[string]any)["rerunSteps"])
+	require.Equal(t, []any{"independent", "publish", "notify"}, levels[2].(map[string]any)["preservedSteps"])
+
+	missingChild := maps.Clone(args)
+	missingChild["subDAGRunId"] = "not-a-child"
+	missingStep := maps.Clone(args)
+	missingStep["stepName"] = "not-a-step"
+	unrelatedChild := maps.Clone(args)
+	unrelatedChild["subDAGRunId"] = "unrelated-leaf"
+	rootMissingStep := maps.Clone(missingStep)
+	delete(rootMissingStep, "subDAGRunId")
+	handlerStep := maps.Clone(args)
+	handlerStep["stepName"] = "onSuccess"
+	orphanedChild := maps.Clone(args)
+	orphanedChild["subDAGRunId"] = "orphan-leaf"
+	repeatedChild := maps.Clone(args)
+	repeatedChild["subDAGRunId"] = repeated.ID
+	for _, invalid := range []struct {
+		input map[string]any
+		code  string
+	}{
+		{missingChild, executeErrorResourceNotFound},
+		{missingStep, executeErrorResourceNotFound},
+		{unrelatedChild, executeErrorConflict},
+		{rootMissingStep, executeErrorResourceNotFound},
+		{handlerStep, executeErrorResourceNotFound},
+		{orphanedChild, executeErrorConflict},
+		{repeatedChild, executeErrorConflict},
+	} {
+		for _, preview := range []bool{true, false} {
+			invalid.input["dryRun"] = preview
+			result := callTool(t, ctx, session, toolExecute, invalid.input)
+			require.True(t, result.IsError, "invalid request dispatched: %v", invalid.input)
+			require.Equal(t, invalid.code, structuredMap(t, result)["code"], "%v", invalid.input)
+			require.Empty(t, dispatches.tasks)
+		}
+	}
+	denied := connectTestClient(t, ctx, NewServer(newAPI(false)))
+	viewer := auth.WithUser(ctx, &auth.User{Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud})
+	for _, preview := range []bool{true, false} {
+		args["dryRun"] = preview
+		result := callTool(t, ctx, denied, toolExecute, args)
+		require.True(t, result.IsError)
+		require.Equal(t, executeErrorUnauthorized, structuredMap(t, result)["code"])
+
+		raw, err := json.Marshal(args)
+		require.NoError(t, err)
+		for _, caller := range []context.Context{
+			viewer,
+			auth.WithUser(ctx, &auth.User{
+				Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
+				WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
+					{Workspace: root.Name, Role: auth.RoleOperator},
+					{Workspace: leaf.Name, Role: auth.RoleOperator},
+				}},
+			}),
+			auth.WithUser(ctx, &auth.User{
+				Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
+				WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
+					{Workspace: root.Name, Role: auth.RoleOperator},
+					{Workspace: middle.Name, Role: auth.RoleOperator},
+					{Workspace: leaf.Name, Role: auth.RoleViewer},
+				}},
+			}),
+		} {
+			result, err = allowed.executeTool(caller, &mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Name: toolExecute, Arguments: raw}})
+			require.NoError(t, err)
+			require.True(t, result.IsError)
+			require.Equal(t, executeErrorUnauthorized, structuredMap(t, result)["code"])
+			require.NotContains(t, structuredMap(t, result), "retryPlan")
+		}
+	}
+	require.Empty(t, dispatches.tasks)
+	for i, ref := range []ir.DAGRunRef{root, middle, leaf} {
+		var latest dagrun.Attempt
+		var err error
+		if ref == root {
+			latest, err = repo.FindAttempt(ctx, root)
+		} else {
+			latest, err = repo.FindSubAttempt(ctx, root, ref.ID)
+		}
+		require.NoError(t, err)
+		require.Equal(t, attempts[i].ID(), latest.ID())
+		status, err := latest.ReadStatus(ctx)
+		require.NoError(t, err)
+		require.Equal(t, previous[i], status)
+	}
+
+	delete(args, "dryRun")
+	result = callTool(t, ctx, session, toolExecute, args)
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	require.Len(t, dispatches.tasks, 1)
+	require.Equal(t, leaf.ID, structuredMap(t, result)["subDAGRunId"])
+	task := dispatches.tasks[0]
+	require.True(t, task.IncludeDownstream)
+	require.Equal(t, "outer", task.Step)
+	path, err := dagrun.ParseRetryPath(task.RetryPath)
+	require.NoError(t, err)
+	require.Equal(t, dagrun.RetryPath{
+		Step: "build", Hops: []dagrun.RetryHop{{Step: "outer", RunID: middle.ID}, {Step: "inner", RunID: leaf.ID}},
+	}, path)
+
+	args["dagRunId"] = "latest"
+	result = callTool(t, ctx, session, toolExecute, args)
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	submitted := structuredMap(t, result)
+	require.Equal(t, root.ID, submitted["dagRunId"])
+	require.Equal(t, runURI(root.Name, root.ID), submitted["runUri"])
+	require.Equal(t, runLogsURI(root.Name, root.ID), submitted["logsUri"])
+	require.Len(t, dispatches.tasks, 2)
+	require.Equal(t, task.RetryPath, dispatches.tasks[1].RetryPath)
+
+	// The original whole-run retry contract still dispatches without a path.
+	result = callTool(t, ctx, session, toolExecute, map[string]any{"action": "retry", "name": root.Name, "dagRunId": "latest"})
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	submitted = structuredMap(t, result)
+	require.Equal(t, root.ID, submitted["dagRunId"])
+	require.Equal(t, runURI(root.Name, root.ID), submitted["runUri"])
+	require.Equal(t, runLogsURI(root.Name, root.ID), submitted["logsUri"])
+	require.Len(t, dispatches.tasks, 3)
+	require.Empty(t, dispatches.tasks[2].RetryPath)
+	require.Empty(t, dispatches.tasks[2].Step)
+}
+
+// An external child definition resolved by a worker is outside the local
+// server's preview authority, even when both saved attempts are readable.
+func TestPreviewExternalWorkerChild(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	ref := ir.NewDAGRunRef("parent", "root-run")
+	call := ir.Step{Name: "invoke", SubDAG: &ir.SubDAG{Name: "child"}}
+	parent := &ir.DAG{Name: ref.Name, Steps: []ir.Step{call}, WorkerSelector: map[string]string{"region": "test"}}
+	child := &ir.DAG{Name: "child", YamlData: []byte("name: child"), Steps: []ir.Step{{Name: "work"}}}
+	for _, dag := range []*ir.DAG{parent, child} {
+		runID := ref.ID
+		var parentRef ir.DAGRunRef
+		nodes := ir.NewNodesFromSteps(dag.Steps)
+		if dag == child {
+			runID, parentRef = "child-run", ref
+		} else {
+			nodes[0].SubRuns = []ir.SubDAGRun{{DAGRunID: "child-run", DAGName: child.Name}}
+		}
+		attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{RootDAGRun: parentRef})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+			Name: dag.Name, DAGRunID: runID, Root: ref, Parent: parentRef, AttemptID: attempt.ID(), Status: ir.Succeeded, Nodes: nodes,
+		}))
+		require.NoError(t, attempt.Close(ctx))
+	}
+	recorder := &retryDispatchRecorder{}
+	cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
+	api := frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, recorder, nil, prometheus.NewRegistry(), nil)
+	session := connectTestClient(t, ctx, NewServer(api))
+	result := callTool(t, ctx, session, toolExecute, map[string]any{
+		"action": "retry", "name": parent.Name, "dagRunId": ref.ID, "subDAGRunId": "child-run", "stepName": "work", "dryRun": true,
+	})
+	require.True(t, result.IsError)
+	out := structuredMap(t, result)
+	require.Equal(t, executeErrorConflict, out["code"])
+	require.Contains(t, out["message"], "worker resolves this external child definition")
+	require.Empty(t, recorder.tasks)
+}
+
+func TestBuildRetryPreview(t *testing.T) {
+	t.Parallel()
+	for _, nested := range []bool{false, true} {
+		t.Run(fmt.Sprintf("nested_%t", nested), func(t *testing.T) {
+			ctx := t.Context()
+			repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+			build := &ir.DAG{Name: "build", Type: ir.TypeBuild, YamlData: []byte("name: build"),
+				Steps: []ir.Step{{Name: "work"}, {Name: "publish", Depends: []string{"work"}}}}
+			rootRef := ir.NewDAGRunRef(build.Name, "root")
+			write := func(dag *ir.DAG, runID string, parent ir.DAGRunRef, nodes []*ir.Node) {
+				t.Helper()
+				opts := persis.DAGRunCreateAttemptOptions{}
+				if !parent.Zero() {
+					opts.RootDAGRun = rootRef
+				}
+				attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), runID, opts)
+				require.NoError(t, err)
+				require.NoError(t, attempt.Open(ctx))
+				require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+					Name: dag.Name, DAGRunID: runID, Root: rootRef, Parent: parent, AttemptID: attempt.ID(),
+					Status: ir.Succeeded, Nodes: nodes,
+				}))
+				require.NoError(t, attempt.Close(ctx))
+			}
+			args := map[string]any{"action": "retry", "dagRunId": rootRef.ID, "stepName": "work", "dryRun": true}
+			if nested {
+				rootRef.Name = "parent"
+				call := ir.Step{Name: "invoke", SubDAG: &ir.SubDAG{Name: build.Name}}
+				root := &ir.DAG{Name: rootRef.Name, Steps: []ir.Step{call}, LocalDAGs: map[string]*ir.DAG{build.Name: build}}
+				write(root, rootRef.ID, ir.DAGRunRef{}, []*ir.Node{{Step: call, Status: ir.NodeSucceeded,
+					SubRuns: []ir.SubDAGRun{{DAGRunID: "child", DAGName: build.Name}}}})
+				write(build, "child", rootRef, ir.NewNodesFromSteps(build.Steps))
+				args["subDAGRunId"] = "child"
+			} else {
+				write(build, rootRef.ID, ir.DAGRunRef{}, ir.NewNodesFromSteps(build.Steps))
+			}
+			args["name"] = rootRef.Name
+			cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
+			api := frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+			session := connectTestClient(t, ctx, NewServer(api))
+
+			result := callTool(t, ctx, session, toolExecute, args)
+			require.False(t, result.IsError, "%+v", result.StructuredContent)
+			plan := structuredMap(t, result)["retryPlan"].([]any)
+			require.Equal(t, []any{"work"}, plan[len(plan)-1].(map[string]any)["rerunSteps"])
+
+			args["includeDownstream"] = true
+			result = callTool(t, ctx, session, toolExecute, args)
+			require.True(t, result.IsError)
+			require.Equal(t, executeErrorInvalidToolInput, structuredMap(t, result)["code"])
+		})
+	}
+}
+
+func TestRetryPreviewLeavesStaleServiceUntouched(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = t.TempDir()
+	cfg.Paths.DAGRunsDir = filepath.Join(cfg.Paths.DataDir, "runs")
+	cfg.Paths.ProcDir = filepath.Join(cfg.Paths.DataDir, "proc")
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	runs := persisfile.NewDAGRunRepository(cfg)
+	procs := persisfile.NewProcRepository(cfg)
+	api := frontendapi.New(nil, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	dag := &ir.DAG{Name: "service", RestartPolicy: ir.RestartPolicyAlways, Steps: []ir.Step{{Name: "work"}}}
+	for i, id := range []string{"old", "stale"} {
+		started := time.Now().Add(time.Duration(i-3) * time.Hour)
+		attempt, err := runs.CreateAttempt(ctx, dag, started, id, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		status := []ir.Status{ir.Failed, ir.Running}[i]
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+			Name: dag.Name, DAGRunID: id, AttemptID: attempt.ID(), Status: status,
+			CreatedAt: started.UnixMilli(), StartedAt: started.Format(time.RFC3339), Nodes: ir.NewNodesFromSteps(dag.Steps),
+		}))
+		require.NoError(t, attempt.Close(ctx))
+	}
+	read := func() *ir.DAGRunStatus {
+		t.Helper()
+		attempt, err := runs.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, "stale"))
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		return status
+	}
+	before := read()
+	require.Equal(t, ir.Running, before.Status)
+	result := callTool(t, ctx, session, toolExecute, map[string]any{
+		"action": "retry", "name": dag.Name, "dagRunId": "old", "stepName": "work", "dryRun": true,
+	})
+	require.Equal(t, before, read())
+	require.True(t, result.IsError)
+	require.Equal(t, executeErrorConflict, structuredMap(t, result)["code"])
 }
 
 func TestExecuteInputValidation(t *testing.T) {
