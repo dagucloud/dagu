@@ -124,8 +124,9 @@ Rules:
   child's `subDAGRunId`. The retry re-enters the ancestor invocation steps
   along that path and reuses the other child runs at each parallel invocation.
   `includeDownstream=true` resets descendants in the run that owns `stepName`.
-- Both a preview and a retry require run execution permission and a regular
-  step recorded in the run and its definition. An unknown step or a lifecycle
+- Both a preview and a retry require execution permission on the root and
+  every child along the selected path, and a regular step recorded in the
+  run and its definition. An unknown step or a lifecycle
   handler target fails with `resource_not_found` before dispatch. A persisted
   child with a missing ancestor, invalid ancestry, or repeating invocation
   fails with `conflict`.

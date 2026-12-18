@@ -2521,50 +2521,34 @@ func (a *API) loadRootDAGRunDetailsAttemptAndStatus(
 	ctx context.Context,
 	dagName, dagRunId string,
 ) (dagrun.Attempt, *ir.DAGRunStatus, error) {
-	if dagRunId == "latest" {
-		attempt, err := a.findRunAttempt(ctx, dagName, dagRunId)
-		if err != nil {
+	attempt, err := a.findRunAttempt(ctx, dagName, dagRunId)
+	if err != nil {
+		if dagRunId == "latest" {
 			return nil, nil, dagRunLookupError(err, "no dag-runs found for DAG %s", dagName)
 		}
-
-		status, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, nil, fmt.Errorf("error getting latest status: %w", err)
-		}
-		if status == nil {
-			return nil, nil, fmt.Errorf("latest dag-run status is unavailable for DAG %s", dagName)
-		}
-		if err := a.requireWorkspaceVisible(ctx, statusWorkspaceName(status)); err != nil {
-			return nil, nil, err
-		}
-
-		ref := ir.NewDAGRunRef(dagName, status.DAGRunID)
-		dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
-		if err != nil {
-			return nil, nil, fmt.Errorf("error getting latest status: %w", err)
-		}
-		if dagStatus == nil {
-			return nil, nil, fmt.Errorf("latest dag-run status is unavailable for DAG %s", dagName)
-		}
-
-		return attempt, a.repairStaleRunOnRead(ctx, dagStatus, attempt.ID()), nil
-	}
-
-	ref := ir.NewDAGRunRef(dagName, dagRunId)
-	attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
-	if err != nil {
 		return nil, nil, dagRunLookupError(err, "dag-run ID %s not found for DAG %s", dagRunId, dagName)
 	}
-
-	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
+	saved, err := attempt.ReadStatus(ctx)
 	if err != nil {
+		if dagRunId == "latest" {
+			return nil, nil, fmt.Errorf("error getting latest status: %w", err)
+		}
 		return nil, nil, dagRunLookupError(err, "dag-run ID %s not found for DAG %s", dagRunId, dagName)
 	}
-	if err := a.requireWorkspaceVisible(ctx, statusWorkspaceName(dagStatus)); err != nil {
+	if saved == nil {
+		return nil, nil, fmt.Errorf("latest dag-run status is unavailable for DAG %s", dagName)
+	}
+	if err := a.requireDAGRunStatusVisible(ctx, saved); err != nil {
 		return nil, nil, err
 	}
-
-	return attempt, a.repairStaleRunOnRead(ctx, dagStatus, attempt.ID()), nil
+	status := a.dagRunMgr.ResolveRootStatus(ctx, attempt, saved)
+	status = a.repairStaleRunOnRead(ctx, status, attempt.ID())
+	// A live socket or a concurrent repair can already describe a later retry.
+	// Keep the response on the attempt supplying the definition and outputs.
+	if status.AttemptID != saved.AttemptID {
+		status = saved
+	}
+	return attempt, status, nil
 }
 
 func (a *API) repairStaleRunOnRead(

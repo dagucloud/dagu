@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
@@ -494,6 +495,28 @@ func (r *retryDispatchRecorder) Dispatch(_ context.Context, req dispatch.Dispatc
 	return nil
 }
 
+type slowRunLookup struct{ testutil.DAGRunStoreStub }
+
+func (slowRunLookup) FindAttempt(ctx context.Context, _ ir.DAGRunRef) (dagrun.Attempt, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestRetryWaitDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo := persis.NewDAGRunRepository(slowRunLookup{}, nil, persis.DAGRunRepositoryOptions{})
+		cfg := &config.Config{}
+		svc := &Service{api: frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)}
+		out := map[string]any{}
+		start := time.Now()
+		message := svc.waitForRun(t.Context(), executeInput{Action: executeActionRetry, Name: "root", WaitTimeoutSeconds: 1}, "run", out)
+		require.Equal(t, time.Second, time.Since(start))
+		require.Contains(t, message, "within 1s")
+		require.Equal(t, false, out["completed"])
+		require.NotContains(t, out, "waitError")
+	})
+}
+
 func TestNestedChildRetry(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -531,6 +554,7 @@ func TestNestedChildRetry(t *testing.T) {
 		require.NoError(t, attempt.Open(ctx))
 		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
 			Name: run.Name, DAGRunID: run.ID, Root: root, Parent: parent,
+			Labels:    []string{"workspace=" + run.Name},
 			AttemptID: attempt.ID(), Status: ir.Failed, Nodes: nodes,
 			OnSuccess: &ir.Node{Step: ir.Step{Name: "onSuccess"}, Status: ir.NodeSucceeded},
 		}))
@@ -655,10 +679,30 @@ func TestNestedChildRetry(t *testing.T) {
 
 		raw, err := json.Marshal(args)
 		require.NoError(t, err)
-		result, err = allowed.executeTool(viewer, &mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Name: toolExecute, Arguments: raw}})
-		require.NoError(t, err)
-		require.True(t, result.IsError)
-		require.Equal(t, executeErrorUnauthorized, structuredMap(t, result)["code"])
+		for _, caller := range []context.Context{
+			viewer,
+			auth.WithUser(ctx, &auth.User{
+				Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
+				WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
+					{Workspace: root.Name, Role: auth.RoleOperator},
+					{Workspace: leaf.Name, Role: auth.RoleOperator},
+				}},
+			}),
+			auth.WithUser(ctx, &auth.User{
+				Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
+				WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
+					{Workspace: root.Name, Role: auth.RoleOperator},
+					{Workspace: middle.Name, Role: auth.RoleOperator},
+					{Workspace: leaf.Name, Role: auth.RoleViewer},
+				}},
+			}),
+		} {
+			result, err = allowed.executeTool(caller, &mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Name: toolExecute, Arguments: raw}})
+			require.NoError(t, err)
+			require.True(t, result.IsError)
+			require.Equal(t, executeErrorUnauthorized, structuredMap(t, result)["code"])
+			require.NotContains(t, structuredMap(t, result), "retryPlan")
+		}
 	}
 	require.Empty(t, dispatches.tasks)
 	for i, ref := range []ir.DAGRunRef{root, middle, leaf} {

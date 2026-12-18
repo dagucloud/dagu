@@ -81,6 +81,13 @@ func (a *API) resolveStepRetry(
 		if err != nil {
 			return dagrun.RetryPath{}, nil, retryPathRequestError(err)
 		}
+		// A targeted retry re-enters every invocation on this path. Check
+		// the entire path before inspecting steps or exposing a saved plan.
+		for _, child := range children {
+			if err := a.requireDAGRunStatusExecute(ctx, child.Status); err != nil {
+				return dagrun.RetryPath{}, nil, err
+			}
+		}
 		path.Step = step
 	}
 	runs := make([]stepRetryRun, 0, len(children)+1)

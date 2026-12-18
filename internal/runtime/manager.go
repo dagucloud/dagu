@@ -523,18 +523,23 @@ func (m *Manager) GetSavedStatus(ctx context.Context, dagRun ir.DAGRunRef) (*ir.
 		return nil, fmt.Errorf("failed to read status: %w", err)
 	}
 
-	if dagRun.ID == st.DAGRunID && st.Status == ir.Running {
-		var dag *ir.DAG
-		if isLocalWorkerID(st.WorkerID) {
-			dag, err = attempt.ReadDAG(ctx)
-			if err != nil {
-				logger.Error(ctx, "Failed to read DAG for stale status check", tag.Error(err))
-			}
-		}
-		st = m.resolveRunningStatus(ctx, dag, attempt, st, true)
+	if dagRun.ID == st.DAGRunID {
+		st = m.ResolveRootStatus(ctx, attempt, st)
 	}
-
 	return st, nil
+}
+
+// ResolveRootStatus checks a saved root status for live progress or a stale
+// local process without looking up the run's latest attempt again.
+func (m *Manager) ResolveRootStatus(ctx context.Context, attempt dagrun.Attempt, st *ir.DAGRunStatus) *ir.DAGRunStatus {
+	if st.Status != ir.Running || !isLocalWorkerID(st.WorkerID) {
+		return st
+	}
+	dag, err := attempt.ReadDAG(ctx)
+	if err != nil {
+		logger.Error(ctx, "Failed to read DAG for stale status check", tag.Error(err))
+	}
+	return m.resolveRunningStatus(ctx, dag, attempt, st, true)
 }
 
 // getPersistedOrCurrentStatus retrieves the persisted status of a dag-run by its ID.

@@ -470,14 +470,17 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 		pollInterval = defaultRunWatchPollInterval
 	}
 
-	deadline := time.NewTimer(time.Duration(timeoutSeconds) * time.Second)
-	defer deadline.Stop()
+	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
+	defer cancel()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
 	output["completed"] = false
-	for {
-		result, err := svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(ctx, input.Name, dagRunID, "")
+	for waitCtx.Err() == nil {
+		result, err := svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(waitCtx, input.Name, dagRunID, "")
+		if waitCtx.Err() != nil {
+			break
+		}
 		if err == nil {
 			raw := result.Details
 			run, detailsErr := dagRunDetailsFromResponse(raw)
@@ -512,15 +515,16 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 		}
 
 		select {
-		case <-ctx.Done():
-			output["waitError"] = ctx.Err().Error()
-			return "Dagu execute action completed, but waiting was interrupted. Poll the runUri resource for completion."
-		case <-deadline.C:
-			return "Dagu execute action completed. The run did not reach a terminal state within " +
-				strconv.Itoa(timeoutSeconds) + "s; poll the runUri resource for completion."
+		case <-waitCtx.Done():
 		case <-ticker.C:
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		output["waitError"] = err.Error()
+		return "Dagu execute action completed, but waiting was interrupted. Poll the runUri resource for completion."
+	}
+	return "Dagu execute action completed. The run did not reach a terminal state within " +
+		strconv.Itoa(timeoutSeconds) + "s; poll the runUri resource for completion."
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual
