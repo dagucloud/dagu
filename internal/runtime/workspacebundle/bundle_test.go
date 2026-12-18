@@ -690,3 +690,46 @@ func TestPackDirectoryStopsSelectedTraversalAtFileLimit(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "workspace bundle exceeds file count limit 2")
 }
+
+func TestPackEmptyRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, tc := range []struct {
+		name string
+		root string
+	}{
+		{name: "empty", root: ""},
+		{name: "spaces", root: " \t "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := PackDirectory(tc.root, PackOptions{
+				DAGPath: "dag.yaml",
+				DAGData: []byte("steps: []\n"),
+			})
+			require.ErrorContains(t, err, "workspace root is required")
+		})
+	}
+}
+
+func TestExtractEmptyDest(t *testing.T) {
+	src := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(src, "a.txt"), []byte("a"), 0o644))
+	desc, data, err := PackDirectory(src, PackOptions{
+		DAGPath: "dag.yaml",
+		DAGData: []byte("steps: []\n"),
+	})
+	require.NoError(t, err)
+
+	t.Chdir(t.TempDir())
+	for _, tc := range []struct {
+		name string
+		dest string
+	}{
+		{name: "empty", dest: ""},
+		{name: "spaces", dest: " \t "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Extract(data, tc.dest, *desc, DefaultLimits())
+			require.ErrorContains(t, err, "workspace destination is required")
+		})
+	}
+}

@@ -111,8 +111,11 @@ func (p Provider) HarnessMCP() (*MCPHarness, error) {
 	switch {
 	case def != nil && def.IsRemote():
 		return nil, fmt.Errorf("harness provider %q cannot use mcp_servers: a remote ACP agent cannot reach the MCP gateway; remove mcp_servers, or use %s", p.Name, harnessMCPCLIs())
-	case def != nil && def.Protocol == ir.HarnessProtocolACP,
-		p.CLI != nil && p.CLI.MCP != nil && p.CLI.MCP.Harness == nil:
+	case def != nil && def.Protocol == ir.HarnessProtocolACP:
+		// A local ACP agent takes the gateway in session/new; it has no
+		// option that Dagu must refuse.
+		return &MCPHarness{}, nil
+	case p.CLI != nil && p.CLI.MCP != nil && p.CLI.MCP.Harness == nil:
 		return nil, fmt.Errorf("harness provider %q cannot use mcp_servers in this version of Dagu yet; remove mcp_servers, or use %s", p.Name, harnessMCPCLIs())
 	case p.CLI == nil || p.CLI.MCP == nil:
 		return nil, fmt.Errorf("harness provider %q cannot use mcp_servers: Dagu has no MCP adapter for %s; remove mcp_servers, or use %s", p.Name, p.Name, harnessMCPCLIs())

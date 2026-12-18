@@ -105,6 +105,7 @@ Publishing file fields:
 | `tags` | List of strings shown to callers. |
 | `text_param` | The declared param a plain-text message fills. |
 | `retired` | `true` refuses new messages and hides the card and catalog entry. Existing tasks stay readable with direct `GetTask` by the original caller with workspace access, but `a2a.get_task` fails because it reads the card first. |
+| `stream_progress` | `true` lets `SendStreamingMessage` streams carry filtered ACP tool progress (kind and status only). Default `false`. |
 
 Unknown fields make the file invalid.
 
@@ -113,7 +114,7 @@ Endpoints, under `public_url`:
 | Path | Purpose |
 |---|---|
 | `GET /a2a/agents/<id>/.well-known/agent-card.json` | Agent Card |
-| `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `GetTask`, `CancelTask` |
+| `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `SendStreamingMessage`, `GetTask`, `SubscribeToTask`, `CancelTask` |
 | `GET /.well-known/ai-catalog.json` | Agents this key may run |
 
 - A message holds exactly one part. A data part (a JSON object) becomes the DAG's params. A text part fills `text_param`, and is refused when the file sets none.
@@ -121,6 +122,7 @@ Endpoints, under `public_url`:
 - A `TASK_STATE_COMPLETED` task's `outputs` artifact holds the DAG's root `outputs`. It is absent when the DAG has none, when every result is missing, skipped, or masked, or when they exceed `max_output_size` (the status message then says so).
 - A partially succeeded run is also `TASK_STATE_COMPLETED`. Check the run in Dagu when that difference matters.
 - A blocking `SendMessage` returns when the run ends or waits for a person, or after `a2a.max_wait` (default `30s`, counted from admission). Poll `GetTask` while the task is still submitted or working.
+- `SendStreamingMessage` streams the task until it ends, or for `a2a.max_wait`. `SubscribeToTask` streams a task that has not ended, so a client follows a long run by subscribing again.
 - Another Dagu DAG calls the agent with `a2a.send` and `a2a.get_task` (`steptypes.md`). They need an `https` agent URL. `a2a.send` sends a text part, so the publishing file needs `text_param`.
 
 ## Ask first

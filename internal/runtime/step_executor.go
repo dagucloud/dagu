@@ -313,6 +313,9 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 }
 
 func (e *StepExecutor) captureLiveExecutorSideChannels(cmd executor.Executor, node *Node) {
+	if toolHandler, ok := cmd.(executor.ToolProgressHandler); ok {
+		node.SetToolProgress(toolHandler.GetToolProgress())
+	}
 	if chatHandler, ok := cmd.(executor.ChatMessageHandler); ok {
 		node.recordChatMessages(chatHandler.GetMessages())
 	}
@@ -322,6 +325,9 @@ func (e *StepExecutor) captureLiveExecutorSideChannels(cmd executor.Executor, no
 }
 
 func (e *StepExecutor) captureExecutorSideChannels(cmd executor.Executor, node *Node) {
+	if toolHandler, ok := cmd.(executor.ToolProgressHandler); ok {
+		node.SetToolProgress(toolHandler.GetToolProgress())
+	}
 	if statusDetailsProvider, ok := cmd.(executor.StatusDetailsProvider); ok {
 		node.SetStatusDetails(statusDetailsProvider.GetStatusDetails())
 	}

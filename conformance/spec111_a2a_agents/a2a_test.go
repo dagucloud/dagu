@@ -106,7 +106,9 @@ func install(t *testing.T, name, dir string) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(name)), data, 0o600))
 }
 
-func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
+// request returns an A2A request to path, with token as its bearer
+// credential when set.
+func (in *instance) request(t *testing.T, method, path, token, body string) *http.Request {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, in.base+path, strings.NewReader(body))
 	require.NoError(t, err)
@@ -115,7 +117,12 @@ func (in *instance) do(t *testing.T, method, path, token, body string) (int, str
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	return req
+}
+
+func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
+	t.Helper()
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(in.request(t, method, path, token, body))
 	if err != nil {
 		return 0, err.Error()
 	}

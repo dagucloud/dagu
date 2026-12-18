@@ -172,3 +172,27 @@ func TestChatIgnoresOtherProviderState(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"model","parts":[{"functionCall":{"name":"lookup","args":{"q":"a"}}}]}`, string(turn))
 }
+
+type usageRecords []llm.UsageRecord
+
+func (r *usageRecords) RecordLLMUsage(record llm.UsageRecord) { *r = append(*r, record) }
+
+// A blocked prompt still reports its usage, since the call is billed.
+func TestChat_PromptBlocked(t *testing.T) {
+	t.Parallel()
+
+	server := generateServer(`{"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}`)
+	provider, err := llm.NewProvider(llm.ProviderGemini, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+	var records usageRecords
+
+	_, err = provider.Chat(llm.WithUsageSink(context.Background(), &records), &llm.ChatRequest{
+		Model:    "gemini-3.8-flash",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "blocked prompt"}},
+	})
+	require.ErrorContains(t, err, "blocked: SAFETY")
+	assert.False(t, llm.IsRetryable(err))
+	assert.Equal(t, usageRecords{{Provider: "gemini", Model: "gemini-3.8-flash", Usage: llm.Usage{
+		PromptTokens: 12, TotalTokens: 12,
+	}}}, records)
+}

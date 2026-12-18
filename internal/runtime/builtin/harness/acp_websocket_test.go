@@ -24,10 +24,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// acpWebSocketPeer is a fake ACP WebSocket agent and what it has seen.
+type acpWebSocketPeer struct {
+	server    *httptest.Server
+	prompted  <-chan struct{}
+	cancelled <-chan struct{}
+	closed    <-chan string
+}
+
 // newACPWebSocketPeer serves independent JSON-RPC messages, including batched frames.
 func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struct{}, <-chan struct{}) {
+	peer := startACPWebSocketPeer(t, tls)
+	return peer.server, peer.prompted, peer.cancelled
+}
+
+// startACPWebSocketPeer also exposes the sessions closed with session/close.
+func startACPWebSocketPeer(t *testing.T, tls bool) acpWebSocketPeer {
 	t.Helper()
-	prompted, cancelled := make(chan struct{}, 10), make(chan struct{}, 10)
+	prompted, cancelled, closed := make(chan struct{}, 10), make(chan struct{}, 10), make(chan string, 10)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("authenticate") {
 			assert.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
@@ -77,7 +91,7 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 			}
 			switch msg.Method {
 			case "initialize":
-				send(result(msg.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": r.URL.Path != "/noload"}}))
+				send(result(msg.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": r.URL.Path != "/noload", "sessionCapabilities": acpCloseCapability(r.URL.Path)}}))
 			case "session/load":
 				if msg.Params.SessionID == "missing" {
 					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session"}})
@@ -101,7 +115,10 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 				prompted <- struct{}{}
 				promptID = msg.ID
 				switch r.URL.Path {
-				case "/wait", "/cancel":
+				case "/wait", "/cancel", "/closewait":
+					continue
+				case "/closerefuse":
+					send(result(msg.ID, map[string]any{"stopReason": "refusal"}))
 					continue
 				case "/drop":
 					return
@@ -128,6 +145,18 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 					msg.Params.Prompt[0].Text = configLog
 				}
 				send(update("remote:"), update(msg.Params.Prompt[0].Text), result(msg.ID, map[string]any{"stopReason": "end_turn"}))
+			case "session/close":
+				closed <- msg.Params.SessionID
+				switch r.URL.Path {
+				case "/closehang":
+					continue
+				case "/closefail":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32603, "message": "close broke"}})
+				case "/closemissing":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32002, "message": "unknown session"}})
+				default:
+					send(result(msg.ID, map[string]any{}))
+				}
 			case "session/cancel":
 				cancelled <- struct{}{}
 				if r.URL.Path == "/cancel" {
@@ -148,7 +177,105 @@ func newACPWebSocketPeer(t *testing.T, tls bool) (*httptest.Server, <-chan struc
 		server = httptest.NewServer(handler)
 	}
 	t.Cleanup(server.Close)
-	return server, prompted, cancelled
+	return acpWebSocketPeer{server: server, prompted: prompted, cancelled: cancelled, closed: closed}
+}
+
+// acpCloseCapability advertises session/close on the /close* peer paths.
+func acpCloseCapability(path string) map[string]any {
+	if !strings.HasPrefix(path, "/close") {
+		return map[string]any{}
+	}
+	return map[string]any{"close": map[string]any{}}
+}
+
+// runACPWebSocketClose runs one step against the /path peer and returns the
+// outcome and the session closed by the peer ("" if none).
+func runACPWebSocketClose(t *testing.T, path, session string, expireOnClose bool) acpCloseRun {
+	t.Helper()
+	peer := startACPWebSocketPeer(t, false)
+	server := peer.server
+	def := &ir.HarnessDefinition{Protocol: "acp", Transport: "websocket", URL: strings.Replace(server.URL, "http", "ws", 1) + path, Cwd: "/remote/workspace"}
+	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "remote", "session": session}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
+	ctx := newHarnessTestContext(t, &ir.DAG{Harnesses: ir.HarnessDefinitions{"remote": def}}, step)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	exec, newErr := newHarness(ctx, step)
+	require.NoError(t, newErr)
+	var o, e bytes.Buffer
+	exec.SetStdout(&o)
+	exec.SetStderr(&e)
+	runCtx, seen := context.Context(ctx), make(chan string, 1)
+	if expireOnClose {
+		// The deadline passes while the peer holds the close request.
+		ready := make(chan struct{})
+		go func() {
+			select {
+			case id := <-peer.closed:
+				seen <- id
+				close(ready)
+			case <-ctx.Done():
+			}
+		}()
+		runCtx = expireWhen(ctx, ready)
+	}
+	run := acpCloseRun{err: exec.Run(runCtx), out: o.String(), stderr: e.String()}
+	select {
+	case run.closed = <-peer.closed:
+	case run.closed = <-seen:
+	default:
+	}
+	return run
+}
+
+// TestACPWebSocketClose checks that an opened session is closed when the agent
+// advertises session/close, and that close problems never change the result.
+func TestACPWebSocketClose(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, path, session string
+		wantClosed          string
+		wantError           string
+		wantWarning         bool
+		expireOnClose       bool
+	}{
+		{name: "unsupported", path: "/echo"},
+		// The deadline passes while close is pending; the finished turn stands.
+		{name: "deadline during close", path: "/closehang", wantClosed: "remote", expireOnClose: true},
+		{name: "new", path: "/close", wantClosed: "remote"},
+		{name: "loaded", path: "/close", session: "prev", wantClosed: "prev"},
+		{name: "unknown", path: "/closemissing", wantClosed: "remote"},
+		{name: "fails", path: "/closefail", wantClosed: "remote", wantWarning: true},
+		{name: "hangs", path: "/closehang", wantClosed: "remote", wantWarning: true},
+		{name: "failed turn", path: "/closerefuse", wantClosed: "remote", wantError: "refusal"},
+		{name: "failed load", path: "/close", session: "missing", wantError: "unknown session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			run := runACPWebSocketClose(t, tc.path, tc.session, tc.expireOnClose)
+			if tc.wantError != "" {
+				require.ErrorContains(t, run.err, tc.wantError)
+				require.Empty(t, run.out)
+			} else {
+				require.NoError(t, run.err, run.stderr)
+				require.Equal(t, "remote:hello", run.out)
+			}
+			assert.Equal(t, tc.wantClosed, run.closed)
+			assert.Equal(t, tc.wantWarning, strings.Contains(run.stderr, "session/close failed"), run.stderr)
+		})
+	}
+}
+
+// TestACPWebSocketCloseThenLoad checks that closing releases active resources
+// only: the closed session can be loaded by the next run.
+func TestACPWebSocketCloseThenLoad(t *testing.T) {
+	t.Parallel()
+	first := runACPWebSocketClose(t, "/close", "", false)
+	require.NoError(t, first.err)
+	require.Equal(t, "remote", first.closed)
+	second := runACPWebSocketClose(t, "/close", first.closed, false)
+	require.NoError(t, second.err, second.stderr)
+	require.Equal(t, "remote:hello", second.out, "replayed history must not reach stdout")
+	require.Equal(t, "remote", second.closed)
 }
 
 // TestACPWebSocketConfig checks that session_config is applied before the
@@ -357,9 +484,12 @@ func TestACPWebSocketStop(t *testing.T) {
 		// The /cancel peer ends the turn itself after session/cancel.
 		{name: "graceful", path: "/cancel", intent: cmdutil.TerminationFromSignal(syscall.SIGTERM), exitCode: 143},
 		{name: "force", path: "/wait", intent: cmdutil.ForceTermination(), exitCode: 137},
+		// An agent that supports session/close gets none after a Stop.
+		{name: "no close", path: "/closewait", intent: cmdutil.ForceTermination(), exitCode: 137},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server, prompted, cancelled := newACPWebSocketPeer(t, false)
+			peer := startACPWebSocketPeer(t, false)
+			server, prompted, cancelled, closed := peer.server, peer.prompted, peer.cancelled, peer.closed
 			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "websocket", URL: strings.Replace(server.URL, "http", "ws", 1) + tc.path, Cwd: "/remote/workspace"}
 			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "remote", "fallback": []any{map[string]any{"provider": "remote"}}}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
 			ctx := newHarnessTestContext(t, &ir.DAG{Harnesses: ir.HarnessDefinitions{"remote": def}}, step)
@@ -382,6 +512,7 @@ func TestACPWebSocketStop(t *testing.T) {
 				t.Fatal("remote ACP did not stop")
 			}
 			require.Empty(t, prompted)
+			require.Empty(t, closed, "a stopped step sends no session/close")
 			select {
 			case <-cancelled:
 			case <-time.After(time.Second):

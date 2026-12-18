@@ -1099,10 +1099,10 @@ type SSHConfig struct {
 	StrictHostKey bool `json:"strictHostKey,omitempty"`
 	// KnownHostFile is the path to the known_hosts file. Defaults to ~/.ssh/known_hosts.
 	KnownHostFile string `json:"knownHostFile,omitempty"`
-	// Shell is the shell to use for remote command execution.
-	// If not specified, commands are executed directly without shell wrapping.
+	// Shell is the command line that starts the remote shell, sent to the
+	// server as written.
 	Shell string `json:"shell,omitempty"`
-	// ShellArgs contains additional arguments that should be passed to the shell executable.
+	// ShellArgs are arguments after Shell, each passed as one argument.
 	ShellArgs []string `json:"shellArgs,omitempty"`
 	// Timeout is the connection timeout duration (e.g., "30s", "1m"). Defaults to 30s.
 	Timeout string `json:"timeout,omitempty"`

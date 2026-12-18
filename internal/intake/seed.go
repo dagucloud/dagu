@@ -101,7 +101,9 @@ func SeedRun(ctx context.Context, req SeedRequest) (dagrun.Attempt, *ir.DAGRunSt
 		}
 	}()
 
-	logFile, err := logpath.Generate(ctx, req.LogBaseDir, dag.LogDir, dag.Name, req.DAGRunID)
+	// As with a queued run, the log directory is left to the run that opens
+	// the log.
+	logFile, err := logpath.Path(ctx, req.LogBaseDir, dag.LogDir, dag.Name, req.DAGRunID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to generate seeded log file: %w", err)
 	}

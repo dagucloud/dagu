@@ -3887,6 +3887,28 @@ steps:
 	}
 }
 
+// A harness.run step takes mcp_servers for a local ACP agent, and the options
+// of the agent stay its own.
+func TestHarnessMCPServersLocalACP(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+harnesses:
+  local:
+    protocol: acp
+    binary: adapter
+steps:
+  - action: harness.run
+    with:
+      provider: local
+      prompt: Review this repository
+      acp_permission: deny
+      mcp_servers: [docs]
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.MCPServer{{Connection: "docs"}}, dag.Steps[0].HarnessMCPServers)
+}
+
 // A child handler that overrides a base handler with mcp_servers keeps the
 // base list when it has no key, and replaces it with its own list, an empty
 // one included.

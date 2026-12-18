@@ -77,6 +77,20 @@ func TestNodeFieldsRoundTrip(t *testing.T) {
 	assert.Equal(t, original, result)
 }
 
+// The tool progress of a running step is saved for the A2A stream to read,
+// but a node rebuilt for a new attempt starts with none.
+func TestNodeToolProgressIsSavedButNotRestored(t *testing.T) {
+	step := ir.Step{Name: "ask"}
+	tools := []ir.ToolProgress{{ID: "tool-1", Kind: "read", Status: "in_progress"}}
+	state := runtime.NodeState{Status: ir.NodeRunning, ToolProgress: tools}
+
+	status := ir.NewStatusBuilder(&ir.DAG{Name: "test", Steps: []ir.Step{step}}).Create("run-1", ir.Running, 0, time.Now(),
+		transform.WithNodes([]runtime.NodeData{{Step: step, State: state}}))
+
+	assert.Equal(t, tools, status.Nodes[0].ToolProgress)
+	assert.Empty(t, transform.ToNode(status.Nodes[0]).State().ToolProgress)
+}
+
 func TestNodeChatMessagesRoundTrip(t *testing.T) {
 	original := &ir.Node{
 		Step:   ir.Step{Name: "chat-step"},

@@ -59,6 +59,8 @@ type Entry struct {
 	TextParam string
 	// Retired entries accept no new messages but keep their tasks reachable.
 	Retired bool
+	// StreamProgress publishes filtered ACP tool progress on streams.
+	StreamProgress bool
 	// Target is the DAG as the resolver loaded it.
 	Target *ir.DAG
 }
@@ -266,15 +268,16 @@ func readBounded(path string) ([]byte, error) {
 func entryOf(pf parsedFile, target *ir.DAG) Entry {
 	f := pf.fields
 	return Entry{
-		ID:          pf.id,
-		File:        pf.path,
-		DAG:         f.DAG,
-		Name:        cmp.Or(f.Name, target.Name),
-		Description: cmp.Or(f.Description, target.Description),
-		Tags:        f.Tags,
-		TextParam:   f.TextParam,
-		Retired:     f.Retired,
-		Target:      target,
+		ID:             pf.id,
+		File:           pf.path,
+		DAG:            f.DAG,
+		Name:           cmp.Or(f.Name, target.Name),
+		Description:    cmp.Or(f.Description, target.Description),
+		Tags:           f.Tags,
+		TextParam:      f.TextParam,
+		Retired:        f.Retired,
+		StreamProgress: f.StreamProgress,
+		Target:         target,
 	}
 }
 
