@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -212,6 +213,18 @@ func TestJS_InputFile(t *testing.T) {
 	t.Run("JSON", func(t *testing.T) {
 		t.Parallel()
 		got := run(t, context.Background(), `return input.city`, map[string]any{"input_file": jsonPath, "format": "json"})
+		require.NoError(t, got.err)
+		assert.Equal(t, "Metropolis\n", got.stdout)
+	})
+
+	t.Run("RelativeWorkingDir", func(t *testing.T) {
+		t.Parallel()
+		step := newStep(`return input.city`, map[string]any{"input_file": "data.json", "format": "json"})
+		dag := &ir.DAG{Name: "js-test", WorkingDir: dir, WorkingDirExplicit: true}
+		ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+		got := run(t, ctx, step.Script, step.ExecutorConfig.Config)
 		require.NoError(t, got.err)
 		assert.Equal(t, "Metropolis\n", got.stdout)
 	})

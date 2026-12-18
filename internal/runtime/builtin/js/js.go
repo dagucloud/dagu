@@ -28,6 +28,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dop251/goja"
 	"github.com/dop251/goja_nodejs/url"
@@ -98,7 +100,7 @@ type scriptInput struct {
 	text *string
 }
 
-func newJS(_ context.Context, step ir.Step) (executor.Executor, error) {
+func newJS(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if strings.TrimSpace(step.Script) == "" {
 		return nil, errors.New("js: script is required")
 	}
@@ -124,7 +126,8 @@ func newJS(_ context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 
-	input, err := loadInput(cfg, hasInput, format)
+	workDir := runtime.GetEnv(ctx).WorkingDir
+	input, err := loadInput(workDir, cfg, hasInput, format)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +206,7 @@ func validateStep(step ir.Step) error {
 	return nil
 }
 
-func loadInput(cfg jsConfig, hasInput bool, format string) (scriptInput, error) {
+func loadInput(workDir string, cfg jsConfig, hasInput bool, format string) (scriptInput, error) {
 	switch {
 	case hasInput:
 		if text, ok := cfg.Input.(string); ok {
@@ -218,7 +221,7 @@ func loadInput(cfg jsConfig, hasInput bool, format string) (scriptInput, error) 
 		}
 		return scriptInput{json: encoded}, nil
 	case cfg.InputFile != "":
-		path := cfg.InputFile
+		path := workpath.Resolve(workDir, cfg.InputFile)
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
 			return scriptInput{}, fmt.Errorf("js: reading input_file %q: %w", path, err)
