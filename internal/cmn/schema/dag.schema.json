@@ -213,6 +213,11 @@
       "type": "boolean",
       "description": "When true, Dagu checks if this DAG has already succeeded since the last scheduled time. If it has, Dagu will skip the current scheduled run. This is useful for resource-intensive tasks or data processing jobs that shouldn't run twice. Note: Manual triggers always run regardless of this setting."
     },
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "When false, the DAG gets no new run: not from its schedule, the API, the UI, a webhook, or the CLI. Runs already in progress finish."
+    },
     "catchup_window": {
       "type": "string",
       "description": "Lookback horizon for replaying missed cron runs when the scheduler restarts. Accepts Go duration syntax with day support (e.g. \"6h\", \"2d12h\", \"30m\"). Must be positive. If omitted, missed runs are not replayed."

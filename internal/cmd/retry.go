@@ -221,7 +221,7 @@ func runRetry(ctx *Context, args []string) error {
 	// The queue dispatches a run it holds, and a worker or a parent run retries
 	// what it was given.
 	if !queueDispatchRetry && workerID == "local" && rootRun.Zero() {
-		if err := ctx.DAGRunMgr.CheckServiceRun(ctx, serviceDefinition(ctx, dag), dagRunID); err != nil {
+		if err := ctx.DAGRunMgr.CheckNewRun(ctx, serviceDefinition(ctx, dag), dagRunID); err != nil {
 			return err
 		}
 	}

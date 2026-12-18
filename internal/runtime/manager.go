@@ -47,6 +47,9 @@ const ServiceRunStartTimeout = 5 * time.Minute
 // a new run would run next to.
 var ErrServiceRunActive = errors.New("a DAG with a restart_policy has one run at a time")
 
+// ErrDAGDisabled says a DAG sets enabled: false, so it gets no new run.
+var ErrDAGDisabled = errors.New("the DAG is disabled")
+
 // ManagerOption configures a Manager.
 type ManagerOption func(*Manager)
 
@@ -766,10 +769,14 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 	return *st, nil
 }
 
-// CheckServiceRun returns ErrServiceRunActive when dag sets restart_policy and a
-// run other than dagRunID is active. A latest run that cannot be read does not
-// count, so that it cannot keep an operator from bringing the DAG back.
-func (m *Manager) CheckServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+// CheckNewRun returns ErrDAGDisabled when dag sets enabled: false, and
+// ErrServiceRunActive when dag sets restart_policy and a run other than dagRunID
+// is active. A latest run that cannot be read does not count, so that it cannot
+// keep an operator from bringing the DAG back.
+func (m *Manager) CheckNewRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	if dag.Disabled {
+		return fmt.Errorf("%w: %s sets enabled: false", ErrDAGDisabled, dag.Name)
+	}
 	if !dag.RestartPolicy.Enabled() {
 		return nil
 	}

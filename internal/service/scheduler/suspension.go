@@ -46,6 +46,11 @@ func isSuspendedDAG(
 	dag *ir.DAG,
 	definitionID string,
 ) (bool, error) {
+	// A disabled DAG gets no run, so every guard that holds a suspended DAG
+	// back holds it back too.
+	if dag != nil && dag.Disabled {
+		return true, nil
+	}
 	if isSuspended == nil {
 		return false, nil
 	}

@@ -257,7 +257,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		return nil, err
 	}
 
-	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
+	if err := a.checkNewRunOfDefinition(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -435,7 +435,7 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		return nil, err
 	}
 
-	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
+	if err := a.checkNewRunOfDefinition(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -3473,7 +3473,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	if err := queue.CheckRetryable(prevStatus); err != nil {
 		return retryDAGRunResult{}, retryDisabledError(err)
 	}
-	if err := a.checkServiceRunOfDefinition(ctx, dag, sourceDagRunID); err != nil {
+	if err := a.checkNewRunOfDefinition(ctx, dag, sourceDagRunID); err != nil {
 		return retryDAGRunResult{}, err
 	}
 
@@ -4156,7 +4156,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 	if err := a.ensureDAGRunIDUnique(ctx, dag, newDagRunID); err != nil {
 		return rescheduleDAGRunResult{}, err
 	}
-	if err := a.checkServiceRunOfDefinition(ctx, dag, newDagRunID); err != nil {
+	if err := a.checkNewRunOfDefinition(ctx, dag, newDagRunID); err != nil {
 		return rescheduleDAGRunResult{}, err
 	}
 

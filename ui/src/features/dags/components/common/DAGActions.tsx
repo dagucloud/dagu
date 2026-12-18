@@ -357,14 +357,18 @@ function DAGActions({
   }
 
   // Determine which buttons should be enabled based on current status
+  // A DAG that sets enabled: false gets no new run, so it can be neither
+  // started nor retried.
+  const disabled = !!dag && 'disabled' in dag && dag.disabled === true;
   const buttonState = {
-    enqueue: true,
+    enqueue: !disabled,
     terminate: terminateAction !== 'none',
     retry:
       Boolean(status?.dagRunId) &&
       status?.status !== Status.Running &&
       status?.status !== Status.Queued &&
-      !isWaiting,
+      !isWaiting &&
+      !disabled,
   };
 
   const restartAfterSec = getRestartAfterStopSec(dag, service);

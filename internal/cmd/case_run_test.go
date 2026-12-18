@@ -573,7 +573,7 @@ steps:
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = handle.Stop(context.Background()) })
-	require.ErrorIs(t, ctx.DAGRunMgr.CheckServiceRun(ctx, dag, "manual"), runtime.ErrServiceRunActive)
+	require.ErrorIs(t, ctx.DAGRunMgr.CheckNewRun(ctx, dag, "manual"), runtime.ErrServiceRunActive)
 
 	tc := openTestCase(t, ctx, caseOptions{tempDir: t.TempDir()})
 	status, err := tc.run(dag)
@@ -587,7 +587,7 @@ steps:
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	assert.Equal(t, liveRunID, runs[0].DAGRunID)
-	assert.ErrorIs(t, ctx.DAGRunMgr.CheckServiceRun(ctx, dag, "manual"), runtime.ErrServiceRunActive)
+	assert.ErrorIs(t, ctx.DAGRunMgr.CheckNewRun(ctx, dag, "manual"), runtime.ErrServiceRunActive)
 }
 
 // Every field of config.PathsConfig is moved into the case directory or is

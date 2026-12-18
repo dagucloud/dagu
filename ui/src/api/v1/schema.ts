@@ -8621,6 +8621,8 @@ export interface components {
             dateNames?: string[];
             /** @description Latest fire times of the recurring start schedules at or before now, latest first, for the DAG's default runtime profile. These are the slots a manual run can be started for with scheduleTime. */
             recentFires?: components["schemas"]["RecentFire"][];
+            /** @description Whether the DAG sets enabled: false. A disabled DAG gets no new run: not from its schedule, the API, the UI, a webhook, or the CLI */
+            disabled?: boolean;
             /** @description Logical grouping of related DAGs for organizational purposes */
             group?: string;
             /** @description Unique identifier for the DAG within its group */

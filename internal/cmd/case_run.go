@@ -161,7 +161,7 @@ func (c *testCase) run(dag *ir.DAG) (*ir.DAGRunStatus, error) {
 	c.dag = dag
 
 	ctx := c.ctx
-	if err := ctx.DAGRunMgr.CheckServiceRun(ctx, dag, dagRunID); err != nil {
+	if err := ctx.DAGRunMgr.CheckNewRun(ctx, dag, dagRunID); err != nil {
 		return nil, err
 	}
 	scripts := c.newScripts()

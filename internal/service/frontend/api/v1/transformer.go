@@ -929,6 +929,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		Tasks:             declaredAgentTasks(dag),
 		Artifacts:         artifacts,
 		DateNames:         dateNames,
+		Disabled:          ptrOf(dag.Disabled),
 		Name:              dag.Name,
 		Description:       ptrOf(dag.Description),
 		DefaultParams:     ptrOf(dag.DefaultParams),

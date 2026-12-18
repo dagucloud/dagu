@@ -395,7 +395,7 @@ func runStart(ctx *Context, args []string) error {
 		if fromRunID != "" {
 			definition = serviceDefinition(ctx, dag)
 		}
-		if err := ctx.DAGRunMgr.CheckServiceRun(ctx, definition, dagRunID); err != nil {
+		if err := ctx.DAGRunMgr.CheckNewRun(ctx, definition, dagRunID); err != nil {
 			return err
 		}
 	}

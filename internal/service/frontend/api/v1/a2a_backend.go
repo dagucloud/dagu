@@ -146,7 +146,7 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 	if reason, closed := a.admission.Closed(); closed {
 		return fmt.Errorf("%w: %s", a2ainbound.ErrBusy, reason)
 	}
-	if err := a.checkServiceRun(ctx, dag, adm.RunID); err != nil {
+	if err := a.checkNewRun(ctx, dag, adm.RunID); err != nil {
 		return fmt.Errorf("%w: the DAG of the agent is a service that already runs", a2ainbound.ErrBusy)
 	}
 	if !a.config.Queues.Enabled {

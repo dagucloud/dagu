@@ -121,6 +121,9 @@ type DAG struct {
 	// SkipIfSuccessful indicates whether to skip the DAG if it was successful previously.
 	// E.g., when the DAG has already been executed manually before the scheduled time.
 	SkipIfSuccessful bool `json:"skipIfSuccessful,omitempty"`
+	// Disabled is true when the DAG sets enabled: false. It then gets no new
+	// run: not from its schedule, the API, a webhook, or the CLI.
+	Disabled bool `json:"disabled,omitempty"`
 	// CatchupWindow is the lookback horizon for missed cron intervals.
 	// If set, enables catch-up on scheduler restart. If omitted, no catch-up.
 	CatchupWindow time.Duration `json:"catchupWindow,omitempty"`
