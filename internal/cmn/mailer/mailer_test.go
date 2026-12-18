@@ -1679,7 +1679,7 @@ func TestSendWithRequiredSTARTTLSRefusesPlainServer(t *testing.T) {
 	assert.Empty(t, server.RecordedRecipients())
 }
 
-func TestSendWithoutAuthWithRequiredSTARTTLSRefusesPlainServer(t *testing.T) {
+func TestSendNoAuthStartTLSRefusesPlain(t *testing.T) {
 	t.Parallel()
 
 	server, err := newSMTPRecordingServer()
@@ -1698,7 +1698,7 @@ func TestSendWithoutAuthWithRequiredSTARTTLSRefusesPlainServer(t *testing.T) {
 	assert.Empty(t, server.RecordedRecipients())
 }
 
-func TestSendWithoutAuthWithRequiredSTARTTLSUpgradesAndVerifiesPin(t *testing.T) {
+func TestSendNoAuthStartTLSUpgradesPin(t *testing.T) {
 	t.Parallel()
 
 	server, err := newSMTPRecordingServer()
