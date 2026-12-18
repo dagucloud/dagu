@@ -296,7 +296,8 @@ func (p *Plan) reachableDescendants(node *Node) []*Node {
 // markSkippedSidePrerequisites converts preserved ordinary skipped
 // prerequisites of reset join descendants to SkippedByRetry so the runner
 // can re-execute those descendants without treating the skipped side as a
-// hard skip.
+// hard skip. A prerequisite that is not routed keeps its state, so routing
+// still decides its descendants (Spec 040).
 func (p *Plan) markSkippedSidePrerequisites(resetIDs map[int]struct{}) {
 	for id := range resetIDs {
 		for _, depID := range p.DependencyMap[id] {
@@ -308,7 +309,7 @@ func (p *Plan) markSkippedSidePrerequisites(resetIDs map[int]struct{}) {
 				continue
 			}
 			state := dep.State()
-			if state.Status == ir.NodeSkipped && !state.SkippedByRetry {
+			if state.Status == ir.NodeSkipped && !state.SkippedByRetry && len(state.NotRoutedBy) == 0 {
 				dep.SetSkippedByRetry(true)
 			}
 		}
