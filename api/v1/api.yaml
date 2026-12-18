@@ -14168,6 +14168,74 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /profiles/{profileName}/copies:
+    post:
+      summary: "Copy runtime profile"
+      description: "Creates a profile with the source status, protection, and variables. Secret entries are omitted."
+      operationId: "copyRuntimeProfile"
+      tags:
+        - "profiles"
+      security:
+        - apiToken: []
+        - basicAuth: []
+      parameters:
+        - name: profileName
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/RuntimeProfileName"
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRuntimeProfileRequest"
+      responses:
+        "201":
+          description: "Runtime profile copied"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeProfileResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Not authorized"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Source runtime profile not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Runtime profile already exists"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /profiles/{profileName}/variables/{key}:
     put:
       summary: "Set runtime profile variable"
@@ -27612,10 +27680,6 @@ components:
         protected:
           type: boolean
           default: false
-        copyFrom:
-          allOf:
-            - $ref: "#/components/schemas/RuntimeProfileName"
-          description: "Source profile whose status, variables, and secrets are copied. Source protection is preserved."
 
     UpdateRuntimeProfileRequest:
       type: object

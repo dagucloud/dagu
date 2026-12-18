@@ -5093,6 +5093,26 @@ export interface paths {
         patch: operations["updateRuntimeProfile"];
         trace?: never;
     };
+    "/profiles/{profileName}/copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy runtime profile
+         * @description Creates a profile with the source status, protection, and variables. Secret entries are omitted.
+         */
+        post: operations["copyRuntimeProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profiles/{profileName}/variables/{key}": {
         parameters: {
             query?: never;
@@ -11648,8 +11668,6 @@ export interface components {
             description?: string;
             /** @default false */
             protected: boolean;
-            /** @description Source profile whose status, variables, and secrets are copied. Source protection is preserved. */
-            copyFrom?: components["schemas"]["RuntimeProfileName"];
         };
         UpdateRuntimeProfileRequest: {
             description?: string;
@@ -30691,6 +30709,91 @@ export interface operations {
             };
             /** @description Runtime profile not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    copyRuntimeProfile: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                profileName: components["schemas"]["RuntimeProfileName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRuntimeProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Runtime profile copied */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeProfileResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Source runtime profile not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Runtime profile already exists */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

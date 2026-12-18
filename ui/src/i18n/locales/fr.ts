@@ -621,6 +621,8 @@ export const baseFrench = {
   'Delete entry': 'Supprimer l’entrée',
   'Delete incident connection': 'Supprimer la connexion d’incident',
   'Delete incident connection?': 'Supprimer la connexion d’incident\u00a0?',
+  'Add your secrets to the new profile after copying.':
+    'Ajoutez vos secrets au nouveau profil après la copie.',
   'Copy profile': 'Copier le profil',
   'Delete profile': 'Supprimer le profil',
   'Delete remote node': 'Supprimer le nœud distant',

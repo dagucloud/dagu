@@ -613,6 +613,8 @@ export const baseJapanese = {
   'Delete entry': 'エントリを削除',
   'Delete incident connection': 'インシデント接続を削除',
   'Delete incident connection?': 'インシデント接続を削除しますか？',
+  'Add your secrets to the new profile after copying.':
+    'コピー後、新しいプロファイルにシークレットを追加してください。',
   'Copy profile': 'プロファイルをコピー',
   'Delete profile': 'プロファイルを削除',
   'Delete remote node': 'リモートノードを削除',

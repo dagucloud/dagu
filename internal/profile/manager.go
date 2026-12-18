@@ -25,51 +25,6 @@ func NewManager(profileStore Store, secretStore secret.Store) *Manager {
 	}
 }
 
-// Copy creates a profile with independent copies of the source's managed secrets.
-func (m *Manager) Copy(ctx context.Context, target, source *Profile) (err error) {
-	target.Status = source.Status
-	target.Protected = target.Protected || source.Protected
-	var copiedSecrets []string
-	defer func() {
-		if err == nil {
-			return
-		}
-		for _, id := range copiedSecrets {
-			if cleanupErr := m.secretStore.Delete(context.WithoutCancel(ctx), id); cleanupErr != nil {
-				err = errors.Join(err, fmt.Errorf("clean up copied profile secret: %w", cleanupErr))
-			}
-		}
-	}()
-
-	for _, entry := range source.Entries {
-		actor, now := target.CreatedBy, target.CreatedAt
-		if entry.Kind == EntryKindVariable {
-			if err := target.SetVariable(entry.Key, entry.Value, actor, now); err != nil {
-				return err
-			}
-			continue
-		}
-		if m.secretStore == nil {
-			return fmt.Errorf("secret store is not configured")
-		}
-		value, _, err := m.secretStore.ReadValue(ctx, entry.SecretID)
-		if err != nil {
-			return fmt.Errorf("read source profile secret: %w", err)
-		}
-		// A unique ref lets concurrent copies prepare secrets independently.
-		ref := copiedSecretRef(target.ID, entry.Key)
-		sec, err := m.writeNewSecret(ctx, target.Name, entry.Key, value, ref, actor, now)
-		if err != nil {
-			return err
-		}
-		copiedSecrets = append(copiedSecrets, sec.ID)
-		if err := target.SetSecret(entry.Key, sec.ID, actor, now); err != nil {
-			return err
-		}
-	}
-	return m.profileStore.Create(ctx, target)
-}
-
 func (m *Manager) SetVariable(ctx context.Context, p *Profile, key, value, actor string) (*Profile, error) {
 	if m == nil || m.profileStore == nil {
 		return nil, fmt.Errorf("profile store is not configured")
@@ -213,32 +168,10 @@ func (m *Manager) createSecret(
 		return nil, fmt.Errorf("%w: %s", ErrDuplicateKey, key)
 	}
 
-	sec, err := m.writeNewSecret(ctx, p.Name, key, value, ref, actor, now)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := p.SetSecret(key, sec.ID, actor, now); err != nil {
-		_ = m.secretStore.Delete(context.WithoutCancel(ctx), sec.ID)
-		return nil, err
-	}
-	if err := m.profileStore.Update(ctx, p); err != nil {
-		_ = m.secretStore.Delete(context.WithoutCancel(ctx), sec.ID)
-		return nil, err
-	}
-
-	return p.Clone(), nil
-}
-
-func (m *Manager) writeNewSecret(
-	ctx context.Context,
-	profileName, key, value, ref, actor string,
-	now time.Time,
-) (*secret.Secret, error) {
 	sec, err := secret.New(secret.CreateInput{
 		Workspace:    "",
 		Ref:          ref,
-		Description:  fmt.Sprintf("Runtime profile %s secret %s", profileName, key),
+		Description:  fmt.Sprintf("Runtime profile %s secret %s", p.Name, key),
 		ProviderType: secret.ProviderDaguManaged,
 		CreatedBy:    actor,
 	}, now)
@@ -253,7 +186,16 @@ func (m *Manager) writeNewSecret(
 		return nil, err
 	}
 
-	return sec, nil
+	if err := p.SetSecret(key, sec.ID, actor, now); err != nil {
+		_ = m.secretStore.Delete(context.WithoutCancel(ctx), sec.ID)
+		return nil, err
+	}
+	if err := m.profileStore.Update(ctx, p); err != nil {
+		_ = m.secretStore.Delete(context.WithoutCancel(ctx), sec.ID)
+		return nil, err
+	}
+
+	return p.Clone(), nil
 }
 
 func profileEntry(p *Profile, key string) (Entry, bool) {

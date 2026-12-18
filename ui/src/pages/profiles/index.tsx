@@ -1475,12 +1475,39 @@ function ProfileFormDialog({
           throw new Error(apiError.message || 'Failed to update profile');
         }
         onSaved(`${profile.name} updated`);
+      } else if (copying && profile) {
+        const {
+          data,
+          error: apiError,
+          response,
+        } = await client.POST('/profiles/{profileName}/copies', {
+          params: {
+            path: { profileName: profile.name },
+            query: { remoteNode },
+          },
+          body: {
+            name: form.name.trim(),
+            description: form.description,
+            protected: form.protected,
+          },
+        });
+        if (
+          remoteNode !== 'local' &&
+          [404, 405, 501].includes(response.status)
+        ) {
+          throw new Error(
+            'The selected node may not support profile copying, or the source profile no longer exists.'
+          );
+        }
+        if (!data || response.status !== 201) {
+          throw new Error(apiError?.message || 'Failed to copy profile');
+        }
+        onSaved(`${data.name} created`);
       } else {
         const { error: apiError } = await client.POST('/profiles', {
           params: { query: { remoteNode } },
           body: {
             name: form.name.trim(),
-            copyFrom: copying ? profile?.name : undefined,
             description: form.description,
             protected: form.protected,
           },
@@ -1511,10 +1538,16 @@ function ProfileFormDialog({
                 <I18nText text={'Add profile'} />
               )}
             </DialogTitle>
-            <DialogDescription className="sr-only">
-              <I18nText
-                text={'Configure runtime profile metadata and protection.'}
-              />
+            <DialogDescription className={copying ? undefined : 'sr-only'}>
+              {copying ? (
+                <I18nText
+                  text={'Add your secrets to the new profile after copying.'}
+                />
+              ) : (
+                <I18nText
+                  text={'Configure runtime profile metadata and protection.'}
+                />
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
