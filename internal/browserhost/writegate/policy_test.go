@@ -91,7 +91,8 @@ func TestForeign(t *testing.T) {
 }
 
 // The writes of one kind sign alike however their values change between
-// runs, and writes of other kinds sign apart.
+// runs, and writes of other kinds sign apart. A body cut short signs by the
+// keys it shows, nested ones too.
 func TestSignatureStaysAcrossRuns(t *testing.T) {
 	t.Parallel()
 
@@ -106,6 +107,8 @@ func TestSignatureStaysAcrossRuns(t *testing.T) {
 				Body: []byte(`{"operationName":"CreateDeal","variables":{"input":{"ref":"Xk9fQ2LmPz"}}}`)},
 			{Method: "PUT", URL: "https://app.example.com/api/r/MRCgAOBiKR/rows/fe2949", ContentType: "application/json",
 				Body: []byte(`{"rows":{"YMDiNH":{"amount":1}}}`)},
+			{Method: "POST", URL: "https://app.example.com/api/notes", ContentType: "application/json",
+				Body: []byte(`{"note":{"title":"Q3","tags":["a"]},"text":"Long te`), BodyBytes: 1 << 20},
 		},
 		{
 			{Method: "POST", URL: "https://app.example.com/api/companies/987/deals/1f0e2d3c-4b5a-6978-8a9b-abcdefabcdef?_=1761469999&company_id=987",
@@ -116,6 +119,8 @@ func TestSignatureStaysAcrossRuns(t *testing.T) {
 				Body: []byte(`{"operationName":"CreateDeal","variables":{"input":{"ref":"Qr7tUv0WxY"}}}`)},
 			{Method: "PUT", URL: "https://app.example.com/api/r/bHLLPDa9il/rows/7d4527", ContentType: "application/json",
 				Body: []byte(`{"rows":{"Z5Igg4":{"amount":2}}}`)},
+			{Method: "POST", URL: "https://app.example.com/api/notes", ContentType: "application/json",
+				Body: []byte(`{"note":{"title":"Q4 plan","tags":["b","c"]},"text":"Other te`), BodyBytes: 1 << 20},
 		},
 	}
 	sign := func(reqs []request) []string {
@@ -132,6 +137,7 @@ func TestSignatureStaysAcrossRuns(t *testing.T) {
 		"POST https://app.example.com/Default.aspx?sid {__EVENTTARGET,__VIEWSTATE,rows[][amount]} __EVENTTARGET=ctl00$Save",
 		"POST https://app.example.com/graphql? {operationName,variables.input.ref} operationName=CreateDeal",
 		"PUT https://app.example.com/api/r/{id}/rows/{id}? {rows.{key}.amount}",
+		"POST https://app.example.com/api/notes? {note,tags,text,title}",
 	}, first)
 
 	other := r.describe(request{Method: "POST", URL: "https://app.example.com/graphql", ContentType: "application/json",
@@ -159,6 +165,7 @@ func TestDescribeHidesSensitiveValues(t *testing.T) {
 		{"nested json array otp", "application/json", `{"items":[{"user":"a","token":"secret-jwt","otp":123456}]}`, "https://x/y", `"user":"a"`, "123456"},
 		{"sensitive json object value", "application/json", `{"user":"a","token":{"access":"abc-secret","refresh":"xyz-secret"}}`, "https://x/y", `"user":"a"`, "xyz-secret"},
 		{"cut nested json", "application/json", `{"auth":{"user":"a","password":"hunt`, "https://x/y", `"user":"a"`, "hunt"},
+		{"stray quote in json", "application/json", `{"user":"a","note":ab"c, "password":"hunter2"}`, "https://x/y", `"user":"a"`, "hunter2"},
 		{"query", "", "", "https://x/y?user=a&access_token=abc", "user=a", "abc"},
 		{"secret", "text/plain", "key is sk-live-42", "https://x/y?k=sk-live-42", "key is", "sk-live-42"},
 	}

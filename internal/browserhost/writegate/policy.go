@@ -337,70 +337,94 @@ func maskBody(contentType string, body []byte) []byte {
 	return body
 }
 
+// maskJSON hides the values of a JSON text's sensitive keys. From a stray
+// quote on, the text's strings cannot be told apart, so the rest is hidden.
 func maskJSON(body []byte) []byte {
 	out := make([]byte, 0, len(body))
-	for i := 0; i < len(body); {
-		if body[i] != '"' {
-			out = append(out, body[i])
-			i++
+	s := newJSONScanner(body)
+	shown := 0
+	for s.next() {
+		if !sensitiveField(s.key) || s.pos == len(body) {
 			continue
 		}
-		strEnd := scanJSONString(body, i)
-		colon := skipJSONSpace(body, strEnd)
-		if colon >= len(body) || body[colon] != ':' {
-			out = append(out, body[i:strEnd]...)
-			i = strEnd
-			continue
-		}
-		key := decodeJSONString(body[i:strEnd])
-		valStart := skipJSONSpace(body, colon+1)
-		out = append(out, body[i:valStart]...)
-		if sensitiveField(key) {
-			if valStart < len(body) {
-				out = append(out, '"')
-				out = append(out, hidden...)
-				out = append(out, '"')
-				i = skipJSONValue(body, valStart)
-			} else {
-				i = valStart
-			}
-			continue
-		}
-		if valStart < len(body) && body[valStart] == '"' {
-			valEnd := scanJSONString(body, valStart)
-			out = append(out, body[valStart:valEnd]...)
-			i = valEnd
-			continue
-		}
-		i = valStart
+		out = append(out, body[shown:s.pos]...)
+		out = append(out, `"`+hidden+`"`...)
+		s.skipValue()
+		shown = s.pos
+	}
+	out = append(out, body[shown:s.pos]...)
+	if s.pos < len(body) {
+		out = append(out, hidden...)
 	}
 	return out
 }
 
+// scanJSONKeys returns the keys of a JSON text as they appear, up to a
+// stray quote.
 func scanJSONKeys(body []byte) []string {
 	var keys []string
-	for i := 0; i < len(body); {
-		if body[i] != '"' {
-			i++
-			continue
-		}
-		strEnd := scanJSONString(body, i)
-		colon := skipJSONSpace(body, strEnd)
-		if colon >= len(body) || body[colon] != ':' {
-			i = strEnd
-			continue
-		}
-		keys = append(keys, decodeJSONString(body[i:strEnd]))
-		valStart := skipJSONSpace(body, colon+1)
-		if valStart < len(body) && body[valStart] == '"' {
-			i = scanJSONString(body, valStart)
-			continue
-		}
-		i = valStart
+	s := newJSONScanner(body)
+	for s.next() {
+		keys = append(keys, s.key)
 	}
 	return keys
 }
 
+// jsonScanner walks the keys of a JSON text, or of its start when the text
+// is cut. A string begins only where JSON lets one: at the start, or after
+// '{', '[', ',' or ':'. A quote anywhere else is stray. Reading it as the
+// start of a string would pair it with the next key's opening quote and
+// leave that key's value unread, so the walk stops there.
+type jsonScanner struct {
+	data []byte
+	// pos is the offset of the next byte to read; after next, of the key's
+	// value.
+	pos int
+	key string
+	// canOpen reports whether a string can begin at the next byte that is
+	// not space.
+	canOpen bool
+}
+
+func newJSONScanner(data []byte) *jsonScanner {
+	return &jsonScanner{data: data, canOpen: true}
+}
+
+// next moves to the value of the next key and reports whether there is
+// one. It reports false at the end of the text, or with pos at a stray
+// quote.
+func (s *jsonScanner) next() bool {
+	for s.pos < len(s.data) {
+		switch c := s.data[s.pos]; {
+		case c == '"':
+			if !s.canOpen {
+				return false
+			}
+			end := scanJSONString(s.data, s.pos)
+			colon := skipJSONSpace(s.data, end)
+			if colon < len(s.data) && s.data[colon] == ':' {
+				s.key = decodeJSONString(s.data[s.pos:end])
+				s.pos = skipJSONSpace(s.data, colon+1)
+				return true
+			}
+			s.pos, s.canOpen = end, false
+		case isJSONSpace(c):
+			s.pos++
+		default:
+			s.canOpen = c == '{' || c == '[' || c == ',' || c == ':'
+			s.pos++
+		}
+	}
+	return false
+}
+
+// skipValue moves past the value of the current key.
+func (s *jsonScanner) skipValue() {
+	s.pos, s.canOpen = skipJSONValue(s.data, s.pos), false
+}
+
+// scanJSONString returns the offset just past the string that starts at
+// start, or the end of b when the string is cut.
 func scanJSONString(b []byte, start int) int {
 	for i := start + 1; i < len(b); i++ {
 		if b[i] == '\\' {
@@ -414,13 +438,19 @@ func scanJSONString(b []byte, start int) int {
 	return len(b)
 }
 
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
 func skipJSONSpace(b []byte, i int) int {
-	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n') {
+	for i < len(b) && isJSONSpace(b[i]) {
 		i++
 	}
 	return i
 }
 
+// skipJSONValue returns the offset just past the value that starts at
+// start, or the end of b when the value is cut.
 func skipJSONValue(b []byte, start int) int {
 	if start >= len(b) {
 		return start
@@ -450,23 +480,21 @@ func skipJSONValue(b []byte, start int) int {
 		return len(b)
 	default:
 		i := start
-		for i < len(b) && b[i] != ',' && b[i] != '}' && b[i] != ']' &&
-			b[i] != ' ' && b[i] != '\t' && b[i] != '\r' && b[i] != '\n' {
+		for i < len(b) && b[i] != ',' && b[i] != '}' && b[i] != ']' && !isJSONSpace(b[i]) {
 			i++
 		}
 		return i
 	}
 }
 
-func decodeJSONString(raw []byte) string {
+// decodeJSONString returns the text of a quoted JSON string, or the bytes
+// between its quotes when it is not valid JSON.
+func decodeJSONString(quoted []byte) string {
 	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+	if json.Unmarshal(quoted, &s) != nil {
+		return string(quoted[1 : len(quoted)-1])
 	}
-	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
-		return string(raw[1 : len(raw)-1])
-	}
-	return string(raw)
+	return s
 }
 
 // Discriminators: fields whose value, not only their name, tells one kind
