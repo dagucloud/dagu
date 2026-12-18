@@ -50,7 +50,7 @@ func (e *executorImpl) runUpload(ctx context.Context) error {
 
 	contentType := e.resolveContentType()
 
-	source, err := os.Open(sourcePath)
+	source, err := os.Open(sourcePath) //nolint:gosec // source path is resolved from step working_dir and configured by the workflow
 	if err != nil {
 		return fmt.Errorf("%w: cannot open source file %q: %v", ErrSourceNotFound, e.cfg.Source, err)
 	}
