@@ -928,8 +928,9 @@ func TestSchedulingInheritance(t *testing.T) {
 }
 
 // disabled: true disables a DAG, also when it comes from the base config,
-// and a DAG file can enable itself again. Metadata loads, which the scheduler
-// uses, read it too.
+// and a DAG file can enable itself again. A later document of the file is
+// disabled with the first. Metadata loads, which the scheduler uses, read it
+// too.
 func TestDisabled(t *testing.T) {
 	t.Parallel()
 
@@ -947,7 +948,7 @@ func TestDisabled(t *testing.T) {
 			t.Parallel()
 			basePath := filepath.Join(t.TempDir(), "base.yaml")
 			require.NoError(t, os.WriteFile(basePath, []byte(tc.base), 0600))
-			path := createTempYAMLFile(t, tc.authored+"steps:\n  - run: echo tick\n")
+			path := createTempYAMLFile(t, tc.authored+"steps:\n  - call: child\n---\nname: child\nsteps:\n  - run: echo tick\n")
 			for _, metadata := range []bool{false, true} {
 				opts := []spec.LoadOption{spec.WithoutEval(), spec.WithBaseConfig(basePath)}
 				if metadata {
@@ -956,6 +957,8 @@ func TestDisabled(t *testing.T) {
 				dag, err := spec.Load(t.Context(), path, opts...)
 				require.NoError(t, err)
 				assert.Equal(t, tc.disabled, dag.Disabled, "metadata=%t", metadata)
+				require.Contains(t, dag.LocalDAGs, "child")
+				assert.Equal(t, tc.disabled, dag.LocalDAGs["child"].Disabled, "local DAG, metadata=%t", metadata)
 			}
 		})
 	}
