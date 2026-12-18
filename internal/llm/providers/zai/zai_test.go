@@ -99,15 +99,20 @@ func TestStreamResponse_PrematureEOF(t *testing.T) {
 	assert.Equal(t, 10, got[1].Usage.PromptTokens)
 }
 
+type usageRecords []llm.UsageRecord
+
+func (r *usageRecords) RecordLLMUsage(record llm.UsageRecord) { *r = append(*r, record) }
+
 // A refusal is a final, non-retryable error so a step can fall back to its
-// next model; answer text takes precedence over a refusal.
+// next model, and its billed usage is still recorded; answer text takes
+// precedence over a refusal.
 func TestChat_Refusal(t *testing.T) {
 	t.Parallel()
 
 	server := &llmtest.Server{
 		Path: defaultChatEndpoint,
 		Responses: []string{
-			`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":"I cannot assist with that."},"finish_reason":"stop"}]}`,
+			`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":"I cannot assist with that."},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`,
 			`{"choices":[{"index":0,"message":{"role":"assistant","content":"Allowed response","refusal":"ignored"},"finish_reason":"stop"}]}`,
 		},
 	}
@@ -119,9 +124,13 @@ func TestChat_Refusal(t *testing.T) {
 		Messages: []llm.Message{{Role: llm.RoleUser, Content: "test"}},
 	}
 
-	_, err = provider.Chat(context.Background(), req)
+	var records usageRecords
+	_, err = provider.Chat(llm.WithUsageSink(context.Background(), &records), req)
 	require.ErrorContains(t, err, "declined the request: I cannot assist with that.")
 	assert.False(t, llm.ShouldRetryRequest(context.Background(), err))
+	assert.Equal(t, usageRecords{{Provider: "zai", Model: "glm-4", Usage: llm.Usage{
+		PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15,
+	}}}, records)
 
 	resp, err := provider.Chat(context.Background(), req)
 	require.NoError(t, err)

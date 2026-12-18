@@ -81,6 +81,8 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 
 	choice := resp.Choices[0]
 	if choice.Message.Content == "" && choice.Message.Refusal != "" {
+		// The call is billed even though its answer cannot be used.
+		llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.Usage.LLM()})
 		return nil, declined(choice.Message.Refusal)
 	}
 	result := &llm.ChatResponse{
