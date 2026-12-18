@@ -228,6 +228,7 @@ func runStart(ctx *Context, args []string) error {
 		params          string
 		historicNoReuse bool
 		historicSlot    runSlot
+		historicStatus  *ir.DAGRunStatus
 		nodeNames       []string
 	)
 
@@ -259,6 +260,7 @@ func runStart(ctx *Context, args []string) error {
 		if profileName == "" {
 			profileName = status.ProfileName
 		}
+		historicStatus = status
 		historicNoReuse = status.NoReuse
 		historicSlot = runSlot{scheduleTime: status.ScheduleTime, window: status.ScheduleWindow()}
 		nodeNames = status.TargetNodes
@@ -393,7 +395,7 @@ func runStart(ctx *Context, args []string) error {
 	if workerID == "local" {
 		definition := dag
 		if fromRunID != "" {
-			definition = serviceDefinition(ctx, dag)
+			definition = runDefinition(ctx, historicStatus, dag)
 		}
 		if err := ctx.DAGRunMgr.CheckNewRun(ctx, definition, dagRunID); err != nil {
 			return err

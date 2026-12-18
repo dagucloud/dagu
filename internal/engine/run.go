@@ -400,6 +400,9 @@ func (e *Engine) runLoaded(ctx context.Context, dag *ir.DAG, opts RunOptions) (*
 	if err := dag.Validate(); err != nil {
 		return nil, err
 	}
+	if err := dag.DisabledError(); err != nil {
+		return nil, err
+	}
 	runID := opts.RunID
 	if runID == "" {
 		id, err := ir.NewDAGRunID()

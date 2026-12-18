@@ -73,6 +73,20 @@ steps:
 	assert.Equal(t, before, dirSnapshot(t, home))
 }
 
+// A test case runs a DAG that sets disabled: true.
+func TestCaseRunsADisabledDAG(t *testing.T) {
+	t.Parallel()
+
+	ctx, _ := newCaseTestContext(t)
+	dag := writeCaseDAG(t, ctx, "off", "disabled: true\nsteps:\n  - run: echo ok\n")
+	require.True(t, dag.Disabled)
+	tc := openTestCase(t, ctx, caseOptions{tempDir: t.TempDir()})
+
+	status, err := tc.run(dag)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Succeeded, status.Status, status.Error)
+}
+
 // A run that fails while its agent is set up records no terminal status, so
 // the case reports the failure. A file in place of the case's log directory
 // makes the log file fail to open.

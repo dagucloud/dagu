@@ -115,12 +115,18 @@ func (a *API) checkNewRun(ctx context.Context, dag *ir.DAG, dagRunID string) err
 	return nil
 }
 
-// checkNewRunOfDefinition is checkNewRun for a DAG from a run snapshot or
-// a request. Its current definition, which the scheduler follows, decides whether
-// it is disabled or a service, and the given DAG once the definition is gone.
-func (a *API) checkNewRunOfDefinition(ctx context.Context, dag *ir.DAG, dagRunID string) error {
-	if a.dagRepository != nil {
-		if current, err := a.dagRepository.GetMetadata(ctx, dag.Name); err == nil {
+// checkNewRunOfDefinition is checkNewRun for a DAG from a run snapshot or a
+// request. A DAG that itself sets disabled: true, as an edited one may, is
+// refused. Otherwise the current definition decides, as the scheduler
+// follows it: that of the file source came from, or, with no source, that
+// named after the DAG. The given DAG decides once that definition is gone.
+func (a *API) checkNewRunOfDefinition(ctx context.Context, dag *ir.DAG, source *ir.DAGRunStatus, dagRunID string) error {
+	if !dag.Disabled && a.dagRepository != nil {
+		definitionID := source.DAGDefinitionID()
+		if definitionID == "" {
+			definitionID = dag.Name
+		}
+		if current, err := a.dagRepository.GetMetadata(ctx, definitionID); err == nil {
 			dag = current
 		}
 	}

@@ -143,6 +143,32 @@ steps:
 	require.ErrorContains(t, err, `sets restart_policy "always"`)
 }
 
+// A DAG disabled while a run is alive refuses a restart, which would start
+// a new run, and that run is left alone.
+func TestRestartCommand_RejectsDisabledDAG(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	release := newHoldFile(t)
+	steps := fmt.Sprintf("steps:\n  - name: \"1\"\n    run: %q\n", holdUntilFileExistsCommand(release))
+	dag := th.DAG(t, steps)
+
+	done := make(chan struct{})
+	go func() {
+		th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", dag.Location}})
+		close(done)
+	}()
+	dag.AssertCurrentStatus(t, ir.Running)
+
+	require.NoError(t, os.WriteFile(dag.Location, []byte("disabled: true\n"+steps), 0o600))
+	err := th.RunCommandWithError(t, cmd.Restart(), test.CmdTest{Args: []string{"restart", dag.Location}})
+	require.ErrorIs(t, err, ir.ErrDAGDisabled)
+	dag.AssertCurrentStatus(t, ir.Running)
+
+	releaseHoldFile(t, release)
+	<-done
+}
+
 // The scheduler reads the current definition of a DAG, so a restart_policy
 // added while a run is alive already refuses the command, and that run is left
 // alone.

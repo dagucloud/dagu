@@ -415,6 +415,10 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 		record(OutcomeFailed, "", err.Error())
 		return cloudrelay.OutcomeFailed
 	}
+	if dag.Disabled {
+		record(OutcomeIgnored, "", "The DAG is disabled.")
+		return cloudrelay.OutcomeIgnored
+	}
 	queued, err := s.cfg.Runs.Queued(ctx, wh, dag)
 	if err != nil {
 		record(OutcomeWaiting, "", err.Error())
