@@ -151,6 +151,21 @@ func (rw *ResultWriter) writeRaw(value any) error {
 			}
 		}
 		return nil
+	case []map[string]any:
+		for _, item := range v {
+			if err := rw.writeRaw(item); err != nil {
+				return err
+			}
+		}
+		return nil
+	case map[string]any:
+		if member, hasMember := v["member"]; hasMember && len(v) == 2 {
+			if score, ok := v["score"].(float64); ok {
+				_, err := fmt.Fprintf(rw.w, "%s %g\n", rw.formatValue(member), score)
+				return err
+			}
+		}
+		return rw.writeSingleJSONL(v)
 	case map[string]string:
 		for k, val := range v {
 			if _, err := fmt.Fprintf(rw.w, "%s: %s\n", k, val); err != nil {

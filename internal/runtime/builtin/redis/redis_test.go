@@ -951,6 +951,65 @@ func TestResultWriter_SortedSetAndStreams(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(lines[1]), &stream))
 		assert.Equal(t, "s2", stream["stream"])
 	})
+
+	t.Run("raw sorted set writes member and score per line", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		writer := redisexec.NewResultWriter(&buf, "raw", "null")
+		err := writer.Write([]goredis.Z{
+			{Member: "alice", Score: 10},
+			{Member: "bob", Score: 20.5},
+		})
+		require.NoError(t, err)
+		require.NoError(t, writer.Flush())
+
+		assert.Equal(t, "alice 10\nbob 20.5\n", buf.String())
+	})
+
+	t.Run("raw stream messages write one json object per line", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		writer := redisexec.NewResultWriter(&buf, "raw", "null")
+		err := writer.Write([]goredis.XMessage{
+			{ID: "1-0", Values: map[string]any{"k": "v1"}},
+			{ID: "2-0", Values: map[string]any{"k": "v2"}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, writer.Flush())
+
+		lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+		require.Len(t, lines, 2)
+
+		var first, second map[string]any
+		require.NoError(t, json.Unmarshal([]byte(lines[0]), &first))
+		require.NoError(t, json.Unmarshal([]byte(lines[1]), &second))
+		assert.Equal(t, "1-0", first["id"])
+		assert.Equal(t, map[string]any{"k": "v1"}, first["values"])
+		assert.Equal(t, "2-0", second["id"])
+		assert.Equal(t, map[string]any{"k": "v2"}, second["values"])
+	})
+
+	t.Run("raw streams write one json object per line", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		writer := redisexec.NewResultWriter(&buf, "raw", "null")
+		err := writer.Write([]goredis.XStream{
+			{Stream: "s1", Messages: []goredis.XMessage{{ID: "1-0", Values: map[string]any{"a": "1"}}}},
+			{Stream: "s2", Messages: []goredis.XMessage{{ID: "2-0", Values: map[string]any{"b": "2"}}}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, writer.Flush())
+
+		lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+		require.Len(t, lines, 2)
+
+		var stream map[string]any
+		require.NoError(t, json.Unmarshal([]byte(lines[1]), &stream))
+		assert.Equal(t, "s2", stream["stream"])
+	})
 }
 
 func TestResultWriter_NilValue(t *testing.T) {
