@@ -143,6 +143,13 @@ func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAcc
 	return nil
 }
 
+// errLastAdmin refuses a change that would leave no enabled admin.
+var errLastAdmin = &Error{
+	Code:       api.ErrorCodeForbidden,
+	Message:    "At least one enabled admin must remain",
+	HTTPStatus: http.StatusForbidden,
+}
+
 // CreateUser creates a new user. Requires admin role.
 func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObject) (api.CreateUserResponseObject, error) {
 	if err := a.requireUserManagement(); err != nil {
@@ -405,6 +412,9 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 				HTTPStatus: http.StatusNotFound,
 			}
 		}
+		if errors.Is(err, authservice.ErrLastAdmin) {
+			return nil, errLastAdmin
+		}
 		if errors.Is(err, auth.ErrUserAlreadyExists) {
 			return nil, &Error{
 				Code:       api.ErrorCodeAlreadyExists,
@@ -488,6 +498,9 @@ func (a *API) DeleteUser(ctx context.Context, request api.DeleteUserRequestObjec
 				Message:    "Cannot delete your own account",
 				HTTPStatus: http.StatusForbidden,
 			}
+		}
+		if errors.Is(err, authservice.ErrLastAdmin) {
+			return nil, errLastAdmin
 		}
 		return nil, err
 	}

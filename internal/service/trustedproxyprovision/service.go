@@ -191,6 +191,9 @@ func (s *Service) processExisting(ctx context.Context, user *auth.User, groups [
 			slog.Int("mapping_match_count", mapping.MatchCount))
 		return updated, false, nil
 	}
+	if syncResult.PreviousRole.IsAdmin() && !updated.Role.IsAdmin() {
+		s.warnIfNoEnabledAdmin(ctx)
+	}
 
 	attrs := []any{
 		slog.String("user_id", updated.ID),
@@ -359,4 +362,21 @@ func canonicalWorkspaceAccess(access *auth.WorkspaceAccess) auth.WorkspaceAccess
 		return strings.Compare(string(left.Role), string(right.Role))
 	})
 	return normalized
+}
+
+// warnIfNoEnabledAdmin warns when a login sync has left no enabled admin.
+// The provider decides synced roles, so the sync stands; mapping someone to
+// admin in the provider, or an admin API key, restores one.
+func (s *Service) warnIfNoEnabledAdmin(ctx context.Context) {
+	users, err := s.userStore.List(ctx)
+	if err != nil {
+		s.logger.Warn("Could not check for an enabled admin after a role sync", slog.String("error", err.Error()))
+		return
+	}
+	for _, user := range users {
+		if user.Role.IsAdmin() && !user.IsDisabled {
+			return
+		}
+	}
+	s.logger.Warn("No enabled admin remains: a login sync removed the admin role from the last enabled admin")
 }

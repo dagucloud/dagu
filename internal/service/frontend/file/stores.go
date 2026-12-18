@@ -558,6 +558,7 @@ func newBuiltinAuth(
 	},
 		authservice.WithAPIKeyStore(apiKeyStore, server.ServiceAccountStore()),
 		authservice.WithWebhookStore(webhookStore),
+		authservice.WithUserLock(server.UserLock()),
 	)
 	if err := authSvc.SyncServiceAccounts(ctx); err != nil {
 		return builtinAuth{}, fmt.Errorf("failed to sync the service accounts of API keys: %w", err)

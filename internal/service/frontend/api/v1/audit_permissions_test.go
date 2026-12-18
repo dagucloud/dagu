@@ -185,6 +185,25 @@ func TestCommunityMode_ManageAdminUsers(t *testing.T) {
 		WithBearerToken(adminToken).ExpectStatus(http.StatusNoContent).Send(t)
 }
 
+// An admin API key cannot delete the only admin user, which would leave the
+// server with no user and reopen first-run setup.
+func TestDeleteLastAdmin(t *testing.T) {
+	t.Parallel()
+	server := setupAuditTestServer(t)
+	adminToken := getWebhookAdminToken(t, server)
+	key := createAPIKeyForRole(t, server, adminToken, "automation", api.UserRoleAdmin)
+
+	var list api.UsersListResponse
+	server.Client().Get("/api/v1/users").
+		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &list)
+	require.Len(t, list.Users, 1)
+
+	var refused api.Error
+	server.Client().Delete("/api/v1/users/"+list.Users[0].Id).
+		WithBearerToken(key).ExpectStatus(http.StatusForbidden).Send(t).Unmarshal(t, &refused)
+	require.Equal(t, "At least one enabled admin must remain", refused.Message)
+}
+
 // A failed sign-in is recorded as failed, and the server masks the values
 // of the secrets it stores, one created after it started included.
 func TestFailedSignInIsMaskedAndFailed(t *testing.T) {
