@@ -590,7 +590,7 @@ func (tp *TickPlanner) recordMissedSlot(ctx context.Context, entry DAGEntry, act
 	if !ok {
 		return
 	}
-	suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, nil, entry.DAG, entry.DefinitionID)
+	suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, entry.DAG, entry.DefinitionID)
 	if err != nil || suspended {
 		return
 	}
@@ -850,7 +850,7 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 			continue
 		}
 		// Suspension is keyed by the persisted definition identity.
-		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, nil, entry.DAG, entry.DefinitionID)
+		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, entry.DAG, entry.DefinitionID)
 		if err != nil {
 			logger.Error(ctx, "Failed to check DAG suspension; skipping this cycle",
 				tag.DAG(dagName), tag.Error(err))
@@ -2161,7 +2161,7 @@ func (tp *TickPlanner) DispatchRun(ctx context.Context, run PlannedRun) {
 
 	if run.ScheduleType == ScheduleTypeStart &&
 		isSchedulerManagedTriggerType(run.TriggerType) {
-		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, nil, run.DAG, run.DefinitionID)
+		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, run.DAG, run.DefinitionID)
 		if err != nil {
 			logger.Error(ctx, "Failed to check DAG suspension; skipping dispatch",
 				tag.DAG(run.DAG.Name), tag.Error(err))

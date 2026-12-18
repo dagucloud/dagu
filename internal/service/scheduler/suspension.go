@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
 
@@ -39,26 +40,48 @@ func suspendFlagName(status *ir.DAGRunStatus, dag *ir.DAG, definitionID string) 
 	return ""
 }
 
-func isSuspendedDAG(
-	ctx context.Context,
-	isSuspended IsSuspendedFunc,
-	status *ir.DAGRunStatus,
-	dag *ir.DAG,
-	definitionID string,
-) (bool, error) {
-	// A disabled DAG gets no run, so every guard that holds a suspended DAG
-	// back holds it back too.
+// isSuspendedDAG reports whether the scheduler starts no run of dag, the
+// DAG's current definition: it sets disabled: true, it is suspended, or the
+// scheduler is paused.
+func isSuspendedDAG(ctx context.Context, isSuspended IsSuspendedFunc, dag *ir.DAG, definitionID string) (bool, error) {
 	if dag != nil && dag.Disabled {
 		return true, nil
 	}
-	if isSuspended == nil {
-		return false, nil
-	}
-	name := suspendFlagName(status, dag, definitionID)
-	if name == "" {
+	return isFlagSuspended(ctx, isSuspended, suspendFlagName(nil, dag, definitionID))
+}
+
+// isSuspendedRun reports whether the scheduler holds back a queued or retried
+// run: its DAG is suspended or the scheduler is paused. Whether the DAG is
+// disabled now is for an IsDisabledFunc to say, not the snapshot saved with
+// the run.
+func isSuspendedRun(ctx context.Context, isSuspended IsSuspendedFunc, status *ir.DAGRunStatus, snapshot *ir.DAG) (bool, error) {
+	return isFlagSuspended(ctx, isSuspended, suspendFlagName(status, snapshot, ""))
+}
+
+func isFlagSuspended(ctx context.Context, isSuspended IsSuspendedFunc, name string) (bool, error) {
+	if isSuspended == nil || name == "" {
 		return false, nil
 	}
 	return isSuspended(ctx, name)
+}
+
+// IsDisabledFunc reports whether the DAG of a run sets disabled: true in its
+// current definition, which the scheduler follows rather than the snapshot
+// saved with the run. The snapshot decides once that definition is gone or
+// cannot be read.
+type IsDisabledFunc func(ctx context.Context, status *ir.DAGRunStatus, snapshot *ir.DAG) bool
+
+// newDisabledChecker reads the current definition of a run's DAG from
+// dagRepository, by the definition identity its suspend flag goes by.
+func newDisabledChecker(dagRepository *persis.DAGRepository) IsDisabledFunc {
+	return func(ctx context.Context, status *ir.DAGRunStatus, snapshot *ir.DAG) bool {
+		if id := suspendFlagName(status, snapshot, ""); id != "" && dagRepository != nil {
+			if current, err := dagRepository.GetMetadata(ctx, id); err == nil {
+				return current.Disabled
+			}
+		}
+		return snapshot != nil && snapshot.Disabled
+	}
 }
 
 // newSuspensionChecker composes the cluster-wide scheduler pause with the

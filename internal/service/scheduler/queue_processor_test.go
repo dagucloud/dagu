@@ -212,15 +212,15 @@ func (f *queueFixture) enqueueWithPriority(runID string, priority queuedomain.Qu
 	f.enqueueToQueue(f.dag.Name, runID, priority)
 }
 
-func (f *queueFixture) enqueueRunWithTrigger(runID string, triggerType ir.TriggerType) {
-	f.enqueueToQueueWithTrigger(f.dag.Name, runID, queuedomain.QueuePriorityHigh, triggerType)
+func (f *queueFixture) enqueueRunWithTrigger(runID string, triggerType ir.TriggerType, edits ...func(*ir.DAGRunStatus)) {
+	f.enqueueToQueueWithTrigger(f.dag.Name, runID, queuedomain.QueuePriorityHigh, triggerType, edits...)
 }
 
 func (f *queueFixture) enqueueToQueue(queueName, runID string, priority queuedomain.QueuePriority) {
 	f.enqueueToQueueWithTrigger(queueName, runID, priority, ir.TriggerTypeUnknown)
 }
 
-func (f *queueFixture) enqueueToQueueWithTrigger(queueName, runID string, priority queuedomain.QueuePriority, triggerType ir.TriggerType) {
+func (f *queueFixture) enqueueToQueueWithTrigger(queueName, runID string, priority queuedomain.QueuePriority, triggerType ir.TriggerType, edits ...func(*ir.DAGRunStatus)) {
 	run, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(f.t, err)
 	require.NoError(f.t, run.Open(f.ctx))
@@ -228,6 +228,9 @@ func (f *queueFixture) enqueueToQueueWithTrigger(queueName, runID string, priori
 	st.Status, st.DAGRunID = ir.Queued, runID
 	st.AttemptID = run.ID()
 	st.TriggerType = triggerType
+	for _, edit := range edits {
+		edit(&st)
+	}
 	require.NoError(f.t, run.Write(f.ctx, st))
 	require.NoError(f.t, run.Close(f.ctx))
 	require.NoError(f.t, f.queueStore.Enqueue(f.ctx, queueName, priority, ir.NewDAGRunRef(f.dag.Name, runID)))
@@ -1469,6 +1472,41 @@ func TestQueueProcessor_SuspendedSchedulerManagedQueuedRunsAreAbortedAndDequeued
 			assert.Equal(t, suspendedQueueDropReason, status.Error)
 			assert.NotEmpty(t, status.FinishedAt)
 			assert.Equal(t, trigger, status.TriggerType)
+		})
+	}
+}
+
+// A queued run of a DAG disabled since it was queued is aborted and leaves its
+// queue, whatever queued it.
+func TestQueueProcessor_DisabledDAGQueuedRunsAreAborted(t *testing.T) {
+	t.Parallel()
+
+	for _, trigger := range []ir.TriggerType{ir.TriggerTypeManual, ir.TriggerTypeScheduler, ir.TriggerTypeBackfill} {
+		t.Run(trigger.String(), func(t *testing.T) {
+			dagName := "disabled-" + trigger.String() + "-dag"
+			f := newQueueFixture(t).
+				withDAG(dagName, 1).
+				withProcessor(config.Queues{}, WithIsDisabled(func(_ context.Context, status *ir.DAGRunStatus, _ *ir.DAG) bool {
+					return status.Name == dagName
+				})).
+				simulateQueue(1, false)
+
+			f.enqueueRunWithTrigger("run-1", trigger, func(st *ir.DAGRunStatus) {
+				if trigger == ir.TriggerTypeBackfill {
+					st.BackfillID = "bf123456"
+				}
+			})
+			f.processor.ProcessQueueItems(f.ctx, dagName)
+
+			items, err := f.queueStore.List(f.ctx, dagName)
+			require.NoError(t, err)
+			require.Empty(t, items)
+			attempt, err := f.dagRunRepository.FindAttempt(f.ctx, ir.NewDAGRunRef(dagName, "run-1"))
+			require.NoError(t, err)
+			status, err := attempt.ReadStatus(f.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, ir.Aborted, status.Status)
+			assert.Equal(t, disabledQueueDropReason, status.Error)
 		})
 	}
 }

@@ -44,6 +44,7 @@ type queueDispatchDeps struct {
 	dagExecutor            *DAGExecutor
 	isSuspended            IsSuspendedFunc
 	isPaused               IsPausedFunc
+	isDisabled             IsDisabledFunc
 	backoffConfig          BackoffConfig
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
@@ -67,6 +68,7 @@ type queueDispatcher struct {
 	dagExecutor            *DAGExecutor
 	isSuspended            IsSuspendedFunc
 	isPaused               IsPausedFunc
+	isDisabled             IsDisabledFunc
 	backoffConfig          BackoffConfig
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
@@ -469,6 +471,7 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 		dagExecutor:            deps.dagExecutor,
 		isSuspended:            deps.isSuspended,
 		isPaused:               deps.isPaused,
+		isDisabled:             deps.isDisabled,
 		backoffConfig:          deps.backoffConfig,
 		leaseStaleThreshold:    deps.leaseStaleThreshold,
 		isClosed:               deps.isClosed,
@@ -920,6 +923,16 @@ func (d *queueDispatcher) dispatchQueuedItem(
 		return false
 	}
 
+	// A run of a DAG disabled since it was queued is aborted, whatever
+	// queued it. Held, it would keep the head of a shared queue until the
+	// DAG is enabled again, and then start late.
+	if d.isDisabled != nil && d.isDisabled(ctx, status, dag) {
+		if err := d.abortQueuedRun(ctx, queueName, runRef, item.ID(), attempt.ID(), status, disabledQueueDropReason); err != nil {
+			logger.Error(ctx, "Failed to abort a queued run of a disabled DAG", tag.Error(err))
+		}
+		return false
+	}
+
 	if status.BackfillID != "" {
 		// A backfill run, its retries too, is an operator's request: a
 		// suspension does not stop it, and a pause holds it queued.
@@ -932,13 +945,13 @@ func (d *queueDispatcher) dispatchQueuedItem(
 			return false
 		}
 	} else if isSchedulerManagedTriggerType(status.TriggerType) {
-		suspended, err := isSuspendedDAG(ctx, d.isSuspended, status, dag, "")
+		suspended, err := isSuspendedRun(ctx, d.isSuspended, status, dag)
 		if err != nil {
 			logger.Error(ctx, "Failed to check DAG suspension; leaving queued run pending", tag.Error(err))
 			return false
 		}
 		if suspended {
-			if err := d.dropSuspendedQueuedRun(ctx, queueName, runRef, item.ID(), attempt.ID(), status); err != nil {
+			if err := d.abortQueuedRun(ctx, queueName, runRef, item.ID(), attempt.ID(), status, suspendedQueueDropReason); err != nil {
 				logger.Error(ctx, "Failed to drop suspended queued DAG run", tag.Error(err))
 			}
 			return false
@@ -1021,16 +1034,19 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	}, conditionStage)
 }
 
-func (d *queueDispatcher) dropSuspendedQueuedRun(
+// abortQueuedRun aborts a queued run that must not start, with reason as its
+// error, and takes it off its queue.
+func (d *queueDispatcher) abortQueuedRun(
 	ctx context.Context,
 	queueName string,
 	runRef ir.DAGRunRef,
 	itemID string,
 	attemptID string,
 	status *ir.DAGRunStatus,
+	reason string,
 ) error {
 	if itemID == "" {
-		return errors.New("delete suspended DAG run queue item: missing queue item ID")
+		return errors.New("delete aborted DAG run queue item: missing queue item ID")
 	}
 	finishedAt := stringutil.FormatTime(time.Now().UTC())
 	currentStatus, swapped, err := d.dagRunRepository.CompareAndSwapLatestAttemptStatus(
@@ -1044,7 +1060,7 @@ func (d *queueDispatcher) dropSuspendedQueuedRun(
 			}
 			latest.Status = ir.Aborted
 			latest.FinishedAt = finishedAt
-			latest.Error = suspendedQueueDropReason
+			latest.Error = reason
 			latest.WorkerID = ""
 			latest.PID = 0
 			latest.PIDStartedAt = 0
@@ -1059,24 +1075,26 @@ func (d *queueDispatcher) dropSuspendedQueuedRun(
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("abort suspended queued DAG run: %w", err)
+		return fmt.Errorf("abort queued DAG run: %w", err)
 	}
 
 	if _, err := d.queueStore.DeleteByItemIDs(ctx, queueName, []string{itemID}); err != nil {
-		return fmt.Errorf("dequeue suspended queued DAG run: %w", err)
+		return fmt.Errorf("dequeue aborted DAG run: %w", err)
 	}
 
 	if swapped {
-		logger.Info(ctx, "Dropped queued scheduler-managed run for suspended DAG",
+		logger.Info(ctx, "Aborted queued DAG run before dispatch",
 			tag.Status(ir.Aborted.String()),
 			slog.String("trigger_type", status.TriggerType.String()),
+			slog.String("reason", reason),
 		)
 		return nil
 	}
 
-	logger.Info(ctx, "Removed stale queued scheduler-managed run for suspended DAG",
+	logger.Info(ctx, "Removed stale queued DAG run that must not start",
 		slog.String("trigger_type", status.TriggerType.String()),
 		slog.String("current_status", currentStatusString(currentStatus)),
+		slog.String("reason", reason),
 	)
 	return nil
 }
