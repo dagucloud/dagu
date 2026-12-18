@@ -49,10 +49,9 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		config        map[string]any
-		expectedShell string
-		expectedArgs  []string
+		name            string
+		config          map[string]any
+		expectedCommand string
 	}{
 		{
 			name: "ShellFromConfig",
@@ -64,7 +63,7 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 				"strict_host_key": false,
 				"shell":           "/bin/bash",
 			},
-			expectedShell: "/bin/bash",
+			expectedCommand: "/bin/bash",
 		},
 		{
 			name: "ShellFromConfigWithArgs",
@@ -76,8 +75,22 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 				"strict_host_key": false,
 				"shell":           "/bin/bash -e",
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
+		},
+		{
+			// The remote shell reads shell as written; each shell_args item
+			// reaches it as one argument.
+			name: "ShellAsWrittenWithShellArgs",
+			config: map[string]any{
+				"user":            "testuser",
+				"ip":              "testip",
+				"port":            22,
+				"password":        "testpassword",
+				"strict_host_key": false,
+				"shell":           `~/bin/bash --rcfile '/opt/my rc'`,
+				"shell_args":      []any{"-o", "two words"},
+			},
+			expectedCommand: `~/bin/bash --rcfile '/opt/my rc' -o 'two words'`,
 		},
 		{
 			name: "NoShellInConfig",
@@ -88,7 +101,7 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 				"password":        "testpassword",
 				"strict_host_key": false,
 			},
-			expectedShell: "/bin/sh", // Fallback to POSIX shell when no shell configured
+			expectedCommand: "/bin/sh", // Fallback to POSIX shell when no shell configured
 		},
 	}
 
@@ -107,8 +120,7 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 
 			sshExec, ok := exec.(*sshExecutor)
 			require.True(t, ok)
-			assert.Equal(t, tt.expectedShell, sshExec.shell)
-			assert.Equal(t, tt.expectedArgs, sshExec.shellArgs)
+			assert.Equal(t, tt.expectedCommand, sshExec.buildShellCommand())
 		})
 	}
 }
@@ -117,11 +129,10 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		client        *sshconn.Client
-		step          ir.Step
-		expectedShell string
-		expectedArgs  []string
+		name            string
+		client          *sshconn.Client
+		step            ir.Step
+		expectedCommand string
 	}{
 		{
 			name: "DAGLevelShell",
@@ -133,8 +144,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 				Name:           "ssh-step",
 				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
 		},
 		{
 			name: "StepLevelShellOverridesDAGLevel",
@@ -156,8 +166,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 					},
 				},
 			},
-			expectedShell: "/bin/zsh",
-			expectedArgs:  []string{"-o", "pipefail"},
+			expectedCommand: "/bin/zsh -o pipefail",
 		},
 		{
 			name: "StepShellFallbackWhenNoSSHConfigShell",
@@ -170,8 +179,20 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 				ShellArgs:      []string{"-e"},
 				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
+		},
+		{
+			// The step's shell reaches the executor split into words, which
+			// keep their shell syntax for the server's shell to read.
+			name:   "StepShellWordsAsWritten",
+			client: &sshconn.Client{},
+			step: ir.Step{
+				Name:           "ssh-step",
+				Shell:          "bash",
+				ShellArgs:      []string{"--rcfile", "~/.rc", "--opt='a b'", "HOME=$HOME"},
+				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
+			},
+			expectedCommand: "bash --rcfile ~/.rc --opt='a b' HOME=$HOME",
 		},
 		{
 			name: "SSHConfigShellTakesPriorityOverStepShell",
@@ -185,8 +206,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 				ShellArgs:      []string{"-o", "pipefail"},
 				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
 			},
-			expectedShell: "/bin/zsh",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/zsh -e",
 		},
 		{
 			name: "StepSSHConfigWithoutShellIgnoresDAGShell",
@@ -206,8 +226,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 					},
 				},
 			},
-			expectedShell: "/bin/sh",
-			expectedArgs:  nil,
+			expectedCommand: "/bin/sh",
 		},
 	}
 
@@ -219,8 +238,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 
 			sshExec, ok := exec.(*sshExecutor)
 			require.True(t, ok)
-			assert.Equal(t, tt.expectedShell, sshExec.shell)
-			assert.Equal(t, tt.expectedArgs, sshExec.shellArgs)
+			assert.Equal(t, tt.expectedCommand, sshExec.buildShellCommand())
 		})
 	}
 }
@@ -384,18 +402,16 @@ func TestSSHExecutor_ResolveShell_Fallback(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		step          ir.Step
-		client        *sshconn.Client
-		expectedShell string
-		expectedArgs  []string
+		name            string
+		step            ir.Step
+		client          *sshconn.Client
+		expectedCommand string
 	}{
 		{
-			name:          "FallbackToSh",
-			step:          ir.Step{},
-			client:        &sshconn.Client{},
-			expectedShell: "/bin/sh",
-			expectedArgs:  nil,
+			name:            "FallbackToSh",
+			step:            ir.Step{},
+			client:          &sshconn.Client{},
+			expectedCommand: "/bin/sh",
 		},
 		{
 			name: "ClientShellTakesPriority",
@@ -404,23 +420,19 @@ func TestSSHExecutor_ResolveShell_Fallback(t *testing.T) {
 				Shell:     "/bin/bash",
 				ShellArgs: []string{"-e"},
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
 		},
 		{
-			name:          "StepShellWhenNoClient",
-			step:          ir.Step{Shell: "/bin/zsh", ShellArgs: []string{"-x"}},
-			client:        &sshconn.Client{},
-			expectedShell: "/bin/zsh",
-			expectedArgs:  []string{"-x"},
+			name:            "StepShellWhenNoClient",
+			step:            ir.Step{Shell: "/bin/zsh", ShellArgs: []string{"-x"}},
+			client:          &sshconn.Client{},
+			expectedCommand: "/bin/zsh -x",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			shell, args := resolveShell(tt.step, tt.client)
-			assert.Equal(t, tt.expectedShell, shell)
-			assert.Equal(t, tt.expectedArgs, args)
+			assert.Equal(t, tt.expectedCommand, sshconn.ShellCommand(resolveShell(tt.step, tt.client)))
 		})
 	}
 }

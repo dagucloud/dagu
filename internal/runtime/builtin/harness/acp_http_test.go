@@ -32,6 +32,15 @@ type acpHTTPPeer struct {
 	prompted  <-chan struct{}
 	cancelled <-chan struct{}
 	deleted   *atomic.Int32
+	closed    <-chan string
+}
+
+// acpHTTPCloseCapability advertises session/close in the "close" mode.
+func acpHTTPCloseCapability(mode string) map[string]any {
+	if mode != "close" {
+		return map[string]any{}
+	}
+	return map[string]any{"close": map[string]any{}}
 }
 
 // newACPHTTPPeer checks ACP connection/session headers and independent SSE routing.
@@ -39,7 +48,7 @@ func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 	t.Helper()
 	connection, session := make(chan any, 10), make(chan any, 10)
 	promptIDs := make(chan any, 1)
-	prompted, cancelled := make(chan struct{}, 1), make(chan struct{}, 1)
+	prompted, cancelled, closed := make(chan struct{}, 1), make(chan struct{}, 1), make(chan string, 10)
 	deleted := new(atomic.Int32)
 	configLog := ""
 	result := func(id, value any) any { return map[string]any{"jsonrpc": "2.0", "id": id, "result": value} }
@@ -58,7 +67,7 @@ func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 			w.Header().Set("Content-Type", "application/json")
 			var request struct{ ID any }
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
-			_ = json.NewEncoder(w).Encode(result(request.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": mode != "noload"}}))
+			_ = json.NewEncoder(w).Encode(result(request.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": mode != "noload", "sessionCapabilities": acpHTTPCloseCapability(mode)}}))
 			return
 		}
 		assert.Equal(t, "connection", r.Header.Get("Acp-Connection-Id"))
@@ -161,6 +170,9 @@ func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 					"sessionId": "session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "http:" + reply}},
 				}}
 				session <- result(msg.ID, map[string]any{"stopReason": "end_turn"})
+			case "session/close":
+				closed <- r.Header.Get("Acp-Session-Id")
+				session <- result(msg.ID, map[string]any{})
 			case "session/cancel":
 				assert.Equal(t, "session", r.Header.Get("Acp-Session-Id"))
 				cancelled <- struct{}{}
@@ -172,7 +184,7 @@ func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 		}
 	}))
 	t.Cleanup(server.Close)
-	return acpHTTPPeer{server: server, prompted: prompted, cancelled: cancelled, deleted: deleted}
+	return acpHTTPPeer{server: server, prompted: prompted, cancelled: cancelled, deleted: deleted, closed: closed}
 }
 
 // TestACPHTTP checks real POST/SSE/DELETE exchanges, cookies, and permission callbacks.
@@ -403,8 +415,10 @@ func TestACPRemoteClientReleaseClosesBusyConnections(t *testing.T) {
 
 // TestACPHTTPSession checks session loading without replayed history, and its failures.
 func TestACPHTTPSession(t *testing.T) {
-	for _, tc := range []struct{ mode, session, wantError string }{
+	for _, tc := range []struct{ mode, session, wantError, wantClosed string }{
 		{mode: "echo", session: "session"},
+		{mode: "close", wantClosed: "session"},
+		{mode: "close", session: "session", wantClosed: "session"},
 		{mode: "noload", session: "session", wantError: "does not support loading sessions"},
 		{mode: "badsession", session: "session", wantError: "unknown session"},
 	} {
@@ -427,6 +441,12 @@ func TestACPHTTPSession(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, "http:hello", out.String())
+			var closedID string
+			select {
+			case closedID = <-peer.closed:
+			default:
+			}
+			require.Equal(t, tc.wantClosed, closedID)
 		})
 	}
 }

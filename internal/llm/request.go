@@ -114,7 +114,9 @@ func (p normalizedProvider) ChatStream(ctx context.Context, req *ChatRequest) (<
 	go func() {
 		defer close(out)
 		for event := range events {
-			if event.Done && event.Error == nil {
+			// A stream that fails after the provider reported usage still
+			// spent it.
+			if event.Done && (event.Error == nil || event.Usage != nil) {
 				var usage Usage
 				if event.Usage != nil {
 					usage = *event.Usage

@@ -209,12 +209,12 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 	})()
 	if err = e.acpTurn(ctx, conn, client, cmd.Dir, prompt); err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err()
+		if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
+			err = ctxErr
 		}
 		return nil, fmt.Errorf("harness: ACP: %w", err)
 	}
-	if err = ctx.Err(); err != nil {
+	if err = client.turnContextErr(ctx); err != nil {
 		return nil, err
 	}
 	if _, err = spool.Seek(0, io.SeekStart); err != nil {
@@ -292,6 +292,8 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if err != nil {
 		return err
 	}
+	defer e.closeACPSession(ctx, conn, init, sessionID)
+	defer client.endTurn(ctx)
 	client.mu.Lock()
 	client.conn, client.session = conn, sessionID
 	client.mu.Unlock()
@@ -340,6 +342,10 @@ type acpHarnessClient struct {
 	err       error
 	cancelled bool
 	finished  bool
+	// ended and endErr record the context error when the turn ended, so that
+	// session cleanup running into a deadline cannot replace the turn outcome.
+	ended  bool
+	endErr error
 	// prompting is set once the prompt is about to be submitted; a stop before
 	// that cancels the setup instead.
 	prompting bool
@@ -435,7 +441,9 @@ func (c *acpHarnessClient) RequestPermission(_ context.Context, params acp.Reque
 	defer c.mu.Unlock()
 	cancelled := acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}
 	// ACP requires cancelled outcomes for requests pending after session/cancel.
-	if c.cancelled {
+	// A permission requested after the turn ended, such as during session
+	// cleanup, is never granted.
+	if c.cancelled || c.finished {
 		return cancelled, nil
 	}
 	if params.SessionId == c.session && c.allow {

@@ -647,6 +647,20 @@ Session updates report progress at most once per second during long turns.
 Client filesystem/terminal callbacks, local ACP adapters in containers, `session/resume`, interactive authentication, and MCP injection are not included. Remote
 steps ignore a DAG-level `container:`. Adapters authenticate beforehand.
 
+### Session close
+
+After a session is opened, ACP executions send `session/close` before the
+transport is torn down when the agent advertises `sessionCapabilities.close`.
+The request is best effort and bounded to two seconds, including a blocked write;
+a request still pending then is ended by transport teardown. It is skipped when
+the step context is already done (Stop, timeout or cancellation) and abandoned if
+the context ends while it is pending; a turn that finished keeps its result either
+way, and no permission is granted once the turn has ended. A failure is reported
+as a warning in the step log and never changes the step result or output; an
+unknown session counts as already closed. Agents without the capability see no
+change. Closing releases active resources only, so a closed session can still
+be loaded where the agent supports `session/load`.
+
 ### A2A tool progress
 
 For an A2A run (one with a stored A2A contextId, which survives a resume), the ACP session update handler also records the status of tool calls in the step's node status ([Spec 111](111-a2a-agents.md#tool-progress-stream_progress)): up to 8 snapshots of an opaque ID, a known ACP kind, and a known ACP status, taken only from `tool_call` and `tool_call_update` notifications of the active session. They are persisted with the existing throttled progress notification, add no writes or timers, and are cleared when the step ends. Other runs record nothing. Replayed history and notifications after the turn, such as those of `session/close`, are ignored.
