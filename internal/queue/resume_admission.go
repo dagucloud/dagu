@@ -62,7 +62,7 @@ func ensureResumeAdmission(
 	store RetryAdmissionStore,
 	dag *ir.DAG,
 	status *ir.DAGRunStatus,
-	root ir.DAGRunRef,
+	opts EnqueueRetryOptions,
 ) (bool, error) {
 	created := false
 	_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(
@@ -79,6 +79,18 @@ func ensureResumeAdmission(
 			if name == "" {
 				return errors.New("proc group is empty")
 			}
+			if opts.BeforePublish != nil {
+				state, err := store.RetryAdmissionState(ctx, name, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
+				if err != nil {
+					return err
+				}
+				if state == RetryAdmissionIndexed {
+					return errAdmissionPublished
+				}
+				if err := opts.BeforePublish(); err != nil {
+					return err
+				}
+			}
 			var err error
 			created, err = store.EnsureRetryAdmission(ctx, name, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
 			if err != nil {
@@ -88,7 +100,7 @@ func ensureResumeAdmission(
 			// swap without writing status so a stalled publisher cannot
 			// overwrite a status the dispatcher or running attempt advanced.
 			return errAdmissionPublished
-		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root, ExpectedAttemptKey: status.AttemptKey},
+		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: opts.RootDAGRun, ExpectedAttemptKey: status.AttemptKey},
 	)
 	if errors.Is(err, errAdmissionPublished) {
 		return created, nil

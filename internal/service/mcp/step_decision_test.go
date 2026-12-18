@@ -6,6 +6,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -382,4 +383,101 @@ func TestRemoteViewerCannotDecide(t *testing.T) {
 	require.True(t, failed)
 	require.Equal(t, executeErrorUnauthorized, output["code"])
 	require.Equal(t, ir.NodeWaiting, fixture.node(t, "gate_b").Status)
+}
+
+func TestRestoreIdentifiers(t *testing.T) {
+	t.Parallel()
+	raw := json.RawMessage(`{"action":"restore","name":"example","dagRunId":"run","subDAGRunId":"child","attemptId":"attempt","rootAttemptId":" root ","stepName":"work","reason":"verified","stdout":" 42 "}`)
+	input, err := parseExecuteToolInput(raw, false)
+	require.Nil(t, err)
+	require.NotNil(t, input.RootAttemptID)
+	require.Equal(t, "root", *input.RootAttemptID)
+	require.Equal(t, " 42 ", *input.Stdout)
+	_, err = parseExecuteToolInput(json.RawMessage(`{"action":"restore","name":"example","dagRunId":"latest","attemptId":"attempt","stepName":"work","reason":"verified"}`), false)
+	require.NotNil(t, err)
+	require.Contains(t, err.Message, "concrete dagRunId")
+}
+
+func TestRestoreStepAction(t *testing.T) {
+	t.Parallel()
+	fixture := newDecisionFixture(t, frontendapi.WithAuthService(viewerAuth{}))
+	ctx := auth.WithUser(t.Context(), auth.NewUser("operator", "", auth.RoleOperator))
+	ref := ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID)
+	_, swapped, err := fixture.runs.CompareAndSwapLatestAttemptStatus(ctx, ref, fixture.attemptID, ir.Waiting,
+		func(status *ir.DAGRunStatus) error {
+			status.Status = ir.Failed
+			status.AutoRetryLimit = 1
+			node, err := status.NodeByName("build")
+			if err != nil {
+				return err
+			}
+			node.Status = ir.NodeFailed
+			node.Unsettled = true
+			node.Step.Output = "RESULT"
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{})
+	require.NoError(t, err)
+	require.True(t, swapped)
+
+	args := map[string]any{"action": "restore", "stepName": "build", "attemptId": "stale", "rootAttemptId": "  ",
+		"reason": "Verified externally", "outputs": map[string]string{"RESULT": "value"}}
+	failed, result := fixture.decide(t, ctx, args)
+	require.True(t, failed)
+	require.Equal(t, executeErrorConflict, result["code"])
+	require.Equal(t, ir.NodeFailed, fixture.node(t, "build").Status)
+
+	args["attemptId"] = fixture.attemptID
+	viewer := auth.WithUser(t.Context(), auth.NewUser("viewer", "", auth.RoleViewer))
+	failed, result = fixture.decide(t, viewer, args)
+	require.True(t, failed)
+	require.Equal(t, executeErrorUnauthorized, result["code"])
+	require.Equal(t, ir.NodeFailed, fixture.node(t, "build").Status)
+
+	failed, result = fixture.decide(t, ctx, args)
+	require.False(t, failed, "%v", result)
+	require.Equal(t, false, result["resumed"])
+	require.Equal(t, "build", result["stepName"])
+	restored := fixture.node(t, "build")
+	require.Equal(t, ir.NodeSucceeded, restored.Status)
+	require.NotNil(t, restored.Restoration)
+	require.Equal(t, "Verified externally", restored.Restoration.Reason)
+	require.Equal(t, "operator", restored.Restoration.By)
+	require.Equal(t, "value", restored.OutputVariables.Variables()["RESULT"])
+	attempt, err := fixture.runs.FindAttempt(ctx, ref)
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.False(t, status.AwaitsAutoRetry())
+
+	readFailed, read := callReadTool(t, ctx, fixture.svc, map[string]any{
+		"target": "run", "name": decisionDAGName, "dagRunId": decisionDAGRunID,
+	})
+	require.False(t, readFailed, "%v", read)
+	data := read["data"].(map[string]any)
+	require.Equal(t, map[string]string{"result": "value"}, data["outputs"])
+
+	args["resume"] = true
+	failed, result = fixture.decide(t, ctx, args)
+	require.False(t, failed, "%v", result)
+	require.Equal(t, true, result["resumed"])
+	status, err = attempt.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Queued, status.Status)
+	failed, result = fixture.decide(t, ctx, args)
+	require.False(t, failed, "%v", result)
+	require.Equal(t, true, result["resumed"])
+}
+
+func TestRestoreToolResumeErrorDetails(t *testing.T) {
+	t.Parallel()
+	got := classifyExecuteToolError(executeInput{Action: executeActionRestore}, &frontendapi.Error{
+		HTTPStatus: http.StatusServiceUnavailable,
+		Message:    "Restoration saved. Inspect the run.",
+		Details: map[string]any{
+			"restorationStored": true, "resumeUnconfirmed": true, "resumePending": "invalid",
+			"internalDetail": "synthetic diagnostic",
+		},
+	})
+	require.Equal(t, executeErrorResourceUnavailable, got.Code)
+	require.Equal(t, map[string]any{"restorationStored": true, "resumeUnconfirmed": true}, got.Details)
 }

@@ -3398,6 +3398,7 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
 		IncludeDownstream:   includeDownstream,
+		ResumeDownstream:    a.retryPath.Leaf == dagrun.RetryLeafRestore,
 		BypassPreconditions: a.bypassPreconditions,
 	})
 	if err != nil {
@@ -3408,8 +3409,10 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 
 // setupDefaultRetryPlan sets up the plan for the default retry behavior (all failed/canceled nodes and downstreams).
 func (a *Agent) setupDefaultRetryPlan(ctx context.Context, nodes []*runtime.Node) (*runtime.Plan, error) {
+	preserveCompleted := a.retryTarget != nil && a.retryTarget.RestorationPending
+	resume := preserveCompleted || (a.retryTarget != nil && a.retryTarget.Status == ir.Queued && a.retryTarget.Resume)
 	plan, err := runtime.CreateRetryPlanWithOptions(ctx, a.dag, runtime.RetryPlanOptions{
-		Resume: a.retryTarget != nil && a.retryTarget.Status == ir.Queued && a.retryTarget.Resume,
+		Resume: resume, PreserveCompleted: preserveCompleted,
 	}, nodes...)
 	if err != nil {
 		return nil, err

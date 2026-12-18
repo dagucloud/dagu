@@ -245,6 +245,37 @@ func TestRetryAdmissionConcurrent(t *testing.T) {
 	assert.Equal(t, 1, accepted)
 }
 
+func TestRestoreAdmissionClosedBeforeQueuePublication(t *testing.T) {
+	t.Parallel()
+	status := &ir.DAGRunStatus{Name: "manual", DAGRunID: "run", AttemptID: "attempt", Status: ir.Failed, RestorationPending: true, BackfillID: "ended"}
+	backend := &stubDAGRunStore{status: cloneDAGRunStatus(status)}
+	var reopened int
+	repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{
+		OnRetry: func(context.Context, *ir.DAGRunStatus) error {
+			reopened++
+			return nil
+		},
+	})
+	store := &recordingRetryQueueStore{}
+	closed := errors.New("intake closed")
+	created, err := queue.EnqueueRetry(t.Context(), repository, store, &ir.DAG{Name: status.Name}, status, queue.EnqueueRetryOptions{
+		Resume: true, Restore: true, BeforePublish: func() error {
+			require.Equal(t, ir.Queued, backend.status.Status)
+			return closed
+		},
+	})
+	require.ErrorIs(t, err, closed)
+	require.False(t, created)
+	require.Zero(t, store.enqueueCalls)
+	require.Equal(t, ir.Failed, backend.status.Status)
+	require.True(t, backend.status.RestorationPending)
+	require.Zero(t, reopened)
+	created, err = queue.EnqueueRetry(t.Context(), repository, store, &ir.DAG{Name: status.Name}, status, queue.EnqueueRetryOptions{Resume: true, Restore: true})
+	require.NoError(t, err)
+	require.True(t, created)
+	require.Equal(t, 1, reopened)
+}
+
 func TestEnqueueRetry(t *testing.T) {
 	t.Parallel()
 

@@ -97,16 +97,13 @@ func TestZombieDetectorDetectAndCleanZombies_StaleEntryRepairsMatchingAttempt(t 
 
 	procRepository.On("ListAllEntries", ctx).Return([]proc.ProcEntry{entry}, nil).Once()
 	dagRunRepository.On("FindAttempt", mock.Anything, ir.NewDAGRunRef(dag.Name, "run-1")).Return(attempt, nil).Once()
-	attempt.On("ReadStatus", mock.Anything).Return(status, nil).Twice()
+	attempt.On("ReadStatus", mock.Anything).Return(status, nil).Once()
 	attempt.On("ReadDAG", mock.Anything).Return(dag, nil).Once()
-	attempt.On("Open", mock.Anything).Return(nil).Once()
-	attempt.On("Write", mock.Anything, mock.MatchedBy(func(s ir.DAGRunStatus) bool {
-		return s.Status == ir.Failed &&
-			s.AttemptID == status.AttemptID &&
-			len(s.Nodes) == 1 &&
-			s.Nodes[0].Status == ir.NodeFailed
-	})).Return(nil).Once()
-	attempt.On("Close", mock.Anything).Return(nil).Once()
+	dagRunRepository.On("CompareAndSwapLatestAttemptStatus", mock.Anything, status.DAGRun(), status.AttemptID, ir.Running,
+		mock.MatchedBy(func(s *ir.DAGRunStatus) bool {
+			return s.Status == ir.Failed && s.AttemptID == status.AttemptID &&
+				len(s.Nodes) == 1 && s.Nodes[0].Status == ir.NodeFailed
+		})).Return(&ir.DAGRunStatus{Status: ir.Failed}, true, nil).Once()
 	procRepository.On("RemoveIfStale", mock.Anything, entry).Return(nil).Once()
 
 	detector.detectAndCleanZombies(ctx)
@@ -234,6 +231,7 @@ func TestZombieDetectorDetectAndCleanZombies_SubDAGUsesRootScopedLookup(t *testi
 	status := &ir.DAGRunStatus{
 		Name:      dag.Name,
 		DAGRunID:  "sub-1",
+		Root:      entry.Meta.Root(),
 		AttemptID: "attempt-1",
 		Status:    ir.Running,
 		Nodes:     ir.NewNodesFromSteps(dag.Steps),
@@ -243,13 +241,12 @@ func TestZombieDetectorDetectAndCleanZombies_SubDAGUsesRootScopedLookup(t *testi
 
 	procRepository.On("ListAllEntries", ctx).Return([]proc.ProcEntry{entry}, nil).Once()
 	dagRunRepository.On("FindSubAttempt", mock.Anything, ir.NewDAGRunRef("root", "root-1"), "sub-1").Return(attempt, nil).Once()
-	attempt.On("ReadStatus", mock.Anything).Return(status, nil).Twice()
+	attempt.On("ReadStatus", mock.Anything).Return(status, nil).Once()
 	attempt.On("ReadDAG", mock.Anything).Return(dag, nil).Once()
-	attempt.On("Open", mock.Anything).Return(nil).Once()
-	attempt.On("Write", mock.Anything, mock.MatchedBy(func(s ir.DAGRunStatus) bool {
-		return s.Status == ir.Failed && s.AttemptID == status.AttemptID
-	})).Return(nil).Once()
-	attempt.On("Close", mock.Anything).Return(nil).Once()
+	dagRunRepository.On("CompareAndSwapLatestAttemptStatus", mock.Anything, status.DAGRun(), status.AttemptID, ir.Running,
+		mock.MatchedBy(func(s *ir.DAGRunStatus) bool {
+			return s.Status == ir.Failed && s.AttemptID == status.AttemptID
+		})).Return(&ir.DAGRunStatus{Status: ir.Failed}, true, nil).Once()
 	procRepository.On("RemoveIfStale", mock.Anything, entry).Return(nil).Once()
 
 	detector.detectAndCleanZombies(ctx)

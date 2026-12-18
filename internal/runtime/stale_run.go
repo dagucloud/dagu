@@ -8,11 +8,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
 const staleLocalRunError = "process terminated unexpectedly - stale local process detected"
@@ -21,59 +19,40 @@ const staleLocalRunError = "process terminated unexpectedly - stale local proces
 // have confirmed the local proc file is stale or missing.
 func RepairStaleLocalRun(
 	ctx context.Context,
-	attempt dagrun.Attempt,
+	repository *persis.DAGRunRepository,
+	checkpoint *ir.DAGRunStatus,
 	dag *ir.DAG,
 ) (*ir.DAGRunStatus, bool, error) {
-	fullStatus, err := attempt.ReadStatus(ctx)
-	if err != nil {
-		return nil, false, fmt.Errorf("read full status: %w", err)
-	}
-	// The run may have moved on since the liveness checks. A run that waits
-	// for input or sits in a queue has no process by design, so it is not
-	// stale.
-	if fullStatus.Status != ir.Running {
-		return fullStatus, false, nil
-	}
-	if fullStatus.WorkerID != "" && fullStatus.WorkerID != "local" {
-		return fullStatus, false, nil
+	if checkpoint.Status != ir.Running || !isLocalWorkerID(checkpoint.WorkerID) {
+		return checkpoint, false, nil
 	}
 
-	repairedStatus := cloneStatusForStaleRunRepair(fullStatus)
-	if len(repairedStatus.Nodes) == 0 {
-		if dag == nil {
-			return nil, false, fmt.Errorf("dag is required when rebuilding missing nodes")
-		}
-		repairedStatus.Nodes = ir.NewNodesFromSteps(dag.Steps)
-	}
-
-	markActiveStatusFailed(repairedStatus, staleLocalRunError, time.Now())
-
-	if err := writeAttemptStatus(ctx, attempt, *repairedStatus); err != nil {
-		return nil, false, err
-	}
-
-	return repairedStatus, true, nil
-}
-
-func cloneStatusForStaleRunRepair(status *ir.DAGRunStatus) *ir.DAGRunStatus {
-	if status == nil {
-		return nil
-	}
-
-	cloned := *status
-	if len(status.Nodes) > 0 {
-		cloned.Nodes = make([]*ir.Node, 0, len(status.Nodes))
-		for _, node := range status.Nodes {
-			if node == nil {
-				cloned.Nodes = append(cloned.Nodes, nil)
-				continue
+	// Another repair may have stopped the run and an operator restored it
+	// since the liveness check. Mutate only the checked execution, under
+	// the same lock as restoration, even when opening a fresh writer.
+	var changed *ir.DAGRunStatus
+	latest, swapped, err := repository.CompareAndSwapLatestAttemptStatus(
+		ctx, checkpoint.DAGRun(), checkpoint.AttemptID, ir.Running,
+		func(current *ir.DAGRunStatus) error {
+			if !checkpoint.SameExecutionCheckpoint(current) || !isLocalWorkerID(current.WorkerID) ||
+				current.PID != checkpoint.PID || current.PIDStartedAt != checkpoint.PIDStartedAt {
+				changed = current
+				return fmt.Errorf("running checkpoint changed during stale run repair")
 			}
-			nodeCopy := *node
-			cloned.Nodes = append(cloned.Nodes, &nodeCopy)
-		}
+			if len(current.Nodes) == 0 {
+				if dag == nil {
+					return fmt.Errorf("dag is required when rebuilding missing nodes")
+				}
+				current.Nodes = ir.NewNodesFromSteps(dag.Steps)
+			}
+			markActiveStatusFailed(current, staleLocalRunError, time.Now())
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: checkpoint.Root, ExpectedAttemptKey: checkpoint.AttemptKey},
+	)
+	if changed != nil {
+		return changed, false, nil
 	}
-
-	return &cloned
+	return latest, swapped, err
 }
 
 func markActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt time.Time) {
@@ -99,21 +78,4 @@ func markActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt t
 			// Leave terminal nodes unchanged when failing the enclosing run.
 		}
 	}
-}
-
-func writeAttemptStatus(ctx context.Context, attempt dagrun.Attempt, status ir.DAGRunStatus) error {
-	if err := attempt.Open(ctx); err != nil {
-		return fmt.Errorf("open attempt: %w", err)
-	}
-	defer func() {
-		if err := attempt.Close(ctx); err != nil {
-			logger.Error(ctx, "Failed to close attempt", tag.Error(err))
-		}
-	}()
-
-	if err := attempt.Write(ctx, status); err != nil {
-		return fmt.Errorf("write status: %w", err)
-	}
-
-	return nil
 }

@@ -89,6 +89,8 @@ type Attempt struct {
 	mu        sync.RWMutex                      // Mutex for thread safety
 	cache     *fileutil.Cache[*ir.DAGRunStatus] // Optional cache for read operations
 	isClosing atomic.Bool                       // Flag to prevent writes during Close/Compact
+	// Keep the final status and Close atomic with respect to restoration.
+	finalizing *fileutil.FileLock
 	// appended counts the records written since the file was opened or compacted.
 	appended int
 	dag      *ir.DAG // DAG associated with the status file
@@ -310,24 +312,9 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	if att.writer == nil {
 		return fmt.Errorf("status file not open: %w", ErrStatusFileNotOpen)
 	}
-	if !att.writer.IsOpen() {
-		if err := att.writer.Open(); err != nil {
-			return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
-		}
+	if err := att.appendStatus(ctx, &status); err != nil {
+		return err
 	}
-	if err := att.writer.prepareAppend(); err != nil {
-		return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
-	}
-
-	ir.NormalizeDAGRunConditions(&status)
-
-	stored := storedPaths(att.paths, status)
-	if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
-		return fmt.Errorf("%w: %w", ErrWriteFailed, writeErr)
-	}
-
-	att.appended++
-	att.compactIfLargeLocked(ctx, &stored)
 
 	// Invalidate cache after successful write
 	if att.cache != nil {
@@ -350,6 +337,42 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	}
 
 	return nil
+}
+
+func (att *Attempt) appendStatus(ctx context.Context, status *ir.DAGRunStatus) error {
+	// Ordinary progress writes do not need a lock: only stopped local
+	// attempts are eligible for restoration.
+	if att.finalizing == nil && (status.Status.IsTerminal() || status.RestorationPending) {
+		lock, err := att.lockStatus(ctx)
+		if err != nil {
+			return fmt.Errorf("%w: lock status: %w", ErrWriteFailed, err)
+		}
+		att.finalizing = lock
+	}
+	if !att.writer.IsOpen() {
+		if err := att.writer.Open(); err != nil {
+			return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
+		}
+	}
+	if err := att.writer.prepareAppend(ctx, status); err != nil {
+		return fmt.Errorf("%w: prepare status append: %w", ErrWriteFailed, err)
+	}
+
+	ir.NormalizeDAGRunConditions(status)
+
+	stored := storedPaths(att.paths, *status)
+	if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
+		return fmt.Errorf("%w: %w", ErrWriteFailed, writeErr)
+	}
+
+	att.appended++
+	att.compactIfLargeLocked(ctx, &stored)
+	return nil
+}
+
+func (att *Attempt) unlockStatus() {
+	_ = att.finalizing.Unlock()
+	att.finalizing = nil
 }
 
 // compactIfLargeLocked replaces the status file with a file that holds only
@@ -418,6 +441,9 @@ func (att *Attempt) Close(ctx context.Context) error {
 		return nil
 	}
 
+	if att.finalizing != nil {
+		defer att.unlockStatus()
+	}
 	// Create a copy to avoid nil dereference in deferred function
 	w := att.writer
 	att.writer = nil
@@ -460,9 +486,27 @@ func (att *Attempt) compactLocked(ctx context.Context) error {
 	return att.compactStatusLocked(ctx, nil)
 }
 
+// lockStatus uses a stable sibling: compaction replaces the status file
+// itself. Unlike a heartbeat lease, this lock survives a paused writer.
+func (att *Attempt) lockStatus(ctx context.Context) (*fileutil.FileLock, error) {
+	return fileutil.TryLockFile(ctx, att.file+".lock", 0o600)
+}
+
 // compactStatusLocked replaces the file with one record. The record is last
 // when it is not nil; otherwise it is the last valid record that the file holds.
 func (att *Attempt) compactStatusLocked(ctx context.Context, last *ir.DAGRunStatus) (retErr error) {
+	if att.finalizing == nil {
+		lock, err := att.lockStatus(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = lock.Unlock() }()
+		// A size-triggered compaction can race a restoration between the
+		// append and this lock. Never publish a superseded in-memory record.
+		if last != nil && !att.writer.atCurrentEnd() {
+			return nil
+		}
+	}
 	reopenWriter := att.writer
 	if reopenWriter != nil {
 		att.writer = nil

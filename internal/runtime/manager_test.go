@@ -1030,21 +1030,23 @@ steps:
 		running.CreatedAt = staleAt.UnixMilli()
 		waiting := testNewStatus(dag, ref.ID, ir.Waiting, ir.NodeWaiting)
 
-		attempt := new(testutil.MockAttempt)
-		attempt.Test(t)
-		attempt.On("ReadStatus", ctx).Return(&running, nil).Once()
-		attempt.On("ReadDAG", ctx).Return(dag, nil).Once()
-		attempt.On("ReadStatus", ctx).Return(&waiting, nil).Once()
-		store := &managerDAGRunStore{rootAttempt: attempt}
-		repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
-		mgr := runtime.NewManager(repository, &managerProcessRepository{}, th.Config)
+		repository := th.DAGRunRepository
+		attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		running.AttemptID, waiting.AttemptID = attempt.ID(), attempt.ID()
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, running))
+		processes := &managerProcessRepository{onCheck: func() {
+			require.NoError(t, attempt.Write(ctx, waiting))
+			require.NoError(t, attempt.Close(ctx))
+		}}
+		mgr := runtime.NewManager(repository, processes, th.Config)
 
 		saved, err := mgr.GetSavedStatus(ctx, ref)
 
 		require.NoError(t, err)
 		require.Equal(t, ir.Waiting, saved.Status)
 		require.Equal(t, ir.NodeWaiting, saved.Nodes[0].Status)
-		attempt.AssertExpectations(t)
 	})
 	t.Run("GetLatestStatusKeepsFreshRunDuringStartupGrace", func(t *testing.T) {
 		t.Parallel()
@@ -1613,6 +1615,7 @@ func startSocketServer(t *testing.T, ctx context.Context, addr string, handler s
 type managerProcessRepository struct {
 	attemptAlive bool
 	attemptGroup string
+	onCheck      func()
 }
 
 func (*managerProcessRepository) ListAlive(context.Context, string) ([]ir.DAGRunRef, error) {
@@ -1629,6 +1632,9 @@ func (*managerProcessRepository) IsRunAlive(context.Context, string, ir.DAGRunRe
 
 func (r *managerProcessRepository) IsAttemptAlive(_ context.Context, group string, _ ir.DAGRunRef, _ string) (bool, error) {
 	r.attemptGroup = group
+	if r.onCheck != nil {
+		r.onCheck()
+	}
 	return r.attemptAlive, nil
 }
 

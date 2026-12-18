@@ -90,6 +90,15 @@ type BuildExecution struct {
 	ProducerAttemptID  string        `json:"producerAttemptId,omitempty"`
 }
 
+// StepRestoration records an operator's successful restoration of a failed step.
+type StepRestoration struct {
+	AttemptID string `json:"attemptId"`
+	Reason    string `json:"reason"`
+	At        string `json:"at"`
+	By        string `json:"by,omitempty"`
+	ByID      string `json:"byId,omitempty"`
+}
+
 // Node represents a DAG step with its execution state for persistence
 type Node struct {
 	Step                Step              `json:"step,omitzero"`
@@ -121,8 +130,9 @@ type Node struct {
 	StepOutputsValue *string              `json:"stepOutputsValue,omitempty"`
 	// MaskedOutputs records which of the outputs above secret masking changed,
 	// so a retry does not feed the masked text to a step as if it were the value.
-	MaskedOutputs  *MaskedOutputs  `json:"maskedOutputs,omitempty"`
-	HumanTaskInput json.RawMessage `json:"humanTaskInput,omitempty"`
+	MaskedOutputs  *MaskedOutputs   `json:"maskedOutputs,omitempty"`
+	Restoration    *StepRestoration `json:"restoration,omitempty"`
+	HumanTaskInput json.RawMessage  `json:"humanTaskInput,omitempty"`
 	// AgentState stores the goal progress of an agent DAG's agent
 	// step, so a suspended run resumes with its task list intact.
 	AgentState json.RawMessage `json:"agentState,omitempty"`

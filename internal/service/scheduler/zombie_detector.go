@@ -287,12 +287,12 @@ func (z *ZombieDetector) checkAndCleanZombie(ctx context.Context, entry proc.Pro
 		return fmt.Errorf("read dag: %w", err)
 	}
 
-	repairedStatus, repaired, err := runtime.RepairStaleLocalRun(ctx, attempt, dag)
+	repairedStatus, repaired, err := runtime.RepairStaleLocalRun(ctx, z.dagRunRepository, status, dag)
 	if err != nil {
 		return fmt.Errorf("repair stale local run: %w", err)
 	}
 	if !repaired {
-		logger.Info(ctx, "Run already terminal, removing stale proc entry",
+		logger.Info(ctx, "Run changed, removing stale proc entry",
 			slog.String("status", repairedStatus.Status.String()),
 		)
 	} else {

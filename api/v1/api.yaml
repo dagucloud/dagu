@@ -5909,6 +5909,69 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dag-runs/{name}/{dagRunId}/steps/{stepName}/restore:
+    post:
+      summary: "Restore a failed step"
+      description: "Records a failed step as successful with supplied outputs on a stopped local run. Optionally resumes the original run. A child restore also requires rootAttemptId."
+      operationId: "restoreDAGRunStep"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/StepName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreStepRequest"
+      responses:
+        "200":
+          description: "Step restored"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoreStepResponse"
+        "400":
+          description: "Invalid reason or replacement outputs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller cannot restore the step"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Stale attempt or conflicting run or step state"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Restoration was saved but resume admission failed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dag-runs/{name}/{dagRunId}/steps/{stepName}/approve:
     post:
       summary: "Approve a waiting step"
@@ -7009,6 +7072,75 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: "DAGRun or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/restore:
+    post:
+      summary: "Restore a failed step"
+      description: "Records a failed step as successful with supplied outputs on a stopped local run. Optionally resumes the original run. A child restore also requires rootAttemptId."
+      operationId: "restoreSubDAGRunStep"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - name: "subDAGRunId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+          description: "ID of the sub DAG-run containing the step to restore"
+        - $ref: "#/components/parameters/StepName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreStepRequest"
+      responses:
+        "200":
+          description: "Step restored"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoreStepResponse"
+        "400":
+          description: "Invalid reason or replacement outputs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "The caller cannot restore the step"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Stale attempt or conflicting run or step state"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Restoration was saved but resume admission failed"
           content:
             application/json:
               schema:
@@ -18160,6 +18292,67 @@ components:
         - fileName
         - nextRun
 
+    StepRestoration:
+      type: "object"
+      required: [at, reason]
+      properties:
+        at:
+          type: "string"
+          description: "RFC3339 timestamp of the restoration"
+        reason:
+          type: "string"
+          description: "Recorded reason for marking the failed step successful"
+        by:
+          type: "string"
+          description: "Name of the subject that restored the step"
+        byId:
+          type: "string"
+          description: "ID of the subject that restored the step"
+
+    RestoreStepRequest:
+      type: "object"
+      additionalProperties: false
+      required: [attemptId, reason]
+      properties:
+        attemptId:
+          type: "string"
+          minLength: 1
+          description: "Latest attempt ID of the run owning the step"
+        rootAttemptId:
+          type: "string"
+          minLength: 1
+          description: "Latest root attempt ID, required for a child run"
+        reason:
+          type: "string"
+          minLength: 1
+          maxLength: 2048
+          description: "Reason for the restoration, stored in run history and audit"
+        outputs:
+          type: "object"
+          additionalProperties:
+            type: "string"
+          description: "Declared output names and values. Supply JSON-typed values as JSON text."
+        stdout:
+          type: "string"
+          description: "Replacement JSON stdout when the step declares output_schema"
+        resume:
+          type: "boolean"
+          default: false
+          description: "Resume execution from the restored checkpoint"
+
+    RestoreStepResponse:
+      type: "object"
+      required: [dagRunId, stepName, resumed]
+      properties:
+        dagRunId:
+          type: "string"
+          description: "ID of the run owning the step"
+        stepName:
+          type: "string"
+        resumed:
+          type: "boolean"
+          description: "Resume was accepted"
+
     ApproveStepRequest:
       type: object
       description: "Request body for approving a waiting step"
@@ -23449,6 +23642,8 @@ components:
           description: "Error message if the step failed"
         build:
           $ref: "#/components/schemas/BuildExecution"
+        restoration:
+          $ref: "#/components/schemas/StepRestoration"
         humanTaskCompletedBy:
           type: string
           description: "Name of the subject that completed the human task"

@@ -2114,6 +2114,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-runs/{name}/{dagRunId}/steps/{stepName}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a failed step
+         * @description Records a failed step as successful with supplied outputs on a stopped local run. Optionally resumes the original run. A child restore also requires rootAttemptId.
+         */
+        post: operations["restoreDAGRunStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-runs/{name}/{dagRunId}/steps/{stepName}/approve": {
         parameters: {
             query?: never;
@@ -2593,6 +2613,26 @@ export interface paths {
          * @description Changes the status of a specific step after the sub DAG-run and its embedded root run are no longer active
          */
         patch: operations["updateSubDAGRunStepStatus"];
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a failed step
+         * @description Records a failed step as successful with supplied outputs on a stopped local run. Optionally resumes the original run. A child restore also requires rootAttemptId.
+         */
+        post: operations["restoreSubDAGRunStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/approve": {
@@ -6606,6 +6646,42 @@ export interface components {
              */
             nextRun: number;
         };
+        StepRestoration: {
+            /** @description RFC3339 timestamp of the restoration */
+            at: string;
+            /** @description Recorded reason for marking the failed step successful */
+            reason: string;
+            /** @description Name of the subject that restored the step */
+            by?: string;
+            /** @description ID of the subject that restored the step */
+            byId?: string;
+        };
+        RestoreStepRequest: {
+            /** @description Latest attempt ID of the run owning the step */
+            attemptId: string;
+            /** @description Latest root attempt ID, required for a child run */
+            rootAttemptId?: string;
+            /** @description Reason for the restoration, stored in run history and audit */
+            reason: string;
+            /** @description Declared output names and values. Supply JSON-typed values as JSON text. */
+            outputs?: {
+                [key: string]: string;
+            };
+            /** @description Replacement JSON stdout when the step declares output_schema */
+            stdout?: string;
+            /**
+             * @description Resume execution from the restored checkpoint
+             * @default false
+             */
+            resume: boolean;
+        };
+        RestoreStepResponse: {
+            /** @description ID of the run owning the step */
+            dagRunId: string;
+            stepName: string;
+            /** @description Resume was accepted */
+            resumed: boolean;
+        };
         /** @description Request body for approving a waiting step */
         ApproveStepRequest: {
             /** @description Key-value parameters to provide. These will be available as environment variables in subsequent steps. */
@@ -9415,6 +9491,7 @@ export interface components {
             /** @description Error message if the step failed */
             error?: string;
             build?: components["schemas"]["BuildExecution"];
+            restoration?: components["schemas"]["StepRestoration"];
             /** @description Name of the subject that completed the human task */
             humanTaskCompletedBy?: string;
             /** @description ID of the subject that completed the human task; local CLI IDs use the os:<uid> form */
@@ -20175,6 +20252,96 @@ export interface operations {
             };
         };
     };
+    restoreDAGRunStep: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreStepRequest"];
+            };
+        };
+        responses: {
+            /** @description Step restored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreStepResponse"];
+                };
+            };
+            /** @description Invalid reason or replacement outputs */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller cannot restore the step */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Stale attempt or conflicting run or step state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Restoration was saved but resume admission failed */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     approveDAGRunStep: {
         parameters: {
             query?: {
@@ -21621,6 +21788,98 @@ export interface operations {
             };
             /** @description DAGRun or step not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    restoreSubDAGRunStep: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run containing the step to restore */
+                subDAGRunId: string;
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreStepRequest"];
+            };
+        };
+        responses: {
+            /** @description Step restored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreStepResponse"];
+                };
+            };
+            /** @description Invalid reason or replacement outputs */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller cannot restore the step */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Stale attempt or conflicting run or step state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Restoration was saved but resume admission failed */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

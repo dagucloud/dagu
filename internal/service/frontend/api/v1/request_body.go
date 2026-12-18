@@ -21,7 +21,7 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 )
 
-// The routes of the skills (Spec 096), and the create and change of a
+// Step restoration, the routes of the skills (Spec 096), and the create and change of a
 // connection or an OAuth app and the share of a shared key (Spec 093),
 // check each body against the OpenAPI document, also when
 // server.strict_validation is off: a body is bounded, and a field that the
@@ -34,6 +34,7 @@ const (
 	// 16 MiB of skill files plus base64 and the JSON envelope.
 	maxSkillImportBodyBytes       = 24 << 20
 	maxConnectionRequestBodyBytes = 1 << 20
+	maxRestoreRequestBodyBytes    = 16 << 20
 )
 
 // closedBodyMiddleware applies the rule above. The error has the shape of each
@@ -153,6 +154,10 @@ func closedBodyLimit(r *http.Request, mountedAPIPath string) (int64, bool) {
 	}
 	if relative == "skills" || relative == "skills-download" || strings.HasPrefix(relative, "skills/") {
 		return maxSkillsRequestBodyBytes, true
+	}
+	if r.Method == http.MethodPost && strings.HasPrefix(relative, "dag-runs/") &&
+		strings.Contains(relative, "/steps/") && strings.HasSuffix(relative, "/restore") {
+		return maxRestoreRequestBodyBytes, true
 	}
 	if isConnectionWrite(r.Method, relative) || isOAuthAppWrite(r.Method, relative) {
 		return maxConnectionRequestBodyBytes, true

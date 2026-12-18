@@ -696,6 +696,11 @@ func toNode(node *ir.Node) api.Node {
 		RejectionReason:        ptrOf(node.RejectionReason),
 		ApprovalIteration:      ptrOf(node.ApprovalIteration),
 	}
+	if restored := node.Restoration; restored != nil {
+		result.Restoration = &api.StepRestoration{
+			At: restored.At, Reason: restored.Reason, By: ptrOf(restored.By), ById: ptrOf(restored.ByID),
+		}
+	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
 	}

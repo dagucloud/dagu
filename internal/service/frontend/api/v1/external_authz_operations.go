@@ -227,6 +227,8 @@ var externalOperations = map[string][]externalCheck{
 	"RestartDAGRunStepAgentSession":        {{extauthz.ActionRunsUpdate, scopeRun}},
 	"CompleteHumanTask":                    {{extauthz.ActionRunsUpdate, scopeRun}},
 	"PushBackHumanTask":                    {{extauthz.ActionRunsUpdate, scopeRun}},
+	"RestoreDAGRunStep":                    {{extauthz.ActionRunsUpdate, scopeRun}},
+	"RestoreSubDAGRunStep":                 {{extauthz.ActionRunsUpdate, scopeRun}},
 	"ApproveSubDAGRunStep":                 {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RejectSubDAGRunStep":                  {{extauthz.ActionRunsUpdate, scopeRun}},
 	"PushBackSubDAGRunStep":                {{extauthz.ActionRunsUpdate, scopeRun}},
