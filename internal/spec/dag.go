@@ -4378,7 +4378,7 @@ func validateBuiltStepForDAG(result *ir.DAG, st *ir.Step) error {
 
 // finishBuiltSteps applies the transformations that close out a step list.
 func finishBuiltSteps(steps []ir.Step) ([]ir.Step, error) {
-	// Transform router steps: inject preconditions into targets
+	// Resolve router targets and order each target after its routers.
 	if err := transformRouterSteps(steps); err != nil {
 		return nil, err
 	}
@@ -4551,11 +4551,10 @@ func validateNoRouterForChainType(dag *ir.DAG, step *ir.Step) error {
 	return nil
 }
 
-// transformRouterSteps processes router-type steps and injects preconditions
-// into their target steps. A route names its target by step name or id, and
-// each target is rewritten to the step name. Each target gets one precondition
-// per router, met when any route listing that target matches. It modifies the
-// steps slice in place.
+// transformRouterSteps resolves the targets of router steps. A route names
+// its target by step name or id, and each target is rewritten to the step
+// name. Each target depends on its routers, which decide when it runs
+// (Spec 040). It modifies the steps slice in place.
 func transformRouterSteps(steps []ir.Step) error {
 	// Index steps by name and id; pointers let targets be modified in place.
 	stepIndex := make(map[string]*ir.Step)
@@ -4571,53 +4570,20 @@ func transformRouterSteps(steps []ir.Step) error {
 			continue
 		}
 
-		router := steps[i].Router
 		routerName := steps[i].Name
-
-		// Collect each target's patterns in route order
-		var targetNames []string
-		patterns := make(map[string][]string)
-		for _, route := range router.Routes {
+		for _, route := range steps[i].Router.Routes {
 			for j, ref := range route.Targets {
 				target, ok := stepIndex[ref]
 				if !ok {
 					return ir.NewValidationError("routes", ref,
 						fmt.Errorf("router %q references non-existent step %q", routerName, ref))
 				}
-				targetName := target.Name
-				route.Targets[j] = targetName
-				if _, seen := patterns[targetName]; !seen {
-					targetNames = append(targetNames, targetName)
-				}
-				if !slices.Contains(patterns[targetName], route.Pattern) {
-					patterns[targetName] = append(patterns[targetName], route.Pattern)
+				route.Targets[j] = target.Name
+				if !slices.Contains(target.Depends, routerName) {
+					target.Depends = append(target.Depends, routerName)
 				}
 			}
 		}
-
-		for _, targetName := range targetNames {
-			target := stepIndex[targetName]
-
-			// Inject precondition: check if value matches any of the patterns
-			condition := &ir.Condition{Condition: router.Value}
-			if targetPatterns := patterns[targetName]; len(targetPatterns) == 1 {
-				condition.Expected = targetPatterns[0]
-			} else {
-				condition.ExpectedAny = targetPatterns
-			}
-			target.Preconditions = append(target.Preconditions, condition)
-
-			// Add router as dependency if not already present
-			if !slices.Contains(target.Depends, routerName) {
-				target.Depends = append(target.Depends, routerName)
-			}
-
-			// Enable continueOn.skipped for proper flow
-			target.ContinueOn.Skipped = true
-		}
-
-		// Router itself allows downstream to continue
-		steps[i].ContinueOn.Skipped = true
 	}
 
 	return nil

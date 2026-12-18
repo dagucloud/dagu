@@ -2035,6 +2035,54 @@ func (n *Node) BypassPreconditions() bool {
 	return n.bypassPreconditions
 }
 
+// notRoutedError reports the routers that did not route a step (Spec 040).
+type notRoutedError struct {
+	routers []string
+}
+
+func (e *notRoutedError) Error() string {
+	return "not routed by " + strings.Join(e.routers, ", ")
+}
+
+func (e *notRoutedError) Unwrap() error { return ErrConditionNotMet }
+
+// markNotRouted skips the node as one that routers did not route.
+func (n *Node) markNotRouted(routers []string) {
+	n.SetStatus(ir.NodeSkipped)
+	n.SetNotRoutedBy(routers)
+	n.SetError(&notRoutedError{routers: routers})
+}
+
+// evalRoutes checks that each router in routes picks the node. When one does
+// not, it returns a *notRoutedError naming every router that does not.
+func (n *Node) evalRoutes(ctx context.Context, routes []stepRoute) error {
+	if len(routes) == 0 || n.BypassPreconditions() {
+		return nil
+	}
+	shell := GetEnv(ctx).Shell(ctx)
+	checkCtx, stopCheck := n.watchPreconditionStop(ctx)
+	defer stopCheck()
+	var routers []string
+	for _, route := range routes {
+		err := EvalCondition(checkCtx, shell, route.condition)
+		switch {
+		case err == nil:
+		case checkCtx.Err() != nil:
+			return fmt.Errorf("%w: %w", errConditionInterrupted, checkCtx.Err())
+		case errors.Is(err, ErrConditionNotMet):
+			routers = append(routers, route.router)
+		default:
+			return fmt.Errorf("failed to evaluate the route of router %q: %w", route.router, err)
+		}
+	}
+	if len(routers) > 0 {
+		err := &notRoutedError{routers: routers}
+		logger.Infof(ctx, "Skipping \"%s\": %v", n.Name(), err)
+		return err
+	}
+	return nil
+}
+
 // evalPreconditions checks the node's preconditions. A non-nil scripted is
 // the outcome of each one that runs a command, which then does not run.
 func (node *Node) evalPreconditions(ctx context.Context, scripted *bool) error {

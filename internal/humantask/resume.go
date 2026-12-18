@@ -322,19 +322,38 @@ func hasPendingPushBack(nodes []*ir.Node) bool {
 }
 
 // nodeRunnable reports whether a not-started step will run once resumed
-// because every dependency lets it proceed. Steps with build inputs are
-// excluded because their path-derived producer edges are not stored with the
-// run.
+// because every dependency lets it proceed and routing routes it (Spec 040).
+// Steps with build inputs are excluded because their path-derived producer
+// edges are not stored with the run.
 func nodeRunnable(node *ir.Node, byName map[string]*ir.Node) bool {
 	if node == nil || node.Status != ir.NodeNotStarted || len(node.Step.Inputs) > 0 {
 		return false
 	}
-	for _, name := range node.Step.AllDepends() {
-		if dep := byName[name]; dep == nil || !dependencyAllowsRun(dep) {
+	names := node.Step.AllDepends()
+	deps := make([]ir.RouteDependency, 0, len(names))
+	for _, name := range names {
+		dep := byName[name]
+		if dep == nil {
 			return false
 		}
+		// A dependency that is not routed leaves the decision to routing.
+		proceeds := dependencyAllowsRun(dep)
+		if !proceeds && len(dep.NotRoutedBy) == 0 {
+			return false
+		}
+		deps = append(deps, ir.RouteDependency{
+			Step:        dep.Step.Name,
+			NotRoutedBy: dep.NotRoutedBy,
+			Proceeds:    proceeds,
+			RoutesStep:  dep.Step.Router.HasTarget(node.Step.Name),
+		})
 	}
-	return true
+	return ir.NotRoutedBy(deps, func(step string) []string {
+		if node := byName[step]; node != nil {
+			return node.Step.AllDepends()
+		}
+		return nil
+	}) == nil
 }
 
 func dependsOnCompletedHumanTask(node *ir.Node, byName map[string]*ir.Node) bool {

@@ -604,6 +604,40 @@ func (p *Plan) Dependencies(nodeID int) []int {
 	return result
 }
 
+// stepRoute is a router that lists a step, with the condition under which
+// it picks the step.
+type stepRoute struct {
+	router    string
+	condition *ir.Condition
+}
+
+// routes returns the routers that list node, which it depends on.
+func (p *Plan) routes(node *Node) []stepRoute {
+	var routes []stepRoute
+	for _, depID := range p.Dependencies(node.id) {
+		dep := p.GetNode(depID)
+		if condition := dep.Step().Router.RouteCondition(node.Name()); condition != nil {
+			routes = append(routes, stepRoute{router: dep.Name(), condition: condition})
+		}
+	}
+	return routes
+}
+
+// dependencyNames returns the names of the steps the named step depends on.
+func (p *Plan) dependencyNames(step string) []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	node := p.nodeByName[step]
+	if node == nil {
+		return nil
+	}
+	names := make([]string, 0, len(p.DependencyMap[node.id]))
+	for _, id := range p.DependencyMap[node.id] {
+		names = append(names, p.nodeByID[id].Name())
+	}
+	return names
+}
+
 // Dependents returns the IDs of the nodes that depend on the given node.
 func (p *Plan) Dependents(nodeID int) []int {
 	p.mu.RLock()
