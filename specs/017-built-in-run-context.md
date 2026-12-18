@@ -438,6 +438,10 @@ Status and wait-handler projection:
 | `DAG_WAITING_STEPS` | Waiting step names | Wait handler only. |
 | `DAG_FAILED_STEPS` | Failed step names, comma-separated, empty when none failed | `success`, `failure`, `abort`, and `exit` handlers only. |
 
+`DAG_FAILED_STEPS` lists the steps whose status is `failed` when the steps end,
+including steps that continued under `continue_on: failed`. A step that a stop
+or the DAG timeout cut off ends `aborted` and is not listed.
+
 Push-back projection:
 
 | Environment variable | Source | Availability |
