@@ -865,7 +865,7 @@ func TestS3WorkingDirPaths(t *testing.T) {
 		case http.MethodPut:
 			var err error
 			uploaded, err = io.ReadAll(r.Body)
-			require.NoError(t, err)
+			assert.NoError(t, err)
 			w.Header().Set("ETag", `"etag-wd"`)
 			w.WriteHeader(http.StatusOK)
 		case http.MethodGet:

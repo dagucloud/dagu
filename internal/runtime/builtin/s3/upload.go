@@ -35,7 +35,7 @@ type UploadResult struct {
 
 func (e *executorImpl) runUpload(ctx context.Context) error {
 	start := time.Now()
-	sourcePath := e.resolvedSource()
+	sourcePath := e.sourcePath
 
 	sourceInfo, err := os.Stat(sourcePath)
 	if err != nil {

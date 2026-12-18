@@ -66,25 +66,11 @@ type executorImpl struct {
 	exitCode int
 
 	cfg        *Config
-	sourcePath string
-	destPath   string
+	sourcePath string // cfg.Source under the step working directory
+	destPath   string // cfg.Destination under the step working directory
 	operation  string
 	client     *awss3.Client
 	closed     bool
-}
-
-func (e *executorImpl) resolvedSource() string {
-	if e.sourcePath != "" {
-		return e.sourcePath
-	}
-	return e.cfg.Source
-}
-
-func (e *executorImpl) resolvedDestination() string {
-	if e.destPath != "" {
-		return e.destPath
-	}
-	return e.cfg.Destination
 }
 
 func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
@@ -122,6 +108,8 @@ func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 
+	// Filesystem access uses paths under the step working directory. cfg keeps
+	// the paths as written for outputs and error messages.
 	workDir := runtimepkg.GetEnv(ctx).WorkingDir
 
 	rCtx, cancel := context.WithCancel(ctx)
