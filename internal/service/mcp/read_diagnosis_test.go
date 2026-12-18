@@ -5,6 +5,8 @@ package mcp
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -23,6 +25,7 @@ import (
 type diagnosisFixture struct {
 	session *mcpsdk.ClientSession
 	runs    *persis.DAGRunRepository
+	runsDir string
 	clock   time.Time
 }
 
@@ -37,6 +40,7 @@ func newDiagnosisFixture(t *testing.T) *diagnosisFixture {
 	return &diagnosisFixture{
 		session: connectTestClient(t, t.Context(), NewServer(api)),
 		runs:    runs,
+		runsDir: cfg.Paths.DAGRunsDir,
 		clock:   time.Now().Add(-time.Hour),
 	}
 }
@@ -54,6 +58,24 @@ func (f *diagnosisFixture) write(t *testing.T, status ir.DAGRunStatus) {
 	require.NoError(t, attempt.Open(ctx))
 	require.NoError(t, attempt.Write(ctx, status))
 	require.NoError(t, attempt.Close(ctx))
+}
+
+// writeUnreadable saves status as a child run, as write does, and then
+// damages its status file so that the child cannot be read.
+func (f *diagnosisFixture) writeUnreadable(t *testing.T, status ir.DAGRunStatus) {
+	t.Helper()
+	f.write(t, status)
+	var files []string
+	require.NoError(t, filepath.WalkDir(f.runsDir, func(path string, entry fs.DirEntry, err error) error {
+		// A child run keeps the status file of each attempt under a
+		// directory named for its run ID.
+		if err == nil && entry.Name() == "status.jsonl" && filepath.Base(filepath.Dir(filepath.Dir(path))) == status.DAGRunID {
+			files = append(files, path)
+		}
+		return err
+	}))
+	require.Len(t, files, 1)
+	require.NoError(t, os.WriteFile(files[0], []byte("not a status\n"), 0o600))
 }
 
 func (f *diagnosisFixture) diagnose(t *testing.T, ref ir.DAGRunRef) map[string]any {
@@ -190,6 +212,7 @@ func TestDiagnoseStepOwnFailure(t *testing.T) {
 	root := ir.NewDAGRunRef("pipeline", "root")
 	partial := ir.NewDAGRunRef("child", "partial")
 	queued := ir.NewDAGRunRef("child", "queued")
+	unreadable := ir.NewDAGRunRef("child", "unreadable")
 	timedOut := ir.NewDAGRunRef("child", "timed-out")
 	enqueue := diagnosisStep("enqueue", ir.NodeFailed, "queue is full", queued)
 	enqueue.Step.ExecutorConfig.Type = ir.ExecutorTypeDAGEnqueue
@@ -198,13 +221,15 @@ func TestDiagnoseStepOwnFailure(t *testing.T) {
 		diagnosisStep("prepare", ir.NodeSucceeded, "", ir.NewDAGRunRef("child", "pruned")),
 		diagnosisStep("publish", ir.NodeFailed, "action output does not match outputs schema", partial),
 		enqueue,
-		diagnosisStep("call", ir.NodeFailed, "child failed", ir.NewDAGRunRef("child", "gone")),
+		diagnosisStep("call", ir.NodeFailed, "child failed", unreadable),
 		diagnosisStep("deploy", ir.NodeFailed, timeoutErr, timedOut),
 	}})
 	// The partially succeeded child tolerated its failed step.
 	f.write(t, ir.DAGRunStatus{Name: partial.Name, DAGRunID: partial.ID, Root: root, Parent: root, Status: ir.PartiallySucceeded,
 		Nodes: []*ir.Node{diagnosisStep("lint", ir.NodeFailed, "exit status 2")}})
 	f.write(t, ir.DAGRunStatus{Name: queued.Name, DAGRunID: queued.ID, Root: root, Parent: root, Status: ir.Failed,
+		Nodes: []*ir.Node{diagnosisStep("work", ir.NodeFailed, "exit status 1")}})
+	f.writeUnreadable(t, ir.DAGRunStatus{Name: unreadable.Name, DAGRunID: unreadable.ID, Root: root, Parent: root, Status: ir.Failed,
 		Nodes: []*ir.Node{diagnosisStep("work", ir.NodeFailed, "exit status 1")}})
 	f.write(t, ir.DAGRunStatus{Name: timedOut.Name, DAGRunID: timedOut.ID, Root: root, Parent: root, Status: ir.Aborted,
 		Nodes: []*ir.Node{diagnosisStep("sleep", ir.NodeAborted, "context deadline exceeded")}})
@@ -225,8 +250,44 @@ func TestDiagnoseStepOwnFailure(t *testing.T) {
 	gaps := data["gaps"].([]any)
 	require.Len(t, gaps, 1)
 	require.Equal(t, []string{"pipeline/root/call"}, diagnosisPathOf(gaps[0]))
-	require.Equal(t, "gone", gaps[0].(map[string]any)["dagRunId"])
-	require.Equal(t, "dagu://runs/pipeline/root/sub/gone", gaps[0].(map[string]any)["uri"])
+	require.Equal(t, "unreadable", gaps[0].(map[string]any)["dagRunId"])
+	require.Equal(t, "dagu://runs/pipeline/root/sub/unreadable", gaps[0].(map[string]any)["uri"])
+	require.Equal(t, false, data["truncated"])
+}
+
+// A stop or timeout that ends a parallel step before all its items start
+// leaves child runs with no saved status. They never started, so they are
+// not gaps, and the step is still the finding with the error that ended it.
+func TestDiagnoseUnstartedChildren(t *testing.T) {
+	t.Parallel()
+	f := newDiagnosisFixture(t)
+	root := ir.NewDAGRunRef("pipeline", "root")
+	started := ir.NewDAGRunRef("child", "started")
+	starting := ir.NewDAGRunRef("child", "starting")
+	children := []ir.DAGRunRef{started, starting}
+	for i := range 25 {
+		children = append(children, ir.NewDAGRunRef("child", fmt.Sprintf("unstarted-%d", i)))
+	}
+	const timeoutErr = "step timed out after 2s (timeout: 2s): context deadline exceeded"
+	f.write(t, ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, Status: ir.Failed,
+		Nodes: []*ir.Node{diagnosisStep("fan-out", ir.NodeFailed, timeoutErr, children...)}})
+	f.write(t, ir.DAGRunStatus{Name: started.Name, DAGRunID: started.ID, Root: root, Parent: root, Status: ir.Aborted,
+		Nodes: []*ir.Node{diagnosisStep("sleep", ir.NodeAborted, "context deadline exceeded")}})
+	// The timeout came after this child's attempt was created and before
+	// its first status.
+	_, err := f.runs.CreateAttempt(t.Context(), &ir.DAG{Name: starting.Name}, f.clock, starting.ID,
+		persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+	require.NoError(t, err)
+
+	data := f.diagnose(t, root)
+	failures := data["failures"].([]any)
+	require.Len(t, failures, 1)
+	require.Equal(t, []string{"pipeline/root/fan-out"}, diagnosisPathOf(failures[0]))
+	require.Equal(t, timeoutErr, failures[0].(map[string]any)["error"])
+	aborts := data["aborts"].([]any)
+	require.Len(t, aborts, 1)
+	require.Equal(t, []string{"pipeline/root/fan-out", "child/started/sleep"}, diagnosisPathOf(aborts[0]))
+	require.Empty(t, data["gaps"])
 	require.Equal(t, false, data["truncated"])
 }
 
@@ -236,12 +297,15 @@ func TestDiagnoseLimit(t *testing.T) {
 	t.Parallel()
 	f := newDiagnosisFixture(t)
 	root := ir.NewDAGRunRef("pipeline", "root")
-	var missing []ir.DAGRunRef
+	var unreadable []ir.DAGRunRef
 	for i := range 21 {
-		missing = append(missing, ir.NewDAGRunRef("child", fmt.Sprintf("missing-%d", i)))
+		unreadable = append(unreadable, ir.NewDAGRunRef("child", fmt.Sprintf("unreadable-%d", i)))
 	}
 	f.write(t, ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, Status: ir.Failed,
-		Nodes: []*ir.Node{diagnosisStep("fan-out", ir.NodeFailed, "parallel execution failed", missing...)}})
+		Nodes: []*ir.Node{diagnosisStep("fan-out", ir.NodeFailed, "parallel execution failed", unreadable...)}})
+	for _, child := range unreadable {
+		f.writeUnreadable(t, ir.DAGRunStatus{Name: child.Name, DAGRunID: child.ID, Root: root, Parent: root, Status: ir.Failed})
+	}
 
 	data := f.diagnose(t, root)
 	require.Equal(t, true, data["truncated"])

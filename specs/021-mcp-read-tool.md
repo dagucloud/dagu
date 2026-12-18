@@ -191,7 +191,9 @@ failed, were rejected, or were aborted while they ran. A step aborted
 because a step it depends on did not succeed never ran and is not walked.
 The children of a successful step and the child of a `dag.enqueue` step
 are not read. A child that succeeded or partially succeeded is read but not
-walked. Each child run is read once, from its own saved status.
+walked. Each child run is read once, from its own saved status. A child
+with no saved status never started, as when a stop or timeout ends a
+parallel step before all its items start, and is skipped.
 
 A finding is where a branch of the tree ended: a step whose child runs do
 not account for how it ended, or a run that failed or was aborted outside
@@ -208,10 +210,10 @@ hop is the finding; it has no `step` when the finding is the run itself.
 step. A child run's URIs address it under the root run, as `run` and
 `step_log` read it with `subRunId`.
 
-A child run that cannot be read, or that the caller cannot see, is a gap:
-an entry of `gaps` with the `path` to the step that references the child
-and the child's `dagRunId` and `uri`. Nothing else about that child is
-returned. A gap does not account for its step.
+A child run whose saved status cannot be read, or that the caller cannot
+see, is a gap: an entry of `gaps` with the `path` to the step that
+references the child and the child's `dagRunId` and `uri`. Nothing else
+about that child is returned. A gap does not account for its step.
 
 The walk reads at most 1,000 child runs and returns at most 20 entries in
 each of `failures`, `aborts`, and `gaps`. It stops at the first limit it

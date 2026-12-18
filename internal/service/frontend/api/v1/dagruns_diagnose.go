@@ -5,8 +5,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"slices"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
@@ -33,8 +35,9 @@ type DAGRunDiagnosis struct {
 	// no abort found in their child runs, and the runs aborted outside their
 	// steps.
 	Aborts []DiagnosisFinding
-	// Gaps are the child runs of walked steps whose status could not be read
-	// or is not visible to the caller.
+	// Gaps are the child runs of walked steps whose saved status could not be
+	// read or is not visible to the caller. A child with no saved status never
+	// started and is not a gap.
 	Gaps []DiagnosisGap
 	// Truncated reports that the walk stopped at a limit, so the lists can
 	// be incomplete.
@@ -161,7 +164,7 @@ func (w *diagnosisWalk) visitChildren(ctx context.Context, step *ir.Node, path [
 		}
 		w.seen[ref.DAGRunID] = true
 		w.reads++
-		_, child, err := w.api.getReferencedDAGRunStatusWithRef(ctx, w.root, ref.DAGRunID, ref.DAGName)
+		child, err := w.api.dagRunMgr.FindSubDAGRunStatus(ctx, w.root, ref.DAGRunID)
 		if err == nil {
 			err = w.api.requireDAGRunStatusVisible(ctx, child)
 		}
@@ -169,6 +172,9 @@ func (w *diagnosisWalk) visitChildren(ctx context.Context, step *ir.Node, path [
 		case ctx.Err() != nil:
 			w.stop()
 			return
+		case errors.Is(err, dagrun.ErrDAGRunIDNotFound), errors.Is(err, dagrun.ErrNoStatusData):
+			// The step ended before this child started, as when a stop or
+			// timeout ends a parallel step before all its items start.
 		case err != nil:
 			w.gap(path, ref.DAGRunID)
 		case !child.Status.IsSuccess():
