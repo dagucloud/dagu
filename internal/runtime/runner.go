@@ -839,7 +839,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	if buildSession != nil {
 		preconditionProgress = nil
 	}
-	met, err := r.meetsPreconditions(ctx, node, preconditionProgress)
+	met, err := r.meetsPreconditions(ctx, plan, node, preconditionProgress)
 	if err != nil {
 		r.markBuildPrecondition(ctx, buildSession, node, ir.BuildReasonPreconditionError, "", progressCh)
 		r.handlePreconditionError(plan, err)
@@ -847,9 +847,12 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	}
 	if !met {
 		reason, detail := ir.BuildReasonPreconditionNotMet, "step precondition was not met"
-		if node.State().Status == ir.NodeFailed {
+		switch state := node.State(); {
+		case state.Status == ir.NodeFailed:
 			// A precondition that read a masked output failed the step.
 			reason, detail = ir.BuildReasonPreconditionError, ""
+		case len(state.NotRoutedBy) > 0:
+			detail = "step was not routed"
 		}
 		r.markBuildPrecondition(ctx, buildSession, node, reason, detail, progressCh)
 		return
@@ -1118,9 +1121,9 @@ func (r *Runner) prepareNode(ctx context.Context, node *Node) error {
 
 func (r *Runner) runHumanTask(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) {
 	ctx = r.setupNodeExecutionEnv(ctx, node)
-	// A precondition can decide on the task's env, so a masked read there
-	// fails a task that has preconditions whatever they decide.
-	if len(node.Step().Preconditions) > 0 {
+	// A precondition or route check can decide on the task's env, so a masked
+	// read there fails a task that has either, whatever they decide.
+	if len(node.Step().Preconditions) > 0 || len(plan.routes(node)) > 0 {
 		if err := maskedReadError(ctx, node); err != nil {
 			r.setLastError(err)
 			node.MarkError(err)
@@ -1129,7 +1132,7 @@ func (r *Runner) runHumanTask(ctx context.Context, plan *Plan, node *Node, progr
 			return
 		}
 	}
-	met, err := r.meetsPreconditions(ctx, node, progressCh)
+	met, err := r.meetsPreconditions(ctx, plan, node, progressCh)
 	if err != nil {
 		r.handlePreconditionError(plan, err)
 		return
@@ -1325,8 +1328,25 @@ func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (co
 		)
 	}
 
-	// Load output variables and approval inputs from predecessor nodes.
-	for _, predNode := range planPredecessorNodes(plan, node) {
+	if err := addStepVariables(ctx, &env, planPredecessorNodes(plan, node)); err != nil {
+		return ctx, err
+	}
+	if ct := env.stepContainer(); ct != nil {
+		if err := addContainerEnvFileVars(ctx, &env, ct); err != nil {
+			return ctx, err
+		}
+	}
+	if _, err := env.ResolveShell(ctx); err != nil {
+		return ctx, err
+	}
+
+	return WithEnv(ctx, env), nil
+}
+
+// addStepVariables layers saved predecessor outputs and declared step values
+// without fetching secrets, reading environment files, or setting up a shell.
+func addStepVariables(ctx context.Context, env *Env, predecessors []*Node) error {
+	for _, predNode := range predecessors {
 		// Add predecessor outputs to scope
 		if outputs := predNode.OutputVariablesMap(); len(outputs) > 0 {
 			stepID := predNode.Step().ID
@@ -1339,36 +1359,28 @@ func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (co
 
 	// Path-dependent environment values are resolved after build paths
 	// enter scope. Output-dependent values are refreshed for every attempt.
-	stepEnv := node.Step().Env
+	stepEnv := env.Step.Env
 	if env.DAG != nil && env.DAG.Type == ir.TypeBuild {
-		_, hasPathOutput := node.Step().PathOutput()
-		if len(node.Step().Inputs) > 0 || hasPathOutput {
+		_, hasPathOutput := env.Step.PathOutput()
+		if len(env.Step.Inputs) > 0 || hasPathOutput {
 			stepEnv = environmentWithoutAttemptPaths(stepEnv)
 		}
 	}
-	if err := addResolvedEnvVars(ctx, &env, stepEnv, "env.", cmnvalue.StepEnvField); err != nil {
-		return ctx, err
+	if err := addResolvedEnvVars(ctx, env, stepEnv, "env.", cmnvalue.StepEnvField); err != nil {
+		return err
 	}
 
-	// Add container environment variables (step-level takes precedence over DAG-level)
-	// This ensures container env vars are available when evaluating command arguments
-	ct := node.Step().Container
-	if ct == nil && env.DAG != nil {
-		ct = env.DAG.Container
+	if ct := env.stepContainer(); ct != nil {
+		return addResolvedEnvVars(ctx, env, ct.Env, "container.env.", cmnvalue.ContainerEnvField)
 	}
-	if ct != nil {
-		if err := addResolvedEnvVars(ctx, &env, ct.Env, "container.env.", cmnvalue.ContainerEnvField); err != nil {
-			return ctx, err
-		}
-		if err := addContainerEnvFileVars(ctx, &env, ct); err != nil {
-			return ctx, err
-		}
-	}
-	if _, err := env.ResolveShell(ctx); err != nil {
-		return ctx, err
-	}
+	return nil
+}
 
-	return WithEnv(ctx, env), nil
+func (env *Env) stepContainer() *ir.Container {
+	if env.Step.Container != nil || env.DAG == nil {
+		return env.Step.Container
+	}
+	return env.DAG.Container
 }
 
 func environmentWithoutAttemptPaths(values []string) []string {
@@ -1755,7 +1767,7 @@ func (r *Runner) noListedNode(ctx context.Context) bool {
 
 func blockedByUpstream(plan *Plan, node *Node) bool {
 	err := node.State().Error
-	return plan.inRetrySelection(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
+	return plan.IsRetrySelected(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
 }
 
 // settleBlockedNodes ends every node that the restored state of a retry blocks
@@ -1775,10 +1787,16 @@ func settleBlockedNodes(ctx context.Context, plan *Plan, nodes []*Node) {
 	}
 }
 
+// isReady reports whether every dependency of node lets it start. It ends a
+// node that a dependency keeps from starting: aborted after a failure, or
+// skipped after a skipped dependency. A dependency that is not routed leaves
+// the decision to routing (Spec 040), which needs every dependency finished.
 func isReady(ctx context.Context, plan *Plan, node *Node) bool {
+	routing := false
 	for _, depID := range plan.Dependencies(node.id) {
 		dep := plan.GetNode(depID)
-		status := dep.State().Status
+		state := dep.State()
+		status := state.Status
 
 		switch status {
 		case ir.NodeSucceeded, ir.NodePartiallySucceeded:
@@ -1810,6 +1828,12 @@ func isReady(ctx context.Context, plan *Plan, node *Node) bool {
 			if dep.ShouldContinue(ctx) {
 				logger.Debug(ctx, "Dependency skipped but allowed to continue",
 					tag.Step(node.Name()), tag.Dependency(dep.Name()))
+				continue
+			}
+			if len(state.NotRoutedBy) > 0 {
+				logger.Debug(ctx, "Dependency not routed",
+					tag.Step(node.Name()), tag.Dependency(dep.Name()))
+				routing = true
 				continue
 			}
 			logger.Debug(ctx, "Dependency skipped",
@@ -1852,7 +1876,33 @@ func isReady(ctx context.Context, plan *Plan, node *Node) bool {
 			return false
 		}
 	}
+	if routing {
+		if routers := ir.NotRoutedBy(routeDependencies(ctx, plan, node), plan.dependencyNames); len(routers) > 0 {
+			logger.Debug(ctx, "Step not routed",
+				tag.Step(node.Name()), slog.Any("routers", routers))
+			node.markNotRouted(routers)
+			return false
+		}
+	}
 	return true
+}
+
+// routeDependencies returns the finished dependencies of node as routing
+// reads them.
+func routeDependencies(ctx context.Context, plan *Plan, node *Node) []ir.RouteDependency {
+	ids := plan.Dependencies(node.id)
+	deps := make([]ir.RouteDependency, 0, len(ids))
+	for _, id := range ids {
+		dep := plan.GetNode(id)
+		state := dep.State()
+		deps = append(deps, ir.RouteDependency{
+			Step:        dep.Name(),
+			NotRoutedBy: state.NotRoutedBy,
+			Proceeds:    state.SkippedByRetry || state.SkippedByNodeList || dep.ShouldContinue(ctx),
+			RoutesStep:  dep.Step().Router.HasTarget(node.Name()),
+		})
+	}
+	return deps
 }
 
 func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, extraEnvs map[string]string, progressCh chan ProgressUpdate) error {
@@ -2248,15 +2298,20 @@ func (r *Runner) handlePreconditionError(plan *Plan, err error) {
 	}
 }
 
-// evalPreconditions evaluates the node's preconditions, with those that run
-// a command taking the outcome scripted holds when it is not nil. A
-// precondition decides on what it reads, so a masked read fails the step
-// whatever the precondition decides; readErr reports it.
-func evalPreconditions(ctx context.Context, node *Node, scripted *bool) (err, readErr error) {
+// evalPreconditions evaluates the routes of the routers that list the node,
+// then its preconditions, with those that run a command taking the outcome
+// scripted holds when it is not nil. A step that a router does not pick
+// checks no precondition. A precondition decides on what it reads, so a
+// masked read fails the step whatever the precondition decides; readErr
+// reports it.
+func evalPreconditions(ctx context.Context, node *Node, routes []stepRoute, scripted *bool) (err, readErr error) {
 	ctx = cmnvalue.TrackMaskedReads(ctx)
 	// A precondition command does not run on a masked value.
 	cmnvalue.RejectMaskedReads(ctx)
-	err = node.evalPreconditions(ctx, scripted)
+	err = node.evalRoutes(ctx, routes)
+	if err == nil {
+		err = node.evalPreconditions(ctx, scripted)
+	}
 	return err, maskedReadError(ctx, node)
 }
 
@@ -2316,9 +2371,10 @@ func isMaskedRead(err error) bool {
 	return ok
 }
 
-// checkPreconditions evaluates the preconditions for a node and updates its status accordingly.
-func (r *Runner) meetsPreconditions(ctx context.Context, node *Node, progressCh chan ProgressUpdate) (bool, error) {
-	err, readErr := evalPreconditions(ctx, node, r.scriptedPrecondition(ctx, node))
+// meetsPreconditions evaluates the routes and preconditions of a node and
+// updates its status accordingly.
+func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) (bool, error) {
+	err, readErr := evalPreconditions(ctx, node, plan.routes(node), r.scriptedPrecondition(ctx, node))
 	if readErr != nil && !errors.Is(err, errConditionInterrupted) {
 		node.SetStatus(ir.NodeFailed)
 		node.MarkError(readErr)
@@ -2328,7 +2384,11 @@ func (r *Runner) meetsPreconditions(ctx context.Context, node *Node, progressCh 
 	}
 	if err != nil {
 		if errors.Is(err, ErrConditionNotMet) {
-			node.SetStatus(ir.NodeSkipped)
+			if notRouted, ok := errors.AsType[*notRoutedError](err); ok {
+				node.markNotRouted(notRouted.routers)
+			} else {
+				node.SetStatus(ir.NodeSkipped)
+			}
 			r.report(ctx, progressCh, node)
 			return false, nil
 		}

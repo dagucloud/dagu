@@ -357,6 +357,12 @@ func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	if input.StepName != "" {
 		attrs["step_name"] = input.StepName
 	}
+	if input.Action == executeActionRetry && input.SubDAGRunID != "" {
+		attrs["sub_dag_run_id"] = input.SubDAGRunID
+	}
+	if input.DryRun {
+		attrs["dry_run"] = true
+	}
 	if input.IncludeDownstream {
 		attrs["include_downstream"] = true
 	}

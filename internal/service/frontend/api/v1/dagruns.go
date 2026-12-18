@@ -2521,50 +2521,34 @@ func (a *API) loadRootDAGRunDetailsAttemptAndStatus(
 	ctx context.Context,
 	dagName, dagRunId string,
 ) (dagrun.Attempt, *ir.DAGRunStatus, error) {
-	if dagRunId == "latest" {
-		attempt, err := a.findRunAttempt(ctx, dagName, dagRunId)
-		if err != nil {
+	attempt, err := a.findRunAttempt(ctx, dagName, dagRunId)
+	if err != nil {
+		if dagRunId == "latest" {
 			return nil, nil, dagRunLookupError(err, "no dag-runs found for DAG %s", dagName)
 		}
-
-		status, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, nil, fmt.Errorf("error getting latest status: %w", err)
-		}
-		if status == nil {
-			return nil, nil, fmt.Errorf("latest dag-run status is unavailable for DAG %s", dagName)
-		}
-		if err := a.requireWorkspaceVisible(ctx, statusWorkspaceName(status)); err != nil {
-			return nil, nil, err
-		}
-
-		ref := ir.NewDAGRunRef(dagName, status.DAGRunID)
-		dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
-		if err != nil {
-			return nil, nil, fmt.Errorf("error getting latest status: %w", err)
-		}
-		if dagStatus == nil {
-			return nil, nil, fmt.Errorf("latest dag-run status is unavailable for DAG %s", dagName)
-		}
-
-		return attempt, a.repairStaleRunOnRead(ctx, dagStatus, attempt.ID()), nil
-	}
-
-	ref := ir.NewDAGRunRef(dagName, dagRunId)
-	attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
-	if err != nil {
 		return nil, nil, dagRunLookupError(err, "dag-run ID %s not found for DAG %s", dagRunId, dagName)
 	}
-
-	dagStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
+	saved, err := attempt.ReadStatus(ctx)
 	if err != nil {
+		if dagRunId == "latest" {
+			return nil, nil, fmt.Errorf("error getting latest status: %w", err)
+		}
 		return nil, nil, dagRunLookupError(err, "dag-run ID %s not found for DAG %s", dagRunId, dagName)
 	}
-	if err := a.requireWorkspaceVisible(ctx, statusWorkspaceName(dagStatus)); err != nil {
+	if saved == nil {
+		return nil, nil, fmt.Errorf("latest dag-run status is unavailable for DAG %s", dagName)
+	}
+	if err := a.requireDAGRunStatusVisible(ctx, saved); err != nil {
 		return nil, nil, err
 	}
-
-	return attempt, a.repairStaleRunOnRead(ctx, dagStatus, attempt.ID()), nil
+	status := a.dagRunMgr.ResolveRootStatus(ctx, attempt, saved)
+	status = a.repairStaleRunOnRead(ctx, status, attempt.ID())
+	// A live socket or a concurrent repair can already describe a later retry.
+	// Keep the response on the attempt supplying the definition and outputs.
+	if status.AttemptID != saved.AttemptID {
+		status = saved
+	}
+	return attempt, status, nil
 }
 
 func (a *API) repairStaleRunOnRead(
@@ -3328,12 +3312,27 @@ func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
 	}
 }
 
+// SubmitRetry submits a retry without waiting and returns its concrete run ID.
+func (a *API) SubmitRetry(ctx context.Context, request api.RetryDAGRunRequestObject) (string, error) {
+	result, err := a.retryDAGRunRequest(ctx, request, retryDAGRunOptions{})
+	return result.runID, err
+}
+
 func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObject) (api.RetryDAGRunResponseObject, error) {
-	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+	if _, err := a.SubmitRetry(ctx, request); err != nil {
 		return nil, err
 	}
-	if err := a.requireAdmission(); err != nil {
-		return nil, err
+	return api.RetryDAGRun200Response{}, nil
+}
+
+func (a *API) retryDAGRunRequest(ctx context.Context, request api.RetryDAGRunRequestObject, opts retryDAGRunOptions) (retryDAGRunResult, error) {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return retryDAGRunResult{}, err
+	}
+	if !opts.preview {
+		if err := a.requireAdmission(); err != nil {
+			return retryDAGRunResult{}, err
+		}
 	}
 
 	retryDagRunID := request.DagRunId
@@ -3343,7 +3342,7 @@ func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObj
 	bypassPreconditions := false
 	if request.Body != nil {
 		if request.Body.DagRunId != "" && request.DagRunId != "" && request.Body.DagRunId != request.DagRunId {
-			return nil, &Error{
+			return retryDAGRunResult{}, &Error{
 				HTTPStatus: http.StatusBadRequest,
 				Code:       api.ErrorCodeBadRequest,
 				Message:    "dagRunId in the request body must match the path parameter",
@@ -3358,35 +3357,54 @@ func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObj
 		bypassPreconditions = valueOf(request.Body.BypassPreconditions)
 	}
 	if subDAGRunID != "" && stepName == "" {
-		return nil, &Error{
+		return retryDAGRunResult{}, &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message:    "subDAGRunId requires stepName",
 		}
 	}
 	if includeDownstream && stepName == "" {
-		return nil, &Error{
+		return retryDAGRunResult{}, &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message:    "includeDownstream requires stepName",
 		}
 	}
 	if bypassPreconditions && stepName == "" {
-		return nil, &Error{
+		return retryDAGRunResult{}, &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message:    "bypassPreconditions requires stepName",
 		}
 	}
-	if _, err := a.retryDAGRun(ctx, request.Name, request.DagRunId, retryDagRunID, stepName, subDAGRunID, includeDownstream, bypassPreconditions); err != nil {
-		return nil, err
+	if opts.preview && stepName == "" {
+		return retryDAGRunResult{}, &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "retry preview requires stepName",
+		}
 	}
+	opts.retryRunID = retryDagRunID
+	opts.stepName = stepName
+	opts.subDAGRunID = subDAGRunID
+	opts.includeDownstream = includeDownstream
+	opts.bypassPreconditions = bypassPreconditions
+	return a.retryDAGRun(ctx, request.Name, request.DagRunId, opts)
+}
 
-	return api.RetryDAGRun200Response{}, nil
+type retryDAGRunOptions struct {
+	retryRunID          string
+	stepName            string
+	subDAGRunID         string
+	includeDownstream   bool
+	bypassPreconditions bool
+	preview             bool
 }
 
 type retryDAGRunResult struct {
-	queued bool
+	queued  bool
+	runID   string
+	preview []StepRetryImpact
 }
 
 func (a *API) resolveAttemptForDAGRun(
@@ -3424,7 +3442,9 @@ func (a *API) resolveAttemptForDAGRun(
 	return attempt, status.DAGRunID, nil
 }
 
-func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID, stepName, subDAGRunID string, includeDownstream, bypassPreconditions bool) (retryDAGRunResult, error) {
+func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts retryDAGRunOptions) (retryDAGRunResult, error) {
+	retryDagRunID, stepName, subDAGRunID := opts.retryRunID, opts.stepName, opts.subDAGRunID
+	includeDownstream, bypassPreconditions := opts.includeDownstream, opts.bypassPreconditions
 	if retryDagRunID == "" {
 		retryDagRunID = dagRunID
 	}
@@ -3433,14 +3453,6 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	if err != nil {
 		return retryDAGRunResult{}, err
 	}
-	workspaceName, err := workspaceNameForAttempt(ctx, attempt)
-	if err != nil {
-		return retryDAGRunResult{}, err
-	}
-	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
-		return retryDAGRunResult{}, err
-	}
-
 	if retryDagRunID == "" || retryDagRunID == dagRunID {
 		retryDagRunID = sourceDagRunID
 	}
@@ -3455,6 +3467,13 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	}
 	if prevStatus == nil {
 		return retryDAGRunResult{}, fmt.Errorf("error reading status: status data is nil")
+	}
+	workspaceName := statusWorkspaceName(prevStatus)
+	if workspaceName == "" {
+		workspaceName = dagWorkspaceName(dag)
+	}
+	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
+		return retryDAGRunResult{}, err
 	}
 	if err := rejectEphemeralRun(prevStatus, "retried"); err != nil {
 		return retryDAGRunResult{}, err
@@ -3473,28 +3492,27 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	if err := queue.CheckRetryable(prevStatus); err != nil {
 		return retryDAGRunResult{}, retryDisabledError(err)
 	}
-	if err := a.checkNewRunOfDefinition(ctx, dag, prevStatus, sourceDagRunID); err != nil {
+	retryPath, steps, err := a.resolveStepRetry(ctx, ir.NewDAGRunRef(dagName, sourceDagRunID), dag, prevStatus, stepName, subDAGRunID, opts.preview)
+	if err != nil {
+		return retryDAGRunResult{}, err
+	}
+	auditStepName := stepName
+	retryValidationStatus := prevStatus
+	if len(steps) > 0 {
+		target := steps[len(steps)-1]
+		retryValidationStatus = target.status
+		auditStepName = target.node.Step.Name
+		stepName = steps[0].node.Step.Name
+	}
+	if opts.preview {
+		err = a.checkServiceRetryPreview(ctx, dag, sourceDagRunID)
+	} else {
+		err = a.checkNewRunOfDefinition(ctx, dag, prevStatus, sourceDagRunID)
+	}
+	if err != nil {
 		return retryDAGRunResult{}, err
 	}
 
-	auditStepName := stepName
-	var retryPath dagrun.RetryPath
-	retryValidationStatus := prevStatus
-	if subDAGRunID != "" {
-		var targetStatus *ir.DAGRunStatus
-		retryPath, targetStatus, err = a.dagRunRepository.ResolveRetryPath(
-			ctx,
-			ir.NewDAGRunRef(dagName, sourceDagRunID),
-			subDAGRunID,
-			stepName,
-		)
-		if err != nil {
-			return retryDAGRunResult{}, retryPathRequestError(err)
-		}
-		retryValidationStatus = targetStatus
-		auditStepName = retryPath.Step
-		stepName = retryPath.RootStep()
-	}
 	if err := humantask.ValidateRetry(retryValidationStatus, auditStepName); err != nil {
 		return retryDAGRunResult{}, &Error{
 			HTTPStatus: http.StatusConflict,
@@ -3517,7 +3535,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 			return retryDAGRunResult{}, err
 		}
 		a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, false, false)
-		return retryDAGRunResult{queued: true}, nil
+		return retryDAGRunResult{queued: true, runID: retryDagRunID}, nil
 	}
 
 	// A run bound to a worker node is retried on that worker.
@@ -3526,13 +3544,22 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		return retryDAGRunResult{}, err
 	}
 	// Check if this DAG should be dispatched to the coordinator for distributed execution
-	if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+	distributed := worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode)
+	if distributed {
 		if err := a.checkLibraryRetry(ctx, dagName, false, true); err != nil {
 			return retryDAGRunResult{}, err
 		}
 		if dag.Type == ir.TypeBuild {
 			return retryDAGRunResult{}, buildRequiresLocalAPIError()
 		}
+	}
+
+	if opts.preview {
+		impacts, err := a.previewStepRetry(ctx, steps, retryPath, includeDownstream, distributed)
+		return retryDAGRunResult{preview: impacts}, err
+	}
+
+	if distributed {
 		dag, err = a.refreshBaseSMTP(ctx, dag, prevStatus)
 		if err != nil {
 			return retryDAGRunResult{}, err
@@ -3594,7 +3621,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		}
 
 		a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, bypassPreconditions, true)
-		return retryDAGRunResult{}, nil
+		return retryDAGRunResult{runID: retryDagRunID}, nil
 	}
 
 	// Local retry path: launch the retry subprocess asynchronously so the API
@@ -3627,7 +3654,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	a.waitForRetryStarted(ctx, dag, retryDagRunID)
 
 	a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, bypassPreconditions, false)
-	return retryDAGRunResult{}, nil
+	return retryDAGRunResult{runID: retryDagRunID}, nil
 }
 
 func retryDisabledError(err error) *Error {
@@ -3636,10 +3663,10 @@ func retryDisabledError(err error) *Error {
 
 func retryPathRequestError(err error) error {
 	switch {
-	case errors.Is(err, dagrun.ErrRetryStepNotFound), errors.Is(err, dagrun.ErrDAGRunIDNotFound):
-		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
 	case errors.Is(err, dagrun.ErrInvalidRetryPath), errors.Is(err, dagrun.ErrRepeatingStepTarget):
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}
+	case errors.Is(err, dagrun.ErrRetryStepNotFound), errors.Is(err, dagrun.ErrDAGRunIDNotFound):
+		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
 	default:
 		return fmt.Errorf("resolve retry target: %w", err)
 	}

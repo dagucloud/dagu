@@ -18,6 +18,7 @@ This spec covers:
 - the `with.value` and `with.routes` fields
 - matching targets run after the router step completes
 - that route matching is independent per target, not first-match-wins
+- which steps after a target run when the router does not pick it
 - fan-out: multiple targets under one pattern, multiple patterns
   matching the same value at once, and one target under several patterns
 - behavior when no pattern matches
@@ -65,9 +66,34 @@ runs; see [Spec 023: Preconditions](023-preconditions.md).
 Each target runs after the router when a pattern listing it matches the
 resolved value and its own preconditions pass. Matching is independent for every
 target. A step targeted by more than one router step runs only when, for each
-of those routers, a pattern listing it matches.
-Steps depending on a skipped target may still run; authors do not need to add
-`continue_on: skipped` to routed targets.
+of those routers, a pattern listing it matches. The route is checked when the
+target is about to run, before its own preconditions.
+
+### Steps that are not routed
+
+A router picks the targets that a matching pattern lists. A target it does
+not pick is not routed. A step that is not routed:
+
+- reaches terminal status `skipped`
+- does not check its own preconditions, publish outputs, or run its
+  `retry_policy` or `repeat_policy`
+- is not a step failure for DAG-run status calculation
+
+A step that depends on a step that is not routed is not routed either, unless
+it joins a route that a router picked: another of its dependencies is routed
+and is, or runs after, one of the routers that did not route the first. For
+such a step, the dependency that is not routed counts as finished; its other
+dependencies decide whether it starts. A router that is not routed picks no
+target, so the steps it lists are not routed, even when they join a picked
+route.
+
+A step that is not routed and sets `continue_on: skipped` does not pass that
+on: the steps after it run as though it were routed.
+
+Any other skipped dependency, such as a target or router skipped by its own
+preconditions, skips the step as
+[Spec 023: Preconditions](023-preconditions.md) describes, and the step's
+route is not checked.
 
 ### Fan-out and "no match" are both normal outcomes
 
@@ -79,8 +105,9 @@ Because each target's match is independent:
   pattern's targets run. Router route is not first-match-wins.
 - A target may be listed under more than one pattern; it runs once when any of
   those patterns matches, and is skipped when none does.
-- If no pattern matches the value, every target is skipped and the DAG-run
-  still succeeds; a router with no matching route is not itself an error.
+- If no pattern matches the value, no target is routed and the DAG-run
+  still succeeds; a router with no matching route is not itself an error. A
+  step that depends on the router itself still runs.
 
 ### Diagnostic output
 
@@ -102,7 +129,7 @@ space-separated, no quotes or commas), each on its own line. Each target is
 printed as its step name, including a target the route names by `id`.
 Exact-pattern routes are printed before `re:`-pattern routes, and a `re:.*` catch-all route, if present, is always
 printed last. This output does not affect which targets run; it only
-reports the routing decision that the injected preconditions already make.
+reports the routing decision that each target's route check makes.
 
 ## Errors
 
@@ -261,4 +288,40 @@ steps:
       - condition: "${CONFIDENCE}"
         expected: "num:>0.1"
     run: echo review
+```
+
+The steps after a target run only on its route. With `STATUS` set to `ok`,
+`retry` and `notify` are not routed, since `pick` reaches them only through
+`handle_error`; `notify` is not routed even though `load` ran, because `load`
+does not run after `pick`. `report` joins both routes, so it runs whichever
+is picked, and `audit` runs because it depends on the router itself:
+
+```yaml
+type: graph
+steps:
+  - name: load
+    run: echo load
+  - name: pick
+    action: router.route
+    with:
+      value: "${STATUS}"
+      routes:
+        ok: [handle_ok]
+        error: [handle_error]
+  - name: handle_ok
+    run: echo ok
+  - name: handle_error
+    run: echo error
+  - name: retry
+    depends: [handle_error]
+    run: echo retry
+  - name: notify
+    depends: [retry, load]
+    run: echo notify
+  - name: report
+    depends: [handle_ok, handle_error]
+    run: echo report
+  - name: audit
+    depends: [pick, handle_error]
+    run: echo audit
 ```

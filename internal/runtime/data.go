@@ -74,6 +74,9 @@ type NodeState struct {
 	// SkippedByNodeList marks a step with nodes that the run's node list
 	// left with no node. It does not block downstream steps either.
 	SkippedByNodeList bool
+	// NotRoutedBy names the routers that did not route the skipped step
+	// (Spec 040).
+	NotRoutedBy []string
 	// RetryNodeRunsDir is the directory of the node run records whose nodes
 	// a retry of a step with nodes keeps.
 	RetryNodeRunsDir string
@@ -866,6 +869,18 @@ func (d *Data) SetSkippedByNodeList(skipped bool) {
 	defer d.mu.Unlock()
 
 	d.inner.State.SkippedByNodeList = skipped
+}
+
+// markNotRouted skips the step as one that routers did not route. It sets
+// the status, the routers, and the error together, so a reader that sees the
+// step skipped also sees why.
+func (d *Data) markNotRouted(routers []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.Status = ir.NodeSkipped
+	d.inner.State.NotRoutedBy = slices.Clone(routers)
+	d.inner.State.Error = &notRoutedError{routers: slices.Clone(routers)}
 }
 
 func (d *Data) IsRepeated() bool {

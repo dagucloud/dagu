@@ -523,18 +523,23 @@ func (m *Manager) GetSavedStatus(ctx context.Context, dagRun ir.DAGRunRef) (*ir.
 		return nil, fmt.Errorf("failed to read status: %w", err)
 	}
 
-	if dagRun.ID == st.DAGRunID && st.Status == ir.Running {
-		var dag *ir.DAG
-		if isLocalWorkerID(st.WorkerID) {
-			dag, err = attempt.ReadDAG(ctx)
-			if err != nil {
-				logger.Error(ctx, "Failed to read DAG for stale status check", tag.Error(err))
-			}
-		}
-		st = m.resolveRunningStatus(ctx, dag, attempt, st, true)
+	if dagRun.ID == st.DAGRunID {
+		st = m.ResolveRootStatus(ctx, attempt, st)
 	}
-
 	return st, nil
+}
+
+// ResolveRootStatus checks a saved root status for live progress or a stale
+// local process without looking up the run's latest attempt again.
+func (m *Manager) ResolveRootStatus(ctx context.Context, attempt dagrun.Attempt, st *ir.DAGRunStatus) *ir.DAGRunStatus {
+	if st.Status != ir.Running || !isLocalWorkerID(st.WorkerID) {
+		return st
+	}
+	dag, err := attempt.ReadDAG(ctx)
+	if err != nil {
+		logger.Error(ctx, "Failed to read DAG for stale status check", tag.Error(err))
+	}
+	return m.resolveRunningStatus(ctx, dag, attempt, st, true)
 }
 
 // getPersistedOrCurrentStatus retrieves the persisted status of a dag-run by its ID.
@@ -702,12 +707,12 @@ func (m *Manager) GetLatestStatus(ctx context.Context, dag *ir.DAG) (ir.DAGRunSt
 // without a run from a latest run that cannot be read: it returns the initial
 // status only for the first, and the read error for the second.
 func (m *Manager) ReadLatestStatus(ctx context.Context, dag *ir.DAG) (ir.DAGRunStatus, error) {
-	return m.readLatestStatus(ctx, dag, false)
+	return m.readLatestStatus(ctx, dag, false, true)
 }
 
 // readLatestStatus is ReadLatestStatus. With backfill, a backfill run whose
 // process is fresh stands for the DAG too, as no run it shows does.
-func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bool) (ir.DAGRunStatus, error) {
+func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill, repair bool) (ir.DAGRunStatus, error) {
 	if m.dagRunRepository == nil {
 		return ir.InitialStatus(dag), nil
 	}
@@ -734,7 +739,9 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 				// queued meanwhile. The next fresh run may stand for the DAG.
 				continue
 			}
-			st = m.resolveRunningStatus(ctx, dag, attempt, st, entry.IsRoot())
+			if repair {
+				st = m.resolveRunningStatus(ctx, dag, attempt, st, entry.IsRoot())
+			}
 			return *st, nil
 		}
 	}
@@ -751,7 +758,10 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 		return ir.DAGRunStatus{}, fmt.Errorf("read the latest status of %s: %w", dag.Name, err)
 	}
 
-	if st.Status == ir.Running && isLocalWorkerID(st.WorkerID) {
+	if !repair || st.Status != ir.Running {
+		return *st, nil
+	}
+	if isLocalWorkerID(st.WorkerID) {
 		runDAG, err := attempt.ReadDAG(ctx)
 		if err != nil {
 			logger.Debug(ctx, "Failed to read DAG for current status lookup", tag.Error(err))
@@ -759,11 +769,7 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 			dag = runDAG
 		}
 	}
-	if st.Status == ir.Running {
-		st = m.resolveRunningStatus(ctx, dag, attempt, st, st.Parent.Zero())
-	}
-
-	return *st, nil
+	return *m.resolveRunningStatus(ctx, dag, attempt, st, st.Parent.Zero()), nil
 }
 
 // CheckNewRun returns an error wrapping ir.ErrDAGDisabled when dag sets
@@ -771,6 +777,17 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 // run other than dagRunID is active. A latest run that cannot be read does not
 // count, so that it cannot keep an operator from bringing the DAG back.
 func (m *Manager) CheckNewRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	return m.checkNewRun(ctx, dag, dagRunID, true)
+}
+
+// CheckNewRunReadOnly checks as CheckNewRun does, reading stored service-run
+// status without repairing it. A run still recorded as running is considered
+// active.
+func (m *Manager) CheckNewRunReadOnly(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	return m.checkNewRun(ctx, dag, dagRunID, false)
+}
+
+func (m *Manager) checkNewRun(ctx context.Context, dag *ir.DAG, dagRunID string, repair bool) error {
 	if err := dag.DisabledError(); err != nil {
 		return err
 	}
@@ -780,7 +797,7 @@ func (m *Manager) CheckNewRun(ctx context.Context, dag *ir.DAG, dagRunID string)
 	allHistory := m.AllHistory()
 	// A running backfill run is active too, though it is not the DAG's
 	// latest run.
-	status, err := allHistory.readLatestStatus(ctx, dag, true)
+	status, err := allHistory.readLatestStatus(ctx, dag, true, repair)
 	if err != nil {
 		logger.Warn(ctx, "Failed to read the latest run of a service DAG", tag.DAG(dag.Name), tag.Error(err))
 		return nil
