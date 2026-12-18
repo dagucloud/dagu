@@ -198,26 +198,56 @@ func TestChat_Refusal(t *testing.T) {
 	assert.Equal(t, "Allowed response", resp.Content)
 }
 
+// A stream with only refusal text ends in a non-retryable error that keeps
+// the reported usage; answer text takes precedence over a refusal.
 func TestStreamResponse_Refusal(t *testing.T) {
 	t.Parallel()
 
-	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"refusal\":\"I cannot \"}}]}\n\n" +
-		"data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"assist with that.\"}}]}\n\n" +
-		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+	const finish = `data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}` + "\n\n" +
 		"data: [DONE]\n\n"
-
-	provider := &Provider{}
-	events := make(chan llm.StreamEvent)
-	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
-
-	var deltas strings.Builder
-	var last llm.StreamEvent
-	for event := range events {
-		deltas.WriteString(event.Delta)
-		last = event
+	tests := []struct {
+		name      string
+		stream    string
+		wantDelta string
+		wantErr   string
+	}{
+		{
+			name: "RefusalOnly",
+			stream: `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":null,"refusal":"I cannot "}}]}` + "\n\n" +
+				`data: {"choices":[{"index":0,"delta":{"refusal":"assist with that."}}]}` + "\n\n" + finish,
+			wantErr: "declined the request: I cannot assist with that.",
+		},
+		{
+			name: "AnswerWithRefusal",
+			stream: `data: {"choices":[{"index":0,"delta":{"refusal":"ignored"}}]}` + "\n\n" +
+				`data: {"choices":[{"index":0,"delta":{"content":"Hello"}}]}` + "\n\n" + finish,
+			wantDelta: "Hello",
+		},
 	}
-	assert.Empty(t, deltas.String())
-	assert.True(t, last.Done)
-	require.ErrorContains(t, last.Error, "declined the request: I cannot assist with that.")
-	assert.False(t, llm.ShouldRetryRequest(context.Background(), last.Error))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			provider := &Provider{}
+			events := make(chan llm.StreamEvent)
+			go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(tt.stream)), events)
+
+			var deltas strings.Builder
+			var last llm.StreamEvent
+			for event := range events {
+				deltas.WriteString(event.Delta)
+				last = event
+			}
+			assert.Equal(t, tt.wantDelta, deltas.String())
+			assert.True(t, last.Done)
+			require.NotNil(t, last.Usage)
+			assert.Equal(t, 10, last.Usage.PromptTokens)
+			if tt.wantErr == "" {
+				assert.NoError(t, last.Error)
+				return
+			}
+			require.ErrorContains(t, last.Error, tt.wantErr)
+			assert.False(t, llm.ShouldRetryRequest(context.Background(), last.Error))
+		})
+	}
 }

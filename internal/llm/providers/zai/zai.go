@@ -235,7 +235,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	answered := false
 	end := func() llm.StreamEvent {
 		if !answered && refusal.Len() > 0 {
-			return llm.StreamEvent{Error: declined(refusal.String()), Done: true}
+			return llm.StreamEvent{Error: declined(refusal.String()), Done: true, Usage: usage}
 		}
 		return llm.StreamEvent{Done: true, Usage: usage, ToolCalls: toolCalls, FinishReason: finishReason}
 	}
