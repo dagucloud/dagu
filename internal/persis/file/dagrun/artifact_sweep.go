@@ -392,7 +392,7 @@ func (store *Store) liveArtifactNames(ctx context.Context, shared []persis.DAGRu
 	}
 	live := liveSets{ids: map[string]struct{}{}, suffixes: map[string]struct{}{}}
 	for _, s := range stores {
-		roots, err := s.listRoot(ctx, "")
+		roots, err := s.liveRoots()
 		if err != nil {
 			return liveSets{}, fmt.Errorf("failed to list DAG data roots: %w", err)
 		}
@@ -403,6 +403,29 @@ func (store *Store) liveArtifactNames(ctx context.Context, shared []persis.DAGRu
 		}
 	}
 	return live, nil
+}
+
+// liveRoots lists the DAG data roots of the store as listRoot does, but fails
+// on a root it cannot stat instead of skipping it.
+func (store *Store) liveRoots() ([]DataRoot, error) {
+	dirs, err := listDirsSorted(store.baseDir, false, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list root directories: %w", err)
+	}
+	var roots []DataRoot
+	for _, dir := range dirs {
+		info, err := os.Stat(filepath.Join(store.baseDir, dir))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to stat DAG data root %s: %w", dir, err)
+		}
+		if info.IsDir() {
+			roots = append(roots, store.dataRoot(dir))
+		}
+	}
+	return roots, nil
 }
 
 func collectRunIDs(ctx context.Context, dagRunsDir string, live *liveSets) error {

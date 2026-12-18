@@ -5,10 +5,14 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
 
@@ -94,6 +98,14 @@ func runPruneArtifacts(ctx *Context, _ []string) error {
 		OlderThan:     persis.NewUTC(time.Now().UTC().Add(-dur)),
 		DryRun:        dryRun,
 	}
+	if ctx.Config.ProjectsEnabled {
+		// A DAG's artifacts.dir can put the runs of any project under the root.
+		shared, err := everyProjectRunStore(ctx)
+		if err != nil {
+			return err
+		}
+		req.SharedStores = shared
+	}
 	repo := ctx.Persistence.DAGRunRepository
 
 	if !dryRun && !skipConfirm {
@@ -145,4 +157,18 @@ func runPruneArtifacts(ctx *Context, _ []string) error {
 			len(result.Dirs), len(result.Records), displayRoot)
 	}
 	return nil
+}
+
+// everyProjectRunStore returns the run stores of every registered project and
+// of the library DAGs that run in each.
+func everyProjectRunStore(ctx *Context) ([]persis.DAGRunStore, error) {
+	projects, err := projectregistry.New(ctx.Config.Paths.DataDir).List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list projects: %w", err)
+	}
+	// The first server start registers the default project.
+	if !slices.ContainsFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName }) {
+		projects = append(projects, defaultProject())
+	}
+	return file.ProjectRunStores(ctx.Config, projects)
 }
