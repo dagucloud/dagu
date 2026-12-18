@@ -15,6 +15,8 @@ import (
 
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -63,10 +65,26 @@ type executorImpl struct {
 	ctx      context.Context
 	exitCode int
 
-	cfg       *Config
-	operation string
-	client    *awss3.Client
-	closed    bool
+	cfg        *Config
+	sourcePath string
+	destPath   string
+	operation  string
+	client     *awss3.Client
+	closed     bool
+}
+
+func (e *executorImpl) resolvedSource() string {
+	if e.sourcePath != "" {
+		return e.sourcePath
+	}
+	return e.cfg.Source
+}
+
+func (e *executorImpl) resolvedDestination() string {
+	if e.destPath != "" {
+		return e.destPath
+	}
+	return e.cfg.Destination
 }
 
 func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
@@ -104,6 +122,8 @@ func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 
+	workDir := runtimepkg.GetEnv(ctx).WorkingDir
+
 	rCtx, cancel := context.WithCancel(ctx)
 
 	client, err := createClient(rCtx, cfg)
@@ -113,13 +133,15 @@ func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	}
 
 	return &executorImpl{
-		stdout:    os.Stdout,
-		stderr:    os.Stderr,
-		cancel:    cancel,
-		ctx:       rCtx,
-		cfg:       cfg,
-		operation: op,
-		client:    client,
+		stdout:     os.Stdout,
+		stderr:     os.Stderr,
+		cancel:     cancel,
+		ctx:        rCtx,
+		cfg:        cfg,
+		sourcePath: workpath.Resolve(workDir, cfg.Source),
+		destPath:   workpath.Resolve(workDir, cfg.Destination),
+		operation:  op,
+		client:     client,
 	}, nil
 }
 
