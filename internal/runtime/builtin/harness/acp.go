@@ -232,9 +232,6 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		if err = gateway.verify(); err != nil {
 			return nil, err
 		}
-		if err = ctx.Err(); err != nil {
-			return nil, err
-		}
 	}
 	if _, err = spool.Seek(0, io.SeekStart); err != nil {
 		return nil, err

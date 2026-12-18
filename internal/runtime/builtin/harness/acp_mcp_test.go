@@ -165,6 +165,20 @@ func TestAgentRunACPMCPGateway(t *testing.T) {
 	assert.Equal(t, 1, run.gateway.attemptsEnded())
 }
 
+// A deadline that passes while session/close is pending keeps the result of
+// the finished turn, whose agent used the gateway (Spec 067 "Session close").
+func TestACPMCPDeadlineDuringClose(t *testing.T) {
+	t.Parallel()
+	step, _ := acpMCPHarnessStep("")
+	run := newACPMCPRun(t, step, acpMCPDAG(t, "mcp+closehang"), true)
+	ctx := expireWhen(run.ctx, fileAppears(run.ctx, filepath.Join(run.workDir(), "closed")))
+
+	require.NoError(t, run.exec.Run(ctx), run.stderr.String())
+
+	assert.Equal(t, "mcp-done", run.stdout.String())
+	assert.Equal(t, "test-session", run.file(t, "closed"))
+}
+
 // An attempt that fails before or without using the gateway names why, for
 // both actions, and a permission request that is not for a gateway tool keeps
 // acp_permission.
