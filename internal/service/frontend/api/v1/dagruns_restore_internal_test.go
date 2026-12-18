@@ -236,6 +236,34 @@ func (s restoreRollbackStore) CompareAndSwapLatestAttemptStatus(ctx context.Cont
 	return s.DAGRunStore.CompareAndSwapLatestAttemptStatus(ctx, req)
 }
 
+func TestRestoredRunOutputsAfterResume(t *testing.T) {
+	t.Parallel()
+	f := newRestorePathFixture(t)
+	ctx := t.Context()
+	_, err := f.api.restoreStep(ctx, f.root, f.leafID, "broken", f.body)
+	require.NoError(t, err)
+	saved, err := f.leaf.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	require.True(t, saved.RestorationPending)
+
+	// A local resume can publish new outputs in the same attempt directory.
+	_, swapped, err := f.api.dagRunRepository.CompareAndSwapLatestAttemptStatus(ctx, saved.DAGRun(), saved.AttemptID, saved.Status,
+		func(current *ir.DAGRunStatus) error {
+			current.RestorationPending = false
+			current.QueuedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: f.root})
+	require.NoError(t, err)
+	require.True(t, swapped)
+	require.NoError(t, f.leaf.WriteOutputs(ctx, &ir.DAGRunOutputs{
+		Metadata: ir.OutputsMetadata{DAGRunID: f.leafID, AttemptID: saved.AttemptID},
+		Outputs:  map[string]string{"result": "new execution"},
+	}))
+	outputs, err := readAttemptOutputs(ctx, f.leaf, saved)
+	require.ErrorContains(t, err, "checkpoint changed")
+	require.Nil(t, outputs)
+}
+
 func TestRestoredRunOutputsPreserveRecordedMask(t *testing.T) {
 	t.Parallel()
 	recorded := &ir.DAGRunOutputs{

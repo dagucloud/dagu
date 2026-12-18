@@ -1309,6 +1309,15 @@ func readAttemptOutputs(ctx context.Context, attempt dagrun.Attempt, status *ir.
 		return nil, fmt.Errorf("error reading outputs: %w", err)
 	}
 	if status != nil && status.Status.IsTerminal() && status.RestorationPending {
+		// A local resume can replace outputs in the same attempt directory.
+		current, err := attempt.ReadStatusUncached(ctx)
+		if err != nil {
+			logOutputsError(ctx, "Failed to recheck restored checkpoint", err, runAttrs...)
+			return nil, fmt.Errorf("error checking restored outputs: %w", err)
+		}
+		if !status.SameExecutionCheckpoint(current) || !current.RestorationPending {
+			return nil, restoreConflict("DAG-run checkpoint changed while reading outputs. Read the run again.")
+		}
 		outputs = withRestoredRunOutputs(outputs, status)
 	}
 	return outputs, nil
