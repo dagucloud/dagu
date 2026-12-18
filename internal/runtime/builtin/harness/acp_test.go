@@ -20,6 +20,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
@@ -281,7 +282,9 @@ func TestACPAgent(_ *testing.T) {
 			}
 			respond(map[string]any{"configOptions": configOptions()})
 		case "session/close":
-			_ = os.WriteFile("closed", []byte(sid), 0o600)
+			// Tests end the run once "closed" exists, which can kill this
+			// process, so the file must appear with its contents.
+			_ = fileutil.WriteFileAtomic("closed", []byte(sid), 0o600)
 			if closeMode == "+close" {
 				respond(map[string]any{})
 			}
