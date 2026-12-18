@@ -170,14 +170,22 @@ func TestTransportKeepsAnswerReason(t *testing.T) {
 // contract on that path.
 func TestTransportReasonBeforeEnd(t *testing.T) {
 	t.Parallel()
+	firstRead := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("x"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-firstRead:
+		case <-r.Context().Done():
+			return
+		}
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 64<<10))
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	}))
 	defer upstream.Close()
 	limits := testLimits()
-	limits.IdleTimeout = 100 * time.Millisecond
+	limits.IdleTimeout = 300 * time.Millisecond
 	client, transport, _ := stepClientWith(t, sourceFor(upstream.URL, connection.ProtocolAnthropicMessages, connection.AuthXAPIKey), limits)
 
 	resp, err := client.Post("http://model-gateway/v1/messages", "application/json", strings.NewReader(`{}`))
@@ -185,7 +193,8 @@ func TestTransportReasonBeforeEnd(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	_, err = resp.Body.Read(make([]byte, 1))
 	require.NoError(t, err)
-	time.Sleep(3 * limits.IdleTimeout)
+	close(firstRead)
+	time.Sleep(2 * limits.IdleTimeout)
 	_, err = io.ReadAll(resp.Body)
 	require.Error(t, err)
 	assert.ErrorIs(t, transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonUpstreamTimeout})
