@@ -3505,7 +3505,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		stepName = steps[0].node.Step.Name
 	}
 	if opts.preview {
-		err = a.checkServiceRetryPreview(ctx, dag, sourceDagRunID)
+		err = a.checkNewRunPreview(ctx, dag, prevStatus, sourceDagRunID)
 	} else {
 		err = a.checkNewRunOfDefinition(ctx, dag, prevStatus, sourceDagRunID)
 	}

@@ -113,6 +113,24 @@ func TestPreviewStepRetryChildFilename(t *testing.T) {
 	}
 }
 
+// A retry preview refuses a DAG disabled since the run, as the retry does. The
+// definition of the file the run came from decides, though it names its DAG
+// otherwise.
+func TestPreviewStepRetryDisabledDAG(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "deploy.yaml"), []byte("name: release\ndisabled: true\nsteps:\n  - run: echo ok\n"), 0o600))
+	a := &API{config: &config.Config{}, dagRepository: testutil.NewFileDAGRepository(dir)}
+
+	snapshot := &ir.DAG{Name: "release"}
+	source := &ir.DAGRunStatus{Name: "release", DAGRunID: "run-1", DefinitionID: "deploy"}
+	err := a.checkNewRunPreview(t.Context(), snapshot, source, "run-1")
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+	require.ErrorContains(t, err, "disabled")
+}
+
 func TestPreviewStepRetryParallel(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
