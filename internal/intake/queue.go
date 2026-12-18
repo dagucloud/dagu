@@ -101,13 +101,11 @@ func EnqueueRun(ctx context.Context, req QueueRequest) (*QueuedRun, error) {
 	dagRun := ir.NewDAGRunRef(req.DAG.Name, req.DAGRunID)
 	queueName := req.queueName()
 
-	var logFile string
-	if len(req.DAG.WorkerSelector) == 0 {
-		var err error
-		logFile, err = logpath.Generate(ctx, req.LogBaseDir, req.DAG.LogDir, req.DAG.Name, req.DAGRunID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate log file name: %w", err)
-		}
+	// The run that opens the log creates its directory, so a run sent to a
+	// worker leaves none behind.
+	logFile, err := logpath.Path(ctx, req.LogBaseDir, req.DAG.LogDir, req.DAG.Name, req.DAGRunID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate log file name: %w", err)
 	}
 
 	artifactDir, err := runArtifactDir(ctx, req.ArtifactBaseDir, req.DAG, req.DAGRunID)

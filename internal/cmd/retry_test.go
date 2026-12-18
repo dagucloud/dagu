@@ -294,8 +294,8 @@ steps:
 		queuedDAG.Location = ""
 		attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, queuedDAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 		require.NoError(t, err)
-		logPath := filepath.Join(th.Config.Paths.LogDir, "queue-dispatch-test.log")
-		require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
+		// Intake leaves the log directory to the run.
+		logPath := filepath.Join(th.Config.Paths.LogDir, "queue-dispatch-run", "queue-dispatch-test.log")
 
 		status := ir.NewStatusBuilder(queuedDAG).Create(
 			runID,
