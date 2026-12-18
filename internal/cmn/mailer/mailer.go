@@ -221,6 +221,10 @@ func (m *Client) send(ctx context.Context, msg Message, useAuth bool) error {
 		if err := m.prepareSession(ctx, c); err != nil {
 			return err
 		}
+	} else if m.security == SecurityStartTLS {
+		if err := m.negotiateStartTLS(c); err != nil {
+			return err
+		}
 	}
 
 	if err := c.Mail(envelopeAddress(safeFrom)); err != nil {
@@ -280,6 +284,18 @@ func sanitizeHeaderField(value string) string {
 
 // prepareSession negotiates STARTTLS and authenticates authenticated sessions.
 func (m *Client) prepareSession(ctx context.Context, c *smtp.Client) error {
+	if err := m.negotiateStartTLS(c); err != nil {
+		return err
+	}
+	if err := m.authenticate(ctx, c); err != nil {
+		return fmt.Errorf("authentication failed: %w", err)
+	}
+	return nil
+}
+
+// negotiateStartTLS greets the server and upgrades the connection with
+// STARTTLS as the security mode requires.
+func (m *Client) negotiateStartTLS(c *smtp.Client) error {
 	if err := c.Hello("localhost"); err != nil {
 		return fmt.Errorf("HELO failed: %w", err)
 	}
@@ -298,10 +314,6 @@ func (m *Client) prepareSession(ctx context.Context, c *smtp.Client) error {
 		} else if m.token != nil {
 			return errors.New("SMTP OAuth requires STARTTLS")
 		}
-	}
-
-	if err := m.authenticate(ctx, c); err != nil {
-		return fmt.Errorf("authentication failed: %w", err)
 	}
 	return nil
 }
