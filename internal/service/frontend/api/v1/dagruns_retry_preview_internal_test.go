@@ -88,6 +88,31 @@ func TestPreviewStepRetrySavedChild(t *testing.T) {
 	require.Equal(t, openapiv1.ErrorCodeNotFound, missing.Code)
 }
 
+func TestPreviewStepRetryChildFilename(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := t.TempDir()
+	for _, name := range []string{"child.yaml", "child.yml"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("steps:\n  - name: work\n    run: echo ok\n"), 0o600))
+	}
+	a := &API{config: &config.Config{}, dagRepository: testutil.NewFileDAGRepository(dir)}
+	parent := &ir.DAG{Location: filepath.Join(dir, "root.yaml"), LocalDAGs: map[string]*ir.DAG{
+		"child": {Name: "child", YamlData: []byte("name: child")},
+	}}
+	for _, name := range []string{"child.yaml", "child.yml"} {
+		saved, err := a.dagRepository.GetDetails(ctx, name, retryPreviewLoadOptions)
+		require.NoError(t, err)
+		require.Equal(t, "child", saved.Name)
+		require.NoError(t, a.verifyRetryChildDefinition(ctx, parent, name, saved, parent.Location, false))
+
+		other := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(other, name), saved.YamlData, 0o600))
+		require.ErrorContains(t, a.verifyRetryChildDefinition(ctx, parent, name, saved, filepath.Join(other, "root.yaml"), false), "another possible child")
+		saved.Name = "different"
+		require.ErrorContains(t, a.verifyRetryChildDefinition(ctx, parent, name, saved, parent.Location, false), "resolved child name differs")
+	}
+}
+
 func TestPreviewStepRetryParallel(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

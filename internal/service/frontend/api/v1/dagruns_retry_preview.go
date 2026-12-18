@@ -193,7 +193,7 @@ func (a *API) verifyRetryChildDefinition(ctx context.Context, parent *ir.DAG, na
 			Message:    fmt.Sprintf("cannot preview retry of child DAG %s: %s", saved.Name, reason),
 		}
 	}
-	if name == "" || name != saved.Name || len(saved.YamlData) == 0 {
+	if name == "" || len(saved.YamlData) == 0 {
 		return conflict("the saved child definition cannot be verified")
 	}
 
@@ -218,12 +218,16 @@ func (a *API) verifyRetryChildDefinition(ctx context.Context, parent *ir.DAG, na
 		}
 		// The retry command also searches beside the root definition.
 		// A different file there can shadow a definition served by the API.
-		for _, ext := range []string{".yaml", ".yml"} {
-			candidate := filepath.Join(filepath.Dir(rootLocation), fileutil.TrimYAMLFileExtension(name)+ext)
-			if candidate == filepath.Clean(current.SourceFile) {
+		candidates := []string{name}
+		if !fileutil.IsYAMLFile(name) {
+			candidates = []string{name + ".yaml", name + ".yml"}
+		}
+		for _, file := range candidates {
+			candidate := filepath.Join(filepath.Dir(rootLocation), file)
+			if candidate == current.SourceFile {
 				continue
 			}
-			if _, err := fileutil.Stat(candidate); !errors.Is(err, os.ErrNotExist) {
+			if _, err := fileutil.Stat(candidate); !errors.Is(err, os.ErrNotExist) && !sameDAGFile(candidate, current.SourceFile) {
 				return conflict("the root directory has another possible child definition")
 			}
 		}
@@ -235,6 +239,10 @@ func (a *API) verifyRetryChildDefinition(ctx context.Context, parent *ir.DAG, na
 		if len(primary) == 0 || !found || !bytes.HasPrefix(tail, []byte("\n---\n")) {
 			return conflict("the inline child definition differs from the saved attempt")
 		}
+	}
+	// An external reference can be a filename rather than the DAG's name.
+	if current.Name != saved.Name {
+		return conflict("the resolved child name differs from the saved attempt")
 	}
 	currentBase := current.BaseConfigData
 	if len(currentBase) == 0 {
