@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/adrg/xdg"
+	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
@@ -1546,6 +1547,35 @@ func (l *ConfigLoader) loadBuiltinAuth(cfg *Config, auth *AuthDef) {
 		cfg.Server.Auth.Builtin.InitialAdmin.Username = auth.Builtin.InitialAdmin.Username
 		cfg.Server.Auth.Builtin.InitialAdmin.Password = auth.Builtin.InitialAdmin.Password
 	}
+
+	for _, def := range auth.Builtin.InitialServiceAccounts {
+		cfg.Server.Auth.Builtin.InitialServiceAccounts = append(cfg.Server.Auth.Builtin.InitialServiceAccounts, l.initialServiceAccount(def))
+	}
+}
+
+// initialServiceAccount converts the definition of an initial service
+// account. The key file is resolved but not read: the key is read when the
+// account is provisioned, so it is never part of the configuration.
+func (l *ConfigLoader) initialServiceAccount(def InitialServiceAccountDef) InitialServiceAccount {
+	account := InitialServiceAccount{
+		Name:       def.Name,
+		Role:       authmodel.Role(def.Role),
+		APIKeyFile: def.APIKeyFile,
+	}
+	if resolved, err := fileutil.ResolvePath(def.APIKeyFile); err == nil {
+		account.APIKeyFile = resolved
+	}
+	if def.WorkspaceAccess != nil {
+		account.WorkspaceAccess = &authmodel.WorkspaceAccess{All: def.WorkspaceAccess.All}
+		for _, grant := range def.WorkspaceAccess.Grants {
+			account.WorkspaceAccess.Grants = append(account.WorkspaceAccess.Grants,
+				authmodel.WorkspaceGrant{Workspace: grant.Workspace, Role: authmodel.Role(grant.Role)})
+		}
+	}
+	for _, surface := range def.AllowedSurfaces {
+		account.AllowedSurfaces = append(account.AllowedSurfaces, authmodel.APIKeySurface(surface))
+	}
+	return account
 }
 
 const (

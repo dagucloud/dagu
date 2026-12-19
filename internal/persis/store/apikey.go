@@ -68,6 +68,12 @@ func (s *APIKeyStore) rebuildIndex(ctx context.Context) error {
 	return nil
 }
 
+// Reindex adds the keys another process stored since the store was opened to
+// its indexes, so that they authenticate here.
+func (s *APIKeyStore) Reindex(ctx context.Context) error {
+	return s.rebuildIndex(ctx)
+}
+
 // Create stores a new API key.
 // Returns [auth.ErrAPIKeyAlreadyExists] if a key with the same name exists.
 func (s *APIKeyStore) Create(ctx context.Context, key *auth.APIKey) error {

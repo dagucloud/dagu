@@ -556,6 +556,19 @@ type AuthBasic struct {
 type AuthBuiltin struct {
 	Token        TokenConfig
 	InitialAdmin InitialAdmin
+	// InitialServiceAccounts are created at startup when missing. Only the
+	// path of each key file is kept here; the key is read at provisioning.
+	InitialServiceAccounts []InitialServiceAccount
+}
+
+// InitialServiceAccount is a service account created at startup with the API
+// key in APIKeyFile as its first key.
+type InitialServiceAccount struct {
+	Name            string
+	Role            auth.Role
+	WorkspaceAccess *auth.WorkspaceAccess
+	AllowedSurfaces []auth.APIKeySurface
+	APIKeyFile      string
 }
 
 const maxBuiltinAuthTokenTTL = 365 * 24 * time.Hour
@@ -1427,6 +1440,9 @@ func (c *Config) validateBuiltinAuth() error {
 	if (ia.Username == "") != (ia.Password == "") {
 		return fmt.Errorf("auth.builtin.initial_admin requires both username and password to be set, or neither")
 	}
+	if err := validateInitialServiceAccounts(c.Server.Auth.Builtin.InitialServiceAccounts); err != nil {
+		return err
+	}
 	if err := validateOIDCMappings(c.Server.Auth.OIDC.RoleMapping, c.ProjectsEnabled); err != nil {
 		return err
 	}
@@ -1957,6 +1973,42 @@ func (c *Config) validateLicense() error {
 		}
 		if u.Scheme != "https" {
 			return fmt.Errorf("license cloud URL must use HTTPS")
+		}
+	}
+	return nil
+}
+
+// validateInitialServiceAccounts checks the access, surfaces, and key file
+// of each entry, and that no two entries name the same account, ignoring
+// case.
+func validateInitialServiceAccounts(entries []InitialServiceAccount) error {
+	seen := make(map[string]struct{}, len(entries))
+	for i, entry := range entries {
+		field := fmt.Sprintf("auth.builtin.initial_service_accounts[%d]", i)
+		if entry.Name == "" || len([]rune(entry.Name)) > auth.MaxServiceAccountNameLength {
+			return fmt.Errorf("%s.name must have 1 to %d characters", field, auth.MaxServiceAccountNameLength)
+		}
+		folded := strings.ToLower(entry.Name)
+		if _, dup := seen[folded]; dup {
+			return fmt.Errorf("%s.name %q repeats another entry, ignoring case", field, entry.Name)
+		}
+		seen[folded] = struct{}{}
+		if entry.WorkspaceAccess == nil {
+			return fmt.Errorf("%s.workspace_access is required", field)
+		}
+		if err := auth.ValidateAccess(entry.Role, entry.WorkspaceAccess, nil); err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+		if len(entry.AllowedSurfaces) == 0 {
+			return fmt.Errorf("%s.allowed_surfaces must not be empty", field)
+		}
+		for _, surface := range entry.AllowedSurfaces {
+			if !auth.ValidAPIKeySurface(surface) {
+				return fmt.Errorf("%s.allowed_surfaces has an invalid surface %q", field, surface)
+			}
+		}
+		if entry.APIKeyFile == "" {
+			return fmt.Errorf("%s.api_key_file is required", field)
 		}
 	}
 	return nil

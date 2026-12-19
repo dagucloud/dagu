@@ -3952,3 +3952,80 @@ func TestParseWorkerLabelsStringSlice(t *testing.T) {
 
 	require.Equal(t, map[string]string{"gpu": "", "zone": "a"}, ParseWorkerLabels([]string{" gpu ", "zone=b", "", "zone=a"}))
 }
+
+func TestLoad_AuthBuiltinInitialServiceAccounts(t *testing.T) {
+	const head = `
+auth:
+  mode: "builtin"
+  builtin:
+    token:
+      secret: "jwt-signing-secret"
+      ttl: "24h"
+    initial_service_accounts:
+`
+	t.Run("FromYAML", func(t *testing.T) {
+		cfg := loadFromYAML(t, head+`
+      - name: orqlet-a2a
+        role: operator
+        workspace_access:
+          all: true
+        allowed_surfaces: [a2a]
+        api_key_file: /run/secrets/a2a
+      - name: orqlet-mcp
+        role: viewer
+        workspace_access:
+          grants:
+            - workspace: ops
+              role: operator
+        allowed_surfaces: [mcp, rest_api]
+        api_key_file: /run/secrets/mcp
+`)
+		accounts := cfg.Server.Auth.Builtin.InitialServiceAccounts
+		require.Len(t, accounts, 2)
+		assert.Equal(t, "orqlet-a2a", accounts[0].Name)
+		assert.Equal(t, "operator", string(accounts[0].Role))
+		assert.True(t, accounts[0].WorkspaceAccess.All)
+		assert.Equal(t, []string{"a2a"}, surfaceStrings(accounts[0]))
+		assert.Equal(t, "/run/secrets/a2a", accounts[0].APIKeyFile)
+		assert.Equal(t, "ops", accounts[1].WorkspaceAccess.Grants[0].Workspace)
+		assert.Equal(t, []string{"mcp", "rest_api"}, surfaceStrings(accounts[1]))
+	})
+
+	t.Run("NotSet", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+auth:
+  mode: "builtin"
+  builtin:
+    token:
+      secret: "jwt-signing-secret"
+`)
+		assert.Empty(t, cfg.Server.Auth.Builtin.InitialServiceAccounts)
+	})
+
+	entry := func(name, extra string) string {
+		return head + "      - name: " + name + "\n        role: operator\n        api_key_file: /run/secrets/k\n" + extra
+	}
+	for name, yaml := range map[string]string{
+		"DuplicateIgnoringCase": entry("A", "        workspace_access: {all: true}\n        allowed_surfaces: [a2a]\n") +
+			"      - name: a\n        role: viewer\n        workspace_access: {all: true}\n        allowed_surfaces: [mcp]\n        api_key_file: /run/secrets/j\n",
+		"NoSurfaces":       entry("a", "        workspace_access: {all: true}\n"),
+		"UnknownSurface":   entry("a", "        workspace_access: {all: true}\n        allowed_surfaces: [ftp]\n"),
+		"NoWorkspaceAcces": entry("a", "        allowed_surfaces: [a2a]\n"),
+		"NoKeyFile": head + "      - name: a\n        role: operator\n        workspace_access: {all: true}\n" +
+			"        allowed_surfaces: [a2a]\n",
+		"InvalidRole": head + "      - name: a\n        role: root\n        workspace_access: {all: true}\n" +
+			"        allowed_surfaces: [a2a]\n        api_key_file: /run/secrets/k\n",
+	} {
+		t.Run("Rejects"+name, func(t *testing.T) {
+			require.Error(t, loadWithErrorFromYAML(t, yaml))
+		})
+	}
+}
+
+func surfaceStrings(account InitialServiceAccount) []string {
+	var out []string
+	for _, surface := range account.AllowedSurfaces {
+		out = append(out, string(surface))
+	}
+	return out
+}

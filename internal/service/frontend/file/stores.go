@@ -564,6 +564,10 @@ func newBuiltinAuth(
 		return builtinAuth{}, fmt.Errorf("failed to sync the service accounts of API keys: %w", err)
 	}
 
+	if err := provisionInitialServiceAccounts(ctx, cfg, server, authSvc, apiKeyStore); err != nil {
+		return builtinAuth{}, err
+	}
+
 	count, err := authSvc.CountUsers(ctx)
 	if err != nil {
 		return builtinAuth{}, fmt.Errorf("failed to count users: %w", err)
@@ -607,6 +611,41 @@ func newBuiltinAuth(
 
 	logger.Info(ctx, "Builtin auth initialized", slog.Bool("setupRequired", setupRequired))
 	return builtinAuth{service: authSvc, userStore: userStore, apiKeyStore: apiKeyStore, setupRequired: setupRequired, boundUser: boundUser}, nil
+}
+
+// provisionInitialServiceAccounts creates the configured service accounts that
+// do not exist, then reloads the key index so that keys another process
+// stored while this one waited for the lock authenticate here at once.
+func provisionInitialServiceAccounts(
+	ctx context.Context,
+	cfg *config.Config,
+	server *persisfile.ServerStores,
+	authSvc *authservice.Service,
+	keys interface {
+		Reindex(ctx context.Context) error
+	},
+) error {
+	configured := cfg.Server.Auth.Builtin.InitialServiceAccounts
+	if len(configured) == 0 {
+		return nil
+	}
+	entries := make([]authservice.InitialServiceAccount, 0, len(configured))
+	for _, account := range configured {
+		entries = append(entries, authservice.InitialServiceAccount{
+			Name:            account.Name,
+			Role:            account.Role,
+			WorkspaceAccess: account.WorkspaceAccess,
+			AllowedSurfaces: account.AllowedSurfaces,
+			KeyFile:         account.APIKeyFile,
+		})
+	}
+	if err := authSvc.ProvisionInitialServiceAccounts(ctx, server.APIKeyLock(), entries); err != nil {
+		return fmt.Errorf("failed to provision auth.builtin.initial_service_accounts: %w", err)
+	}
+	if err := keys.Reindex(ctx); err != nil {
+		return fmt.Errorf("failed to reload the API key index: %w", err)
+	}
+	return nil
 }
 
 // newBoundUser returns the desktop user of the desktop service, bound as

@@ -6,6 +6,7 @@ package stringutil
 import (
 	"crypto/sha256"
 	"math/big"
+	"strings"
 )
 
 // Base58 alphabet used by Bitcoin (excludes 0, O, l, I to avoid ambiguity)
@@ -65,4 +66,25 @@ func reverseString(s string) string {
 		runes[i], runes[j] = runes[j], runes[i]
 	}
 	return string(runes)
+}
+
+// Base58Decode decodes a base58 string made with the Bitcoin alphabet. Each
+// leading '1' is a leading zero byte. It reports false for a character
+// outside the alphabet.
+func Base58Decode(input string) ([]byte, bool) {
+	value := big.NewInt(0)
+	base := big.NewInt(58)
+	for i := 0; i < len(input); i++ {
+		digit := strings.IndexByte(base58Alphabet, input[i])
+		if digit < 0 {
+			return nil, false
+		}
+		value.Mul(value, base)
+		value.Add(value, big.NewInt(int64(digit)))
+	}
+	zeros := 0
+	for zeros < len(input) && input[zeros] == base58Alphabet[0] {
+		zeros++
+	}
+	return append(make([]byte, zeros), value.Bytes()...), true
 }

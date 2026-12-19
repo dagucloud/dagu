@@ -844,6 +844,74 @@
         },
         "initial_admin": {
           "$ref": "#/definitions/InitialAdminDef"
+        },
+        "initial_service_accounts": {
+          "type": "array",
+          "description": "Service accounts created on start when missing, each with its first API key read from a file. An account that exists is left as it is.",
+          "items": {
+            "$ref": "#/definitions/InitialServiceAccountDef"
+          }
+        }
+      }
+    },
+    "InitialServiceAccountDef": {
+      "type": "object",
+      "description": "Service account created on start when missing, with the API key in api_key_file as its first key.",
+      "additionalProperties": false,
+      "required": ["name", "role", "workspace_access", "allowed_surfaces", "api_key_file"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Name of the service account and of its first key. Names are unique ignoring case."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "manager", "developer", "operator", "viewer"],
+          "description": "Role of the service account."
+        },
+        "workspace_access": {
+          "type": "object",
+          "description": "Workspaces the account can access: all, or grants with a viewer role.",
+          "additionalProperties": false,
+          "properties": {
+            "all": {
+              "type": "boolean"
+            },
+            "grants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["workspace", "role"],
+                "properties": {
+                  "workspace": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": ["admin", "manager", "developer", "operator", "viewer"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "allowed_surfaces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": ["rest_api", "mcp", "a2a"]
+          },
+          "description": "Surfaces that accept the key."
+        },
+        "api_key_file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "File holding the complete key: dagu_ and the Bitcoin base58 of 32 random bytes. Keep it mounted and valid while the entry is configured."
         }
       }
     },

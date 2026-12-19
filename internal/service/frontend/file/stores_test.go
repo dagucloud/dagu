@@ -4,8 +4,10 @@
 package file
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -533,4 +536,77 @@ func defaultSettings(t *testing.T, cfg *config.Config, server *persisfile.Server
 	settings, err := persisfile.NewProjectSettings(cfg, server, project.DefaultName)
 	require.NoError(t, err)
 	return settings
+}
+
+func initialServiceAccountKeyFile(t *testing.T) (path, key string) {
+	t.Helper()
+	raw := make([]byte, 32)
+	_, err := rand.Read(raw)
+	require.NoError(t, err)
+	raw[0] |= 1
+	key = "dagu_" + stringutil.Base58Encode(raw)
+	path = filepath.Join(t.TempDir(), "key")
+	require.NoError(t, os.WriteFile(path, []byte(key+"\n"), 0o600))
+	return path, key
+}
+
+func TestNewBuiltinAuthProvisionsInitialServiceAccounts(t *testing.T) {
+	t.Parallel()
+
+	newEntry := func(name, file string) config.InitialServiceAccount {
+		return config.InitialServiceAccount{
+			Name:            name,
+			Role:            authmodel.RoleOperator,
+			WorkspaceAccess: authmodel.AllWorkspaceAccess(),
+			AllowedSurfaces: []authmodel.APIKeySurface{authmodel.APIKeySurfaceA2A},
+			APIKeyFile:      file,
+		}
+	}
+
+	t.Run("ConcurrentStartsAcceptTheKey", func(t *testing.T) {
+		t.Parallel()
+		tmpDir := t.TempDir()
+		fileA, keyA := initialServiceAccountKeyFile(t)
+		fileB, keyB := initialServiceAccountKeyFile(t)
+		cfg := storesTestConfig(tmpDir, config.InitialAdmin{})
+		cfg.Server.Auth.Builtin.InitialServiceAccounts = []config.InitialServiceAccount{
+			newEntry("orqlet-a2a", fileA), newEntry("orqlet-b2b", fileB),
+		}
+
+		results := make([]builtinAuth, 3)
+		errs := make([]error, len(results))
+		var wg sync.WaitGroup
+		for i := range results {
+			wg.Go(func() { results[i], errs[i] = newTestBuiltinAuth(t, cfg) })
+		}
+		wg.Wait()
+
+		for i, result := range results {
+			require.NoError(t, errs[i])
+			for _, key := range []string{keyA, keyB} {
+				got, err := result.service.ValidateAPIKey(t.Context(), key)
+				require.NoError(t, err)
+				assert.Equal(t, authmodel.RoleOperator, got.Role)
+			}
+		}
+		accounts, err := results[0].service.ListServiceAccounts(t.Context())
+		require.NoError(t, err)
+		require.Len(t, accounts, 2)
+		for _, account := range accounts {
+			assert.Len(t, account.Keys, 1)
+		}
+	})
+
+	t.Run("InvalidFileFailsStartup", func(t *testing.T) {
+		t.Parallel()
+		file := filepath.Join(t.TempDir(), "key")
+		require.NoError(t, os.WriteFile(file, []byte("dagu_notakey"), 0o600))
+		cfg := storesTestConfig(t.TempDir(), config.InitialAdmin{})
+		cfg.Server.Auth.Builtin.InitialServiceAccounts = []config.InitialServiceAccount{newEntry("bad", file)}
+
+		_, err := newTestBuiltinAuth(t, cfg)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "initial_service_accounts")
+		assert.NotContains(t, err.Error(), "notakey")
+	})
 }

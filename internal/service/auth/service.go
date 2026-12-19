@@ -743,9 +743,11 @@ func generateAPIKey(bcryptCost int) (*apiKeyParts, error) {
 		return nil, fmt.Errorf("failed to generate random bytes: %w", err)
 	}
 
-	encoded := stringutil.Base58Encode(randomBytes)
-	fullKey := apiKeyPrefix + encoded
+	return hashAPIKey(apiKeyPrefix+stringutil.Base58Encode(randomBytes), bcryptCost)
+}
 
+// hashAPIKey returns the stored parts of fullKey.
+func hashAPIKey(fullKey string, bcryptCost int) (*apiKeyParts, error) {
 	// Store first N characters as prefix for identification
 	var keyPrefix string
 	if len(fullKey) >= apiKeyPrefixLength {

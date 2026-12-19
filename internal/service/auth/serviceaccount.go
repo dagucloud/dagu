@@ -291,6 +291,8 @@ type CreateServiceAccountKeyInput struct {
 	// Check, when set, is given the account as stored once its key count is
 	// checked, and an error from it refuses the create.
 	Check func(ctx context.Context, account *auth.ServiceAccount) error
+	// fullKey, when set, is the key to store instead of a generated one.
+	fullKey string
 }
 
 // CreateServiceAccountKey creates a key of the service account with the
@@ -318,7 +320,12 @@ func (s *Service) CreateServiceAccountKey(
 	}
 	// The secret is hashed before the account is held, so a slow hash does
 	// not hold back other writes of the account.
-	keyParts, err := generateAPIKey(s.config.BcryptCost)
+	var keyParts *apiKeyParts
+	if input.fullKey != "" {
+		keyParts, err = hashAPIKey(input.fullKey, s.config.BcryptCost)
+	} else {
+		keyParts, err = generateAPIKey(s.config.BcryptCost)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate API key: %w", err)
 	}
