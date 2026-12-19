@@ -472,7 +472,7 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 
 // executeScript executes a SQL script with multiple statements.
 func (e *sqlExecutor) executeScript(ctx context.Context, script string) error {
-	statements := splitStatements(script)
+	statements := splitStatements(script, syntaxFor(e.driver.PlaceholderFormat()))
 	if len(statements) == 0 {
 		return nil
 	}
@@ -700,12 +700,15 @@ type commentSyntax struct {
 	lineEndsAtCR bool
 	// nestedBlocks lets /* */ comments nest.
 	nestedBlocks bool
+	// rejectsUnclosedBlock makes an unclosed /* comment a syntax error
+	// rather than a comment that runs to the end of input.
+	rejectsUnclosedBlock bool
 }
 
 // postgresComments follows the PostgreSQL lexer. The zero commentSyntax
-// follows SQLite, which ends a line comment only at a newline and does not
-// nest block comments.
-var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true}
+// follows SQLite, which ends a line comment only at a newline, does not
+// nest block comments, and accepts an unclosed block comment.
+var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true, rejectsUnclosedBlock: true}
 
 func (e *sqlExecutor) commentSyntax() commentSyntax {
 	if e.driver.Name() == "postgres" {
@@ -768,83 +771,54 @@ func blockCommentEnd(query string, nested bool) int {
 	return -1
 }
 
-// splitStatements splits a SQL script into individual statements.
-func splitStatements(script string) []string {
+// splitStatements splits a SQL script at the semicolons that syntax reads
+// as code. Segments that hold only whitespace and comments are dropped.
+func splitStatements(script string, syntax sqlSyntax) []string {
 	var statements []string
-	var current strings.Builder
-	inString := false
-	stringChar := rune(0)
-	inDollarQuote := false
-	dollarTag := ""
-
-	runes := []rune(script)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-
-		// Handle dollar-quoted strings (PostgreSQL specific)
-		if !inString && r == '$' {
-			tagEnd := i + 1
-			for tagEnd < len(runes) && (runes[tagEnd] == '_' || (runes[tagEnd] >= 'a' && runes[tagEnd] <= 'z') || (runes[tagEnd] >= 'A' && runes[tagEnd] <= 'Z') || (runes[tagEnd] >= '0' && runes[tagEnd] <= '9')) {
-				tagEnd++
-			}
-			if tagEnd < len(runes) && runes[tagEnd] == '$' {
-				tag := string(runes[i : tagEnd+1])
-				if inDollarQuote && tag == dollarTag {
-					inDollarQuote = false
-					dollarTag = ""
-				} else if !inDollarQuote {
-					inDollarQuote = true
-					dollarTag = tag
-				}
-				current.WriteString(tag)
-				i = tagEnd
-				continue
-			}
+	start := 0
+	add := func(seg string) {
+		stmt := strings.TrimSpace(seg)
+		if stmt != "" && hasExecutableSQL(stmt, syntax.commentSyntax) {
+			statements = append(statements, stmt)
 		}
-
-		if inDollarQuote {
-			current.WriteRune(r)
-			continue
-		}
-
-		if (r == '\'' || r == '"') && !inString {
-			inString = true
-			stringChar = r
-			current.WriteRune(r)
-			continue
-		}
-
-		if inString {
-			current.WriteRune(r)
-			if r == stringChar {
-				if i+1 < len(runes) && runes[i+1] == stringChar {
-					current.WriteRune(runes[i+1])
-					i++
-				} else {
-					inString = false
-				}
-			}
-			continue
-		}
-
-		if r == ';' {
-			stmt := strings.TrimSpace(current.String())
-			if stmt != "" {
-				statements = append(statements, stmt)
-			}
-			current.Reset()
-			continue
-		}
-
-		current.WriteRune(r)
 	}
-
-	stmt := strings.TrimSpace(current.String())
-	if stmt != "" {
-		statements = append(statements, stmt)
-	}
-
+	scanSQLCode(script, syntax, func(i int) int {
+		if script[i] == ';' {
+			add(script[start:i])
+			start = i + 1
+		}
+		return i + 1
+	})
+	add(script[start:])
 	return statements
+}
+
+// hasExecutableSQL reports whether stmt holds anything the server should
+// run or reject, rather than only comments.
+func hasExecutableSQL(stmt string, syntax commentSyntax) bool {
+	for {
+		stmt = strings.TrimSpace(stmt)
+		switch {
+		case strings.HasPrefix(stmt, "--"):
+			stops := "\n"
+			if syntax.lineEndsAtCR {
+				stops = "\r\n"
+			}
+			end := strings.IndexAny(stmt, stops)
+			if end < 0 {
+				return false
+			}
+			stmt = stmt[end+1:]
+		case strings.HasPrefix(stmt, "/*"):
+			end := blockCommentEnd(stmt, syntax.nestedBlocks)
+			if end < 0 {
+				return syntax.rejectsUnclosedBlock
+			}
+			stmt = stmt[end:]
+		default:
+			return stmt != ""
+		}
+	}
 }
 
 // hashQuery creates a hash of the query for metrics.
