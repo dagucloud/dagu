@@ -22,9 +22,9 @@ A step marked `sandbox:` runs in a VM on a worker that serves the named
 class. When the step also names a session of
 [RFC 040](040-agent-sessions.md), the VM belongs to that session: the
 session's turns share it, and it is paused between them, with no way to
-reach anything. Since RFC 040 keeps every turn's checkpoint on the server, a
-VM is only a cache. A lost VM is rebuilt from the head checkpoint on any
-worker that serves the class.
+reach anything. The session's disk stays on the worker between turns, so
+the VM can be destroyed while the session waits and booted again on that
+disk.
 
 The VM has no network device. It reaches the model, MCP servers, listed
 hosts, and the coordinator only through channels that the worker opens for
@@ -59,7 +59,8 @@ able to reach another run or the host.
    guest. A compromised guest does not reach the worker host, its
    credentials, or another sandbox.
 2. One VM per RFC 040 session, or per step for a step without a session.
-3. A VM is a cache. Any turn can start in a new VM from the head checkpoint.
+3. A VM is a cache of its session disk. Any turn can start in a new VM on
+   that disk.
 4. What a sandbox can reach is a short list set by the worker's operator,
    and each run records the list it ran under.
 5. Dagu never runs a sandboxed step with weaker isolation than its class
@@ -69,8 +70,8 @@ able to reach another run or the host.
 
 ## Non-goals
 
-- Session semantics: conversations, turns, messages, questions, checkpoints,
-  and retry. RFC 040 defines them.
+- Session semantics: conversations, turns, messages, questions, and retry.
+  RFC 040 defines them.
 - Running a root DAG-run itself in a sandbox. The root stays on the server.
 - Protecting a sandbox from a compromised coordinator or server. They hold
   the keys (Spec 094).
@@ -89,8 +90,8 @@ able to reach another run or the host.
 - **G3.** The supervisor identifies a request by the channel it arrived on,
   never by what the request says.
 - **G4.** Between turns the VM does not run and its channels are closed.
-- **G5.** Data leaves a guest only as checkpoints of its own session and as
-  the outputs and artifacts that the DAG declares.
+- **G5.** Data leaves a guest only as the outputs and artifacts that the DAG
+  declares, RFC 040's `outputs.patch` included.
 - **G6.** A run records the isolation tier and the image, kernel, and class
   digests of every VM it used.
 - **G7.** A class that asks for `vm` never runs a turn anywhere else.
@@ -126,8 +127,8 @@ able to reach another run or the host.
 ### Overview
 
 ```text
-Local Dagu server (state of record, RFC 040 sessions and checkpoints)
-        │  sandboxed step or turn (class, session, checkpoint)
+Local Dagu server (state of record, RFC 040 session records)
+        │  sandboxed step or turn (class, session)
         ▼
 Coordinator ── model gateway, MCP gateway, secrets, leases
         │  existing worker RPCs
@@ -149,7 +150,7 @@ Guest VM
 - **Class.** A named set of guest settings in the worker's configuration.
 - **Supervisor.** The part of `dagu worker` that runs VMs.
 - **Guest.** The VM and everything in it.
-- **Session, turn, checkpoint, head.** As RFC 040 defines them.
+- **Session, turn.** As RFC 040 defines them.
 
 ### Isolation
 
@@ -201,7 +202,6 @@ supervisor forwards these RPCs and refuses all others:
 | `ListMCPTools`, `CallMCPTool` | As on a worker today (Spec 095) |
 | `FetchSkillFiles`, `GetState`, `PutState`, `ListState`, `DeleteState` | Scoped to the VM's current run, as on a worker today |
 | `ResolveSecretReference`, `ResolveConnectionToken` | Only references that the class lists under `secrets` |
-| RFC 040 checkpoint RPCs | The VM's session |
 
 The supervisor replaces the identity fields of each forwarded call with the
 VM's binding: root run, session, turn, attempt, lease, and claim token. The
@@ -224,7 +224,7 @@ vsock port:
 | coordinator | The Dagu runner's coordinator client | The supervisor's RPC filter |
 | model | The relay on `127.0.0.1` (Spec 094) | The RPC filter, through `RelayModelRequest` |
 | egress | `HTTPS_PROXY=http://127.0.0.1:<port>` | The supervisor's egress filter |
-| control | init | The supervisor: start, flush, checkpoint, cancel |
+| control | init | The supervisor: start, flush, cancel |
 
 The guest has no DNS server. A client behind `HTTPS_PROXY` passes the host
 name in `CONNECT`. Raw sockets, UDP, and ICMP have no route out.
@@ -261,7 +261,6 @@ sandbox:
       disk: 20GiB
       egress: [github.com:443, registry.npmjs.org:443]
       secrets: []               # references the guest may resolve
-      reset: session            # or turn
       idle_ttl: 15m
       max_turn: 30m
 ```
@@ -306,8 +305,9 @@ steps:
 - A step with `sandbox:` runs as a one-step child DAG-run in a VM of the
   class. With `session:`, the VM is the session's. Without it, the step gets
   a VM of its own, which ends with the step.
-- A sandbox class is a placement of RFC 040. Every step that names the
-  session must set the same class.
+- The worker that runs a session's first sandboxed turn is the session's
+  host of RFC 040. Every step that names the session must set the same
+  class.
 - A `dag.run` step with `sandbox:` must name a session, which RFC 040 does
   not allow on other `dag.run` steps. Its child DAG runs in the session's VM,
   and the child's session steps name the same session.
@@ -322,31 +322,32 @@ The VM of a session follows the session's turns:
 (none) ──first turn──▶ starting ──▶ paused ⇄ running
                                        │
                           idle_ttl     ▼
-                                    parked (no VM, checkpoints only)
+                                    parked (no VM, session disk only)
                                        │ next turn
                                        ▼
-                                    starting (restore, on any worker)
+                                    starting (same worker)
 any state ── root DAG-run ends ──▶ ended
 ```
 
 - **Starting.** The supervisor boots a VM from the class's image and kernel.
   It attaches the session disk and a read-only disk with the Dagu binary of
-  the worker's version. The guest restores the head checkpoint, if there is
-  one.
+  the worker's version.
 - **Running.** One turn runs, and the channels are open. A sandboxed
   `dag.run` step keeps the VM running for its whole child DAG-run.
-- **Paused.** At the end of a turn, the guest flushes its disks and writes
-  the RFC 040 checkpoint. The supervisor then closes the channels and pauses
-  the VM. A paused VM uses no CPU and resumes in milliseconds.
-- **Parked.** After `idle_ttl` without a turn, the VM is destroyed. A VM
-  whose step waits for an answer from a person is parked after `idle_ttl`
-  too, since RFC 040 turns never wait inside the VM.
+- **Paused.** At the end of a turn, the guest flushes its disks and sends
+  the RFC 040 patch. The supervisor then closes the channels and pauses the
+  VM. A paused VM uses no CPU and resumes in milliseconds.
+- **Parked.** After `idle_ttl` without a turn, the VM is destroyed, and its
+  session disk stays on the worker. A VM whose step waits for an answer from
+  a person is parked after `idle_ttl` too, since RFC 040 turns never wait
+  inside the VM.
 - **Ended.** When the root DAG-run reaches a final status, the owning worker
-  destroys the VM through the existing agent session cleanup jobs. A worker
-  that misses the job destroys the VM at `idle_ttl`.
+  destroys the VM and its session disk through the existing agent session
+  cleanup jobs. A worker that misses the job destroys the VM at `idle_ttl`.
 
-A worker that restarts destroys every VM it finds in `state_dir`. RFC 040
-retries their turns from checkpoints.
+A worker that restarts destroys every VM it finds in `state_dir` and keeps
+their session disks. A turn that was running fails, and a retry continues
+the session as RFC 040 states.
 
 The VM's disks:
 
@@ -356,34 +357,12 @@ The VM's disks:
 | tools | The `dagu` binary and init of the worker's version | Read-only |
 | session | An overlay on `/`, the session workspace, and the home directory | Read-write, a sparse file of `disk` size |
 
-#### Reset modes
+### Patches from a guest
 
-- `reset: session` keeps the VM between turns, paused.
-- `reset: turn` destroys the VM after each turn and restores the next turn
-  from the checkpoint. Nothing outside a checkpoint survives a turn, and
-  builds start with empty caches every turn.
-
-Both modes give the RFC 040 contract. `session` only adds caches.
-
-### Checkpoints in a guest
-
-The guest writes the RFC 040 checkpoint, since only it can read its disks.
-The supervisor checks each block against its digest and the RFC 040 limits,
-then forwards the blocks the server does not have. It never mounts a guest
-disk on the host, which would expose the host's file system code to a
-crafted disk. To restore, the supervisor sends the head checkpoint's blocks
-to the new guest over the control channel.
-
-A checkpoint's content reaches only later VMs of the same session and RFC
-040's `outputs.patch`.
-
-### Retry in a guest
-
-RFC 040 retries a turn from the checkpoint at its start. On a file system
-with reflink copies (XFS, Btrfs, APFS), the supervisor copies the session
-disk before each turn starts, while the VM is paused. A retry on the same
-worker boots from that copy and keeps the caches of that moment. Otherwise,
-or on another worker, the retry restores the checkpoint.
+The guest makes RFC 040's patch, since only it can read its disks, and
+sends it as an artifact through `StreamArtifacts`. The supervisor never
+mounts a guest disk on the host, which would expose the host's file system
+code to a crafted disk.
 
 ### Images
 
@@ -452,7 +431,7 @@ restarts. This RFC adds:
 | Endpoint | Purpose |
 | --- | --- |
 | `GET …/sessions/{session}/sandbox` | Read the class, digests, isolation tier, worker, VM state, and egress log |
-| `POST …/sessions/{session}/sandbox/reset` | Destroy the VM. The next turn restores the head checkpoint |
+| `POST …/sessions/{session}/sandbox/reset` | Destroy the VM. The next turn boots a new VM on the session disk |
 
 ```sh
 dagu sandbox check                     # tier, VMM, KVM or framework, classes served
@@ -475,7 +454,7 @@ that caused it.
 | Guest out of memory | The turn fails with `sandbox out of memory (<memory>)` |
 | Session disk full | The turn fails with `sandbox disk quota (<disk>) reached` |
 | A turn exceeds `max_turn` | The turn is cancelled and fails, naming the limit |
-| Worker lost during a turn | The lease ends, and RFC 040 retries the turn from its starting checkpoint on a worker that serves the class |
+| Worker lost | The lease ends, and the session is lost, as RFC 040 states |
 | VM fails to boot | The turn fails with the VMM's error. The session stays parked |
 | A guest reports status for another run | The report is dropped and logged with the session |
 
@@ -494,7 +473,7 @@ with the session and the turn. MCP calls keep their audit lines.
 
 ## Performance
 
-- **Per turn.** RFC 040's checkpoint, plus resuming and pausing a VM. Cost
+- **Per turn.** RFC 040's patch, plus resuming and pausing a VM. Cost
   grows with turns, not with DAGs, stored runs, or open tabs.
 - **When it stops.** A paused VM uses no CPU. VMs are destroyed after
   `idle_ttl` and when the root run ends.
@@ -525,9 +504,8 @@ Phases:
 1. Linux workers with Firecracker. A VM per step, no network device, the
    coordinator and model channels, and the egress filter. This phase needs
    no RFC 040 session.
-2. Session VMs, after RFC 040's first phase: paused between turns, parked
-   after `idle_ttl`, restored on any worker, both `reset` modes, and copies
-   for retry.
+2. Session VMs, after RFC 040's first phase: paused between turns, and
+   parked after `idle_ttl` with the session disk kept on the worker.
 3. macOS workers with Linux guests.
 4. macOS guests for Xcode and the iOS Simulator.
 
@@ -562,10 +540,8 @@ Phases:
   first one's VM is still alive.
 - A process started by a turn makes no progress while the session waits for
   its next turn.
-- With `reset: turn`, a file that one turn writes outside the checkpoint's
-  paths is absent in the next turn.
-- Killing the owning worker during a turn resumes the turn on another worker
-  from its starting checkpoint.
+- A turn after the session's VM was parked runs in a new VM on the same
+  worker and sees the files of the previous turn.
 - A worker without `/dev/kvm` does not serve a class with `isolation: vm`,
   and `dagu sandbox check` says why.
 - A report from a guest that names another DAG-run is dropped. `Dispatch`
@@ -594,12 +570,12 @@ silicon runners.
   filter.
 - **The runner in the supervisor.** In-process executors would run on the
   host with inputs from the agent.
-- **A new VM for every turn by default.** Whatever took control of the agent
-  stays in its conversation, so a fresh VM removes little within a session,
-  and every cache is lost. It is offered as `reset: turn`.
-- **Whole session disks as checkpoints.** Gigabytes of caches would go to
+- **A new VM for every turn.** Whatever took control of the agent stays in
+  its conversation and its files, so a fresh VM removes little within a
+  session, and every turn pays a boot.
+- **Copying session disks to the server.** Gigabytes of caches would go to
   the server every turn.
-- **Mounting the guest disk on the host to read checkpoints.** It exposes the
+- **Mounting the guest disk on the host to read patches.** It exposes the
   host's file system code to a crafted disk.
 - **Seatbelt or separate users on macOS.** System daemons act outside the
   process tree over XPC.
@@ -621,7 +597,5 @@ silicon runners.
    host reboot or an OS update.
 4. An interactive shell into a VM for people: its transport, and how to keep
    a guest from attacking the person's terminal.
-5. Repositories that an agent clones inside the guest make the first
-   checkpoint large. Whether to bring them in through the workspace bundle
-   instead.
-6. Copies at the start of each turn on file systems without reflink.
+5. Repositories that an agent clones inside the guest make the patch large.
+   Whether to bring them in through the workspace bundle instead.
