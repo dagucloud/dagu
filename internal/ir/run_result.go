@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 )
 
 // RuntimeProfileEntry is non-secret metadata about a profile key injected into a run.
@@ -97,9 +99,10 @@ type RunStatus struct {
 	Unsettled bool `json:"-"`
 }
 
-// MarshalJSON implements json.Marshaler.
+// MarshalJSON implements json.Marshaler. It leaves &, < and > unescaped so
+// an encoder that disables HTML escaping writes them as they are.
 func (r *RunStatus) MarshalJSON() ([]byte, error) {
-	return json.MarshalIndent(struct {
+	return jsonutil.MarshalUnescaped(struct {
 		Name               string             `json:"name,omitempty"`
 		DAGRunID           string             `json:"dagRunId,omitempty"`
 		Params             string             `json:"params,omitempty"`
@@ -115,5 +118,5 @@ func (r *RunStatus) MarshalJSON() ([]byte, error) {
 		OutputValues:       r.OutputValues,
 		Status:             r.Status.String(),
 		PendingStepRetries: r.PendingStepRetries,
-	}, "", "  ")
+	})
 }

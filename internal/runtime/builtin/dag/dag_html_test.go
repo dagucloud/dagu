@@ -53,11 +53,13 @@ func TestDAGOutputKeepsHTMLCharacters(t *testing.T) {
 			stdout:        &out,
 			runParamsList: []executor.RunParams{{RunID: "a"}},
 			results: map[string]*ir.RunStatus{
-				"a": {DAGRunID: "a", Status: ir.Succeeded, Outputs: map[string]string{"URL": "a&b <x>"}},
+				"a": {DAGRunID: "a", Params: "q=a&b <x>", Status: ir.Succeeded, Outputs: map[string]string{"URL": "a&b <x>"}},
 			},
 		}
 		require.NoError(t, e.outputResults())
 
 		assert.Contains(t, out.String(), `"URL": "a&b <x>"`)
+		// Params appears only in the results, which ir.RunStatus encodes.
+		assert.Contains(t, out.String(), `"params": "q=a&b <x>"`)
 	})
 }
