@@ -638,6 +638,64 @@ func TestSendQuotedSenderEnvelope(t *testing.T) {
 	}
 }
 
+func TestSendRecipientEnvelopesAndNonASCIIHeaders(t *testing.T) {
+	t.Parallel()
+
+	server, err := newSMTPRecordingServer()
+	require.NoError(t, err)
+	defer func() {
+		_ = server.Close()
+	}()
+
+	go server.Serve()
+
+	host, port, err := net.SplitHostPort(server.Address())
+	require.NoError(t, err)
+
+	client := New(Config{Host: host, Port: port})
+	err = client.SendWithRecipients(
+		context.Background(),
+		"sender@example.com",
+		[]string{"ダグ通知 <to@example.com>"},
+		[]string{"Alice <cc@example.com>", "報告 <cc2@example.com>"},
+		[]string{`Reports <"daily reports"@example.com>`},
+		"Subject",
+		"Body",
+		nil,
+	)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{
+		"to@example.com",
+		"cc@example.com",
+		"cc2@example.com",
+		`"daily reports"@example.com`,
+	}, server.RecordedRecipients())
+
+	payloads := server.RecordedDataBodies()
+	require.Len(t, payloads, 1)
+	message, err := mail.ReadMessage(bytes.NewReader([]byte(payloads[0])))
+	require.NoError(t, err)
+
+	rawTo := message.Header.Get("To")
+	assertASCIIHeader(t, "To", rawTo)
+	toList, err := mail.ParseAddressList(rawTo)
+	require.NoError(t, err)
+	require.Len(t, toList, 1)
+	assert.Equal(t, "ダグ通知", toList[0].Name)
+	assert.Equal(t, "to@example.com", toList[0].Address)
+
+	rawCc := message.Header.Get("Cc")
+	assertASCIIHeader(t, "Cc", rawCc)
+	ccList, err := mail.ParseAddressList(rawCc)
+	require.NoError(t, err)
+	require.Len(t, ccList, 2)
+	assert.Equal(t, "Alice", ccList[0].Name)
+	assert.Equal(t, "cc@example.com", ccList[0].Address)
+	assert.Equal(t, "報告", ccList[1].Name)
+	assert.Equal(t, "cc2@example.com", ccList[1].Address)
+}
+
 func assertASCIIHeader(t *testing.T, name, value string) {
 	t.Helper()
 	for i := 0; i < len(value); i++ {
