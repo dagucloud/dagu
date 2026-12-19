@@ -16488,7 +16488,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The backfill notice was dismissed */
+            /** @description The backfill's failure notice is dismissed, or it has none */
             204: {
                 headers: {
                     [name: string]: unknown;

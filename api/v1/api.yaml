@@ -2741,7 +2741,7 @@ paths:
         - $ref: "#/components/parameters/BackfillId"
       responses:
         "204":
-          description: "The backfill notice was dismissed"
+          description: "The backfill's failure notice is dismissed, or it has none"
         "403":
           description: "The user may not execute the DAG"
           content:

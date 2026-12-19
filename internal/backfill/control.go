@@ -17,11 +17,13 @@ import (
 // ErrEnded is returned for an operation that needs an open backfill.
 var ErrEnded = errors.New("the backfill has ended")
 
-// ErrOpen is returned when a dismissal races with a resume or retry.
+// ErrOpen is returned for an operation that needs an ended backfill.
 var ErrOpen = errors.New("the backfill is still open")
 
-// Dismiss hides a failed backfill's notice for everyone. It reports whether
-// this call recorded the dismissal.
+// Dismiss hides a failed backfill's notice for everyone until the backfill
+// opens again. It reports whether this call recorded the dismissal, which
+// stays recorded when an error follows. An open backfill fails with ErrOpen,
+// and one that did not fail is left as it is.
 func (s *Service) Dismiss(ctx context.Context, id, actor string) (*Record, bool, error) {
 	unlock, err := s.Store.LockRecord(ctx, id)
 	if err != nil {
