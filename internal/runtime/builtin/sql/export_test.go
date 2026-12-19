@@ -9,6 +9,11 @@ package sql
 // SplitStatements exports splitStatements for testing.
 var SplitStatements = splitStatements
 
+// SplitStatementsForPlaceholder exports dialect-aware statement splitting for testing.
+func SplitStatementsForPlaceholder(script, placeholder string) []string {
+	return splitStatementsWithSyntax(script, syntaxFor(placeholder))
+}
+
 // IsSelectQuery exports isSelectQuery for testing.
 var IsSelectQuery = isSelectQuery
 

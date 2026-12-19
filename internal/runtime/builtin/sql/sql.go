@@ -472,7 +472,7 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 
 // executeScript executes a SQL script with multiple statements.
 func (e *sqlExecutor) executeScript(ctx context.Context, script string) error {
-	statements := splitStatements(script)
+	statements := splitStatementsWithSyntax(script, syntaxFor(e.driver.PlaceholderFormat()))
 	if len(statements) == 0 {
 		return nil
 	}
@@ -768,83 +768,56 @@ func blockCommentEnd(query string, nested bool) int {
 	return -1
 }
 
-// splitStatements splits a SQL script into individual statements.
+// splitStatements splits a SQL script into individual statements using
+// PostgreSQL lexical rules by default.
 func splitStatements(script string) []string {
+	return splitStatementsWithSyntax(script, postgresSyntax)
+}
+
+func splitStatementsWithSyntax(script string, syntax sqlSyntax) []string {
 	var statements []string
-	var current strings.Builder
-	inString := false
-	stringChar := rune(0)
-	inDollarQuote := false
-	dollarTag := ""
-
-	runes := []rune(script)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-
-		// Handle dollar-quoted strings (PostgreSQL specific)
-		if !inString && r == '$' {
-			tagEnd := i + 1
-			for tagEnd < len(runes) && (runes[tagEnd] == '_' || (runes[tagEnd] >= 'a' && runes[tagEnd] <= 'z') || (runes[tagEnd] >= 'A' && runes[tagEnd] <= 'Z') || (runes[tagEnd] >= '0' && runes[tagEnd] <= '9')) {
-				tagEnd++
-			}
-			if tagEnd < len(runes) && runes[tagEnd] == '$' {
-				tag := string(runes[i : tagEnd+1])
-				if inDollarQuote && tag == dollarTag {
-					inDollarQuote = false
-					dollarTag = ""
-				} else if !inDollarQuote {
-					inDollarQuote = true
-					dollarTag = tag
-				}
-				current.WriteString(tag)
-				i = tagEnd
-				continue
-			}
+	start := 0
+	add := func(seg string) {
+		stmt := strings.TrimSpace(seg)
+		if stmt != "" && hasExecutableSQL(stmt, syntax.commentSyntax) {
+			statements = append(statements, stmt)
 		}
-
-		if inDollarQuote {
-			current.WriteRune(r)
-			continue
-		}
-
-		if (r == '\'' || r == '"') && !inString {
-			inString = true
-			stringChar = r
-			current.WriteRune(r)
-			continue
-		}
-
-		if inString {
-			current.WriteRune(r)
-			if r == stringChar {
-				if i+1 < len(runes) && runes[i+1] == stringChar {
-					current.WriteRune(runes[i+1])
-					i++
-				} else {
-					inString = false
-				}
-			}
-			continue
-		}
-
-		if r == ';' {
-			stmt := strings.TrimSpace(current.String())
-			if stmt != "" {
-				statements = append(statements, stmt)
-			}
-			current.Reset()
-			continue
-		}
-
-		current.WriteRune(r)
 	}
-
-	stmt := strings.TrimSpace(current.String())
-	if stmt != "" {
-		statements = append(statements, stmt)
-	}
-
+	scanSQLCode(script, syntax, func(i int) int {
+		if script[i] == ';' {
+			add(script[start:i])
+			start = i + 1
+		}
+		return i + 1
+	})
+	add(script[start:])
 	return statements
+}
+
+func hasExecutableSQL(stmt string, syntax commentSyntax) bool {
+	for {
+		stmt = strings.TrimSpace(stmt)
+		switch {
+		case strings.HasPrefix(stmt, "--"):
+			stops := "\n"
+			if syntax.lineEndsAtCR {
+				stops = "\r\n"
+			}
+			end := strings.IndexAny(stmt, stops)
+			if end < 0 {
+				return false
+			}
+			stmt = stmt[end+1:]
+		case strings.HasPrefix(stmt, "/*"):
+			end := blockCommentEnd(stmt, syntax.nestedBlocks)
+			if end < 0 {
+				return true
+			}
+			stmt = stmt[end:]
+		default:
+			return stmt != ""
+		}
+	}
 }
 
 // hashQuery creates a hash of the query for metrics.
