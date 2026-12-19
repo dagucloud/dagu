@@ -175,6 +175,7 @@
   "policy.openInBrowser": "要在浏览器中打开此页面吗？\n\n{url}",
   "policy.open": "打开",
   "policy.alwaysOpen": "始终打开",
+  "policy.cannotSaveAlwaysOpen": "无法保存“始终打开”，下一个链接仍会询问：{err}",
   "error.homeFolder": "找不到您的主文件夹：{err}",
   "error.copyDagu": "无法将 dagu 复制到 Dagu Desktop 文件夹：{err}",
   "cli.installed": "已安装 {path}。",

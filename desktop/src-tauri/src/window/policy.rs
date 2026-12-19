@@ -90,24 +90,33 @@ pub(super) fn offer_browser(app: &AppHandle, url: &Url) {
             return;
         }
         let message = tf("policy.openInBrowser", &[("url", &url)]);
+        let labels = Labels {
+            open: t("policy.open"),
+            always_open: t("policy.alwaysOpen"),
+        };
         let buttons = MessageButtons::YesNoCancelCustom(
-            t("policy.open").to_owned(),
-            t("policy.alwaysOpen").to_owned(),
+            labels.open.to_owned(),
+            labels.always_open.to_owned(),
             t("dialog.cancel").to_owned(),
         );
-        ask(&app, message, buttons, move |result| {
-            match answer(&result) {
-                Answer::Open => open_in_browser(&url),
-                Answer::AlwaysOpen => {
-                    if let Err(err) = open_links_without_asking() {
-                        eprintln!("Dagu Desktop: cannot save the link setting: {err}");
-                    }
-                    open_in_browser(&url);
-                }
-                Answer::Cancel => {}
+        let asking = app.clone();
+        ask(&asking, message, buttons, move |result| {
+            let answer = labels.answer(&result);
+            if answer == Answer::Cancel {
+                return;
+            }
+            open_in_browser(&url);
+            if answer == Answer::AlwaysOpen {
+                keep_always_open(&app);
             }
         });
     });
+}
+
+/// The labels of the custom buttons of the question of offer_browser.
+struct Labels {
+    open: &'static str,
+    always_open: &'static str,
 }
 
 /// The user's answer to the question of offer_browser.
@@ -118,17 +127,17 @@ enum Answer {
     Cancel,
 }
 
-/// Returns the answer that result gives to the question of offer_browser.
-/// rfd reports the buttons of YesNoCancelCustom by position on Linux.
-fn answer(result: &MessageDialogResult) -> Answer {
-    match result {
-        MessageDialogResult::Yes => Answer::Open,
-        MessageDialogResult::No => Answer::AlwaysOpen,
-        MessageDialogResult::Custom(chosen) if chosen == t("policy.open") => Answer::Open,
-        MessageDialogResult::Custom(chosen) if chosen == t("policy.alwaysOpen") => {
-            Answer::AlwaysOpen
+impl Labels {
+    /// Returns the answer that result gives to the question. rfd reports
+    /// the buttons of YesNoCancelCustom by position on Linux.
+    fn answer(&self, result: &MessageDialogResult) -> Answer {
+        match result {
+            MessageDialogResult::Yes => Answer::Open,
+            MessageDialogResult::No => Answer::AlwaysOpen,
+            MessageDialogResult::Custom(chosen) if chosen == self.open => Answer::Open,
+            MessageDialogResult::Custom(chosen) if chosen == self.always_open => Answer::AlwaysOpen,
+            _ => Answer::Cancel,
         }
-        _ => Answer::Cancel,
     }
 }
 
@@ -140,13 +149,22 @@ fn opens_links_without_asking() -> bool {
         .is_ok_and(|settings| settings.open_links_without_asking)
 }
 
-/// Records that links open without asking.
-fn open_links_without_asking() -> io::Result<()> {
-    let desktop = service::desktop_folder()?;
-    settings::update(&service::settings_file(&desktop), |settings| {
-        settings::set_open_links_without_asking(settings, true);
-        true
-    })
+/// Records that links open without asking, and has an open Settings show
+/// it. A failure shows a dialog, since the link opened as if it succeeded.
+fn keep_always_open(app: &AppHandle) {
+    let saved = service::desktop_folder().and_then(|desktop| {
+        settings::update(&service::settings_file(&desktop), |settings| {
+            settings::set_open_links_without_asking(settings, true);
+            true
+        })
+    });
+    match saved {
+        Ok(()) => crate::notify::refresh_panels(app),
+        Err(err) => {
+            let message = tf("policy.cannotSaveAlwaysOpen", &[("err", &err)]);
+            ask(app, message, MessageButtons::Ok, |_| {});
+        }
+    }
 }
 
 fn open_in_browser(url: &str) {
@@ -334,13 +352,18 @@ mod tests {
     // its position, which a closed dialog has none of.
     #[test]
     fn answer_reads_the_button_on_every_platform() {
+        let labels = Labels {
+            open: "Open",
+            always_open: "Always Open",
+        };
+        let answer = |result| labels.answer(&result);
         let custom = |label: &str| MessageDialogResult::Custom(label.to_owned());
 
-        assert_eq!(answer(&custom(t("policy.open"))), Answer::Open);
-        assert_eq!(answer(&custom(t("policy.alwaysOpen"))), Answer::AlwaysOpen);
-        assert_eq!(answer(&custom(t("dialog.cancel"))), Answer::Cancel);
-        assert_eq!(answer(&MessageDialogResult::Yes), Answer::Open);
-        assert_eq!(answer(&MessageDialogResult::No), Answer::AlwaysOpen);
-        assert_eq!(answer(&MessageDialogResult::Cancel), Answer::Cancel);
+        assert_eq!(answer(custom("Open")), Answer::Open);
+        assert_eq!(answer(custom("Always Open")), Answer::AlwaysOpen);
+        assert_eq!(answer(custom("Cancel")), Answer::Cancel);
+        assert_eq!(answer(MessageDialogResult::Yes), Answer::Open);
+        assert_eq!(answer(MessageDialogResult::No), Answer::AlwaysOpen);
+        assert_eq!(answer(MessageDialogResult::Cancel), Answer::Cancel);
     }
 }

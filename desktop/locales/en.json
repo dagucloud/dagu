@@ -175,6 +175,7 @@
   "policy.openInBrowser": "Open this page in your browser?\n\n{url}",
   "policy.open": "Open",
   "policy.alwaysOpen": "Always Open",
+  "policy.cannotSaveAlwaysOpen": "Cannot save Always Open, so the next link asks again: {err}",
   "error.homeFolder": "Cannot find your home folder: {err}",
   "error.copyDagu": "Cannot copy dagu to the Dagu Desktop folder: {err}",
   "cli.installed": "Installed {path}.",

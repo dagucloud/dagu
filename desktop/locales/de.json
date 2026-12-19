@@ -175,6 +175,7 @@
   "policy.openInBrowser": "Diese Seite im Browser öffnen?\n\n{url}",
   "policy.open": "Öffnen",
   "policy.alwaysOpen": "Immer öffnen",
+  "policy.cannotSaveAlwaysOpen": "„Immer öffnen“ kann nicht gespeichert werden, daher fragt der nächste Link erneut: {err}",
   "error.homeFolder": "Benutzerordner nicht gefunden: {err}",
   "error.copyDagu": "dagu kann nicht in den Ordner von Dagu Desktop kopiert werden: {err}",
   "cli.installed": "{path} installiert.",

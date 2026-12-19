@@ -175,6 +175,7 @@
   "policy.openInBrowser": "このページをブラウザで開きますか？\n\n{url}",
   "policy.open": "開く",
   "policy.alwaysOpen": "常に開く",
+  "policy.cannotSaveAlwaysOpen": "「常に開く」を保存できないため、次のリンクでも確認します：{err}",
   "error.homeFolder": "ホームフォルダーが見つかりません：{err}",
   "error.copyDagu": "dagu を Dagu Desktop のフォルダーにコピーできません：{err}",
   "cli.installed": "{path} をインストールしました。",

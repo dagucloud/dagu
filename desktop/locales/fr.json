@@ -175,6 +175,7 @@
   "policy.openInBrowser": "Ouvrir cette page dans votre navigateur ?\n\n{url}",
   "policy.open": "Ouvrir",
   "policy.alwaysOpen": "Toujours ouvrir",
+  "policy.cannotSaveAlwaysOpen": "Impossible d’enregistrer « Toujours ouvrir », le prochain lien demandera donc à nouveau : {err}",
   "error.homeFolder": "Impossible de trouver votre dossier personnel : {err}",
   "error.copyDagu": "Impossible de copier dagu dans le dossier de Dagu Desktop : {err}",
   "cli.installed": "Installé : {path}.",
