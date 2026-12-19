@@ -108,7 +108,7 @@ Not implemented:
 
 - a step of `goose` on Windows, which fails before its CLI starts ([Configuration of
   goose](#configuration-of-goose))
-- the token counts of a `claude` step
+- the token counts of a `claude` step on its own sign-in; on a model connection, the relay reads them
 - `mcp_servers` on `harness.run` of a built-in CLI other than `claude`, which has no MCP adapter
   there ([Spec 095](095-mcp-servers.md#clis))
 - the other admission errors of Spec 093

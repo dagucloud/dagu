@@ -844,6 +844,13 @@ DeepSeek Harness (dsh) 0.3.0-rc.2, droid 1.33.0, gemini CLI 0.73.0, goose
   version, and its input and output token counts when the CLI or the
   provider reports them. That adds a few fields to each step, and no
   file.
+- The token counts of a CLI on a model connection are those that the
+  relay reads from the provider's answers ([Spec
+  094](094-ai-gateway.md#the-relay)), one call each, under the preset of
+  the connection, or `custom`, and the model that the answer names, else
+  the model of the step. The counts that the CLI reports of an attempt
+  count only when the relay read none. A `harness.run` attempt whose
+  relay read none names its CLI as not reported.
 - The run page shows them beside the step. A step that failed with
   `key_rejected` shows Rotate for its connection.
 
