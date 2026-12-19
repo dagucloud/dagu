@@ -4,7 +4,6 @@
 package agenttools
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -348,14 +347,33 @@ type mcpFixture struct {
 	session  *MCPSession
 	registry *ToolRegistry
 	executor *ToolExecutor
-	log      *bytes.Buffer
+	log      *syncBuffer
+}
+
+// syncBuffer is a step log that the listener's handlers and the test read
+// and write at once.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func newMCPFixture(t *testing.T, tools ...MCPTool) *mcpFixture {
 	t.Helper()
 	clock := &fakeClock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	gateway := &fakeGateway{}
-	log := &bytes.Buffer{}
+	log := &syncBuffer{}
 	conn := &connection.Connection{Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP}
 	session := newMCPSession(context.Background(), gateway, []MCPServer{{
 		Connection: conn, Catalog: catalogWith(clock.now()), Tools: tools,

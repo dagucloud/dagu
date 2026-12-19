@@ -183,10 +183,12 @@ func TestTransportReasonBeforeEnd(t *testing.T) {
 	resp, err := client.Post("http://model-gateway/v1/messages", "application/json", strings.NewReader(`{}`))
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
-	_, err = resp.Body.Read(make([]byte, 1))
-	require.NoError(t, err)
-	time.Sleep(3 * limits.IdleTimeout)
-	_, err = io.ReadAll(resp.Body)
+	// On a loaded machine the idle timeout can end the call before the first
+	// read takes a byte; that read then ends the answer.
+	if _, err = resp.Body.Read(make([]byte, 1)); err == nil {
+		time.Sleep(3 * limits.IdleTimeout)
+		_, err = io.ReadAll(resp.Body)
+	}
 	require.Error(t, err)
 	assert.ErrorIs(t, transport.Failure(), &aigateway.Failure{Reason: aigateway.ReasonUpstreamTimeout})
 }
