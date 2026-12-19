@@ -23,6 +23,8 @@ for invalid transfer inputs.
 
 Both actions accept `with.source` and `with.destination` paths and SSH
 connection fields under `with`.
+A relative local path, the upload source or the download destination, names
+a file under the step working directory. Remote paths are sent unchanged.
 When `with` contains only transfer options (`source`, `destination`, and
 `direction`), the action inherits the DAG-level `ssh` configuration. Explicit
 step-level SSH configuration takes precedence and is not merged with DAG-level
