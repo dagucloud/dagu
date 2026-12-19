@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -34,6 +35,7 @@ func init() {
 			Environ:   codexEnvironment,
 			Files:     codexConfig,
 		},
+		Telemetry: &Telemetry{Args: codexTelemetryArgs, Usage: codexRequestUsage},
 		// The config of an attempt holds its MCP servers.
 		MCP: &MCP{
 			Prefix: mcpToolPrefix,
@@ -233,6 +235,26 @@ func checkCodexHost() error {
 		return fmt.Errorf("codex reads %s of the host, which can change the model route, the tools or the commands of the CLI; a codex step on a model connection does not run while it exists", path)
 	}
 	return nil
+}
+
+// codexTelemetryArgs sends the log events of codex to endpoint, in place of
+// an exporter that a config file names.
+func codexTelemetryArgs(endpoint string) []string {
+	return []string{"--" + codexConfigFlag, fmt.Sprintf(`otel.exporter={otlp-http={endpoint=%s,protocol="json"}}`, strconv.Quote(endpoint))}
+}
+
+// codexRequestUsage reads the event sse_event of the kind
+// response.completed, which codex exports for each model request.
+func codexRequestUsage(event TelemetryEvent) (ir.ModelUsage, bool) {
+	if event.Name != "codex.sse_event" || event.Attrs["event.kind"] != "response.completed" {
+		return ir.ModelUsage{}, false
+	}
+	return ir.ModelUsage{
+		Model: event.Attrs["model"], Calls: 1,
+		InputTokens: event.Int("input_token_count"), CachedInputTokens: event.Int("cached_token_count"),
+		CacheWriteTokens: event.Int("cache_write_token_count"),
+		OutputTokens:     event.Int("output_token_count"), ReasoningTokens: event.Int("reasoning_token_count"),
+	}, true
 }
 
 // checkCodexSkills is the Preflight of codex: it fails a step of codex

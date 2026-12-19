@@ -26,6 +26,7 @@ func init() {
 			Use:       useClaudeConnection,
 			Environ:   claudeEnvironment,
 		},
+		Telemetry: &Telemetry{Environ: claudeTelemetryEnviron, Usage: claudeRequestUsage},
 		MCP: &MCP{
 			Prefix:      mcpToolPrefix,
 			MaxToolName: 64,
@@ -135,6 +136,32 @@ var claudeTelemetryEnv = []string{
 // case, sets the telemetry of the CLI.
 func claudeTelemetry(key string) bool {
 	return strings.HasPrefix(key, "CLAUDE_CODE_OTEL_") || slices.Contains(claudeTelemetryEnv, key)
+}
+
+// claudeTelemetryEnviron sends the log events of claude to endpoint, and
+// leaves its metrics as the operator set them.
+func claudeTelemetryEnviron(endpoint string) []string {
+	return []string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY=1",
+		"OTEL_LOGS_EXPORTER=otlp",
+		"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json",
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=" + endpoint,
+	}
+}
+
+// claudeRequestUsage reads the event api_request, which claude exports for
+// each model request. Its input_tokens leaves out the tokens that the cache
+// read and wrote.
+func claudeRequestUsage(event TelemetryEvent) (ir.ModelUsage, bool) {
+	if event.Name != "api_request" {
+		return ir.ModelUsage{}, false
+	}
+	read, written := event.Int("cache_read_tokens"), event.Int("cache_creation_tokens")
+	return ir.ModelUsage{
+		Model: event.Attrs["model"], Calls: 1,
+		InputTokens: event.Int("input_tokens") + read + written, CachedInputTokens: read, CacheWriteTokens: written,
+		OutputTokens: event.Int("output_tokens"),
+	}, true
 }
 
 // claudeMCPServer is a server of the MCP config of an attempt.
