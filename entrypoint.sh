@@ -2,6 +2,11 @@
 # Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+# A non-root runtime user already has its final UID and groups.
+runtime_uid=$(id -u) || exit 1
+if [ "$runtime_uid" != "0" ]; then
+  exec "$@"
+fi
 
 # Check if both DOCKER_GID is not -1. This indicates the desire for a docker group
 if [ "$DOCKER_GID" != "-1" ]; then
