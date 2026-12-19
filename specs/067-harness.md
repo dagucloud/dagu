@@ -117,7 +117,8 @@ directory. The worker resolves paths inside the materialized workspace.
 For a custom (`harnesses:`-defined) provider, the invocation is built as:
 
 1. `prefix_args`, if any.
-2. The prompt and the flags built from the step's other `with:` keys, in
+2. The prompt and the flags built from the step's other `with:` keys,
+   followed by `with.args` ([Arguments](#arguments)), in
    the order `prompt_position` says (`before_flags`, the default, or
    `after_flags`), with the prompt delivered according to `prompt_mode`:
    - `arg`: the prompt is a bare positional argument.
@@ -131,15 +132,70 @@ For a custom (`harnesses:`-defined) provider, the invocation is built as:
    prompt.
 
 The input keys `prompt`, `prompt_files` and `stdin`, and executor options `provider`,
-`fallback`, `skills`, and `managed`, do not become CLI flags. Neither does
+`fallback`, `skills`, `managed`, and `args`, do not become CLI flags. Neither does
 `mcp_servers`, which [MCP servers](#mcp-servers) describes. Only that
-spelling is reserved; `mcp-servers` stays a CLI flag. Other keys are sorted
+spelling is reserved; `mcp-servers` stays a CLI flag. In a config without
+`args`, every other key becomes a flag, a form that
+[Arguments](#arguments) deprecates. Such keys are sorted
 by key for deterministic ordering. Each key becomes `--key` (or `-key`
 when the definition's `flag_style` is `single_dash`) unless
 `option_flags` maps that key to a different literal flag token. A boolean
 `true` value produces the bare flag with no value (`false` is omitted
 entirely); a string, integer, or float value produces `flag value`; an
 array value repeats `flag value` once per element.
+
+### Arguments
+
+`with.args` is a list of strings. The CLI gets each string as one argument,
+as written: a value reference in it resolves, and nothing splits it or
+converts it. The arguments follow the flags that Dagu builds from the other
+keys, so they take the place of those flags in the invocation:
+
+```yaml
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      model: sonnet
+      prompt: Summarize the open issues.
+      args: ["--max-turns", "5", "--verbose"]
+```
+
+runs `claude -p "Summarize the open issues." --model sonnet --max-turns 5
+--verbose`.
+
+A config with `args`, which is the step's `with`, a `fallback` entry, or
+the DAG-level `harness:` defaults, holds no option of the CLI beside it.
+Its other keys are keys of `harness.run`: `prompt`, `prompt_files`, `stdin`,
+`provider`, `fallback`, `skills`, `mcp_servers`, `managed`, `acp_permission`,
+`connection`, `model`, `effort`, `session`, and `session_config`.
+
+Each of these keys has one meaning in an attempt that has `args`, its own or
+one that it takes from the defaults:
+
+- `connection` names a model connection
+  ([Spec 093](093-model-connections.md#keys)). An entry of `harnesses` has
+  no model adapter, so it cannot take it.
+- `session` and `session_config` are options of an ACP agent. Another
+  provider cannot take them.
+- `model` and `effort` pass to a built-in CLI as `--model` and `--effort`,
+  or through its adapter beside `connection`. An entry of `harnesses`
+  passes them only through its `option_flags`, so an entry that maps no
+  flag for one cannot take it.
+
+A step's own `args` replaces the `args` of the defaults, and its other keys
+merge with the defaults one by one, as before. An `opencode` attempt with
+`args` that are not empty runs the CLI, not the managed server, as with any
+other option that only the CLI takes. A remote ACP agent takes no `args`.
+
+Without `args`, every key that is not a key of `harness.run` passes to the
+CLI as a flag, as [Step shape and invocation
+building](#step-shape-and-invocation-building) states. That form is
+deprecated, and a later major version removes it. `dagu validate` warns
+about each such key, in a step, a `fallback` entry, and the defaults. For a
+built-in CLI, the warning names the flag to pass in `args`:
+`Step "review": with.max_turns is deprecated. Pass "--max-turns" in args.`
+No warning prints a value.
 
 ### Model output in shell commands
 
@@ -254,7 +310,8 @@ provider, an entry of `harnesses` included. A skill from GitHub also needs one
 of the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
 `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
 `qwen`. When skills are declared, `with.cd` (codex), `with.workspace`
-(cursor) and `with.cwd` (omp) must name the step's working directory.
+(cursor) and `with.cwd` (omp) must name the step's working directory, and
+`args` cannot hold `--cd`, `--workspace` or `--cwd` of those CLIs.
 
 Before each provider attempt, Dagu puts every skill in the step's working
 directory, under the skills folder of a project folder: the folder where the
@@ -320,10 +377,13 @@ The step fails before its first attempt starts when:
   follows, and compares the rest without case, `-`, or `_`. For `claude`,
   the refused names are `mcpconfig`, `strictmcpconfig`, `allowedtools`,
   `disallowedtools`, and `permissionprompttool`. A bare `--` is refused
-  too, since it ends the options of the CLI.
-- a string value of an option of an attempt, or a string in its list,
-  starts with `-`, or the prompt does, since the CLI can read it as an
-  option of its own
+  too, since it ends the options of the CLI. Dagu reads each long option
+  in `args` by its name the same way, and refuses each short option, such
+  as `-c`, of a CLI that refuses any name, since it cannot tell which
+  setting a short option names. The error asks for the long form.
+- a string value of an option of an attempt other than `args`, or a string
+  in its list, starts with `-`, or the prompt does, since the CLI can read
+  it as an option of its own
 
 `dagu validate` checks the option values as written, and the step checks
 them again, with the prompt, after references resolve.
@@ -387,6 +447,16 @@ binary, unlike a remote action's schema. It checks:
   with with.skills`.
 - `session_config` in DAG-level `harness:` defaults: `declare session_config
   on each harness.run step with with.session_config`.
+- `args` that is not a list of strings: `args must be a list of strings`,
+  or `args[<i>] must be a string; quote it` for an item.
+- A key that passes to the CLI as a flag beside `args`, in the step, a
+  `fallback` entry, or the defaults:
+  `field 'with.<key>': beside args, pass each option of the CLI in args`.
+- An attempt with `args` and a key whose meaning its provider cannot take
+  ([Arguments](#arguments)), when the provider is not a reference: for
+  example `harness: the harnesses entry "my_agent" maps no flag for model;
+  add model to its option_flags, or pass the option in args`. A step whose
+  provider is a reference fails the same way when it starts.
 - `with.mcp_servers` that breaks a rule of
   [MCP servers](#mcp-servers), on a provider without an MCP adapter for
   example: `harness provider "amp" cannot use mcp_servers: Dagu has no MCP
@@ -433,7 +503,8 @@ exists on disk or in `PATH` -- that is deferred to run time.
 
 ## Examples
 
-Define a custom CLI provider and use it with structured flags:
+Define a custom CLI provider and pass it options. The entry maps `model`
+to its flag, and `args` holds the rest:
 
 ```yaml
 harnesses:
@@ -442,18 +513,19 @@ harnesses:
     prompt_mode: flag
     prompt_flag: --task
     option_flags:
-      max_turns: --turns
+      model: --llm
 
 steps:
   - id: review
     action: harness.run
     with:
       provider: my_agent
+      model: small
       prompt: Review this patch for correctness.
       stdin: |
         diff --git a/main.go b/main.go
         ...
-      max_turns: 3
+      args: ["--turns", "3"]
     output: REVIEW_RESULT
 
   - id: print
@@ -575,7 +647,8 @@ option and fails the attempt.
 ### Session continuation
 
 `with.session` is an ACP control option, like `acp_permission`: it is never forwarded as an
-adapter CLI flag, and CLI (non-ACP) providers treat it as before. It accepts a string; surrounding
+adapter CLI flag, and CLI (non-ACP) providers treat it as before, as a flag, in an attempt
+without `args`, and cannot take it in one with `args` ([Arguments](#arguments)). It accepts a string; surrounding
 whitespace is trimmed. A DAG-level `harness.session` is not inherited by steps of ACP providers, local or remote,
 since it would make every such step load the same session.
 
@@ -633,7 +706,7 @@ loaded one (the replayed history is still discarded), and before the prompt. It 
 not offer, or a boolean option fails the attempt with an error that names the option, before the
 prompt is sent, and never starts a fallback provider. A step without `session_config` sends no `session/set_config_option`. The key is
 an ACP control option like `acp_permission`: it is never an adapter CLI flag of an ACP provider. It is not reserved for CLI providers, which still receive it as
-the option `--session-config` as before; `agent.run` rejects it for them. A DAG-level `harness.session_config` is an error, since
+the option `--session-config` as before in an attempt without `args`, and cannot take it in one with `args`; `agent.run` rejects it for them. A DAG-level `harness.session_config` is an error, since
 option IDs belong to one agent: declare it on each step.
 Dagu offers no model registry and no legacy `session/set_model` or `session/set_mode`.
 
