@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -19,7 +21,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
-const initialServiceAccountCreator = "initial_service_accounts"
+const (
+	initialServiceAccountCreator = "initial_service_accounts"
+	// maxInitialAPIKeyFileSize leaves room for line ends after a 48 character key.
+	maxInitialAPIKeyFileSize = 256
+)
 
 // ProvisionInitialServiceAccounts creates the account and first key of each
 // entry whose account does not exist, ignoring case in the name. An existing
@@ -38,8 +44,10 @@ func (s *Service) ProvisionInitialServiceAccounts(
 	}
 	keys := make([]string, len(entries))
 	for i, entry := range entries {
-		if entry.Name != strings.TrimSpace(entry.Name) || entry.WorkspaceAccess == nil || len(entry.AllowedSurfaces) == 0 {
-			return fmt.Errorf("initial service account %q: name without surrounding whitespace, workspace_access and allowed_surfaces are required", entry.Name)
+		if n := utf8.RuneCountInString(entry.Name); n == 0 || n > auth.MaxServiceAccountNameLength || entry.Name != strings.TrimSpace(entry.Name) ||
+			entry.WorkspaceAccess == nil || len(entry.AllowedSurfaces) == 0 || entry.APIKeyFile == "" {
+			return fmt.Errorf("initial service account %q: a name of 1 to %d characters without surrounding whitespace, workspace_access, allowed_surfaces and api_key_file are required",
+				entry.Name, auth.MaxServiceAccountNameLength)
 		}
 		if slices.ContainsFunc(entries[:i], func(other auth.InitialServiceAccount) bool { return strings.EqualFold(other.Name, entry.Name) }) {
 			return fmt.Errorf("initial service account %q is configured more than once, ignoring case", entry.Name)
@@ -52,7 +60,7 @@ func (s *Service) ProvisionInitialServiceAccounts(
 			return fmt.Errorf("initial service account %q: api_key_file %s: %w", entry.Name, entry.APIKeyFile, err)
 		}
 	}
-	return lock.Do(ctx, func(held func() error) error {
+	err := lock.Do(ctx, func(held func() error) error {
 		for i, entry := range entries {
 			if err := s.provisionInitialServiceAccount(ctx, entry, keys[i], held); err != nil {
 				return fmt.Errorf("initial service account %q: %w", entry.Name, err)
@@ -60,15 +68,32 @@ func (s *Service) ProvisionInitialServiceAccounts(
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// Keys another process stored while this one waited for the lock must
+	// authenticate here at once.
+	if store, ok := s.apiKeyStore.(interface{ Reindex(context.Context) error }); ok {
+		return store.Reindex(ctx)
+	}
+	return nil
 }
 
 // readInitialAPIKey returns the key in a file: trailing CR and LF removed,
 // then dagu_ and the canonical base58 of 32 bytes. Errors never hold the
 // content.
 func readInitialAPIKey(path string) (string, error) {
-	content, err := fileutil.ReadFile(path)
+	file, err := fileutil.Open(path)
 	if err != nil {
 		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	content, err := io.ReadAll(io.LimitReader(file, maxInitialAPIKeyFileSize+1))
+	if err != nil {
+		return "", err
+	}
+	if len(content) > maxInitialAPIKeyFileSize {
+		return "", fmt.Errorf("the file is larger than %d bytes", maxInitialAPIKeyFileSize)
 	}
 	key := strings.TrimRight(string(content), "\r\n")
 	encoded, ok := strings.CutPrefix(key, apiKeyPrefix)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -64,6 +65,7 @@ func TestReadInitialAPIKey(t *testing.T) {
 
 	for name, content := range map[string]string{
 		"empty":          "",
+		"oversized":      key + strings.Repeat("\n", 300),
 		"leading space":  " " + key,
 		"trailing space": key + " ",
 		"inner space":    key[:20] + " " + key[20:],
@@ -131,6 +133,15 @@ func TestProvisionInitialServiceAccountsRejectsInvalidEntries(t *testing.T) {
 		return entry
 	}
 	for name, entries := range map[string]func(t *testing.T) []auth.InitialServiceAccount{
+		"empty name": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{mutate(t, func(e *auth.InitialServiceAccount) { e.Name = "" })}
+		},
+		"overlong name": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{mutate(t, func(e *auth.InitialServiceAccount) { e.Name = strings.Repeat("n", 65) })}
+		},
+		"no key file": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{mutate(t, func(e *auth.InitialServiceAccount) { e.APIKeyFile = "" })}
+		},
 		"surrounding whitespace": func(t *testing.T) []auth.InitialServiceAccount {
 			return []auth.InitialServiceAccount{mutate(t, func(e *auth.InitialServiceAccount) { e.Name = " bot " })}
 		},
@@ -267,7 +278,8 @@ func TestProvisionInitialServiceAccountsStopsWhenLeaseLost(t *testing.T) {
 
 func TestProvisionInitialServiceAccountsConcurrentStarts(t *testing.T) {
 	data := newKeyData()
-	entries := []auth.InitialServiceAccount{initialEntry(t, "one", newInitialKey(t)), initialEntry(t, "two", newInitialKey(t))}
+	keys := []string{newInitialKey(t), newInitialKey(t)}
+	entries := []auth.InitialServiceAccount{initialEntry(t, "one", keys[0]), initialEntry(t, "two", keys[1])}
 	services := []*Service{data.start(t), data.start(t), data.start(t)}
 
 	var wg sync.WaitGroup
@@ -281,4 +293,12 @@ func TestProvisionInitialServiceAccountsConcurrentStarts(t *testing.T) {
 	}
 	assert.Len(t, data.records(t, persis.CollectionServiceAccounts), 2)
 	assert.Len(t, data.records(t, persis.CollectionAPIKeys), 2)
+
+	// Each service, started before any key existed, accepts every key.
+	for _, svc := range services {
+		for _, key := range keys {
+			_, err := svc.ValidateAPIKey(context.Background(), key)
+			require.NoError(t, err)
+		}
+	}
 }

@@ -568,10 +568,6 @@ func newBuiltinAuth(
 		if err := authSvc.ProvisionInitialServiceAccounts(ctx, server.APIKeyLock(), accounts); err != nil {
 			return builtinAuth{}, fmt.Errorf("failed to provision auth.builtin.initial_service_accounts: %w", err)
 		}
-		// Keys another process stored while this one waited must authenticate here.
-		if err := apiKeyStore.Reindex(ctx); err != nil {
-			return builtinAuth{}, fmt.Errorf("failed to reload the API key index: %w", err)
-		}
 	}
 
 	count, err := authSvc.CountUsers(ctx)

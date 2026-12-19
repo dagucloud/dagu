@@ -71,7 +71,8 @@ func (s *APIKeyStore) rebuildIndex(ctx context.Context) error {
 }
 
 // Reindex rebuilds the indexes from the stored keys, so that keys another
-// process stored or removed since the store was opened apply here.
+// process stored or removed since the store was opened apply here. It is for
+// startup, before the store serves requests.
 func (s *APIKeyStore) Reindex(ctx context.Context) error {
 	return s.rebuildIndex(ctx)
 }
