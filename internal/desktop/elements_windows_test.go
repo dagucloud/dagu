@@ -102,7 +102,9 @@ func TestOpenElementsCloses(t *testing.T) {
 	require.NoError(t, err)
 	_, err = els.FrontWindow()
 	require.NoError(t, err)
-	err = els.Apply(Element{Role: RoleButton, Name: "nope", Path: []PathStep{{Role: RoleButton, Name: "nope"}}}, PatternInvoke, "")
+	// With no path and no bounds the element is looked for in no window, so
+	// the answer does not hang on the app that happens to be in front.
+	err = els.Apply(Element{Role: RoleButton, Name: "nope"}, PatternInvoke, "")
 	assert.ErrorIs(t, err, ErrNotFound, "a pattern call runs with a client of its own")
 	require.NoError(t, els.Close())
 	require.NoError(t, els.Close(), "closing twice is harmless")

@@ -1252,6 +1252,36 @@ func TestStartCommand_ServiceDAGFollowsCurrentDefinition(t *testing.T) {
 	require.ErrorContains(t, err, "restart_policy")
 }
 
+// The current definition decides whether a DAG is disabled. A run's own is
+// found by the file the run came from, also for a DAG named otherwise.
+func TestStartCommand_DisabledDAGFollowsCurrentDefinition(t *testing.T) {
+	t.Parallel()
+
+	const steps = `name: renamed_dag
+steps:
+  - name: "1"
+    run: "echo ok"
+`
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, steps)
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=ended", dag.Location}})
+
+	require.NoError(t, os.WriteFile(dag.Location, []byte("disabled: true\n"+steps), 0600))
+	for _, tt := range []struct {
+		name    string
+		command *cobra.Command
+		args    []string
+	}{
+		{"Start", cmd.Start(), []string{"start", dag.Location}},
+		{"Enqueue", cmd.Enqueue(), []string{"enqueue", dag.Location}},
+		{"StartFromRun", cmd.Start(), []string{"start", "--from-run-id=ended", dag.Name}},
+		{"Retry", cmd.Retry(), []string{"retry", "--run-id=ended", dag.Name}},
+	} {
+		err := th.RunCommandWithError(t, tt.command, test.CmdTest{Args: tt.args})
+		require.ErrorIs(t, err, ir.ErrDAGDisabled, tt.name)
+	}
+}
+
 // A run removes the build env file its launcher wrote for it, so the file
 // does not outlive a launcher that ends first.
 func TestStartRemovesItsBuildEnvFile(t *testing.T) {

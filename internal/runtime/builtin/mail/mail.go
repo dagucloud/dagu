@@ -96,9 +96,16 @@ func newSend(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, fmt.Errorf("failed to decode mail config: %w", err)
 	}
 	env := runtime.NewEnv(ctx, step)
-	workDir := runtime.GetEnv(ctx).WorkingDir
-	for i, attachment := range cfg.Attachments {
-		cfg.Attachments[i] = workpath.Resolve(workDir, attachment)
+	workDir := env.WorkingDir
+	if stepEnv, ok := runtime.LookupEnv(ctx); ok && stepEnv.WorkingDir != "" {
+		workDir = stepEnv.WorkingDir
+	}
+	if len(cfg.Attachments) > 0 {
+		resolved := make([]string, len(cfg.Attachments))
+		for i, attachment := range cfg.Attachments {
+			resolved[i] = workpath.Resolve(workDir, attachment)
+		}
+		cfg.Attachments = resolved
 	}
 
 	exec := &mail{cfg: &cfg}

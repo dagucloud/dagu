@@ -772,20 +772,25 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill, r
 	return *m.resolveRunningStatus(ctx, dag, attempt, st, st.Parent.Zero()), nil
 }
 
-// CheckServiceRun returns ErrServiceRunActive when dag sets restart_policy and a
+// CheckNewRun returns an error wrapping ir.ErrDAGDisabled when dag sets
+// disabled: true, and ErrServiceRunActive when dag sets restart_policy and a
 // run other than dagRunID is active. A latest run that cannot be read does not
 // count, so that it cannot keep an operator from bringing the DAG back.
-func (m *Manager) CheckServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
-	return m.checkServiceRun(ctx, dag, dagRunID, true)
+func (m *Manager) CheckNewRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	return m.checkNewRun(ctx, dag, dagRunID, true)
 }
 
-// CheckServiceRunReadOnly checks stored service-run status without repairing
-// it. A run still recorded as running is considered active.
-func (m *Manager) CheckServiceRunReadOnly(ctx context.Context, dag *ir.DAG, dagRunID string) error {
-	return m.checkServiceRun(ctx, dag, dagRunID, false)
+// CheckNewRunReadOnly checks as CheckNewRun does, reading stored service-run
+// status without repairing it. A run still recorded as running is considered
+// active.
+func (m *Manager) CheckNewRunReadOnly(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	return m.checkNewRun(ctx, dag, dagRunID, false)
 }
 
-func (m *Manager) checkServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string, repair bool) error {
+func (m *Manager) checkNewRun(ctx context.Context, dag *ir.DAG, dagRunID string, repair bool) error {
+	if err := dag.DisabledError(); err != nil {
+		return err
+	}
 	if !dag.RestartPolicy.Enabled() {
 		return nil
 	}

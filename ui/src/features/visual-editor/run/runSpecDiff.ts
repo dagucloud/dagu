@@ -47,6 +47,7 @@ const NON_HEAD_KEYS: ReadonlySet<string> = new Set([
   'description',
   'labels',
   'tags',
+  'disabled',
   'schedule',
   'skip_if_successful',
   'catchup_window',

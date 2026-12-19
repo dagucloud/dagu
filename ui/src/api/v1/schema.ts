@@ -8198,6 +8198,8 @@ export interface components {
             restartPolicy?: components["schemas"]["RestartPolicy"];
             /** @description Seconds the scheduler waits after a run ends before it starts the next one. Used with restartPolicy. */
             restartWaitSec?: number;
+            /** @description True when the DAG sets disabled: true, which refuses every new run; omitted otherwise */
+            disabled?: boolean;
             /** @description Human-readable description of the DAG's purpose and behavior */
             description?: string;
             /** @description List of parameter names that can be passed to DAG-runs created from this DAG */
@@ -8388,7 +8390,7 @@ export interface components {
             name?: string;
         };
         /**
-         * @description Why none of the upcoming runs will start: the scheduler is paused, or the DAG is suspended
+         * @description Why none of the upcoming runs will start: the DAG is disabled, the scheduler is paused, or the DAG is suspended
          * @enum {string}
          */
         UpcomingRunsHold: UpcomingRunsHold;
@@ -8641,6 +8643,8 @@ export interface components {
             dateNames?: string[];
             /** @description Latest fire times of the recurring start schedules at or before now, latest first, for the DAG's default runtime profile. These are the slots a manual run can be started for with scheduleTime. */
             recentFires?: components["schemas"]["RecentFire"][];
+            /** @description Whether the DAG sets disabled: true. A disabled DAG gets no new run: not from its schedule, a retry, a backfill, the API, the UI, a webhook, the CLI, or a parent DAG */
+            disabled?: boolean;
             /** @description Logical grouping of related DAGs for organizational purposes */
             group?: string;
             /** @description Unique identifier for the DAG within its group */
@@ -35025,6 +35029,7 @@ export enum CalendarWeekday {
     SUN = "SUN"
 }
 export enum UpcomingRunsHold {
+    disabled = "disabled",
     schedulerPaused = "schedulerPaused",
     suspended = "suspended"
 }

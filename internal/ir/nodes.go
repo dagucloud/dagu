@@ -63,7 +63,8 @@ const (
 // in a node: required DAG that keeps this DAG's settings. The parent step
 // keeps its dependencies, preconditions, continue_on, and output, and the
 // node gives the connection, so the child drops them along with every other
-// step, handler, and schedule.
+// step, handler, and schedule. The child runs within this DAG's run, so it is
+// never disabled by itself.
 func (d *DAG) NodeStepChild(stepName string) (*DAG, error) {
 	step, err := d.nodeStep(stepName)
 	if err != nil {
@@ -79,6 +80,7 @@ func (d *DAG) NodeStepChild(stepName string) (*DAG, error) {
 	child := d.Clone()
 	child.Steps = []Step{step}
 	child.NodeRequired = true
+	child.Disabled = false
 	child.SSH, child.Container = nil, nil
 	child.WorkerSelector, child.ForceLocal = nil, false
 	child.HandlerOn = HandlerOn{}

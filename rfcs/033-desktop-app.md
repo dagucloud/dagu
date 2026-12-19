@@ -597,7 +597,8 @@ token to a server it has not identified through the OS.
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the
-  destination; DevTools are off in release builds. WebRTC and speculative
+  destination, which the user can turn off with Always Open or in
+  Settings; DevTools are off in release builds. WebRTC and speculative
   networking are turned off where the runtime has a supported setting, as
   defense in depth.
 - **Browser-only mode:** where the window cannot be used, such as an old

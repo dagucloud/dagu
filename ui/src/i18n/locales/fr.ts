@@ -3492,6 +3492,10 @@ export const baseFrench = {
   'business day {n} of the month': 'jour ouvré n° {n} du mois',
   'extra business day': 'jour ouvré supplémentaire',
   'skips {day}': 'évite {day}',
+  'This DAG is disabled, so it gets no new run.':
+    'Ce DAG est désactivé et ne reçoit aucune nouvelle exécution.',
+  'This DAG is disabled. None of these runs will start.':
+    'Ce DAG est désactivé. Aucune de ces exécutions ne démarrera.',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'Ce DAG est suspendu. Aucune de ces exécutions ne démarrera avant sa reprise.',
   'A calendar named {name} already exists.':

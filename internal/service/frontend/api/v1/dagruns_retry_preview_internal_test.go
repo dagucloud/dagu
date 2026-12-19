@@ -113,6 +113,51 @@ func TestPreviewStepRetryChildFilename(t *testing.T) {
 	}
 }
 
+// A retry preview refuses a DAG disabled since the run, as the retry does. The
+// definition of the file the run came from decides, though it names its DAG
+// otherwise.
+func TestPreviewStepRetryDisabledDAG(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "deploy.yaml"), []byte("name: release\ndisabled: true\nsteps:\n  - run: echo ok\n"), 0o600))
+	a := &API{config: &config.Config{}}
+
+	snapshot := &ir.DAG{Name: "release", SourceFile: filepath.Join(dir, "deploy.yaml")}
+	err := a.checkNewRunPreview(t.Context(), snapshot, "run-1")
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+	require.ErrorContains(t, err, "disabled")
+}
+
+// A retry or another new run that follows a run reads the file that run came
+// from. A run of a local DAG reads its own document, so a disabled file of its
+// name refuses nothing.
+func TestCheckNewRunFollowsTheRunsFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	const steps = "steps:\n  - run: echo ok\n"
+	deploy := write("deploy.yaml", "name: release\ndisabled: true\n"+steps)
+	parent := write("parent.yaml", steps+"---\nname: cleanup\n"+steps)
+	write("cleanup.yaml", "disabled: true\n"+steps)
+	a := &API{config: &config.Config{}, dagRepository: testutil.NewFileDAGRepository(dir)}
+
+	release := &ir.DAG{Name: "release", SourceFile: deploy}
+	var apiErr *Error
+	require.ErrorAs(t, a.checkNewRunAfter(t.Context(), release, release, "run-1"), &apiErr)
+	require.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+
+	cleanup := &ir.DAG{Name: "cleanup", SourceFile: parent}
+	require.NoError(t, a.checkNewRunAfter(t.Context(), cleanup, cleanup, "run-2"))
+	require.NoError(t, a.checkNewRunPreview(t.Context(), cleanup, "run-2"))
+}
+
 func TestPreviewStepRetryParallel(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

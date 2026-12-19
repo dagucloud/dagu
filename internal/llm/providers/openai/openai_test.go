@@ -144,6 +144,60 @@ func TestBuildRequestBody_MaxTokensParameter(t *testing.T) {
 	}
 }
 
+func TestBuildRequestBody_SamplingParameters(t *testing.T) {
+	t.Parallel()
+
+	provider := &Provider{config: llm.Config{APIKey: "test-key"}}
+	tests := []struct {
+		name     string
+		model    string
+		thinking *llm.ThinkingRequest
+		included bool
+	}{
+		{name: "gpt-5", model: "gpt-5", included: false},
+		{name: "gpt-5 dated", model: "gpt-5-2025-08-07", included: false},
+		{name: "gpt-5-mini", model: "gpt-5-mini", included: false},
+		{name: "gpt-5-nano dated", model: "gpt-5-nano-2025-08-07", included: false},
+		{name: "gpt-5-chat-latest", model: "gpt-5-chat-latest", included: true},
+		{name: "gpt-5.1", model: "gpt-5.1", included: true},
+		{name: "gpt-5.2", model: "gpt-5.2", included: true},
+		{name: "gpt-5.4-mini", model: "gpt-5.4-mini", included: true},
+		{name: "gpt-5.4-mini thinking", model: "gpt-5.4-mini", thinking: &llm.ThinkingRequest{Enabled: true}, included: false},
+		{name: "o1", model: "o1", included: false},
+		{name: "o3-mini", model: "o3-mini", included: false},
+		{name: "gpt-4o", model: "gpt-4o", included: true},
+		{name: "gpt-4o thinking", model: "gpt-4o", thinking: &llm.ThinkingRequest{Enabled: true}, included: false},
+		{name: "gpt-oss-20b", model: "gpt-oss-20b", included: true},
+		{name: "my-deployment", model: "my-deployment", included: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			temp := 0.7
+			topP := 0.9
+			req := &llm.ChatRequest{
+				Model:       tt.model,
+				Messages:    []llm.Message{{Role: llm.RoleUser, Content: "Hello"}},
+				Temperature: &temp,
+				TopP:        &topP,
+				Thinking:    tt.thinking,
+			}
+			body, err := provider.buildRequestBody(req, false)
+			require.NoError(t, err)
+
+			var parsed map[string]any
+			require.NoError(t, json.Unmarshal(body, &parsed))
+			if tt.included {
+				assert.Equal(t, temp, parsed["temperature"])
+				assert.Equal(t, topP, parsed["top_p"])
+			} else {
+				assert.NotContains(t, parsed, "temperature")
+				assert.NotContains(t, parsed, "top_p")
+			}
+		})
+	}
+}
+
 func TestStreamResponse_PreservesFinishReason(t *testing.T) {
 	t.Parallel()
 

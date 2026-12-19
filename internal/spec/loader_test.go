@@ -927,6 +927,70 @@ func TestSchedulingInheritance(t *testing.T) {
 	}
 }
 
+// disabled: true disables a DAG, also when it comes from the base config,
+// and a DAG file can enable itself again. A later document of the file runs
+// only within a run of the first, so it is never disabled by itself.
+// Metadata loads, which the scheduler uses, read it too.
+func TestDisabled(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, base, authored string
+		disabled             bool
+	}{
+		{name: "Default"},
+		{name: "True", authored: "disabled: true\n", disabled: true},
+		{name: "False", authored: "disabled: false\n"},
+		{name: "Inherit", base: "disabled: true\n", disabled: true},
+		{name: "Override", base: "disabled: true\n", authored: "disabled: false\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			basePath := filepath.Join(t.TempDir(), "base.yaml")
+			require.NoError(t, os.WriteFile(basePath, []byte(tc.base), 0600))
+			path := createTempYAMLFile(t, tc.authored+"steps:\n  - call: child\n---\nname: child\nsteps:\n  - run: echo tick\n")
+			for _, metadata := range []bool{false, true} {
+				opts := []spec.LoadOption{spec.WithoutEval(), spec.WithBaseConfig(basePath)}
+				if metadata {
+					opts = append(opts, spec.OnlyMetadata())
+				}
+				dag, err := spec.Load(t.Context(), path, opts...)
+				require.NoError(t, err)
+				assert.Equal(t, tc.disabled, dag.Disabled, "metadata=%t", metadata)
+				require.Contains(t, dag.LocalDAGs, "child")
+				assert.False(t, dag.LocalDAGs["child"].Disabled, "local DAG, metadata=%t", metadata)
+			}
+		})
+	}
+}
+
+// A run's DAG reads from the file the run came from, with the base configs,
+// whatever name the file gives it. A run of a local DAG reads its own
+// document, and a run that records no file reads none.
+func TestLoadRunMetadata(t *testing.T) {
+	t.Parallel()
+
+	basePath := filepath.Join(t.TempDir(), "base.yaml")
+	require.NoError(t, os.WriteFile(basePath, []byte("disabled: true\n"), 0600))
+	path := createTempYAMLFile(t, "name: release\nsteps:\n  - run: echo tick\n---\nname: cleanup\nsteps:\n  - run: echo local\n")
+	load := func(snapshot *ir.DAG) (*ir.DAG, error) {
+		return spec.LoadRunMetadata(t.Context(), snapshot, spec.WithBaseConfig(basePath))
+	}
+
+	main, err := load(&ir.DAG{Name: "release", SourceFile: path})
+	require.NoError(t, err)
+	assert.Equal(t, "release", main.Name)
+	assert.True(t, main.Disabled, "the base config applies")
+
+	local, err := load(&ir.DAG{Name: "cleanup", SourceFile: path})
+	require.NoError(t, err)
+	assert.Equal(t, "cleanup", local.Name)
+	assert.False(t, local.Disabled)
+
+	_, err = load(&ir.DAG{Name: "inline"})
+	require.ErrorIs(t, err, spec.ErrNameOrPathRequired)
+}
+
 func TestSchedulingDefaults(t *testing.T) {
 	t.Parallel()
 	path := createTempYAMLFile(t, "steps:\n  - run: echo tick\n")
