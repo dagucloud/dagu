@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/go-viper/mapstructure/v2"
 )
@@ -95,6 +96,10 @@ func newSend(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, fmt.Errorf("failed to decode mail config: %w", err)
 	}
 	env := runtime.NewEnv(ctx, step)
+	workDir := runtime.GetEnv(ctx).WorkingDir
+	for i, attachment := range cfg.Attachments {
+		cfg.Attachments[i] = workpath.Resolve(workDir, attachment)
+	}
 
 	exec := &mail{cfg: &cfg}
 	if cfg.InReplyTo != nil {

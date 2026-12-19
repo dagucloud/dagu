@@ -266,6 +266,79 @@ func TestMailRunSendsAttachments(t *testing.T) {
 	}
 }
 
+func TestMailRunResolvesRelativeAttachments(t *testing.T) {
+	t.Parallel()
+
+	workDir := t.TempDir()
+	relSubdir := filepath.Join(workDir, "reports")
+	require.NoError(t, os.MkdirAll(relSubdir, 0o750))
+	relBody := []byte("relative-attachment-content")
+	require.NoError(t, os.WriteFile(filepath.Join(relSubdir, "summary.txt"), relBody, 0o600))
+
+	absPath := filepath.Join(t.TempDir(), "abs.txt")
+	absBody := []byte("absolute-attachment-content")
+	require.NoError(t, os.WriteFile(absPath, absBody, 0o600))
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = listener.Close() }()
+
+	host, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+
+	dataCh := make(chan string, 1)
+	serverErr := make(chan error, 1)
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		if err := runFakeSMTP(conn, dataCh); err != nil {
+			serverErr <- err
+		}
+	}()
+
+	step := ir.Step{
+		ExecutorConfig: ir.ExecutorConfig{
+			Config: map[string]any{
+				"from":        "sender@example.com",
+				"to":          "rcpt@example.com",
+				"subject":     "Relative attachment test",
+				"message":     "Body content",
+				"attachments": []string{filepath.Join("reports", "summary.txt"), absPath},
+			},
+		},
+	}
+
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{
+		WorkingDir: workDir,
+		SMTP:       &ir.SMTPConfig{Host: host, Port: port},
+	}, "", "")
+
+	exec, err := newMail(ctx, step)
+	require.NoError(t, err)
+	exec.SetStdout(io.Discard)
+	exec.SetStderr(io.Discard)
+
+	require.NoError(t, exec.Run(ctx))
+
+	select {
+	case data := <-dataCh:
+		assert.Contains(t, data, "Content-Disposition: attachment; filename=summary.txt")
+		assert.Contains(t, data, base64.StdEncoding.EncodeToString(relBody))
+		assert.Contains(t, data, "Content-Disposition: attachment; filename=abs.txt")
+		assert.Contains(t, data, base64.StdEncoding.EncodeToString(absBody))
+	case err := <-serverErr:
+		t.Fatalf("fake SMTP server error before DATA capture: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for SMTP DATA payload")
+	}
+}
+
 // runFakeSMTP implements just enough of RFC 5321 to capture the body of a
 // single message: greeting → EHLO → MAIL FROM → RCPT TO → DATA → body → QUIT.
 // The DATA payload (excluding the trailing "\r\n.\r\n" terminator) is sent on
