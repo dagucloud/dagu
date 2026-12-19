@@ -2409,7 +2409,7 @@ func TestRunner(t *testing.T) {
 		require.True(t, ok, "output variable not found")
 		require.Equal(t, "RESULT=output_attempt_3_success", output, "expected final output, got %q", output)
 	})
-	t.Run("RetryStructuredStdout", func(t *testing.T) {
+	t.Run("RetryStructuredOutput", func(t *testing.T) {
 		t.Parallel()
 		jsonEntry := ir.StepOutputEntry{From: ir.StepOutputSourceStdout, Decode: ir.StepOutputDecodeJSON, Select: ".attempt"}
 		for _, tc := range []struct {
@@ -2419,6 +2419,7 @@ func TestRunner(t *testing.T) {
 			want    string
 		}{
 			{name: "JSON", entry: jsonEntry, want: `{"result":"2"}`},
+			{name: "Stderr", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStderr}, want: `{"result":"ok"}`},
 			{name: "Text", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStdout}, want: `{"result":"{\"attempt\":\"2\"}"}`},
 			{name: "InvalidOutputFile", entry: jsonEntry, badFile: true, want: `{"result":"2"}`},
 		} {
@@ -2432,13 +2433,17 @@ func TestRunner(t *testing.T) {
 						return err
 					}
 					if attempt == 1 {
+						if _, err := fmt.Fprintln(e.stderr, "boom"); err != nil {
+							return err
+						}
 						if tc.badFile {
 							// Parsing the output file fails before stdout is read.
 							return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("invalid"), 0o600)
 						}
 						return errors.New("first attempt failed")
 					}
-					return nil
+					_, err := fmt.Fprintln(e.stderr, "ok")
+					return err
 				})
 				plan := r.newPlan(t, newStep("flaky",
 					withExecutorType(executorType), withRetryPolicy(1, time.Millisecond),

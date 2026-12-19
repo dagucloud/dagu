@@ -798,26 +798,35 @@ func TestOutputCoordinator_CapturedOutput(t *testing.T) {
 	t.Run("DiscardsUnreadOutputOnRetry", func(t *testing.T) {
 		t.Parallel()
 
-		var log bytes.Buffer
-		oc := &OutputCoordinator{stdoutWriter: &log}
+		var stdoutLog, stderrLog bytes.Buffer
+		oc := &OutputCoordinator{stdoutWriter: &stdoutLog, stderrWriter: &stderrLog}
 		t.Cleanup(func() { require.NoError(t, oc.closeResources()) })
 		ctx := NewContext(t.Context(), &ir.DAG{MaxOutputSize: 16}, "retry", "test.log")
 		data := NodeData{Step: ir.Step{StructuredOutput: map[string]ir.StepOutputEntry{
-			"result": {From: ir.StepOutputSourceStdout},
+			"result":  {From: ir.StepOutputSourceStdout},
+			"warning": {From: ir.StepOutputSourceStderr},
 		}}}
 		cmd := &outputTestExecutor{}
 
 		require.NoError(t, oc.setupExecutorIO(ctx, cmd, data))
 		_, err := io.WriteString(cmd.stdout, "failed attempt exceeded limit\n")
 		require.NoError(t, err)
+		_, err = io.WriteString(cmd.stderr, "failed attempt exceeded limit\n")
+		require.NoError(t, err)
 
 		require.NoError(t, oc.setupExecutorIO(ctx, cmd, data))
 		_, err = io.WriteString(cmd.stdout, "success\n")
 		require.NoError(t, err)
+		_, err = io.WriteString(cmd.stderr, "warning\n")
+		require.NoError(t, err)
 		output, err := oc.capturedOutput(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, "success", output)
-		assert.Equal(t, "failed attempt exceeded limit\nsuccess\n", log.String())
+		warning, err := oc.capturedStderr(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "warning", warning)
+		assert.Equal(t, "failed attempt exceeded limit\nsuccess\n", stdoutLog.String())
+		assert.Equal(t, "failed attempt exceeded limit\nwarning\n", stderrLog.String())
 	})
 }
 
