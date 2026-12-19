@@ -75,7 +75,7 @@ func TestStepsNameTheirDependenciesByPosition(t *testing.T) {
 	}
 	status.OnSuccess = &ir.Node{Step: ir.Step{Name: "onSuccess"}}
 
-	reported := runSteps(status)
+	reported := runSteps(status, false)
 
 	assert.Equal(t, 3, reported.StepsTotal)
 	depends := map[string][]int{}
@@ -90,7 +90,7 @@ func TestStepsNameTheirDependenciesByPosition(t *testing.T) {
 	}
 	many.Nodes[0].Step.Depends = []string{"step-1", fmt.Sprint("step-", maxRunSteps)}
 
-	steps := runSteps(many).Steps
+	steps := runSteps(many, false).Steps
 
 	require.Len(t, steps, maxRunSteps)
 	assert.Equal(t, []int{1}, steps[0].Depends, "a step past those reported is left out")
@@ -118,14 +118,14 @@ func TestStepsBudgetOnlyReportedDependencies(t *testing.T) {
 					omitted = append(omitted, name)
 				}
 			}
-			withoutEdges := runSteps(status)
+			withoutEdges := runSteps(status, false)
 			require.LessOrEqual(t, len(withoutEdges.Steps), tc.firstOmitted)
 			for _, node := range status.Nodes[:50] {
 				node.Step.Depends = omitted
 			}
 			status.Nodes[0].Step.Depends = append([]string{status.Nodes[1].Step.Name}, omitted...)
 
-			reported := runSteps(status)
+			reported := runSteps(status, false)
 			require.Equal(t, len(withoutEdges.Steps), len(reported.Steps))
 			assert.Equal(t, []int{1}, reported.Steps[0].Depends)
 			assert.LessOrEqual(t, encodedLen(reported), maxStepsBytes)
@@ -146,7 +146,7 @@ func TestHandlersAreReportedByKind(t *testing.T) {
 	status.OnAbort = &ir.Node{Step: ir.Step{Name: "abort"}}
 	status.OnExit = &ir.Node{Step: ir.Step{Name: "exit"}}
 
-	reported := runSteps(status)
+	reported := runSteps(status, false)
 
 	require.Len(t, reported.Steps, 1)
 	assert.Equal(t, "extract", reported.Steps[0].Name)
@@ -192,7 +192,7 @@ func TestStepsCarryTheirTimesInSecondsFromTheRunsStart(t *testing.T) {
 	}
 	status.OnExit = &ir.Node{Step: ir.Step{Name: "onExit"}, Status: ir.NodeRunning, StartedAt: "2026-10-10T09:01:15Z"}
 
-	data, err := json.Marshal(runSteps(status))
+	data, err := json.Marshal(runSteps(status, false))
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
@@ -206,7 +206,7 @@ func TestStepsCarryTheirTimesInSecondsFromTheRunsStart(t *testing.T) {
 	}`, string(data))
 
 	status.StartedAt = ""
-	for _, step := range runSteps(status).Steps {
+	for _, step := range runSteps(status, false).Steps {
 		assert.Nil(t, step.Start, step.Name)
 		assert.Nil(t, step.Took, step.Name)
 	}
@@ -224,7 +224,7 @@ func TestADependencyNamesTheStepNotTheHandler(t *testing.T) {
 	}
 	status.OnSuccess = &ir.Node{Step: ir.Step{Name: "onSuccess"}}
 
-	steps := runSteps(status).Steps
+	steps := runSteps(status, false).Steps
 
 	require.Len(t, steps, 2)
 	assert.Equal(t, []int{0}, steps[1].Depends)

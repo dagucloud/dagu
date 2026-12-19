@@ -51,10 +51,12 @@ const (
 	// escapes every byte: always inside a batch.
 	maxNameBytes = 512
 	maxIDBytes   = 256
-	// maxRunModels is the most models a finished run reports the usage of.
-	// maxProviderBytes and maxModelBytes are the longest provider and model
-	// Dagu Console keeps; reports leave out the usage of a longer one.
+	// maxRunModels and maxStepModels are the most models a finished run
+	// and each of its steps report the usage of. maxProviderBytes and
+	// maxModelBytes are the longest provider and model Dagu Console keeps;
+	// reports leave out the usage of a longer one.
 	maxRunModels     = 20
+	maxStepModels    = 5
 	maxProviderBytes = 64
 	maxModelBytes    = 256
 	// caughtUpSaveInterval is how often an idle reporter records that it has
@@ -266,21 +268,21 @@ func newFinishedRun(status *ir.DAGRunStatus, usage []ir.ModelUsage, occurredAt t
 		StartedAt:   run.StartedAt,
 		FinishedAt:  finishedAt,
 		FailedSteps: failedSteps(status),
-		ModelUsage:  runModelUsage(usage),
+		ModelUsage:  reportedUsage(usage, maxRunModels),
 	}
-	finished.reportedSteps = runSteps(status)
+	finished.reportedSteps = runSteps(status, true)
 	if runFailed(status.Status) {
 		finished.Errors = runErrors(status)
 	}
 	return finished
 }
 
-// runModelUsage is usage as a report carries it: the first maxRunModels
-// models with a provider and a model that Dagu Console keeps.
-func runModelUsage(usage []ir.ModelUsage) []reportedModelUsage {
+// reportedUsage is usage as a report carries it: the first limit models
+// with a provider and a model that Dagu Console keeps.
+func reportedUsage(usage []ir.ModelUsage, limit int) []reportedModelUsage {
 	var reported []reportedModelUsage
 	for _, u := range usage {
-		if len(reported) == maxRunModels {
+		if len(reported) == limit {
 			break
 		}
 		if len(u.Provider) > maxProviderBytes || len(u.Model) > maxModelBytes {

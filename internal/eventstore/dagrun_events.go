@@ -79,6 +79,10 @@ type DAGRunNodeSnapshot struct {
 	// MCPConnections holds the connections of the step's mcp_servers that
 	// failed its start, with no account or outcome.
 	MCPConnections []ir.NodeMCPConnection `json:"mcp_connections,omitempty"`
+	// ModelUsage is what the step used on models, its sub-runs included, by
+	// model, and the tool whose usage could not be read. Only a final
+	// snapshot holds it.
+	ModelUsage *ir.StepModelUsage `json:"model_usage,omitempty"`
 }
 
 func newDAGRunNodeSnapshot(node *ir.Node) *DAGRunNodeSnapshot {
@@ -147,6 +151,7 @@ func (s *DAGRunNodeSnapshot) Node() *ir.Node {
 		Connection:        s.Connection.Clone(),
 		ConnectionCause:   slices.Clone(s.ConnectionCause),
 		MCPConnections:    slices.Clone(s.MCPConnections),
+		ModelUsage:        s.ModelUsage,
 	}
 }
 
@@ -226,10 +231,17 @@ func (s *DAGRunStatusSnapshot) Validate() error {
 
 // newDAGRunStatusSnapshot returns the snapshot of status. A final snapshot,
 // the one that ends a top-level run, also holds the dependencies of its
-// steps and the run's model usage.
+// steps and the model usage of the run and of each step.
 func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string, final bool) *DAGRunStatusSnapshot {
 	if status == nil {
 		return nil
+	}
+	nodeSnapshot := func(node *ir.Node) *DAGRunNodeSnapshot {
+		snapshot := newDAGRunNodeSnapshot(node)
+		if final && snapshot != nil {
+			snapshot.ModelUsage = stepModelUsage(node.ModelUsage)
+		}
+		return snapshot
 	}
 
 	nodes := make([]DAGRunNodeSnapshot, 0, len(status.Nodes))
@@ -240,7 +252,7 @@ func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string, final bool
 	var sources []dependencySource
 	positions := map[string]int{}
 	for _, node := range status.Nodes {
-		snapshot := newDAGRunNodeSnapshot(node)
+		snapshot := nodeSnapshot(node)
 		if snapshot == nil {
 			continue
 		}
@@ -286,12 +298,12 @@ func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string, final bool
 		Conditions:     append([]ir.DAGRunCondition(nil), status.Conditions...),
 		ModelUsage:     modelUsage,
 		Nodes:          nodes,
-		OnInit:         newDAGRunNodeSnapshot(status.OnInit),
-		OnSuccess:      newDAGRunNodeSnapshot(status.OnSuccess),
-		OnFailure:      newDAGRunNodeSnapshot(status.OnFailure),
-		OnAbort:        newDAGRunNodeSnapshot(status.OnAbort),
-		OnExit:         newDAGRunNodeSnapshot(status.OnExit),
-		OnWait:         newDAGRunNodeSnapshot(status.OnWait),
+		OnInit:         nodeSnapshot(status.OnInit),
+		OnSuccess:      nodeSnapshot(status.OnSuccess),
+		OnFailure:      nodeSnapshot(status.OnFailure),
+		OnAbort:        nodeSnapshot(status.OnAbort),
+		OnExit:         nodeSnapshot(status.OnExit),
+		OnWait:         nodeSnapshot(status.OnWait),
 	}
 }
 
@@ -338,6 +350,17 @@ func (s *DAGRunStatusSnapshot) DAGRunStatus() *ir.DAGRunStatus {
 		OnExit:         s.OnExit.Node(),
 		OnWait:         s.OnWait.Node(),
 	}
+}
+
+// stepModelUsage is usage as a final snapshot holds it: the step's total by
+// model, with no source, and the tool whose usage could not be read; nil
+// for a step that used no model and ran no such tool.
+func stepModelUsage(usage *ir.StepModelUsage) *ir.StepModelUsage {
+	models := usage.Total()
+	if len(models) == 0 && (usage == nil || usage.NotReported == "") {
+		return nil
+	}
+	return &ir.StepModelUsage{Models: models, NotReported: usage.NotReported}
 }
 
 func IsDAGRunEventType(kind EventKind, eventType EventType) bool {
