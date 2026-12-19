@@ -79,9 +79,10 @@ func TestDisableKeyGeneration(t *testing.T) {
 	assert.NoFileExists(t, KeyFile(dataDir))
 }
 
+// TestResolveKeyReadError shows ResolveKey failing on a key file it cannot
+// read, instead of replacing the file with a generated key.
 func TestResolveKeyReadError(t *testing.T) {
 	t.Setenv(keyEnvVariable, "")
-	t.Cleanup(func() { keyGenerationOff.Store(false) })
 
 	t.Run("DirectoryAtKeyPath", func(t *testing.T) {
 		dataDir := t.TempDir()
@@ -90,8 +91,8 @@ func TestResolveKeyReadError(t *testing.T) {
 		_, err := ResolveKey(dataDir)
 		require.ErrorContains(t, err, "read the encryption key file")
 
+		t.Cleanup(func() { keyGenerationOff.Store(false) })
 		DisableKeyGeneration()
-		defer keyGenerationOff.Store(false)
 		_, err = ResolveKey(dataDir)
 		require.ErrorContains(t, err, "read the encryption key file")
 	})
@@ -105,7 +106,6 @@ func TestResolveKeyReadError(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(keyPath), 0o700))
 		require.NoError(t, os.WriteFile(keyPath, []byte("existing-key"), 0o600))
 		require.NoError(t, os.Chmod(keyPath, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(keyPath, 0o600) })
 
 		_, err := ResolveKey(dataDir)
 		require.ErrorIs(t, err, fs.ErrPermission)

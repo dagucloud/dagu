@@ -41,6 +41,9 @@ var keyGenerationOff atomic.Bool
 // 2. Key file at <dataDir>/auth/encryption_key
 // 3. Auto-generates and persists a new random key, unless
 // DisableKeyGeneration was called
+//
+// It fails, without generating a key, when the key file exists but cannot
+// be read.
 func ResolveKey(dataDir string) (string, error) {
 	key, err := LookupKey(dataDir)
 	if err != nil {
