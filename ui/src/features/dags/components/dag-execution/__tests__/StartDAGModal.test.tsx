@@ -341,6 +341,49 @@ describe('StartDAGModal', () => {
     expect(within(parameters).getByLabelText(/region/i)).toBeInTheDocument();
   });
 
+  it('explains Enqueue below the run fields', () => {
+    render(
+      <StartDAGModal
+        visible={true}
+        dismissModal={vi.fn()}
+        onSubmit={vi.fn()}
+        dag={
+          {
+            name: 'scheduled-dag',
+            recentFires: [
+              {
+                time: '2026-11-11T02:00:00+09:00',
+                timezone: 'Asia/Tokyo',
+              },
+            ],
+          } as never
+        }
+      />
+    );
+
+    const runSettings = screen.getByRole('group', { name: 'Run settings' });
+    const runId = within(runSettings).getByRole('textbox', {
+      name: 'Run ID (optional)',
+    });
+    const scheduledAt = within(runSettings).getByRole('combobox', {
+      name: 'Scheduled at (optional)',
+    });
+    const enqueue = within(runSettings).getByRole('checkbox', {
+      name: 'Enqueue',
+    });
+
+    expect(enqueue).toHaveAccessibleDescription(
+      'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.'
+    );
+    expect(
+      runId.compareDocumentPosition(enqueue) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      scheduledAt.compareDocumentPosition(enqueue) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
   it('leaves out parameters for a workflow without any', () => {
     render(
       <StartDAGModal

@@ -713,6 +713,8 @@ export const baseJapanese = {
   'End of queued items': 'キュー項目の末尾',
   'End of results': '結果の末尾',
   Endpoint: 'エンドポイント',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'この実行をキューに追加し、空き容量ができたら開始します。チェックを外すとすぐに開始します。',
   Enqueue: 'キューに追加',
   'Enqueue workflow': 'ワークフローをキューに追加',
   'Enqueuing...': 'キューに追加中...',

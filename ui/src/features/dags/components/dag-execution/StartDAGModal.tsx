@@ -467,34 +467,11 @@ function StartDAGModal({
           >
             <div
               className={
-                !forceEnqueue && showProfileSelector
-                  ? 'grid gap-4 sm:grid-cols-[minmax(120px,0.55fr)_minmax(240px,1.45fr)_minmax(180px,1fr)]'
+                showProfileSelector && recentFires.length > 0
+                  ? 'grid gap-4 sm:grid-cols-3'
                   : 'grid gap-4 sm:grid-cols-2'
               }
             >
-              {!forceEnqueue && (
-                <div className="space-y-1.5">
-                  {/* Keeps the row of the labels of the other fields; the
-                      checkbox label says Enqueue once. */}
-                  <span aria-hidden="true" className="block text-sm">
-                    &nbsp;
-                  </span>
-                  <div className="flex h-7 items-center gap-2">
-                    <Checkbox
-                      id="enqueue"
-                      checked={enqueue}
-                      onCheckedChange={(checked) =>
-                        setEnqueue(checked as boolean)
-                      }
-                      disabled={submitting}
-                    />
-                    <Label htmlFor="enqueue" className="cursor-pointer">
-                      <I18nText text={'Enqueue'} />
-                    </Label>
-                  </div>
-                </div>
-              )}
-
               {nodeRequired && (
                 <BoundNodeField
                   value={boundNode}
@@ -682,6 +659,34 @@ function StartDAGModal({
                 </div>
               )}
             </div>
+
+            {!forceEnqueue && (
+              <div className="mt-4 flex items-start gap-2">
+                <Checkbox
+                  id="enqueue"
+                  checked={enqueue}
+                  onCheckedChange={(checked) => setEnqueue(checked as boolean)}
+                  disabled={submitting}
+                  aria-describedby="enqueue-hint"
+                  className="mt-0.5"
+                />
+                <div className="space-y-0.5">
+                  <Label htmlFor="enqueue" className="cursor-pointer">
+                    <I18nText text={'Enqueue'} />
+                  </Label>
+                  <p
+                    id="enqueue-hint"
+                    className="text-xs text-muted-foreground"
+                  >
+                    <I18nText
+                      text={
+                        'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.'
+                      }
+                    />
+                  </p>
+                </div>
+              </div>
+            )}
 
             {isBuild && (
               <div className="mt-4 flex items-start space-x-2 border-t border-border pt-4">
