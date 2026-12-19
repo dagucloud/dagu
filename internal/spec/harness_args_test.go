@@ -73,6 +73,16 @@ steps:
 `,
 		},
 		{
+			// The value that a key holds after "=" stays out of the error.
+			name: "FlagKeyWithValue",
+			want: "field 'with.api-key': beside args",
+			yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, prompt: Review., "api-key=dummy-secret": true, args: []}
+`,
+		},
+		{
 			name: "FallbackFlagKey",
 			want: "field 'with.fallback[0].api_key': beside args",
 			yaml: `
@@ -179,6 +189,7 @@ harness:
 harnesses:
   my_agent: {binary: my-agent}
   claude: {binary: claude}
+  gemini:
 steps:
   - id: builtin
     action: harness.run
@@ -196,6 +207,13 @@ steps:
   - id: args
     action: harness.run
     with: {provider: codex, prompt: Review., args: ["--max-turns", "5"]}
+  - id: loop
+    foreach:
+      items: [one]
+      steps:
+        - id: nested
+          action: harness.run
+          with: {provider: gemini, prompt: Review., "api-key=dummy-secret": true}
 `))
 	assert.Equal(t, []string{
 		`DAG: harness.full_auto is deprecated. Pass "--full-auto" in args.`,
@@ -203,5 +221,7 @@ steps:
 		`Step "builtin": with.fallback[0].api_key is deprecated. Pass the option of the CLI in args.`,
 		// An entry of harnesses named claude replaces the built-in CLI.
 		`Step "replaced": with.verbose is deprecated. Pass the option of the CLI in args.`,
+		// An entry without a definition does not; the value after "=" stays out.
+		`Step "nested" in the foreach of Step "loop": with.api-key is deprecated. Pass "--api-key" in args.`,
 	}, warnings)
 }

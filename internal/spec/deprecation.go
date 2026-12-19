@@ -179,6 +179,9 @@ func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any, ha
 	case step["action"] == "harness.run":
 		warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "with", step["with"], harnesses)...)
 	}
+	if foreach, ok := step["foreach"].(map[string]any); ok {
+		warnings = append(warnings, deprecatedSyntaxWarningsForSteps(" in the foreach of "+location, foreach["steps"], harnesses)...)
+	}
 	return warnings
 }
 
@@ -202,18 +205,20 @@ func deprecatedHarnessFlagWarnings(location, field string, raw any, harnesses ma
 			prefix = fmt.Sprintf("%s.fallback[%d].", field, i-1)
 		}
 		for _, key := range agentcli.FlagKeys(attempt) {
-			warnings = append(warnings, deprecationWarning(location, prefix+key, harnessArgsReplacement(attempt, key, harnesses)))
+			name := flagKeyName(key)
+			warnings = append(warnings, deprecationWarning(location, prefix+name, harnessArgsReplacement(attempt, name, harnesses)))
 		}
 	}
 	return warnings
 }
 
 // harnessArgsReplacement names args as the replacement of key, a flag key
-// of attempt, with the flag that the CLI gets for it when the provider of
+// of attempt without the value that it can hold, with the flag that the CLI gets for it when the provider of
 // attempt is a built-in CLI that no entry of harnesses replaces.
 func harnessArgsReplacement(attempt map[string]any, key string, harnesses map[string]any) string {
 	provider, _ := attempt["provider"].(string)
-	if _, custom := harnesses[provider]; !custom {
+	// An entry without a definition leaves the built-in CLI, as at run time.
+	if harnesses[provider] == nil {
 		if cli, ok := agentcli.Lookup(provider); ok {
 			return fmt.Sprintf("pass %q in args", cli.Harness.Flags(map[string]any{key: true})[0])
 		}
