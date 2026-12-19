@@ -19,7 +19,7 @@ Use dagu_execute for start, enqueue, retry, and stop. retry and stop are actions
 When a run waits for a person, dagu_execute action=approve, reject, or push_back decides the waiting step that dagu_read target=run lists.
 To add a worker on another host, an admin uses dagu_execute action=add_worker, first without address; dagu://reference/execute-tool gives the steps.
 MCP Apps hosts can render run-related dagu_read and dagu_execute results in Dagu's interactive run inspector.
-To follow a run, call dagu_watch with the run and the version of its last result as since: it returns when the run changes, as when one of its child runs fails or waits for a person. To wait for a run's end, pass wait=true to dagu_execute, or subscribe to the returned dagu://runs/... resource to receive a resource update notification when the run reaches a terminal state or stops at a waiting checkpoint.
+To follow a run, call dagu_watch with the run and the version of its last result as since: it returns when the run or one of its steps changes, as when a child run that a step calls ends or waits for a person. To wait for a run's end, pass wait=true to dagu_execute, or subscribe to the returned dagu://runs/... resource to receive a resource update notification when the run reaches a terminal state or stops at a waiting checkpoint.
 When Dagu misbehaves or its errors or references mislead, read dagu_read target=reference name=feedback before drafting an issue.`
 
 const issuesURL = "https://github.com/dagucloud/dagu/issues"
@@ -383,12 +383,14 @@ Behavior:
 - The call reads the target as dagu_read does. When since is omitted or differs from the version of the result, it returns the result at once.
 - Otherwise it waits. Each time the server's live updates report that the target may have changed, it reads the target again, and it returns as soon as the version differs from since. At the timeout it returns changed=false.
 - version identifies a result: equal results have equal versions. Pass the version of the last result as since to wait for the next change.
-- A child run that fails, waits for a person, or ends changes the step of its parent that called it, and so each run up to the root. Watching the root run follows the whole run tree; watch a child run with subRunId to follow its own steps.
+- Reads of one call start at least one second apart, and only before the timeout.
+- A run's result holds the states of its own steps, not of its child runs. A step that calls a child run changes once that child run as a whole ends or waits for a person: a child run that keeps other steps running does so only after they end, and a parallel step only once all its child runs have.
+- To follow a child run's own steps, watch it with subRunId.
 
 Output:
 
 - A result that changed is the dagu_read output, with target, data, references, and uri, plus changed=true and version. A call without since returns changed=true.
-- At the timeout, output has changed=false and version, without data.
+- At the timeout, output has changed=false and version, and the target, uri, and references of the dagu_read output, without data.
 
 Errors:
 

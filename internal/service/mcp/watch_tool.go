@@ -56,7 +56,7 @@ const watchToolDescription = "Wait until a dagu_read result changes, instead of 
 	"Watches a run (target=run with name and dagRunId, and subRunId for a child run), a DAG (target=dag), or a DAG's YAML (target=dag_spec), or the dagu:// URI of one. " +
 	"The result is the dagu_read result with version and changed. Without since, it returns the current result at once. " +
 	"With since, the version of an earlier result, it returns once the result differs, or after waitTimeoutSeconds with changed=false and no data. " +
-	"A child run that fails, waits for a person, or ends changes the step of its parent that called it, so watching the root run follows the whole run tree."
+	"A run's result holds its own steps: a step that calls a child run changes once that child run as a whole ends or waits for a person, and a parallel step once all its child runs have. To follow a child run's own steps, watch it with subRunId."
 
 // watchInput is a dagu_watch call: the read whose result it waits on, and
 // the version of that result that the caller holds.

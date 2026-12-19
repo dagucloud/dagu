@@ -85,9 +85,15 @@ Rules:
   one of its child runs, a change of the DAG's file, or the periodic refresh
   that a Web UI page of the same resource gets. It reads no other run or DAG
   and no event history.
-- A child run that fails, waits for a person, or ends changes the step of its
-  parent that called it, and so each run up to the root. A wait on a root run
-  returns when any run in its tree reaches one of those states.
+- The reads of one call start at least one second apart, and only before the
+  timeout.
+- A run's result holds the states of its own steps, not of its child runs. A
+  step that calls a child run changes once the child run as a whole ends or
+  waits for a person: a child run that keeps other steps running does so
+  only after they end, and a step that runs child runs in parallel only once
+  all of them have. A wait on a run therefore returns for a change deeper in
+  its tree only once that change reaches the run's own steps; a wait on the
+  child run, with `subRunId`, returns for the child run's own steps.
 - A call that the client cancels ends without a result.
 
 ## Output
@@ -100,8 +106,9 @@ Structured output rules:
 - A changed result is the `dagu_read` output for the same fields (Spec 021)
   with `changed: true` and `version`. A call without `since` returns
   `changed: true`.
-- At the timeout, output has `target`, `uri`, `references`, `project` when
-  given, `changed: false`, and `version`, and no `data`.
+- At the timeout, output has `target`, `references`, `changed: false`,
+  `version`, and `uri` and `project` when the `dagu_read` output has them,
+  and no `data`.
 
 ## Projects
 

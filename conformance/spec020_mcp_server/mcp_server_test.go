@@ -108,7 +108,7 @@ func TestSessionlessRevisionNeedsNoSession(t *testing.T) {
 	require.Empty(t, session.ID())
 	result, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, result.Tools, 3)
+	require.Len(t, result.Tools, 4)
 }
 
 // Proxies such as Cloudflare hold the response headers until the first body
