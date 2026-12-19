@@ -582,6 +582,16 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	}
 
 	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset)
+	// The CLI has exited, so the relay settles the reason that the gateway
+	// gave the latest request, and the usage of every answer, whatever the
+	// outcome of the attempt.
+	var reason error
+	if conn != nil {
+		reason = conn.settle()
+		if !conn.meteredUsage() {
+			modelusage.FromContext(ctx).MarkNotReported(cfg.name)
+		}
+	}
 	if err == nil && gateway != nil {
 		if missed := gateway.missed(); missed != nil {
 			e.exitCode = 1
@@ -589,16 +599,8 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 			return nil, missed
 		}
 	}
-	if conn != nil {
-		// The CLI has exited, so the relay settles the reason that the
-		// gateway gave the latest request, and the usage of every answer.
-		reason := conn.settle()
-		if !conn.meteredUsage() {
-			modelusage.FromContext(ctx).MarkNotReported(cfg.name)
-		}
-		if err != nil {
-			return out, conn.failed(err, reason)
-		}
+	if err != nil && conn != nil {
+		return out, conn.failed(err, reason)
 	}
 	return out, err
 }
