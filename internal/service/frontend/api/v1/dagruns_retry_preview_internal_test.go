@@ -150,11 +150,11 @@ func TestCheckNewRunFollowsTheRunsFile(t *testing.T) {
 
 	release := &ir.DAG{Name: "release", SourceFile: deploy}
 	var apiErr *Error
-	require.ErrorAs(t, a.checkNewRunOfDefinition(t.Context(), release, release, "run-1"), &apiErr)
+	require.ErrorAs(t, a.checkNewRunAfter(t.Context(), release, release, "run-1"), &apiErr)
 	require.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
 
 	cleanup := &ir.DAG{Name: "cleanup", SourceFile: parent}
-	require.NoError(t, a.checkNewRunOfDefinition(t.Context(), cleanup, cleanup, "run-2"))
+	require.NoError(t, a.checkNewRunAfter(t.Context(), cleanup, cleanup, "run-2"))
 	require.NoError(t, a.checkNewRunPreview(t.Context(), cleanup, "run-2"))
 }
 

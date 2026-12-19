@@ -153,7 +153,7 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 	if err := a.ensureDAGRunIDUnique(ctx, plan.editedDAG, plan.newDAGRunID); err != nil {
 		return nil, err
 	}
-	if err := a.checkNewRunOfDefinition(ctx, plan.editedDAG, plan.sourceDAG, plan.newDAGRunID); err != nil {
+	if err := a.checkNewRunAfter(ctx, plan.editedDAG, plan.sourceDAG, plan.newDAGRunID); err != nil {
 		return nil, err
 	}
 

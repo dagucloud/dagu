@@ -44,15 +44,11 @@ func (a *API) PreviewStepRetry(ctx context.Context, request api.RetryDAGRunReque
 	return result.preview, err
 }
 
-// checkNewRunPreview is checkNewRunOfDefinition for a retry preview of the
-// run whose saved DAG is snapshot. It observes service status without
-// performing the regular service check's stale-run repair.
+// checkNewRunPreview is checkNewRunAfter for a retry preview of the run whose
+// saved DAG is snapshot. It observes service status without performing the
+// regular service check's stale-run repair.
 func (a *API) checkNewRunPreview(ctx context.Context, snapshot *ir.DAG, runID string) error {
-	dag := snapshot
-	if current := a.runDefinition(ctx, snapshot); current != nil {
-		dag = current
-	}
-	if err := a.dagRunMgr.CheckNewRunReadOnly(ctx, dag, runID); err != nil {
+	if err := a.dagRunMgr.CheckNewRunReadOnly(ctx, a.definitionAfter(ctx, snapshot, snapshot), runID); err != nil {
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}
 	}
 	return nil

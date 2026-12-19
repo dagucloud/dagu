@@ -115,40 +115,42 @@ func (a *API) checkNewRun(ctx context.Context, dag *ir.DAG, dagRunID string) err
 	return nil
 }
 
-// checkNewRunOfDefinition is checkNewRun for dag, a DAG from a run snapshot
-// or a request. A dag that itself sets disabled: true, as an edited one may,
-// is refused. Otherwise the current definition decides, as the scheduler
-// follows it. With source, the DAG saved with the run that the new run
-// follows, that is the one runDefinition reads; without, the stored DAG
-// named after dag. dag decides when there is no such definition.
-func (a *API) checkNewRunOfDefinition(ctx context.Context, dag, source *ir.DAG, dagRunID string) error {
-	if !dag.Disabled {
-		if source != nil {
-			if current := a.runDefinition(ctx, source); current != nil {
-				dag = current
-			}
-		} else if a.dagRepository != nil {
-			if current, err := a.dagRepository.GetMetadata(ctx, dag.Name); err == nil {
-				dag = current
-			}
+// checkNewRunFromSpec is checkNewRun for dag, a definition sent in a request.
+// A definition that sets disabled: true is refused. Otherwise the stored DAG
+// of its name decides, as the scheduler follows it, or dag when there is
+// none.
+func (a *API) checkNewRunFromSpec(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	if !dag.Disabled && a.dagRepository != nil {
+		if current, err := a.dagRepository.GetMetadata(ctx, dag.Name); err == nil {
+			dag = current
 		}
 	}
 	return a.checkNewRun(ctx, dag, dagRunID)
 }
 
-// runDefinition returns the current definition of the DAG of snapshot, the
-// DAG saved with a run, as the scheduler reads it: the file the run came
-// from, or that file's document of a local DAG. It returns nil when the run
-// records no file or the file does not load.
-func (a *API) runDefinition(ctx context.Context, snapshot *ir.DAG) *ir.DAG {
-	current, err := spec.LoadRunMetadata(ctx, snapshot,
+// checkNewRunAfter is checkNewRun for dag, the DAG of a new run that follows
+// the run whose saved DAG is prior.
+func (a *API) checkNewRunAfter(ctx context.Context, dag, prior *ir.DAG, dagRunID string) error {
+	return a.checkNewRun(ctx, a.definitionAfter(ctx, dag, prior), dagRunID)
+}
+
+// definitionAfter returns the definition that decides whether dag, the DAG of
+// a new run that follows the run whose saved DAG is prior, may start. A dag
+// that sets disabled: true, as an edited one may, decides. Otherwise the
+// current definition of prior's DAG decides, as the scheduler reads it, or
+// dag when that does not load.
+func (a *API) definitionAfter(ctx context.Context, dag, prior *ir.DAG) *ir.DAG {
+	if dag.Disabled {
+		return dag
+	}
+	current, err := spec.LoadRunMetadata(ctx, prior,
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
 	)
 	if err != nil {
-		return nil
+		return dag
 	}
 	return current
 }
