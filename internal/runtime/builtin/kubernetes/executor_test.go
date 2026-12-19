@@ -8,11 +8,15 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 type stubJobClient struct {
@@ -306,6 +310,57 @@ func TestKubernetesExecutorPodSchedulingFailureRespectsCleanupPolicy(t *testing.
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "pod scheduling failed")
 			assert.Equal(t, tt.wantDelete, deleteCalled)
+		})
+	}
+}
+
+// A relative with.kubeconfig names a file under the step working directory.
+// An empty value keeps default discovery.
+func TestNewKubernetesKubeconfigPath(t *testing.T) {
+	workDir := t.TempDir()
+	kubeconfigPath := filepath.Join(workDir, "kube", "config")
+	require.NoError(t, os.MkdirAll(filepath.Dir(kubeconfigPath), 0o750))
+
+	apiCfg := clientcmdapi.NewConfig()
+	apiCfg.Clusters["test-cluster"] = &clientcmdapi.Cluster{Server: "https://k8s.example.com:6443"}
+	apiCfg.Contexts["test-ctx"] = &clientcmdapi.Context{Cluster: "test-cluster"}
+	apiCfg.CurrentContext = "test-ctx"
+	require.NoError(t, clientcmd.WriteToFile(*apiCfg, kubeconfigPath))
+
+	dag := &ir.DAG{Name: "k8s-test", WorkingDir: workDir, WorkingDirExplicit: true}
+
+	tests := []struct {
+		name       string
+		kubeconfig string
+		want       string
+	}{
+		{"Relative", filepath.Join("kube", "config"), kubeconfigPath},
+		{"Absolute", kubeconfigPath, kubeconfigPath},
+		{"Empty", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			step := ir.Step{
+				Name: "run-in-k8s",
+				ExecutorConfig: ir.ExecutorConfig{
+					Type:   "kubernetes",
+					Config: map[string]any{"image": "busybox", "kubeconfig": tt.kubeconfig},
+				},
+			}
+			ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+			ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+			exec, err := newKubernetes(ctx, step)
+			require.NoError(t, err)
+			cfg := exec.(*kubernetesExecutor).cfg
+			assert.Equal(t, tt.want, cfg.Kubeconfig)
+			if tt.want == "" {
+				return
+			}
+
+			restCfg, err := buildRESTConfig(cfg)
+			require.NoError(t, err)
+			assert.Equal(t, "https://k8s.example.com:6443", restCfg.Host)
 		})
 	}
 }
