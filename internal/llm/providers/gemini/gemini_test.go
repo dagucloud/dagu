@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -815,4 +817,41 @@ func TestStreamResponse_PromptBlocked(t *testing.T) {
 	assert.False(t, llm.IsRetryable(got[0].Error))
 	require.NotNil(t, got[0].Usage)
 	assert.Equal(t, 12, got[0].Usage.PromptTokens)
+}
+
+// Integers beyond float64 precision, such as record IDs, must survive both
+// reading a tool call and sending it back in the history.
+func TestToolCallArguments_PreserveLargeIntegers(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_order","args":{"order_id":1234567890123456789}}}]},"finishReason":"STOP"}]}`)
+	}))
+	defer server.Close()
+
+	provider, err := New(llm.Config{APIKey: "test-key", BaseURL: server.URL})
+	require.NoError(t, err)
+
+	req := &llm.ChatRequest{
+		Model:    "gemini-2.5-flash",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "look up the order"}},
+	}
+	resp, err := provider.Chat(context.Background(), req)
+	require.NoError(t, err)
+	require.Len(t, resp.ToolCalls, 1)
+	assert.Equal(t, `{"order_id":1234567890123456789}`, resp.ToolCalls[0].Function.Arguments)
+
+	// Without ProviderState, the history is rebuilt from the tool calls.
+	req.Messages = append(req.Messages,
+		llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{
+			ID: "call_0", Type: "function",
+			Function: llm.ToolCallFunction{Name: "get_order", Arguments: `{"order_id":9007199254740993}`},
+		}}},
+		llm.Message{Role: llm.RoleTool, ToolCallID: "call_0", Content: "shipped"},
+	)
+	concrete, ok := provider.(*Provider)
+	require.True(t, ok)
+	body, err := concrete.buildRequestBody(req)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"order_id":9007199254740993`)
 }

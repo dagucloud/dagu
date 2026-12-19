@@ -261,10 +261,10 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 				}
 				for _, tc := range m.ToolCalls {
 					// Parse arguments from JSON string
-					var args map[string]any
+					var args map[string]json.RawMessage
 					if tc.Function.Arguments != "" {
 						if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
-							args = map[string]any{}
+							args = map[string]json.RawMessage{}
 						}
 					}
 					parts = append(parts, part{
@@ -598,8 +598,8 @@ type inlineData struct {
 
 // Function calling types
 type functionCallPart struct {
-	Name string         `json:"name"`
-	Args map[string]any `json:"args"`
+	Name string                     `json:"name"`
+	Args map[string]json.RawMessage `json:"args"`
 }
 
 type functionResponsePart struct {

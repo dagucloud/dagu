@@ -301,10 +301,10 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message
 				}
 				for _, tc := range m.ToolCalls {
 					// Parse arguments from JSON string
-					var input map[string]any
+					var input map[string]json.RawMessage
 					if tc.Function.Arguments != "" {
 						if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
-							input = map[string]any{}
+							input = map[string]json.RawMessage{}
 						}
 					}
 					contentBlocks = append(contentBlocks, map[string]any{
@@ -643,11 +643,11 @@ type outputConfig struct {
 }
 
 type contentBlock struct {
-	Type  string         `json:"type"`
-	Text  string         `json:"text,omitempty"`
-	ID    string         `json:"id,omitempty"`    // For tool_use blocks
-	Name  string         `json:"name,omitempty"`  // For tool_use blocks
-	Input map[string]any `json:"input,omitempty"` // For tool_use blocks
+	Type  string                     `json:"type"`
+	Text  string                     `json:"text,omitempty"`
+	ID    string                     `json:"id,omitempty"`    // For tool_use blocks
+	Name  string                     `json:"name,omitempty"`  // For tool_use blocks
+	Input map[string]json.RawMessage `json:"input,omitempty"` // For tool_use blocks
 }
 
 type messagesResponse struct {
