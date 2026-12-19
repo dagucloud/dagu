@@ -59,7 +59,10 @@ func Validate(pattern string) error {
 		}
 		return nil
 	}
-	if _, err := netip.ParseAddr(p); err == nil {
+	if addr, err := netip.ParseAddr(p); err == nil {
+		if addr.Zone() != "" {
+			return fmt.Errorf("host pattern %q must not include an IPv6 zone", pattern)
+		}
 		return nil
 	}
 	if strings.ContainsAny(p, "/:?#@") {
@@ -86,11 +89,12 @@ func Match(host, pattern string) bool {
 	}
 	if domain, wildcard := strings.CutPrefix(pattern, WildcardPrefix); wildcard {
 		prefix, ok := strings.CutSuffix(host, "."+domain)
-		return domain != "" && ok && len(prefix) > 0 && prefix[len(prefix)-1] != '.'
+		return domain != "" && ok && len(prefix) > 0 &&
+			prefix[0] != '.' && prefix[len(prefix)-1] != '.' && !strings.Contains(prefix, "..")
 	}
 	if hostAddr, err := netip.ParseAddr(host); err == nil {
 		patternAddr, err := netip.ParseAddr(pattern)
-		return err == nil && hostAddr.Unmap() == patternAddr.Unmap()
+		return err == nil && hostAddr.WithZone("").Unmap() == patternAddr.WithZone("").Unmap()
 	}
 	return host == pattern
 }
