@@ -1486,8 +1486,8 @@ func TestQueueProcessor_DisabledDAGQueuedRunsAreAborted(t *testing.T) {
 			dagName := "disabled-" + trigger.String() + "-dag"
 			f := newQueueFixture(t).
 				withDAG(dagName, 1).
-				withProcessor(config.Queues{}, WithIsDisabled(func(_ context.Context, status *ir.DAGRunStatus, _ *ir.DAG) bool {
-					return status.Name == dagName
+				withProcessor(config.Queues{}, WithIsDisabled(func(_ context.Context, snapshot *ir.DAG) bool {
+					return snapshot.Name == dagName
 				})).
 				simulateQueue(1, false)
 
@@ -1524,7 +1524,7 @@ func TestQueueProcessor_DisabledDAGResumeStarts(t *testing.T) {
 	dagName := "disabled-resume-dag"
 	f := newQueueFixture(t).
 		withDAG(dagName, 1).
-		withProcessor(config.Queues{}, WithIsDisabled(func(context.Context, *ir.DAGRunStatus, *ir.DAG) bool {
+		withProcessor(config.Queues{}, WithIsDisabled(func(context.Context, *ir.DAG) bool {
 			return true
 		})).
 		simulateQueue(1, false).

@@ -84,10 +84,17 @@ func (s *RetryScanner) held(ctx context.Context, status *ir.DAGRunStatus, dag *i
 }
 
 // heldDisabled reports whether a due retry must wait because the DAG of the
-// run is disabled, a backfill run's too. Only a due retry asks, since the
-// answer reads the DAG's current definition.
+// run is disabled, a backfill run's too. dag is the DAG saved with the run,
+// read here when nil. Only a due retry asks, since the answer reads the
+// DAG's current definition.
 func (s *RetryScanner) heldDisabled(ctx context.Context, status *ir.DAGRunStatus, dag *ir.DAG) bool {
-	if s.isDisabled == nil || !s.isDisabled(ctx, status, dag) {
+	if s.isDisabled == nil {
+		return false
+	}
+	if dag == nil {
+		dag = s.savedDAG(ctx, status)
+	}
+	if !s.isDisabled(ctx, dag) {
 		return false
 	}
 	logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -96,6 +103,20 @@ func (s *RetryScanner) heldDisabled(ctx context.Context, status *ir.DAGRunStatus
 		slog.String("skip_reason", "dag_disabled"),
 	)
 	return true
+}
+
+// savedDAG returns the DAG saved with the run of status, or nil when it
+// cannot be read.
+func (s *RetryScanner) savedDAG(ctx context.Context, status *ir.DAGRunStatus) *ir.DAG {
+	attempt, err := s.dagRunRepository.FindAttempt(ctx, status.DAGRun())
+	if err != nil {
+		return nil
+	}
+	dag, err := attempt.ReadDAG(ctx)
+	if err != nil {
+		return nil
+	}
+	return dag
 }
 
 func (s *RetryScanner) Start(ctx context.Context) {

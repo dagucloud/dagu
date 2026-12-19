@@ -5,10 +5,11 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 func isSchedulerManagedTriggerType(triggerType ir.TriggerType) bool {
@@ -66,21 +67,32 @@ func isFlagSuspended(ctx context.Context, isSuspended IsSuspendedFunc, name stri
 }
 
 // IsDisabledFunc reports whether the DAG of a run sets disabled: true in its
-// current definition, which the scheduler follows rather than the snapshot
-// saved with the run. The snapshot decides once that definition is gone or
-// cannot be read.
-type IsDisabledFunc func(ctx context.Context, status *ir.DAGRunStatus, snapshot *ir.DAG) bool
+// current definition, which the scheduler follows rather than snapshot, the
+// DAG saved with the run. The current definition is the one in the file the
+// run came from. The snapshot decides when the run records no file, or once
+// the file is gone or cannot be read.
+type IsDisabledFunc func(ctx context.Context, snapshot *ir.DAG) bool
 
-// newDisabledChecker reads the current definition of a run's DAG from
-// dagRepository, by the definition identity its suspend flag goes by.
-func newDisabledChecker(dagRepository *persis.DAGRepository) IsDisabledFunc {
-	return func(ctx context.Context, status *ir.DAGRunStatus, snapshot *ir.DAG) bool {
-		if id := suspendFlagName(status, snapshot, ""); id != "" && dagRepository != nil {
-			if current, err := dagRepository.GetMetadata(ctx, id); err == nil {
-				return current.Disabled
-			}
+// newDisabledChecker builds the file of a run's DAG with loadOptions, which
+// give the base configs of the scheduler's project. A run of a local DAG
+// reads its own document of the file.
+func newDisabledChecker(loadOptions []spec.LoadOption) IsDisabledFunc {
+	loadOptions = append(slices.Clone(loadOptions), spec.OnlyMetadata(), spec.SkipSchemaValidation())
+	return func(ctx context.Context, snapshot *ir.DAG) bool {
+		if snapshot == nil {
+			return false
 		}
-		return snapshot != nil && snapshot.Disabled
+		if snapshot.SourceFile == "" {
+			return snapshot.Disabled
+		}
+		current, err := spec.Load(ctx, snapshot.SourceFile, loadOptions...)
+		if err != nil {
+			return snapshot.Disabled
+		}
+		if local, ok := current.LocalDAGs[snapshot.Name]; ok {
+			return local.Disabled
+		}
+		return current.Disabled
 	}
 }
 

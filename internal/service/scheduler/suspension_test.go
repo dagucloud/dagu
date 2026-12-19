@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,36 +28,47 @@ func TestIsSuspendedDAGDisabled(t *testing.T) {
 	}
 }
 
-// A run's DAG is disabled as its current definition says, which the run's
-// definition ID finds whatever the DAG is named. The snapshot saved with the
-// run decides only once that definition is gone.
+// A run's DAG is disabled as the current definition in the file the run came
+// from says, with the base configs the checker is given. A local DAG that a
+// dag.enqueue step queued reads its own document of that file, which is never
+// disabled by itself, even when a disabled DAG file goes by its name. The
+// snapshot saved with the run decides when it records no file or the file is
+// gone.
 func TestDisabledChecker(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	for file, content := range map[string]string{
-		"off.yaml": "name: renamed\ndisabled: true\nsteps:\n  - run: echo hi\n",
-		"on.yaml":  "name: on\nsteps:\n  - run: echo hi\n",
-	} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600))
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
 	}
-	isDisabled := newDisabledChecker(testutil.NewFileDAGRepository(dir))
-	enabled, disabled := &ir.DAG{Name: "snapshot"}, &ir.DAG{Name: "snapshot", Disabled: true}
+	off := write("off.yaml", "name: renamed\ndisabled: true\nsteps:\n  - run: echo hi\n")
+	on := write("on.yaml", "steps:\n  - run: echo hi\n")
+	parent := write("parent.yaml", "steps:\n  - run: echo hi\n---\nname: off\nsteps:\n  - run: echo local\n")
+	parentOff := write("parent-off.yaml", "disabled: true\nsteps:\n  - run: echo hi\n---\nname: cleanup\nsteps:\n  - run: echo local\n")
+	base := write("base.yaml", "disabled: true\n")
+	gone := filepath.Join(dir, "gone.yaml")
+	isDisabled := newDisabledChecker(nil)
+	underDisabledBase := newDisabledChecker([]spec.LoadOption{spec.WithBaseConfig(base)})
 
 	for _, tc := range []struct {
-		name         string
-		definitionID string
-		snapshot     *ir.DAG
-		want         bool
+		name     string
+		check    IsDisabledFunc
+		snapshot *ir.DAG
+		want     bool
 	}{
-		{name: "CurrentDisabled", definitionID: "off", snapshot: enabled, want: true},
-		{name: "CurrentEnabled", definitionID: "on", snapshot: disabled},
-		{name: "GoneSnapshotDisabled", definitionID: "gone", snapshot: disabled, want: true},
-		{name: "GoneSnapshotEnabled", definitionID: "gone", snapshot: enabled},
+		{name: "CurrentDisabled", check: isDisabled, snapshot: &ir.DAG{Name: "off", SourceFile: off}, want: true},
+		{name: "CurrentEnabled", check: isDisabled, snapshot: &ir.DAG{Name: "on", SourceFile: on, Disabled: true}},
+		{name: "BaseConfigDisabled", check: underDisabledBase, snapshot: &ir.DAG{Name: "on", SourceFile: on}, want: true},
+		{name: "LocalDAGOfDisabledName", check: isDisabled, snapshot: &ir.DAG{Name: "off", SourceFile: parent}},
+		{name: "LocalDAGOfDisabledFile", check: isDisabled, snapshot: &ir.DAG{Name: "cleanup", SourceFile: parentOff}},
+		{name: "GoneSnapshotDisabled", check: isDisabled, snapshot: &ir.DAG{Name: "gone", SourceFile: gone, Disabled: true}, want: true},
+		{name: "GoneSnapshotEnabled", check: isDisabled, snapshot: &ir.DAG{Name: "gone", SourceFile: gone}},
+		{name: "NoFileSnapshotDisabled", check: isDisabled, snapshot: &ir.DAG{Name: "inline", Disabled: true}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status := &ir.DAGRunStatus{Name: "snapshot", DefinitionID: tc.definitionID}
-			assert.Equal(t, tc.want, isDisabled(t.Context(), status, tc.snapshot))
+			assert.Equal(t, tc.want, tc.check(t.Context(), tc.snapshot))
 		})
 	}
 }
