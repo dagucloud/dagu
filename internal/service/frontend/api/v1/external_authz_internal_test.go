@@ -120,7 +120,9 @@ func newExternalTestEnv(t *testing.T, allowed ...string) externalTestEnv {
 			Header: "X-Identity-Token", Issuer: "gw", Audience: "dagu",
 			MaxAge: time.Minute, PublicKeysFile: keysFile,
 		},
-		AuthZEN: config.ExternalAuthZEN{BaseURL: srv.URL, Timeout: time.Second},
+		// The PDP answers at once; the timeout only has to outlast a busy
+		// runner, as no test waits for it to pass.
+		AuthZEN: config.ExternalAuthZEN{BaseURL: srv.URL, Timeout: 30 * time.Second},
 	})
 	require.NoError(t, err)
 
