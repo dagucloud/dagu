@@ -90,6 +90,42 @@ func TestTopicWatchSharesTopicWithStream(t *testing.T) {
 	})
 }
 
+// A topic that a failed fetch for a stream held back keeps its refetch
+// interval once only a watch holds it.
+func TestTopicWatchOutlivesFailedStream(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		defer mux.Shutdown()
+		mux.RegisterFetcher(TopicTypeDAGRun, func(context.Context, string) (any, error) {
+			return nil, errors.New("unreadable")
+		})
+		mux.SetRefreshMode(TopicTypeDAGRun, TopicRefreshModePolling)
+		w, err := mux.WatchTopic("", "dagrun:etl/run-1")
+		require.NoError(t, err)
+		defer w.Close()
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"dagrun:etl/run-1"}, 0)
+		require.NoError(t, err)
+		synctest.Wait()
+		mux.removeSession(result.session)
+
+		const intervals = 10
+		window := time.After(intervals * defaultBaseInterval)
+		refetches := 0
+	count:
+		for refetches <= intervals {
+			select {
+			case <-w.Refetched():
+				refetches++
+			case <-window:
+				break count
+			}
+		}
+		assert.LessOrEqual(t, refetches, intervals, "at most one refetch per interval")
+	})
+}
+
 // A watch holds its topic as a subscription does: the watch of the topic's
 // project runs while the watch is open, and the topic retires once it
 // closes.

@@ -2112,6 +2112,9 @@ func (t *multiplexTopic) poll(forcePublish bool, batch *persis.DAGRunListReadBat
 		return
 	}
 	if successCount == 0 {
+		// Only watches hold the topic, so no failed fetch holds it back.
+		t.backoffUntil = time.Time{}
+		t.errorBackoff.Reset()
 		return
 	}
 
