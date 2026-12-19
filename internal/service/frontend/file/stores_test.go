@@ -18,7 +18,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -538,32 +537,33 @@ func defaultSettings(t *testing.T, cfg *config.Config, server *persisfile.Server
 	return settings
 }
 
-// Servers that start together each provision the configured accounts once,
-// and each accepts every key, including ones another server stored.
-func TestNewBuiltinAuthProvisionsInitialServiceAccounts(t *testing.T) {
+// Servers that start together with the same service accounts each accept
+// every key, including the ones another server stored, and store each account
+// once.
+func TestNewBuiltinAuthAppliesConfiguredServiceAccounts(t *testing.T) {
 	t.Parallel()
 	cfg := storesTestConfig(t.TempDir(), config.InitialAdmin{})
-	var keys []string
-	for _, name := range []string{"orqlet-a2a", "orqlet-mcp"} {
-		raw := make([]byte, 32)
-		_, err := rand.Read(raw)
-		require.NoError(t, err)
-		key := "dagu_" + stringutil.Base58Encode(raw)
-		keys = append(keys, key)
-		cfg.Server.Auth.Builtin.InitialServiceAccounts = append(cfg.Server.Auth.Builtin.InitialServiceAccounts, config.InitialServiceAccount{
+	keys := []string{"dagu_" + rand.Text() + rand.Text(), "dagu_" + rand.Text() + rand.Text()}
+	for i, name := range []string{"orqlet-a2a", "orqlet-mcp"} {
+		cfg.Server.Auth.Builtin.ServiceAccounts = append(cfg.Server.Auth.Builtin.ServiceAccounts, config.ServiceAccount{
 			Name:            name,
 			Role:            authmodel.RoleOperator,
-			WorkspaceAccess: authmodel.AllWorkspaceAccess(),
 			AllowedSurfaces: []authmodel.APIKeySurface{authmodel.APIKeySurfaceA2A},
-			APIKey:          key,
+			APIKey:          keys[i],
 		})
 	}
 
-	results := make([]builtinAuth, 3)
-	errs := make([]error, len(results))
+	servers := make([]*persisfile.ServerStores, 3)
+	settings := make([]*persisfile.ProjectSettings, len(servers))
+	for i := range servers {
+		servers[i] = persisfile.NewServerStores(cfg)
+		settings[i] = defaultSettings(t, cfg, servers[i])
+	}
+	results := make([]builtinAuth, len(servers))
+	errs := make([]error, len(servers))
 	var wg sync.WaitGroup
-	for i := range results {
-		wg.Go(func() { results[i], errs[i] = newTestBuiltinAuth(t, cfg) })
+	for i := range servers {
+		wg.Go(func() { results[i], errs[i] = newBuiltinAuth(t.Context(), cfg, servers[i], settings[i]) })
 	}
 	wg.Wait()
 

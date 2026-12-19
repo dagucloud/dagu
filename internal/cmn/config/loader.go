@@ -289,9 +289,9 @@ func (l *ConfigLoader) loadSecretFiles(def *Definition) error {
 				secrets = append(secrets, newSecretFile("auth.builtin.initial_admin.password", admin.PasswordFile, &admin.Password))
 			}
 			if auth.Builtin != nil {
-				for i := range auth.Builtin.InitialServiceAccounts {
-					entry := &auth.Builtin.InitialServiceAccounts[i]
-					secrets = append(secrets, newSecretFile(fmt.Sprintf("auth.builtin.initial_service_accounts[%d].api_key", i), entry.APIKeyFile, &entry.APIKey))
+				for i := range auth.Builtin.ServiceAccounts {
+					entry := &auth.Builtin.ServiceAccounts[i]
+					secrets = append(secrets, newSecretFile(fmt.Sprintf("auth.builtin.service_accounts[%d].api_key", i), entry.APIKeyFile, &entry.APIKey))
 				}
 			}
 		}
@@ -1554,19 +1554,19 @@ func (l *ConfigLoader) loadBuiltinAuth(cfg *Config, auth *AuthDef) {
 		cfg.Server.Auth.Builtin.InitialAdmin.Password = auth.Builtin.InitialAdmin.Password
 	}
 
-	cfg.Server.Auth.Builtin.InitialServiceAccounts = initialServiceAccounts(auth.Builtin.InitialServiceAccounts)
+	cfg.Server.Auth.Builtin.ServiceAccounts = serviceAccounts(auth.Builtin.ServiceAccounts)
 }
 
-func initialServiceAccounts(defs []InitialServiceAccountDef) []InitialServiceAccount {
+func serviceAccounts(defs []ServiceAccountDef) []ServiceAccount {
 	if len(defs) == 0 {
 		return nil
 	}
-	accounts := make([]InitialServiceAccount, len(defs))
+	accounts := make([]ServiceAccount, len(defs))
 	for i, def := range defs {
-		accounts[i] = InitialServiceAccount{
+		accounts[i] = ServiceAccount{
 			Name:            def.Name,
+			Description:     def.Description,
 			Role:            authmodel.Role(def.Role),
-			WorkspaceAccess: workspaceAccess(def.WorkspaceAccess),
 			AllowedSurfaces: make([]authmodel.APIKeySurface, len(def.AllowedSurfaces)),
 			APIKey:          def.APIKey,
 		}
@@ -1575,17 +1575,6 @@ func initialServiceAccounts(defs []InitialServiceAccountDef) []InitialServiceAcc
 		}
 	}
 	return accounts
-}
-
-func workspaceAccess(def *WorkspaceAccessDef) *authmodel.WorkspaceAccess {
-	if def == nil {
-		return nil
-	}
-	access := &authmodel.WorkspaceAccess{All: def.All}
-	for _, grant := range def.Grants {
-		access.Grants = append(access.Grants, authmodel.WorkspaceGrant{Workspace: grant.Workspace, Role: authmodel.Role(grant.Role)})
-	}
-	return access
 }
 
 const (

@@ -845,59 +845,36 @@
         "initial_admin": {
           "$ref": "#/definitions/InitialAdminDef"
         },
-        "initial_service_accounts": {
+        "service_accounts": {
           "type": "array",
-          "description": "Service accounts created on start when missing, each with its first API key read from a file. An account that exists is left as it is.",
+          "description": "Service accounts that the configuration manages. Each start creates, changes, and deletes accounts to match the list. The UI and API can only disable and enable these accounts.",
           "items": {
-            "$ref": "#/definitions/InitialServiceAccountDef"
+            "$ref": "#/definitions/ServiceAccountDef"
           }
         }
       }
     },
-    "InitialServiceAccountDef": {
+    "ServiceAccountDef": {
       "type": "object",
-      "description": "Service account created on start when missing, with the API key in api_key_file as its first key.",
+      "description": "Service account with the API key in api_key_file as its only key. Its role applies to every workspace and project.",
       "additionalProperties": false,
-      "required": ["name", "role", "workspace_access", "allowed_surfaces", "api_key_file"],
+      "required": ["name", "role", "allowed_surfaces", "api_key_file"],
       "properties": {
         "name": {
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "description": "Name of the service account and of its first key. Names are unique ignoring case."
+          "description": "Name of the service account and of its key. Names are unique ignoring case."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Purpose of the service account."
         },
         "role": {
           "type": "string",
           "enum": ["admin", "manager", "developer", "operator", "viewer"],
-          "description": "Role of the service account."
-        },
-        "workspace_access": {
-          "type": "object",
-          "description": "Workspaces the account can access: all, or grants with a viewer role.",
-          "additionalProperties": false,
-          "properties": {
-            "all": {
-              "type": "boolean"
-            },
-            "grants": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["workspace", "role"],
-                "properties": {
-                  "workspace": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "role": {
-                    "type": "string",
-                    "enum": ["admin", "manager", "developer", "operator", "viewer"]
-                  }
-                }
-              }
-            }
-          }
+          "description": "Role of the service account in every workspace and project."
         },
         "allowed_surfaces": {
           "type": "array",
@@ -911,7 +888,7 @@
         "api_key_file": {
           "type": "string",
           "minLength": 1,
-          "description": "File holding the complete key: dagu_ and the Bitcoin base58 of 32 random bytes. It is read at startup like the other secret files."
+          "description": "File holding the complete key: dagu_ followed by 32 to 67 of A-Z, a-z, 0-9, '-', and '_', such as the output of: echo \"dagu_$(openssl rand -hex 32)\". It is read at startup like the other secret files. A new key replaces the old one on the next start."
         }
       }
     },

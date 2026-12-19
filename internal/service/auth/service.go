@@ -855,6 +855,7 @@ type UpdateAPIKeyInput struct {
 // UpdateAPIKey updates an existing API key. A change to the access or
 // service account name of a key whose account holds other keys returns
 // auth.ErrServiceAccountHasOtherKeys, since it would change those keys too.
+// A key of a managed account returns auth.ErrServiceAccountManaged.
 func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKeyInput) (*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
@@ -880,6 +881,9 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	if stored.AttributionClass == auth.APIKeyAttributionServiceAccount {
 		if account, err = s.serviceAccountStore.GetByID(ctx, stored.ServiceAccountID); err != nil {
 			return nil, err
+		}
+		if account.ManagedBy != "" {
+			return nil, auth.ErrServiceAccountManaged
 		}
 		applyServiceAccount(apiKey, account)
 	}
@@ -964,10 +968,26 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	return apiKey, nil
 }
 
-// DeleteAPIKey deletes an API key by ID.
+// DeleteAPIKey deletes an API key by ID. A key of a managed account returns
+// auth.ErrServiceAccountManaged.
 func (s *Service) DeleteAPIKey(ctx context.Context, id string) error {
 	if s.apiKeyStore == nil {
 		return ErrAPIKeyNotConfigured
+	}
+	key, err := s.apiKeyStore.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if key = auth.NormalizeAPIKeyMetadata(key); key.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		// A key whose account is missing has no manager.
+		account, err := s.serviceAccountStore.GetByID(ctx, key.ServiceAccountID)
+		switch {
+		case errors.Is(err, auth.ErrServiceAccountNotFound):
+		case err != nil:
+			return err
+		case account.ManagedBy != "":
+			return auth.ErrServiceAccountManaged
+		}
 	}
 	return s.apiKeyStore.Delete(ctx, id)
 }

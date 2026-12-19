@@ -91,6 +91,9 @@ type APIKey struct {
 	// enabled, the key's access under its owner's (see OwnerCappedAccess).
 	// Reads of keys fill it in; it is never stored.
 	EffectiveAccess *APIKeyAccess `json:"-"`
+	// ServiceAccountManagedBy is, on a service-account key, its account's
+	// ManagedBy. Reads of keys fill it in; it is never stored.
+	ServiceAccountManagedBy ServiceAccountManager `json:"-"`
 }
 
 // NewAPIKey creates an APIKey with a new UUID and sets CreatedAt and UpdatedAt to the current UTC time.

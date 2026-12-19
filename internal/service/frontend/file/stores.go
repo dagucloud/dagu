@@ -564,10 +564,8 @@ func newBuiltinAuth(
 		return builtinAuth{}, fmt.Errorf("failed to sync the service accounts of API keys: %w", err)
 	}
 
-	if accounts := cfg.Server.Auth.Builtin.InitialServiceAccounts; len(accounts) > 0 {
-		if err := provisionInitialServiceAccounts(ctx, authSvc, apiKeyStore, server, accounts); err != nil {
-			return builtinAuth{}, err
-		}
+	if err := applyConfiguredServiceAccounts(ctx, authSvc, apiKeyStore, server, cfg.Server.Auth.Builtin.ServiceAccounts); err != nil {
+		return builtinAuth{}, err
 	}
 
 	count, err := authSvc.CountUsers(ctx)
@@ -615,28 +613,32 @@ func newBuiltinAuth(
 	return builtinAuth{service: authSvc, userStore: userStore, apiKeyStore: apiKeyStore, setupRequired: setupRequired, boundUser: boundUser}, nil
 }
 
-// provisionInitialServiceAccounts creates the configured service accounts
-// that are missing, then reloads keys, which another server may have
-// provisioned while this one waited for the lock.
-func provisionInitialServiceAccounts(
+// applyConfiguredServiceAccounts makes the service accounts that the
+// configuration manages match it. With entries, it then reloads the keys,
+// since another server may have stored theirs while this one waited for the
+// lock.
+func applyConfiguredServiceAccounts(
 	ctx context.Context,
 	authSvc *authservice.Service,
 	keys *store.APIKeyStore,
 	server *persisfile.ServerStores,
-	configured []config.InitialServiceAccount,
+	configured []config.ServiceAccount,
 ) error {
-	accounts := make([]authservice.InitialServiceAccount, len(configured))
+	accounts := make([]authservice.ConfiguredServiceAccount, len(configured))
 	for i, account := range configured {
-		accounts[i] = authservice.InitialServiceAccount{
+		accounts[i] = authservice.ConfiguredServiceAccount{
 			Name:            account.Name,
+			Description:     account.Description,
 			Role:            account.Role,
-			WorkspaceAccess: account.WorkspaceAccess,
 			AllowedSurfaces: account.AllowedSurfaces,
 			Key:             account.APIKey,
 		}
 	}
-	if err := authSvc.ProvisionInitialServiceAccounts(ctx, server.InitialServiceAccountLock(), accounts); err != nil {
-		return fmt.Errorf("failed to provision auth.builtin.initial_service_accounts: %w", err)
+	if err := authSvc.ApplyConfiguredServiceAccounts(ctx, server.ConfiguredServiceAccountLock(), accounts); err != nil {
+		return fmt.Errorf("failed to apply auth.builtin.service_accounts: %w", err)
+	}
+	if len(accounts) == 0 {
+		return nil
 	}
 	if err := keys.Reindex(ctx); err != nil {
 		return fmt.Errorf("failed to reload the API keys: %w", err)

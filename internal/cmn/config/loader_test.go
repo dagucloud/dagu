@@ -3954,49 +3954,43 @@ func TestParseWorkerLabelsStringSlice(t *testing.T) {
 	require.Equal(t, map[string]string{"gpu": "", "zone": "a"}, ParseWorkerLabels([]string{" gpu ", "zone=b", "", "zone=a"}))
 }
 
-func TestLoad_AuthBuiltinInitialServiceAccounts(t *testing.T) {
+func TestLoad_AuthBuiltinServiceAccounts(t *testing.T) {
 	const head = `
 auth:
   mode: "builtin"
   builtin:
     token:
       secret: "jwt-signing-secret"
-    initial_service_accounts:
+    service_accounts:
 `
 	t.Run("FromYAML", func(t *testing.T) {
 		cfg := loadFromYAML(t, head+fmt.Sprintf(`
       - name: orqlet-a2a
+        description: Orqlet A2A client
         role: operator
-        workspace_access:
-          all: true
         allowed_surfaces: [a2a]
         api_key_file: %s
       - name: orqlet-mcp
         role: viewer
-        workspace_access:
-          grants:
-            - workspace: ops
-              role: operator
         allowed_surfaces: [mcp, rest_api]
         api_key_file: %s
 `, writeSecretFile(t, "dagu_a2a\n"), writeSecretFile(t, "dagu_mcp")))
-		assert.Equal(t, []InitialServiceAccount{
+		assert.Equal(t, []ServiceAccount{
 			{
-				Name: "orqlet-a2a", Role: auth.RoleOperator, WorkspaceAccess: &auth.WorkspaceAccess{All: true},
+				Name: "orqlet-a2a", Description: "Orqlet A2A client", Role: auth.RoleOperator,
 				AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceA2A},
 				APIKey:          "dagu_a2a",
 			},
 			{
 				Name: "orqlet-mcp", Role: auth.RoleViewer,
-				WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleOperator}}},
 				AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceMCP, auth.APIKeySurfaceREST},
 				APIKey:          "dagu_mcp",
 			},
-		}, cfg.Server.Auth.Builtin.InitialServiceAccounts)
+		}, cfg.Server.Auth.Builtin.ServiceAccounts)
 	})
 
 	t.Run("RequiresKeyFile", func(t *testing.T) {
 		err := loadWithErrorFromYAML(t, head+"      - name: orqlet-a2a\n")
-		require.ErrorContains(t, err, "auth.builtin.initial_service_accounts[0].api_key_file is required")
+		require.ErrorContains(t, err, "auth.builtin.service_accounts[0].api_key_file is required")
 	})
 }

@@ -84,6 +84,10 @@ var (
 	// ErrServiceAccountHasOtherKeys is returned when a change through one key
 	// would change the access or name of an account that holds other keys.
 	ErrServiceAccountHasOtherKeys = errors.New("service account has other keys")
+	// ErrServiceAccountManaged is returned when a change other than
+	// disabling or enabling targets an account, or a key of an account,
+	// that the server configuration manages.
+	ErrServiceAccountManaged = errors.New("service account is managed by the server configuration")
 )
 
 // Common errors for webhook store operations.

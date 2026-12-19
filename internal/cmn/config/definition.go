@@ -199,9 +199,9 @@ type AuthBasicDef struct {
 
 // AuthBuiltinDef configures builtin authentication with RBAC.
 type AuthBuiltinDef struct {
-	Token                  *TokenConfigDef            `mapstructure:"token"`
-	InitialAdmin           *InitialAdminDef           `mapstructure:"initial_admin"`
-	InitialServiceAccounts []InitialServiceAccountDef `mapstructure:"initial_service_accounts"`
+	Token           *TokenConfigDef     `mapstructure:"token"`
+	InitialAdmin    *InitialAdminDef    `mapstructure:"initial_admin"`
+	ServiceAccounts []ServiceAccountDef `mapstructure:"service_accounts"`
 }
 
 // TokenConfigDef configures JWT token settings.
@@ -218,30 +218,16 @@ type InitialAdminDef struct {
 	PasswordFile string `mapstructure:"password_file"`
 }
 
-// InitialServiceAccountDef configures a service account that builtin auth
-// creates at startup when missing, with the key in api_key_file as its first
-// API key.
-type InitialServiceAccountDef struct {
-	Name            string              `mapstructure:"name"`
-	Role            string              `mapstructure:"role"`
-	WorkspaceAccess *WorkspaceAccessDef `mapstructure:"workspace_access"`
-	AllowedSurfaces []string            `mapstructure:"allowed_surfaces"`
-	APIKeyFile      string              `mapstructure:"api_key_file"`
+// ServiceAccountDef declares a service account that builtin auth keeps as
+// declared, with the key in api_key_file as its only API key.
+type ServiceAccountDef struct {
+	Name            string   `mapstructure:"name"`
+	Description     string   `mapstructure:"description"`
+	Role            string   `mapstructure:"role"`
+	AllowedSurfaces []string `mapstructure:"allowed_surfaces"`
+	APIKeyFile      string   `mapstructure:"api_key_file"`
 	// APIKey receives the content of APIKeyFile. The key has no inline form.
 	APIKey string `mapstructure:"-"`
-}
-
-// WorkspaceAccessDef configures access to every workspace, or to the
-// workspaces of its grants.
-type WorkspaceAccessDef struct {
-	All    bool                `mapstructure:"all"`
-	Grants []WorkspaceGrantDef `mapstructure:"grants"`
-}
-
-// WorkspaceGrantDef gives a role in one workspace.
-type WorkspaceGrantDef struct {
-	Workspace string `mapstructure:"workspace"`
-	Role      string `mapstructure:"role"`
 }
 
 // AuthOIDCDef configures OIDC authentication.

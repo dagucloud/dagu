@@ -163,9 +163,11 @@ func (s *ServerStores) Users(ctx context.Context) ([]*auth.User, error) {
 	return store.ListUsers(ctx, s.backend.Collection(persis.CollectionUsers))
 }
 
-// InitialServiceAccountLock returns the lock that serializes the provisioning
-// of initial service accounts across every server sharing the data directory.
-func (s *ServerStores) InitialServiceAccountLock() persis.Lock {
+// ConfiguredServiceAccountLock returns the lock under which a server applies
+// the service accounts of its configuration, honored by every server sharing
+// the data directory. Writes of single API keys never take it, so it can be
+// held across them.
+func (s *ServerStores) ConfiguredServiceAccountLock() persis.Lock {
 	return s.backend.Lock(persis.CollectionAPIKeys)
 }
 
