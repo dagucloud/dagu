@@ -593,20 +593,20 @@ func (e *sqlExecutor) executeSelectQuery(ctx context.Context, qe QueryExecutor, 
 		defer func() {
 			// Close the file first
 			closeErr := outputFile.Close()
+			if err != nil {
+				// Discard partial temp file when the query or write failed
+				_ = fileutil.Remove(tmpFile)
+				return
+			}
 			if closeErr != nil {
-				// Only set error if no previous error
-				if err == nil {
-					err = fmt.Errorf("failed to close output file: %w", closeErr)
-				}
+				err = fmt.Errorf("failed to close output file: %w", closeErr)
 				// Try to remove temp file on close failure
 				_ = fileutil.Remove(tmpFile)
 				return
 			}
-			// Atomic rename only if close succeeded
+			// Atomic rename only if query and close succeeded
 			if renameErr := fileutil.ReplaceFile(tmpFile, e.cfg.OutputFile); renameErr != nil {
-				if err == nil {
-					err = fmt.Errorf("failed to rename output file: %w", renameErr)
-				}
+				err = fmt.Errorf("failed to rename output file: %w", renameErr)
 				// Try to remove temp file on rename failure
 				_ = fileutil.Remove(tmpFile)
 			}

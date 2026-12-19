@@ -2532,6 +2532,93 @@ func TestSQLiteExecutor_StreamingOutput(t *testing.T) {
 	assert.Contains(t, output, `"name":"Charlie"`)
 }
 
+// TestSQLiteExecutor_StreamingOutputPreservedOnError verifies that a mid-stream
+// query failure cleans up the temp file and does not create or overwrite output_file.
+func TestSQLiteExecutor_StreamingOutputPreservedOnError(t *testing.T) {
+	t.Parallel()
+
+	failingScript := `
+		CREATE TABLE items (id INTEGER PRIMARY KEY, payload TEXT);
+		INSERT INTO items (id, payload) VALUES (1, '{"ok":true}'), (2, 'not-json');
+		SELECT id, json(payload) FROM items ORDER BY id;
+	`
+
+	t.Run("PreservesExistingOutputFile", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		tmpDir := t.TempDir()
+		outputFile := filepath.Join(tmpDir, "output.jsonl")
+		const previous = "{\"previous\":true}\n"
+		require.NoError(t, os.WriteFile(outputFile, []byte(previous), 0o600))
+
+		step := ir.Step{
+			Name: "test-streaming-error-existing",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type: "sqlite",
+				Config: map[string]any{
+					"dsn":           ":memory:",
+					"streaming":     true,
+					"output_file":   outputFile,
+					"output_format": "jsonl",
+				},
+			},
+			Script: failingScript,
+		}
+
+		exec, err := newSQLiteExecutor(t, ctx, step)
+		require.NoError(t, err)
+
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+
+		err = exec.Run(ctx)
+		require.Error(t, err)
+
+		content, readErr := os.ReadFile(outputFile)
+		require.NoError(t, readErr)
+		assert.Equal(t, previous, string(content))
+		_, statErr := os.Stat(outputFile + ".tmp")
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+	})
+
+	t.Run("DoesNotCreateMissingOutputFile", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		tmpDir := t.TempDir()
+		outputFile := filepath.Join(tmpDir, "missing.jsonl")
+
+		step := ir.Step{
+			Name: "test-streaming-error-missing",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type: "sqlite",
+				Config: map[string]any{
+					"dsn":           ":memory:",
+					"streaming":     true,
+					"output_file":   outputFile,
+					"output_format": "jsonl",
+				},
+			},
+			Script: failingScript,
+		}
+
+		exec, err := newSQLiteExecutor(t, ctx, step)
+		require.NoError(t, err)
+
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+
+		err = exec.Run(ctx)
+		require.Error(t, err)
+
+		_, statErr := os.Stat(outputFile)
+		assert.ErrorIs(t, statErr, os.ErrNotExist)
+		_, tmpStatErr := os.Stat(outputFile + ".tmp")
+		assert.ErrorIs(t, tmpStatErr, os.ErrNotExist)
+	})
+}
+
 // TestSQLiteExecutor_StreamingOutputCSV tests streaming CSV output to a file.
 func TestSQLiteExecutor_StreamingOutputCSV(t *testing.T) {
 	t.Parallel()
