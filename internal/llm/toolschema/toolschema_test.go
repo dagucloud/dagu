@@ -454,3 +454,43 @@ func TestInferTypeFromDefault_NonFiniteFloatsRemainStrings(t *testing.T) {
 	_, err = json.Marshal(schema)
 	require.NoError(t, err)
 }
+
+func TestSplitParams_WhitespaceAndEscapedQuotes(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []string{"a=1", "b=2", "c=3"}, toolschema.SplitParams("a=1\tb=2\nc=3\r\n"))
+	assert.Equal(t,
+		[]string{`msg="hello \"world\" foo"`, "count=2"},
+		toolschema.SplitParams(`msg="hello \"world\" foo" count=2`),
+	)
+	assert.Equal(t,
+		[]string{`msg="foo\\"`, "count=2"},
+		toolschema.SplitParams(`msg="foo\\" count=2`),
+	)
+}
+
+func TestParseParams_WhitespaceMultilineAndAnchoredNames(t *testing.T) {
+	t.Parallel()
+
+	params, err := toolschema.ParseParams("a=1\tb=2\nc=true")
+	require.NoError(t, err)
+	assert.Equal(t, []toolschema.Param{
+		{Name: "a", Type: "integer", Default: int64(1), Required: false},
+		{Name: "b", Type: "integer", Default: int64(2), Required: false},
+		{Name: "c", Type: "boolean", Default: true, Required: false},
+	}, params)
+
+	multiline, err := toolschema.ParseParams("msg=\"line1\nline2\" count=2")
+	require.NoError(t, err)
+	assert.Equal(t, []toolschema.Param{
+		{Name: "msg", Type: "string", Default: "line1\nline2", Required: false},
+		{Name: "count", Type: "integer", Default: int64(2), Required: false},
+	}, multiline)
+
+	// Invalid parameter tokens must not match substrings as parameter names.
+	filtered, err := toolschema.ParseParams("--flag=1 123abc=val /path/to/file foo-bar=baz valid=ok")
+	require.NoError(t, err)
+	assert.Equal(t, []toolschema.Param{
+		{Name: "valid", Type: "string", Default: "ok", Required: false},
+	}, filtered)
+}

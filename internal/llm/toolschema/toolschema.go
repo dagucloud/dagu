@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -32,7 +33,7 @@ type Param struct {
 }
 
 // paramRegex matches "name" or "name=value" patterns in param strings.
-var paramRegex = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_]*)(?:=(.*))?`)
+var paramRegex = regexp.MustCompile(`(?s)^([a-zA-Z_][a-zA-Z0-9_]*)(?:=(.*))?$`)
 
 // ForDAG returns the JSON Schema describing the parameters a DAG accepts when
 // invoked as a tool. Rich parameter definitions take precedence over the
@@ -165,7 +166,7 @@ func SplitParams(s string) []string {
 			inQuote = false
 			quoteChar = 0
 			current.WriteRune(ch)
-		case ch == ' ' && !inQuote:
+		case unicode.IsSpace(ch) && !inQuote:
 			if current.Len() > 0 {
 				parts = append(parts, current.String())
 				current.Reset()
