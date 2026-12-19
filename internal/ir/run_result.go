@@ -23,9 +23,10 @@ type PendingStepRetry struct {
 	Interval time.Duration `json:"interval"`
 }
 
-// MarshalJSON emits Interval as a Go duration string.
+// MarshalJSON emits Interval as a Go duration string and leaves &, < and >
+// in StepName unescaped.
 func (p PendingStepRetry) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
+	return jsonutil.MarshalUnescaped(struct {
 		StepName string `json:"stepName"`
 		Interval string `json:"interval"`
 	}{
