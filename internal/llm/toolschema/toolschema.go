@@ -35,6 +35,10 @@ type Param struct {
 // paramRegex matches "name" or "name=value" patterns in param strings.
 var paramRegex = regexp.MustCompile(`(?s)^([a-zA-Z_][a-zA-Z0-9_]*)(?:=(.*))?$`)
 
+// positionalNameRegex matches a positional default such as 1="CITY" whose
+// value is a bare name.
+var positionalNameRegex = regexp.MustCompile(`^[0-9]+="([a-zA-Z_][a-zA-Z0-9_]*)"$`)
+
 // ForDAG returns the JSON Schema describing the parameters a DAG accepts when
 // invoked as a tool. Rich parameter definitions take precedence over the
 // positional default-params string.
@@ -98,7 +102,8 @@ func ParamsFromDefs(defs []ir.ParamDef) []Param {
 
 // ParseParams parses a default-params string such as
 // "param1 param2=default2 param3=10" into tool parameters. Parameters without a
-// default are required.
+// default are required. A positional default whose value is a bare name, such
+// as 1="param1", also names a required parameter.
 func ParseParams(defaultParams string) ([]Param, error) {
 	if defaultParams == "" {
 		return nil, nil
@@ -111,6 +116,9 @@ func ParseParams(defaultParams string) ([]Param, error) {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
+		}
+		if positional := positionalNameRegex.FindStringSubmatch(part); positional != nil {
+			part = positional[1]
 		}
 
 		match := paramRegex.FindStringSubmatch(part)

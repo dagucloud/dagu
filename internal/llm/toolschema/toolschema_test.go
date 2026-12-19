@@ -460,8 +460,8 @@ func TestSplitParams_WhitespaceAndEscapedQuotes(t *testing.T) {
 
 	assert.Equal(t, []string{"a=1", "b=2", "c=3"}, toolschema.SplitParams("a=1\tb=2\nc=3\r\n"))
 	assert.Equal(t,
-		[]string{`msg="hello \"world\" foo"`, "count=2"},
-		toolschema.SplitParams(`msg="hello \"world\" foo" count=2`),
+		[]string{`msg="say \"wide world\""`, "count=2"},
+		toolschema.SplitParams(`msg="say \"wide world\"" count=2`),
 	)
 	assert.Equal(t,
 		[]string{`msg="foo\\"`, "count=2"},
@@ -493,4 +493,17 @@ func TestParseParams_WhitespaceMultilineAndAnchoredNames(t *testing.T) {
 	assert.Equal(t, []toolschema.Param{
 		{Name: "valid", Type: "string", Default: "ok", Required: false},
 	}, filtered)
+}
+
+// A bare name in params, such as "params: CITY", reaches the default-params
+// string as the positional default 1="CITY".
+func TestParseParams_PositionalName(t *testing.T) {
+	t.Parallel()
+
+	params, err := toolschema.ParseParams(`1="CITY" 2="hello world" COUNTRY="jp"`)
+	require.NoError(t, err)
+	assert.Equal(t, []toolschema.Param{
+		{Name: "CITY", Type: "string", Required: true},
+		{Name: "COUNTRY", Type: "string", Default: "jp", Required: false},
+	}, params)
 }
