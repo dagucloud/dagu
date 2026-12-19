@@ -12,13 +12,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 )
 
 // A CLI on its own sign-in exports a log event for each model request to the
 // receiver of its attempt, and the step keeps the usage of each under the
-// CLI's name. A CLI that exports none is not reported. The export writes
-// numbers as claude does, and as OTLP's JSON allows.
+// CLI's name. A CLI that exports none is not reported. The CLI exports
+// uncompressed, whatever compression the operator set for OTLP. The export
+// writes numbers as claude does, and as OTLP's JSON allows.
 func TestOwnSignInUsage(t *testing.T) {
 	t.Parallel()
 	const export = `{"resourceLogs":[{"scopeLogs":[{"logRecords":[
@@ -43,10 +45,12 @@ func TestOwnSignInUsage(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			run, err := setUpCLI(t, "claude", map[string]any{"provider": "claude"}, nil)
+			run, err := setUpCLI(t, "claude", map[string]any{"provider": "claude"}, nil,
+				runtime.WithEnvVars("OTEL_EXPORTER_OTLP_COMPRESSION=gzip"))
 			require.NoError(t, err)
 			meter := modelusage.NewMeter(nil)
 			env, done := run.start(t, modelusage.WithMeter(run.ctx, meter))
+			assert.Equal(t, "none", env["OTEL_EXPORTER_OTLP_LOGS_COMPRESSION"])
 			if tt.export != "" {
 				resp, err := http.Post(env["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"], "application/json", strings.NewReader(tt.export))
 				require.NoError(t, err)

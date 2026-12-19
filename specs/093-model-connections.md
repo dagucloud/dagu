@@ -853,15 +853,15 @@ DeepSeek Harness (dsh) 0.3.0-rc.2, droid 1.33.0, gemini CLI 0.73.0, goose
   relay read none names its CLI as not reported.
 - A `harness.run` attempt of `claude` or `codex` on the CLI's own
   sign-in, on the host, sends the CLI's OpenTelemetry log events, as
-  OTLP over HTTP in JSON, to a loopback receiver of the attempt: claude
-  through its telemetry variables, codex through `--config
-  otel.exporter`, in place of a log exporter that the environment or
-  codex's config names. The receiver counts each event of a model
-  request, `api_request` of claude and `codex.sse_event` of the kind
-  `response.completed` of codex, as one call under the CLI's name and
-  the model that the event names. Such an attempt whose receiver read
-  none, one of another CLI, and one in a container name the CLI as not
-  reported.
+  uncompressed OTLP over HTTP in JSON, to a loopback receiver of the
+  attempt: claude through its telemetry variables, codex through
+  `--config otel.exporter`, in place of a log exporter that the
+  environment or codex's config names. The receiver counts each event of
+  a model request, `api_request` of claude and `codex.sse_event` of the
+  kind `response.completed` of codex, as one call under the CLI's name
+  and the model that the event names. Such an attempt whose receiver
+  read none, one of another CLI, and one in a container name the CLI as
+  not reported.
 - The run page shows them beside the step. A step that failed with
   `key_rejected` shows Rotate for its connection.
 

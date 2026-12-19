@@ -138,13 +138,15 @@ func claudeTelemetry(key string) bool {
 	return strings.HasPrefix(key, "CLAUDE_CODE_OTEL_") || slices.Contains(claudeTelemetryEnv, key)
 }
 
-// claudeTelemetryEnviron sends the log events of claude to endpoint, and
-// leaves its metrics as the operator set them.
+// claudeTelemetryEnviron sends the log events of claude to endpoint,
+// uncompressed whatever compression the operator set for OTLP, and leaves
+// its metrics as the operator set them.
 func claudeTelemetryEnviron(endpoint string) []string {
 	return []string{
 		"CLAUDE_CODE_ENABLE_TELEMETRY=1",
 		"OTEL_LOGS_EXPORTER=otlp",
 		"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json",
+		"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION=none",
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=" + endpoint,
 	}
 }
