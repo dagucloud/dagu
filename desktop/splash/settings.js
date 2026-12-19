@@ -13,6 +13,7 @@
   let paused;
   const port = element('port');
   const coordinator = element('coordinator');
+  const openLinks = element('open-links');
   const client = element('mcp-client');
   let savedPort = '';
   // The profile that Switch Profile switches to.
@@ -90,6 +91,7 @@
     availability.classList.toggle('online', Boolean(view.url));
     availability.textContent = t(view.url ? 'settings.browserAvailable' : 'settings.browserUnavailable');
     showValue('url', view.url, t('settings.checkMenu'));
+    openLinks.checked = view.openLinksWithoutAsking;
     coordinator.checked = view.coordinator;
     element('worker-details').hidden =
       !view.coordinator && !view.coordinatorAddress && !view.caFile;
@@ -194,6 +196,14 @@
       { enabled: coordinator.checked },
       t('settings.savingCoordinator'),
       t('settings.coordinatorSaved'),
+    ),
+  );
+  openLinks.addEventListener('change', () =>
+    run(
+      'save_open_links_without_asking',
+      { enabled: openLinks.checked },
+      t('settings.savingLinks'),
+      t('settings.saved'),
     ),
   );
   for (const button of reveals) {

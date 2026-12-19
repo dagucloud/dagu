@@ -27,6 +27,7 @@ const COMMANDS: &[&str] = &[
     "save_shortcuts",
     "save_port",
     "save_coordinator",
+    "save_open_links_without_asking",
     "switch_profile",
     "show_profile_path",
     "show_peer_token",
