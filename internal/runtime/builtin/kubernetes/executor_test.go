@@ -314,11 +314,12 @@ func TestKubernetesExecutorPodSchedulingFailureRespectsCleanupPolicy(t *testing.
 	}
 }
 
-func TestNewKubernetesResolvesRelativeKubeconfigAgainstWorkingDir(t *testing.T) {
+// A relative with.kubeconfig names a file under the step working directory.
+// An empty value keeps default discovery.
+func TestNewKubernetesKubeconfigPath(t *testing.T) {
 	workDir := t.TempDir()
-	kubeDir := filepath.Join(workDir, "kube")
-	require.NoError(t, os.MkdirAll(kubeDir, 0o750))
-	kubeconfigPath := filepath.Join(kubeDir, "config")
+	kubeconfigPath := filepath.Join(workDir, "kube", "config")
+	require.NoError(t, os.MkdirAll(filepath.Dir(kubeconfigPath), 0o750))
 
 	apiCfg := clientcmdapi.NewConfig()
 	apiCfg.Clusters["test-cluster"] = &clientcmdapi.Cluster{Server: "https://k8s.example.com:6443"}
@@ -328,70 +329,38 @@ func TestNewKubernetesResolvesRelativeKubeconfigAgainstWorkingDir(t *testing.T) 
 
 	dag := &ir.DAG{Name: "k8s-test", WorkingDir: workDir, WorkingDirExplicit: true}
 
-	t.Run("RelativePath", func(t *testing.T) {
-		step := ir.Step{
-			Name: "run-in-k8s",
-			ExecutorConfig: ir.ExecutorConfig{
-				Type: "kubernetes",
-				Config: map[string]any{
-					"image":      "busybox",
-					"kubeconfig": filepath.Join("kube", "config"),
+	tests := []struct {
+		name       string
+		kubeconfig string
+		want       string
+	}{
+		{"Relative", filepath.Join("kube", "config"), kubeconfigPath},
+		{"Absolute", kubeconfigPath, kubeconfigPath},
+		{"Empty", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			step := ir.Step{
+				Name: "run-in-k8s",
+				ExecutorConfig: ir.ExecutorConfig{
+					Type:   "kubernetes",
+					Config: map[string]any{"image": "busybox", "kubeconfig": tt.kubeconfig},
 				},
-			},
-		}
-		ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
-		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+			}
+			ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+			ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
 
-		exec, err := newKubernetes(ctx, step)
-		require.NoError(t, err)
+			exec, err := newKubernetes(ctx, step)
+			require.NoError(t, err)
+			cfg := exec.(*kubernetesExecutor).cfg
+			assert.Equal(t, tt.want, cfg.Kubeconfig)
+			if tt.want == "" {
+				return
+			}
 
-		k8sExec, ok := exec.(*kubernetesExecutor)
-		require.True(t, ok)
-		assert.Equal(t, kubeconfigPath, k8sExec.cfg.Kubeconfig)
-
-		restCfg, err := buildRESTConfig(k8sExec.cfg)
-		require.NoError(t, err)
-		assert.Equal(t, "https://k8s.example.com:6443", restCfg.Host)
-	})
-
-	t.Run("AbsolutePathUnchanged", func(t *testing.T) {
-		step := ir.Step{
-			Name: "run-in-k8s",
-			ExecutorConfig: ir.ExecutorConfig{
-				Type: "kubernetes",
-				Config: map[string]any{
-					"image":      "busybox",
-					"kubeconfig": kubeconfigPath,
-				},
-			},
-		}
-		ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
-		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
-
-		exec, err := newKubernetes(ctx, step)
-		require.NoError(t, err)
-
-		k8sExec := exec.(*kubernetesExecutor)
-		assert.Equal(t, kubeconfigPath, k8sExec.cfg.Kubeconfig)
-	})
-
-	t.Run("EmptyPathUnchanged", func(t *testing.T) {
-		step := ir.Step{
-			Name: "run-in-k8s",
-			ExecutorConfig: ir.ExecutorConfig{
-				Type: "kubernetes",
-				Config: map[string]any{
-					"image": "busybox",
-				},
-			},
-		}
-		ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
-		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
-
-		exec, err := newKubernetes(ctx, step)
-		require.NoError(t, err)
-
-		k8sExec := exec.(*kubernetesExecutor)
-		assert.Empty(t, k8sExec.cfg.Kubeconfig)
-	})
+			restCfg, err := buildRESTConfig(cfg)
+			require.NoError(t, err)
+			assert.Equal(t, "https://k8s.example.com:6443", restCfg.Host)
+		})
+	}
 }
