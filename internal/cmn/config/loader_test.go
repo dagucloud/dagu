@@ -3986,7 +3986,7 @@ auth:
 		assert.Equal(t, "operator", string(accounts[0].Role))
 		assert.True(t, accounts[0].WorkspaceAccess.All)
 		assert.Equal(t, []string{"a2a"}, surfaceStrings(accounts[0]))
-		assert.Equal(t, "/run/secrets/a2a", accounts[0].APIKeyFile)
+		assert.Equal(t, resolvedTestPath(t, "/run/secrets/a2a"), accounts[0].APIKeyFile)
 		assert.Equal(t, "ops", accounts[1].WorkspaceAccess.Grants[0].Workspace)
 		assert.Equal(t, []string{"mcp", "rest_api"}, surfaceStrings(accounts[1]))
 	})
@@ -4013,6 +4013,9 @@ auth:
 		"NoWorkspaceAcces": entry("a", "        allowed_surfaces: [a2a]\n"),
 		"NoKeyFile": head + "      - name: a\n        role: operator\n        workspace_access: {all: true}\n" +
 			"        allowed_surfaces: [a2a]\n",
+		"WhitespaceName": entry(`" a"`, "        workspace_access: {all: true}\n        allowed_surfaces: [a2a]\n"),
+		"UnsupportedKeyFileTilde": head + "      - name: a\n        role: operator\n        workspace_access: {all: true}\n" +
+			"        allowed_surfaces: [a2a]\n        api_key_file: ~alice/key\n",
 		"InvalidRole": head + "      - name: a\n        role: root\n        workspace_access: {all: true}\n" +
 			"        allowed_surfaces: [a2a]\n        api_key_file: /run/secrets/k\n",
 	} {

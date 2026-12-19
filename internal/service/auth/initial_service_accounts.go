@@ -8,13 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
@@ -81,7 +82,7 @@ func (s *Service) ProvisionInitialServiceAccounts(
 			if err := held(); err != nil {
 				return fmt.Errorf("initial service account %q: %w", entry.Name, err)
 			}
-			if err := s.provisionInitialServiceAccount(ctx, entry, keys[i]); err != nil {
+			if err := s.provisionInitialServiceAccount(ctx, entry, keys[i], held); err != nil {
 				return fmt.Errorf("initial service account %q: %w", entry.Name, err)
 			}
 		}
@@ -93,17 +94,19 @@ func (s *Service) ProvisionInitialServiceAccounts(
 // files, and returns the key of each entry.
 func validateInitialServiceAccounts(entries []InitialServiceAccount) ([]string, error) {
 	keys := make([]string, len(entries))
-	names := make(map[string]struct{}, len(entries))
+	var names []string
 	digests := make(map[string]string, len(entries))
 	for i, entry := range entries {
 		if n := utf8.RuneCountInString(entry.Name); n == 0 || n > auth.MaxServiceAccountNameLength {
 			return nil, fmt.Errorf("initial service account %d: the name must have 1 to %d characters", i, auth.MaxServiceAccountNameLength)
 		}
-		folded := strings.ToLower(entry.Name)
-		if _, dup := names[folded]; dup {
+		if entry.Name != strings.TrimSpace(entry.Name) {
+			return nil, fmt.Errorf("initial service account %q: the name must not have leading or trailing whitespace", entry.Name)
+		}
+		if slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, entry.Name) }) {
 			return nil, fmt.Errorf("initial service account %q is configured more than once, ignoring case", entry.Name)
 		}
-		names[folded] = struct{}{}
+		names = append(names, entry.Name)
 		if len(entry.AllowedSurfaces) == 0 {
 			return nil, fmt.Errorf("initial service account %q: allowed_surfaces must not be empty", entry.Name)
 		}
@@ -113,7 +116,7 @@ func validateInitialServiceAccounts(entries []InitialServiceAccount) ([]string, 
 		if err := auth.ValidateAccess(entry.Role, entry.WorkspaceAccess, nil); err != nil {
 			return nil, fmt.Errorf("initial service account %q: %w", entry.Name, err)
 		}
-		content, err := os.ReadFile(entry.KeyFile) //nolint:gosec // the secret file is the configured input
+		content, err := fileutil.ReadFile(entry.KeyFile)
 		if err != nil {
 			return nil, fmt.Errorf("initial service account %q: read api_key_file: %w", entry.Name, err)
 		}
@@ -131,7 +134,9 @@ func validateInitialServiceAccounts(entries []InitialServiceAccount) ([]string, 
 	return keys, nil
 }
 
-func (s *Service) provisionInitialServiceAccount(ctx context.Context, entry InitialServiceAccount, key string) error {
+func (s *Service) provisionInitialServiceAccount(
+	ctx context.Context, entry InitialServiceAccount, key string, held func() error,
+) error {
 	accounts, err := s.serviceAccountStore.List(ctx)
 	if err != nil {
 		return fmt.Errorf("read the service accounts: %w", err)
@@ -156,6 +161,11 @@ func (s *Service) provisionInitialServiceAccount(ctx context.Context, entry Init
 		return err
 	}
 
+	// The account and key writes take their own locks, so the outer lease is
+	// checked before each.
+	if err := held(); err != nil {
+		return err
+	}
 	account, err := s.CreateServiceAccount(ctx, CreateServiceAccountInput{
 		Name:            entry.Name,
 		Description:     "Created from auth.builtin.initial_service_accounts",
@@ -170,6 +180,7 @@ func (s *Service) provisionInitialServiceAccount(ctx context.Context, entry Init
 		Description:     "Created from auth.builtin.initial_service_accounts",
 		AllowedSurfaces: entry.AllowedSurfaces,
 		fullKey:         key,
+		Check:           func(context.Context, *auth.ServiceAccount) error { return held() },
 	}, initialServiceAccountCreator); err != nil {
 		return s.undoCreate(ctx, err, nil, account)
 	}

@@ -288,6 +288,17 @@ func (l *ConfigLoader) loadSecretFiles(def *Definition) error {
 				admin := auth.Builtin.InitialAdmin
 				secrets = append(secrets, newSecretFile("auth.builtin.initial_admin.password", admin.PasswordFile, &admin.Password))
 			}
+			if auth.Builtin != nil {
+				// The key files are read at provisioning; only their paths resolve here.
+				for i := range auth.Builtin.InitialServiceAccounts {
+					entry := &auth.Builtin.InitialServiceAccounts[i]
+					path, err := l.resolvePath(fmt.Sprintf("auth.builtin.initial_service_accounts[%d].api_key_file", i), entry.APIKeyFile)
+					if err != nil {
+						return err
+					}
+					entry.APIKeyFile = path
+				}
+			}
 		}
 		for i := range def.RemoteNodes {
 			node := &def.RemoteNodes[i]
@@ -1554,17 +1565,14 @@ func (l *ConfigLoader) loadBuiltinAuth(cfg *Config, auth *AuthDef) {
 }
 
 // initialServiceAccount converts the definition of an initial service
-// account. The key file is resolved but not read: the key is read when the
+// account, whose key file loadSecretFiles has resolved. The file is not read: the key is read when the
 // account is provisioned, so it is never part of the configuration.
 func (l *ConfigLoader) initialServiceAccount(def InitialServiceAccountDef) InitialServiceAccount {
 	account := InitialServiceAccount{
-		Name:       def.Name,
-		Role:       authmodel.Role(def.Role),
-		APIKeyFile: def.APIKeyFile,
+		Name: def.Name,
+		Role: authmodel.Role(def.Role),
 	}
-	if resolved, err := fileutil.ResolvePath(def.APIKeyFile); err == nil {
-		account.APIKeyFile = resolved
-	}
+	account.APIKeyFile = def.APIKeyFile
 	if def.WorkspaceAccess != nil {
 		account.WorkspaceAccess = &authmodel.WorkspaceAccess{All: def.WorkspaceAccess.All}
 		for _, grant := range def.WorkspaceAccess.Grants {

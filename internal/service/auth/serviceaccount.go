@@ -173,7 +173,11 @@ func (s *Service) CreateServiceAccount(
 		UpdatedAt:       now,
 	}
 	if err := s.serviceAccountStore.Create(ctx, account); err != nil {
-		return nil, err
+		if errors.Is(err, auth.ErrServiceAccountNameTaken) || errors.Is(err, auth.ErrServiceAccountIDTaken) {
+			return nil, err
+		}
+		// A write that failed late may have stored the account.
+		return nil, s.undoCreate(ctx, err, nil, account)
 	}
 	if input.Admit != nil {
 		if err := input.Admit(ctx); err != nil {

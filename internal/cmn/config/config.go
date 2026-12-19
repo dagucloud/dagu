@@ -1982,17 +1982,19 @@ func (c *Config) validateLicense() error {
 // of each entry, and that no two entries name the same account, ignoring
 // case.
 func validateInitialServiceAccounts(entries []InitialServiceAccount) error {
-	seen := make(map[string]struct{}, len(entries))
+	var seen []string
 	for i, entry := range entries {
 		field := fmt.Sprintf("auth.builtin.initial_service_accounts[%d]", i)
 		if entry.Name == "" || len([]rune(entry.Name)) > auth.MaxServiceAccountNameLength {
 			return fmt.Errorf("%s.name must have 1 to %d characters", field, auth.MaxServiceAccountNameLength)
 		}
-		folded := strings.ToLower(entry.Name)
-		if _, dup := seen[folded]; dup {
+		if entry.Name != strings.TrimSpace(entry.Name) {
+			return fmt.Errorf("%s.name must not have leading or trailing whitespace", field)
+		}
+		if slices.ContainsFunc(seen, func(name string) bool { return strings.EqualFold(name, entry.Name) }) {
 			return fmt.Errorf("%s.name %q repeats another entry, ignoring case", field, entry.Name)
 		}
-		seen[folded] = struct{}{}
+		seen = append(seen, entry.Name)
 		if entry.WorkspaceAccess == nil {
 			return fmt.Errorf("%s.workspace_access is required", field)
 		}

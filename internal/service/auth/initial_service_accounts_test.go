@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -283,4 +284,76 @@ func TestProvisionInitialServiceAccountsConcurrentStarts(t *testing.T) {
 
 	assert.Len(t, data.records(t, persis.CollectionServiceAccounts), 2)
 	assert.Len(t, data.records(t, persis.CollectionAPIKeys), 2)
+}
+
+func TestProvisionInitialServiceAccountsRejectsAmbiguousNames(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	lock := data.backend.Lock(persis.CollectionAPIKeys)
+
+	for name, entries := range map[string][]InitialServiceAccount{
+		"surrounding whitespace": {initialEntry(t, " bot ", newInitialKey(t))},
+		"simple case folding":    {initialEntry(t, "S", newInitialKey(t)), initialEntry(t, "ſ", newInitialKey(t))},
+	} {
+		require.Error(t, svc.ProvisionInitialServiceAccounts(ctx, lock, entries), name)
+		assert.Empty(t, data.records(t, persis.CollectionServiceAccounts), name)
+	}
+}
+
+// failAfterAccountCreate stores an account and then reports a failure, as a
+// failed directory sync does.
+type failAfterAccountCreate struct {
+	auth.ServiceAccountStore
+	fail bool
+}
+
+func (s *failAfterAccountCreate) Create(ctx context.Context, account *auth.ServiceAccount) error {
+	if err := s.ServiceAccountStore.Create(ctx, account); err != nil {
+		return err
+	}
+	if s.fail {
+		return errors.New("sync failed")
+	}
+	return nil
+}
+
+// An account stored by a create that then fails is removed, so a retry
+// creates the account with its key instead of skipping a keyless one.
+func TestProvisionInitialServiceAccountsRollsBackLateAccountFailure(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	failing := &failAfterAccountCreate{ServiceAccountStore: svc.serviceAccountStore, fail: true}
+	svc.serviceAccountStore = failing
+	lock := data.backend.Lock(persis.CollectionAPIKeys)
+	key := newInitialKey(t)
+	entry := initialEntry(t, "late", key)
+
+	require.Error(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{entry}))
+	assert.Empty(t, data.records(t, persis.CollectionServiceAccounts))
+
+	failing.fail = false
+	require.NoError(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{entry}))
+	_, err := data.start(t).ValidateAPIKey(ctx, key)
+	require.NoError(t, err)
+}
+
+// A lost outer lease stops the entry before it writes.
+func TestProvisionInitialServiceAccountsStopsWhenLeaseLost(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	lost := lostLease{Lock: data.backend.Lock(persis.CollectionAPIKeys)}
+
+	require.Error(t, svc.ProvisionInitialServiceAccounts(ctx, lost, []InitialServiceAccount{initialEntry(t, "a", newInitialKey(t))}))
+	assert.Empty(t, data.records(t, persis.CollectionServiceAccounts))
+}
+
+type lostLease struct{ persis.Lock }
+
+func (l lostLease) Do(ctx context.Context, fn func(held func() error) error) error {
+	return l.Lock.Do(ctx, func(func() error) error {
+		return fn(func() error { return errors.New("lock lost") })
+	})
 }

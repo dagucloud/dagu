@@ -51,6 +51,8 @@ func (s *APIKeyStore) rebuildIndex(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	clear(s.byName)
+	clear(s.byDigest)
 	for _, rec := range recs {
 		var stored auth.APIKeyForStorage
 		if err := persis.Decode(rec, &stored); err != nil {
@@ -68,8 +70,8 @@ func (s *APIKeyStore) rebuildIndex(ctx context.Context) error {
 	return nil
 }
 
-// Reindex adds the keys another process stored since the store was opened to
-// its indexes, so that they authenticate here.
+// Reindex rebuilds the indexes from the stored keys, so that keys another
+// process stored or removed since the store was opened apply here.
 func (s *APIKeyStore) Reindex(ctx context.Context) error {
 	return s.rebuildIndex(ctx)
 }
