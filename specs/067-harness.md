@@ -311,7 +311,9 @@ of the built-in CLI providers `amp`, `claude`, `cline`, `codex`, `copilot`,
 `cursor`, `droid`, `gemini`, `goose`, `kilo`, `kiro`, `opencode`, `pi` or
 `qwen`. When skills are declared, `with.cd` (codex), `with.workspace`
 (cursor) and `with.cwd` (omp) must name the step's working directory, and
-`args` cannot hold `--cd`, `--workspace` or `--cwd` of those CLIs.
+`args` cannot hold `--cd`, `--workspace` or `--cwd` of those CLIs, or a
+short option, such as `-C`, since Dagu cannot tell which option a short
+option names.
 
 Before each provider attempt, Dagu puts every skill in the step's working
 directory, under the skills folder of a project folder: the folder where the

@@ -124,8 +124,9 @@ func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
 	if key == "" {
 		return nil
 	}
-	if args, _ := cfg.flags[ir.HarnessArgsKey].([]string); cfg.cli.Harness.SetsWorkDir(args) {
-		return fmt.Errorf("harness: with skills, args cannot hold --%s; use step working_dir", key)
+	args, _ := cfg.flags[ir.HarnessArgsKey].([]string)
+	if err := cfg.cli.Harness.WorkDirArgsError(args); err != nil {
+		return err
 	}
 	raw, ok := cfg.flags[key]
 	if !ok || raw == nil {

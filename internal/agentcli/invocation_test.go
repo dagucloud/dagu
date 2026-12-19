@@ -122,10 +122,12 @@ func TestArgOptions(t *testing.T) {
 	assert.Equal(t, []string{"--allowed-tools", "-d", "--"}, claude.RefusedArgs([]string{"--allowed-tools=Bash", "-d", "--verbose", "--"}))
 	assert.Equal(t, []string{"--"}, (&MCPHarness{}).RefusedArgs([]string{"-d", "--"}))
 
-	assert.True(t, registry["codex"].Harness.SetsWorkDir(args))
-	assert.True(t, registry["codex"].Harness.SetsWorkDir([]string{"--cd=/tmp"}))
-	assert.False(t, registry["codex"].Harness.SetsWorkDir([]string{"--json", "--cd-x"}))
-	assert.False(t, registry["claude"].Harness.SetsWorkDir(args))
+	codexCLI := registry["codex"].Harness
+	assert.ErrorContains(t, codexCLI.WorkDirArgsError([]string{"--json", "--cd=/tmp"}), "args cannot hold --cd")
+	// -C is the short form of --cd.
+	assert.ErrorContains(t, codexCLI.WorkDirArgsError([]string{"-C", "/tmp"}), `short option "-C"`)
+	assert.NoError(t, codexCLI.WorkDirArgsError([]string{"--json", "--cd-x", "-"}))
+	assert.NoError(t, registry["claude"].Harness.WorkDirArgsError(args))
 }
 
 func TestArgsError(t *testing.T) {

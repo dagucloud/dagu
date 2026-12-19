@@ -266,13 +266,26 @@ func argOption(arg string) (option string, ok bool) {
 	return "", false
 }
 
-// SetsWorkDir reports whether args, the arguments of args of an attempt,
-// hold WorkDirOption, the option that sets the working directory of the CLI.
-func (inv Invocation) SetsWorkDir(args []string) bool {
-	return inv.WorkDirOption != "" && slices.ContainsFunc(args, func(arg string) bool {
+// WorkDirArgsError returns the error of args, the arguments of args of an
+// attempt with skills, when they hold WorkDirOption, which would move the
+// working directory of the CLI away from its skills, or a short option of
+// a CLI that has WorkDirOption, since Dagu cannot tell which option a short
+// option names.
+func (inv Invocation) WorkDirArgsError(args []string) error {
+	if inv.WorkDirOption == "" {
+		return nil
+	}
+	for _, arg := range args {
 		option, ok := argOption(arg)
-		return ok && option == "--"+inv.WorkDirOption
-	})
+		switch {
+		case !ok:
+		case isShortOption(option):
+			return fmt.Errorf("harness: with skills, Dagu cannot tell whether the short option %q sets the working directory of the CLI; pass its long form in args", option)
+		case option == "--"+inv.WorkDirOption:
+			return fmt.Errorf("harness: with skills, args cannot hold %s; use step working_dir", option)
+		}
+	}
+	return nil
 }
 
 // isShortOption reports whether option, which argOption returns, is a short
