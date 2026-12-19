@@ -191,6 +191,9 @@ type DAGRunStatusSnapshot struct {
 	// Conditions say why a queued run has not started, such as no worker
 	// matching its selector.
 	Conditions []ir.DAGRunCondition `json:"conditions,omitempty"`
+	// ModelUsage is what the run used on models, by model. Only a final
+	// snapshot holds it.
+	ModelUsage []ir.ModelUsage      `json:"model_usage,omitempty"`
 	Nodes      []DAGRunNodeSnapshot `json:"nodes,omitempty"`
 	OnInit     *DAGRunNodeSnapshot  `json:"on_init,omitempty"`
 	OnSuccess  *DAGRunNodeSnapshot  `json:"on_success,omitempty"`
@@ -221,7 +224,10 @@ func (s *DAGRunStatusSnapshot) Validate() error {
 	return nil
 }
 
-func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string, includeDependencies bool) *DAGRunStatusSnapshot {
+// newDAGRunStatusSnapshot returns the snapshot of status. A final snapshot,
+// the one that ends a top-level run, also holds the dependencies of its
+// steps and the run's model usage.
+func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string, final bool) *DAGRunStatusSnapshot {
 	if status == nil {
 		return nil
 	}
@@ -238,7 +244,7 @@ func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string, includeDep
 		if snapshot == nil {
 			continue
 		}
-		if includeDependencies && snapshot.StepName != "" && len(sources) < MaxSnapshotDependencySteps {
+		if final && snapshot.StepName != "" && len(sources) < MaxSnapshotDependencySteps {
 			positions[snapshot.StepName] = len(sources)
 			sources = append(sources, dependencySource{step: &node.Step, index: len(nodes)})
 		}
@@ -254,6 +260,10 @@ func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string, includeDep
 		}
 	}
 
+	var modelUsage []ir.ModelUsage
+	if final {
+		modelUsage = status.ModelUsageTotal()
+	}
 	return &DAGRunStatusSnapshot{
 		Root:           newDAGRunRefSnapshot(status.Root),
 		Parent:         newDAGRunRefSnapshot(status.Parent),
@@ -274,6 +284,7 @@ func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string, includeDep
 		AutoRetryCount: status.AutoRetryCount,
 		AutoRetryLimit: status.AutoRetryLimit,
 		Conditions:     append([]ir.DAGRunCondition(nil), status.Conditions...),
+		ModelUsage:     modelUsage,
 		Nodes:          nodes,
 		OnInit:         newDAGRunNodeSnapshot(status.OnInit),
 		OnSuccess:      newDAGRunNodeSnapshot(status.OnSuccess),

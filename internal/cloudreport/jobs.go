@@ -336,7 +336,7 @@ func (r *jobReporter) activeRequest(status *ir.DAGRunStatus) *jobRequest {
 }
 
 func (r *jobReporter) finishedRequest(status *ir.DAGRunStatus) *jobRequest {
-	run := newFinishedRun(status, r.now())
+	run := newFinishedRun(status, status.ModelUsageTotal(), r.now())
 	if !r.reports.KeepTrigger {
 		run.TriggerType = ""
 	}
