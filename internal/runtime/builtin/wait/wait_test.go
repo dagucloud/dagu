@@ -897,8 +897,7 @@ func TestWaitHTTPWithNonTransportDefaultTransport(t *testing.T) {
 func TestExecutorRunCancelsKillContext(t *testing.T) {
 	t.Parallel()
 
-	parent, cancelParent := context.WithCancel(context.Background())
-	defer cancelParent()
+	parent := t.Context()
 
 	exec, err := newExecutor(parent, ir.Step{
 		Commands: []ir.CommandEntry{{Command: opDuration}},
