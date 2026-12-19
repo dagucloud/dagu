@@ -20,8 +20,9 @@ import (
 )
 
 // TestPruneArtifactsSharedRoot proves that a sweep keeps the artifacts of the
-// runs of every project and of their library DAGs, whichever project the
-// command addresses, on an explicit root and on the addressed project's own.
+// runs of every project and of their library DAGs, ephemeral runs included,
+// whichever project the command addresses, on an explicit root and on the
+// addressed project's own.
 // It sets the environment, so it does not run in parallel.
 func TestPruneArtifactsSharedRoot(t *testing.T) {
 	t.Setenv(runenv.EnvKeyProject, "")
@@ -38,7 +39,7 @@ func TestPruneArtifactsSharedRoot(t *testing.T) {
 			root = c.projectPaths().ArtifactDir
 		}
 
-		record := func(projectName string, library bool, dagName, dagRunID string) string {
+		record := func(projectName string, library bool, dagName, dagRunID string, opts persis.DAGRunCreateAttemptOptions) string {
 			t.Helper()
 			c, err := NewContext(h.command(t, "prune-artifacts", projectName), nil)
 			require.NoError(t, err)
@@ -47,7 +48,7 @@ func TestPruneArtifactsSharedRoot(t *testing.T) {
 				repo, _ = c.projectStores.LibraryRuns()
 			}
 			dag := &ir.DAG{Name: dagName}
-			attempt, err := repo.CreateAttempt(context.Background(), dag, time.Now(), dagRunID, persis.DAGRunCreateAttemptOptions{})
+			attempt, err := repo.CreateAttempt(context.Background(), dag, time.Now(), dagRunID, opts)
 			require.NoError(t, err)
 			require.NoError(t, attempt.Open(context.Background()))
 			require.NoError(t, attempt.Write(context.Background(), ir.DAGRunStatus{
@@ -56,14 +57,16 @@ func TestPruneArtifactsSharedRoot(t *testing.T) {
 			require.NoError(t, attempt.Close(context.Background()))
 			return pruneTestArtifactDir(t, root, dagName, dagRunID)
 		}
-		weather := record("weather", false, "forecast", "forecast-run")
-		library := record("intraday", true, "score", "score-run")
+		weather := record("weather", false, "forecast", "forecast-run", persis.DAGRunCreateAttemptOptions{})
+		ephemeral := record("weather", false, "probe", "probe-run", persis.DAGRunCreateAttemptOptions{Ephemeral: true})
+		library := record("intraday", true, "score", "score-run", persis.DAGRunCreateAttemptOptions{})
 		gone := pruneTestArtifactDir(t, root, "gone", "gone-run")
 
 		_, _, err := h.runDagu(t, []*cobra.Command{PruneArtifacts()}, args...)
 		require.NoError(t, err)
 
 		assert.DirExists(t, weather, "explicit root: %t", explicit)
+		assert.DirExists(t, ephemeral, "explicit root: %t", explicit)
 		assert.DirExists(t, library, "explicit root: %t", explicit)
 		assert.NoDirExists(t, gone, "explicit root: %t", explicit)
 	}
