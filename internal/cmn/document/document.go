@@ -229,9 +229,14 @@ func docxText(data []byte) (string, error) {
 		return "", fmt.Errorf("the Word file could not be read: %w", err)
 	}
 	defer func() { _ = part.Close() }()
+	type tableFrame struct {
+		row    []string
+		cell   []string
+		inCell bool
+	}
 	var out, line strings.Builder
-	var cell, row []string
-	inText, inCell := false, false
+	var tables []tableFrame
+	inText := false
 	decoder := xml.NewDecoder(io.LimitReader(part, 64<<20))
 	for {
 		token, err := decoder.Token()
@@ -250,25 +255,48 @@ func docxText(data []byte) (string, error) {
 				line.WriteString("\t")
 			case "br":
 				line.WriteString(" ")
+			case "tbl":
+				tables = append(tables, tableFrame{})
 			case "tc":
-				inCell, cell = true, nil
+				if len(tables) > 0 {
+					top := &tables[len(tables)-1]
+					top.inCell, top.cell = true, nil
+				}
 			}
 		case xml.EndElement:
 			switch t.Name.Local {
 			case "t":
 				inText = false
 			case "p":
-				if inCell {
-					cell = append(cell, line.String())
+				if len(tables) > 0 && tables[len(tables)-1].inCell {
+					top := &tables[len(tables)-1]
+					top.cell = append(top.cell, line.String())
 				} else {
 					out.WriteString(line.String() + "\n")
 				}
 				line.Reset()
 			case "tc":
-				inCell, row = false, append(row, strings.Join(cell, " "))
+				if len(tables) > 0 {
+					top := &tables[len(tables)-1]
+					top.inCell = false
+					top.row = append(top.row, strings.Join(top.cell, " "))
+					top.cell = nil
+				}
 			case "tr":
-				out.WriteString(strings.Join(row, "\t") + "\n")
-				row = nil
+				if len(tables) > 0 {
+					top := &tables[len(tables)-1]
+					if len(tables) > 1 && tables[len(tables)-2].inCell {
+						parent := &tables[len(tables)-2]
+						parent.cell = append(parent.cell, strings.Join(top.row, " "))
+					} else {
+						out.WriteString(strings.Join(top.row, "\t") + "\n")
+					}
+					top.row = nil
+				}
+			case "tbl":
+				if len(tables) > 0 {
+					tables = tables[:len(tables)-1]
+				}
 			}
 		case xml.CharData:
 			if inText {

@@ -140,6 +140,36 @@ func TestReadWord(t *testing.T) {
 	assert.Equal(t, "Rules of payment\nItem\tAmount\n", file.Text)
 }
 
+func TestReadWordNestedTable(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	book := zip.NewWriter(&buf)
+	part, err := book.Create("word/document.xml")
+	require.NoError(t, err)
+	_, err = part.Write([]byte(`<w:document xmlns:w="w"><w:body>` +
+		`<w:tbl><w:tr>` +
+		`<w:tc><w:p><w:r><w:t>OuterLeft</w:t></w:r></w:p></w:tc>` +
+		`<w:tc>` +
+		`<w:p><w:r><w:t>Before</w:t></w:r></w:p>` +
+		`<w:tbl>` +
+		`<w:tr><w:tc><w:p><w:r><w:t>InnerA</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>InnerB</w:t></w:r></w:p></w:tc></w:tr>` +
+		`<w:tr><w:tc><w:p><w:r><w:t>InnerC</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>InnerD</w:t></w:r></w:p></w:tc></w:tr>` +
+		`</w:tbl>` +
+		`<w:p><w:r><w:t>After</w:t></w:r></w:p>` +
+		`</w:tc>` +
+		`<w:tc><w:p><w:r><w:t>OuterRight</w:t></w:r></w:p></w:tc>` +
+		`</w:tr></w:tbl>` +
+		`<w:p><w:r><w:t>Tail</w:t></w:r></w:p>` +
+		`</w:body></w:document>`))
+	require.NoError(t, err)
+	require.NoError(t, book.Close())
+
+	file, err := document.Read(context.Background(), write(t, "nested.docx", buf.Bytes()))
+	require.NoError(t, err)
+	assert.Equal(t, "OuterLeft\tBefore InnerA InnerB InnerC InnerD After\tOuterRight\nTail\n", file.Text)
+}
+
 func TestReadWorkbook(t *testing.T) {
 	t.Parallel()
 
