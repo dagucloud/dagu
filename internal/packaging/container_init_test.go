@@ -5,6 +5,7 @@ package packaging_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -15,6 +16,40 @@ import (
 )
 
 const tiniEntrypoint = `ENTRYPOINT ["/usr/local/bin/tini", "-g", "--", "/entrypoint.sh"]`
+
+func TestEntrypointRuntimeUID(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a POSIX shell")
+	}
+
+	entrypoint := filepath.Join(repoRoot(t), "entrypoint.sh")
+	for _, tc := range []struct {
+		name string
+		id   string
+		code int
+		want string
+	}{
+		{"non-root", "echo 1000", 23, "two words"},
+		{"arbitrary UID", "echo 12345", 23, "two words"},
+		{"lookup failed", "exit 1", 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Only id is on PATH so the test cannot modify host users or run sudo.
+			bin := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "id"), []byte("#!/bin/sh\n"+tc.id+"\n"), 0o700))
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", entrypoint,
+				"/bin/sh", "-c", `printf '%s' "$1"; exit 23`, "test", "two words")
+			cmd.Env = []string{"PATH=" + bin}
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			require.ErrorAs(t, err, &exit)
+			require.Equal(t, tc.code, exit.ExitCode(), string(out))
+			require.Equal(t, tc.want, string(out))
+		})
+	}
+}
 
 func TestDockerfilesRunEntrypointUnderTini(t *testing.T) {
 	t.Parallel()
