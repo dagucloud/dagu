@@ -36,6 +36,40 @@ steps:
 		require.Contains(t, stepStdout(t, result.Stdout(), 0), "ARG:Review this repository.")
 	})
 
+	// Each string of with.args is one argument, as written, after the flags
+	// that Dagu builds from the other keys.
+	t.Run("args pass as written", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		writeFakeHarnessScripts(dagu)
+		dagu.WriteFile("args.yaml", fmt.Sprintf(`harnesses:
+  fake:
+    binary: sh
+    prefix_args: [%q]
+    prompt_position: after_flags
+    option_flags: {model: --llm}
+steps:
+  - id: review
+    action: harness.run
+    with:
+      provider: fake
+      model: small
+      prompt: Review this repository.
+      args: ["--max-turns", "007", "two words"]
+`, dagu.ProjectPath("scripts/fake_ok.sh")))
+		result := dagu.Run("start", "args.yaml")
+		result.ExpectExitCode(0)
+		requireLines(t, stepStdout(t, result.Stdout(), 0),
+			"ARG:--llm",
+			"ARG:small",
+			"ARG:--max-turns",
+			"ARG:007",
+			"ARG:two words",
+			"ARG:Review this repository.",
+			"STDIN:",
+		)
+	})
+
 	t.Run("invocation and fallback", func(t *testing.T) {
 		t.Parallel()
 
@@ -226,6 +260,8 @@ steps:
 		dagu := harness.NewRunner(t)
 		result := dagu.Run("validate", "happy_path.yaml")
 		result.ExpectExitCode(0)
+		// A key that passes to the CLI as a flag still works, deprecated.
+		result.ExpectStderrContains(`Step "arg_mode": with.verbose is deprecated. Pass the option of the CLI in args.`)
 	})
 
 	invalidCases := []struct {
@@ -257,6 +293,11 @@ steps:
 			name:       "with.mcp_servers is refused for a CLI without an MCP adapter",
 			file:       "invalid_mcp_servers_in_with.yaml",
 			wantStderr: `harness provider "fake_ok" cannot use mcp_servers: Dagu has no MCP adapter for fake_ok`,
+		},
+		{
+			name:       "a key that passes to the CLI as a flag beside with.args",
+			file:       "invalid_flag_key_beside_args.yaml",
+			wantStderr: "field 'with.verbose': beside args, pass each option of the CLI in args",
 		},
 		{
 			name:       "session_config in DAG-level harness defaults",

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/goccy/go-yaml"
 )
@@ -91,29 +92,33 @@ func deprecatedSyntaxWarningsForDocument(of string, doc map[string]any) []string
 		warnings = append(warnings, deprecationWarning(location, "type: controller", "use type: agent"))
 	}
 	warnings = append(warnings, deprecatedToolsListWarning(location, doc["llm"])...)
-	warnings = append(warnings, deprecatedSyntaxWarningsForSteps(of, doc["steps"])...)
+	harnesses, _ := doc["harnesses"].(map[string]any)
+	warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "harness", doc["harness"], harnesses)...)
+	warnings = append(warnings, deprecatedSyntaxWarningsForSteps(of, doc["steps"], harnesses)...)
 	if handlerRaw, ok := doc["handler_on"].(map[string]any); ok {
 		names := sortedKeys(handlerRaw)
 		for _, name := range names {
-			warnings = append(warnings, deprecatedSyntaxWarningsForStep("handler_on."+name+of, handlerRaw[name])...)
+			warnings = append(warnings, deprecatedSyntaxWarningsForStep("handler_on."+name+of, handlerRaw[name], harnesses)...)
 		}
 	}
 	return warnings
 }
 
-func deprecatedSyntaxWarningsForSteps(of string, raw any) []string {
+// deprecatedSyntaxWarningsForSteps returns the warnings of the steps of a
+// document whose harnesses entries are harnesses.
+func deprecatedSyntaxWarningsForSteps(of string, raw any, harnesses map[string]any) []string {
 	switch steps := raw.(type) {
 	case []any:
 		warnings := make([]string, 0)
 		for i, stepRaw := range steps {
-			warnings = append(warnings, deprecatedSyntaxWarningsForStep(fmt.Sprintf("Step %q%s", stepKeyAt(stepRaw, i), of), stepRaw)...)
+			warnings = append(warnings, deprecatedSyntaxWarningsForStep(fmt.Sprintf("Step %q%s", stepKeyAt(stepRaw, i), of), stepRaw, harnesses)...)
 		}
 		return warnings
 	case map[string]any:
 		warnings := make([]string, 0)
 		names := sortedKeys(steps)
 		for _, name := range names {
-			warnings = append(warnings, deprecatedSyntaxWarningsForStep(fmt.Sprintf("Step %q%s", name, of), steps[name])...)
+			warnings = append(warnings, deprecatedSyntaxWarningsForStep(fmt.Sprintf("Step %q%s", name, of), steps[name], harnesses)...)
 		}
 		return warnings
 	default:
@@ -134,18 +139,18 @@ func stepKeyAt(raw any, i int) string {
 	return strconv.Itoa(i + 1)
 }
 
-func deprecatedSyntaxWarningsForStep(location string, raw any) []string {
+func deprecatedSyntaxWarningsForStep(location string, raw any, harnesses map[string]any) []string {
 	switch step := raw.(type) {
 	case string:
 		return []string{deprecationWarning(location, "the string shorthand", "use run")}
 	case map[string]any:
-		return deprecatedSyntaxWarningsForStepMap(location, step)
+		return deprecatedSyntaxWarningsForStepMap(location, step, harnesses)
 	default:
 		return nil
 	}
 }
 
-func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any) []string {
+func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any, harnesses map[string]any) []string {
 	hasRun := false
 	if _, ok := step["run"]; ok {
 		hasRun = true
@@ -171,8 +176,54 @@ func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any) []
 		warnings = append(warnings, deprecatedToolsListWarning(location, step["with"])...)
 	case step["type"] == ir.ExecutorTypeChat:
 		warnings = append(warnings, deprecatedToolsListWarning(location, step["llm"])...)
+	case step["action"] == "harness.run":
+		warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "with", step["with"], harnesses)...)
+	}
+	if foreach, ok := step["foreach"].(map[string]any); ok {
+		warnings = append(warnings, deprecatedSyntaxWarningsForSteps(" in the foreach of "+location, foreach["steps"], harnesses)...)
 	}
 	return warnings
+}
+
+// deprecatedHarnessFlagWarnings reports each key that passes to the CLI as a
+// flag in raw, the with of a harness.run step or the harness defaults at
+// field, and in its fallback entries. args replaces such keys (Spec 067
+// "Arguments"). No warning prints a value, which can hold a secret.
+func deprecatedHarnessFlagWarnings(location, field string, raw any, harnesses map[string]any) []string {
+	block, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var warnings []string
+	for i, attempt := range ir.HarnessAttempts(block) {
+		// The load refuses a flag key beside args.
+		if _, ok := attempt[ir.HarnessArgsKey]; ok {
+			continue
+		}
+		prefix := field + "."
+		if i > 0 {
+			prefix = fmt.Sprintf("%s.fallback[%d].", field, i-1)
+		}
+		for _, key := range agentcli.FlagKeys(attempt) {
+			name := flagKeyName(key)
+			warnings = append(warnings, deprecationWarning(location, prefix+name, harnessArgsReplacement(attempt, name, harnesses)))
+		}
+	}
+	return warnings
+}
+
+// harnessArgsReplacement names args as the replacement of key, a flag key
+// of attempt without the value that it can hold, with the flag that the CLI gets for it when the provider of
+// attempt is a built-in CLI that no entry of harnesses replaces.
+func harnessArgsReplacement(attempt map[string]any, key string, harnesses map[string]any) string {
+	provider, _ := attempt["provider"].(string)
+	// An entry without a definition leaves the built-in CLI, as at run time.
+	if harnesses[provider] == nil {
+		if cli, ok := agentcli.Lookup(provider); ok {
+			return fmt.Sprintf("pass %q in args", cli.Harness.Flags(map[string]any{key: true})[0])
+		}
+	}
+	return "pass the option of the CLI in args"
 }
 
 // deprecatedToolsListWarning reports the list form of tools, a list of DAG

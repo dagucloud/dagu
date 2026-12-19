@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -178,6 +179,42 @@ func (p Provider) Type() ir.AgentType {
 		return ir.AgentCustom
 	}
 	return ""
+}
+
+// ArgsError returns the error of attempt, an attempt of the provider, when
+// it holds args and a key of the model or of an ACP session that the
+// provider cannot take (Spec 067 "Arguments"): any key on a remote ACP
+// agent, which takes no args; connection on an entry of harnesses, which
+// has no model adapter; session or session_config on a provider that is no
+// ACP agent; and model or effort on an entry whose option_flags maps no
+// flag for it. It is nil for an attempt without args
+// and for a name that selects neither.
+func (p Provider) ArgsError(attempt map[string]any) error {
+	if _, ok := attempt[ir.HarnessArgsKey]; !ok || p.Definition == nil && p.CLI == nil {
+		return nil
+	}
+	if p.Type() != ir.AgentACP {
+		for _, key := range []string{"session", "session_config"} {
+			if _, ok := attempt[key]; ok {
+				return fmt.Errorf("harness: %s is an option of an ACP agent, which provider %q is not; pass the CLI's own option in args", key, p.Name)
+			}
+		}
+	}
+	if p.Definition == nil {
+		return nil
+	}
+	if p.Definition.IsRemote() {
+		return fmt.Errorf("harness: provider %q is a remote ACP agent, which takes no args", p.Name)
+	}
+	if _, ok := attempt[ir.HarnessConnectionKey]; ok {
+		return fmt.Errorf("harness: provider %q is an entry of harnesses, which has no model adapter, so it cannot use a model connection; pass the CLI's own option in args", p.Name)
+	}
+	for _, key := range []string{"model", "effort"} {
+		if _, ok := attempt[key]; ok && strings.TrimSpace(p.Definition.OptionFlags[key]) == "" {
+			return fmt.Errorf("harness: the harnesses entry %q maps no flag for %s; add %s to its option_flags, or pass the option in args", p.Name, key, key)
+		}
+	}
+	return nil
 }
 
 // Invocation returns how harness.run runs the provider. It is the zero

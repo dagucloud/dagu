@@ -4143,6 +4143,34 @@ steps:
 `,
 		},
 		{
+			name:  "ArgsOption",
+			field: "with.args",
+			want:  `option_conflict: option "--mcp-config"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      args: ["--mcp-config=dummy-secret"]
+      mcp_servers: [github]
+`,
+		},
+		{
+			name:  "ArgsShortOption",
+			field: "with.args",
+			want:  `short option "-x"`,
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review this repository
+      args: ["-xdummy-secret"]
+      mcp_servers: [github]
+`,
+		},
+		{
 			name:  "InStepFallback",
 			field: "with.fallback[0].mcp_servers",
 			want:  "declare mcp_servers on the harness.run step itself",

@@ -206,6 +206,13 @@ func TestOpenCodeManaged(t *testing.T) {
 	require.ErrorContains(t, err, `managed OpenCode does not support option "port"`)
 	_, err = mode.WithSkills()
 	require.ErrorContains(t, err, "skills do not support managed OpenCode")
+
+	// Only the CLI takes arguments; an empty args gives it none.
+	mode, err = managed(map[string]any{"provider": "opencode", "args": []string{}})
+	require.NoError(t, err)
+	assert.True(t, mode.Managed)
+	_, err = managed(map[string]any{"provider": "opencode", "managed": true, "args": []string{"--share"}})
+	require.ErrorContains(t, err, `managed OpenCode does not support option "args"`)
 }
 
 // harness.run runs opencode run with the prompt as an argument and the

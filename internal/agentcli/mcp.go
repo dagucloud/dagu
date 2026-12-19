@@ -94,14 +94,47 @@ type MCPHarness struct {
 func (h *MCPHarness) RefusedOptions(attempt map[string]any) []string {
 	var keys []string
 	for key := range attempt {
-		name, _, _ := strings.Cut(strings.TrimLeft(strings.TrimSpace(key), "-"), "=")
-		name = strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
-		if name == "" || slices.Contains(h.Refused, name) {
+		if h.refuses(key) {
 			keys = append(keys, key)
 		}
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// RefusedArgs returns the options in args, the arguments of args of an
+// attempt in a harness.run step with mcp_servers, that RefusedOptions
+// refuses as keys, and each short option when the CLI refuses any option,
+// since Dagu cannot tell which setting a short option names.
+func (h *MCPHarness) RefusedArgs(args []string) []string {
+	var options []string
+	for _, arg := range args {
+		option, ok := argOption(arg)
+		if !ok {
+			continue
+		}
+		if isShortOption(option) && len(h.Refused) > 0 || !isShortOption(option) && h.refuses(option) {
+			options = append(options, option)
+		}
+	}
+	return options
+}
+
+// refuses reports whether key, a key of an attempt or a long option in its
+// args, names a refused setting, or no option at all.
+func (h *MCPHarness) refuses(key string) bool {
+	name, _, _ := strings.Cut(strings.TrimLeft(strings.TrimSpace(key), "-"), "=")
+	name = strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
+	return name == "" || slices.Contains(h.Refused, name)
+}
+
+// MCPArgConflict is the option_conflict error of option, an option that
+// RefusedArgs returns.
+func MCPArgConflict(option string) error {
+	if isShortOption(option) {
+		return fmt.Errorf("option_conflict: Dagu cannot tell whether the short option %q changes the MCP servers or the tool permissions of the CLI, which mcp_servers decides; pass its long form in args", option)
+	}
+	return ir.HarnessMCPOptionConflict(option)
 }
 
 // HarnessMCP returns how a harness.run attempt of p reaches the MCP gateway

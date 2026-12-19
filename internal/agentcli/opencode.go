@@ -119,8 +119,12 @@ func openCodeManaged(options map[string]any) (ManagedMode, error) {
 		}
 		mode.Required = true
 	}
-	for key := range options {
+	for key, value := range options {
 		if slices.Contains(openCodeServerKeys, key) {
+			continue
+		}
+		// An empty args gives the CLI no option.
+		if args, _ := value.([]string); key == ir.HarnessArgsKey && len(args) == 0 {
 			continue
 		}
 		mode.Reason = fmt.Sprintf("option %q requires the CLI integration", key)

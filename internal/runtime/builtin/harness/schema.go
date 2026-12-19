@@ -40,9 +40,15 @@ var configSchema = &jsonschema.Schema{
 			},
 			Description: "Ordered alternative provider configs tried after the primary config fails",
 		},
+		"args": {
+			Type:        "array",
+			Items:       &jsonschema.Schema{Type: "string"},
+			Description: "Arguments of the CLI, each passed as written, after the options that Dagu builds from the other keys. Beside args, no key passes to the CLI as a flag.",
+		},
 	},
-	// provider is required (validated in Go).
-	// CLI providers pass other keys through as CLI flags.
+	// provider is required (validated in Go). Without args, every key that
+	// is no key of harness.run passes to the CLI as a flag; that form is
+	// deprecated (Spec 067 "Arguments").
 }
 
 func init() {

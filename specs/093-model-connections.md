@@ -637,7 +637,8 @@ flowchart TD
   `api_key_name` applies only to the entries with `provider`.
 - In `harness.run`, `connection` is a reserved key for a provider with an
   adapter, never passed as a CLI flag. A custom harness keeps it as a
-  flag, as Spec 067 states. With `connection`, the adapter handles
+  flag in an attempt without `args`, and cannot take it in one with
+  `args`, as Spec 067 [Arguments](067-harness.md#arguments) states. With `connection`, the adapter handles
   `model` and `effort`, and passes neither as a flag of its own name.
   Without it, both keep their Spec 067 behavior. Each `fallback` entry
   takes the same keys. A step whose `provider` is a reference cannot
@@ -647,7 +648,9 @@ flowchart TD
   server, such as `server` or `managed: true` for `opencode`, or
   `cloud: true` for `codex`, since Codex Cloud uses its own sign-in.
   Such a step fails with `option_conflict`. Each adapter lists such
-  options.
+  options. Dagu reads each long option in `args` by its name, and refuses
+  each short option, such as `-c`, of a CLI whose adapter lists any, since
+  it cannot tell which option a short option names.
 
 ### Choosing the Protocol
 
@@ -986,8 +989,9 @@ No entry holds a key or a value derived from it.
   or one that it takes from the DAG's `llm`
 - `connection` with no model, when `llm` gives none for that connection
 - `connection` on a built-in CLI with no adapter: `adapter_missing`. A
-  custom harness keeps `connection` as a flag, and only
-  [Policy](#policy) applies to it
+  custom harness keeps `connection` as a flag in an attempt without
+  `args`, and only [Policy](#policy) applies to it; in one with `args`
+  it fails, as Spec 067 [Arguments](067-harness.md#arguments) states
 - `connection` on a `harness.run` step or `fallback` entry whose
   `provider` is a reference
 - an effort level that the CLI accepts on none of its protocols:
