@@ -975,3 +975,24 @@ func TestDispatchReportsTheEnd(t *testing.T) {
 	f.tick()
 	assert.Len(t, ended, 1, "an ended backfill is not reported again")
 }
+
+func TestDispatchClearsSummaryOfDismissedFailure(t *testing.T) {
+	t.Parallel()
+	f := newDispatchFixture(t)
+	record := f.submit(backfill.Options{})
+	f.tick()
+	f.finish(f.queued[0], ir.Failed)
+	f.tick()
+	require.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
+	_, ok := f.summary(record.ID)
+	require.True(t, ok)
+
+	// Simulate a crash after updating the record but before removing its summary.
+	record = f.record(record.ID)
+	record.Dismissal = backfill.Dismissal{At: f.clock}
+	require.NoError(t, f.store.Update(f.ctx, record))
+	f.clock = f.clock.Add(time.Minute)
+	f.tick()
+	_, ok = f.summary(record.ID)
+	assert.False(t, ok)
+}

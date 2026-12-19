@@ -169,7 +169,7 @@ func TestHandlerOnlyRunReports(t *testing.T) {
 
 	status.Status = ir.Succeeded
 	status.OnExit.Status = ir.NodeSucceeded
-	finished, err := json.Marshal(newFinishedRun(status, testClockStart).reportedSteps)
+	finished, err := json.Marshal(newFinishedRun(status, nil, testClockStart).reportedSteps)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"handlers":{"onExit":{"status":"succeeded"}}}`, string(finished))
 }

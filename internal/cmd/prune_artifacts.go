@@ -5,10 +5,14 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
 
@@ -27,7 +31,7 @@ when a run record is deleted by another route or the artifact root moved.
 Only the artifact layout is examined: <root>/YYYY/MM/DD/<run> directories
 with their index records, and pre-date <root>/<dag>/dag-run_<ts>_<id>
 directories. Liveness is decided by name: an entry is removed only when no
-run in the current history tree could still claim it, and only when it is
+surviving run of any project could still claim it, and only when it is
 older than --older-than. A minimum age of 1h is always enforced because a
 run's artifact directory exists before its record does. A root that holds
 the run history or the log directory is refused.
@@ -94,6 +98,14 @@ func runPruneArtifacts(ctx *Context, _ []string) error {
 		OlderThan:     persis.NewUTC(time.Now().UTC().Add(-dur)),
 		DryRun:        dryRun,
 	}
+	if ctx.Config.ProjectsEnabled {
+		// A DAG's artifacts.dir can put the runs of any project under the root.
+		shared, err := everyProjectRunStore(ctx)
+		if err != nil {
+			return err
+		}
+		req.SharedStores = shared
+	}
 	repo := ctx.Persistence.DAGRunRepository
 
 	if !dryRun && !skipConfirm {
@@ -145,4 +157,18 @@ func runPruneArtifacts(ctx *Context, _ []string) error {
 			len(result.Dirs), len(result.Records), displayRoot)
 	}
 	return nil
+}
+
+// everyProjectRunStore returns the run stores of every registered project and
+// of the library DAGs that run in each.
+func everyProjectRunStore(ctx *Context) ([]persis.DAGRunStore, error) {
+	projects, err := projectregistry.New(ctx.Config.Paths.DataDir).List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list projects: %w", err)
+	}
+	// The first server start registers the default project.
+	if !slices.ContainsFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName }) {
+		projects = append(projects, defaultProject())
+	}
+	return file.ProjectRunStores(ctx.Config, projects)
 }

@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { History, X } from 'lucide-react';
+import { useState } from 'react';
+import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
 import { Link } from 'react-router-dom';
 import { BackfillStatus, type components } from '@/api/v1/schema';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
-import { useDismissedBackfills } from '../hooks/useBackfillNotice';
+import { useDismissBackfill } from '../hooks/useBackfillNotice';
 import { backfillPath } from '../lib/backfillLinks';
 
 type Props = {
+  workspace?: string;
+  refresh?: () => void;
   backfill: components['schemas']['DAGBackfillSummary'];
 };
 
@@ -18,12 +22,15 @@ type Props = {
  * one that ended failed, in red until its failed slots succeed or someone
  * dismisses it. It opens the backfill's page.
  */
-export function DAGBackfillChip({ backfill }: Props) {
+export function DAGBackfillChip({ backfill, workspace, refresh }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
-  const { dismissed, dismiss } = useDismissedBackfills();
+  const canDismiss = useCanExecuteForWorkspace(workspace);
+  const dismiss = useDismissBackfill(remoteNode);
+  const [pending, setPending] = useState(false);
+  const [dismissed, setDismissed] = useState<Props['backfill']>();
   const failed = backfill.status === BackfillStatus.failed;
-  if (failed && dismissed.includes(backfill.id)) {
+  if (failed && dismissed === backfill) {
     return null;
   }
   const label = failed
@@ -55,14 +62,21 @@ export function DAGBackfillChip({ backfill }: Props) {
         <History className="h-3 w-3 shrink-0" aria-hidden="true" />
         <span className="truncate">{label}</span>
       </Link>
-      {failed && (
+      {failed && canDismiss && (
         <button
           type="button"
+          disabled={pending}
           aria-label={ts('Dismiss')}
           className="shrink-0 rounded opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={(event) => {
+          onClick={async (event) => {
             event.stopPropagation();
-            dismiss(backfill.id);
+            setPending(true);
+            const success = await dismiss(backfill.id);
+            setPending(false);
+            if (success) {
+              setDismissed(backfill);
+              refresh?.();
+            }
           }}
         >
           <X className="h-3 w-3" aria-hidden="true" />

@@ -1,8 +1,12 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useHref, useNavigate } from 'react-router-dom';
+import { useSWRConfig } from 'swr';
+import { useErrorModal } from '@/components/ui/error-modal';
+import { useRequestProject } from '@/contexts/ProjectContext';
+import { useClient } from '@/hooks/api';
 import { BackfillSlotState, BackfillStatus } from '@/api/v1/schema';
 import type { WorkspaceNotice } from '@/features/dags/components/dag-editor/hostTypes';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -15,88 +19,82 @@ import {
 import { backfillPath } from '../lib/backfillLinks';
 import { useLiveBackfill } from './useBackfill';
 
-/** The backfills whose failure notice was dismissed, newest last. */
-export const DISMISSED_BACKFILLS_KEY = 'dagu.backfills.dismissedNotices';
-const DISMISSED_KEEP = 20;
+type DAGCache = {
+  latestBackfill?: { id: string };
+  dags?: { backfill?: { id: string } }[];
+};
 
-function storedDismissed(): string | null {
-  try {
-    return localStorage.getItem(DISMISSED_BACKFILLS_KEY);
-  } catch {
-    return null;
-  }
-}
+/** Dismiss a failure for everyone and refresh both views of the DAG. */
+export function useDismissBackfill(remoteNode: string) {
+  const client = useClient();
+  const project = useRequestProject();
+  const { mutate } = useSWRConfig();
+  const { showError } = useErrorModal();
+  const { ts } = useI18n();
 
-function parseDismissed(raw: string | null): string[] {
-  try {
-    const parsed: unknown = JSON.parse(raw ?? '[]');
-    return Array.isArray(parsed)
-      ? parsed.filter((id): id is string => typeof id === 'string')
-      : [];
-  } catch {
-    return [];
-  }
-}
+  return useCallback(
+    async (backfillId: string): Promise<boolean> => {
+      try {
+        const { error, response } = await client.POST(
+          '/backfills/{backfillId}/dismissal',
+          { params: { path: { backfillId }, query: { remoteNode } } }
+        );
+        if (error || response.status !== 204) {
+          throw new Error(
+            error?.message || ts('The backfill notice was not dismissed.')
+          );
+        }
+      } catch (error) {
+        showError(
+          error instanceof Error ? error.message : String(error),
+          ts('Please try again or check the server connection.')
+        );
+        return false;
+      }
 
-// Every mounted consumer reads one snapshot, so a dismissal hides the
-// backfill everywhere at once. The snapshot follows the stored value, and
-// keeps a dismissal in memory when storage refuses the write.
-const dismissedListeners = new Set<() => void>();
-let dismissedRaw: string | null | undefined;
-let dismissedSnapshot: readonly string[] = [];
-
-function dismissedBackfills(): readonly string[] {
-  const raw = storedDismissed();
-  if (raw !== dismissedRaw) {
-    dismissedRaw = raw;
-    dismissedSnapshot = parseDismissed(raw);
-  }
-  return dismissedSnapshot;
-}
-
-function subscribeDismissed(listener: () => void): () => void {
-  dismissedListeners.add(listener);
-  return () => {
-    dismissedListeners.delete(listener);
-  };
-}
-
-function dismissBackfill(id: string): void {
-  const next = [...dismissedBackfills(), id].slice(-DISMISSED_KEEP);
-  try {
-    localStorage.setItem(DISMISSED_BACKFILLS_KEY, JSON.stringify(next));
-  } catch {
-    // The notice then shows again on the next visit.
-  }
-  dismissedRaw = storedDismissed();
-  dismissedSnapshot = next;
-  dismissedListeners.forEach((listener) => listener());
-}
-
-/**
- * The backfills whose failure was dismissed in this browser, and a dismiss
- * of one. The workflow page's notice and the DAG list's chip share them.
- */
-export function useDismissedBackfills(): {
-  dismissed: readonly string[];
-  dismiss: (id: string) => void;
-} {
-  const dismissed = useSyncExternalStore(
-    subscribeDismissed,
-    dismissedBackfills
+      void mutate<DAGCache | undefined>(
+        (key: unknown) => {
+          if (!Array.isArray(key)) return false;
+          const [, path, init] = key;
+          const query = init?.params?.query;
+          return (
+            (path === '/dags/{fileName}' || path === '/dags') &&
+            query?.remoteNode === remoteNode &&
+            (query?.project ?? '') === project
+          );
+        },
+        (data) => {
+          if (data?.latestBackfill?.id === backfillId) {
+            return { ...data, latestBackfill: undefined };
+          }
+          if (!data?.dags) return data;
+          return {
+            ...data,
+            dags: data.dags.map((dag) =>
+              dag.backfill?.id === backfillId
+                ? { ...dag, backfill: undefined }
+                : dag
+            ),
+          };
+        },
+        { revalidate: true }
+      );
+      return true;
+    },
+    [client, mutate, project, remoteNode, showError, ts]
   );
-  return { dismissed, dismiss: dismissBackfill };
 }
 
 /**
  * The notice of a DAG's latest backfill: one that runs, with its progress,
  * or one that ended failed while a slot it failed has not succeeded since.
  * An open backfill follows its live feed while the tab is visible. A
- * failure notice can be dismissed; it stays dismissed for that backfill.
+ * dismissal lasts until the backfill reopens.
  */
 export function useBackfillNotice(
   latest: Backfill | undefined,
-  remoteNode: string
+  remoteNode: string,
+  canBackfill: boolean
 ): WorkspaceNotice | null {
   const { ts } = useI18n();
   const navigate = useNavigate();
@@ -104,10 +102,7 @@ export function useBackfillNotice(
   const path = backfill ? backfillPath(backfill.id, remoteNode) : '/';
   // A new tab opens the page under the app's base path.
   const href = useHref(path);
-  const { dismissed, dismiss: dismissID } = useDismissedBackfills();
-  const dismiss = useCallback(() => {
-    if (backfill) dismissID(backfill.id);
-  }, [backfill, dismissID]);
+  const dismissBackfill = useDismissBackfill(remoteNode);
 
   return useMemo(() => {
     if (!backfill) return null;
@@ -139,14 +134,9 @@ export function useBackfillNotice(
         priority: BACKFILL_NOTICE_PRIORITY,
       };
     }
-    if (
-      backfill.status !== BackfillStatus.failed ||
-      dismissed.includes(backfill.id)
-    ) {
-      return null;
-    }
+    if (backfill.status !== BackfillStatus.failed) return null;
     return {
-      id: 'backfill',
+      id: `backfill:${backfill.id}`,
       tone: 'warning',
       message: ts('Backfill failed: {failed} slots did not succeed', {
         failed:
@@ -154,11 +144,11 @@ export function useBackfillNotice(
           slotsIn(backfill, BackfillSlotState.not_run),
       }),
       action,
-      dismissible: true,
-      dismiss,
+      dismissible: canBackfill,
+      dismiss: canBackfill ? () => dismissBackfill(backfill.id) : undefined,
       priority: BACKFILL_NOTICE_PRIORITY,
     };
-  }, [backfill, dismissed, dismiss, navigate, path, href, ts]);
+  }, [backfill, canBackfill, dismissBackfill, navigate, path, href, ts]);
 }
 
 /** Below the notices of the selected run, above the monitoring offer. */

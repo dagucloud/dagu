@@ -17,6 +17,39 @@ import (
 // ErrEnded is returned for an operation that needs an open backfill.
 var ErrEnded = errors.New("the backfill has ended")
 
+// ErrOpen is returned for an operation that needs an ended backfill.
+var ErrOpen = errors.New("the backfill is still open")
+
+// Dismiss hides a failed backfill's notice for everyone until the backfill
+// opens again. It reports whether this call recorded the dismissal, which
+// stays recorded when an error follows. An open backfill fails with ErrOpen,
+// and one that did not fail is left as it is.
+func (s *Service) Dismiss(ctx context.Context, id, actor string) (*Record, bool, error) {
+	unlock, err := s.Store.LockRecord(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
+	record, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	if record.Open() {
+		return record, false, ErrOpen
+	}
+	if record.Status != StatusFailed {
+		return record, false, nil
+	}
+	changed := !record.Dismissed()
+	if changed {
+		record.Dismissal = Dismissal{At: s.now().UTC(), By: actor}
+		if err := s.Store.Update(ctx, record); err != nil {
+			return nil, false, err
+		}
+	}
+	return record, changed, s.Store.ClearSummary(ctx, record.ID)
+}
+
 // RunControl reaches the runs of a backfill.
 type RunControl struct {
 	// ReadRun returns a run's latest status, or an error wrapping
@@ -163,6 +196,7 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest, control RunCont
 	record.PlannedAt = plan.Now.UTC()
 	record.Revision = result.Plan.Revision
 	record.Status, record.EndedAt = "", time.Time{}
+	record.Dismissal = Dismissal{}
 	record.Slots = record.Slots[:0]
 	planned := make(map[time.Time]bool, len(runs))
 	for _, slot := range runs {

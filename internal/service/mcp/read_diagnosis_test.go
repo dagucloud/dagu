@@ -31,18 +31,30 @@ type diagnosisFixture struct {
 
 func newDiagnosisFixture(t *testing.T) *diagnosisFixture {
 	t.Helper()
-	cfg := &config.Config{}
-	cfg.Paths.DAGRunsDir = filepath.Join(t.TempDir(), "runs")
-	cfg.Paths.ProcDir = filepath.Join(t.TempDir(), "proc")
-	runs := persisfile.NewDAGRunRepository(cfg)
-	procs := persisfile.NewProcRepository(cfg)
-	api := frontendapi.New(nil, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+	api, runs, runsDir := newRunsAPI(t)
 	return &diagnosisFixture{
 		session: connectTestClient(t, t.Context(), NewServer(api)),
 		runs:    runs,
-		runsDir: cfg.Paths.DAGRunsDir,
+		runsDir: runsDir,
 		clock:   time.Now().Add(-time.Hour),
 	}
+}
+
+// newRunsAPI returns an API over DAGs and runs that it keeps in a
+// temporary directory, with the run repository and its directory.
+func newRunsAPI(t *testing.T) (*frontendapi.API, *persis.DAGRunRepository, string) {
+	t.Helper()
+	cfg := &config.Config{}
+	cfg.Paths.DAGsDir = filepath.Join(t.TempDir(), "dags")
+	cfg.Paths.DAGRunsDir = filepath.Join(t.TempDir(), "runs")
+	cfg.Paths.ProcDir = filepath.Join(t.TempDir(), "proc")
+	cfg.Core.SkipExamples = true
+	dags, err := persisfile.NewDAGRepository(cfg)
+	require.NoError(t, err)
+	runs := persisfile.NewDAGRunRepository(cfg)
+	procs := persisfile.NewProcRepository(cfg)
+	api := frontendapi.New(dags, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+	return api, runs, cfg.Paths.DAGRunsDir
 }
 
 // write saves status as a new run, newer than the runs written before it. A
