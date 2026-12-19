@@ -487,10 +487,9 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 		_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI: "+cfg.mode.Reason)
 	}
 
-	// A coding agent's command line does not report what its models used.
-	// The relay of an attempt on a model connection reads it from the
-	// answers instead.
-	if cfg.connection == "" {
+	// Dagu reads no usage of a CLI in a container, which runs on its own
+	// sign-in. On the host, the attempt reads it (runHostSubprocessOnce).
+	if e.step.Container != nil || hasRootContainer {
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
 	}
 
@@ -512,7 +511,9 @@ func rootContainerConfigured(ctx context.Context) bool {
 
 // runHostSubprocessOnce runs the agent CLI as a host subprocess (the
 // non-container path). An attempt on a model connection runs it through the
-// relay of the attempt.
+// relay of the attempt, which reads the usage of its models from the
+// answers; one on the CLI's own sign-in has the CLI export that usage to a
+// receiver of the attempt, when the CLI can.
 func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
 	at, err := e.startAttempt(ctx, cfg, nil)
 	if err != nil {
@@ -521,6 +522,13 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	}
 	defer at.close(ctx)
 	cfg, stderr, conn := at.cfg, at.stepLog, at.conn
+	var usage *usageReceiver
+	if conn == nil {
+		if usage = startUsageReceiver(ctx, cfg, stderr); usage != nil {
+			defer usage.close()
+			cfg.args = append(slices.Clone(cfg.args), usage.args()...)
+		}
+	}
 	var gateway *attemptGateway
 	if e.step.HarnessMCPServers != nil {
 		if gateway, err = e.startAttemptGateway(ctx, cfg, stderr, at.files); err != nil {
@@ -568,6 +576,9 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	if conn != nil {
 		cmd.Env = conn.environ(cmd.Env)
 	}
+	if usage != nil {
+		cmd.Env = usage.environ(cmd.Env)
+	}
 	if gateway != nil {
 		cmd.Env = agentcli.LoopbackNoProxy(append(cmd.Env, gateway.env...))
 	}
@@ -583,14 +594,14 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 
 	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset)
 	// The CLI has exited, so the relay settles the reason that the gateway
-	// gave the latest request, and the usage of every answer, whatever the
-	// outcome of the attempt.
+	// gave the latest request, and the relay or the receiver the usage of
+	// every model request, whatever the outcome of the attempt.
 	var reason error
 	if conn != nil {
 		reason = conn.settle()
-		if !conn.meteredUsage() {
-			modelusage.FromContext(ctx).MarkNotReported(cfg.name)
-		}
+	}
+	if !conn.meteredUsage() && !usage.settle(ctx) {
+		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
 	}
 	if err == nil && gateway != nil {
 		if missed := gateway.missed(); missed != nil {

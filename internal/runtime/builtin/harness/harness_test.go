@@ -1784,8 +1784,8 @@ exit 0
 	assert.Equal(t, 0, exec.ExitCode())
 }
 
-// A coding agent run through its command line reports no model usage, so
-// the step names it rather than showing that it used nothing.
+// An entry of harnesses exports no usage that Dagu reads, so the step names
+// it rather than showing that it used nothing.
 func TestHarnessExecutorRun_MarksModelUsageNotReported(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("Skipping shell-based test on Windows")
