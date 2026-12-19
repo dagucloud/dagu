@@ -3637,6 +3637,8 @@ export const baseJapanese = {
   'No expiry': '期限なし',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     '旧キーの有効期限を設定した応答が返りませんでした。期限が設定されたかどうかは分かりません。旧キーを確認し、新しいキーに切り替えたら削除してください。',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'このアカウントとそのキーは、サーバー設定の auth.builtin.service_accounts で定義されます。ここでは無効化と有効化のみ行えます。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a
