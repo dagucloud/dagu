@@ -115,6 +115,7 @@ func (e *executorImpl) Kill(_ os.Signal) error {
 }
 
 func (e *executorImpl) Run(ctx context.Context) error {
+	defer e.cancel()
 	ctx, stop := e.runContext(ctx)
 	defer stop()
 
@@ -134,14 +135,15 @@ func (e *executorImpl) Run(ctx context.Context) error {
 
 func (e *executorImpl) runContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
-	go func() {
-		select {
-		case <-e.kill.Done():
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return ctx, cancel
+	if e.kill.Err() != nil {
+		cancel()
+		return ctx, cancel
+	}
+	stop := context.AfterFunc(e.kill, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
 }
 
 func waitFor(ctx context.Context, duration time.Duration) error {
@@ -280,7 +282,12 @@ func (e *executorImpl) waitFile(ctx context.Context) error {
 }
 
 func (e *executorImpl) waitHTTP(ctx context.Context) error {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
 	transport.Proxy = e.proxy
 	if e.cfg.SkipTLSVerify {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit opt-in
