@@ -2171,7 +2171,7 @@ func (srv *Server) wakeWikiTopics(scope string) {
 
 func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 	mcpPath := pathutil.BuildPublicEndpointPath(srv.funcsConfig.BasePath, "mcp")
-	mcpHandler := dagumcp.NewHTTPHandler(srv.apiV1)
+	mcpHandler := dagumcp.NewHTTPHandler(srv.apiV1, srv.watchMCPTopic)
 	authOpts := srv.buildStreamAuthOptions("Dagu MCP")
 	authOpts.RequiredAPIKeySurface = authmodel.APIKeySurfaceMCP
 	authOpts.OnDenied = srv.logMCPAuthDenied
@@ -2195,7 +2195,7 @@ func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 // this server. approvals reports whether those calls may decide steps waiting
 // for a person.
 func (srv *Server) CloudMCPHandler(approvals func(context.Context) bool) http.Handler {
-	return dagumcp.NewCloudHandler(srv.apiV1, approvals)
+	return dagumcp.NewCloudHandler(srv.apiV1, approvals, srv.watchMCPTopic)
 }
 
 func clearWriteDeadlineMiddleware(next http.Handler) http.Handler {

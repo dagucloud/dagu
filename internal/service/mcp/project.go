@@ -352,6 +352,15 @@ var readProjectFields = map[string]any{
 	},
 }
 
+// watchProjectFields are the watch tool's schema changes while projects
+// are on.
+var watchProjectFields = map[string]any{
+	fieldProject: map[string]any{
+		"type":        "string",
+		"description": projectFieldDescription,
+	},
+}
+
 // changeProjectFields are the change tool's schema changes while projects
 // are on.
 var changeProjectFields = map[string]any{
@@ -417,6 +426,8 @@ func projectsToolDescription(projects bool, tool string) string {
 			"dag_search and wiki_search without project search every project you can see. Wiki URIs are dagu://wiki/{project}/{path}, and DAG and run URIs take ?project=<name>."
 	case toolChange:
 		return " Projects are on: each change addresses the DAGs, Wiki, or skills of project, which defaults to default."
+	case toolWatch:
+		return " Projects are on: DAGs and runs belong to a project. Pass project to watch one; it defaults to default. DAG and run URIs take ?project=<name>."
 	default:
 		return " Projects are on: each action addresses the DAGs and runs of project, which defaults to default."
 	}
@@ -426,7 +437,7 @@ func projectsToolDescription(projects bool, tool string) string {
 // fields.
 func referencesTools(topic string) bool {
 	switch topic {
-	case "tools", "read-tool", "change-tool", "execute-tool":
+	case "tools", "read-tool", "change-tool", "execute-tool", "watch-tool":
 		return true
 	default:
 		return false
