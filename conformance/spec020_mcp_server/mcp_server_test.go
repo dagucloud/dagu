@@ -44,7 +44,7 @@ func TestStreamableHTTPExposesExpectedTools(t *testing.T) {
 	}
 	slices.Sort(names)
 
-	require.Equal(t, []string{"dagu_change", "dagu_execute", "dagu_read"}, names)
+	require.Equal(t, []string{"dagu_change", "dagu_execute", "dagu_read", "dagu_watch"}, names)
 }
 
 func TestStreamableHTTPReadsReferenceResource(t *testing.T) {
