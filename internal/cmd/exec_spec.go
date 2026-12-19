@@ -117,6 +117,9 @@ func buildExecDAG(ctx *Context, opts ExecOptions) (*ir.DAG, string, error) {
 	}
 	dag.Location = ""
 	dag.SourceFile = ""
+	// A command run is no run of a DAG file, so a base config that disables
+	// DAGs does not disable it.
+	dag.Disabled = false
 
 	return dag, string(specYAML), nil
 }
