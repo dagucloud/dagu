@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 )
 
 const (
@@ -68,15 +69,15 @@ type Browser struct {
 	// Ended is closed once the browser process has exited.
 	Ended <-chan struct{}
 
-	cmd *exec.Cmd
+	proc *cmdutil.ManagedProcess
 }
 
 // Start starts the Chrome at path without a window on profile, with args
 // after the flags every test browser takes, and returns it once it answers
 // on DevTools. The browser chooses its DevTools port and writes it to the
 // profile, so no other process can take the port between choosing and
-// listening. When the test ends, the browser is asked to close, and killed
-// only when it does not exit in time; a failed test logs what it printed.
+// listening. When the test ends, the browser is asked to close, and every
+// process it started is ended; a failed test logs what it printed.
 func Start(t testing.TB, path, profile string, args ...string) *Browser {
 	t.Helper()
 	activePort := filepath.Join(profile, "DevToolsActivePort")
@@ -89,7 +90,10 @@ func Start(t testing.TB, path, profile string, args ...string) *Browser {
 	cmd := exec.Command(path, append(flags, args...)...) //nolint:gosec // the test's Chrome
 	out := &output{}
 	cmd.Stdout, cmd.Stderr = out, out
-	if err := cmd.Start(); err != nil {
+	// The browser and the processes it starts form one group, which the test
+	// can end as a whole.
+	proc, err := cmdutil.StartManagedProcess(cmd)
+	if err != nil {
 		t.Fatalf("start the browser: %v", err)
 	}
 	ended := make(chan struct{})
@@ -98,7 +102,7 @@ func Start(t testing.TB, path, profile string, args ...string) *Browser {
 		endState, _ = cmd.Process.Wait()
 		close(ended)
 	}()
-	b := &Browser{Profile: profile, Ended: ended, cmd: cmd}
+	b := &Browser{Profile: profile, Ended: ended, proc: proc}
 	t.Cleanup(func() {
 		b.end()
 		// The browser has exited, so what it printed is complete.
@@ -110,10 +114,12 @@ func Start(t testing.TB, path, profile string, args ...string) *Browser {
 	return b
 }
 
-// end asks the browser to close and waits for it, killing it only when it
-// does not exit in time or never answered on DevTools. Closing ends every
-// process the browser started, which killing it alone would leave running;
-// on macOS that includes the copy of itself it runs from.
+// end asks the browser to close and waits for it to exit, then ends what is
+// left of its group: the browser when it does not exit in time or never
+// answered on DevTools, and any process it started that outlives it.
+// Closing ends the processes the browser started, on macOS the copy of
+// itself it runs from included, but on Windows a helper can outlive the
+// browser and keep the profile's files open.
 func (b *Browser) end() {
 	if b.URL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), exitLimit)
@@ -121,12 +127,12 @@ func (b *Browser) end() {
 		_ = browserhost.CloseBrowser(ctx, b.URL)
 		select {
 		case <-b.Ended:
-			return
 		case <-ctx.Done():
 		}
 	}
-	_ = b.cmd.Process.Kill()
+	_, _ = b.proc.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 	<-b.Ended
+	_ = b.proc.Release()
 }
 
 // waitForDevTools returns the address where the browser answers on DevTools.
