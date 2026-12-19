@@ -65,15 +65,24 @@ func New(dir string) *Store {
 	return &Store{dir: dir}
 }
 
+func validID(id string) bool {
+	return id != "" && !strings.ContainsAny(id, `/\.`)
+}
+
 // Create writes a new record. It fails with backfill.ErrExists when the ID
 // is taken.
 func (s *Store) Create(_ context.Context, record *backfill.Record) error {
-	if record.ID == "" || strings.ContainsAny(record.ID, `/\.`) {
+	if !validID(record.ID) {
 		return fmt.Errorf("backfill store: invalid ID %q", record.ID)
 	}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return fmt.Errorf("backfill store: encode %s: %w", record.ID, err)
+	}
+	if _, err := os.Stat(s.recordPath(record.ID)); err == nil {
+		return backfill.ErrExists
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("backfill store: stat %s: %w", record.ID, err)
 	}
 	if err := os.MkdirAll(s.dir, dirPermissions); err != nil {
 		return fmt.Errorf("backfill store: create %s: %w", s.dir, err)
@@ -89,11 +98,20 @@ func (s *Store) Create(_ context.Context, record *backfill.Record) error {
 	if err := os.MkdirAll(s.dagDir(record.DAGName), dirPermissions); err != nil {
 		return fmt.Errorf("backfill store: create %s: %w", s.dagDir(record.DAGName), err)
 	}
-	if err := fileutil.WriteFileAtomic(filepath.Join(s.dagDir(record.DAGName), record.ID), nil, filePerms); err != nil {
+	dagMarker := filepath.Join(s.dagDir(record.DAGName), record.ID)
+	if err := fileutil.WriteFileAtomic(dagMarker, nil, filePerms); err != nil {
 		return fmt.Errorf("backfill store: list %s with its DAG: %w", record.ID, err)
 	}
 	err = fileutil.WriteFileAtomicExclusive(s.recordPath(record.ID), data, filePerms)
 	if errors.Is(err, os.ErrExist) {
+		if existing, readErr := s.read(s.recordPath(record.ID)); readErr == nil {
+			if existing.DAGName != record.DAGName {
+				_ = os.Remove(dagMarker)
+			}
+			if record.Open() && !existing.Open() {
+				_ = os.Remove(s.openPath(record.ID))
+			}
+		}
 		return backfill.ErrExists
 	}
 	if err != nil {
@@ -109,7 +127,7 @@ func (s *Store) Create(_ context.Context, record *backfill.Record) error {
 
 // Get reads the record of a backfill.
 func (s *Store) Get(_ context.Context, id string) (*backfill.Record, error) {
-	if id == "" || strings.ContainsAny(id, `/\.`) {
+	if !validID(id) {
 		return nil, backfill.ErrNotFound
 	}
 	return s.read(s.recordPath(id))
@@ -170,7 +188,7 @@ func (s *Store) LockDAG(ctx context.Context, dagName string) (func(), error) {
 
 // LockRecord holds the lock of one backfill.
 func (s *Store) LockRecord(ctx context.Context, id string) (func(), error) {
-	if id == "" || strings.ContainsAny(id, `/\.`) {
+	if !validID(id) {
 		return nil, backfill.ErrNotFound
 	}
 	return s.lock(ctx, filepath.Join(s.dir, locksDirName, recordLockPrefix+id), id)
@@ -192,6 +210,9 @@ func (s *Store) lock(ctx context.Context, dir, name string) (func(), error) {
 
 // Append adds progress events to the backfill's progress file.
 func (s *Store) Append(_ context.Context, id string, events ...backfill.Progress) error {
+	if !validID(id) {
+		return backfill.ErrNotFound
+	}
 	if _, err := os.Stat(s.recordPath(id)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return backfill.ErrNotFound
@@ -216,6 +237,9 @@ func (s *Store) Append(_ context.Context, id string, events ...backfill.Progress
 // Progress reads the backfill's progress events. A line a crash cut short
 // is skipped.
 func (s *Store) Progress(_ context.Context, id string) ([]backfill.Progress, error) {
+	if !validID(id) {
+		return nil, backfill.ErrNotFound
+	}
 	data, err := os.ReadFile(s.progressPath(id)) //nolint:gosec // path is built from the store's own layout
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -331,6 +355,9 @@ func (s *Store) Summaries(_ context.Context) ([]backfill.Summary, error) {
 
 // SaveSummary writes the summary of an open backfill when it changed.
 func (s *Store) SaveSummary(_ context.Context, summary backfill.Summary) error {
+	if !validID(summary.ID) {
+		return fmt.Errorf("backfill store: invalid ID %q", summary.ID)
+	}
 	current, err := s.readSummary(summary.ID)
 	if err == nil && current == summary {
 		return nil
@@ -343,7 +370,7 @@ func (s *Store) SaveSummary(_ context.Context, summary backfill.Summary) error {
 
 // ClearSummary removes a backfill's summary.
 func (s *Store) ClearSummary(_ context.Context, id string) error {
-	if id == "" || strings.ContainsAny(id, `/\.`) {
+	if !validID(id) {
 		return backfill.ErrNotFound
 	}
 	if err := os.Remove(s.summaryPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {

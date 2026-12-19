@@ -263,3 +263,62 @@ func TestStoreSummaries(t *testing.T) {
 	assert.False(t, ok)
 	require.ErrorIs(t, store.ClearSummary(ctx, "../etl"), backfill.ErrNotFound)
 }
+
+func TestStoreRejectsInvalidIDs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	dir := filepath.Join(root, "backfills")
+	store := filebackfill.New(dir)
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+
+	// Place files outside the store directory that a traversal ID would hit.
+	outsideRecord := filepath.Join(root, "outside.json")
+	outsideProgress := filepath.Join(root, "outside.progress.jsonl")
+	require.NoError(t, os.WriteFile(outsideRecord, []byte(`{}`), 0o600))
+	require.NoError(t, os.WriteFile(outsideProgress, []byte(`{"slot":"2026-10-01T02:00:00Z","kind":"enqueued","runId":"r1","at":"2026-11-01T00:00:00Z"}`+"\n"), 0o600))
+
+	for _, invalidID := range []string{"", "../outside", "a/b", `a\b`, "a.b"} {
+		err := store.Append(ctx, invalidID, backfill.Progress{Kind: backfill.ProgressEnqueued, RunID: "r2", At: now})
+		assert.ErrorIs(t, err, backfill.ErrNotFound, "Append(%q)", invalidID)
+
+		events, err := store.Progress(ctx, invalidID)
+		assert.ErrorIs(t, err, backfill.ErrNotFound, "Progress(%q)", invalidID)
+		assert.Nil(t, events, "Progress(%q)", invalidID)
+
+		err = store.SaveSummary(ctx, backfill.Summary{ID: invalidID, DAGName: "etl", Slots: 1, CreatedAt: now})
+		assert.Error(t, err, "SaveSummary(%q)", invalidID)
+	}
+
+	// Confirm the outside files were not modified and no file escaped .summaries.
+	data, err := os.ReadFile(outsideProgress)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), `"r2"`)
+	_, err = os.Stat(filepath.Join(dir, "outside.json"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestStoreCreateDuplicateLeavesNoMarkers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := filebackfill.New(dir)
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+
+	require.NoError(t, store.Create(ctx, record("aaaaaaaa", "etl", now)))
+	require.NoError(t, store.End(ctx, "aaaaaaaa", backfill.StatusSucceeded, now.Add(time.Hour)))
+
+	_, err := os.Stat(filepath.Join(dir, "aaaaaaaa.open"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	// Duplicate ID on another DAG must fail without restoring the open marker
+	// or adding a marker under the other DAG's index directory.
+	require.ErrorIs(t, store.Create(ctx, record("aaaaaaaa", "other", now)), backfill.ErrExists)
+
+	_, err = os.Stat(filepath.Join(dir, "aaaaaaaa.open"))
+	assert.ErrorIs(t, err, os.ErrNotExist, "duplicate create must not recreate open marker")
+
+	dagDirs, err := os.ReadDir(filepath.Join(dir, ".dags"))
+	require.NoError(t, err)
+	assert.Len(t, dagDirs, 1, "duplicate create must not add another DAG index directory")
+}
