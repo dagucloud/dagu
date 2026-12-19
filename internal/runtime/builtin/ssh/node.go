@@ -13,6 +13,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/sshconn"
 )
 
@@ -69,6 +70,9 @@ func (n *nodeConnection) clientWith(ctx context.Context, with map[string]any) (*
 	cfg, err := n.configWith(with)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := with["key"]; ok {
+		cfg.Key = resolveSSHPath(runtime.GetEnv(ctx).WorkingDir, cfg.Key)
 	}
 	return sshconn.NewClient(ctx, &cfg)
 }
