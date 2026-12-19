@@ -104,6 +104,8 @@ type docker struct {
 	container *Client
 	mu        sync.Mutex
 	exitCode  int
+	killed    bool
+	done      chan struct{}
 }
 
 func (e *docker) SetStdout(out io.Writer) {
@@ -115,32 +117,54 @@ func (e *docker) SetStderr(out io.Writer) {
 }
 
 func (e *docker) Kill(sig os.Signal) error {
-	if e.cancel != nil {
-		e.cancel()
-		e.cancel = nil
+	e.mu.Lock()
+	e.killed = true
+	cancel := e.cancel
+	e.cancel = nil
+	container := e.container
+	runCtx := e.context
+	done := e.done
+	e.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
 	}
-	if e.container == nil {
+	if container == nil {
 		return nil
 	}
 
 	if sig == syscall.SIGKILL {
-		return e.container.Stop(sig)
+		return container.Stop(sig)
 	}
 	if sig == syscall.SIGTERM && e.step.SignalOnStop != "" {
 		sig = syscall.Signal(signal.GetSignalNum(e.step.SignalOnStop))
 	}
 
-	// Wait for max clean up time before forcefully killing the container
-	go func() {
-		env := runtime.GetEnv(e.context)
-		<-time.After(env.DAG.MaxCleanUpTime)
-		logger.Warn(e.context, "Forcefully stopping container after max clean up time",
-			slog.String("container", e.step.Name),
-		)
-		_ = e.container.Stop(syscall.SIGKILL)
-	}()
+	var cleanupTime time.Duration
+	if runCtx != nil {
+		if env := runtime.GetEnv(runCtx); env.DAG != nil {
+			cleanupTime = env.DAG.MaxCleanUpTime
+		}
+	}
+	if cleanupTime > 0 {
+		// Wait for max clean up time before forcefully killing the container,
+		// exiting early if Run finishes before the deadline.
+		go func() {
+			timer := time.NewTimer(cleanupTime)
+			defer timer.Stop()
+			select {
+			case <-done:
+				return
+			case <-timer.C:
+				logger.Warn(runCtx, "Forcefully stopping container after max clean up time",
+					slog.String("container", e.step.Name),
+				)
+				_ = container.Stop(syscall.SIGKILL)
+			}
+		}()
+	}
 
-	return e.container.Stop(sig)
+	return container.Stop(sig)
 }
 
 func (e *docker) Run(ctx context.Context) error {
@@ -150,10 +174,31 @@ func (e *docker) Run(ctx context.Context) error {
 	)
 
 	ctx, cancelFunc := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	e.mu.Lock()
+	if e.killed {
+		e.mu.Unlock()
+		cancelFunc()
+		return context.Canceled
+	}
 	e.context = ctx
 	e.cancel = cancelFunc
+	e.done = done
+	e.mu.Unlock()
 
-	defer cancelFunc()
+	var containerToClose *Client
+	defer func() {
+		close(done)
+		e.mu.Lock()
+		e.cancel = nil
+		e.container = nil
+		e.mu.Unlock()
+		if containerToClose != nil {
+			containerToClose.Close(ctx)
+		}
+		cancelFunc()
+	}()
 
 	// Wrap stderr with a tail writer to capture recent output for inclusion in
 	// error messages. Use encoding from DAGContext to properly decode non-UTF-8 output.
@@ -180,7 +225,9 @@ func (e *docker) Run(ctx context.Context) error {
 	if e.step.SignalOnStop != "" {
 		e.cfg.StopSignal = e.step.SignalOnStop
 	}
-	e.cfg.StopGrace = env.DAG.MaxCleanUpTime
+	if env.DAG != nil {
+		e.cfg.StopGrace = env.DAG.MaxCleanUpTime
+	}
 
 	logger.Debug(ctx, "Docker executor: initializing new container client",
 		slog.String("image", e.cfg.Image),
@@ -196,8 +243,15 @@ func (e *docker) Run(ctx context.Context) error {
 	}
 	logger.Debug(ctx, "Docker executor: container client initialized")
 
+	e.mu.Lock()
+	if e.killed {
+		e.mu.Unlock()
+		cli.Close(ctx)
+		return context.Canceled
+	}
 	e.container = cli
-	defer e.container.Close(ctx)
+	e.mu.Unlock()
+	containerToClose = cli
 
 	return e.runInNewContainer(ctx, tw)
 }
