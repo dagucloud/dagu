@@ -72,10 +72,10 @@ func NewSFTPExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 	}
 
 	workDir := runtime.GetEnv(ctx).WorkingDir
-	if direction == "upload" {
-		source = workpath.Resolve(workDir, source)
-	} else {
+	if direction == "download" {
 		destination = workpath.Resolve(workDir, destination)
+	} else {
+		source = workpath.Resolve(workDir, source)
 	}
 
 	return &sftpExecutor{

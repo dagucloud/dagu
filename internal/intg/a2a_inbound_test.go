@@ -736,6 +736,22 @@ func TestA2AClosedAdmissionRefusesNewMessages(t *testing.T) {
 	assert.Len(t, items, 1, "the refused message queued no run")
 }
 
+// An agent whose DAG sets disabled: true refuses a new message with the
+// reason and queues nothing.
+func TestA2ADisabledDAGRefusesNewMessages(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	env.writeDAG(t, "off", "disabled: true\n"+a2aDAGSpec)
+	env.publish(t, "off", "dag: off\ntext_param: PROMPT\n")
+
+	refused := env.rpc(t, "off", alice.secret, "SendMessage", a2aMessage("d1", map[string]any{"PROMPT": "x"}, nil))
+	requireRPCError(t, refused, codeUnsupportedOps)
+	assert.Contains(t, refused.Error.Message, "disabled")
+	items, err := env.server.QueueStore.List(env.server.Context, "off")
+	require.NoError(t, err)
+	assert.Empty(t, items)
+}
+
 func TestA2AConcurrentDuplicatesStartOneRun(t *testing.T) {
 	env := newA2AEnv(t, true)
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)

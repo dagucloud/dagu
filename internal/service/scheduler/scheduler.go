@@ -462,6 +462,7 @@ func newScheduler(
 	// Resolve IsSuspended once at construction time.
 	eventCh := er.Events()
 	isSuspended := newSuspensionChecker(pauseStore, dagRepository.IsSuspended)
+	isDisabled := newDisabledChecker(sc.dagLoadOptions())
 	processor := NewQueueProcessor(
 		queueStore,
 		dagRunRepository,
@@ -470,6 +471,7 @@ func newScheduler(
 		cfg.Queues,
 		WithIsSuspended(isSuspended),
 		WithIsPaused(newPauseChecker(pauseStore)),
+		WithIsDisabled(isDisabled),
 	)
 	defaultClock := Clock(time.Now)
 
@@ -613,6 +615,7 @@ func newScheduler(
 	}
 	retryScanner.processes = procRepository
 	retryScanner.isPaused = newPauseChecker(pauseStore)
+	retryScanner.isDisabled = isDisabled
 
 	s := &Scheduler{
 		quit:             make(chan any),

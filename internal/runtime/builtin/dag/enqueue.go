@@ -224,6 +224,9 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 	if err := validateSubDAG(child.DAG, target, nil); err != nil {
 		return enqueueRunOutput{}, err
 	}
+	if err := child.DAG.DisabledError(); err != nil {
+		return enqueueRunOutput{}, err
+	}
 
 	dagCopy, err := spec.ResolveRuntimeParams(ctx, child.DAG, runParams.Params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig:    config.GetConfig(ctx).Paths.BaseConfig,

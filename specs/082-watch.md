@@ -54,7 +54,8 @@ that polls the folder and leaves empty runs behind.
   `pattern` change, are remembered without running: a watch takes what
   arrives, not what was there. A file that arrives while the scheduler is
   off is new when it returns.
-- A suspended DAG starts no runs; its files wait and run once it resumes.
+- A suspended or disabled DAG starts no runs; its files wait and run once it
+  resumes or is enabled again.
   A file whose run could not be queued is tried again at the next reading.
 - A folder that cannot be read is reported once in the scheduler log, and
   read again every interval until it can be.

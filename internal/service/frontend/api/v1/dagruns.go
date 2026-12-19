@@ -257,7 +257,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		return nil, err
 	}
 
-	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
+	if err := a.checkNewRunFromSpec(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -435,7 +435,7 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		return nil, err
 	}
 
-	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
+	if err := a.checkNewRunFromSpec(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -3505,9 +3505,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		stepName = steps[0].node.Step.Name
 	}
 	if opts.preview {
-		err = a.checkServiceRetryPreview(ctx, dag, sourceDagRunID)
+		err = a.checkNewRunPreview(ctx, dag, sourceDagRunID)
 	} else {
-		err = a.checkServiceRunOfDefinition(ctx, dag, sourceDagRunID)
+		err = a.checkNewRunAfter(ctx, dag, dag, sourceDagRunID)
 	}
 	if err != nil {
 		return retryDAGRunResult{}, err
@@ -4094,6 +4094,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 	if dag == nil {
 		return rescheduleDAGRunResult{}, fmt.Errorf("failed to read DAG snapshot: DAG data is nil")
 	}
+	snapshot := dag
 	storedSourceFile := dag.SourceFile
 
 	snapshotDAG, preservedSnapshotParams, err := a.restoreDAGRunSnapshot(ctx, dag, status)
@@ -4183,7 +4184,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 	if err := a.ensureDAGRunIDUnique(ctx, dag, newDagRunID); err != nil {
 		return rescheduleDAGRunResult{}, err
 	}
-	if err := a.checkServiceRunOfDefinition(ctx, dag, newDagRunID); err != nil {
+	if err := a.checkNewRunAfter(ctx, dag, snapshot, newDagRunID); err != nil {
 		return rescheduleDAGRunResult{}, err
 	}
 

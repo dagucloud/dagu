@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -22,20 +23,6 @@ var (
 	ErrUnknownEscapeSequence = errors.New("unknown escape sequence")
 )
 
-// MustGetUserHomeDir returns user home directory.
-// Returns empty string if os.UserHomeDir() fails.
-func MustGetUserHomeDir() string {
-	hd, _ := os.UserHomeDir()
-	return hd
-}
-
-// MustGetwd returns current working directory.
-// Returns empty string if os.Getwd() fails.
-func MustGetwd() string {
-	wd, _ := os.Getwd()
-	return wd
-}
-
 // IsDir returns true if path is a directory.
 func IsDir(path string) bool {
 	stat, err := os.Stat(path)
@@ -45,11 +32,12 @@ func IsDir(path string) bool {
 	return stat.IsDir()
 }
 
-// FileExists reports whether the named file exists.
-// It returns false if os.Stat reports the file does not exist and true otherwise (including when os.Stat returns a different error).
-func FileExists(file string) bool {
-	_, err := os.Stat(file)
-	return !os.IsNotExist(err)
+// FileExists reports whether a file or directory exists at path. It reports
+// false only when the path is missing; any other error, such as a denied
+// permission, counts as existing.
+func FileExists(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // IsFile reports whether the named path exists and is a regular file.

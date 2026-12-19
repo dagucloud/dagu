@@ -3430,6 +3430,10 @@ export const baseJapanese = {
   'business day {n} of the month': '第 {n} 営業日',
   'extra business day': '臨時営業日',
   'skips {day}': '{day} はスキップ',
+  'This DAG is disabled, so it gets no new run.':
+    'このDAGは無効なため、新しい実行は開始されません。',
+  'This DAG is disabled. None of these runs will start.':
+    'このDAGは無効です。これらの実行は開始されません。',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'このDAGは停止中です。再開するまで、これらの実行は開始されません。',
   'A calendar named {name} already exists.':

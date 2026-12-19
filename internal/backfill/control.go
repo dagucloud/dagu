@@ -66,7 +66,12 @@ type ResumeRequest struct {
 // Resume runs again the slots of a backfill that have not succeeded, with
 // the DAG's current definition. On an open backfill it first withdraws the
 // queued runs and lets active ones finish. The resumed slots get new runs.
+// A current definition that sets disabled: true is refused with
+// ErrInvalidRequest.
 func (s *Service) Resume(ctx context.Context, req ResumeRequest, control RunControl) (SubmitResult, error) {
+	if err := refuseDisabled(req.DAG); err != nil {
+		return SubmitResult{}, err
+	}
 	record, unlock, err := s.lockRecord(ctx, req.ID)
 	if err != nil {
 		return SubmitResult{}, err

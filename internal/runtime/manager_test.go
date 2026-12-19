@@ -1706,7 +1706,7 @@ func TestManagerReadLatestStatus(t *testing.T) {
 	})
 }
 
-func TestCheckServiceRun(t *testing.T) {
+func TestCheckNewRun(t *testing.T) {
 	t.Parallel()
 
 	const steps = "steps:\n  - run: echo ok\n"
@@ -1742,7 +1742,7 @@ func TestCheckServiceRun(t *testing.T) {
 			if tt.ownRun {
 				newRun = runID
 			}
-			err := th.DAGRunMgr.CheckServiceRun(th.Context, dag.DAG, newRun)
+			err := th.DAGRunMgr.CheckNewRun(th.Context, dag.DAG, newRun)
 			if tt.refused {
 				require.ErrorIs(t, err, runtime.ErrServiceRunActive)
 				return
@@ -1756,7 +1756,7 @@ func TestCheckServiceRun(t *testing.T) {
 
 		th := test.Setup(t)
 		dag := th.DAG(t, service)
-		require.NoError(t, th.DAGRunMgr.CheckServiceRun(th.Context, dag.DAG, "run-1"))
+		require.NoError(t, th.DAGRunMgr.CheckNewRun(th.Context, dag.DAG, "run-1"))
 	})
 
 	// The process of an ended run cleans up after its final status. Its live
@@ -1778,7 +1778,7 @@ func TestCheckServiceRun(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = handle.Stop(th.Context) })
 
-		require.ErrorIs(t, th.DAGRunMgr.CheckServiceRun(th.Context, dag.DAG, "run-3"), runtime.ErrServiceRunActive)
+		require.ErrorIs(t, th.DAGRunMgr.CheckNewRun(th.Context, dag.DAG, "run-3"), runtime.ErrServiceRunActive)
 	})
 }
 

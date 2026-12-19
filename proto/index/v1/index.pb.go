@@ -102,7 +102,9 @@ type DAGIndexEntry struct {
 	RestartPolicy  string                 `protobuf:"bytes,12,opt,name=restart_policy,json=restartPolicy,proto3" json:"restart_policy,omitempty"`
 	RestartWaitSec int64                  `protobuf:"varint,13,opt,name=restart_wait_sec,json=restartWaitSec,proto3" json:"restart_wait_sec,omitempty"`
 	// Queue that the DAG sets; empty when it sets none.
-	Queue         string `protobuf:"bytes,14,opt,name=queue,proto3" json:"queue,omitempty"`
+	Queue string `protobuf:"bytes,14,opt,name=queue,proto3" json:"queue,omitempty"`
+	// True when the DAG sets disabled: true, itself or through a base config.
+	Disabled      bool `protobuf:"varint,15,opt,name=disabled,proto3" json:"disabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -233,6 +235,13 @@ func (x *DAGIndexEntry) GetQueue() string {
 		return x.Queue
 	}
 	return ""
+}
+
+func (x *DAGIndexEntry) GetDisabled() bool {
+	if x != nil {
+		return x.Disabled
+	}
+	return false
 }
 
 // DAGRunIndex stores cached summaries for a single day's DAG runs.
@@ -609,7 +618,7 @@ const file_proto_index_v1_index_proto_rawDesc = "" +
 	"\bDAGIndex\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\"\n" +
 	"\rbuilt_at_unix\x18\x02 \x01(\x03R\vbuiltAtUnix\x121\n" +
-	"\aentries\x18\x03 \x03(\v2\x17.index.v1.DAGIndexEntryR\aentries\"\xa5\x03\n" +
+	"\aentries\x18\x03 \x03(\v2\x17.index.v1.DAGIndexEntryR\aentries\"\xc1\x03\n" +
 	"\rDAGIndexEntry\x12\x1b\n" +
 	"\tfile_path\x18\x01 \x01(\tR\bfilePath\x12\x1b\n" +
 	"\tfile_size\x18\x02 \x01(\x03R\bfileSize\x12\x19\n" +
@@ -626,7 +635,8 @@ const file_proto_index_v1_index_proto_rawDesc = "" +
 	"\tload_path\x18\v \x01(\tR\bloadPath\x12%\n" +
 	"\x0erestart_policy\x18\f \x01(\tR\rrestartPolicy\x12(\n" +
 	"\x10restart_wait_sec\x18\r \x01(\x03R\x0erestartWaitSec\x12\x14\n" +
-	"\x05queue\x18\x0e \x01(\tR\x05queue\"\x81\x01\n" +
+	"\x05queue\x18\x0e \x01(\tR\x05queue\x12\x1a\n" +
+	"\bdisabled\x18\x0f \x01(\bR\bdisabled\"\x81\x01\n" +
 	"\vDAGRunIndex\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\"\n" +
 	"\rbuilt_at_unix\x18\x02 \x01(\x03R\vbuiltAtUnix\x124\n" +

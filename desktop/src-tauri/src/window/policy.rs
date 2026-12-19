@@ -3,7 +3,8 @@
 
 //! What pages of the window may reach: their own origin, and other pages
 //! only in the default browser, after a native confirmation that names
-//! them (RFC 033 §Desktop window).
+//! them unless the user chose to open links without asking (RFC 033
+//! §Desktop window).
 
 use std::ffi::OsStr;
 use std::io;
@@ -15,6 +16,7 @@ use tauri::{AppHandle, Url};
 
 use super::{TITLE, is_window_url};
 use crate::i18n::{t, tf};
+use crate::service::{self, settings};
 
 /// The Content-Security-Policy of every page: fetches, images, fonts,
 /// frames, and workers stay on the window's origin, and only Tauri's IPC,
@@ -77,19 +79,98 @@ pub(super) fn is_api_route(path: &str, api_path: &str, routes: &[&str]) -> bool 
 }
 
 /// Asks whether to open url in the default browser, naming it, and opens it
-/// when the user agrees.
+/// when the user agrees. Once the user chooses Always Open, links open
+/// without asking until Settings turns the question back on.
 pub(super) fn offer_browser(app: &AppHandle, url: &Url) {
-    let url = url.to_string();
-    let message = tf("policy.openInBrowser", &[("url", &url)]);
-    let buttons =
-        MessageButtons::OkCancelCustom(t("policy.open").to_owned(), t("dialog.cancel").to_owned());
-    ask(app, message, buttons, move |result| {
-        if chose(&result, t("policy.open"))
-            && let Err(err) = open(&url)
-        {
-            eprintln!("Dagu Desktop: cannot open the browser: {err}");
+    let (app, url) = (app.clone(), url.to_string());
+    // The settings file and the opener stay off the window's thread.
+    thread::spawn(move || {
+        if opens_links_without_asking() {
+            open_in_browser(&url);
+            return;
         }
+        let message = tf("policy.openInBrowser", &[("url", &url)]);
+        let labels = Labels {
+            open: t("policy.open"),
+            always_open: t("policy.alwaysOpen"),
+        };
+        let buttons = MessageButtons::YesNoCancelCustom(
+            labels.open.to_owned(),
+            labels.always_open.to_owned(),
+            t("dialog.cancel").to_owned(),
+        );
+        let asking = app.clone();
+        ask(&asking, message, buttons, move |result| {
+            let answer = labels.answer(&result);
+            if answer == Answer::Cancel {
+                return;
+            }
+            open_in_browser(&url);
+            if answer == Answer::AlwaysOpen {
+                keep_always_open(&app);
+            }
+        });
     });
+}
+
+/// The labels of the custom buttons of the question of offer_browser.
+struct Labels {
+    open: &'static str,
+    always_open: &'static str,
+}
+
+/// The user's answer to the question of offer_browser.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    Open,
+    AlwaysOpen,
+    Cancel,
+}
+
+impl Labels {
+    /// Returns the answer that result gives to the question. rfd reports
+    /// the buttons of YesNoCancelCustom by position on Linux.
+    fn answer(&self, result: &MessageDialogResult) -> Answer {
+        match result {
+            MessageDialogResult::Yes => Answer::Open,
+            MessageDialogResult::No => Answer::AlwaysOpen,
+            MessageDialogResult::Custom(chosen) if chosen == self.open => Answer::Open,
+            MessageDialogResult::Custom(chosen) if chosen == self.always_open => Answer::AlwaysOpen,
+            _ => Answer::Cancel,
+        }
+    }
+}
+
+/// Reports whether the user chose to open links without asking. A settings
+/// file that cannot be read keeps the question.
+fn opens_links_without_asking() -> bool {
+    service::desktop_folder()
+        .and_then(|desktop| settings::read(&service::settings_file(&desktop)))
+        .is_ok_and(|settings| settings.open_links_without_asking)
+}
+
+/// Records that links open without asking, and has an open Settings show
+/// it. A failure shows a dialog, since the link opened as if it succeeded.
+fn keep_always_open(app: &AppHandle) {
+    let saved = service::desktop_folder().and_then(|desktop| {
+        settings::update(&service::settings_file(&desktop), |settings| {
+            settings::set_open_links_without_asking(settings, true);
+            true
+        })
+    });
+    match saved {
+        Ok(()) => crate::notify::refresh_panels(app),
+        Err(err) => {
+            let message = tf("policy.cannotSaveAlwaysOpen", &[("err", &err)]);
+            ask(app, message, MessageButtons::Ok, |_| {});
+        }
+    }
+}
+
+fn open_in_browser(url: &str) {
+    if let Err(err) = open(url) {
+        eprintln!("Dagu Desktop: cannot open the browser: {err}");
+    }
 }
 
 /// Shows a native dialog with message and buttons, and passes the answer to
@@ -265,5 +346,24 @@ mod tests {
         }
         assert!(CONTENT_SECURITY_POLICY.contains("default-src 'self';"));
         assert!(!CONTENT_SECURITY_POLICY.contains('*'));
+    }
+
+    // macOS and Windows report a custom button by its label, and Linux by
+    // its position, which a closed dialog has none of.
+    #[test]
+    fn answer_reads_the_button_on_every_platform() {
+        let labels = Labels {
+            open: "Open",
+            always_open: "Always Open",
+        };
+        let answer = |result| labels.answer(&result);
+        let custom = |label: &str| MessageDialogResult::Custom(label.to_owned());
+
+        assert_eq!(answer(custom("Open")), Answer::Open);
+        assert_eq!(answer(custom("Always Open")), Answer::AlwaysOpen);
+        assert_eq!(answer(custom("Cancel")), Answer::Cancel);
+        assert_eq!(answer(MessageDialogResult::Yes), Answer::Open);
+        assert_eq!(answer(MessageDialogResult::No), Answer::AlwaysOpen);
+        assert_eq!(answer(MessageDialogResult::Cancel), Answer::Cancel);
     }
 }

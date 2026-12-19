@@ -19,6 +19,7 @@ import (
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -309,6 +310,47 @@ func TestSSHExecutorCommandResolution(t *testing.T) {
 			require.Equal(t, !tt.expectSkipShell, command.ShellConfigured)
 		})
 	}
+}
+
+func TestSSHStepShellResolution(t *testing.T) {
+	t.Parallel()
+
+	t.Run("StepShellWithConfig", func(t *testing.T) {
+		step := ir.Step{
+			Shell: "/bin/bash",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "ssh",
+				Config: map[string]any{"host": "prod", "user": "deploy"},
+			},
+		}
+		require.True(t, registry.CommandResolution(context.Background(), step).ShellConfigured)
+		require.True(t, registry.ScriptResolution(context.Background(), step).ShellConfigured)
+	})
+
+	t.Run("NodeClearedByEmptyWithShell", func(t *testing.T) {
+		ctx, err := WithNodeConnection(context.Background(), sshconn.Config{
+			Host: "prod", User: "deploy", Password: "pw", Shell: "/bin/bash",
+		})
+		require.NoError(t, err)
+
+		cleared := ir.Step{
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "ssh",
+				Config: map[string]any{"shell": ""},
+			},
+		}
+		require.False(t, registry.CommandResolution(ctx, cleared).ShellConfigured)
+		require.False(t, registry.ScriptResolution(ctx, cleared).ShellConfigured)
+
+		withStepShell := ir.Step{
+			Shell: "/bin/zsh",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "ssh",
+				Config: map[string]any{"shell": ""},
+			},
+		}
+		require.True(t, registry.CommandResolution(ctx, withStepShell).ShellConfigured)
+	})
 }
 
 func TestSSHExecutor_BuildScript_WithWorkingDir(t *testing.T) {
@@ -791,6 +833,85 @@ func TestSFTPClientInheritance(t *testing.T) {
 
 			_, err = NewSFTPExecutor(context.Background(), step)
 			require.ErrorContains(t, err, "ssh configuration is not found for sftp step")
+		})
+	}
+}
+
+func TestSFTPResolvesRelativeLocalPathAgainstWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	workDir := t.TempDir()
+	absLocal := filepath.Join(t.TempDir(), "abs.bin")
+	dagClient := &sshconn.Client{}
+
+	for _, tc := range []struct {
+		name      string
+		direction string
+		source    string
+		dest      string
+		wantSrc   string
+		wantDst   string
+	}{
+		{
+			name:      "UploadResolvesRelativeSourceOnly",
+			direction: "upload",
+			source:    filepath.Join("dist", "app.bin"),
+			dest:      "releases/app.bin",
+			wantSrc:   filepath.Join(workDir, "dist", "app.bin"),
+			wantDst:   "releases/app.bin",
+		},
+		{
+			name:      "DownloadResolvesRelativeDestinationOnly",
+			direction: "download",
+			source:    "remote/out.csv",
+			dest:      filepath.Join("out", "data.csv"),
+			wantSrc:   "remote/out.csv",
+			wantDst:   filepath.Join(workDir, "out", "data.csv"),
+		},
+		{
+			name:      "UploadPreservesAbsoluteSource",
+			direction: "upload",
+			source:    absLocal,
+			dest:      "releases/abs.bin",
+			wantSrc:   absLocal,
+			wantDst:   "releases/abs.bin",
+		},
+		{
+			name:      "DownloadPreservesAbsoluteDestination",
+			direction: "download",
+			source:    "remote/abs.bin",
+			dest:      absLocal,
+			wantSrc:   "remote/abs.bin",
+			wantDst:   absLocal,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			step := ir.Step{
+				Name: "sftp-workdir",
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: "sftp",
+					Config: map[string]any{
+						"direction":   tc.direction,
+						"source":      tc.source,
+						"destination": tc.dest,
+					},
+				},
+			}
+			dag := &ir.DAG{
+				WorkingDir:         workDir,
+				WorkingDirExplicit: true,
+			}
+			ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+			ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+			ctx = WithSSHClient(ctx, dagClient)
+
+			exec, err := NewSFTPExecutor(ctx, step)
+			require.NoError(t, err)
+			sftpExec := exec.(*sftpExecutor)
+			assert.Equal(t, tc.wantSrc, sftpExec.source)
+			assert.Equal(t, tc.wantDst, sftpExec.destination)
 		})
 	}
 }
