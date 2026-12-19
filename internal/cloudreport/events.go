@@ -56,7 +56,7 @@ const (
 	// maxModelBytes are the longest provider and model Dagu Console keeps;
 	// reports leave out the usage of a longer one.
 	maxRunModels     = 20
-	maxStepModels    = 5
+	maxStepModels    = eventstore.MaxSnapshotStepModels
 	maxProviderBytes = 64
 	maxModelBytes    = 256
 	// caughtUpSaveInterval is how often an idle reporter records that it has
