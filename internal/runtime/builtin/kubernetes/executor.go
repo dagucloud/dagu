@@ -72,13 +72,18 @@ type kubernetesExecutor struct {
 	mu       sync.Mutex
 	exitCode int
 	cancel   func()
+	killed   bool
 }
 
 func (e *kubernetesExecutor) SetStdout(out io.Writer) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.stdout = out
 }
 
 func (e *kubernetesExecutor) SetStderr(out io.Writer) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.stderr = out
 }
 
@@ -101,14 +106,16 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 	)
 
 	ctx, cancelFunc := context.WithCancel(ctx)
-	e.setCancel(cancelFunc)
 	defer cancelFunc()
+	if !e.startExecution(cancelFunc) {
+		return context.Canceled
+	}
 	defer e.clearCancel()
 
 	// Wrap stderr with a tail writer for error messages
 	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(e.stderr, 0, env.LogEncodingCharset)
-	e.stderr = tw
+	stdout, stderr := e.ioWriters()
+	tw := executor.NewTailWriterWithEncoding(stderr, 0, env.LogEncodingCharset)
 
 	// Initialize Kubernetes client
 	client, err := newJobClient(e.cfg)
@@ -116,7 +123,9 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 		logger.Error(ctx, "Kubernetes executor: failed to create client", slog.Any("error", err))
 		return fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
-	e.setClient(client)
+	if !e.setClient(client) {
+		return context.Canceled
+	}
 
 	// Build command from step
 	command := buildCommand(e.step)
@@ -150,7 +159,7 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 
 	// Stream logs from the pod to stdout
 	// Kubernetes merges stdout/stderr into a single stream
-	if err := client.StreamLogs(ctx, podName, e.stdout); err != nil {
+	if err := client.StreamLogs(ctx, podName, stdout); err != nil {
 		logger.Warn(ctx, "Kubernetes executor: log streaming ended", slog.Any("error", err))
 	}
 
@@ -221,10 +230,20 @@ func (e *kubernetesExecutor) setExitCode(code int) {
 	e.mu.Unlock()
 }
 
-func (e *kubernetesExecutor) setCancel(cancel func()) {
+func (e *kubernetesExecutor) ioWriters() (io.Writer, io.Writer) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.stdout, e.stderr
+}
+
+func (e *kubernetesExecutor) startExecution(cancel func()) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.killed {
+		return false
+	}
 	e.cancel = cancel
+	return true
 }
 
 func (e *kubernetesExecutor) clearCancel() {
@@ -233,10 +252,14 @@ func (e *kubernetesExecutor) clearCancel() {
 	e.cancel = nil
 }
 
-func (e *kubernetesExecutor) setClient(client jobClient) {
+func (e *kubernetesExecutor) setClient(client jobClient) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.killed {
+		return false
+	}
 	e.client = client
+	return true
 }
 
 func (e *kubernetesExecutor) getClient() jobClient {
@@ -248,6 +271,7 @@ func (e *kubernetesExecutor) getClient() jobClient {
 func (e *kubernetesExecutor) stopExecution() (func(), jobClient) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.killed = true
 	cancel := e.cancel
 	e.cancel = nil
 	return cancel, e.client
