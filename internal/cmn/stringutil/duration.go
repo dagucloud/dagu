@@ -5,6 +5,7 @@ package stringutil
 
 import (
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -24,6 +25,11 @@ func FormatDuration(d time.Duration) string {
 
 	// Handle negative durations
 	if d < 0 {
+		if d == math.MinInt64 {
+			// -math.MinInt64 overflows int64; it differs from -math.MaxInt64 by 1ns,
+			// well below the minute precision used for hour-scale durations.
+			return "-" + FormatDuration(math.MaxInt64)
+		}
 		return "-" + FormatDuration(-d)
 	}
 
