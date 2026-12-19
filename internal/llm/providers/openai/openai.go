@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -167,8 +168,9 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 		Stream:   stream,
 	}
 
-	if req.Temperature != nil {
+	if samplingSupported(req) {
 		chatReq.Temperature = req.Temperature
+		chatReq.TopP = req.TopP
 	}
 	if req.MaxTokens != nil {
 		if usesMaxCompletionTokens(req.Model) {
@@ -176,9 +178,6 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 		} else {
 			chatReq.MaxTokens = req.MaxTokens
 		}
-	}
-	if req.TopP != nil {
-		chatReq.TopP = req.TopP
 	}
 	if len(req.Stop) > 0 {
 		chatReq.Stop = req.Stop
@@ -213,10 +212,6 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 			chatReq.MaxCompletionTokens = req.MaxTokens
 			chatReq.MaxTokens = nil
 		}
-
-		// Reasoning models don't support temperature and topP
-		chatReq.Temperature = nil
-		chatReq.TopP = nil
 	}
 
 	// Include usage in stream for final event
@@ -435,6 +430,24 @@ type streamChunk struct {
 		FinishReason string `json:"finish_reason,omitempty"`
 	} `json:"choices"`
 	Usage *chatusage.Usage `json:"usage,omitempty"`
+}
+
+// gpt5BaseReasoningPattern matches the original GPT-5 reasoning models
+// (gpt-5, gpt-5-mini, gpt-5-nano, with optional YYYY-MM-DD snapshot suffix)
+// that always run with reasoning enabled and reject temperature/top_p.
+// Newer GPT-5.1+ models default to reasoning effort "none" and accept
+// sampling parameters when thinking is not enabled, as do *-chat-latest models.
+var gpt5BaseReasoningPattern = regexp.MustCompile(`^gpt-5(?:-(?:mini|nano))?(?:-\d{4}-\d{2}-\d{2})?$`)
+
+// samplingSupported reports whether a request may include custom temperature
+// and top_p parameters. Requests with thinking enabled, OpenAI's o-series,
+// and base GPT-5 reasoning models (gpt-5, gpt-5-mini, gpt-5-nano) reject
+// custom sampling parameters on chat completions.
+func samplingSupported(req *llm.ChatRequest) bool {
+	if req.Thinking != nil && req.Thinking.Enabled {
+		return false
+	}
+	return !reasoningModelPattern.MatchString(req.Model) && !gpt5BaseReasoningPattern.MatchString(req.Model)
 }
 
 // usesMaxCompletionTokens reports whether the model rejects max_tokens on
