@@ -98,6 +98,13 @@ func runRestart(ctx *Context, args []string) error {
 	}
 
 	dag, readErr := attempt.ReadDAG(ctx)
+	// The argument may name the DAG rather than its file, so the file the run
+	// came from decides whether the DAG is disabled.
+	if readErr == nil {
+		if err := runDefinition(ctx, dag).DisabledError(); err != nil {
+			return err
+		}
+	}
 	if readErr == nil && loadErr != nil && dag.RestartPolicy.Enabled() {
 		return errRestartServiceDAG(dag.Name, dag.RestartPolicy)
 	}

@@ -51,6 +51,10 @@ var (
 
 const suspendedQueueDropReason = "dag schedule suspended before dispatch"
 
+// disabledQueueDropReason is the error of a queued run aborted because its DAG
+// set disabled: true before the run started.
+const disabledQueueDropReason = "dag disabled before dispatch"
+
 // BackoffConfig holds configuration for exponential backoff retry logic.
 type BackoffConfig struct {
 	InitialInterval    time.Duration
@@ -120,6 +124,7 @@ type QueueProcessor struct {
 	dagExecutor            *DAGExecutor
 	isSuspended            IsSuspendedFunc
 	isPaused               IsPausedFunc
+	isDisabled             IsDisabledFunc
 	queues                 sync.Map // map[string]*queue
 	wakeUpCh               chan struct{}
 	runEndCh               chan struct{} // wakes a pass the minimum interval does not hold back
@@ -387,6 +392,14 @@ func dispatchAdmissionStoreFromTaskStore(store dispatch.DispatchTaskStore) dispa
 func WithIsPaused(isPaused IsPausedFunc) QueueProcessorOption {
 	return func(p *QueueProcessor) {
 		p.isPaused = isPaused
+	}
+}
+
+// WithIsDisabled sets the checker of a disabled DAG, whose queued runs are
+// aborted instead of started.
+func WithIsDisabled(isDisabled IsDisabledFunc) QueueProcessorOption {
+	return func(p *QueueProcessor) {
+		p.isDisabled = isDisabled
 	}
 }
 
@@ -688,6 +701,7 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		dagExecutor:            p.dagExecutor,
 		isSuspended:            p.isSuspended,
 		isPaused:               p.isPaused,
+		isDisabled:             p.isDisabled,
 		backoffConfig:          p.backoffConfig,
 		leaseStaleThreshold:    p.leaseStaleThreshold,
 		isClosed:               p.isClosed,

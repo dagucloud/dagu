@@ -188,9 +188,11 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   opens the backfill again until the retry ends; the slots a stopped
   backfill did not reach stay `not run`. A cancelled backfill stays
   cancelled.
-- A backfill whose DAG is renamed or deleted ends `cancelled`, with the slots
-  it had not queued cancelled. A rename of the file, or of the DAG inside
-  it, counts as a rename.
+- A backfill whose DAG is renamed, deleted, or disabled ends `cancelled`,
+  with the slots it had not queued cancelled. A rename of the file, or of
+  the DAG inside it, counts as a rename. A disabled DAG's queued backfill
+  runs are aborted, and a resume runs the backfill once the DAG is enabled
+  again.
 - A backfill run that history retention removed counts for the backfill with
   the final status its slot kept.
 
@@ -411,8 +413,9 @@ dagu backfill resume <backfill id> [--max-concurrency <n>] [--on-failure <policy
   has starts nothing and answers 409 with the new plan.
 - Submitting, cancelling, and resuming need permission to run DAGs and are
   recorded in the audit log.
-- A request with invalid times or options answers 400, an unknown DAG or
-  backfill 404, and cancelling an ended backfill 409.
+- A request with invalid times or options, and a submit or resume of a DAG
+  that sets `disabled: true`, answers 400, an unknown DAG or backfill 404,
+  and cancelling an ended backfill 409.
 - The event stream's `backfill` topic, identified by the backfill ID, sends
   what `GET /api/v1/backfills/{id}` returns. A change to one of the
   backfill's runs updates it within seconds, at most once every 2s; other
@@ -439,6 +442,7 @@ dagu backfill resume <backfill id> [--max-concurrency <n>] [--on-failure <policy
   - `--from` or a `--slot` is later than now, or a `--slot` is not a fire time;
   - the range has more slots than `scheduler.backfill_max_slots`;
   - the DAG has no schedule;
+  - the DAG sets `disabled: true`, a dry run included;
   - queues are disabled, except for a dry run; the error names
     `queues.enabled`;
   - it would start runs without `--yes` and has no terminal to ask on.

@@ -832,7 +832,7 @@ func (a *API) triggerWebhook(
 		dagRunID = uuid.Must(uuid.NewV7()).String()
 	}
 
-	if err := target.DAGRunManager.CheckServiceRun(ctx, dag, dagRunID); err != nil {
+	if err := target.DAGRunManager.CheckNewRun(ctx, dag, dagRunID); err != nil {
 		return api.TriggerWebhook409JSONResponse{
 			Code:    api.ErrorCodeConflict,
 			Message: err.Error(),

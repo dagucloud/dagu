@@ -161,7 +161,7 @@ func (c *testCase) run(dag *ir.DAG) (*ir.DAGRunStatus, error) {
 	c.dag = dag
 
 	ctx := c.ctx
-	if err := ctx.DAGRunMgr.CheckServiceRun(ctx, dag, dagRunID); err != nil {
+	if err := ctx.DAGRunMgr.CheckNewRun(ctx, dag, dagRunID); err != nil {
 		return nil, err
 	}
 	scripts := c.newScripts()
@@ -624,9 +624,11 @@ func casePaths(paths config.PathsConfig, dir string) config.PathsConfig {
 }
 
 // caseDAG returns a copy of dag whose logs and artifacts go to the case
-// directory instead of a DAG-level directory.
+// directory instead of a DAG-level directory. A test case runs a DAG that
+// sets disabled: true too, since its run is not one of the DAG's runs.
 func caseDAG(dag *ir.DAG) *ir.DAG {
 	clone := dag.Clone()
+	clone.Disabled = false
 	clone.LogDir = ""
 	if clone.Artifacts != nil {
 		clone.Artifacts.Dir = ""

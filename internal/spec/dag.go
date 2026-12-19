@@ -81,6 +81,8 @@ type dag struct {
 	// SkipIfSuccessful is the flag to skip the DAG on schedule when it is
 	// executed manually before the schedule.
 	SkipIfSuccessful *bool `yaml:"skip_if_successful,omitempty"`
+	// Disabled set to true makes the DAG refuse every new run.
+	Disabled *bool `yaml:"disabled,omitempty"`
 	// CatchupWindow is the lookback horizon for missed intervals (e.g. "6h", "2d12h").
 	// An explicit empty string disables inherited catch-up.
 	CatchupWindow *string `yaml:"catchup_window,omitempty"`
@@ -606,6 +608,7 @@ var metadataExecutionPlacementStage = transformStage{
 	dagField("retry_policy", buildDAGRetryPolicy, func(out *ir.DAG, v *ir.DAGRetryPolicy) { out.RetryPolicy = v }),
 	dagField("max_output_size", buildMaxOutputSize, func(out *ir.DAG, v int) { out.MaxOutputSize = v }),
 	dagField("skip_if_successful", buildSkipIfSuccessful, func(out *ir.DAG, v bool) { out.SkipIfSuccessful = v }),
+	dagField("disabled", buildDisabled, func(out *ir.DAG, v bool) { out.Disabled = v }),
 	dagField("catchup_window", buildCatchupWindow, func(out *ir.DAG, v time.Duration) { out.CatchupWindow = v }),
 	dagField("overlap_policy", buildOverlapPolicy, func(out *ir.DAG, v ir.OverlapPolicy) { out.OverlapPolicy = v }),
 }
@@ -1507,6 +1510,9 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	if currentSpec.SkipIfSuccessful != nil {
 		effective.SkipIfSuccessful = current.SkipIfSuccessful
 	}
+	if currentSpec.Disabled != nil {
+		effective.Disabled = current.Disabled
+	}
 	if currentSpec.CatchupWindow != nil {
 		effective.CatchupWindow = current.CatchupWindow
 	}
@@ -1792,6 +1798,10 @@ func buildMaxOutputSize(_ buildContext, d *dag) (int, error) {
 
 func buildSkipIfSuccessful(_ buildContext, d *dag) (bool, error) {
 	return d.SkipIfSuccessful != nil && *d.SkipIfSuccessful, nil
+}
+
+func buildDisabled(_ buildContext, d *dag) (bool, error) {
+	return d.Disabled != nil && *d.Disabled, nil
 }
 
 func buildCatchupWindow(_ buildContext, d *dag) (time.Duration, error) {
