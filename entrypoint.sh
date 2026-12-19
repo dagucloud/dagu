@@ -5,6 +5,10 @@
 # A non-root runtime user already has its final UID and groups.
 runtime_uid=$(id -u) || exit 1
 if [ "$runtime_uid" != "0" ]; then
+  if [ "$#" -eq 0 ]; then
+    echo "entrypoint: missing command" >&2
+    exit 1
+  fi
   exec "$@"
 fi
 
