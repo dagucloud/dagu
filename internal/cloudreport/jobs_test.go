@@ -560,21 +560,31 @@ func TestJobAttemptKeepsItsDirectory(t *testing.T) {
 }
 
 // A report always fits what Console takes: what matters least goes first,
-// and the run's model usage, capped at maxRunModels, stays.
+// and the run's model usage, capped at maxRunModels, stays. The run is the
+// largest one reported: every name and ID as long as Console keeps, each
+// byte escaped in JSON, and every count at its maximum.
 func TestJobReportFitsDaguConsole(t *testing.T) {
 	t.Parallel()
+	// JSON escapes U+0001 as six bytes.
+	escaped := func(n int) string { return strings.Repeat("\u0001", n) }
 	status := jobStatus(ir.Failed)
-	name := strings.Repeat("\u0001", maxStepNameBytes)
+	status.Name, status.DAGRunID, status.AttemptID = escaped(maxNameBytes), escaped(maxIDBytes), escaped(maxIDBytes)
+	name := escaped(maxStepNameBytes)
 	status.Nodes = nil
 	for range maxRunSteps {
-		status.Nodes = append(status.Nodes, &ir.Node{Step: ir.Step{Name: name}, Status: ir.NodeFailed, Error: strings.Repeat("\u0001", 4096)})
+		status.Nodes = append(status.Nodes, &ir.Node{Step: ir.Step{Name: name}, Status: ir.NodeFailed, Error: escaped(4096)})
 	}
 	usage := &ir.StepModelUsage{}
 	for i := range maxRunModels + 5 {
 		usage.Models = append(usage.Models, ir.ModelUsage{
-			Provider: strings.Repeat("\u0001", maxProviderBytes),
-			Model:    strings.Repeat("\u0001", maxModelBytes-3) + fmt.Sprintf("%03d", i),
-			Calls:    math.MaxInt64, InputTokens: math.MaxInt64, OutputTokens: math.MaxInt64,
+			Provider:          escaped(maxProviderBytes),
+			Model:             escaped(maxModelBytes-3) + fmt.Sprintf("%03d", i),
+			Calls:             math.MaxInt64,
+			InputTokens:       math.MaxInt64,
+			CachedInputTokens: math.MaxInt64,
+			CacheWriteTokens:  math.MaxInt64,
+			OutputTokens:      math.MaxInt64,
+			ReasoningTokens:   math.MaxInt64,
 		})
 	}
 	status.Nodes[0].ModelUsage = usage
