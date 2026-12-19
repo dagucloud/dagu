@@ -293,7 +293,7 @@ func redactRepoCredentials(text, repo string) string {
 		return text
 	}
 	secret, ok := u.User.Password()
-	if !ok {
+	if !ok || secret == "" {
 		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
 			return text
 		}
