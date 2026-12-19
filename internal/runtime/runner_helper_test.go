@@ -131,6 +131,12 @@ func withContinueOn(c ir.ContinueOn) stepOption {
 	}
 }
 
+func withFailOn(f ir.FailOn) stepOption {
+	return func(step *ir.Step) {
+		step.FailOn = f
+	}
+}
+
 func withRetryPolicy(limit int, interval time.Duration) stepOption {
 	return func(step *ir.Step) {
 		step.RetryPolicy.Limit = limit

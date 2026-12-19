@@ -2131,6 +2131,47 @@
           ],
           "description": "Conditions under which the DAG should continue executing even if this step fails or is skipped. Can be a string ('skipped' or 'failed') or an object with detailed configuration."
         },
+        "fail_on": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "exit_code": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "description": "Exit code of a successful command that fails the step, usually 0"
+                },
+                {
+                  "type": "string",
+                  "description": "Exit code represented as a string (parsed as integer at runtime)"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "List of exit codes of a successful command that fail the step"
+                }
+              ]
+            },
+            "output": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "description": "Output text or pattern that fails the step. Supports regex with 're:' prefix. Numeric comparison with 'num:' is not supported here."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "Output text or patterns that fail the step. Supports regex with 're:' prefix. Numeric comparison with 'num:' is not supported here."
+                  }
+                }
+              ]
+            }
+          },
+          "description": "Conditions that fail this step even though its command succeeded: an exit code (such as 0) or a pattern in the output of the current attempt. The step then fails as if its command had failed, so retry_policy, continue_on, and handler_on.failure apply."
+        },
         "retry_policy": {
           "$ref": "#/definitions/stepRetryPolicy"
         },

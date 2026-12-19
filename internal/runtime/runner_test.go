@@ -825,6 +825,114 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
 		result.assertNodeStatus(t, "2", ir.NodeSucceeded)
 	})
+	t.Run("FailOnExitCode", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		// 1 (exit code 0, failed by fail_on) -> 2
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand("true"),
+				withFailOn(ir.FailOn{ExitCode: []int{0}}),
+			),
+			successStep("2", "1"),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		result.assertNodeStatus(t, "2", ir.NodeAborted)
+		node := result.nodeByName(t, "1")
+		require.ErrorContains(t, node.State().Error, "fail_on.exit_code")
+		require.Equal(t, 0, node.State().ExitCode)
+	})
+	t.Run("FailOnOutput", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand("echo FATAL: disk full"),
+				withFailOn(ir.FailOn{Output: []string{"re:^FATAL"}}),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		require.ErrorContains(t, result.nodeByName(t, "1").State().Error, "fail_on.output")
+	})
+	t.Run("FailOnNoMatch", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand("echo all good"),
+				withFailOn(ir.FailOn{ExitCode: []int{3}, Output: []string{"FATAL"}}),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
+	})
+	t.Run("FailOnContinueOnFailure", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		// A step failed by fail_on is a failed step, so continue_on applies.
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand("true"),
+				withFailOn(ir.FailOn{ExitCode: []int{0}}),
+				withContinueOn(ir.ContinueOn{Failure: true}),
+			),
+			successStep("2", "1"),
+		)
+
+		result := plan.assertRun(t, ir.PartiallySucceeded)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		result.assertNodeStatus(t, "2", ir.NodeSucceeded)
+	})
+	t.Run("FailOnOutputRetry", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		testFile := path.Join(t.TempDir(), "testfile.txt")
+
+		// The first attempt prints FATAL and is retried. The retry reads only
+		// its own output, so the FATAL left in the log does not fail it.
+		plan := r.newPlan(t,
+			newStep("1",
+				withScript(func() string {
+					if windowsShellTest() {
+						return fmt.Sprintf(`
+							if (-not (Test-Path %s)) {
+								%s
+								Write-Output "FATAL"
+							}
+							exit 0
+						`, test.PowerShellQuote(testFile), createEmptyFileCommand(testFile))
+					}
+					return fmt.Sprintf(`
+						if [ ! -f %s ]; then
+							%s
+							echo FATAL
+						fi
+						exit 0
+					`, test.PosixQuote(testFile), createEmptyFileCommand(testFile))
+				}()),
+				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+				withRetryPolicy(1, time.Millisecond*50),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
+		require.Equal(t, 1, result.nodeByName(t, "1").State().RetryCount)
+	})
 	t.Run("Cancel", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)

@@ -835,6 +835,31 @@ steps:
 	}
 }
 
+func TestBuildStepFailOn(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - run: "echo 1"
+    fail_on:
+      exit_code: 0
+      output: ["re:^ERROR", "FATAL"]
+`))
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 1)
+	assert.Equal(t, []int{0}, dag.Steps[0].FailOn.ExitCode)
+	assert.Equal(t, []string{"re:^ERROR", "FATAL"}, dag.Steps[0].FailOn.Output)
+
+	_, err = spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - run: "echo 1"
+    fail_on:
+      output: "re:("
+`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "fail_on.output")
+}
+
 func TestBuildStepRetryPolicy(t *testing.T) {
 	t.Parallel()
 

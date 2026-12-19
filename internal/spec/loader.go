@@ -1518,6 +1518,10 @@ func typedUnionDecodeHook() mapstructure.DecodeHookFunc {
 		if to == reflect.TypeFor[types.ContinueOnValue]() {
 			return decodeViaYAML[types.ContinueOnValue](data)
 		}
+		// Handle types.FailOnValue
+		if to == reflect.TypeFor[types.FailOnValue]() {
+			return decodeViaYAML[types.FailOnValue](data)
+		}
 		// Handle types.PortValue
 		if to == reflect.TypeFor[types.PortValue]() {
 			return decodeViaYAML[types.PortValue](data)

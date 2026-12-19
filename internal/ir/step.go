@@ -102,6 +102,8 @@ type Step struct {
 	ExplicitlyNoDeps bool `json:"-"`
 	// ContinueOn contains the conditions to continue on failure or skipped.
 	ContinueOn ContinueOn `json:"continueOn,omitzero"`
+	// FailOn contains the conditions that fail a step whose command succeeded.
+	FailOn FailOn `json:"failOn,omitzero"`
 	// RetryPolicy contains the retry policy for the step.
 	RetryPolicy RetryPolicy `json:"retryPolicy,omitzero"`
 	// RepeatPolicy contains the repeat policy for the step.
@@ -583,6 +585,14 @@ type ContinueOn struct {
 	ExitCode    []int    `json:"exitCode,omitempty"`    // ExitCode is the list of exit codes to continue to the next step.
 	Output      []string `json:"output,omitempty"`      // Output is the list of output (stdout/stderr) to continue to the next step.
 	MarkSuccess bool     `json:"markSuccess,omitempty"` // MarkSuccess is the flag to mark the step as success when the condition is met.
+}
+
+// FailOn contains the conditions that fail a step whose command succeeded.
+// A step that matches fails as if its command had failed, so retry_policy,
+// continue_on, and handler_on.failure apply to it.
+type FailOn struct {
+	ExitCode []int    `json:"exitCode,omitempty"` // ExitCode is the list of exit codes that fail the step.
+	Output   []string `json:"output,omitempty"`   // Output is the list of output (stdout/stderr) patterns that fail the step.
 }
 
 // ApprovalConfig configures the approval gate for a step.

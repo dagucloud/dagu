@@ -84,6 +84,8 @@ type step struct {
 	// ContinueOn is the condition to continue on.
 	// Can be a string ("skipped", "failed") or an object with detailed config.
 	ContinueOn types.ContinueOnValue `yaml:"continue_on,omitempty"`
+	// FailOn is the condition that fails a step whose command succeeded.
+	FailOn types.FailOnValue `yaml:"fail_on,omitempty"`
 	// RetryPolicy is the retry policy.
 	RetryPolicy *retryPolicy `yaml:"retry_policy,omitempty"`
 	// RepeatPolicy is the repeat policy.
@@ -498,6 +500,7 @@ var stepExecutionPlacementStage = stepTransformStage{
 	stepField("depends", buildStepDepends, func(out *ir.Step, v []string) { out.Depends = v }),
 	stepField("explicitly_no_deps", buildStepExplicitlyNoDeps, func(out *ir.Step, v bool) { out.ExplicitlyNoDeps = v }),
 	stepField("continue_on", buildStepContinueOn, func(out *ir.Step, v ir.ContinueOn) { out.ContinueOn = v }),
+	stepField("fail_on", buildStepFailOn, func(out *ir.Step, v ir.FailOn) { out.FailOn = v }),
 	stepField("retry_policy", buildStepRetryPolicy, func(out *ir.Step, v ir.RetryPolicy) { out.RetryPolicy = v }),
 	stepField("repeat_policy", buildStepRepeatPolicy, func(out *ir.Step, v ir.RepeatPolicy) { out.RepeatPolicy = v }),
 	stepField("signal_on_stop", buildStepSignalOnStop, func(out *ir.Step, v string) { out.SignalOnStop = v }),
@@ -959,6 +962,25 @@ func buildStepContinueOn(_ stepBuildContext, s *step) (ir.ContinueOn, error) {
 		MarkSuccess: s.ContinueOn.MarkSuccess(),
 		ExitCode:    s.ContinueOn.ExitCode(),
 		Output:      output,
+	}, nil
+}
+
+func buildStepFailOn(_ stepBuildContext, s *step) (ir.FailOn, error) {
+	if s.FailOn.IsZero() {
+		return ir.FailOn{}, nil
+	}
+
+	output := s.FailOn.Output()
+	for _, pattern := range output {
+		if err := validateLogPattern(pattern); err != nil {
+			return ir.FailOn{}, ir.NewValidationError("fail_on.output", pattern,
+				fmt.Errorf("pattern %q is invalid: %w", pattern, err))
+		}
+	}
+
+	return ir.FailOn{
+		ExitCode: s.FailOn.ExitCode(),
+		Output:   output,
 	}, nil
 }
 

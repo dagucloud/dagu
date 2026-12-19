@@ -172,6 +172,9 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
+	if err == nil {
+		err = node.failOnError(ctx, exitCode)
+	}
 	node.SetError(err)
 	node.SetExitCode(exitCode)
 

@@ -33,6 +33,7 @@ var legacyToSnakeCaseKey = map[string]string{
 	"registryAuths":         "registry_auths",
 	"shellPackages":         "shell_packages",
 	"continueOn":            "continue_on",
+	"failOn":                "fail_on",
 	"retryPolicy":           "retry_policy",
 	"repeatPolicy":          "repeat_policy",
 	"mailOnError":           "mail_on_error",

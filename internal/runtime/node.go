@@ -205,6 +205,28 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 	return n.cacheContinueOnDecision(false)
 }
 
+// failOnError returns the error that fails the step when its command
+// succeeded with exitCode but matched fail_on, or nil. It reads only the
+// current attempt's output.
+func (n *Node) failOnError(ctx context.Context, exitCode int) error {
+	failOn := n.Step().FailOn
+	if slices.Contains(failOn.ExitCode, exitCode) {
+		return fmt.Errorf("step failed: exit code %d matched fail_on.exit_code", exitCode)
+	}
+	if len(failOn.Output) == 0 {
+		return nil
+	}
+	_ = n.outputs.flushWriters()
+	ok, err := n.logContainsPatternFrom(ctx, failOn.Output, n.State().StdoutStart)
+	if err != nil {
+		return fmt.Errorf("failed to check fail_on.output: %w", err)
+	}
+	if ok {
+		return errors.New("step failed: output matched fail_on.output")
+	}
+	return nil
+}
+
 // cacheContinueOnDecision records decision for the current attempt and returns
 // it. The caller holds mu.
 func (n *Node) cacheContinueOnDecision(decision bool) bool {
@@ -1503,6 +1525,12 @@ func (n *Node) Teardown() error {
 // Returns false if no log file exists or no pattern is found.
 // Returns error if there are issues reading the file or invalid regex pattern.
 func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool, error) {
+	return n.logContainsPatternFrom(ctx, patterns, 0)
+}
+
+// logContainsPatternFrom is LogContainsPattern for the part of the log that
+// starts at offset.
+func (n *Node) logContainsPatternFrom(ctx context.Context, patterns []string, offset int64) (bool, error) {
 	if len(patterns) == 0 {
 		return false, nil
 	}
@@ -1524,6 +1552,11 @@ func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool,
 	defer func() {
 		_ = file.Close()
 	}()
+	if offset > 0 {
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			return false, fmt.Errorf("failed to seek log file: %w", err)
+		}
+	}
 
 	// Get maxOutputSize from DAG configuration
 	var maxOutputSize = defaultMaxOutputSizeBytes
