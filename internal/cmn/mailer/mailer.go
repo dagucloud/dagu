@@ -435,9 +435,9 @@ func (*Client) composeHeader(
 	cc = sanitizeAddresses(cc)
 	from = sanitizeHeaderField(from)
 	subject = sanitizeHeaderField(subject)
-	header := "To: " + strings.Join(encodeAddressHeaders(to), ",") + "\r\n"
+	header := "To: " + addressListHeader(to) + "\r\n"
 	if len(cc) > 0 {
-		header += "Cc: " + strings.Join(encodeAddressHeaders(cc), ",") + "\r\n"
+		header += "Cc: " + addressListHeader(cc) + "\r\n"
 	}
 	return header +
 		"From: " + encodeAddressHeader(from) + "\r\n" +
@@ -461,12 +461,15 @@ func envelopeAddress(addr string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(mailbox, "<"), ">")
 }
 
-func encodeAddressHeaders(addresses []string) []string {
+// addressListHeader returns addresses as a To or Cc field body. Each address
+// is on its own folded line, so encoded display names keep every line within
+// the RFC 5322 length limit.
+func addressListHeader(addresses []string) string {
 	encoded := make([]string, len(addresses))
 	for i, addr := range addresses {
 		encoded[i] = encodeAddressHeader(addr)
 	}
-	return encoded
+	return strings.Join(encoded, ",\r\n ")
 }
 
 func encodeAddressHeader(value string) string {

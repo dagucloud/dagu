@@ -696,6 +696,41 @@ func TestSendRecipientEnvelopesAndNonASCIIHeaders(t *testing.T) {
 	assert.Equal(t, "cc2@example.com", ccList[1].Address)
 }
 
+// Encoding triples the length of CJK display names, so a few recipients pass
+// the RFC 5322 limit of 998 characters per line unless To and Cc are folded.
+func TestComposeFoldsRecipientHeaders(t *testing.T) {
+	t.Parallel()
+
+	const maxLineLen = 998
+	name := strings.Repeat("報告担当", 5)
+	recipients := make([]string, 6)
+	for i := range recipients {
+		recipients[i] = fmt.Sprintf("%s <user%d@example.com>", name, i)
+	}
+
+	raw, err := New(Config{}).Compose(Message{
+		From: "sender@example.com", To: recipients, Cc: recipients, Subject: "Subject", Body: "Body",
+	})
+	require.NoError(t, err)
+
+	header, _, _ := bytes.Cut(raw, []byte("\r\n\r\n"))
+	for line := range strings.SplitSeq(string(header), "\r\n") {
+		assert.LessOrEqual(t, len(line), maxLineLen, line)
+	}
+
+	message, err := mail.ReadMessage(bytes.NewReader(raw))
+	require.NoError(t, err)
+	for _, field := range []string{"To", "Cc"} {
+		list, err := message.Header.AddressList(field)
+		require.NoError(t, err)
+		require.Len(t, list, len(recipients))
+		for i, addr := range list {
+			assert.Equal(t, name, addr.Name)
+			assert.Equal(t, fmt.Sprintf("user%d@example.com", i), addr.Address)
+		}
+	}
+}
+
 func assertASCIIHeader(t *testing.T, name, value string) {
 	t.Helper()
 	for i := 0; i < len(value); i++ {
