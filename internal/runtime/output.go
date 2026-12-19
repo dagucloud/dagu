@@ -971,6 +971,33 @@ func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error)
 	return oc.outputData, nil
 }
 
+// discardOutput drops the stdout of an attempt that nothing has read, so the
+// next attempt does not find it in front of its own.
+func (oc *OutputCoordinator) discardOutput(ctx context.Context) {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+
+	if oc.outputCaptured || oc.outputCapture == nil {
+		return
+	}
+	if oc.outputWriter != nil {
+		if err := oc.outputWriter.Close(); err != nil {
+			logger.Error(ctx, "Failed to close pipe writer", tag.Error(err))
+		}
+		oc.outputWriter = nil
+	}
+	if _, err := oc.outputCapture.wait(); err != nil {
+		logger.Debug(ctx, "Discarded output could not be read", tag.Error(err))
+	}
+	if oc.outputReader != nil {
+		if err := oc.outputReader.Close(); err != nil {
+			logger.Error(ctx, "Failed to close pipe reader", tag.Error(err))
+		}
+		oc.outputReader = nil
+	}
+	oc.outputCaptured = true
+}
+
 func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error) {
 	oc.mu.Lock()
 	defer oc.mu.Unlock()
