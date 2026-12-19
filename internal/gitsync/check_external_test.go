@@ -253,12 +253,14 @@ func TestPullErrorHidesEchoedToken(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	for name, tt := range map[string]struct {
-		repo string
-		auth gitsync.AuthConfig
-		user string
+		repo  string
+		auth  gitsync.AuthConfig
+		basic string
 	}{
-		"TokenSetting": {repo: server.URL + "/acme/dags.git", auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: token}, user: "git"},
-		"URLPassword":  {repo: strings.Replace(server.URL, "://", "://ci:"+token+"@", 1) + "/acme/dags.git", user: "ci"},
+		"TokenSetting":          {repo: server.URL + "/acme/dags.git", auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: token}, basic: "git:" + token},
+		"URLPassword":           {repo: strings.Replace(server.URL, "://", "://ci:"+token+"@", 1) + "/acme/dags.git", basic: "ci:" + token},
+		"URLTokenOnly":          {repo: strings.Replace(server.URL, "://", "://"+token+"@", 1) + "/acme/dags.git", basic: token + ":"},
+		"URLTokenEmptyPassword": {repo: strings.Replace(server.URL, "://", "://"+token+":@", 1) + "/acme/dags.git", basic: token + ":"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -272,7 +274,7 @@ func TestPullErrorHidesEchoedToken(t *testing.T) {
 			status, statusErr := svc.GetStatus(t.Context())
 			require.NoError(t, statusErr)
 			require.NotNil(t, status.LastError)
-			basic := base64.StdEncoding.EncodeToString([]byte(tt.user + ":" + token))
+			basic := base64.StdEncoding.EncodeToString([]byte(tt.basic))
 			for _, text := range []string{err.Error(), *status.LastError} {
 				assert.Contains(t, text, "token REDACTED is refused; Authorization: Basic REDACTED")
 				assert.NotContains(t, text, token)
