@@ -42,7 +42,7 @@ func TestNodeConnectionWithOverrides(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			cfg, err := node.configWith(tc.with)
+			cfg, err := node.configWith(tc.with, "")
 			require.NoError(t, err)
 			require.Equal(t, tc.user, cfg.User)
 			require.Equal(t, "127.0.0.1", cfg.Host)
@@ -53,6 +53,6 @@ func TestNodeConnectionWithOverrides(t *testing.T) {
 	}
 	require.Equal(t, []string{"-e"}, node.cfg.ShellArgs, "the node's own arguments are unchanged")
 
-	_, err := node.configWith(map[string]any{"known_host_file": "/tmp/known_hosts"})
+	_, err := node.configWith(map[string]any{"known_host_file": "/tmp/known_hosts"}, "")
 	require.ErrorContains(t, err, "with.known_host_file does not apply to a node")
 }

@@ -1450,19 +1450,31 @@ func TestFromMapConfigResolvesRelativePaths(t *testing.T) {
 		})
 	}
 
+	node := &nodeConnection{
+		cfg: sshconn.Config{
+			Host:          "node.example.com",
+			User:          "deploy",
+			SSHAuth:       ir.SSHAuth{Key: filepath.Join("keys", "node_key")},
+			StrictHostKey: false,
+		},
+	}
+
 	t.Run("NodeOverrideKey", func(t *testing.T) {
 		t.Parallel()
-		node := &nodeConnection{
-			cfg: sshconn.Config{
-				Host:          "node.example.com",
-				User:          "deploy",
-				StrictHostKey: false,
-			},
-		}
 		_, err := node.clientWith(ctx, map[string]any{
-			"key": filepath.Join("keys", "node_key"),
+			"key": filepath.Join("keys", "step_key"),
 		})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), filepath.Join(workDir, "keys", "node_key"))
+		assert.Contains(t, err.Error(), filepath.Join(workDir, "keys", "step_key"))
+	})
+
+	// An empty key under with keeps the node's own key, which is not a step
+	// path and so is not resolved against the step working directory.
+	t.Run("NodeKeyKeptForEmptyOverride", func(t *testing.T) {
+		t.Parallel()
+		_, err := node.clientWith(ctx, map[string]any{"key": ""})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), filepath.Join("keys", "node_key"))
+		assert.NotContains(t, err.Error(), workDir)
 	})
 }
