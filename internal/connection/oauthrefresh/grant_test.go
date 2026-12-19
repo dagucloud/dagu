@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -307,5 +308,50 @@ func TestGrantRevoke(t *testing.T) {
 			assert.Equal(t, tt.wantToken, errors.As(err, &tokenErr))
 			assert.NotContains(t, err.Error(), "rt-1")
 		})
+	}
+}
+
+func TestGrantRequestOAuthErrorBeforeTokenDecode(t *testing.T) {
+	t.Parallel()
+
+	// An OAuth error payload whose unrelated fields have non-token JSON types
+	// must still surface as *TokenError instead of falling back to *StatusError.
+	endpoint := &tokenEndpoint{respond: func(url.Values) (int, map[string]any) {
+		return http.StatusBadRequest, map[string]any{
+			"error":             "invalid_grant",
+			"error_description": "refresh token expired",
+			"expires_in":        "0",
+			"scope":             []string{"read"},
+		}
+	}}
+	grant := Grant{TokenURL: endpoint.start(t), ClientID: "client", RefreshToken: "rt"}
+
+	_, err := grant.Refresh(context.Background(), nil)
+	var tokenErr *TokenError
+	require.ErrorAs(t, err, &tokenErr)
+	assert.Equal(t, "invalid_grant", tokenErr.Code)
+	assert.Equal(t, "refresh token expired", tokenErr.Description)
+}
+
+func TestGrantRequestLargeExpiresInDoesNotOverflow(t *testing.T) {
+	t.Parallel()
+
+	// Values above math.MaxInt64/int64(time.Second) must not overflow
+	// time.Duration multiplication into a past expiry.
+	for _, expiresIn := range []int64{math.MaxInt64/int64(time.Second) + 1, math.MaxInt64} {
+		endpoint := &tokenEndpoint{respond: func(url.Values) (int, map[string]any) {
+			return http.StatusOK, map[string]any{
+				"access_token": "at",
+				"token_type":   "Bearer",
+				"expires_in":   expiresIn,
+			}
+		}}
+		grant := Grant{TokenURL: endpoint.start(t), ClientID: "client", RefreshToken: "rt"}
+
+		before := time.Now()
+		token, err := grant.Refresh(context.Background(), nil)
+		require.NoError(t, err)
+		assert.True(t, token.Expiry.After(before), "expires_in=%d wrapped expiry into the past: %v", expiresIn, token.Expiry)
+		assert.True(t, token.Valid(), "expires_in=%d produced an invalid token", expiresIn)
 	}
 }

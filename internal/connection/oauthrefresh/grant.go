@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -236,6 +237,9 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 	if err != nil {
 		return nil, fmt.Errorf("token request failed: %w", err)
 	}
+	if e := oauthError(data); e != nil {
+		return nil, e
+	}
 	var body struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
@@ -250,9 +254,6 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 	if err := json.Unmarshal(data, &body); err != nil {
 		return nil, &StatusError{StatusCode: status}
 	}
-	if e := oauthError(data); e != nil {
-		return nil, e
-	}
 	if status != http.StatusOK {
 		return nil, &StatusError{StatusCode: status}
 	}
@@ -263,7 +264,9 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 		RefreshToken: body.RefreshToken,
 	}
 	if body.ExpiresIn > 0 {
-		token.Expiry = time.Now().Add(time.Duration(body.ExpiresIn) * time.Second)
+		const maxExpiresInSeconds = math.MaxInt64 / int64(time.Second)
+		ttl := time.Duration(min(body.ExpiresIn, maxExpiresInSeconds)) * time.Second
+		token.Expiry = time.Now().Add(ttl)
 	}
 	extra := map[string]any{}
 	if body.Scope != "" {
