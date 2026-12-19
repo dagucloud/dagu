@@ -144,13 +144,14 @@ steps:
 }
 
 // A DAG disabled while a run is alive refuses a restart, which would start
-// a new run, and that run is left alone.
+// a new run, and that run is left alone. The file the run came from decides,
+// though the command names the DAG, which its file names otherwise.
 func TestRestartCommand_RejectsDisabledDAG(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
 	release := newHoldFile(t)
-	steps := fmt.Sprintf("steps:\n  - name: \"1\"\n    run: %q\n", holdUntilFileExistsCommand(release))
+	steps := fmt.Sprintf("name: restart_renamed\nsteps:\n  - name: \"1\"\n    run: %q\n", holdUntilFileExistsCommand(release))
 	dag := th.DAG(t, steps)
 
 	done := make(chan struct{})
@@ -161,7 +162,7 @@ func TestRestartCommand_RejectsDisabledDAG(t *testing.T) {
 	dag.AssertCurrentStatus(t, ir.Running)
 
 	require.NoError(t, os.WriteFile(dag.Location, []byte("disabled: true\n"+steps), 0o600))
-	err := th.RunCommandWithError(t, cmd.Restart(), test.CmdTest{Args: []string{"restart", dag.Location}})
+	err := th.RunCommandWithError(t, cmd.Restart(), test.CmdTest{Args: []string{"restart", dag.Name}})
 	require.ErrorIs(t, err, ir.ErrDAGDisabled)
 	dag.AssertCurrentStatus(t, ir.Running)
 

@@ -66,13 +66,9 @@ func runRestart(ctx *Context, args []string) error {
 	}
 
 	// The scheduler follows the current definition, so it decides whether the
-	// DAG is disabled or a service. The snapshot of a run decides only once the
-	// definition is gone, so a definition that cannot be read is left to the
-	// snapshot.
+	// DAG is a service. The snapshot of a run decides only once the definition
+	// is gone, so a definition that cannot be read is left to the snapshot.
 	current, loadErr := ctx.loadDAGArg(args[0])
-	if loadErr == nil && current.Disabled {
-		return current.DisabledError()
-	}
 	if loadErr == nil && current.RestartPolicy.Enabled() {
 		return errRestartServiceDAG(current.Name, current.RestartPolicy)
 	}
@@ -102,6 +98,13 @@ func runRestart(ctx *Context, args []string) error {
 	}
 
 	dag, readErr := attempt.ReadDAG(ctx)
+	// The argument may name the DAG rather than its file, so the file the run
+	// came from decides whether the DAG is disabled.
+	if readErr == nil {
+		if err := runDefinition(ctx, dag).DisabledError(); err != nil {
+			return err
+		}
+	}
 	if readErr == nil && loadErr != nil && dag.RestartPolicy.Enabled() {
 		return errRestartServiceDAG(dag.Name, dag.RestartPolicy)
 	}
