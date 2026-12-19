@@ -4,6 +4,7 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/datapath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -293,10 +295,15 @@ func parseDelimited(raw string, cfg config) (any, error) {
 func writeValue(w io.Writer, cfg config, value any) error {
 	switch strings.ToLower(cfg.To) {
 	case formatJSON:
-		data, err := json.MarshalIndent(value, "", "  ")
+		data, err := jsonutil.MarshalUnescaped(value)
 		if err != nil {
 			return fmt.Errorf("data: failed to encode JSON: %w", err)
 		}
+		var indented bytes.Buffer
+		if err := json.Indent(&indented, data, "", "  "); err != nil {
+			return fmt.Errorf("data: failed to encode JSON: %w", err)
+		}
+		data = indented.Bytes()
 		_, err = fmt.Fprintln(w, string(data))
 		return err
 	case formatYAML:
@@ -470,7 +477,7 @@ func stringifyText(value any) string {
 	if str, ok := value.(string); ok {
 		return str
 	}
-	data, err := json.Marshal(value)
+	data, err := jsonutil.MarshalUnescaped(value)
 	if err == nil {
 		return string(data)
 	}
@@ -489,7 +496,7 @@ func cellString(value any) string {
 	case float64:
 		return floatString(typed)
 	case map[string]any, []any:
-		data, err := json.Marshal(typed)
+		data, err := jsonutil.MarshalUnescaped(typed)
 		if err == nil {
 			return string(data)
 		}
@@ -525,7 +532,7 @@ func writeRawValue(w io.Writer, value any) error {
 		_, err := fmt.Fprintln(w, typed)
 		return err
 	default:
-		data, err := json.Marshal(typed)
+		data, err := jsonutil.MarshalUnescaped(typed)
 		if err != nil {
 			return fmt.Errorf("data pick: failed to encode raw value: %w", err)
 		}
