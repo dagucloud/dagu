@@ -31,6 +31,9 @@ connection settings.
 The action name determines the transfer direction. An optional
 `with.direction` must agree with the action name.
 
+A relative upload `with.source` or download `with.destination` names a path
+under the step working directory.
+
 ## Errors
 
 A conflicting `with.direction` fails validation. Missing source or destination
