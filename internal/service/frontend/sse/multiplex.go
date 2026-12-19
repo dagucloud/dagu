@@ -468,6 +468,7 @@ func (m *Multiplexer) Shutdown() {
 		session.close()
 	}
 	for _, topic := range m.topics {
+		topic.endWatches(errStopped)
 		topic.stop()
 	}
 
@@ -1012,6 +1013,9 @@ func (m *Multiplexer) endScopeTopics(scope string, err error, serving func() boo
 	for _, topic := range topics {
 		if !serving() {
 			return false
+		}
+		if topic.endWatches(err) {
+			ended = true
 		}
 		data, marshalErr := json.Marshal(TopicMutationError{
 			Topic:   topic.key,
@@ -1743,6 +1747,12 @@ type multiplexTopic struct {
 	// fetch. Only the topic's goroutine reads and writes settled.
 	settledCheck func(payload []byte) bool
 	settled      bool
+	// watches are the in-process readers that hold the topic besides its
+	// sessions. clientsMu guards them.
+	watches map[*TopicWatch]struct{}
+	// started reports that the topic's goroutine runs, from the arrival of
+	// its first holder until the topic stops. clientsMu guards it.
+	started bool
 }
 
 func newMultiplexTopic(
@@ -1767,6 +1777,7 @@ func newMultiplexTopic(
 		refreshMode:              refreshMode,
 		publishOnWake:            publishOnWake,
 		sessions:                 make(map[*streamSession]struct{}),
+		watches:                  make(map[*TopicWatch]struct{}),
 		lastHashBySession:        make(map[*streamSession]string),
 		lastPublishedIDBySession: make(map[*streamSession]uint64),
 		attachmentIDBySession:    make(map[*streamSession]uint64),
@@ -1790,10 +1801,18 @@ func (t *multiplexTopic) addSession(session *streamSession) bool {
 	t.nextAttachmentID++
 	t.sessions[session] = struct{}{}
 	t.attachmentIDBySession[session] = t.nextAttachmentID
-	if len(t.sessions) == 1 {
-		t.start()
-	}
+	t.startLocked()
 	return true
+}
+
+// startLocked starts the topic's goroutine unless it runs already. The
+// caller holds clientsMu.
+func (t *multiplexTopic) startLocked() {
+	if t.started {
+		return
+	}
+	t.started = true
+	t.start()
 }
 
 func (t *multiplexTopic) removeSession(session *streamSession) {
@@ -1836,7 +1855,7 @@ func (t *multiplexTopic) isRetiring() bool {
 func (t *multiplexTopic) markRetiringIfUnused() bool {
 	t.clientsMu.Lock()
 	defer t.clientsMu.Unlock()
-	if t.retiring || len(t.sessions) > 0 {
+	if t.retiring || len(t.sessions) > 0 || len(t.watches) > 0 {
 		return false
 	}
 	t.retiring = true
@@ -2014,7 +2033,17 @@ func (t *multiplexTopic) poll(forcePublish bool, batch *persis.DAGRunListReadBat
 	for session := range t.sessions {
 		sessions = append(sessions, session)
 	}
+	watches := make([]*TopicWatch, 0, len(t.watches))
+	for w := range t.watches {
+		watches = append(watches, w)
+	}
 	t.clientsMu.RUnlock()
+
+	// A watch's reader reads the resource itself, so the watch learns only
+	// that the topic refetched.
+	for _, w := range watches {
+		w.signal()
+	}
 
 	var totalSuccessFetchDuration time.Duration
 	var successCount int
