@@ -266,7 +266,9 @@ func TestMailRunSendsAttachments(t *testing.T) {
 	}
 }
 
-func TestMailRunResolvesRelativeAttachmentsAgainstWorkingDir(t *testing.T) {
+// A relative attachment names a file under the step working directory, and an
+// absolute one is read as written. The step's config keeps the paths as written.
+func TestMailAttachmentPaths(t *testing.T) {
 	t.Parallel()
 
 	workDir := t.TempDir()
