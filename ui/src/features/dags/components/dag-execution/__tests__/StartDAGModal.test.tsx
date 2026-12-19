@@ -286,6 +286,12 @@ describe('StartDAGModal', () => {
     it('previews the profile the run would use', async () => {
       const user = userEvent.setup();
       renderModal({ defaultProfile: 'prod' });
+      const profile = screen.getByRole('combobox', { name: /profile/i });
+      expect(
+        profile.compareDocumentPosition(
+          screen.getByTestId('slot-dates-preview')
+        ) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
       expect(previewProps).toHaveBeenLastCalledWith(
         expect.objectContaining({ profile: undefined })
       );

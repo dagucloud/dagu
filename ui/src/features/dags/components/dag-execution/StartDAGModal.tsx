@@ -571,22 +571,6 @@ function StartDAGModal({
                 </div>
               )}
 
-              {fileName && showDatesPreview && (
-                <div className="space-y-1.5 sm:col-span-full">
-                  <SlotDatesPreview
-                    fileName={fileName}
-                    remoteNode={remoteNode}
-                    scheduledAt={previewSlot}
-                    profile={profileOverrideForSelection(
-                      profileSelection,
-                      hasDefaultProfile
-                    )}
-                    onBlocked={setPreviewBlock}
-                    onParams={setPreviewParams}
-                  />
-                </div>
-              )}
-
               {showProfileSelector && (
                 <div className="space-y-1.5">
                   <Label htmlFor="runtime-profile">
@@ -656,6 +640,22 @@ function StartDAGModal({
                       })}
                     </SelectContent>
                   </Select>
+                </div>
+              )}
+
+              {fileName && showDatesPreview && (
+                <div className="space-y-1.5 sm:col-span-full">
+                  <SlotDatesPreview
+                    fileName={fileName}
+                    remoteNode={remoteNode}
+                    scheduledAt={previewSlot}
+                    profile={profileOverrideForSelection(
+                      profileSelection,
+                      hasDefaultProfile
+                    )}
+                    onBlocked={setPreviewBlock}
+                    onParams={setPreviewParams}
+                  />
                 </div>
               )}
             </div>
