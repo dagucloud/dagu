@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -151,6 +152,25 @@ func (rw *ResultWriter) writeRaw(value any) error {
 			}
 		}
 		return nil
+	case []map[string]any:
+		for _, item := range v {
+			if err := rw.writeRaw(item); err != nil {
+				return err
+			}
+		}
+		return nil
+	case map[string]any:
+		if member, hasMember := v["member"]; hasMember && len(v) == 2 {
+			if score, ok := v["score"].(float64); ok {
+				text := rw.formatValue(member)
+				if strings.ContainsAny(text, "\r\n") {
+					text = strconv.Quote(text)
+				}
+				_, err := fmt.Fprintf(rw.w, "%s %g\n", text, score)
+				return err
+			}
+		}
+		return rw.writeSingleJSONL(v)
 	case map[string]string:
 		for k, val := range v {
 			if _, err := fmt.Fprintf(rw.w, "%s: %s\n", k, val); err != nil {
