@@ -8,8 +8,8 @@ Implemented.
 
 This spec defines service accounts, the API keys they and users hold, how a
 request with a key authenticates, the subject it runs as, the management
-API, `/api-keys` compatibility, project delete, and the migration of
-existing keys. [RFC 036](../rfcs/036-service-accounts.md) holds the
+API, accounts from the server configuration, `/api-keys` compatibility,
+project delete, and the migration of existing keys. [RFC 036](../rfcs/036-service-accounts.md) holds the
 rationale.
 
 It does not define roles, workspace access, or project grants
@@ -48,6 +48,7 @@ An account is an identity with access and keys. It never signs in to the UI.
 | `description` | Optional, at most 500 characters. |
 | `role`, `workspaceAccess`, `projectGrants` | The account's access, checked as a key's access is. An invalid value answers 400. As in Spec 102, `role` is server-wide only while `workspaceAccess.all` is true. |
 | `disabled` | `true` stops every key of the account. New accounts are enabled. |
+| `managedBy` | `config` on an account from the [configuration](#accounts-from-the-configuration), absent otherwise. Never changes. |
 | `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
 
 - An account holds 0 to 10 keys. Expired keys count until deleted. An 11th
@@ -266,6 +267,51 @@ Deleting a project removes its grants from accounts, as from users and
 keys. It then deletes each account left with no role, with its keys, and
 each user's key left with no role.
 
+### Accounts From the Configuration
+
+`auth.builtin.service_accounts` in the server configuration declares
+service accounts, each with one key:
+
+| Key | Meaning |
+| --- | --- |
+| `name` | The account's name and its key's name. Unique among entries, ignoring case. |
+| `description` | Optional, at most 500 characters. |
+| `role` | Server-wide role. The account has access to every workspace and no project grants. |
+| `allowed_surfaces` | The key's surfaces. At least one. |
+| `api_key_file` | A file holding the complete key: `dagu_` followed by 32 to 67 of `A-Z`, `a-z`, `0-9`, `-`, and `_`. Read at startup as other secret files are. |
+
+On every start, under a lock that every server sharing the data directory
+honors, the server makes the accounts with `managedBy: config` match the
+entries:
+
+- An entry matches the account of its name, ignoring case. Renaming an
+  entry other than in case deletes its account and creates a new one with
+  a new ID.
+- An entry with no account gets a new account, created by `config`, with
+  the entry's key as its only key.
+- An account with an entry takes the entry's name, description, and
+  role. Its key takes the entry's name and surfaces, and no expiry. A key
+  file with a new key replaces the account's key.
+- An account with no entry is deleted with its keys, first, so its name
+  and key are free for the entries.
+- Whether an account is disabled stays as the UI or API set it.
+- These changes write no audit entry. The server log records each.
+
+Startup stops, with an error that names the entry and never holds the key,
+when an entry is invalid, when an account without `managedBy: config` has
+an entry's name, or when a key of any other account or user has an entry's
+key or name. Nothing is written unless every entry is valid. An entry that
+conflicts writes nothing; the entries before it stay applied.
+
+Through the API, a change to such an account other than to `disabled`,
+and any change to its keys, answers 403. Its keys carry
+`serviceAccountManagedBy: config`.
+
+Every server that shares a data directory needs the same entries, since
+each start applies its own. A running server accepts a key that another
+server stored only after it restarts. A key that another server deleted
+stops working at once.
+
 ### Migration
 
 On start, before it checks any key, each process that checks API keys gives
@@ -313,6 +359,11 @@ an account to every service-account key that has none:
 - An older binary that edits a service-account key sets its subject ID to
   `api_key:<key id>`. The next start with this spec gives that key an
   account of that ID if none exists.
+- An older binary ignores `managedBy`: it lets the UI and API change an
+  account from the configuration, and any change it saves drops the mark.
+  The next start with this spec then stops, since the account has an
+  entry's name without the mark. Deleting or renaming that account lets
+  the start create it again.
 
 ### User Interface
 
@@ -327,6 +378,9 @@ an account to every service-account key that has none:
   Editing it there changes its name, description, and surfaces. Rotate
   there works as on its account's page.
 - Both pages show when each key expires, and mark an expired key.
+- An account from the configuration, and each of its keys, is marked
+  "Managed by Config". Its page offers only Disable or Enable, and its
+  keys offer no action.
 - No page changes whom a key belongs to.
 - A user's key whose `effectiveAccess` differs from its own access is
   marked and shows both.
@@ -349,5 +403,6 @@ A refused request changes nothing.
 | 11th key on an account | 409 |
 | Access or account name change through `/api-keys` on an account with other keys | 409, naming the account |
 | Caller who is neither an admin nor a project `manager` | 403 |
+| Change to an account from the configuration other than to `disabled`, or any change to its keys | 403 |
 | Create or change the caller may not make | 403 |
 | Account or key that does not exist or that the caller cannot manage | 404 |
