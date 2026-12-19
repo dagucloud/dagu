@@ -249,6 +249,16 @@ process.
   states for that CLI, and under a limit of model turns each repeat counts
   as a turn.
 - It copies the body, and caches nothing.
+- It reads the token counts that each answer of status 2xx to an
+  operation that asks for an answer reports: the `usage` of a Messages,
+  chat, or Responses answer or of its stream events, or the
+  `usageMetadata` of a Gemini answer or of the last chunk of its stream,
+  with the model that the answer names. It keeps at most 4 MiB of an
+  answer, or of one line of a stream, to read them; counts past that are
+  not read. The step records the counts of each answer as one call to the
+  model under the preset of the connection, as Spec 093
+  [Runs](093-model-connections.md#runs) states. An answer cut short
+  counts what it reported.
 - The relay of an `agent.run` attempt with a limit of model turns
   ([Spec 091](091-agent-node.md#the-action), for a CLI whose section
   says that the relay counts its turns) counts each request with the
