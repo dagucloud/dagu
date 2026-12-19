@@ -168,3 +168,40 @@ steps:
 		})
 	}
 }
+
+func TestHarnessArgsDeprecation(t *testing.T) {
+	t.Parallel()
+
+	warnings := spec.DeprecatedSyntaxWarnings([]byte(`
+harness:
+  provider: codex
+  full_auto: true
+harnesses:
+  my_agent: {binary: my-agent}
+  claude: {binary: claude}
+steps:
+  - id: builtin
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Review.
+      max_turns: 5
+      model: o3
+      fallback:
+        - provider: my_agent
+          api_key: dummy-secret
+  - id: replaced
+    action: harness.run
+    with: {provider: claude, prompt: Review., verbose: true}
+  - id: args
+    action: harness.run
+    with: {provider: codex, prompt: Review., args: ["--max-turns", "5"]}
+`))
+	assert.Equal(t, []string{
+		`DAG: harness.full_auto is deprecated. Pass "--full-auto" in args.`,
+		`Step "builtin": with.max_turns is deprecated. Pass "--max-turns" in args.`,
+		`Step "builtin": with.fallback[0].api_key is deprecated. Pass the option of the CLI in args.`,
+		// An entry of harnesses named claude replaces the built-in CLI.
+		`Step "replaced": with.verbose is deprecated. Pass the option of the CLI in args.`,
+	}, warnings)
+}

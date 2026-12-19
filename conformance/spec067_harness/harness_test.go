@@ -260,6 +260,8 @@ steps:
 		dagu := harness.NewRunner(t)
 		result := dagu.Run("validate", "happy_path.yaml")
 		result.ExpectExitCode(0)
+		// A key that passes to the CLI as a flag still works, deprecated.
+		result.ExpectStderrContains(`Step "arg_mode": with.verbose is deprecated. Pass the option of the CLI in args.`)
 	})
 
 	invalidCases := []struct {
