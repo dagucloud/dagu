@@ -184,7 +184,7 @@ func jsonEqual(a, b string) bool {
 	return reflect.DeepEqual(j1, j2)
 }
 
-func TestSyncMap_VariablesInvalidationAndIsolation(t *testing.T) {
+func TestSyncMap_Variables(t *testing.T) {
 	t.Parallel()
 	m := &collections.SyncMap{}
 	m.Store("a", "A=1")
@@ -197,7 +197,7 @@ func TestSyncMap_VariablesInvalidationAndIsolation(t *testing.T) {
 		t.Fatalf("Variables() = %v, want %v", vars, want)
 	}
 
-	// Mutating the returned map must not corrupt cached state.
+	// Mutating the returned map must not affect later calls.
 	vars["A"] = "mutated"
 	vars["C"] = "injected"
 	if got := m.Variables(); !reflect.DeepEqual(got, want) {
