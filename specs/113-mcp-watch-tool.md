@@ -45,7 +45,7 @@ Tool input is a JSON object. Fields outside this table fail with
 | `name` | string | Required with `target`. | DAG name. |
 | `dagRunId` | string | Required for `run`. Not `latest`. | DAG-run ID of the run, or of the root run of `subRunId`. |
 | `subRunId` | string | Optional for `run`. | Child run under the root run that `name` and `dagRunId` identify. |
-| `uri` | string | Instead of `target` and its fields. | `dagu://` URI of a run, a child run, a DAG, or a DAG spec. |
+| `uri` | string | Instead of `target` and its fields. | `dagu://` URI of a run, a child run, or a DAG spec. A DAG has no URI that `dagu_read` reads: watch it with `target: dag`. |
 | `since` | string | Optional. | `version` of an earlier result. |
 | `waitTimeoutSeconds` | integer | Optional. From `1` through `300`; defaults to `60`. | Maximum wait. |
 
@@ -85,8 +85,9 @@ Rules:
   one of its child runs, a change of the DAG's file, or the periodic refresh
   that a Web UI page of the same resource gets. It reads no other run or DAG
   and no event history.
-- The reads of one call start at least one second apart, and only before the
-  timeout.
+- The reads of one call start at least one second apart. At the timeout, a
+  call whose live updates reported a possible change since its last read
+  reads the target once more before it returns.
 - A run's result holds the states of its own steps, not of its child runs. A
   step that calls a child run changes once the child run as a whole ends or
   waits for a person: a child run that keeps other steps running does so
@@ -134,7 +135,7 @@ not parse `message`.
 | --- | --- |
 | Tool input is malformed, has an unknown field, a `dagRunId` of `latest`, `library`, or a `waitTimeoutSeconds` outside `1` through `300`. | `invalid_tool_input` |
 | `target` is not `run`, `dag`, or `dag_spec`. | `unsupported_read_target` |
-| `uri` is not that of a run, a child run, a DAG, or a DAG spec. | `unsupported_resource` |
+| `uri` is not that of a run, a child run, or a DAG spec. | `unsupported_resource` |
 | A read fails. | The `dagu_read` code of the failure, such as `resource_not_found`. |
 | Live updates cannot follow the target, as while the server shuts down or after its project became unavailable. | `resource_unavailable` |
 

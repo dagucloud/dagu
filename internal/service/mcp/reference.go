@@ -374,7 +374,7 @@ Fields:
 - name: DAG name. Required with target.
 - dagRunId: for run, the DAG-run ID of the run, or of the root run of subRunId. latest is refused: watch the run it names.
 - subRunId: for run, a child run under the root run that name and dagRunId identify.
-- uri: instead of target and its fields, the dagu:// URI of a run (dagu://runs/{name}/{dagRunId}), a child run (dagu://runs/{name}/{dagRunId}/sub/{subRunId}), a DAG (dagu://dags/{name}), or a DAG spec (dagu://dags/{name}/spec).
+- uri: instead of target and its fields, the dagu:// URI of a run (dagu://runs/{name}/{dagRunId}), a child run (dagu://runs/{name}/{dagRunId}/sub/{subRunId}), or a DAG spec (dagu://dags/{name}/spec). Watch a DAG with target=dag.
 - since: the version of an earlier dagu_watch result.
 - waitTimeoutSeconds: maximum seconds to wait, from 1 to 300. Defaults to 60.
 
@@ -383,7 +383,7 @@ Behavior:
 - The call reads the target as dagu_read does. When since is omitted or differs from the version of the result, it returns the result at once.
 - Otherwise it waits. Each time the server's live updates report that the target may have changed, it reads the target again, and it returns as soon as the version differs from since. At the timeout it returns changed=false.
 - version identifies a result: equal results have equal versions. Pass the version of the last result as since to wait for the next change.
-- Reads of one call start at least one second apart, and only before the timeout.
+- Reads of one call start at least one second apart. At the timeout, a call whose live updates reported a possible change since its last read reads the target once more.
 - A run's result holds the states of its own steps, not of its child runs. A step that calls a child run changes once that child run as a whole ends or waits for a person: a child run that keeps other steps running does so only after they end, and a parallel step only once all its child runs have.
 - To follow a child run's own steps, watch it with subRunId.
 
@@ -395,7 +395,7 @@ Output:
 Errors:
 
 - invalid_tool_input for malformed or unknown fields, a dagRunId of latest, library, or a waitTimeoutSeconds outside 1 to 300.
-- unsupported_read_target for a target other than run, dag, and dag_spec, and unsupported_resource for a URI other than that of a run, a child run, a DAG, or a DAG spec.
+- unsupported_read_target for a target other than run, dag, and dag_spec, and unsupported_resource for a URI other than that of a run, a child run, or a DAG spec.
 - resource_not_found and the other dagu_read errors when the read fails.
 - resource_unavailable when live updates cannot follow the target, as while the server shuts down or after the project became unavailable.`,
 		},

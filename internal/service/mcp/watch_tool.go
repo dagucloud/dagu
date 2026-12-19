@@ -53,7 +53,7 @@ const (
 )
 
 const watchToolDescription = "Wait until a dagu_read result changes, instead of polling dagu_read. " +
-	"Watches a run (target=run with name and dagRunId, and subRunId for a child run), a DAG (target=dag), or a DAG's YAML (target=dag_spec), or the dagu:// URI of one. " +
+	"Watches a run (target=run with name and dagRunId, and subRunId for a child run), a DAG (target=dag), or a DAG's YAML (target=dag_spec), or the dagu:// URI of a run, child run, or DAG spec. " +
 	"The result is the dagu_read result with version and changed. Without since, it returns the current result at once. " +
 	"With since, the version of an earlier result, it returns once the result differs, or after waitTimeoutSeconds with changed=false and no data. " +
 	"A run's result holds its own steps: a step that calls a child run changes once that child run as a whole ends or waits for a person, and a parallel step once all its child runs have. To follow a child run's own steps, watch it with subRunId."
@@ -89,7 +89,7 @@ func watchToolInputSchema() json.RawMessage {
 			},
 			"uri": {
 				"type": "string",
-				"description": "dagu:// URI of a run, child run, DAG, or DAG spec to watch, instead of target and its fields."
+				"description": "dagu:// URI of a run, child run, or DAG spec to watch, instead of target and its fields."
 			},
 			"since": {
 				"type": "string",
@@ -181,12 +181,18 @@ func parseWatchToolInput(raw json.RawMessage, projects bool) (watchInput, *readT
 	if readErr != nil {
 		return watchInput{}, readErr
 	}
-	_, uriMode := readFields[readFieldURI]
-	if readErr := checkWatchable(read, uriMode); readErr != nil {
+	if readErr := checkWatchable(read, suppliesURI(readFields)); readErr != nil {
 		return watchInput{}, readErr
 	}
 	input.read = read
 	return input, nil
+}
+
+// suppliesURI reports whether fields address the read by a URI, which
+// parses as dagu_read parses it: a null or blank uri addresses nothing.
+func suppliesURI(fields map[string]json.RawMessage) bool {
+	var uri string
+	return json.Unmarshal(fields[readFieldURI], &uri) == nil && strings.TrimSpace(uri) != ""
 }
 
 // checkWatchable refuses a read that dagu_watch does not wait on. A field
@@ -213,7 +219,7 @@ func checkWatchable(read readInput, uriMode bool) *readToolError {
 		if uriMode {
 			return &readToolError{
 				Code:    readErrorUnsupportedResource,
-				Message: "dagu_watch watches runs, child runs, DAGs, and DAG specs. Read other resources with dagu_read.",
+				Message: "dagu_watch watches the URIs of runs, child runs, and DAG specs. Read other resources with dagu_read.",
 				URI:     read.URI,
 			}
 		}
@@ -239,8 +245,7 @@ func checkWatchable(read readInput, uriMode bool) *readToolError {
 // the call times out. Between reads it waits for the topic of the resource
 // to refetch, so the result is read again only when it may have changed.
 func (svc *Service) watchRead(ctx context.Context, input watchInput) (*mcpsdk.CallToolResult, map[string]any, error) {
-	timeout := time.NewTimer(input.timeout)
-	defer timeout.Stop()
+	deadline := time.Now().Add(input.timeout)
 
 	// A caller without the result gets it without a watch, and a read
 	// that fails opens none.
@@ -263,7 +268,7 @@ func (svc *Service) watchRead(ctx context.Context, input watchInput) (*mcpsdk.Ca
 	refetched := true
 	for {
 		next := started.Add(max(watchReadSpacing, watchReadSpacingFactor*time.Since(started)))
-		ready, err := awaitRead(ctx, input.read, watch, timeout.C, next, refetched)
+		ready, err := awaitRead(ctx, input.read, watch, next, deadline, refetched)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -278,39 +283,45 @@ func (svc *Service) watchRead(ctx context.Context, input watchInput) (*mcpsdk.Ca
 		if version != input.since {
 			return watchResult(input, output, version, true)
 		}
+		if !started.Before(deadline) {
+			// The read at the deadline was the last.
+			return watchResult(input, output, version, false)
+		}
 		refetched = false
 	}
 }
 
-// awaitRead waits until the next read of a watch may start: no earlier
-// than next, and once the topic of watch, which follows the resource that
-// read reads, has refetched unless refetched reports it has. It reports
-// false once timeout fires, and an error when ctx or the topic ends.
-func awaitRead(ctx context.Context, read readInput, watch *sse.TopicWatch, timeout <-chan time.Time, next time.Time, refetched bool) (bool, error) {
+// awaitRead waits until the next read of a watch may start: no earlier than
+// next, and once the topic of watch, which follows the resource that read
+// reads, has refetched unless refetched reports it has. At deadline it
+// reports whether the topic has refetched, whatever next, so that a wait
+// shorter than the spacing still reads a change. It returns an error when
+// ctx or the topic ends.
+func awaitRead(ctx context.Context, read readInput, watch *sse.TopicWatch, next, deadline time.Time, refetched bool) (bool, error) {
 	spacing := time.NewTimer(time.Until(next))
 	defer spacing.Stop()
+	expiry := time.NewTimer(time.Until(deadline))
+	defer expiry.Stop()
 	for spaced := false; !refetched || !spaced; {
 		select {
 		case <-watch.Refetched():
 			refetched = true
 		case <-spacing.C:
 			spaced = true
+		case <-expiry.C:
+			select {
+			case <-watch.Refetched():
+				refetched = true
+			default:
+			}
+			return refetched, nil
 		case <-watch.Done():
 			return false, liveUpdatesError(read, watch.Err())
-		case <-timeout:
-			return false, nil
 		case <-ctx.Done():
 			return false, ctx.Err()
 		}
 	}
-	// A read starts only within the timeout, even when it fired as the
-	// wait ended.
-	select {
-	case <-timeout:
-		return false, nil
-	default:
-		return true, nil
-	}
+	return true, nil
 }
 
 // versionedRead reads input as dagu_read does, and returns the output with

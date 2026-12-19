@@ -62,15 +62,16 @@ func (f *watchFixture) startRun(t *testing.T, ref ir.DAGRunRef, status ir.Status
 	return save
 }
 
-// startWatch starts a watch of the run that read reads, waiting for a
-// change from its current result, and returns the channel of its output.
-func startWatch(t *testing.T, svc *Service, read readInput) <-chan map[string]any {
+// startWatch starts a watch of the run that read reads, waiting up to
+// timeout for a change from its current result, and returns the channel of
+// its output.
+func startWatch(t *testing.T, svc *Service, read readInput, timeout time.Duration) <-chan map[string]any {
 	t.Helper()
 	_, since, err := svc.versionedRead(t.Context(), read)
 	require.NoError(t, err)
 	done := make(chan map[string]any, 1)
 	go func() {
-		_, output, err := svc.watchRead(t.Context(), watchInput{read: read, since: since, timeout: time.Minute})
+		_, output, err := svc.watchRead(t.Context(), watchInput{read: read, since: since, timeout: timeout})
 		assert.NoError(t, err)
 		done <- output
 	}()
@@ -86,7 +87,7 @@ func TestWatchWaitsForRefetch(t *testing.T) {
 		svc := &Service{api: f.api, watchTopic: f.watchTopic}
 		ref := ir.NewDAGRunRef("pipeline", "run-1")
 		save := f.startRun(t, ref, ir.Failed)
-		done := startWatch(t, svc, readInput{Target: readTargetRun, Name: ref.Name, DAGRunID: ref.ID, URI: runURI(ref.Name, ref.ID)})
+		done := startWatch(t, svc, readInput{Target: readTargetRun, Name: ref.Name, DAGRunID: ref.ID, URI: runURI(ref.Name, ref.ID)}, time.Minute)
 
 		// Past the read that follows the opening of the watch.
 		time.Sleep(2 * watchReadSpacing)
@@ -113,12 +114,32 @@ func TestWatchSpacesReads(t *testing.T) {
 		ref := ir.NewDAGRunRef("pipeline", "run-1")
 		save := f.startRun(t, ref, ir.Failed)
 		start := time.Now()
-		done := startWatch(t, svc, readInput{Target: readTargetRun, Name: ref.Name, DAGRunID: ref.ID, URI: runURI(ref.Name, ref.ID)})
+		done := startWatch(t, svc, readInput{Target: readTargetRun, Name: ref.Name, DAGRunID: ref.ID, URI: runURI(ref.Name, ref.ID)}, time.Minute)
 
 		time.Sleep(watchReadSpacing / 2)
 		save(ir.Succeeded)
 		output := <-done
 		require.Equal(t, watchReadSpacing, time.Since(start))
+		require.Equal(t, true, output["changed"])
+	})
+}
+
+// A wait shorter than the read spacing still reads a change at its end.
+func TestWatchReadsAtDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newWatchFixture(t)
+		defer f.mux.Shutdown()
+		svc := &Service{api: f.api, watchTopic: f.watchTopic}
+		ref := ir.NewDAGRunRef("pipeline", "run-1")
+		save := f.startRun(t, ref, ir.Failed)
+		start := time.Now()
+		timeout := watchReadSpacing / 2
+		done := startWatch(t, svc, readInput{Target: readTargetRun, Name: ref.Name, DAGRunID: ref.ID, URI: runURI(ref.Name, ref.ID)}, timeout)
+
+		time.Sleep(timeout / 2)
+		save(ir.Succeeded)
+		output := <-done
+		require.Equal(t, timeout, time.Since(start))
 		require.Equal(t, true, output["changed"])
 	})
 }
@@ -191,6 +212,7 @@ func TestWatchToolRefusesInput(t *testing.T) {
 	}{
 		{"target without a topic", map[string]any{"target": "diagnose", "name": "pipeline", "dagRunId": "run-1"}, readErrorUnsupportedReadTarget, readFieldTarget},
 		{"uri without a topic", map[string]any{"uri": "dagu://runs/pipeline/run-1/logs"}, readErrorUnsupportedResource, ""},
+		{"latest run with a null uri", map[string]any{"target": "run", "name": "pipeline", "dagRunId": "latest", "uri": nil}, readErrorInvalidToolInput, readFieldDAGRunID},
 		{"latest run", map[string]any{"target": "run", "name": "pipeline", "dagRunId": "latest"}, readErrorInvalidToolInput, readFieldDAGRunID},
 		{"read field the watch does not take", map[string]any{"target": "run", "name": "pipeline", "dagRunId": "run-1", "query": "tail=10"}, readErrorInvalidToolInput, readFieldQuery},
 		{"timeout out of range", map[string]any{"target": "dag", "name": "pipeline", "waitTimeoutSeconds": 301}, readErrorInvalidToolInput, watchFieldWaitTimeoutSeconds},
