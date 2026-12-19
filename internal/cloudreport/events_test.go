@@ -561,7 +561,7 @@ func TestReportRunsSizeCap(t *testing.T) {
 		return failed
 	}
 	// More runs than two reports carry, so a third follows.
-	runs := 2*maxFinishedBytes/encodedSize(newFinishedRun(failedRun("run-0"), testRecordedAt)) + 1
+	runs := 2*maxFinishedBytes/encodedSize(newFinishedRun(failedRun("run-0"), nil, testRecordedAt)) + 1
 	var ids []string
 	for i := range runs {
 		failed := failedRun(fmt.Sprintf("run-%d", i))
@@ -591,6 +591,47 @@ func TestReportRunsSizeCap(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, ids, delivered, "each run is reported once")
+}
+
+// A finished run carries what it used on models, by model, over its steps,
+// their sub-runs, and its handlers. It leaves out a model whose name is
+// longer than Dagu Console keeps, and a run that used no model carries none.
+func TestReportRunsModelUsage(t *testing.T) {
+	t.Parallel()
+
+	dir := newEventDir(t)
+	console := newFakeConsole(t)
+	clock := startEventReporter(t, console, dir, testClockStart)
+
+	used := etlRun(ir.Succeeded)
+	used.Nodes = []*ir.Node{
+		{Step: ir.Step{Name: "ask"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{
+			Models: []ir.ModelUsage{{Provider: "anthropic", Model: "claude-sonnet-5-5", Calls: 2,
+				InputTokens: 1000, CachedInputTokens: 800, OutputTokens: 300, ReasoningTokens: 100}},
+			Reported: []ir.ReportedModelUsage{{Source: "sub-run", Models: []ir.ModelUsage{
+				{Provider: "openai", Model: "gpt-5", Calls: 1, InputTokens: 50, OutputTokens: 5}}}},
+		}},
+		{Step: ir.Step{Name: "local"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{
+			Models: []ir.ModelUsage{{Provider: "custom", Model: strings.Repeat("m", maxModelBytes+1), Calls: 1, InputTokens: 1}}}},
+	}
+	used.OnExit = &ir.Node{Step: ir.Step{Name: "on_exit"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{
+		Models: []ir.ModelUsage{{Provider: "anthropic", Model: "claude-sonnet-5-5", Calls: 1,
+			InputTokens: 10, CacheWriteTokens: 10, OutputTokens: 1}}}}
+	dir.emit(eventstore.TypeDAGRunSucceeded, used)
+	dir.emit(eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
+
+	report, _ := clock.nextReport(console)
+	var runs []struct {
+		ModelUsage json.RawMessage `json:"model_usage"`
+	}
+	require.NoError(t, json.Unmarshal(decodeFinished(t, report).Finished, &runs))
+	require.Len(t, runs, 2)
+	assert.JSONEq(t, `[
+		{"provider": "anthropic", "model": "claude-sonnet-5-5", "calls": 3, "input_tokens": 1010,
+			"cached_input_tokens": 800, "cache_write_tokens": 10, "output_tokens": 301, "reasoning_tokens": 100},
+		{"provider": "openai", "model": "gpt-5", "calls": 1, "input_tokens": 50, "output_tokens": 5}
+	]`, string(runs[0].ModelUsage))
+	assert.Nil(t, runs[1].ModelUsage)
 }
 
 // A run carries its first steps in run order, as many as fit 32 KiB encoded

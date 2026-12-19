@@ -46,11 +46,17 @@ const (
 	maxErrorBytes = 2048
 	// maxNameBytes and maxIDBytes are the longest DAG name and run or
 	// attempt ID Dagu Console keeps; reports leave out a run with a longer
-	// one. With them and its steps, a finished run encodes to about 73 KiB
-	// at most, and about 277 KiB even if JSON escapes every byte: always
-	// inside a batch.
+	// one. With them, its steps, and its model usage, a finished run
+	// encodes to about 85 KiB at most, and about 320 KiB even if JSON
+	// escapes every byte: always inside a batch.
 	maxNameBytes = 512
 	maxIDBytes   = 256
+	// maxRunModels is the most models a finished run reports the usage of.
+	// maxProviderBytes and maxModelBytes are the longest provider and model
+	// Dagu Console keeps; reports leave out the usage of a longer one.
+	maxRunModels     = 20
+	maxProviderBytes = 64
+	maxModelBytes    = 256
 	// caughtUpSaveInterval is how often an idle reporter records that it has
 	// seen every event, so that a restart does not take idleness for a gap.
 	caughtUpSaveInterval = time.Hour
@@ -161,7 +167,23 @@ type finishedRun struct {
 	// Errors say why the run failed; reports carry them only at the errors
 	// level.
 	Errors []stepError `json:"errors,omitempty"`
+	// ModelUsage is what the run used on models, by model.
+	ModelUsage []reportedModelUsage `json:"model_usage,omitempty"`
 	reportedSteps
+}
+
+// reportedModelUsage is what a run's calls to one model used. InputTokens
+// counts the cached and the cache-write tokens; OutputTokens counts the
+// reasoning tokens.
+type reportedModelUsage struct {
+	Provider          string `json:"provider"`
+	Model             string `json:"model"`
+	Calls             int64  `json:"calls"`
+	InputTokens       int64  `json:"input_tokens,omitempty"`
+	CachedInputTokens int64  `json:"cached_input_tokens,omitempty"`
+	CacheWriteTokens  int64  `json:"cache_write_tokens,omitempty"`
+	OutputTokens      int64  `json:"output_tokens,omitempty"`
+	ReasoningTokens   int64  `json:"reasoning_tokens,omitempty"`
 }
 
 // stepError is why a run failed: a failed step's error, or the run's own
@@ -218,7 +240,7 @@ func newReportedEvent(event *eventstore.Event, project reportedProject) (reporte
 	}
 	reported := reportedEvent{change: runChange{run: run, ended: traits.finished}, urgent: traits.urgent}
 	if traits.finished {
-		finished := newFinishedRun(status, event.OccurredAt)
+		finished := newFinishedRun(status, snapshot.ModelUsage, event.OccurredAt)
 		finished.Project = project
 		reported.finished = &finished
 	}
@@ -226,9 +248,9 @@ func newReportedEvent(event *eventstore.Event, project reportedProject) (reporte
 }
 
 // newFinishedRun is the run that status ended, as a report carries it, with
-// its errors when it failed. A status without a finish time takes
-// occurredAt.
-func newFinishedRun(status *ir.DAGRunStatus, occurredAt time.Time) finishedRun {
+// its errors when it failed and its model usage. A status without a finish
+// time takes occurredAt.
+func newFinishedRun(status *ir.DAGRunStatus, usage []ir.ModelUsage, occurredAt time.Time) finishedRun {
 	run := newActiveRun(status)
 	finishedAt := snapshotTime(status.FinishedAt)
 	if finishedAt == "" {
@@ -244,12 +266,33 @@ func newFinishedRun(status *ir.DAGRunStatus, occurredAt time.Time) finishedRun {
 		StartedAt:   run.StartedAt,
 		FinishedAt:  finishedAt,
 		FailedSteps: failedSteps(status),
+		ModelUsage:  runModelUsage(usage),
 	}
 	finished.reportedSteps = runSteps(status)
 	if runFailed(status.Status) {
 		finished.Errors = runErrors(status)
 	}
 	return finished
+}
+
+// runModelUsage is usage as a report carries it: the first maxRunModels
+// models with a provider and a model that Dagu Console keeps.
+func runModelUsage(usage []ir.ModelUsage) []reportedModelUsage {
+	var reported []reportedModelUsage
+	for _, u := range usage {
+		if len(reported) == maxRunModels {
+			break
+		}
+		if len(u.Provider) > maxProviderBytes || len(u.Model) > maxModelBytes {
+			continue
+		}
+		reported = append(reported, reportedModelUsage{
+			Provider: u.Provider, Model: u.Model, Calls: u.Calls,
+			InputTokens: u.InputTokens, CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens,
+			OutputTokens: u.OutputTokens, ReasoningTokens: u.ReasoningTokens,
+		})
+	}
+	return reported
 }
 
 // failedSteps names the failed steps of status, handlers included.
