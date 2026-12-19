@@ -107,7 +107,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 			content.WriteString(block.Text)
 		case "tool_use":
 			// Convert input map to JSON string for Arguments
-			argsJSON, _ := json.Marshal(block.Input)
+			input := block.Input
+			if input == nil {
+				input = map[string]json.RawMessage{}
+			}
+			argsJSON, _ := json.Marshal(input)
 			toolCalls = append(toolCalls, llm.ToolCall{
 				ID:   block.ID,
 				Type: "function",
@@ -306,6 +310,9 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message
 						if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
 							input = map[string]json.RawMessage{}
 						}
+					}
+					if input == nil {
+						input = map[string]json.RawMessage{}
 					}
 					contentBlocks = append(contentBlocks, map[string]any{
 						"type":  "tool_use",
