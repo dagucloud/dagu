@@ -279,10 +279,7 @@ function DAGRunActions({
     dagRun?.dagRunId !== '';
   // A workflow that sets disabled: true gets no new run, so no run of it is
   // retried.
-  const dagDisabled =
-    !!service?.dag &&
-    'disabled' in service.dag &&
-    service.dag.disabled === true;
+  const dagDisabled = service?.dag.disabled === true;
   // A finished run that refuses retries keeps a disabled Retry, even where
   // unavailable actions are hidden, so the reason stays readable.
   const showRetryDisabledReason =
