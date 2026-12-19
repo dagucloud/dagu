@@ -194,9 +194,17 @@ func TestMail(t *testing.T) {
 // the mail step decoded `attachments:` from YAML into cfg.Attachments but then
 // passed []string{} to the mailer, silently dropping every attachment. It
 // stands up an in-process fake SMTP server, drives the mail executor against
-// it, and asserts the captured DATA payload references the attachment.
+// it, and asserts the captured DATA payload references each attachment. A
+// relative attachment names a file under the working directory; an absolute
+// one is used as written.
 func TestMailRunSendsAttachments(t *testing.T) {
 	t.Parallel()
+
+	workDir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(workDir, "reports"), 0750))
+	relPath := filepath.Join("reports", "summary.txt")
+	relBody := []byte("relative-attachment-content")
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, relPath), relBody, 0600))
 
 	attachPath := filepath.Join(t.TempDir(), "report.txt")
 	attachBody := []byte("hello-from-dagu-attachment-test")
@@ -235,13 +243,14 @@ func TestMailRunSendsAttachments(t *testing.T) {
 				"to":          "rcpt@example.com",
 				"subject":     "Attachment regression",
 				"message":     "Body content",
-				"attachments": []string{attachPath},
+				"attachments": []string{attachPath, relPath},
 			},
 		},
 	}
 
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{
-		SMTP: &ir.SMTPConfig{Host: host, Port: port},
+		WorkingDir: workDir,
+		SMTP:       &ir.SMTPConfig{Host: host, Port: port},
 	}, "", "")
 
 	exec, err := newMail(ctx, step)
@@ -257,6 +266,9 @@ func TestMailRunSendsAttachments(t *testing.T) {
 			"mail step must forward cfg.Attachments to the mailer")
 		assert.Contains(t, data, base64.StdEncoding.EncodeToString(attachBody),
 			"attached file contents must appear (base64) in the message")
+		assert.Contains(t, data, "Content-Disposition: attachment; filename=summary.txt")
+		assert.Contains(t, data, base64.StdEncoding.EncodeToString(relBody),
+			"a relative attachment must be read from the working directory")
 	case err := <-serverErr:
 		// Fail fast with the real server error instead of waiting for the
 		// timeout to elapse and reporting it as "timeout".
