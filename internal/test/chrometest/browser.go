@@ -76,8 +76,8 @@ type Browser struct {
 // after the flags every test browser takes, and returns it once it answers
 // on DevTools. The browser chooses its DevTools port and writes it to the
 // profile, so no other process can take the port between choosing and
-// listening. When the test ends, the browser is asked to close, and every
-// process it started is ended; a failed test logs what it printed.
+// listening. When the test ends, the browser is asked to close, and killed
+// only when it does not exit in time; a failed test logs what it printed.
 func Start(t testing.TB, path, profile string, args ...string) *Browser {
 	t.Helper()
 	activePort := filepath.Join(profile, "DevToolsActivePort")
@@ -90,8 +90,8 @@ func Start(t testing.TB, path, profile string, args ...string) *Browser {
 	cmd := exec.Command(path, append(flags, args...)...) //nolint:gosec // the test's Chrome
 	out := &output{}
 	cmd.Stdout, cmd.Stderr = out, out
-	// The browser and the processes it starts form one group, which the test
-	// can end as a whole.
+	// On Windows the browser runs in a job object, so the processes it starts
+	// end with the job.
 	proc, err := cmdutil.StartManagedProcess(cmd)
 	if err != nil {
 		t.Fatalf("start the browser: %v", err)
@@ -114,25 +114,26 @@ func Start(t testing.TB, path, profile string, args ...string) *Browser {
 	return b
 }
 
-// end asks the browser to close and waits for it to exit, then ends what is
-// left of its group: the browser when it does not exit in time or never
-// answered on DevTools, and any process it started that outlives it.
-// Closing ends the processes the browser started, on macOS the copy of
-// itself it runs from included, but on Windows a helper can outlive the
-// browser and keep the profile's files open.
+// end asks the browser to close and waits for it, killing it only when it
+// does not exit in time or never answered on DevTools. Closing ends every
+// process the browser started, which killing it alone would leave running;
+// on macOS that includes the copy of itself it runs from. On Windows a
+// helper can still outlive the browser and keep the profile's files open,
+// so releasing the browser's job then ends it.
 func (b *Browser) end() {
+	defer func() { _ = b.proc.Release() }()
 	if b.URL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), exitLimit)
 		defer cancel()
 		_ = browserhost.CloseBrowser(ctx, b.URL)
 		select {
 		case <-b.Ended:
+			return
 		case <-ctx.Done():
 		}
 	}
-	_, _ = b.proc.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
+	_ = b.proc.Command().Process.Kill()
 	<-b.Ended
-	_ = b.proc.Release()
 }
 
 // waitForDevTools returns the address where the browser answers on DevTools.
