@@ -57,6 +57,27 @@ func TestParseParams(t *testing.T) {
 			},
 		},
 		{
+			name:  "QuotedDefaultWithEscapedQuote",
+			input: `msg="he said \"hi\""`,
+			expected: []toolschema.Param{
+				{Name: "msg", Type: "string", Default: `he said "hi"`, Required: false},
+			},
+		},
+		{
+			name:  "QuotedDefaultWithNewlineEscape",
+			input: `body="line1\nline2"`,
+			expected: []toolschema.Param{
+				{Name: "body", Type: "string", Default: "line1\nline2", Required: false},
+			},
+		},
+		{
+			name:  "QuotedDefaultWithPlainBackslash",
+			input: `path="C:\path"`,
+			expected: []toolschema.Param{
+				{Name: "path", Type: "string", Default: `C:\path`, Required: false},
+			},
+		},
+		{
 			name:  "FloatDefault",
 			input: "temperature=0.7",
 			expected: []toolschema.Param{
@@ -188,6 +209,18 @@ func TestInferTypeFromDefault(t *testing.T) {
 			name:         "SingleQuotedString",
 			value:        `'test'`,
 			expectedVal:  "test",
+			expectedType: "string",
+		},
+		{
+			name:         "DoubleQuotedWithEscapes",
+			value:        `"he said \"hi\"\nnext line"`,
+			expectedVal:  "he said \"hi\"\nnext line",
+			expectedType: "string",
+		},
+		{
+			name:         "DoubleQuotedWithUnrecognizedEscape",
+			value:        `"C:\path"`,
+			expectedVal:  `C:\path`,
 			expectedType: "string",
 		},
 		{
