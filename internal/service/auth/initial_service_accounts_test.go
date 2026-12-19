@@ -100,6 +100,26 @@ func TestProvisionInitialServiceAccountsSkipsRenamedAccount(t *testing.T) {
 	assert.Len(t, data.records(t, persis.CollectionAPIKeys), 1)
 }
 
+// A disabled account keeps its key, so the key is recognized and nothing is
+// created, also after the account was renamed.
+func TestProvisionInitialServiceAccountsSkipsDisabledRenamedAccount(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	entry := initialEntry("orqlet", newInitialKey(t))
+	require.NoError(t, provision(data, svc, entry))
+	accounts, err := svc.ListServiceAccounts(ctx)
+	require.NoError(t, err)
+	renamed, disabled := "renamed", true
+	_, err = svc.UpdateServiceAccount(ctx, accounts[0].Account.ID, UpdateServiceAccountInput{Name: &renamed, Disabled: &disabled})
+	require.NoError(t, err)
+
+	require.NoError(t, provision(data, data.start(t), entry))
+
+	assert.Len(t, data.records(t, persis.CollectionServiceAccounts), 1)
+	assert.Len(t, data.records(t, persis.CollectionAPIKeys), 1)
+}
+
 // An invalid entry fails before anything is written, also when it follows a
 // valid one, and its error never holds the key.
 func TestProvisionInitialServiceAccountsRejectsInvalidEntries(t *testing.T) {
