@@ -5,6 +5,7 @@ package backoff
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -300,6 +301,35 @@ func TestExponentialBackoffPolicy_EdgeCases(t *testing.T) {
 			assert.Equal(t, expected, interval)
 		}
 	})
+
+	t.Run("LargeRetryCountAndMaxInt64Cap", func(t *testing.T) {
+		for _, maxInterval := range []time.Duration{
+			time.Duration(math.MaxInt64),
+			time.Duration(math.MaxInt64 - 1),
+		} {
+			policy := &ExponentialBackoffPolicy{
+				InitialInterval: time.Second,
+				BackoffFactor:   2.0,
+				MaxInterval:     maxInterval,
+				MaxRetries:      0,
+			}
+
+			interval, err := policy.ComputeNextInterval(2000, 0, nil)
+			require.NoError(t, err)
+			assert.Equal(t, maxInterval, interval)
+		}
+
+		// InitialInterval=0 with huge retryCount must not produce 0 * +Inf = NaN.
+		zeroPolicy := &ExponentialBackoffPolicy{
+			InitialInterval: 0,
+			BackoffFactor:   2.0,
+			MaxInterval:     time.Second,
+			MaxRetries:      0,
+		}
+		interval, err := zeroPolicy.ComputeNextInterval(2000, 0, nil)
+		require.NoError(t, err)
+		assert.Equal(t, time.Duration(0), interval)
+	})
 }
 
 func TestRetrier_ConcurrentUse(t *testing.T) {
@@ -456,6 +486,21 @@ func TestLinearBackoffPolicy_ComputeNextInterval(t *testing.T) {
 			interval, err := policy.ComputeNextInterval(i, 0, nil)
 			require.NoError(t, err)
 			assert.Equal(t, 200*time.Millisecond, interval)
+		}
+	})
+
+	t.Run("LargeRetryCountOverflow", func(t *testing.T) {
+		policy := &LinearBackoffPolicy{
+			InitialInterval: time.Second,
+			Increment:       time.Second,
+			MaxInterval:     10 * time.Second,
+			MaxRetries:      0,
+		}
+
+		for _, retryCount := range []int{10_000_000_000, math.MaxInt} {
+			interval, err := policy.ComputeNextInterval(retryCount, 0, nil)
+			require.NoError(t, err)
+			assert.Equal(t, 10*time.Second, interval)
 		}
 	})
 }

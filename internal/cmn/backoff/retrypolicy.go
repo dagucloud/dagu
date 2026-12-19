@@ -72,15 +72,22 @@ func (p *ExponentialBackoffPolicy) ComputeNextInterval(retryCount int, _ time.Du
 		return 0, ErrRetriesExhausted
 	}
 
+	if p.InitialInterval <= 0 || p.MaxInterval <= 0 {
+		return 0, nil
+	}
+
 	// Calculate the interval using exponential backoff
 	interval := float64(p.InitialInterval) * math.Pow(p.BackoffFactor, float64(retryCount))
 
-	// Cap the interval at MaxInterval
-	if interval > float64(p.MaxInterval) {
-		interval = float64(p.MaxInterval)
+	// Cap the interval at MaxInterval without overflowing int64 conversion
+	if math.IsNaN(interval) || math.IsInf(interval, 1) || interval >= float64(p.MaxInterval) {
+		return p.MaxInterval, nil
+	}
+	if interval <= 0 {
+		return 0, nil
 	}
 
-	return time.Duration(interval), nil
+	return min(time.Duration(interval), p.MaxInterval), nil
 }
 
 // ConstantBackoffPolicy is a retry policy that uses a constant interval between retries.
@@ -138,12 +145,24 @@ func (p *LinearBackoffPolicy) ComputeNextInterval(retryCount int, _ time.Duratio
 		return 0, ErrRetriesExhausted
 	}
 
-	// Calculate the interval using linear backoff
-	interval := min(
-		// Cap the interval at MaxInterval
-		p.InitialInterval+(time.Duration(retryCount)*p.Increment), p.MaxInterval)
+	if p.InitialInterval >= p.MaxInterval {
+		return p.MaxInterval, nil
+	}
+	if retryCount <= 0 || p.Increment <= 0 {
+		return p.InitialInterval, nil
+	}
+	if p.MaxInterval <= 0 {
+		return p.InitialInterval, nil
+	}
 
-	return interval, nil
+	// Cap the interval at MaxInterval without overflowing duration arithmetic
+	base := max(p.InitialInterval, 0)
+	remaining := p.MaxInterval - base
+	if time.Duration(retryCount) > remaining/p.Increment {
+		return p.MaxInterval, nil
+	}
+
+	return min(p.InitialInterval+(time.Duration(retryCount)*p.Increment), p.MaxInterval), nil
 }
 
 // NewRetrier creates a new Retrier instance with the specified retry policy.

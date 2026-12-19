@@ -4,6 +4,8 @@
 package backoff
 
 import (
+	"math"
+	"math/rand"
 	"testing"
 	"time"
 
@@ -103,6 +105,38 @@ func TestJitterFunc(t *testing.T) {
 			jitterFunc := NewJitterFunc(jt)
 			result := jitterFunc(-100 * time.Millisecond)
 			assert.Equal(t, time.Duration(0), result, "JitterType %d should return 0 for negative interval", jt)
+		}
+	})
+
+	t.Run("FullJitterMaxInt64", func(t *testing.T) {
+		full := &jitterImpl{
+			jitterType: FullJitter,
+			randSource: rand.New(rand.NewSource(1)),
+		}
+		require.NotPanics(t, func() {
+			for range 20 {
+				got := full.Apply(time.Duration(math.MaxInt64))
+				assert.GreaterOrEqual(t, got, time.Duration(0))
+			}
+		})
+	})
+
+	t.Run("JitterLargeIntervalNoPanicOrOverflow", func(t *testing.T) {
+		halfJitter := &jitterImpl{
+			jitterType: Jitter,
+			randSource: rand.New(rand.NewSource(1)),
+		}
+		for _, interval := range []time.Duration{
+			time.Duration(math.MaxInt64),
+			time.Duration(math.MaxInt64 - 1),
+			time.Duration(math.MaxInt64/3*2 + 100),
+		} {
+			assert.NotPanics(t, func() {
+				for range 20 {
+					got := halfJitter.Apply(interval)
+					assert.GreaterOrEqual(t, got, interval/2)
+				}
+			})
 		}
 	})
 }
