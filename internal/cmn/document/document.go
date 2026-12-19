@@ -218,7 +218,8 @@ func encodeFitted(img *image.RGBA) (*Image, error) {
 }
 
 // docxText reads a Word document's paragraphs and tables: a paragraph a
-// line, and a table row a line with its cells set apart by tabs.
+// line, and a table row a line with its cells set apart by tabs. A table
+// inside a cell adds its paragraphs to that cell.
 func docxText(data []byte) (string, error) {
 	book, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -229,14 +230,12 @@ func docxText(data []byte) (string, error) {
 		return "", fmt.Errorf("the Word file could not be read: %w", err)
 	}
 	defer func() { _ = part.Close() }()
-	type tableFrame struct {
-		row    []string
-		cell   []string
-		inCell bool
-	}
 	var out, line strings.Builder
-	var tables []tableFrame
-	inText := false
+	var cell, row []string
+	inText, inCell := false, false
+	// tables counts the open tables; only the outermost makes cells and
+	// rows, so text is copied once however deep tables nest.
+	tables := 0
 	decoder := xml.NewDecoder(io.LimitReader(part, 64<<20))
 	for {
 		token, err := decoder.Token()
@@ -256,11 +255,10 @@ func docxText(data []byte) (string, error) {
 			case "br":
 				line.WriteString(" ")
 			case "tbl":
-				tables = append(tables, tableFrame{})
+				tables++
 			case "tc":
-				if len(tables) > 0 {
-					top := &tables[len(tables)-1]
-					top.inCell, top.cell = true, nil
+				if tables < 2 {
+					inCell, cell = true, nil
 				}
 			}
 		case xml.EndElement:
@@ -268,35 +266,23 @@ func docxText(data []byte) (string, error) {
 			case "t":
 				inText = false
 			case "p":
-				if len(tables) > 0 && tables[len(tables)-1].inCell {
-					top := &tables[len(tables)-1]
-					top.cell = append(top.cell, line.String())
+				if inCell {
+					cell = append(cell, line.String())
 				} else {
 					out.WriteString(line.String() + "\n")
 				}
 				line.Reset()
 			case "tc":
-				if len(tables) > 0 {
-					top := &tables[len(tables)-1]
-					top.inCell = false
-					top.row = append(top.row, strings.Join(top.cell, " "))
-					top.cell = nil
+				if tables < 2 {
+					inCell, row = false, append(row, strings.Join(cell, " "))
 				}
 			case "tr":
-				if len(tables) > 0 {
-					top := &tables[len(tables)-1]
-					if len(tables) > 1 && tables[len(tables)-2].inCell {
-						parent := &tables[len(tables)-2]
-						parent.cell = append(parent.cell, strings.Join(top.row, " "))
-					} else {
-						out.WriteString(strings.Join(top.row, "\t") + "\n")
-					}
-					top.row = nil
+				if tables < 2 {
+					out.WriteString(strings.Join(row, "\t") + "\n")
+					row = nil
 				}
 			case "tbl":
-				if len(tables) > 0 {
-					tables = tables[:len(tables)-1]
-				}
+				tables--
 			}
 		case xml.CharData:
 			if inText {
