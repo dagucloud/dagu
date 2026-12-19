@@ -1554,10 +1554,10 @@ func (l *ConfigLoader) loadBuiltinAuth(cfg *Config, auth *AuthDef) {
 		cfg.Server.Auth.Builtin.InitialAdmin.Password = auth.Builtin.InitialAdmin.Password
 	}
 
-	cfg.Server.Auth.Builtin.ServiceAccounts = serviceAccounts(auth.Builtin.ServiceAccounts)
+	cfg.Server.Auth.Builtin.ServiceAccounts = toServiceAccounts(auth.Builtin.ServiceAccounts)
 }
 
-func serviceAccounts(defs []ServiceAccountDef) []ServiceAccount {
+func toServiceAccounts(defs []ServiceAccountDef) []ServiceAccount {
 	if len(defs) == 0 {
 		return nil
 	}

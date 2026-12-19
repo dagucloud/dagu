@@ -268,7 +268,7 @@ func (s *Service) DeleteServiceAccount(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if account.ManagedBy != "" {
+	if isManagedByConfig(account) {
 		return auth.ErrServiceAccountManaged
 	}
 	// The keys go first. A start gives a key whose account is missing a new
@@ -320,7 +320,7 @@ func (s *Service) CreateServiceAccountKey(
 				return err
 			}
 		}
-		if account.ManagedBy != "" {
+		if isManagedByConfig(account) {
 			return auth.ErrServiceAccountManaged
 		}
 		return nil
@@ -618,10 +618,11 @@ func sameServiceAccount(a, b *auth.ServiceAccount) bool {
 		a.Disabled == b.Disabled
 }
 
-// refuseManagedChange returns auth.ErrServiceAccountManaged when before is
-// managed and after changes more of it than whether it is disabled.
+// refuseManagedChange returns auth.ErrServiceAccountManaged when the
+// configuration manages before and after changes more of it than whether it
+// is disabled.
 func refuseManagedChange(before, after *auth.ServiceAccount) error {
-	if before.ManagedBy == "" {
+	if !isManagedByConfig(before) {
 		return nil
 	}
 	toggled := cloneServiceAccount(before)

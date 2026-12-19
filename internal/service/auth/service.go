@@ -882,7 +882,7 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 		if account, err = s.serviceAccountStore.GetByID(ctx, stored.ServiceAccountID); err != nil {
 			return nil, err
 		}
-		if account.ManagedBy != "" {
+		if isManagedByConfig(account) {
 			return nil, auth.ErrServiceAccountManaged
 		}
 		applyServiceAccount(apiKey, account)
@@ -985,7 +985,7 @@ func (s *Service) DeleteAPIKey(ctx context.Context, id string) error {
 		case errors.Is(err, auth.ErrServiceAccountNotFound):
 		case err != nil:
 			return err
-		case account.ManagedBy != "":
+		case isManagedByConfig(account):
 			return auth.ErrServiceAccountManaged
 		}
 	}

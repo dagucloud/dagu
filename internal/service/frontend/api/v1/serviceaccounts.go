@@ -517,7 +517,7 @@ func serviceAccountError(err error) error {
 	case errors.Is(err, auth.ErrServiceAccountNotFound):
 		return serviceAccountNotFoundError()
 	case errors.Is(err, auth.ErrServiceAccountManaged):
-		return errServiceAccountManaged
+		return errServiceAccountManagedByConfig
 	case errors.Is(err, auth.ErrServiceAccountNameTaken):
 		return &Error{
 			Code:       api.ErrorCodeAlreadyExists,
@@ -544,9 +544,9 @@ func serviceAccountError(err error) error {
 	return err
 }
 
-// errServiceAccountManaged refuses a change to an account, or to a key of an
-// account, that the server configuration manages.
-var errServiceAccountManaged = &Error{
+// errServiceAccountManagedByConfig refuses a change to an account, or to a
+// key of an account, that the server configuration manages.
+var errServiceAccountManagedByConfig = &Error{
 	Code: api.ErrorCodeForbidden,
 	Message: "The server configuration manages this service account and its key in auth.builtin.service_accounts; " +
 		"change them there. Here the account can only be disabled and enabled.",

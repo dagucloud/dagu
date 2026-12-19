@@ -405,7 +405,7 @@ func apiKeyError(err error) error {
 	case errors.Is(err, auth.ErrAPIKeyNotFound):
 		return apiKeyNotFoundError()
 	case errors.Is(err, auth.ErrServiceAccountManaged):
-		return errServiceAccountManaged
+		return errServiceAccountManagedByConfig
 	case errors.Is(err, auth.ErrAPIKeyAlreadyExists):
 		return &Error{
 			Code:       api.ErrorCodeAlreadyExists,
