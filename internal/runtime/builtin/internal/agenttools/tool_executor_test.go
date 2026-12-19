@@ -373,6 +373,8 @@ func TestNewToolExecutor(t *testing.T) {
 	})
 }
 
+// Integers beyond float64 precision keep every digit at any depth. Other
+// numbers are normalized: 1.50 becomes 1.5.
 func TestToolParamsPreserveLargeIntegers(t *testing.T) {
 	t.Parallel()
 
@@ -384,11 +386,11 @@ func TestToolParamsPreserveLargeIntegers(t *testing.T) {
 	results := NewToolExecutor(registry, t.TempDir()).ExecuteToolCalls(ctx, []llmpkg.ToolCall{
 		{ID: "call", Function: llmpkg.ToolCallFunction{
 			Name:      "lookup",
-			Arguments: `{"ID":1234567890123456789,"IDS":[9007199254740993],"RATE":1.50}`,
+			Arguments: `{"ID":1234567890123456789,"IDS":[9007199254740993,1.50],"RATE":1.50}`,
 		}},
 	})
 	require.Len(t, results, 1)
-	assert.Equal(t, `{"ID":"1234567890123456789","IDS":"[9007199254740993]","RATE":"1.5"}`, results[0].SubRun.Params)
+	assert.Equal(t, `{"ID":"1234567890123456789","IDS":"[9007199254740993,1.5]","RATE":"1.5"}`, results[0].SubRun.Params)
 
 	// A numeric secret is found with every digit, as the child run gets it.
 	bridge := &Bridge{

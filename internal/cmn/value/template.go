@@ -4,7 +4,6 @@
 package value
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -912,17 +911,6 @@ func validBuiltinContextSegments(segments []string) bool {
 		}
 	}
 	return true
-}
-
-// UnmarshalKeepNumbers is json.Unmarshal, except that a number decoded into an
-// interface value stays a json.Number, so large integers keep every digit.
-func UnmarshalKeepNumbers(data []byte, v any) error {
-	if !json.Valid(data) {
-		return json.Unmarshal(data, v) // reports the syntax error
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	return decoder.Decode(v)
 }
 
 // FormatScalar renders a scalar as the text Dagu inserts into a string field:

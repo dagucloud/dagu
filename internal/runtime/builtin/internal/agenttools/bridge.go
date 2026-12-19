@@ -301,9 +301,11 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 func (b *Bridge) holdsSecret(name string, arguments json.RawMessage) bool {
 	var args map[string]any
 	if len(arguments) > 0 {
-		if err := cmnvalue.UnmarshalKeepNumbers(arguments, &args); err != nil {
+		decoded, err := cmnvalue.DecodeJSONObject(arguments)
+		if err != nil {
 			return false
 		}
+		args = decoded
 	}
 	if holdsMatch(args, b.masker.Matches) {
 		return true

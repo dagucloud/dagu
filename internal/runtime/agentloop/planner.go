@@ -292,8 +292,8 @@ func decodeArgs(raw string) (map[string]any, error) {
 	if strings.TrimSpace(raw) == "" {
 		return map[string]any{}, nil
 	}
-	var args map[string]any
-	if err := cmnvalue.UnmarshalKeepNumbers([]byte(raw), &args); err != nil {
+	args, err := cmnvalue.DecodeJSONObject([]byte(raw))
+	if err != nil {
 		return nil, err
 	}
 	if args == nil {
