@@ -244,6 +244,7 @@ func (svc *Service) watchRead(ctx context.Context, input watchInput) (*mcpsdk.Ca
 
 	// A caller without the result gets it without a watch, and a read
 	// that fails opens none.
+	started := time.Now()
 	output, version, err := svc.versionedRead(ctx, input.read)
 	if err != nil {
 		return nil, nil, err
@@ -257,10 +258,19 @@ func (svc *Service) watchRead(ctx context.Context, input watchInput) (*mcpsdk.Ca
 		return nil, nil, liveUpdatesError(input.read, err)
 	}
 	defer watch.Close()
+	// The read after the watch opens waits for no refetch: a change made
+	// between the first read and the opening of the watch wakes no watch.
+	refetched := true
 	for {
-		// The first pass reads again: a change made between the first read
-		// and the opening of the watch wakes no watch.
-		started := time.Now()
+		next := started.Add(max(watchReadSpacing, watchReadSpacingFactor*time.Since(started)))
+		ready, err := awaitRead(ctx, input.read, watch, timeout.C, next, refetched)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ready {
+			return watchResult(input, output, version, false)
+		}
+		started = time.Now()
 		output, version, err = svc.versionedRead(ctx, input.read)
 		if err != nil {
 			return nil, nil, err
@@ -268,25 +278,18 @@ func (svc *Service) watchRead(ctx context.Context, input watchInput) (*mcpsdk.Ca
 		if version != input.since {
 			return watchResult(input, output, version, true)
 		}
-		next := started.Add(max(watchReadSpacing, watchReadSpacingFactor*time.Since(started)))
-		refetched, err := awaitRefetch(ctx, input.read, watch, timeout.C, next)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !refetched {
-			return watchResult(input, output, version, false)
-		}
+		refetched = false
 	}
 }
 
-// awaitRefetch waits for the topic of watch, which follows the resource
-// that read reads, to refetch, and returns no earlier than next. It reports
-// false when timeout fires first, and an error when ctx or the topic ends.
-func awaitRefetch(ctx context.Context, read readInput, watch *sse.TopicWatch, timeout <-chan time.Time, next time.Time) (bool, error) {
+// awaitRead waits until the next read of a watch may start: no earlier
+// than next, and once the topic of watch, which follows the resource that
+// read reads, has refetched unless refetched reports it has. It reports
+// false once timeout fires, and an error when ctx or the topic ends.
+func awaitRead(ctx context.Context, read readInput, watch *sse.TopicWatch, timeout <-chan time.Time, next time.Time, refetched bool) (bool, error) {
 	spacing := time.NewTimer(time.Until(next))
 	defer spacing.Stop()
-	refetched, spaced := false, false
-	for !refetched || !spaced {
+	for spaced := false; !refetched || !spaced; {
 		select {
 		case <-watch.Refetched():
 			refetched = true
@@ -300,7 +303,14 @@ func awaitRefetch(ctx context.Context, read readInput, watch *sse.TopicWatch, ti
 			return false, ctx.Err()
 		}
 	}
-	return true, nil
+	// A read starts only within the timeout, even when it fired as the
+	// wait ended.
+	select {
+	case <-timeout:
+		return false, nil
+	default:
+		return true, nil
+	}
 }
 
 // versionedRead reads input as dagu_read does, and returns the output with

@@ -62,9 +62,23 @@ func (f *watchFixture) startRun(t *testing.T, ref ir.DAGRunRef, status ir.Status
 	return save
 }
 
-// A watch returns a change once the topic of the run refetches. A change
-// that no refetch reports waits for one, as it does for a browser tab, and
-// a refetch soon after a read waits for the read spacing.
+// startWatch starts a watch of the run that read reads, waiting for a
+// change from its current result, and returns the channel of its output.
+func startWatch(t *testing.T, svc *Service, read readInput) <-chan map[string]any {
+	t.Helper()
+	_, since, err := svc.versionedRead(t.Context(), read)
+	require.NoError(t, err)
+	done := make(chan map[string]any, 1)
+	go func() {
+		_, output, err := svc.watchRead(t.Context(), watchInput{read: read, since: since, timeout: time.Minute})
+		assert.NoError(t, err)
+		done <- output
+	}()
+	return done
+}
+
+// A change that no refetch reports waits for one, as it does for a browser
+// tab, and a refetch returns it.
 func TestWatchWaitsForRefetch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newWatchFixture(t)
@@ -72,28 +86,40 @@ func TestWatchWaitsForRefetch(t *testing.T) {
 		svc := &Service{api: f.api, watchTopic: f.watchTopic}
 		ref := ir.NewDAGRunRef("pipeline", "run-1")
 		save := f.startRun(t, ref, ir.Failed)
-		read := readInput{Target: readTargetRun, Name: ref.Name, DAGRunID: ref.ID, URI: runURI(ref.Name, ref.ID)}
-		_, since, err := svc.versionedRead(t.Context(), read)
-		require.NoError(t, err)
+		done := startWatch(t, svc, readInput{Target: readTargetRun, Name: ref.Name, DAGRunID: ref.ID, URI: runURI(ref.Name, ref.ID)})
 
-		start := time.Now()
-		done := make(chan map[string]any, 1)
-		go func() {
-			_, output, err := svc.watchRead(t.Context(), watchInput{read: read, since: since, timeout: time.Minute})
-			assert.NoError(t, err)
-			done <- output
-		}()
-		synctest.Wait()
+		// Past the read that follows the opening of the watch.
+		time.Sleep(2 * watchReadSpacing)
 		save(ir.Succeeded)
+		time.Sleep(10 * watchReadSpacing)
 		synctest.Wait()
 		require.Empty(t, done, "a change waits for a refetch")
 
 		f.mux.WakeDAGRun("", ref.Name, "", ref.ID)
 		output := <-done
-		require.GreaterOrEqual(t, time.Since(start), watchReadSpacing)
 		require.Equal(t, true, output["changed"])
-		require.NotEqual(t, since, output["version"])
 		require.Equal(t, daguapi.StatusLabelSucceeded, output["data"].(map[string]any)["statusLabel"])
+	})
+}
+
+// The read that follows the opening of a watch sees a change made before
+// the watch could hear of it, and waits for the read spacing as later
+// reads do.
+func TestWatchSpacesReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newWatchFixture(t)
+		defer f.mux.Shutdown()
+		svc := &Service{api: f.api, watchTopic: f.watchTopic}
+		ref := ir.NewDAGRunRef("pipeline", "run-1")
+		save := f.startRun(t, ref, ir.Failed)
+		start := time.Now()
+		done := startWatch(t, svc, readInput{Target: readTargetRun, Name: ref.Name, DAGRunID: ref.ID, URI: runURI(ref.Name, ref.ID)})
+
+		time.Sleep(watchReadSpacing / 2)
+		save(ir.Succeeded)
+		output := <-done
+		require.Equal(t, watchReadSpacing, time.Since(start))
+		require.Equal(t, true, output["changed"])
 	})
 }
 
