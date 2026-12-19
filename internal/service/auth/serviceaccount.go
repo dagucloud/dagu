@@ -173,11 +173,7 @@ func (s *Service) CreateServiceAccount(
 		UpdatedAt:       now,
 	}
 	if err := s.serviceAccountStore.Create(ctx, account); err != nil {
-		if errors.Is(err, auth.ErrServiceAccountNameTaken) || errors.Is(err, auth.ErrServiceAccountIDTaken) {
-			return nil, err
-		}
-		// A write that failed late may have stored the account.
-		return nil, s.undoCreate(ctx, err, nil, account)
+		return nil, err
 	}
 	if input.Admit != nil {
 		if err := input.Admit(ctx); err != nil {
@@ -295,8 +291,6 @@ type CreateServiceAccountKeyInput struct {
 	// Check, when set, is given the account as stored once its key count is
 	// checked, and an error from it refuses the create.
 	Check func(ctx context.Context, account *auth.ServiceAccount) error
-	// fullKey, when set, is the key to store instead of a generated one.
-	fullKey string
 }
 
 // CreateServiceAccountKey creates a key of the service account with the
@@ -305,6 +299,15 @@ type CreateServiceAccountKeyInput struct {
 // auth.ErrServiceAccountKeyLimit if it holds auth.MaxServiceAccountKeys keys.
 func (s *Service) CreateServiceAccountKey(
 	ctx context.Context, accountID string, input CreateServiceAccountKeyInput, creatorID string,
+) (*CreateAPIKeyResult, error) {
+	return s.createServiceAccountKey(ctx, accountID, input, creatorID, generateAPIKey)
+}
+
+// createServiceAccountKey is CreateServiceAccountKey with the secret that
+// newKey returns for the bcrypt cost.
+func (s *Service) createServiceAccountKey(
+	ctx context.Context, accountID string, input CreateServiceAccountKeyInput, creatorID string,
+	newKey func(bcryptCost int) (*apiKeyParts, error),
 ) (*CreateAPIKeyResult, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
@@ -324,12 +327,7 @@ func (s *Service) CreateServiceAccountKey(
 	}
 	// The secret is hashed before the account is held, so a slow hash does
 	// not hold back other writes of the account.
-	var keyParts *apiKeyParts
-	if input.fullKey != "" {
-		keyParts, err = hashAPIKey(input.fullKey, s.config.BcryptCost)
-	} else {
-		keyParts, err = generateAPIKey(s.config.BcryptCost)
-	}
+	keyParts, err := newKey(s.config.BcryptCost)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate API key: %w", err)
 	}

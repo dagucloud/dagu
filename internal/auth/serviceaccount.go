@@ -36,17 +36,6 @@ func NumberedServiceAccountName(name string, n int) string {
 	return strings.TrimSpace(string(runes)) + suffix
 }
 
-// InitialServiceAccount is a service account created at startup when missing,
-// with the API key in APIKeyFile as its first key. It is read from the
-// configuration as is.
-type InitialServiceAccount struct {
-	Name            string           `mapstructure:"name"`
-	Role            Role             `mapstructure:"role"`
-	WorkspaceAccess *WorkspaceAccess `mapstructure:"workspace_access"`
-	AllowedSurfaces []APIKeySurface  `mapstructure:"allowed_surfaces"`
-	APIKeyFile      string           `mapstructure:"api_key_file"`
-}
-
 // ServiceAccount is an identity that holds API keys. Its access applies to
 // every request made with any of its keys. It never signs in to the UI.
 type ServiceAccount struct {

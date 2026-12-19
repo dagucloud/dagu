@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/adrg/xdg"
+	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
@@ -290,11 +291,7 @@ func (l *ConfigLoader) loadSecretFiles(def *Definition) error {
 			if auth.Builtin != nil {
 				for i := range auth.Builtin.InitialServiceAccounts {
 					entry := &auth.Builtin.InitialServiceAccounts[i]
-					path, err := l.resolvePath(fmt.Sprintf("auth.builtin.initial_service_accounts[%d].api_key_file", i), entry.APIKeyFile)
-					if err != nil {
-						return err
-					}
-					entry.APIKeyFile = path
+					secrets = append(secrets, newSecretFile(fmt.Sprintf("auth.builtin.initial_service_accounts[%d].api_key", i), entry.APIKeyFile, &entry.APIKey))
 				}
 			}
 		}
@@ -1557,7 +1554,38 @@ func (l *ConfigLoader) loadBuiltinAuth(cfg *Config, auth *AuthDef) {
 		cfg.Server.Auth.Builtin.InitialAdmin.Password = auth.Builtin.InitialAdmin.Password
 	}
 
-	cfg.Server.Auth.Builtin.InitialServiceAccounts = auth.Builtin.InitialServiceAccounts
+	cfg.Server.Auth.Builtin.InitialServiceAccounts = initialServiceAccounts(auth.Builtin.InitialServiceAccounts)
+}
+
+func initialServiceAccounts(defs []InitialServiceAccountDef) []InitialServiceAccount {
+	if len(defs) == 0 {
+		return nil
+	}
+	accounts := make([]InitialServiceAccount, len(defs))
+	for i, def := range defs {
+		accounts[i] = InitialServiceAccount{
+			Name:            def.Name,
+			Role:            authmodel.Role(def.Role),
+			WorkspaceAccess: workspaceAccess(def.WorkspaceAccess),
+			AllowedSurfaces: make([]authmodel.APIKeySurface, len(def.AllowedSurfaces)),
+			APIKey:          def.APIKey,
+		}
+		for j, surface := range def.AllowedSurfaces {
+			accounts[i].AllowedSurfaces[j] = authmodel.APIKeySurface(surface)
+		}
+	}
+	return accounts
+}
+
+func workspaceAccess(def *WorkspaceAccessDef) *authmodel.WorkspaceAccess {
+	if def == nil {
+		return nil
+	}
+	access := &authmodel.WorkspaceAccess{All: def.All}
+	for _, grant := range def.Grants {
+		access.Grants = append(access.Grants, authmodel.WorkspaceGrant{Workspace: grant.Workspace, Role: authmodel.Role(grant.Role)})
+	}
+	return access
 }
 
 const (

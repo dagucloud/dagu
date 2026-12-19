@@ -911,7 +911,7 @@
         "api_key_file": {
           "type": "string",
           "minLength": 1,
-          "description": "File holding the complete key: dagu_ and the Bitcoin base58 of 32 random bytes. Keep it mounted and valid while the entry is configured."
+          "description": "File holding the complete key: dagu_ and the Bitcoin base58 of 32 random bytes. It is read at startup like the other secret files."
         }
       }
     },

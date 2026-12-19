@@ -7,141 +7,142 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
-const (
-	initialServiceAccountCreator = "initial_service_accounts"
-	// maxInitialAPIKeyFileSize leaves room for line ends after a 48 character key.
-	maxInitialAPIKeyFileSize = 256
-)
+// initialServiceAccountCreator is the creator of the accounts and keys that
+// provisioning stores, by which a later start recognizes their keys.
+const initialServiceAccountCreator = "initial_service_accounts"
 
-// ProvisionInitialServiceAccounts creates the account and first key of each
-// entry whose account does not exist, ignoring case in the name. An existing
-// account is left as it is. Every entry and key file is checked before any
-// write. The entries then run in order under lock, reading what is stored
-// again, and an entry that fails is undone and returned as the error; earlier
-// entries stay, and a retry skips them.
+// InitialServiceAccount is a service account to create at startup, with Key
+// as its first API key. The key has the account's name.
+type InitialServiceAccount struct {
+	Name            string
+	Role            auth.Role
+	WorkspaceAccess *auth.WorkspaceAccess
+	AllowedSurfaces []auth.APIKeySurface
+	// Key is a complete API key: dagu_ and the base58 of 32 bytes.
+	Key string
+}
+
+// ProvisionInitialServiceAccounts creates the account and key of each entry
+// that is not provisioned yet. An entry is provisioned when an earlier start
+// stored its key, whatever its account is named now, or when an account has
+// its name, ignoring case; that account is left as it is. A key or key name
+// used otherwise is an error. Nothing is written unless every entry is valid.
+// The entries are provisioned in order under lock: an entry that fails is
+// undone and returned as the error, the entries before it stay, and a retry
+// skips them. Errors never hold a key.
 func (s *Service) ProvisionInitialServiceAccounts(
-	ctx context.Context, lock persis.Lock, entries []auth.InitialServiceAccount,
+	ctx context.Context, lock persis.Lock, entries []InitialServiceAccount,
 ) error {
-	if len(entries) == 0 {
-		return nil
-	}
 	if s.apiKeyStore == nil {
 		return ErrAPIKeyNotConfigured
 	}
-	keys := make([]string, len(entries))
-	for i, entry := range entries {
-		if n := utf8.RuneCountInString(entry.Name); n == 0 || n > auth.MaxServiceAccountNameLength || entry.Name != strings.TrimSpace(entry.Name) ||
-			entry.WorkspaceAccess == nil || len(entry.AllowedSurfaces) == 0 || entry.APIKeyFile == "" {
-			return fmt.Errorf("initial service account %q: a name of 1 to %d characters without surrounding whitespace, workspace_access, allowed_surfaces and api_key_file are required",
-				entry.Name, auth.MaxServiceAccountNameLength)
-		}
-		if slices.ContainsFunc(entries[:i], func(other auth.InitialServiceAccount) bool { return strings.EqualFold(other.Name, entry.Name) }) {
-			return fmt.Errorf("initial service account %q is configured more than once, ignoring case", entry.Name)
-		}
-		if err := errors.Join(validateAPIKeySurfaces(entry.AllowedSurfaces), auth.ValidateAccess(entry.Role, entry.WorkspaceAccess, nil)); err != nil {
-			return fmt.Errorf("initial service account %q: %w", entry.Name, err)
-		}
-		var err error
-		if keys[i], err = readInitialAPIKey(entry.APIKeyFile); err != nil {
-			return fmt.Errorf("initial service account %q: api_key_file %s: %w", entry.Name, entry.APIKeyFile, err)
-		}
-		if slices.Contains(keys[:i], keys[i]) {
-			return fmt.Errorf("initial service account %q: api_key_file holds a key that another entry uses", entry.Name)
-		}
+	entries, err := validateInitialServiceAccounts(entries)
+	if err != nil {
+		return err
 	}
-	err := lock.Do(ctx, func(held func() error) error {
-		for i, entry := range entries {
-			if err := s.provisionInitialServiceAccount(ctx, entry, keys[i], held); err != nil {
+	return lock.Do(ctx, func(held func() error) error {
+		for _, entry := range entries {
+			if err := s.provisionInitialServiceAccount(ctx, entry, held); err != nil {
 				return fmt.Errorf("initial service account %q: %w", entry.Name, err)
 			}
 		}
 		return nil
 	})
-	if err != nil {
+}
+
+// validateInitialServiceAccounts returns entries with their names trimmed, as
+// stored names are, or an error for the first entry that is not valid.
+func validateInitialServiceAccounts(entries []InitialServiceAccount) ([]InitialServiceAccount, error) {
+	valid := make([]InitialServiceAccount, 0, len(entries))
+	for _, entry := range entries {
+		entry.Name = strings.TrimSpace(entry.Name)
+		if err := validateInitialServiceAccount(entry); err != nil {
+			return nil, fmt.Errorf("initial service account %q: %w", entry.Name, err)
+		}
+		for _, earlier := range valid {
+			if strings.EqualFold(earlier.Name, entry.Name) {
+				return nil, fmt.Errorf("initial service account %q is configured more than once, ignoring case", entry.Name)
+			}
+			if earlier.Key == entry.Key {
+				return nil, fmt.Errorf("initial service accounts %q and %q have the same API key", earlier.Name, entry.Name)
+			}
+		}
+		valid = append(valid, entry)
+	}
+	return valid, nil
+}
+
+func validateInitialServiceAccount(entry InitialServiceAccount) error {
+	if n := utf8.RuneCountInString(entry.Name); n == 0 || n > auth.MaxServiceAccountNameLength {
+		return fmt.Errorf("%w: it must have 1 to %d characters", auth.ErrInvalidServiceAccountName, auth.MaxServiceAccountNameLength)
+	}
+	if entry.WorkspaceAccess == nil {
+		return errors.New("workspace access is required")
+	}
+	if err := auth.ValidateAccess(entry.Role, entry.WorkspaceAccess, nil); err != nil {
 		return err
 	}
-	// Keys another process stored while this one waited for the lock must
-	// authenticate here at once.
-	if store, ok := s.apiKeyStore.(interface{ Reindex(context.Context) error }); ok {
-		return store.Reindex(ctx)
+	if len(entry.AllowedSurfaces) == 0 {
+		return errors.New("allowed surfaces are required")
+	}
+	if err := validateAPIKeySurfaces(entry.AllowedSurfaces); err != nil {
+		return err
+	}
+	encoded, ok := strings.CutPrefix(entry.Key, apiKeyPrefix)
+	if decoded, valid := stringutil.Base58Decode(encoded); !ok || !valid || len(decoded) != apiKeyRandomBytes {
+		return fmt.Errorf("the API key must be %q followed by the base58 of %d bytes", apiKeyPrefix, apiKeyRandomBytes)
 	}
 	return nil
 }
 
-// readInitialAPIKey returns the key in a file: trailing CR and LF removed,
-// then dagu_ and the canonical base58 of 32 bytes. Errors never hold the
-// content.
-func readInitialAPIKey(path string) (string, error) {
-	file, err := fileutil.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	content, err := io.ReadAll(io.LimitReader(file, maxInitialAPIKeyFileSize+1))
-	if err != nil {
-		return "", err
-	}
-	if len(content) > maxInitialAPIKeyFileSize {
-		return "", fmt.Errorf("the file is larger than %d bytes", maxInitialAPIKeyFileSize)
-	}
-	key := strings.TrimRight(string(content), "\r\n")
-	encoded, ok := strings.CutPrefix(key, apiKeyPrefix)
-	if !ok {
-		return "", fmt.Errorf("the key must start with %q", apiKeyPrefix)
-	}
-	decoded, ok := stringutil.Base58Decode(encoded)
-	if !ok || len(decoded) != apiKeyRandomBytes || stringutil.Base58Encode(decoded) != encoded {
-		return "", fmt.Errorf("the key after %q must be the base58 of %d bytes, with no whitespace", apiKeyPrefix, apiKeyRandomBytes)
-	}
-	return key, nil
-}
-
+// provisionInitialServiceAccount creates the account and key of entry unless
+// they are stored already. The caller holds the lock whose lease held checks.
 func (s *Service) provisionInitialServiceAccount(
-	ctx context.Context, entry auth.InitialServiceAccount, key string, held func() error,
+	ctx context.Context, entry InitialServiceAccount, held func() error,
 ) error {
+	keys, err := s.apiKeyStore.List(ctx)
+	if err != nil {
+		return fmt.Errorf("read the API keys: %w", err)
+	}
+	digest := apiKeyDigest(entry.Key)
+	for _, key := range keys {
+		if key.KeyDigest != digest && !matchesLegacyAPIKey(key, entry.Key) {
+			continue
+		}
+		// A key that provisioning stored belongs to this entry, even when
+		// its account was renamed since. Any other key is never stored twice.
+		if key.CreatedBy == initialServiceAccountCreator {
+			return nil
+		}
+		return fmt.Errorf("the API key is already stored as API key %q; use a new key", key.Name)
+	}
+
 	accounts, err := s.serviceAccountStore.List(ctx)
 	if err != nil {
 		return fmt.Errorf("read the service accounts: %w", err)
 	}
-	stored, err := s.apiKeyStore.List(ctx)
-	if err != nil {
-		return fmt.Errorf("read the API keys: %w", err)
-	}
 	for _, account := range accounts {
-		if strings.EqualFold(account.Name, entry.Name) {
-			if !slices.ContainsFunc(stored, func(k *auth.APIKey) bool { return k.ServiceAccountID == account.ID }) {
-				slog.Warn("Service account exists without API keys, so its initial key is not provisioned; create one through the UI or API if it needs one",
-					"serviceAccount", account.Name)
-			}
-			return nil
+		if !strings.EqualFold(account.Name, entry.Name) {
+			continue
 		}
+		if !slices.ContainsFunc(keys, func(key *auth.APIKey) bool { return key.ServiceAccountID == account.ID }) {
+			slog.Warn("Service account exists without API keys, so its initial key is not provisioned; create one through the UI or API if it needs one",
+				"serviceAccount", account.Name)
+		}
+		return nil
 	}
-
-	// Any stored key counts, whatever its expiry or account. One stored before
-	// digests is compared by its hash.
-	digest := apiKeyDigest(key)
-	for _, existing := range stored {
-		if existing.Name == entry.Name {
-			return fmt.Errorf("an API key named %q already exists; remove the entry or rename that key", entry.Name)
-		}
-		if existing.KeyDigest == digest || (existing.KeyDigest == "" && existing.KeyPrefix == key[:apiKeyPrefixLength] &&
-			bcrypt.CompareHashAndPassword([]byte(existing.KeyHash), []byte(key)) == nil) {
-			return fmt.Errorf("the key in api_key_file is already stored as API key %q; use a new key", existing.Name)
-		}
+	if slices.ContainsFunc(keys, func(key *auth.APIKey) bool { return key.Name == entry.Name }) {
+		return fmt.Errorf("an API key named %q already exists; rename that key or the entry", entry.Name)
 	}
 
 	// The writes take their own locks, so the outer lease is checked first.
@@ -154,12 +155,13 @@ func (s *Service) provisionInitialServiceAccount(
 	if err != nil {
 		return err
 	}
-	if _, err := s.CreateServiceAccountKey(ctx, account.ID, CreateServiceAccountKeyInput{
+	if _, err := s.createServiceAccountKey(ctx, account.ID, CreateServiceAccountKeyInput{
 		Name:            entry.Name,
 		AllowedSurfaces: entry.AllowedSurfaces,
-		fullKey:         key,
 		Check:           func(context.Context, *auth.ServiceAccount) error { return held() },
-	}, initialServiceAccountCreator); err != nil {
+	}, initialServiceAccountCreator, func(bcryptCost int) (*apiKeyParts, error) {
+		return hashAPIKey(entry.Key, bcryptCost)
+	}); err != nil {
 		return s.undoCreate(ctx, err, nil, account)
 	}
 	slog.Info("Created service account with its initial API key", "serviceAccount", account.Name)

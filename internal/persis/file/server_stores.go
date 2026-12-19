@@ -163,9 +163,9 @@ func (s *ServerStores) Users(ctx context.Context) ([]*auth.User, error) {
 	return store.ListUsers(ctx, s.backend.Collection(persis.CollectionUsers))
 }
 
-// APIKeyLock returns the lock that serializes the provisioning of initial
-// service accounts across every server sharing the data directory.
-func (s *ServerStores) APIKeyLock() persis.Lock {
+// InitialServiceAccountLock returns the lock that serializes the provisioning
+// of initial service accounts across every server sharing the data directory.
+func (s *ServerStores) InitialServiceAccountLock() persis.Lock {
 	return s.backend.Lock(persis.CollectionAPIKeys)
 }
 
