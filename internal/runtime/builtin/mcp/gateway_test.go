@@ -151,8 +151,11 @@ func TestGatewayCallReportBounded(t *testing.T) {
 	})
 	access := srv.access(gatewaySecret)
 	access.hang = make(chan struct{})
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The call's time ends once the report has started, however long the
+	// 401 takes to arrive.
+	access.onReport = cancel
 
 	_, err := GatewayCall{Access: access, Refresh: true, Connection: "docs", Tool: "leak", Arguments: json.RawMessage(`{}`)}.Run(ctx)
 	cerr := mcpCallError(t, err)
@@ -428,8 +431,9 @@ func (g *gatewayServer) answers() []string {
 }
 
 // access returns an access that sends token, masks gatewaySecret, and
-// whose transports send gatewayNext once a 401 is reported. With hang set,
-// a report waits until hang is closed.
+// whose transports send gatewayNext once a 401 is reported. With onReport
+// set, a report calls it as it starts. With hang set, a report waits until
+// hang is closed.
 func (g *gatewayServer) access(token string) *fakeAccess {
 	return &fakeAccess{endpoint: g.srv.URL, base: g.srv.Client().Transport, token: token}
 }
@@ -437,6 +441,7 @@ func (g *gatewayServer) access(token string) *fakeAccess {
 type fakeAccess struct {
 	endpoint string
 	base     http.RoundTripper
+	onReport func()
 	hang     chan struct{}
 
 	mu      sync.Mutex
@@ -474,6 +479,9 @@ func (a *fakeAccess) Structured(v any) (json.RawMessage, error) {
 }
 
 func (a *fakeAccess) Rejected(context.Context) error {
+	if a.onReport != nil {
+		a.onReport()
+	}
 	if a.hang != nil {
 		<-a.hang
 	}
