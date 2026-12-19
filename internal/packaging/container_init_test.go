@@ -24,23 +24,25 @@ func TestEntrypointRuntimeUID(t *testing.T) {
 	}
 
 	entrypoint := filepath.Join(repoRoot(t), "entrypoint.sh")
+	command := []string{entrypoint, "/bin/sh", "-c", `printf '%s' "$1"; exit 23`, "test", "two words"}
 	for _, tc := range []struct {
 		name string
 		id   string
+		args []string
 		code int
 		want string
 	}{
-		{"non-root", "echo 1000", 23, "two words"},
-		{"arbitrary UID", "echo 12345", 23, "two words"},
-		{"lookup failed", "exit 1", 1, ""},
+		{"non-root", "echo 1000", command, 23, "two words"},
+		{"arbitrary UID", "echo 12345", command, 23, "two words"},
+		{"lookup failed", "exit 1", command, 1, ""},
+		{"missing command", "echo 1000", []string{entrypoint}, 1, "entrypoint: missing command\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			// Only id is on PATH so the test cannot modify host users or run sudo.
 			bin := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(bin, "id"), []byte("#!/bin/sh\n"+tc.id+"\n"), 0o700))
-			cmd := exec.CommandContext(t.Context(), "/bin/sh", entrypoint,
-				"/bin/sh", "-c", `printf '%s' "$1"; exit 23`, "test", "two words")
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", tc.args...)
 			cmd.Env = []string{"PATH=" + bin}
 			out, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
