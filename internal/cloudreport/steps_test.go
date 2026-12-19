@@ -133,6 +133,31 @@ func TestStepsBudgetOnlyReportedDependencies(t *testing.T) {
 	}
 }
 
+// The model usage of a run's handlers counts toward the 32 KiB of its steps:
+// handlers whose usage would pass it carry none, so a finished run still
+// fits a report alone.
+func TestHandlerModelUsageStaysInTheStepsBudget(t *testing.T) {
+	t.Parallel()
+
+	status := run("etl", "run-1", ir.Succeeded)
+	status.Nodes = []*ir.Node{{Step: ir.Step{Name: "ask"}, Status: ir.NodeSucceeded}}
+	// Every byte of the names encodes as an escape of six.
+	var models []ir.ModelUsage
+	for i := range maxStepModels {
+		models = append(models, ir.ModelUsage{Provider: strings.Repeat("<", maxProviderBytes),
+			Model: fmt.Sprint(i, strings.Repeat("<", maxModelBytes-1)), Calls: 1})
+	}
+	for _, handler := range []**ir.Node{&status.OnInit, &status.OnSuccess, &status.OnFailure, &status.OnAbort, &status.OnExit, &status.OnWait} {
+		*handler = &ir.Node{Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{Models: models}}
+	}
+
+	reported := runSteps(status, true)
+
+	assert.LessOrEqual(t, encodedLen(reported), maxStepsBytes)
+	assert.Len(t, reported.Steps, 1)
+	assert.Len(t, reported.Handlers, 6)
+}
+
 // A run's handlers are reported apart from its steps, by kind.
 func TestHandlersAreReportedByKind(t *testing.T) {
 	t.Parallel()
