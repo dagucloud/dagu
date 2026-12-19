@@ -370,7 +370,9 @@ as the step knows it: a model provider, a model connection's preset, or a
 coding agent's CLI. A run carries at most 20 entries, leaves out one whose
 provider is longer than 64 bytes or whose model is longer than 256, and
 carries none when it used no model. Runs recorded before Dagu reported model
-usage carry none.
+usage carry none. A distributed run whose worker reports its final status
+before the handlers that follow its steps finish leaves out their usage, as
+it leaves out their final status.
 
 `cursor`, at most 4096 bytes, identifies the position after `finished`; it
 comes with every `finished`, which is empty when the cursor moves only past
