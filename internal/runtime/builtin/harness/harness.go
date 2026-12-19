@@ -488,7 +488,11 @@ func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.
 	}
 
 	// A coding agent's command line does not report what its models used.
-	modelusage.FromContext(ctx).MarkNotReported(cfg.name)
+	// The relay of an attempt on a model connection reads it from the
+	// answers instead.
+	if cfg.connection == "" {
+		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
+	}
 
 	if e.step.Container != nil {
 		return e.runContainerOnce(ctx, cfg)
@@ -578,6 +582,16 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	}
 
 	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset)
+	// The CLI has exited, so the relay settles the reason that the gateway
+	// gave the latest request, and the usage of every answer, whatever the
+	// outcome of the attempt.
+	var reason error
+	if conn != nil {
+		reason = conn.settle()
+		if !conn.meteredUsage() {
+			modelusage.FromContext(ctx).MarkNotReported(cfg.name)
+		}
+	}
 	if err == nil && gateway != nil {
 		if missed := gateway.missed(); missed != nil {
 			e.exitCode = 1
@@ -586,7 +600,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		}
 	}
 	if err != nil && conn != nil {
-		return out, conn.failed(err, conn.settle())
+		return out, conn.failed(err, reason)
 	}
 	return out, err
 }

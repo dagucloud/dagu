@@ -412,9 +412,16 @@ func (a *agentHarness) outcome(ctx context.Context, at *agentAttempt, exitCode i
 	}
 	saveErr := saveStream(ctx, a.step.Name, a.stdoutLog, at.spool, at.masker)
 
-	if usage := transcript.Usage; usage != nil {
-		// The tokens of an attempt count whatever its outcome, a stop
-		// included (Spec 093, "Runs").
+	// The CLI has exited, so the relay settles the reason that the gateway
+	// gave the latest request, and the usage of every answer.
+	var relayErr error
+	if at.conn != nil {
+		relayErr = at.conn.settle()
+	}
+	// The tokens of an attempt count whatever its outcome, a stop included
+	// (Spec 093, "Runs"). The relay's reading of the answers stands over
+	// what the CLI reports of them.
+	if usage := transcript.Usage; usage != nil && !at.conn.meteredUsage() {
 		used := *usage
 		used.Provider, used.Model = at.cfg.name, at.cfg.model
 		modelusage.FromContext(ctx).Add([]ir.ModelUsage{used})
@@ -422,12 +429,6 @@ func (a *agentHarness) outcome(ctx context.Context, at *agentAttempt, exitCode i
 	if ctx.Err() != nil || a.isStopRequested() {
 		return a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindError, exitCode, reasonInterrupted,
 			errors.Join(ctx.Err(), waitErr, saveErr)))
-	}
-	// The CLI has exited, so the relay settles the reason that the gateway
-	// gave the latest request.
-	var relayErr error
-	if at.conn != nil {
-		relayErr = at.conn.settle()
 	}
 	relayFailure, _ := errors.AsType[*aigateway.Failure](relayErr)
 	outcome := transcript.Outcome
