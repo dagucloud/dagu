@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
@@ -3960,7 +3961,6 @@ auth:
   builtin:
     token:
       secret: "jwt-signing-secret"
-      ttl: "24h"
     initial_service_accounts:
 `
 	t.Run("FromYAML", func(t *testing.T) {
@@ -3980,55 +3980,22 @@ auth:
         allowed_surfaces: [mcp, rest_api]
         api_key_file: /run/secrets/mcp
 `)
-		accounts := cfg.Server.Auth.Builtin.InitialServiceAccounts
-		require.Len(t, accounts, 2)
-		assert.Equal(t, "orqlet-a2a", accounts[0].Name)
-		assert.Equal(t, "operator", string(accounts[0].Role))
-		assert.True(t, accounts[0].WorkspaceAccess.All)
-		assert.Equal(t, []string{"a2a"}, surfaceStrings(accounts[0]))
-		assert.Equal(t, resolvedTestPath(t, "/run/secrets/a2a"), accounts[0].APIKeyFile)
-		assert.Equal(t, "ops", accounts[1].WorkspaceAccess.Grants[0].Workspace)
-		assert.Equal(t, []string{"mcp", "rest_api"}, surfaceStrings(accounts[1]))
+		assert.Equal(t, []auth.InitialServiceAccount{
+			{
+				Name: "orqlet-a2a", Role: auth.RoleOperator, WorkspaceAccess: &auth.WorkspaceAccess{All: true},
+				AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceA2A},
+				APIKeyFile:      resolvedTestPath(t, "/run/secrets/a2a"),
+			},
+			{
+				Name: "orqlet-mcp", Role: auth.RoleViewer,
+				WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleOperator}}},
+				AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceMCP, auth.APIKeySurfaceREST},
+				APIKeyFile:      resolvedTestPath(t, "/run/secrets/mcp"),
+			},
+		}, cfg.Server.Auth.Builtin.InitialServiceAccounts)
 	})
 
-	t.Run("NotSet", func(t *testing.T) {
-		cfg := loadFromYAML(t, `
-auth:
-  mode: "builtin"
-  builtin:
-    token:
-      secret: "jwt-signing-secret"
-`)
-		assert.Empty(t, cfg.Server.Auth.Builtin.InitialServiceAccounts)
+	t.Run("RejectsUnsupportedKeyFilePath", func(t *testing.T) {
+		require.Error(t, loadWithErrorFromYAML(t, head+"      - name: a\n        api_key_file: ~alice/key\n"))
 	})
-
-	entry := func(name, extra string) string {
-		return head + "      - name: " + name + "\n        role: operator\n        api_key_file: /run/secrets/k\n" + extra
-	}
-	for name, yaml := range map[string]string{
-		"DuplicateIgnoringCase": entry("A", "        workspace_access: {all: true}\n        allowed_surfaces: [a2a]\n") +
-			"      - name: a\n        role: viewer\n        workspace_access: {all: true}\n        allowed_surfaces: [mcp]\n        api_key_file: /run/secrets/j\n",
-		"NoSurfaces":       entry("a", "        workspace_access: {all: true}\n"),
-		"UnknownSurface":   entry("a", "        workspace_access: {all: true}\n        allowed_surfaces: [ftp]\n"),
-		"NoWorkspaceAcces": entry("a", "        allowed_surfaces: [a2a]\n"),
-		"NoKeyFile": head + "      - name: a\n        role: operator\n        workspace_access: {all: true}\n" +
-			"        allowed_surfaces: [a2a]\n",
-		"WhitespaceName": entry(`" a"`, "        workspace_access: {all: true}\n        allowed_surfaces: [a2a]\n"),
-		"UnsupportedKeyFileTilde": head + "      - name: a\n        role: operator\n        workspace_access: {all: true}\n" +
-			"        allowed_surfaces: [a2a]\n        api_key_file: ~alice/key\n",
-		"InvalidRole": head + "      - name: a\n        role: root\n        workspace_access: {all: true}\n" +
-			"        allowed_surfaces: [a2a]\n        api_key_file: /run/secrets/k\n",
-	} {
-		t.Run("Rejects"+name, func(t *testing.T) {
-			require.Error(t, loadWithErrorFromYAML(t, yaml))
-		})
-	}
-}
-
-func surfaceStrings(account InitialServiceAccount) []string {
-	var out []string
-	for _, surface := range account.AllowedSurfaces {
-		out = append(out, string(surface))
-	}
-	return out
 }

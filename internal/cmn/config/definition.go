@@ -3,6 +3,8 @@
 
 package config
 
+import "github.com/dagucloud/dagu/v2/internal/auth"
+
 // Definition holds the overall configuration for the application.
 // Fields are organized into logical groups for clarity.
 type Definition struct {
@@ -199,34 +201,9 @@ type AuthBasicDef struct {
 
 // AuthBuiltinDef configures builtin authentication with RBAC.
 type AuthBuiltinDef struct {
-	Token        *TokenConfigDef  `mapstructure:"token"`
-	InitialAdmin *InitialAdminDef `mapstructure:"initial_admin"`
-	// InitialServiceAccounts lists service accounts created at startup, each
-	// with its first API key read from a file.
-	InitialServiceAccounts []InitialServiceAccountDef `mapstructure:"initial_service_accounts"`
-}
-
-// InitialServiceAccountDef configures one service account created at startup
-// with an API key from a secret file.
-type InitialServiceAccountDef struct {
-	Name            string                     `mapstructure:"name"`
-	Role            string                     `mapstructure:"role"`
-	WorkspaceAccess *InitialWorkspaceAccessDef `mapstructure:"workspace_access"`
-	AllowedSurfaces []string                   `mapstructure:"allowed_surfaces"`
-	APIKeyFile      string                     `mapstructure:"api_key_file"`
-}
-
-// InitialWorkspaceAccessDef is the workspace access of an initial service
-// account.
-type InitialWorkspaceAccessDef struct {
-	All    bool                       `mapstructure:"all"`
-	Grants []InitialWorkspaceGrantDef `mapstructure:"grants"`
-}
-
-// InitialWorkspaceGrantDef gives a role in one workspace.
-type InitialWorkspaceGrantDef struct {
-	Workspace string `mapstructure:"workspace"`
-	Role      string `mapstructure:"role"`
+	Token                  *TokenConfigDef              `mapstructure:"token"`
+	InitialAdmin           *InitialAdminDef             `mapstructure:"initial_admin"`
+	InitialServiceAccounts []auth.InitialServiceAccount `mapstructure:"initial_service_accounts"`
 }
 
 // TokenConfigDef configures JWT token settings.

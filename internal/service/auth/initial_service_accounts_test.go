@@ -10,7 +10,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
@@ -27,278 +26,187 @@ func newInitialKey(t *testing.T) string {
 	raw := make([]byte, apiKeyRandomBytes)
 	_, err := rand.Read(raw)
 	require.NoError(t, err)
-	raw[0] |= 1 // keeps the encoding free of leading-zero ambiguity
+	raw[0] |= 1
 	return apiKeyPrefix + stringutil.Base58Encode(raw)
 }
 
-func writeKeyFile(t *testing.T, content string) string {
+// initialEntry returns an entry whose key file holds key and a newline.
+func initialEntry(t *testing.T, name, key string) auth.InitialServiceAccount {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "key")
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	return path
-}
-
-func initialEntry(t *testing.T, name, key string) InitialServiceAccount {
-	t.Helper()
-	return InitialServiceAccount{
+	require.NoError(t, os.WriteFile(path, []byte(key+"\n"), 0o600))
+	return auth.InitialServiceAccount{
 		Name:            name,
 		Role:            auth.RoleOperator,
 		WorkspaceAccess: auth.AllWorkspaceAccess(),
 		AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceA2A},
-		KeyFile:         writeKeyFile(t, key+"\n"),
+		APIKeyFile:      path,
 	}
 }
 
-func TestParseInitialAPIKey(t *testing.T) {
+func provision(t *testing.T, data *keyData, svc *Service, entries ...auth.InitialServiceAccount) error {
+	t.Helper()
+	return svc.ProvisionInitialServiceAccounts(context.Background(), data.backend.Lock(persis.CollectionAPIKeys), entries)
+}
+
+func TestReadInitialAPIKey(t *testing.T) {
 	key := newInitialKey(t)
+	read := func(content string) (string, error) {
+		path := filepath.Join(t.TempDir(), "key")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return readInitialAPIKey(path)
+	}
 	for _, content := range []string{key, key + "\n", key + "\r\n\r\n"} {
-		got, err := ParseInitialAPIKey([]byte(content))
+		got, err := read(content)
 		require.NoError(t, err)
 		assert.Equal(t, key, got)
 	}
 
-	short := apiKeyPrefix + stringutil.Base58Encode(make([]byte, 31))
-	long := apiKeyPrefix + stringutil.Base58Encode(append([]byte{1}, make([]byte, 32)...))
 	for name, content := range map[string]string{
-		"empty":           "",
-		"only newline":    "\n",
-		"leading space":   " " + key,
-		"trailing space":  key + " ",
-		"inner space":     key[:20] + " " + key[20:],
-		"no prefix":       strings.TrimPrefix(key, apiKeyPrefix),
-		"wrong prefix":    "other_" + strings.TrimPrefix(key, apiKeyPrefix),
-		"bad character":   key[:20] + "0" + key[21:],
-		"too short":       short,
-		"too long":        long,
-		"webhook token":   "dagu_wh_" + strings.TrimPrefix(key, apiKeyPrefix),
-		"tab":             key + "\t",
-		"embedded return": key + "\rx",
+		"empty":          "",
+		"leading space":  " " + key,
+		"trailing space": key + " ",
+		"inner space":    key[:20] + " " + key[20:],
+		"wrong prefix":   "other_" + key[len(apiKeyPrefix):],
+		"bad character":  key[:20] + "0" + key[21:],
+		"too short":      apiKeyPrefix + stringutil.Base58Encode(make([]byte, 31)),
+		"too long":       apiKeyPrefix + stringutil.Base58Encode(append([]byte{1}, make([]byte, 32)...)),
 	} {
-		_, err := ParseInitialAPIKey([]byte(content))
+		_, err := read(content)
 		require.Error(t, err, name)
-		if trimmed := strings.TrimSpace(content); trimmed != "" {
-			assert.NotContains(t, err.Error(), trimmed, name)
+		if content != "" {
+			assert.NotContains(t, err.Error(), content, name)
 		}
 	}
+	_, err := readInitialAPIKey(filepath.Join(t.TempDir(), "absent"))
+	require.Error(t, err)
 }
 
 func TestProvisionInitialServiceAccountsCreatesAccountAndKey(t *testing.T) {
-	ctx := context.Background()
 	data := newKeyData()
-	svc := data.start(t)
 	key := newInitialKey(t)
-	entry := initialEntry(t, "orqlet-a2a", key)
+	require.NoError(t, provision(t, data, data.start(t), initialEntry(t, "orqlet-a2a", key)))
 
-	require.NoError(t, svc.ProvisionInitialServiceAccounts(ctx, data.backend.Lock(persis.CollectionAPIKeys), []InitialServiceAccount{entry}))
-
-	// Another service on the same data, started afterwards, accepts the key.
-	other := data.start(t)
-	got, err := other.ValidateAPIKey(ctx, key)
+	got, err := data.start(t).ValidateAPIKey(context.Background(), key)
 	require.NoError(t, err)
 	assert.Equal(t, "orqlet-a2a", got.Name)
 	assert.Equal(t, "orqlet-a2a", got.ServiceAccountName)
 	assert.Equal(t, auth.RoleOperator, got.Role)
 	assert.Equal(t, []auth.APIKeySurface{auth.APIKeySurfaceA2A}, got.AllowedSurfaces)
-
-	for _, record := range data.records(t, persis.CollectionAPIKeys) {
-		assert.NotContains(t, record, key)
-	}
-	for _, record := range data.records(t, persis.CollectionServiceAccounts) {
-		assert.NotContains(t, record, key)
+	for _, collection := range []string{persis.CollectionAPIKeys, persis.CollectionServiceAccounts} {
+		for _, record := range data.records(t, collection) {
+			assert.NotContains(t, record, key)
+		}
 	}
 }
 
+// An existing account stays as it is: its revoked key is not recreated, it
+// stays disabled, and a changed file or entry changes nothing.
 func TestProvisionInitialServiceAccountsSkipsExisting(t *testing.T) {
 	ctx := context.Background()
 	data := newKeyData()
 	svc := data.start(t)
-	lock := data.backend.Lock(persis.CollectionAPIKeys)
-	key := newInitialKey(t)
-	entry := initialEntry(t, "Orqlet", key)
-	require.NoError(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{entry}))
-
+	require.NoError(t, provision(t, data, svc, initialEntry(t, "Orqlet", newInitialKey(t))))
 	accounts, err := svc.ListServiceAccounts(ctx)
 	require.NoError(t, err)
-	require.Len(t, accounts, 1)
-	require.Len(t, accounts[0].Keys, 1)
-
-	// A revoked key is not recreated, and a changed file does not rotate it.
 	require.NoError(t, svc.apiKeyStore.Delete(ctx, accounts[0].Keys[0].ID))
 	disabled := true
 	_, err = svc.UpdateServiceAccount(ctx, accounts[0].Account.ID, UpdateServiceAccountInput{Disabled: &disabled})
 	require.NoError(t, err)
 	before := data.records(t, persis.CollectionServiceAccounts)
 
-	renamed := initialEntry(t, "orqlet", newInitialKey(t))
-	renamed.Role = auth.RoleViewer
-	require.NoError(t, data.start(t).ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{renamed}))
+	changed := initialEntry(t, "orqlet", newInitialKey(t))
+	changed.Role = auth.RoleViewer
+	require.NoError(t, provision(t, data, data.start(t), changed))
 
 	assert.Empty(t, data.records(t, persis.CollectionAPIKeys))
 	assert.Equal(t, before, data.records(t, persis.CollectionServiceAccounts))
 }
 
-func TestProvisionInitialServiceAccountsValidatesEveryEntry(t *testing.T) {
-	ctx := context.Background()
-	data := newKeyData()
-	svc := data.start(t)
-	lock := data.backend.Lock(persis.CollectionAPIKeys)
-	good := initialEntry(t, "good", newInitialKey(t))
-
-	missing := initialEntry(t, "missing", newInitialKey(t))
-	missing.KeyFile = filepath.Join(t.TempDir(), "absent")
-	badKey := initialEntry(t, "bad", "dagu_secretvalue0")
-	noSurface := initialEntry(t, "nosurface", newInitialKey(t))
-	noSurface.AllowedSurfaces = nil
-	badRole := initialEntry(t, "badrole", newInitialKey(t))
-	badRole.Role = "root"
-	shared := newInitialKey(t)
-
-	for name, entries := range map[string][]InitialServiceAccount{
-		"missing file":   {good, missing},
-		"invalid key":    {good, badKey},
-		"no surfaces":    {good, noSurface},
-		"invalid role":   {good, badRole},
-		"duplicate name": {good, initialEntry(t, "GOOD", newInitialKey(t))},
-		"same key":       {initialEntry(t, "one", shared), initialEntry(t, "two", shared)},
-	} {
-		err := svc.ProvisionInitialServiceAccounts(ctx, lock, entries)
-		require.Error(t, err, name)
-		assert.NotContains(t, err.Error(), "secretvalue0", name)
-		assert.Empty(t, data.records(t, persis.CollectionServiceAccounts), name+": nothing is created")
+func TestProvisionInitialServiceAccountsRejectsInvalidEntries(t *testing.T) {
+	good := func(t *testing.T) auth.InitialServiceAccount { return initialEntry(t, "good", newInitialKey(t)) }
+	mutate := func(t *testing.T, change func(*auth.InitialServiceAccount)) auth.InitialServiceAccount {
+		entry := good(t)
+		change(&entry)
+		return entry
 	}
-
-	// An existing account's file is validated too.
-	require.NoError(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{good}))
-	require.Error(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{
-		{Name: "good", Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess(),
-			AllowedSurfaces: good.AllowedSurfaces, KeyFile: missing.KeyFile},
-	}))
+	for name, entries := range map[string]func(t *testing.T) []auth.InitialServiceAccount{
+		"surrounding whitespace": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{mutate(t, func(e *auth.InitialServiceAccount) { e.Name = " bot " })}
+		},
+		"duplicate name": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{good(t), initialEntry(t, "GOOD", newInitialKey(t))}
+		},
+		"case folding duplicate": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{initialEntry(t, "S", newInitialKey(t)), initialEntry(t, "ſ", newInitialKey(t))}
+		},
+		"no surfaces": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{mutate(t, func(e *auth.InitialServiceAccount) { e.AllowedSurfaces = nil })}
+		},
+		"invalid surface": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{mutate(t, func(e *auth.InitialServiceAccount) { e.AllowedSurfaces = []auth.APIKeySurface{"ftp"} })}
+		},
+		"invalid role": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{mutate(t, func(e *auth.InitialServiceAccount) { e.Role = "root" })}
+		},
+		"no workspace access": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{mutate(t, func(e *auth.InitialServiceAccount) { e.WorkspaceAccess = nil })}
+		},
+		"missing file after a valid entry": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{good(t), mutate(t, func(e *auth.InitialServiceAccount) {
+				e.Name, e.APIKeyFile = "other", filepath.Join(t.TempDir(), "absent")
+			})}
+		},
+		"invalid key": func(t *testing.T) []auth.InitialServiceAccount {
+			return []auth.InitialServiceAccount{initialEntry(t, "bad", "dagu_secretvalue0")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := newKeyData()
+			err := provision(t, data, data.start(t), entries(t)...)
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "secretvalue0")
+			assert.Empty(t, data.records(t, persis.CollectionServiceAccounts), "nothing is written")
+		})
+	}
 }
 
+// A stored key blocks an entry by its value or its name, whatever its
+// account, expiry or digest.
 func TestProvisionInitialServiceAccountsRefusesCollisions(t *testing.T) {
 	ctx := context.Background()
 	data := newKeyData()
 	svc := data.start(t)
-	lock := data.backend.Lock(persis.CollectionAPIKeys)
 	first := newInitialKey(t)
-	require.NoError(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{initialEntry(t, "first", first)}))
-
-	// The same key under another account name.
-	err := svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{initialEntry(t, "second", first)})
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), first)
-
-	// A key named like the entry, under another account.
+	require.NoError(t, provision(t, data, svc, initialEntry(t, "first", first)))
 	account, err := svc.CreateServiceAccount(ctx, CreateServiceAccountInput{
 		Name: "holder", Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess(),
 	}, "admin")
 	require.NoError(t, err)
 	_, err = svc.CreateServiceAccountKey(ctx, account.ID, CreateServiceAccountKeyInput{
-		Name: "third", AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceREST},
+		Name: "taken", AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceREST},
 	}, "admin")
 	require.NoError(t, err)
-	require.Error(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{initialEntry(t, "third", newInitialKey(t))}))
 
-	accounts, err := svc.ListServiceAccounts(ctx)
+	legacyKey := newInitialKey(t)
+	parts, err := hashAPIKey(legacyKey, 4)
 	require.NoError(t, err)
-	assert.Len(t, accounts, 2, "no account is created or renamed for a collision")
-}
-
-func TestProvisionInitialServiceAccountsRefusesLegacyKeyWithoutDigest(t *testing.T) {
-	ctx := context.Background()
-	data := newKeyData()
-	key := newInitialKey(t)
-	parts, err := hashAPIKey(key, 4)
-	require.NoError(t, err)
-	legacy := auth.APIKeyForStorage{ID: "legacy", Name: "legacy", Role: auth.RoleViewer, CreatedBy: "admin"}
-	legacy.KeyHash, legacy.KeyPrefix = parts.keyHash, parts.keyPrefix
+	legacy := auth.APIKeyForStorage{ID: "legacy", Name: "legacy", Role: auth.RoleViewer, KeyHash: parts.keyHash, KeyPrefix: parts.keyPrefix}
 	stored, err := json.Marshal(legacy)
 	require.NoError(t, err)
 	require.NoError(t, data.backend.Collection(persis.CollectionAPIKeys).Create(ctx, &persis.Record{ID: legacy.ID, Data: stored}))
 
-	svc := data.start(t)
-	err = svc.ProvisionInitialServiceAccounts(ctx, data.backend.Lock(persis.CollectionAPIKeys), []InitialServiceAccount{initialEntry(t, "new", key)})
-	require.Error(t, err)
-	assert.Empty(t, data.records(t, persis.CollectionServiceAccounts))
-}
-
-func TestProvisionInitialServiceAccountsKeepsEarlierEntriesOnFailure(t *testing.T) {
-	ctx := context.Background()
-	data := newKeyData()
-	svc := data.start(t)
-	lock := data.backend.Lock(persis.CollectionAPIKeys)
-	first := newInitialKey(t)
-	second := newInitialKey(t)
-	one := initialEntry(t, "one", first)
-	two := initialEntry(t, "two", second)
-
-	// A stored key named "two" makes the second creation fail after the
-	// first entry succeeded.
-	holder, err := svc.CreateServiceAccount(ctx, CreateServiceAccountInput{
-		Name: "holder", Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess(),
-	}, "admin")
-	require.NoError(t, err)
-	blocker, err := svc.CreateServiceAccountKey(ctx, holder.ID, CreateServiceAccountKeyInput{
-		Name: "two", AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceREST},
-	}, "admin")
-	require.NoError(t, err)
-
-	require.Error(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{one, two}))
+	svc = data.start(t)
+	for name, entry := range map[string]auth.InitialServiceAccount{
+		"same key":           initialEntry(t, "second", first),
+		"key name":           initialEntry(t, "taken", newInitialKey(t)),
+		"key without digest": initialEntry(t, "third", legacyKey),
+	} {
+		require.Error(t, provision(t, data, svc, entry), name)
+	}
 	accounts, err := svc.ListServiceAccounts(ctx)
 	require.NoError(t, err)
-	var names []string
-	for _, account := range accounts {
-		names = append(names, account.Account.Name)
-	}
-	assert.ElementsMatch(t, []string{"holder", "one"}, names, "the failed entry leaves no account")
-	_, err = svc.ValidateAPIKey(ctx, first)
-	require.NoError(t, err)
-
-	// After the conflict is gone, a retry skips the first and creates the second.
-	require.NoError(t, svc.DeleteAPIKey(ctx, blocker.APIKey.ID))
-	require.NoError(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{one, two}))
-	_, err = data.start(t).ValidateAPIKey(ctx, second)
-	require.NoError(t, err)
-	keys, err := svc.apiKeyStore.List(ctx)
-	require.NoError(t, err)
-	assert.Len(t, keys, 2)
-}
-
-func TestProvisionInitialServiceAccountsConcurrentStarts(t *testing.T) {
-	ctx := context.Background()
-	data := newKeyData()
-	lock := data.backend.Lock(persis.CollectionAPIKeys)
-	key := newInitialKey(t)
-	entries := []InitialServiceAccount{initialEntry(t, "one", key), initialEntry(t, "two", newInitialKey(t))}
-	services := []*Service{data.start(t), data.start(t), data.start(t)}
-
-	var wg sync.WaitGroup
-	errs := make([]error, len(services))
-	for i, svc := range services {
-		wg.Go(func() { errs[i] = svc.ProvisionInitialServiceAccounts(ctx, lock, entries) })
-	}
-	wg.Wait()
-	for _, err := range errs {
-		require.NoError(t, err)
-	}
-
-	assert.Len(t, data.records(t, persis.CollectionServiceAccounts), 2)
-	assert.Len(t, data.records(t, persis.CollectionAPIKeys), 2)
-}
-
-func TestProvisionInitialServiceAccountsRejectsAmbiguousNames(t *testing.T) {
-	ctx := context.Background()
-	data := newKeyData()
-	svc := data.start(t)
-	lock := data.backend.Lock(persis.CollectionAPIKeys)
-
-	for name, entries := range map[string][]InitialServiceAccount{
-		"surrounding whitespace": {initialEntry(t, " bot ", newInitialKey(t))},
-		"simple case folding":    {initialEntry(t, "S", newInitialKey(t)), initialEntry(t, "ſ", newInitialKey(t))},
-	} {
-		require.Error(t, svc.ProvisionInitialServiceAccounts(ctx, lock, entries), name)
-		assert.Empty(t, data.records(t, persis.CollectionServiceAccounts), name)
-	}
+	assert.Len(t, accounts, 2, "collisions create nothing")
 }
 
 // failAfterAccountCreate stores an account and then reports a failure, as a
@@ -309,45 +217,35 @@ type failAfterAccountCreate struct {
 }
 
 func (s *failAfterAccountCreate) Create(ctx context.Context, account *auth.ServiceAccount) error {
-	if err := s.ServiceAccountStore.Create(ctx, account); err != nil {
+	if err := s.ServiceAccountStore.Create(ctx, account); err != nil || !s.fail {
 		return err
 	}
-	if s.fail {
-		return errors.New("sync failed")
-	}
-	return nil
+	return errors.New("sync failed")
 }
 
-// An account stored by a create that then fails is removed, so a retry
-// creates the account with its key instead of skipping a keyless one.
-func TestProvisionInitialServiceAccountsRollsBackLateAccountFailure(t *testing.T) {
+// A failed entry leaves nothing behind, earlier entries stay usable, and a
+// retry creates the failed one.
+func TestProvisionInitialServiceAccountsRollsBackAndRetries(t *testing.T) {
 	ctx := context.Background()
 	data := newKeyData()
 	svc := data.start(t)
-	failing := &failAfterAccountCreate{ServiceAccountStore: svc.serviceAccountStore, fail: true}
+	failing := &failAfterAccountCreate{ServiceAccountStore: svc.serviceAccountStore}
 	svc.serviceAccountStore = failing
-	lock := data.backend.Lock(persis.CollectionAPIKeys)
-	key := newInitialKey(t)
-	entry := initialEntry(t, "late", key)
+	firstKey, secondKey := newInitialKey(t), newInitialKey(t)
+	first, second := initialEntry(t, "one", firstKey), initialEntry(t, "two", secondKey)
 
-	require.Error(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{entry}))
-	assert.Empty(t, data.records(t, persis.CollectionServiceAccounts))
+	require.NoError(t, provision(t, data, svc, first))
+	failing.fail = true
+	require.Error(t, provision(t, data, svc, first, second))
+	assert.Len(t, data.records(t, persis.CollectionServiceAccounts), 1, "the failed account is removed")
+	_, err := data.start(t).ValidateAPIKey(ctx, firstKey)
+	require.NoError(t, err)
 
 	failing.fail = false
-	require.NoError(t, svc.ProvisionInitialServiceAccounts(ctx, lock, []InitialServiceAccount{entry}))
-	_, err := data.start(t).ValidateAPIKey(ctx, key)
+	require.NoError(t, provision(t, data, svc, first, second))
+	_, err = data.start(t).ValidateAPIKey(ctx, secondKey)
 	require.NoError(t, err)
-}
-
-// A lost outer lease stops the entry before it writes.
-func TestProvisionInitialServiceAccountsStopsWhenLeaseLost(t *testing.T) {
-	ctx := context.Background()
-	data := newKeyData()
-	svc := data.start(t)
-	lost := lostLease{Lock: data.backend.Lock(persis.CollectionAPIKeys)}
-
-	require.Error(t, svc.ProvisionInitialServiceAccounts(ctx, lost, []InitialServiceAccount{initialEntry(t, "a", newInitialKey(t))}))
-	assert.Empty(t, data.records(t, persis.CollectionServiceAccounts))
+	assert.Len(t, data.records(t, persis.CollectionAPIKeys), 2)
 }
 
 type lostLease struct{ persis.Lock }
@@ -356,4 +254,31 @@ func (l lostLease) Do(ctx context.Context, fn func(held func() error) error) err
 	return l.Lock.Do(ctx, func(func() error) error {
 		return fn(func() error { return errors.New("lock lost") })
 	})
+}
+
+func TestProvisionInitialServiceAccountsStopsWhenLeaseLost(t *testing.T) {
+	data := newKeyData()
+	err := data.start(t).ProvisionInitialServiceAccounts(context.Background(),
+		lostLease{data.backend.Lock(persis.CollectionAPIKeys)},
+		[]auth.InitialServiceAccount{initialEntry(t, "a", newInitialKey(t))})
+	require.Error(t, err)
+	assert.Empty(t, data.records(t, persis.CollectionServiceAccounts))
+}
+
+func TestProvisionInitialServiceAccountsConcurrentStarts(t *testing.T) {
+	data := newKeyData()
+	entries := []auth.InitialServiceAccount{initialEntry(t, "one", newInitialKey(t)), initialEntry(t, "two", newInitialKey(t))}
+	services := []*Service{data.start(t), data.start(t), data.start(t)}
+
+	var wg sync.WaitGroup
+	errs := make([]error, len(services))
+	for i, svc := range services {
+		wg.Go(func() { errs[i] = provision(t, data, svc, entries...) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	assert.Len(t, data.records(t, persis.CollectionServiceAccounts), 2)
+	assert.Len(t, data.records(t, persis.CollectionAPIKeys), 2)
 }

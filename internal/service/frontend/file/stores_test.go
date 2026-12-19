@@ -553,8 +553,8 @@ func initialServiceAccountKeyFile(t *testing.T) (path, key string) {
 func TestNewBuiltinAuthProvisionsInitialServiceAccounts(t *testing.T) {
 	t.Parallel()
 
-	newEntry := func(name, file string) config.InitialServiceAccount {
-		return config.InitialServiceAccount{
+	newEntry := func(name, file string) authmodel.InitialServiceAccount {
+		return authmodel.InitialServiceAccount{
 			Name:            name,
 			Role:            authmodel.RoleOperator,
 			WorkspaceAccess: authmodel.AllWorkspaceAccess(),
@@ -569,7 +569,7 @@ func TestNewBuiltinAuthProvisionsInitialServiceAccounts(t *testing.T) {
 		fileA, keyA := initialServiceAccountKeyFile(t)
 		fileB, keyB := initialServiceAccountKeyFile(t)
 		cfg := storesTestConfig(tmpDir, config.InitialAdmin{})
-		cfg.Server.Auth.Builtin.InitialServiceAccounts = []config.InitialServiceAccount{
+		cfg.Server.Auth.Builtin.InitialServiceAccounts = []authmodel.InitialServiceAccount{
 			newEntry("orqlet-a2a", fileA), newEntry("orqlet-b2b", fileB),
 		}
 
@@ -602,7 +602,7 @@ func TestNewBuiltinAuthProvisionsInitialServiceAccounts(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "key")
 		require.NoError(t, os.WriteFile(file, []byte("dagu_notakey"), 0o600))
 		cfg := storesTestConfig(t.TempDir(), config.InitialAdmin{})
-		cfg.Server.Auth.Builtin.InitialServiceAccounts = []config.InitialServiceAccount{newEntry("bad", file)}
+		cfg.Server.Auth.Builtin.InitialServiceAccounts = []authmodel.InitialServiceAccount{newEntry("bad", file)}
 
 		_, err := newTestBuiltinAuth(t, cfg)
 		require.Error(t, err)
