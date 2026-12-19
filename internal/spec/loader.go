@@ -330,6 +330,22 @@ func LoadWithResult(ctx context.Context, nameOrPath string, opts ...LoadOption) 
 	return &LoadResult{DAG: dag, ValueReferenceNotices: collector.Notices()}, nil
 }
 
+// LoadRunMetadata loads the current metadata of the DAG of a run whose saved
+// DAG is snapshot: the DAG of the file the run came from, or that file's
+// document of the local DAG the run ran. opts give the base configs and the
+// DAG directory. It fails with ErrNameOrPathRequired when the run records no
+// file.
+func LoadRunMetadata(ctx context.Context, snapshot *ir.DAG, opts ...LoadOption) (*ir.DAG, error) {
+	current, err := Load(ctx, snapshot.SourceFile, slices.Concat(opts, []LoadOption{OnlyMetadata(), WithoutEval(), SkipSchemaValidation()})...)
+	if err != nil {
+		return nil, err
+	}
+	if local, ok := current.LocalDAGs[snapshot.Name]; ok {
+		return local, nil
+	}
+	return current, nil
+}
+
 func loadBuildContext(ctx context.Context, opts ...LoadOption) buildContext {
 	return buildContext{
 		ctx:  ctx,

@@ -141,23 +141,14 @@ func (a *API) checkNewRunOfDefinition(ctx context.Context, dag, source *ir.DAG, 
 // from, or that file's document of a local DAG. It returns nil when the run
 // records no file or the file does not load.
 func (a *API) runDefinition(ctx context.Context, snapshot *ir.DAG) *ir.DAG {
-	if snapshot.SourceFile == "" {
-		return nil
-	}
-	current, err := spec.Load(ctx, snapshot.SourceFile,
+	current, err := spec.LoadRunMetadata(ctx, snapshot,
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
-		spec.OnlyMetadata(),
-		spec.WithoutEval(),
-		spec.SkipSchemaValidation(),
 	)
 	if err != nil {
 		return nil
-	}
-	if local, ok := current.LocalDAGs[snapshot.Name]; ok {
-		return local
 	}
 	return current
 }

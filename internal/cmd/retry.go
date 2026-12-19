@@ -457,19 +457,9 @@ func storedDAGHasNonDefaultWorkingDir(dag *ir.DAG) bool {
 // DAG, when the run records no file or the file cannot be read. A run of a
 // local DAG follows that DAG's own document of the file.
 func runDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
-	if snapshot.SourceFile == "" {
-		return snapshot
-	}
-	current, err := spec.Load(ctx, snapshot.SourceFile, append(ctx.projectLoadOptions(),
-		spec.OnlyMetadata(),
-		spec.WithoutEval(),
-		spec.SkipSchemaValidation(),
-	)...)
+	current, err := spec.LoadRunMetadata(ctx, snapshot, ctx.projectLoadOptions()...)
 	if err != nil {
 		return snapshot
-	}
-	if local, ok := current.LocalDAGs[snapshot.Name]; ok {
-		return local
 	}
 	return current
 }

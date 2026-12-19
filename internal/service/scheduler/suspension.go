@@ -5,7 +5,6 @@ package scheduler
 
 import (
 	"context"
-	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
@@ -73,24 +72,16 @@ func isFlagSuspended(ctx context.Context, isSuspended IsSuspendedFunc, name stri
 // the file is gone or cannot be read.
 type IsDisabledFunc func(ctx context.Context, snapshot *ir.DAG) bool
 
-// newDisabledChecker builds the file of a run's DAG with loadOptions, which
-// give the base configs of the scheduler's project. A run of a local DAG
-// reads its own document of the file.
+// newDisabledChecker reads a run's current definition with loadOptions, which
+// give the base configs of the scheduler's project.
 func newDisabledChecker(loadOptions []spec.LoadOption) IsDisabledFunc {
-	loadOptions = append(slices.Clone(loadOptions), spec.OnlyMetadata(), spec.SkipSchemaValidation())
 	return func(ctx context.Context, snapshot *ir.DAG) bool {
 		if snapshot == nil {
 			return false
 		}
-		if snapshot.SourceFile == "" {
-			return snapshot.Disabled
-		}
-		current, err := spec.Load(ctx, snapshot.SourceFile, loadOptions...)
+		current, err := spec.LoadRunMetadata(ctx, snapshot, loadOptions...)
 		if err != nil {
 			return snapshot.Disabled
-		}
-		if local, ok := current.LocalDAGs[snapshot.Name]; ok {
-			return local.Disabled
 		}
 		return current.Disabled
 	}
