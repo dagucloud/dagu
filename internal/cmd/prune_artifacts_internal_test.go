@@ -27,48 +27,56 @@ import (
 func TestPruneArtifactsSharedRoot(t *testing.T) {
 	t.Setenv(runenv.EnvKeyProject, "")
 
-	for _, explicit := range []bool{true, false} {
-		h := newProjectsHome(t, true)
-		args := []string{"prune-artifacts", "--project", "default", "--yes"}
-		root := t.TempDir()
-		if explicit {
-			args = append(args, "--root", root)
-		} else {
-			c, err := NewContext(h.command(t, "prune-artifacts", "default"), nil)
-			require.NoError(t, err)
-			root = c.projectPaths().ArtifactDir
-		}
-
-		record := func(projectName string, library bool, dagName, dagRunID string, opts persis.DAGRunCreateAttemptOptions) string {
-			t.Helper()
-			c, err := NewContext(h.command(t, "prune-artifacts", projectName), nil)
-			require.NoError(t, err)
-			repo := c.projectStores.DAGRunRepository
-			if library {
-				repo, _ = c.projectStores.LibraryRuns()
+	for _, tc := range []struct {
+		name     string
+		explicit bool
+	}{
+		{name: "ExplicitRoot", explicit: true},
+		{name: "ProjectRoot"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newProjectsHome(t, true)
+			args := []string{"prune-artifacts", "--project", "default", "--yes"}
+			root := t.TempDir()
+			if tc.explicit {
+				args = append(args, "--root", root)
+			} else {
+				c, err := NewContext(h.command(t, "prune-artifacts", "default"), nil)
+				require.NoError(t, err)
+				root = c.projectPaths().ArtifactDir
 			}
-			dag := &ir.DAG{Name: dagName}
-			attempt, err := repo.CreateAttempt(context.Background(), dag, time.Now(), dagRunID, opts)
+
+			record := func(projectName string, library bool, dagName, dagRunID string, opts persis.DAGRunCreateAttemptOptions) string {
+				t.Helper()
+				c, err := NewContext(h.command(t, "prune-artifacts", projectName), nil)
+				require.NoError(t, err)
+				repo := c.projectStores.DAGRunRepository
+				if library {
+					repo, _ = c.projectStores.LibraryRuns()
+				}
+				dag := &ir.DAG{Name: dagName}
+				attempt, err := repo.CreateAttempt(context.Background(), dag, time.Now(), dagRunID, opts)
+				require.NoError(t, err)
+				require.NoError(t, attempt.Open(context.Background()))
+				require.NoError(t, attempt.Write(context.Background(), ir.DAGRunStatus{
+					Name: dagName, DAGRunID: dagRunID, Status: ir.Succeeded,
+				}))
+				require.NoError(t, attempt.Close(context.Background()))
+				return pruneTestArtifactDir(t, root, dagName, dagRunID)
+			}
+			weather := record("weather", false, "forecast", "forecast-run", persis.DAGRunCreateAttemptOptions{})
+			ephemeral := record("weather", false, "probe", "probe-run", persis.DAGRunCreateAttemptOptions{Ephemeral: true})
+			library := record("intraday", true, "score", "score-run", persis.DAGRunCreateAttemptOptions{})
+			gone := pruneTestArtifactDir(t, root, "gone", "gone-run")
+
+			_, _, err := h.runDagu(t, []*cobra.Command{PruneArtifacts()}, args...)
 			require.NoError(t, err)
-			require.NoError(t, attempt.Open(context.Background()))
-			require.NoError(t, attempt.Write(context.Background(), ir.DAGRunStatus{
-				Name: dagName, DAGRunID: dagRunID, Status: ir.Succeeded,
-			}))
-			require.NoError(t, attempt.Close(context.Background()))
-			return pruneTestArtifactDir(t, root, dagName, dagRunID)
-		}
-		weather := record("weather", false, "forecast", "forecast-run", persis.DAGRunCreateAttemptOptions{})
-		ephemeral := record("weather", false, "probe", "probe-run", persis.DAGRunCreateAttemptOptions{Ephemeral: true})
-		library := record("intraday", true, "score", "score-run", persis.DAGRunCreateAttemptOptions{})
-		gone := pruneTestArtifactDir(t, root, "gone", "gone-run")
 
-		_, _, err := h.runDagu(t, []*cobra.Command{PruneArtifacts()}, args...)
-		require.NoError(t, err)
-
-		assert.DirExists(t, weather, "explicit root: %t", explicit)
-		assert.DirExists(t, ephemeral, "explicit root: %t", explicit)
-		assert.DirExists(t, library, "explicit root: %t", explicit)
-		assert.NoDirExists(t, gone, "explicit root: %t", explicit)
+			assert.DirExists(t, weather)
+			assert.DirExists(t, ephemeral)
+			assert.DirExists(t, library)
+			assert.NoDirExists(t, gone)
+		})
 	}
 }
 
