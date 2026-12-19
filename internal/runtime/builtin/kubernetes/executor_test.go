@@ -8,11 +8,15 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 type stubJobClient struct {
@@ -308,4 +312,86 @@ func TestKubernetesExecutorPodSchedulingFailureRespectsCleanupPolicy(t *testing.
 			assert.Equal(t, tt.wantDelete, deleteCalled)
 		})
 	}
+}
+
+func TestNewKubernetesResolvesRelativeKubeconfigAgainstWorkingDir(t *testing.T) {
+	workDir := t.TempDir()
+	kubeDir := filepath.Join(workDir, "kube")
+	require.NoError(t, os.MkdirAll(kubeDir, 0o750))
+	kubeconfigPath := filepath.Join(kubeDir, "config")
+
+	apiCfg := clientcmdapi.NewConfig()
+	apiCfg.Clusters["test-cluster"] = &clientcmdapi.Cluster{Server: "https://k8s.example.com:6443"}
+	apiCfg.Contexts["test-ctx"] = &clientcmdapi.Context{Cluster: "test-cluster"}
+	apiCfg.CurrentContext = "test-ctx"
+	require.NoError(t, clientcmd.WriteToFile(*apiCfg, kubeconfigPath))
+
+	dag := &ir.DAG{Name: "k8s-test", WorkingDir: workDir, WorkingDirExplicit: true}
+
+	t.Run("RelativePath", func(t *testing.T) {
+		step := ir.Step{
+			Name: "run-in-k8s",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type: "kubernetes",
+				Config: map[string]any{
+					"image":      "busybox",
+					"kubeconfig": filepath.Join("kube", "config"),
+				},
+			},
+		}
+		ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+		exec, err := newKubernetes(ctx, step)
+		require.NoError(t, err)
+
+		k8sExec, ok := exec.(*kubernetesExecutor)
+		require.True(t, ok)
+		assert.Equal(t, kubeconfigPath, k8sExec.cfg.Kubeconfig)
+
+		restCfg, err := buildRESTConfig(k8sExec.cfg)
+		require.NoError(t, err)
+		assert.Equal(t, "https://k8s.example.com:6443", restCfg.Host)
+	})
+
+	t.Run("AbsolutePathUnchanged", func(t *testing.T) {
+		step := ir.Step{
+			Name: "run-in-k8s",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type: "kubernetes",
+				Config: map[string]any{
+					"image":      "busybox",
+					"kubeconfig": kubeconfigPath,
+				},
+			},
+		}
+		ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+		exec, err := newKubernetes(ctx, step)
+		require.NoError(t, err)
+
+		k8sExec := exec.(*kubernetesExecutor)
+		assert.Equal(t, kubeconfigPath, k8sExec.cfg.Kubeconfig)
+	})
+
+	t.Run("EmptyPathUnchanged", func(t *testing.T) {
+		step := ir.Step{
+			Name: "run-in-k8s",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type: "kubernetes",
+				Config: map[string]any{
+					"image": "busybox",
+				},
+			},
+		}
+		ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+		exec, err := newKubernetes(ctx, step)
+		require.NoError(t, err)
+
+		k8sExec := exec.(*kubernetesExecutor)
+		assert.Empty(t, k8sExec.cfg.Kubeconfig)
+	})
 }
