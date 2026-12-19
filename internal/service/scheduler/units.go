@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // One scheduler process schedules every project. The scheduler holds what
@@ -89,6 +90,21 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 		workspaceBaseConfigDir: workspaceDir,
 		slotSeed:               p.SlotSeed,
 	}
+}
+
+// dagLoadOptions load a DAG file of sc's project with the project's base
+// configs.
+func (sc scope) dagLoadOptions(calendarsDir string) []spec.LoadOption {
+	opts := []spec.LoadOption{
+		spec.WithoutEval(),
+		spec.WithDAGsDir(sc.dagsDir),
+		spec.WithWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
+		spec.WithCalendarsDir(calendarsDir),
+	}
+	if sc.baseConfig != "" {
+		opts = append(opts, spec.WithBaseConfig(sc.baseConfig))
+	}
+	return append(opts, spec.WithBaseConfigFallback(sc.baseConfigFallback...))
 }
 
 // newUnit builds the unit of project p from deps. The unit leaves the

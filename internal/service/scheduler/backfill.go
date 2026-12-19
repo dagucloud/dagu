@@ -159,7 +159,7 @@ func (s *Scheduler) backfillDAGState(ctx context.Context, record *backfill.Recor
 		return backfill.DAGPresent, err
 	}
 	// The base configs count, since one may disable the DAG.
-	dag, err := spec.Load(ctx, path, append(s.backfillLoadOptions(), spec.OnlyMetadata())...)
+	dag, err := spec.Load(ctx, path, append(s.scope.dagLoadOptions(s.config.Paths.CalendarsDir), spec.OnlyMetadata())...)
 	switch {
 	case err != nil:
 		// A file that does not load may be mid-edit, which says nothing
@@ -199,24 +199,9 @@ func (s *Scheduler) guardCatchupSlot(ctx context.Context, entry DAGEntry, slot t
 	return false, enqueue()
 }
 
-// backfillLoadOptions loads a backfill's DAG with the base configs of the
-// scheduler's project.
-func (s *Scheduler) backfillLoadOptions() []spec.LoadOption {
-	opts := []spec.LoadOption{
-		spec.WithoutEval(),
-		spec.WithDAGsDir(s.scope.dagsDir),
-		spec.WithWorkspaceBaseConfigDir(s.scope.workspaceBaseConfigDir),
-		spec.WithCalendarsDir(s.config.Paths.CalendarsDir),
-	}
-	if s.scope.baseConfig != "" {
-		opts = append(opts, spec.WithBaseConfig(s.scope.baseConfig))
-	}
-	return append(opts, spec.WithBaseConfigFallback(s.scope.baseConfigFallback...))
-}
-
 // backfillTarget loads a backfill's DAG from the definition pinned at submit.
 func (s *Scheduler) backfillTarget(ctx context.Context, record *backfill.Record) (backfill.Target, error) {
-	opts := append(s.backfillLoadOptions(), spec.WithName(record.DAGName))
+	opts := append(s.scope.dagLoadOptions(s.config.Paths.CalendarsDir), spec.WithName(record.DAGName))
 	dag, err := spec.LoadYAML(ctx, record.Definition, opts...)
 	if err != nil {
 		return backfill.Target{}, fmt.Errorf("load the pinned definition: %w", err)
