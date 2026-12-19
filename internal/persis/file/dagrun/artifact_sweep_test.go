@@ -432,7 +432,7 @@ func TestArtifactSweep(t *testing.T) {
 		req.SharedStores = []persis.DAGRunStore{NewStore(sharedDir)}
 		_, err := th.Backend.PruneArtifacts(th.Context, req)
 
-		require.ErrorContains(t, err, "failed to stat DAG data root other-dag")
+		require.ErrorIs(t, err, os.ErrPermission)
 		assert.DirExists(t, dir)
 	})
 }
