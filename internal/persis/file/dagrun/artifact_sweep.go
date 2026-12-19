@@ -380,14 +380,20 @@ func runDirTimestamp(day, timeOfDay string) time.Time {
 // liveArtifactNames collects the names that keep an artifact directory alive:
 // every run ID in the dag-runs tree of the store and of the shared stores,
 // plus the directory name suffix derived from it. Directory names alone carry
-// the ID, so no status file is read.
+// the ID, so no status file is read, and a tree that several stores open is
+// read once.
 func (store *Store) liveArtifactNames(ctx context.Context, shared []persis.DAGRunStore) (liveSets, error) {
 	stores := []*Store{store}
+	seen := map[string]struct{}{store.baseDir: {}}
 	for _, other := range shared {
 		fileStore, ok := other.(*Store)
 		if !ok {
 			return liveSets{}, fmt.Errorf("cannot list the runs of %T for an artifact sweep", other)
 		}
+		if _, dup := seen[fileStore.baseDir]; dup {
+			continue
+		}
+		seen[fileStore.baseDir] = struct{}{}
 		stores = append(stores, fileStore)
 	}
 	live := liveSets{ids: map[string]struct{}{}, suffixes: map[string]struct{}{}}
