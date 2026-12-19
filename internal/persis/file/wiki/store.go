@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	wikimodel "github.com/dagucloud/dagu/v2/internal/wiki"
 	"github.com/goccy/go-yaml"
@@ -835,7 +836,8 @@ func (s *Store) pruneMissingParentsLocked(ctx context.Context, id string) {
 // Content always contains the full file (including frontmatter); frontmatter is parsed to extract title and description.
 func parsePageFile(data []byte, id string) (*wikimodel.Page, error) {
 	content := string(data)
-	parsedContent := strings.ReplaceAll(content, "\r\n", "\n")
+	// Some editors prefix a UTF-8 byte order mark, which would hide the opening delimiter.
+	parsedContent := strings.ReplaceAll(string(yamlutil.TrimByteOrderMark(data)), "\r\n", "\n")
 
 	var title string
 	var description string
