@@ -3505,9 +3505,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		stepName = steps[0].node.Step.Name
 	}
 	if opts.preview {
-		err = a.checkNewRunPreview(ctx, dag, prevStatus, sourceDagRunID)
+		err = a.checkNewRunPreview(ctx, dag, sourceDagRunID)
 	} else {
-		err = a.checkNewRunOfDefinition(ctx, dag, prevStatus, sourceDagRunID)
+		err = a.checkNewRunOfDefinition(ctx, dag, dag, sourceDagRunID)
 	}
 	if err != nil {
 		return retryDAGRunResult{}, err
@@ -4094,6 +4094,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 	if dag == nil {
 		return rescheduleDAGRunResult{}, fmt.Errorf("failed to read DAG snapshot: DAG data is nil")
 	}
+	snapshot := dag
 	storedSourceFile := dag.SourceFile
 
 	snapshotDAG, preservedSnapshotParams, err := a.restoreDAGRunSnapshot(ctx, dag, status)
@@ -4183,7 +4184,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 	if err := a.ensureDAGRunIDUnique(ctx, dag, newDagRunID); err != nil {
 		return rescheduleDAGRunResult{}, err
 	}
-	if err := a.checkNewRunOfDefinition(ctx, dag, status, newDagRunID); err != nil {
+	if err := a.checkNewRunOfDefinition(ctx, dag, snapshot, newDagRunID); err != nil {
 		return rescheduleDAGRunResult{}, err
 	}
 

@@ -115,22 +115,51 @@ func (a *API) checkNewRun(ctx context.Context, dag *ir.DAG, dagRunID string) err
 	return nil
 }
 
-// checkNewRunOfDefinition is checkNewRun for a DAG from a run snapshot or a
-// request. A DAG that itself sets disabled: true, as an edited one may, is
-// refused. Otherwise the current definition decides, as the scheduler
-// follows it: that of the file source came from, or, with no source, that
-// named after the DAG. The given DAG decides once that definition is gone.
-func (a *API) checkNewRunOfDefinition(ctx context.Context, dag *ir.DAG, source *ir.DAGRunStatus, dagRunID string) error {
-	if !dag.Disabled && a.dagRepository != nil {
-		definitionID := source.DAGDefinitionID()
-		if definitionID == "" {
-			definitionID = dag.Name
-		}
-		if current, err := a.dagRepository.GetMetadata(ctx, definitionID); err == nil {
-			dag = current
+// checkNewRunOfDefinition is checkNewRun for dag, a DAG from a run snapshot
+// or a request. A dag that itself sets disabled: true, as an edited one may,
+// is refused. Otherwise the current definition decides, as the scheduler
+// follows it. With source, the DAG saved with the run that the new run
+// follows, that is the one runDefinition reads; without, the stored DAG
+// named after dag. dag decides when there is no such definition.
+func (a *API) checkNewRunOfDefinition(ctx context.Context, dag, source *ir.DAG, dagRunID string) error {
+	if !dag.Disabled {
+		if source != nil {
+			if current := a.runDefinition(ctx, source); current != nil {
+				dag = current
+			}
+		} else if a.dagRepository != nil {
+			if current, err := a.dagRepository.GetMetadata(ctx, dag.Name); err == nil {
+				dag = current
+			}
 		}
 	}
 	return a.checkNewRun(ctx, dag, dagRunID)
+}
+
+// runDefinition returns the current definition of the DAG of snapshot, the
+// DAG saved with a run, as the scheduler reads it: the file the run came
+// from, or that file's document of a local DAG. It returns nil when the run
+// records no file or the file does not load.
+func (a *API) runDefinition(ctx context.Context, snapshot *ir.DAG) *ir.DAG {
+	if snapshot.SourceFile == "" {
+		return nil
+	}
+	current, err := spec.Load(ctx, snapshot.SourceFile,
+		spec.WithBaseConfig(a.config.Paths.BaseConfig),
+		spec.WithBaseConfigFallback(a.baseConfigFallback...),
+		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
+		spec.WithDAGsDir(a.config.Paths.DAGsDir),
+		spec.OnlyMetadata(),
+		spec.WithoutEval(),
+		spec.SkipSchemaValidation(),
+	)
+	if err != nil {
+		return nil
+	}
+	if local, ok := current.LocalDAGs[snapshot.Name]; ok {
+		return local
+	}
+	return current
 }
 
 // ValidateDAGSpec implements api.StrictServerInterface.

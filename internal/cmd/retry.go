@@ -221,7 +221,7 @@ func runRetry(ctx *Context, args []string) error {
 	// The queue dispatches a run it holds, and a worker or a parent run retries
 	// what it was given.
 	if !queueDispatchRetry && workerID == "local" && rootRun.Zero() {
-		if err := ctx.DAGRunMgr.CheckNewRun(ctx, runDefinition(ctx, status, dag), dagRunID); err != nil {
+		if err := ctx.DAGRunMgr.CheckNewRun(ctx, runDefinition(ctx, dag), dagRunID); err != nil {
 			return err
 		}
 	}
@@ -451,23 +451,25 @@ func storedDAGHasNonDefaultWorkingDir(dag *ir.DAG) bool {
 	return filepath.Clean(dag.WorkingDir) != filepath.Clean(filepath.Dir(dag.Location))
 }
 
-// runDefinition returns what decides whether a new run that follows the run
-// of status may start, as a disabled DAG or a service: the current definition
-// of the file that run came from, which the scheduler follows, or snapshot,
-// that run's DAG, once the definition is gone.
-func runDefinition(ctx *Context, status *ir.DAGRunStatus, snapshot *ir.DAG) *ir.DAG {
-	name := status.DAGDefinitionID()
-	if name == "" {
-		name = status.Name
+// runDefinition returns what decides whether a new run that follows a run may
+// start, as a disabled DAG or a service: the current definition of the file
+// that run came from, which the scheduler follows, or snapshot, that run's
+// DAG, when the run records no file or the file cannot be read. A run of a
+// local DAG follows that DAG's own document of the file.
+func runDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
+	if snapshot.SourceFile == "" {
+		return snapshot
 	}
-	// A definition that cannot be read is left to the snapshot.
-	current, err := ctx.loadDAGArg(name,
+	current, err := spec.Load(ctx, snapshot.SourceFile, append(ctx.projectLoadOptions(),
 		spec.OnlyMetadata(),
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),
-	)
+	)...)
 	if err != nil {
 		return snapshot
+	}
+	if local, ok := current.LocalDAGs[snapshot.Name]; ok {
+		return local
 	}
 	return current
 }

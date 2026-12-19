@@ -44,18 +44,13 @@ func (a *API) PreviewStepRetry(ctx context.Context, request api.RetryDAGRunReque
 	return result.preview, err
 }
 
-// checkNewRunPreview is checkNewRunOfDefinition for a retry preview. It uses
-// the saved definition of the file source came from and observes service
-// status without performing the regular service check's stale-run repair.
-func (a *API) checkNewRunPreview(ctx context.Context, dag *ir.DAG, source *ir.DAGRunStatus, runID string) error {
-	if a.dagRepository != nil {
-		definitionID := source.DAGDefinitionID()
-		if definitionID == "" {
-			definitionID = dag.Name
-		}
-		if current, err := a.dagRepository.GetSavedDetails(ctx, definitionID, retryPreviewLoadOptions); err == nil {
-			dag = current
-		}
+// checkNewRunPreview is checkNewRunOfDefinition for a retry preview of the
+// run whose saved DAG is snapshot. It observes service status without
+// performing the regular service check's stale-run repair.
+func (a *API) checkNewRunPreview(ctx context.Context, snapshot *ir.DAG, runID string) error {
+	dag := snapshot
+	if current := a.runDefinition(ctx, snapshot); current != nil {
+		dag = current
 	}
 	if err := a.dagRunMgr.CheckNewRunReadOnly(ctx, dag, runID); err != nil {
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}

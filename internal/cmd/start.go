@@ -228,7 +228,7 @@ func runStart(ctx *Context, args []string) error {
 		params          string
 		historicNoReuse bool
 		historicSlot    runSlot
-		historicStatus  *ir.DAGRunStatus
+		historicDAG     *ir.DAG
 		nodeNames       []string
 	)
 
@@ -260,7 +260,6 @@ func runStart(ctx *Context, args []string) error {
 		if profileName == "" {
 			profileName = status.ProfileName
 		}
-		historicStatus = status
 		historicNoReuse = status.NoReuse
 		historicSlot = runSlot{scheduleTime: status.ScheduleTime, window: status.ScheduleWindow()}
 		nodeNames = status.TargetNodes
@@ -270,6 +269,7 @@ func runStart(ctx *Context, args []string) error {
 			return fmt.Errorf("failed to read DAG snapshot for dag-run %s: %w", fromRunID, err)
 		}
 
+		historicDAG = snapshot
 		params = status.Params
 		dag, err = ctx.restoreRunDAG(snapshot, status)
 		if err != nil {
@@ -395,7 +395,7 @@ func runStart(ctx *Context, args []string) error {
 	if workerID == "local" {
 		definition := dag
 		if fromRunID != "" {
-			definition = runDefinition(ctx, historicStatus, dag)
+			definition = runDefinition(ctx, historicDAG)
 		}
 		if err := ctx.DAGRunMgr.CheckNewRun(ctx, definition, dagRunID); err != nil {
 			return err
