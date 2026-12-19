@@ -113,7 +113,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 			}
 			if p.FunctionCall != nil {
 				// Convert args map to JSON string for Arguments
-				argsJSON, _ := json.Marshal(p.FunctionCall.Args)
+				args := p.FunctionCall.Args
+				if args == nil {
+					args = map[string]json.RawMessage{}
+				}
+				argsJSON, _ := json.Marshal(args)
 				// Gemini doesn't provide tool call IDs, so we generate one
 				toolCalls = append(toolCalls, llm.ToolCall{
 					ID:   fmt.Sprintf("call_%d", toolCallIdx),
@@ -267,6 +271,9 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 							args = map[string]json.RawMessage{}
 						}
 					}
+					if args == nil {
+						args = map[string]json.RawMessage{}
+					}
 					parts = append(parts, part{
 						FunctionCall: &functionCallPart{
 							Name: tc.Function.Name,
@@ -291,7 +298,7 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 			var response any = map[string]string{"result": m.Content}
 			// Try to parse as JSON
 			var jsonResponse map[string]any
-			if err := json.Unmarshal([]byte(m.Content), &jsonResponse); err == nil {
+			if err := json.Unmarshal([]byte(m.Content), &jsonResponse); err == nil && jsonResponse != nil {
 				response = jsonResponse
 			}
 			name := m.Name
