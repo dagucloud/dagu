@@ -16,8 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A remote directory without write permission still downloads with its files,
-// and the local copy gets the remote mode once its entries are written.
+// A remote directory without write permission still downloads with its files.
+// A directory the download creates loses owner write permission once its
+// entries are written, and the existing destination keeps its mode.
 func TestDownloadDirReadOnlyRemoteDirectory(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
@@ -28,8 +29,13 @@ func TestDownloadDirReadOnlyRemoteDirectory(t *testing.T) {
 	locked := filepath.Join(remote, "locked")
 	require.NoError(t, os.MkdirAll(locked, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(locked, "a.txt"), []byte("data"), 0o644))
-	require.NoError(t, os.Chmod(locked, 0o555))
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	for _, dir := range []string{locked, remote} {
+		require.NoError(t, os.Chmod(dir, 0o555))
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(remote, 0o755)
+		_ = os.Chmod(locked, 0o755)
+	})
 
 	toServer, fromClient := io.Pipe()
 	fromServer, toClient := io.Pipe()
@@ -46,7 +52,8 @@ func TestDownloadDirReadOnlyRemoteDirectory(t *testing.T) {
 		_ = client.Close()
 	})
 
-	dest := filepath.Join(t.TempDir(), "dest")
+	dest := t.TempDir()
+	require.NoError(t, os.Chmod(dest, 0o750))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dest, "locked"), 0o755) })
 	e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
 	require.NoError(t, e.downloadDir(t.Context(), client, remote, dest))
@@ -54,7 +61,11 @@ func TestDownloadDirReadOnlyRemoteDirectory(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(dest, "locked", "a.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "data", string(got))
-	info, err := os.Stat(filepath.Join(dest, "locked"))
+	info, err := os.Stat(dest)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o555), info.Mode().Perm())
+	assert.Equal(t, os.FileMode(0o750), info.Mode().Perm())
+	info, err = os.Stat(filepath.Join(dest, "locked"))
+	require.NoError(t, err)
+	// Group and other permissions follow the umask.
+	assert.Equal(t, os.FileMode(0o500), info.Mode().Perm()&0o700)
 }
