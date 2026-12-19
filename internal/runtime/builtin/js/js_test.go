@@ -364,6 +364,8 @@ func TestJS_RuntimeErrors(t *testing.T) {
 		{name: "NullProtoObject", script: `throw Object.create(null)`, wantErr: "js: [unprintable object]"},
 		{name: "ThrowingToString", script: `throw { toString() { throw new Error("nested") } }`, wantErr: "js: [unprintable object]"},
 		{name: "ThrowingGetterOnReturn", script: `return { get x() { throw new Error("getter boom") } }`, wantErr: "js: Error: getter boom"},
+		{name: "RevokedProxy", script: `const p = Proxy.revocable({}, {}); p.revoke(); throw p.proxy`, wantErr: "js: [unprintable object]"},
+		{name: "RecursiveToString", script: `throw { toString() { return (function f() { return f() })() } }`, wantErr: "Maximum call stack size exceeded"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -403,6 +405,15 @@ func TestJS_ContextCancel(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		got := run(t, ctx, `return { toJSON() { while (true) {} } }`, nil)
+		require.ErrorContains(t, got.err, "js: cancelled")
+		require.ErrorIs(t, got.err, context.DeadlineExceeded)
+	})
+
+	t.Run("RejectionLoop", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		got := run(t, ctx, `throw { toString() { while (true) {} } }`, nil)
 		require.ErrorContains(t, got.err, "js: cancelled")
 		require.ErrorIs(t, got.err, context.DeadlineExceeded)
 	})

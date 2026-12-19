@@ -343,7 +343,7 @@ func (e *js) Run(ctx context.Context) error {
 	if err != nil {
 		return e.classify(ctx, vm, err)
 	}
-	result, err = e.settle(vm, result)
+	result, err = e.settle(ctx, vm, result)
 	if err != nil {
 		return err
 	}
@@ -355,7 +355,7 @@ var promiseType = reflect.TypeFor[*goja.Promise]()
 // settle unwraps the promise returned by the async wrapper. The microtask
 // queue has already drained, so a promise that is still pending can never
 // resolve.
-func (e *js) settle(vm *goja.Runtime, value goja.Value) (goja.Value, error) {
+func (e *js) settle(ctx context.Context, vm *goja.Runtime, value goja.Value) (goja.Value, error) {
 	obj, ok := value.(*goja.Object)
 	if !ok || obj.ExportType() != promiseType {
 		return value, nil
@@ -366,9 +366,9 @@ func (e *js) settle(vm *goja.Runtime, value goja.Value) (goja.Value, error) {
 	}
 	switch promise.State() {
 	case goja.PromiseStateFulfilled:
-		return e.settle(vm, promise.Result())
+		return e.settle(ctx, vm, promise.Result())
 	case goja.PromiseStateRejected:
-		return nil, e.rejection(vm, promise.Result())
+		return nil, e.rejection(ctx, vm, promise.Result())
 	case goja.PromiseStatePending:
 	}
 	return nil, errors.New("js: script returned a promise that never settled; the sandbox has no event loop, so only promises that resolve synchronously are supported")
@@ -430,14 +430,30 @@ func (e *js) classify(ctx context.Context, vm *goja.Runtime, err error) error {
 	if !ok {
 		return fmt.Errorf("js: %w", err)
 	}
-	return e.rejection(vm, exception.Value())
+	return e.rejection(ctx, vm, exception.Value())
 }
 
 // rejection turns a thrown or rejected value into the step error. Error
 // objects carry their own stack, which names the script line; the adjusted
-// trace goes to stderr and the line goes into the error itself.
-func (e *js) rejection(vm *goja.Runtime, thrown goja.Value) error {
-	if obj, ok := thrown.(*goja.Object); ok && obj.ClassName() == "Error" {
+// trace goes to stderr and the line goes into the error itself. Reading the
+// value can run script code, so an interrupt or a stack overflow there
+// becomes the step error instead.
+func (e *js) rejection(ctx context.Context, vm *goja.Runtime, thrown goja.Value) error {
+	var stepErr error
+	// Runtime.Try re-panics interrupts and stack overflows, while a call
+	// into the VM returns them as errors.
+	describe, _ := goja.AssertFunction(vm.ToValue(func(goja.FunctionCall) goja.Value {
+		stepErr = e.describe(vm, thrown)
+		return goja.Undefined()
+	}))
+	if _, err := describe(goja.Undefined()); err != nil {
+		return e.classify(ctx, vm, err)
+	}
+	return stepErr
+}
+
+func (e *js) describe(vm *goja.Runtime, thrown goja.Value) error {
+	if obj, ok := thrown.(*goja.Object); ok && safeClassName(vm, obj) == "Error" {
 		stack := shiftPositions(stackPosition, safeObjectStringProp(vm, obj, "stack", ""))
 		e.writeStack(stack)
 		name := safeObjectStringProp(vm, obj, "name", "Error")
@@ -445,6 +461,16 @@ func (e *js) rejection(vm *goja.Runtime, thrown goja.Value) error {
 		return fmt.Errorf("js: %s: %s%s", name, message, scriptLocation(stack))
 	}
 	return fmt.Errorf("js: %s", safeValueString(vm, thrown, "[unprintable object]"))
+}
+
+// safeClassName returns an empty name for an object whose class cannot be
+// read, such as a revoked proxy.
+func safeClassName(vm *goja.Runtime, obj *goja.Object) string {
+	var name string
+	_ = vm.Try(func() {
+		name = obj.ClassName()
+	})
+	return name
 }
 
 func safeValueString(vm *goja.Runtime, v goja.Value, fallback string) string {
