@@ -11086,6 +11086,7 @@ export interface components {
             serviceAccountId?: string;
             /** @description Service-account display name when attributionClass is service_account */
             serviceAccountName?: string;
+            serviceAccountManagedBy?: components["schemas"]["ServiceAccountManager"];
             /** @description True when a legacy key missing attributionClass was defaulted to service_account */
             migratedAsServiceAccount?: boolean;
             /** @description First 8 characters for identification */
@@ -11187,6 +11188,11 @@ export interface components {
              */
             expiresAt?: string | null;
         };
+        /**
+         * @description What manages a service account besides the UI and API. config: the server configuration's auth.builtin.service_accounts, which decides the account's name, description, access, and key, so the UI and API can only disable and enable it. Absent when the UI and API manage the account.
+         * @enum {string}
+         */
+        ServiceAccountManager: ServiceAccountManager;
         /** @description An identity that holds API keys. Its access applies to every request made with any of its keys. */
         ServiceAccount: {
             /** @description Unique identifier. Never changes. */
@@ -11200,6 +11206,7 @@ export interface components {
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description True stops every key of the account */
             disabled: boolean;
+            managedBy?: components["schemas"]["ServiceAccountManager"];
             /** @description Number of keys the account holds */
             keyCount: number;
             /**
@@ -14244,7 +14251,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role */
+            /** @description Requires admin role, or the key belongs to a service account that the server configuration manages */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14316,7 +14323,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role */
+            /** @description Requires admin role, or the key belongs to a service account that the server configuration manages */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14569,7 +14576,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role, or the manager role in a project */
+            /** @description Requires admin role, or the manager role in a project, or the server configuration manages the account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14644,7 +14651,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not give the account this access */
+            /** @description The caller may not give the account this access, or the server configuration manages the account and the change does more than disable or enable it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14728,7 +14735,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role, or the manager role in a project */
+            /** @description Requires admin role, or the manager role in a project, or the server configuration manages the account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14799,7 +14806,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role, or the manager role in a project */
+            /** @description Requires admin role, or the manager role in a project, or the server configuration manages the account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14876,7 +14883,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role, or the manager role in a project */
+            /** @description Requires admin role, or the manager role in a project, or the server configuration manages the account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -35467,6 +35474,9 @@ export enum UpdateAPIKeyRequestAllowedSurfaces {
 export enum UpdateAPIKeyRequestAttributionClass {
     user_owned = "user_owned",
     service_account = "service_account"
+}
+export enum ServiceAccountManager {
+    config = "config"
 }
 export enum CreateServiceAccountKeyRequestAllowedSurfaces {
     rest_api = "rest_api",

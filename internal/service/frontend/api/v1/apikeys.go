@@ -358,16 +358,8 @@ func (a *API) DeleteAPIKey(ctx context.Context, request api.DeleteAPIKeyRequestO
 		return nil, apiKeyNotFoundError()
 	}
 
-	err = a.authService.DeleteAPIKey(ctx, request.KeyId)
-	if err != nil {
-		if errors.Is(err, auth.ErrAPIKeyNotFound) {
-			return nil, &Error{
-				Code:       api.ErrorCodeNotFound,
-				Message:    "API key not found",
-				HTTPStatus: http.StatusNotFound,
-			}
-		}
-		return nil, err
+	if err := a.authService.DeleteAPIKey(ctx, request.KeyId); err != nil {
+		return nil, apiKeyError(err)
 	}
 
 	deleteDetails := map[string]any{"key_id": request.KeyId}
@@ -412,6 +404,8 @@ func apiKeyError(err error) error {
 	switch {
 	case errors.Is(err, auth.ErrAPIKeyNotFound):
 		return apiKeyNotFoundError()
+	case errors.Is(err, auth.ErrServiceAccountManaged):
+		return errServiceAccountManaged
 	case errors.Is(err, auth.ErrAPIKeyAlreadyExists):
 		return &Error{
 			Code:       api.ErrorCodeAlreadyExists,
@@ -512,6 +506,7 @@ func toAPIKey(key *auth.APIKey) api.APIKey {
 		OwnerUsername:            ptrOf(normalized.OwnerUsername),
 		ServiceAccountId:         ptrOf(normalized.ServiceAccountID),
 		ServiceAccountName:       ptrOf(normalized.ServiceAccountName),
+		ServiceAccountManagedBy:  ptrOf(api.ServiceAccountManager(normalized.ServiceAccountManagedBy)),
 		MigratedAsServiceAccount: ptrOf(normalized.MigratedAsServiceAccount),
 		KeyPrefix:                normalized.KeyPrefix,
 		CreatedAt:                normalized.CreatedAt,

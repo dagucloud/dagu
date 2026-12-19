@@ -501,6 +501,7 @@ func (m *apiKeyManager) toServiceAccount(account *authservice.ServiceAccountWith
 		WorkspaceAccess: toAPIWorkspaceAccess(account.Account.WorkspaceAccess),
 		ProjectGrants:   m.namedGrants(account.Account.ProjectGrants),
 		Disabled:        account.Account.Disabled,
+		ManagedBy:       ptrOf(api.ServiceAccountManager(account.Account.ManagedBy)),
 		KeyCount:        len(account.Keys),
 		LastUsedAt:      lastUsedAt,
 		CreatedAt:       account.Account.CreatedAt,
@@ -515,6 +516,8 @@ func serviceAccountError(err error) error {
 	switch {
 	case errors.Is(err, auth.ErrServiceAccountNotFound):
 		return serviceAccountNotFoundError()
+	case errors.Is(err, auth.ErrServiceAccountManaged):
+		return errServiceAccountManaged
 	case errors.Is(err, auth.ErrServiceAccountNameTaken):
 		return &Error{
 			Code:       api.ErrorCodeAlreadyExists,
@@ -539,6 +542,15 @@ func serviceAccountError(err error) error {
 		return badProjectGrantError(err.Error())
 	}
 	return err
+}
+
+// errServiceAccountManaged refuses a change to an account, or to a key of an
+// account, that the server configuration manages.
+var errServiceAccountManaged = &Error{
+	Code: api.ErrorCodeForbidden,
+	Message: "The server configuration manages this service account and its key in auth.builtin.service_accounts; " +
+		"change them there. Here the account can only be disabled and enabled.",
+	HTTPStatus: http.StatusForbidden,
 }
 
 func serviceAccountNotFoundError() *Error {
