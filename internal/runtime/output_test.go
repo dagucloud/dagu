@@ -795,37 +795,29 @@ func TestOutputCoordinator_CapturedOutput(t *testing.T) {
 		assert.True(t, oc.outputCaptured)
 	})
 
-	t.Run("AccumulatesOutputOnRetry", func(t *testing.T) {
+	t.Run("DiscardsUnreadOutputOnRetry", func(t *testing.T) {
 		t.Parallel()
 
-		// Create a pipe for output
-		reader, writer, err := os.Pipe()
+		var log bytes.Buffer
+		oc := &OutputCoordinator{stdoutWriter: &log}
+		t.Cleanup(func() { require.NoError(t, oc.closeResources()) })
+		ctx := NewContext(t.Context(), &ir.DAG{MaxOutputSize: 16}, "retry", "test.log")
+		data := NodeData{Step: ir.Step{StructuredOutput: map[string]ir.StepOutputEntry{
+			"result": {From: ir.StepOutputSourceStdout},
+		}}}
+		cmd := &outputTestExecutor{}
+
+		require.NoError(t, oc.setupExecutorIO(ctx, cmd, data))
+		_, err := io.WriteString(cmd.stdout, "failed attempt exceeded limit\n")
 		require.NoError(t, err)
 
-		oc := &OutputCoordinator{
-			outputCapture: newOutputCapture(1024 * 1024),
-			outputReader:  reader,
-			outputWriter:  writer,
-			outputData:    "previous output", // Simulating previous attempt
-		}
-
-		ctx := context.Background()
-
-		// Start capturing
-		oc.outputCapture.start(ctx, reader)
-
-		// Write test data
-		testData := "new output"
-		_, err = writer.WriteString(testData)
+		require.NoError(t, oc.setupExecutorIO(ctx, cmd, data))
+		_, err = io.WriteString(cmd.stdout, "success\n")
 		require.NoError(t, err)
-
-		// Get captured output
 		output, err := oc.capturedOutput(ctx)
-		assert.NoError(t, err)
-
-		// Should contain both previous and new output
-		assert.Contains(t, output, "previous output")
-		assert.Contains(t, output, "new output")
+		require.NoError(t, err)
+		assert.Equal(t, "success", output)
+		assert.Equal(t, "failed attempt exceeded limit\nsuccess\n", log.String())
 	})
 }
 
