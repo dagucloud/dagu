@@ -205,22 +205,23 @@ func deprecatedHarnessFlagWarnings(location, field string, raw any, harnesses ma
 			prefix = fmt.Sprintf("%s.fallback[%d].", field, i-1)
 		}
 		for _, key := range agentcli.FlagKeys(attempt) {
-			name := flagKeyName(key)
-			warnings = append(warnings, deprecationWarning(location, prefix+name, harnessArgsReplacement(attempt, name, harnesses)))
+			warnings = append(warnings, deprecationWarning(location, prefix+redactFlagKey(key), harnessArgsReplacement(attempt, key, harnesses)))
 		}
 	}
 	return warnings
 }
 
 // harnessArgsReplacement names args as the replacement of key, a flag key
-// of attempt without the value that it can hold, with the flag that the CLI gets for it when the provider of
-// attempt is a built-in CLI that no entry of harnesses replaces.
+// of attempt, with the flag that the CLI gets for it, its value redacted,
+// when the provider of attempt is a built-in CLI that no entry of
+// harnesses replaces.
 func harnessArgsReplacement(attempt map[string]any, key string, harnesses map[string]any) string {
 	provider, _ := attempt["provider"].(string)
 	// An entry without a definition leaves the built-in CLI, as at run time.
 	if harnesses[provider] == nil {
 		if cli, ok := agentcli.Lookup(provider); ok {
-			return fmt.Sprintf("pass %q in args", cli.Harness.Flags(map[string]any{key: true})[0])
+			// Flags passes every key that FlagKeys returns.
+			return fmt.Sprintf("pass %q in args", redactFlagKey(cli.Harness.Flags(map[string]any{key: true})[0]))
 		}
 	}
 	return "pass the option of the CLI in args"

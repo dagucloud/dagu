@@ -75,7 +75,7 @@ steps:
 		{
 			// The value that a key holds after "=" stays out of the error.
 			name: "FlagKeyWithValue",
-			want: "field 'with.api-key': beside args",
+			want: "field 'with.api-key=<value>': beside args",
 			yaml: `
 steps:
   - action: harness.run
@@ -214,6 +214,9 @@ steps:
         - id: nested
           action: harness.run
           with: {provider: gemini, prompt: Review., "api-key=dummy-secret": true}
+  - id: reserved_name
+    action: harness.run
+    with: {provider: goose, prompt: Review., "provider=openai": true}
 `))
 	assert.Equal(t, []string{
 		`DAG: harness.full_auto is deprecated. Pass "--full-auto" in args.`,
@@ -221,7 +224,10 @@ steps:
 		`Step "builtin": with.fallback[0].api_key is deprecated. Pass the option of the CLI in args.`,
 		// An entry of harnesses named claude replaces the built-in CLI.
 		`Step "replaced": with.verbose is deprecated. Pass the option of the CLI in args.`,
-		// An entry without a definition does not; the value after "=" stays out.
-		`Step "nested" in the foreach of Step "loop": with.api-key is deprecated. Pass "--api-key" in args.`,
+		// An entry without a definition leaves the built-in CLI in place.
+		`Step "nested" in the foreach of Step "loop": with.api-key=<value> is deprecated. Pass "--api-key=<value>" in args.`,
+		// The key passes the value after "=" with its flag, and the warning
+		// redacts it, even when the name before "=" is reserved.
+		`Step "reserved_name": with.provider=<value> is deprecated. Pass "--provider=<value>" in args.`,
 	}, warnings)
 }

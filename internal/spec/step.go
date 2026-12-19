@@ -2369,17 +2369,20 @@ func validateHarnessArgs(field string, block map[string]any) error {
 			return ir.NewValidationError(prefix+ir.HarnessArgsKey, nil, err)
 		}
 		if keys := agentcli.FlagKeys(attempt); len(keys) > 0 {
-			return ir.NewValidationError(prefix+flagKeyName(keys[0]), nil, errors.New("beside args, pass each option of the CLI in args"))
+			return ir.NewValidationError(prefix+redactFlagKey(keys[0]), nil, errors.New("beside args, pass each option of the CLI in args"))
 		}
 	}
 	return nil
 }
 
-// flagKeyName returns key, a key that passes to the CLI as a flag, up to an
-// "=" that it holds: the rest is a value, which can hold a secret.
-func flagKeyName(key string) string {
-	name, _, _ := strings.Cut(key, "=")
-	return name
+// redactFlagKey returns key, a key that passes to the CLI as a flag, or the
+// flag that it becomes, with <value> after an "=" that it holds: the rest
+// is a value, which can hold a secret.
+func redactFlagKey(key string) string {
+	if name, _, ok := strings.Cut(key, "="); ok {
+		return name + "=<value>"
+	}
+	return key
 }
 
 // parseHarnessPromptFiles consumes the action input before provider defaults
