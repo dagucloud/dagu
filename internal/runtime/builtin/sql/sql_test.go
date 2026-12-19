@@ -2900,3 +2900,35 @@ func TestIsSelectQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLiteExecutor_CommentOnlyQuery(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	for _, query := range []string{"-- nothing to run yet", "  /* comment only */  "} {
+		t.Run(query, func(t *testing.T) {
+			t.Parallel()
+
+			step := ir.Step{
+				Name: "comment-only-sqlite",
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: "sqlite",
+					Config: map[string]any{
+						"dsn": ":memory:",
+					},
+				},
+				Commands: []ir.CommandEntry{{CmdWithArgs: query}},
+			}
+
+			exec, err := newSQLiteExecutor(t, ctx, step)
+			require.NoError(t, err)
+
+			var stdout, stderr bytes.Buffer
+			exec.SetStdout(&stdout)
+			exec.SetStderr(&stderr)
+
+			require.NoError(t, exec.Run(ctx))
+			assert.Empty(t, stdout.String())
+		})
+	}
+}

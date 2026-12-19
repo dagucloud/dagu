@@ -417,6 +417,11 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 		return err
 	}
 
+	if trimLeadingComments(convertedQuery, e.commentSyntax()) == "" {
+		metrics.Status = "success"
+		return nil
+	}
+
 	db := e.connMgr.DB()
 	var tx *Transaction
 
@@ -656,6 +661,9 @@ func (e *sqlExecutor) executeExecQuery(ctx context.Context, qe QueryExecutor, qu
 	result, err := qe.ExecContext(ctx, query, params...)
 	if err != nil {
 		return 0, err
+	}
+	if result == nil {
+		return 0, nil
 	}
 
 	affected, err := result.RowsAffected()
