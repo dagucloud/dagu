@@ -417,11 +417,6 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 		return err
 	}
 
-	if trimLeadingComments(convertedQuery, e.commentSyntax()) == "" {
-		metrics.Status = "success"
-		return nil
-	}
-
 	db := e.connMgr.DB()
 	var tx *Transaction
 
@@ -658,12 +653,14 @@ func (e *sqlExecutor) executeSelectQuery(ctx context.Context, qe QueryExecutor, 
 
 // executeExecQuery executes a non-SELECT query (INSERT, UPDATE, DELETE, etc.).
 func (e *sqlExecutor) executeExecQuery(ctx context.Context, qe QueryExecutor, query string, params []any) (int64, error) {
+	// The SQLite driver returns no result for a query without a statement,
+	// and RowsAffected on that result panics.
+	if !hasStatement(query, e.commentSyntax()) {
+		return 0, nil
+	}
 	result, err := qe.ExecContext(ctx, query, params...)
 	if err != nil {
 		return 0, err
-	}
-	if result == nil {
-		return 0, nil
 	}
 
 	affected, err := result.RowsAffected()
@@ -708,12 +705,15 @@ type commentSyntax struct {
 	lineEndsAtCR bool
 	// nestedBlocks lets /* */ comments nest.
 	nestedBlocks bool
+	// blockNeedsClose makes a /* comment without its */ a syntax error
+	// instead of a comment to the end of the input.
+	blockNeedsClose bool
 }
 
 // postgresComments follows the PostgreSQL lexer. The zero commentSyntax
-// follows SQLite, which ends a line comment only at a newline and does not
-// nest block comments.
-var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true}
+// follows SQLite, which ends a line comment only at a newline, does not nest
+// block comments, and ends an unclosed block comment at the end of the input.
+var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true, blockNeedsClose: true}
 
 func (e *sqlExecutor) commentSyntax() commentSyntax {
 	if e.driver.Name() == "postgres" {
@@ -722,8 +722,22 @@ func (e *sqlExecutor) commentSyntax() commentSyntax {
 	return commentSyntax{}
 }
 
+// hasStatement reports whether query holds a statement, not only whitespace,
+// comments, and empty statements.
+func hasStatement(query string, syntax commentSyntax) bool {
+	for {
+		query = trimLeadingComments(query, syntax)
+		rest, empty := strings.CutPrefix(query, ";")
+		if !empty {
+			return query != ""
+		}
+		query = rest
+	}
+}
+
 // trimLeadingComments returns query without the whitespace, line comments,
-// and block comments before its first keyword.
+// and block comments before its first keyword. A block comment that the
+// dialect requires to be closed stays when it is not.
 func trimLeadingComments(query string, syntax commentSyntax) string {
 	for {
 		query = strings.TrimSpace(query)
@@ -740,6 +754,9 @@ func trimLeadingComments(query string, syntax commentSyntax) string {
 		case strings.HasPrefix(query, "/*"):
 			end := blockCommentEnd(query, syntax.nestedBlocks)
 			if end < 0 {
+				if syntax.blockNeedsClose {
+					return query
+				}
 				return ""
 			}
 			query = query[end:]
