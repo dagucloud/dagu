@@ -362,9 +362,9 @@ Events recorded before Dagu kept a step's finish time carry none.
 
 `model_usage` lists what a finished run used on models over its steps,
 handlers, and sub-runs, one entry per `provider` and `model`: its `calls`,
-`input_tokens`, `cached_input_tokens`, `cache_write_tokens`,
-`output_tokens`, and `reasoning_tokens`, each count left out when zero.
-`input_tokens` includes the cached and cache-write tokens, and
+always present, and its `input_tokens`, `cached_input_tokens`,
+`cache_write_tokens`, `output_tokens`, and `reasoning_tokens`, each left
+out when zero. `input_tokens` includes the cached and cache-write tokens, and
 `output_tokens` the reasoning tokens. `provider` names what served the calls
 as the step knows it: a model provider, a model connection's preset, or a
 coding agent's CLI. A run carries at most 20 entries, leaves out one whose
