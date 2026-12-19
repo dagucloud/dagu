@@ -250,11 +250,14 @@ func init() {
 
 func hasShellConfigured(ctx context.Context, step ir.Step) bool {
 	if config := step.ExecutorConfig.Config; len(config) > 0 {
-		if cmdutil.IsShellValueSet(config["shell"]) {
+		if rawShell, ok := config["shell"]; ok {
+			if cmdutil.IsShellValueSet(rawShell) {
+				return true
+			}
+		} else if node := nodeConnectionFor(ctx, config); node != nil && strings.TrimSpace(node.cfg.Shell) != "" {
 			return true
 		}
-		node := nodeConnectionFor(ctx, config)
-		return node != nil && node.cfg.Shell != ""
+		return step.Shell != ""
 	}
 	if cli := getSSHClientFromContext(ctx); cli != nil && cli.Shell != "" {
 		return true
