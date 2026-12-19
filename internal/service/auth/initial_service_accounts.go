@@ -59,6 +59,9 @@ func (s *Service) ProvisionInitialServiceAccounts(
 		if keys[i], err = readInitialAPIKey(entry.APIKeyFile); err != nil {
 			return fmt.Errorf("initial service account %q: api_key_file %s: %w", entry.Name, entry.APIKeyFile, err)
 		}
+		if slices.Contains(keys[:i], keys[i]) {
+			return fmt.Errorf("initial service account %q: api_key_file holds a key that another entry uses", entry.Name)
+		}
 	}
 	err := lock.Do(ctx, func(held func() error) error {
 		for i, entry := range entries {

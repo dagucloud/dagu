@@ -168,6 +168,10 @@ func TestProvisionInitialServiceAccountsRejectsInvalidEntries(t *testing.T) {
 				e.Name, e.APIKeyFile = "other", filepath.Join(t.TempDir(), "absent")
 			})}
 		},
+		"same key in two entries": func(t *testing.T) []auth.InitialServiceAccount {
+			key := newInitialKey(t)
+			return []auth.InitialServiceAccount{initialEntry(t, "one", key), initialEntry(t, "two", key)}
+		},
 		"invalid key": func(t *testing.T) []auth.InitialServiceAccount {
 			return []auth.InitialServiceAccount{initialEntry(t, "bad", "dagu_secretvalue0")}
 		},
