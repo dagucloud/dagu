@@ -180,6 +180,35 @@ func TestJQExecutor_RawOutput(t *testing.T) {
 			raw:            true,
 			expectedOutput: "13786123706.101\n",
 		},
+		// &, < and > stay literal, as jq prints them, not \u0026 and the like.
+		{
+			name:           "HTMLCharsStringWithRawFalse",
+			query:          ".url",
+			script:         `{"url": "https://example.test/?a=1&b=2"}`,
+			raw:            false,
+			expectedOutput: "\"https://example.test/?a=1&b=2\"\n",
+		},
+		{
+			name:           "HTMLCharsObjectWithRawFalse",
+			query:          ".",
+			script:         `{"tag": "<b>"}`,
+			raw:            false,
+			expectedOutput: "{\n    \"tag\": \"<b>\"\n}\n",
+		},
+		{
+			name:           "HTMLCharsObjectWithRawTrue",
+			query:          ".",
+			script:         `{"tag": "<b>"}`,
+			raw:            true,
+			expectedOutput: "{\"tag\":\"<b>\"}\n",
+		},
+		{
+			name:           "HTMLCharsArrayWithRawTrue",
+			query:          ".",
+			script:         `["https://example.test/?a=1&b=2"]`,
+			raw:            true,
+			expectedOutput: "[\"https://example.test/?a=1&b=2\"]\n",
+		},
 	}
 
 	for _, tt := range tests {
