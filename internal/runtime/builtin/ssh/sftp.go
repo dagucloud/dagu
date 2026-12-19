@@ -22,6 +22,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/pkg/sftp"
 )
@@ -67,6 +69,13 @@ func NewSFTPExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 	destination := getStringConfig(config, "destination", "")
 	if destination == "" {
 		return nil, fmt.Errorf("destination path is required for sftp step")
+	}
+
+	workDir := runtime.GetEnv(ctx).WorkingDir
+	if direction == "upload" {
+		source = workpath.Resolve(workDir, source)
+	} else {
+		destination = workpath.Resolve(workDir, destination)
 	}
 
 	return &sftpExecutor{
