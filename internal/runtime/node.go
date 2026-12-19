@@ -225,6 +225,13 @@ func (n *Node) failOnError(ctx context.Context, exitCode int) error {
 	}
 	state := n.State()
 	stdout, stderr := n.outputs.StdoutFile(), n.outputs.StderrFile()
+	// A step whose logs stream to a coordinator keeps no local log to read.
+	// Failing is safer than passing a step that may have matched.
+	for _, logFile := range []string{stdout, stderr} {
+		if _, err := os.Stat(logFile); err != nil {
+			return fmt.Errorf("%w: fail_on.output needs the step's local log: %w", errFailOn, err)
+		}
+	}
 	ok, err := n.logContainsPatternFrom(ctx, failOn.Output, stdout, state.StdoutStart)
 	if err == nil && !ok && stderr != stdout {
 		ok, err = n.logContainsPatternFrom(ctx, failOn.Output, stderr, state.StderrStart)

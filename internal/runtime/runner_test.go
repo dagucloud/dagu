@@ -997,6 +997,65 @@ func TestRunner(t *testing.T) {
 			})
 		}
 	})
+	t.Run("FailOnReportedWaiting", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		// A dag.run child that waits for approval has no result yet, so
+		// fail_on does not fail its step.
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(registerReportedStatusExecutor(t, ir.NodeWaiting)),
+				withFailOn(ir.FailOn{ExitCode: []int{0}}),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Waiting)
+
+		result.assertNodeStatus(t, "1", ir.NodeWaiting)
+	})
+	t.Run("FailOnOutputCaptureError", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		// The output variable overflows max_output_size after fail_on matched.
+		// The retry still sees the fail_on failure and its exit code 0.
+		plan := r.newPlan(t,
+			newStep("1",
+				withScript(test.ForOS(
+					"echo FATAL; for i in $(seq 1 40); do echo xxxxxxxx; done",
+					"Write-Output FATAL; 1..40 | ForEach-Object { Write-Output xxxxxxxx }",
+				)),
+				func(step *ir.Step) { step.Output = "RESULT" },
+				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+				withRetryPolicy(1, 0),
+				func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{0} },
+			),
+		)
+		plan.maxOutputSize = 64
+
+		result := plan.assertRun(t, ir.Failed)
+
+		require.Equal(t, 1, result.nodeByName(t, "1").State().RetryCount)
+	})
+	t.Run("FailOnStreamedLogs", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		// Logs streamed to a coordinator leave no local log to match, so the
+		// step fails instead of passing unchecked.
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand("echo all good"),
+				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+			),
+		)
+		plan.contextOpts = []runtime.ContextOption{runtime.WithLogWriterFactory(&closeTrackingLogWriterFactory{})}
+
+		result := plan.assertRun(t, ir.Failed)
+
+		require.ErrorContains(t, result.nodeByName(t, "1").State().Error, "needs the step's local log")
+	})
 	t.Run("Cancel", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)

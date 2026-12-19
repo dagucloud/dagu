@@ -478,12 +478,14 @@ type planHelper struct {
 	handlerOn ir.HandlerOn
 	// contextOpts are applied to the run context.
 	contextOpts []runtime.ContextOption
+	// maxOutputSize is the max output size of the DAG the run context carries.
+	maxOutputSize int
 }
 
 func (ph planHelper) assertRun(t *testing.T, expectedStatus ir.Status) runResult {
 	t.Helper()
 
-	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn}
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn, MaxOutputSize: ph.maxOutputSize}
 	logFilename := fmt.Sprintf("%s_%s.log", dag.Name, ph.cfg.DAGRunID)
 	logFilePath := path.Join(ph.cfg.LogDir, logFilename)
 

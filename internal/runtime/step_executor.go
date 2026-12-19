@@ -173,7 +173,9 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
 	matchedFailOn := false
-	if err == nil {
+	// A step whose executor reports it is still waiting, as dag.run does for a
+	// child waiting on approval, has no final result for fail_on to judge.
+	if err == nil && !reportsWaiting(cmd) {
 		err = node.failOnError(ctx, exitCode)
 		matchedFailOn = err != nil
 	}
@@ -190,6 +192,10 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 			// An unsettled step is not retried.
 			return errors.Join(err, outputErr)
 		}
+		if matchedFailOn {
+			// The retry decision still sees the fail_on failure.
+			return errors.Join(err, outputErr)
+		}
 		return outputErr
 	}
 
@@ -203,6 +209,16 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return execErr
 	}
 	return statusErr
+}
+
+// reportsWaiting reports whether cmd reports its node as waiting.
+func reportsWaiting(cmd executor.Executor) bool {
+	determiner, ok := cmd.(executor.NodeStatusDeterminer)
+	if !ok {
+		return false
+	}
+	status, err := determiner.DetermineNodeStatus()
+	return err == nil && status == ir.NodeWaiting
 }
 
 // captureStepOutputs publishes the step's named outputs once its executor has
