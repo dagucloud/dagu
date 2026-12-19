@@ -510,6 +510,7 @@ func TestDismissBackfill(t *testing.T) {
 	resp, err := dismiss(operator, id)
 	require.NoError(t, err)
 	require.IsType(t, api.DismissBackfill409JSONResponse{}, resp)
+	assert.Equal(t, api.ErrorCodeConflict, resp.(api.DismissBackfill409JSONResponse).Code)
 
 	require.NoError(t, store.Append(ctx, id, backfill.Progress{Slot: slot, Kind: backfill.ProgressFailed, At: slot}))
 	require.NoError(t, store.End(ctx, id, backfill.StatusFailed, slot))

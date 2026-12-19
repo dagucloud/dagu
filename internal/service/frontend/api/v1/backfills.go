@@ -370,28 +370,19 @@ func (a *API) ListBackfillSlots(ctx context.Context, request api.ListBackfillSlo
 }
 
 func (a *API) DismissBackfill(ctx context.Context, request api.DismissBackfillRequestObject) (api.DismissBackfillResponseObject, error) {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
 	store, err := a.requireBackfillStore()
 	if err != nil {
 		return nil, err
 	}
-	record, err := store.Get(ctx, request.BackfillId)
-	if errors.Is(err, backfill.ErrNotFound) {
-		return nil, backfillNotFound(request.BackfillId)
-	}
-	if err != nil {
-		return nil, err
-	}
-	workspace := backfillWorkspace(record)
-	if err := a.requireWorkspaceVisible(ctx, workspace); err != nil {
-		return nil, err
-	}
-	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
-		return nil, err
-	}
-	if err := a.requireExecuteForWorkspace(ctx, workspace); err != nil {
+	if err := a.requireBackfillExecute(ctx, store, request.BackfillId); err != nil {
 		return nil, err
 	}
 	record, changed, err := a.backfillService(store).Dismiss(ctx, request.BackfillId, triggerActorFromContext(ctx))
+	// A dismissal stays recorded when a later step fails, so it is audited
+	// before the error is answered.
 	if changed {
 		a.logAudit(ctx, audit.CategoryDAG, "backfill_dismiss", map[string]any{
 			"dag_name":    record.DAGName,
@@ -402,7 +393,7 @@ func (a *API) DismissBackfill(ctx context.Context, request api.DismissBackfillRe
 	case errors.Is(err, backfill.ErrNotFound):
 		return nil, backfillNotFound(request.BackfillId)
 	case errors.Is(err, backfill.ErrOpen):
-		return api.DismissBackfill409JSONResponse{Code: api.ErrorCodeBadRequest, Message: err.Error()}, nil
+		return api.DismissBackfill409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
 	case err != nil:
 		return nil, err
 	}
