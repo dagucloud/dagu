@@ -80,6 +80,15 @@ func (oc *OutputCoordinator) StdoutFile() string {
 	return oc.stdoutFileName
 }
 
+// StderrFile returns the stderr log path, which is the stdout log path when
+// the two are merged.
+func (oc *OutputCoordinator) StderrFile() string {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+
+	return oc.stderrFileName
+}
+
 func (oc *OutputCoordinator) lock() {
 	oc.mu.Lock()
 }

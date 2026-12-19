@@ -933,6 +933,70 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
 		require.Equal(t, 1, result.nodeByName(t, "1").State().RetryCount)
 	})
+	t.Run("FailOnOutputStderr", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand(test.JoinShellCommands(test.Stderr("FATAL"), "exit 0")),
+				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		require.ErrorContains(t, result.nodeByName(t, "1").State().Error, "fail_on.output")
+	})
+	t.Run("FailOnReportedStatus", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		// An executor that reports success, as dag.run does, does not undo
+		// the failure.
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(registerReportedStatusExecutor(t, ir.NodeSucceeded)),
+				withFailOn(ir.FailOn{ExitCode: []int{0}}),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+	})
+	t.Run("FailOnRetryExitCodes", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name      string
+			exitCodes []int
+			retries   int
+		}{
+			{name: "Unfiltered", retries: 1},
+			{name: "ListsZero", exitCodes: []int{0}, retries: 1},
+			{name: "OmitsZero", exitCodes: []int{1}, retries: 0},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
+
+				plan := r.newPlan(t,
+					newStep("1",
+						withCommand("true"),
+						withFailOn(ir.FailOn{ExitCode: []int{0}}),
+						withRetryPolicy(1, 0),
+						func(step *ir.Step) { step.RetryPolicy.ExitCodes = tc.exitCodes },
+					),
+				)
+
+				result := plan.assertRun(t, ir.Failed)
+
+				require.Equal(t, tc.retries, result.nodeByName(t, "1").State().RetryCount)
+			})
+		}
+	})
 	t.Run("Cancel", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)

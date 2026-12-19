@@ -2149,6 +2149,13 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	}
 
 	shouldRetry = node.retryPolicy.ShouldRetry(exitCode)
+	// A step failed by fail_on keeps the exit code its command returned, often
+	// 0. It retries under a policy without exit codes, and under one that
+	// lists its own code.
+	if errors.Is(execErr, errFailOn) {
+		code := node.State().ExitCode
+		shouldRetry = len(node.retryPolicy.ExitCodes) == 0 || slices.Contains(node.retryPolicy.ExitCodes, code)
+	}
 	// An agent attempt that ended auth_required is never retried: a new
 	// attempt with the same credential cannot succeed (Spec 091).
 	if agentErr, ok := executor.AsAgentError(execErr); ok && agentErr.Kind == ir.AgentKindAuthRequired {

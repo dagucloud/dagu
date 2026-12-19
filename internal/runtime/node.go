@@ -205,24 +205,35 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 	return n.cacheContinueOnDecision(false)
 }
 
+// errFailOn marks the error of a step whose command succeeded but matched
+// fail_on.
+var errFailOn = errors.New("step failed")
+
 // failOnError returns the error that fails the step when its command
 // succeeded with exitCode but matched fail_on, or nil. It reads only the
-// current attempt's output.
+// current attempt's stdout and stderr.
 func (n *Node) failOnError(ctx context.Context, exitCode int) error {
 	failOn := n.Step().FailOn
 	if slices.Contains(failOn.ExitCode, exitCode) {
-		return fmt.Errorf("step failed: exit code %d matched fail_on.exit_code", exitCode)
+		return fmt.Errorf("%w: exit code %d matched fail_on.exit_code", errFailOn, exitCode)
 	}
 	if len(failOn.Output) == 0 {
 		return nil
 	}
-	_ = n.outputs.flushWriters()
-	ok, err := n.logContainsPatternFrom(ctx, failOn.Output, n.State().StdoutStart)
+	if err := n.outputs.flushWriters(); err != nil {
+		return fmt.Errorf("failed to flush step output before checking fail_on.output: %w", err)
+	}
+	state := n.State()
+	stdout, stderr := n.outputs.StdoutFile(), n.outputs.StderrFile()
+	ok, err := n.logContainsPatternFrom(ctx, failOn.Output, stdout, state.StdoutStart)
+	if err == nil && !ok && stderr != stdout {
+		ok, err = n.logContainsPatternFrom(ctx, failOn.Output, stderr, state.StderrStart)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to check fail_on.output: %w", err)
 	}
 	if ok {
-		return errors.New("step failed: output matched fail_on.output")
+		return fmt.Errorf("%w: output matched fail_on.output", errFailOn)
 	}
 	return nil
 }
@@ -1525,18 +1536,16 @@ func (n *Node) Teardown() error {
 // Returns false if no log file exists or no pattern is found.
 // Returns error if there are issues reading the file or invalid regex pattern.
 func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool, error) {
-	return n.logContainsPatternFrom(ctx, patterns, 0)
+	return n.logContainsPatternFrom(ctx, patterns, n.outputs.StdoutFile(), 0)
 }
 
-// logContainsPatternFrom is LogContainsPattern for the part of the log that
-// starts at offset.
-func (n *Node) logContainsPatternFrom(ctx context.Context, patterns []string, offset int64) (bool, error) {
+// logContainsPatternFrom is LogContainsPattern for the part of the log file
+// logFilename that starts at offset.
+func (n *Node) logContainsPatternFrom(ctx context.Context, patterns []string, logFilename string, offset int64) (bool, error) {
 	if len(patterns) == 0 {
 		return false, nil
 	}
 
-	// Get the log filename and check if it exists
-	logFilename := n.outputs.StdoutFile()
 	if logFilename == "" {
 		return false, nil
 	}
