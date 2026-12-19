@@ -4,8 +4,10 @@
 package file
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -533,4 +536,49 @@ func defaultSettings(t *testing.T, cfg *config.Config, server *persisfile.Server
 	settings, err := persisfile.NewProjectSettings(cfg, server, project.DefaultName)
 	require.NoError(t, err)
 	return settings
+}
+
+// Servers that start together each provision the configured accounts once,
+// and each accepts every key, including ones another server stored.
+func TestNewBuiltinAuthProvisionsInitialServiceAccounts(t *testing.T) {
+	t.Parallel()
+	cfg := storesTestConfig(t.TempDir(), config.InitialAdmin{})
+	var keys []string
+	for _, name := range []string{"orqlet-a2a", "orqlet-mcp"} {
+		raw := make([]byte, 32)
+		_, err := rand.Read(raw)
+		require.NoError(t, err)
+		key := "dagu_" + stringutil.Base58Encode(raw)
+		keys = append(keys, key)
+		cfg.Server.Auth.Builtin.InitialServiceAccounts = append(cfg.Server.Auth.Builtin.InitialServiceAccounts, config.InitialServiceAccount{
+			Name:            name,
+			Role:            authmodel.RoleOperator,
+			WorkspaceAccess: authmodel.AllWorkspaceAccess(),
+			AllowedSurfaces: []authmodel.APIKeySurface{authmodel.APIKeySurfaceA2A},
+			APIKey:          key,
+		})
+	}
+
+	results := make([]builtinAuth, 3)
+	errs := make([]error, len(results))
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Go(func() { results[i], errs[i] = newTestBuiltinAuth(t, cfg) })
+	}
+	wg.Wait()
+
+	for i, result := range results {
+		require.NoError(t, errs[i])
+		for _, key := range keys {
+			got, err := result.service.ValidateAPIKey(t.Context(), key)
+			require.NoError(t, err)
+			assert.Equal(t, authmodel.RoleOperator, got.Role)
+		}
+	}
+	accounts, err := results[0].service.ListServiceAccounts(t.Context())
+	require.NoError(t, err)
+	require.Len(t, accounts, 2)
+	for _, account := range accounts {
+		assert.Len(t, account.Keys, 1)
+	}
 }

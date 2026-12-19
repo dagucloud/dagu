@@ -1045,6 +1045,22 @@ OIDC variables: `DAGU_AUTH_OIDC_CLIENT_ID`, `DAGU_AUTH_OIDC_CLIENT_SECRET`, `DAG
 
 The auth, remote node, Git sync and Vault secrets can also be read from files, such as mounted Kubernetes or Docker secrets. Each of those secret keys has a `_file` key, and each of those secret variables a `_FILE` variable, that names the file: `DAGU_AUTH_BASIC_PASSWORD_FILE`, `DAGU_AUTH_TOKEN_SECRET_FILE`, `DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD_FILE`, `DAGU_AUTH_OIDC_CLIENT_SECRET_FILE`, `DAGU_GITSYNC_AUTH_TOKEN_FILE`, `DAGU_GITSYNC_AUTH_SSH_PASSPHRASE_FILE`, and `DAGU_SECRETS_VAULT_TOKEN_FILE`; `remote_nodes` entries take `basic_auth_password_file` and `auth_token_file`. Dagu reads the file at startup, not when it uses the secret, and removes the trailing line ends. Setting a non-empty secret and its `_file` form together, or naming a file that cannot be read or is empty, stops the startup. `tunnel.tailscale.auth_key` and `license.key` have no `_file` form.
 
+Service accounts with a first API key can be created on startup from mounted secret files, without an administrative login. This has no environment variable form; set it in the configuration file:
+
+```yaml
+auth:
+  builtin:
+    initial_service_accounts:
+      - name: orqlet-a2a
+        role: operator
+        workspace_access:
+          all: true
+        allowed_surfaces: [a2a]
+        api_key_file: /run/secrets/orqlet_a2a_key
+```
+
+Each file holds one complete key, `dagu_` followed by the Bitcoin base58 of 32 random bytes, and is read like the secret files above. Dagu creates each account that does not exist, ignoring case in the name, with a key of the same name. An account that exists is left as it is, and a key that an entry stored is recognized by its value, so renaming its account changes nothing. An invalid entry, or a name or key already in use elsewhere, stops the startup; entries created before it stay. Changing the file does not rotate the key; use the UI or API for that. A key is recognized only while it is stored: revoking a key deletes it, so if its account was renamed and its key revoked, or the account was deleted, the next start creates the entry's account and key again. Disabling the account is safe. Remove an entry from the configuration before revoking its key under a new account name or deleting its account. A server that is already running accepts a key that another server provisions only after it restarts.
+
 ### Scheduler
 
 | Variable | Default | Description |

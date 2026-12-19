@@ -743,9 +743,11 @@ func generateAPIKey(bcryptCost int) (*apiKeyParts, error) {
 		return nil, fmt.Errorf("failed to generate random bytes: %w", err)
 	}
 
-	encoded := stringutil.Base58Encode(randomBytes)
-	fullKey := apiKeyPrefix + encoded
+	return hashAPIKey(apiKeyPrefix+stringutil.Base58Encode(randomBytes), bcryptCost)
+}
 
+// hashAPIKey returns the stored parts of fullKey.
+func hashAPIKey(fullKey string, bcryptCost int) (*apiKeyParts, error) {
 	// Store first N characters as prefix for identification
 	var keyPrefix string
 	if len(fullKey) >= apiKeyPrefixLength {
@@ -1010,15 +1012,8 @@ func (s *Service) validateLegacyAPIKey(ctx context.Context, keySecret, digest st
 		return nil, fmt.Errorf("failed to list legacy API keys: %w", err)
 	}
 
-	candidatePrefix := keySecret
-	if len(candidatePrefix) > apiKeyPrefixLength {
-		candidatePrefix = candidatePrefix[:apiKeyPrefixLength]
-	}
 	for _, key := range keys {
-		if key.KeyDigest != "" || key.KeyPrefix != candidatePrefix {
-			continue
-		}
-		if err := bcrypt.CompareHashAndPassword([]byte(key.KeyHash), []byte(keySecret)); err != nil {
+		if !matchesLegacyAPIKey(key, keySecret) {
 			continue
 		}
 
@@ -1031,6 +1026,13 @@ func (s *Service) validateLegacyAPIKey(ctx context.Context, keySecret, digest st
 	}
 
 	return nil, ErrInvalidAPIKey
+}
+
+// matchesLegacyAPIKey reports whether key, stored without a digest, is
+// fullKey.
+func matchesLegacyAPIKey(key *auth.APIKey, fullKey string) bool {
+	return key.KeyDigest == "" && key.KeyPrefix == fullKey[:min(len(fullKey), apiKeyPrefixLength)] &&
+		bcrypt.CompareHashAndPassword([]byte(key.KeyHash), []byte(fullKey)) == nil
 }
 
 // finishAPIKeyValidation checks the expiry and the owner of a found key. A

@@ -33,39 +33,47 @@ type APIKeyStore struct {
 
 // NewAPIKeyStore creates a APIKeyStore backed by col.
 func NewAPIKeyStore(col persis.Collection) (*APIKeyStore, error) {
-	s := &APIKeyStore{
-		col:      col,
-		byName:   make(map[string]string),
-		byDigest: make(map[string]string),
-	}
+	s := &APIKeyStore{col: col}
 	if err := s.rebuildIndex(context.Background()); err != nil {
 		return nil, fmt.Errorf("apikey store: build index: %w", err)
 	}
 	return s, nil
 }
 
+// rebuildIndex replaces the indexes with ones built from the stored keys. It
+// holds mu throughout, so that no write between the read and the swap is lost,
+// and keeps the old indexes on error.
 func (s *APIKeyStore) rebuildIndex(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	recs, err := listAll(ctx, s.col, persis.ListQuery{})
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	byName := make(map[string]string, len(recs))
+	byDigest := make(map[string]string, len(recs))
 	for _, rec := range recs {
 		var stored auth.APIKeyForStorage
 		if err := persis.Decode(rec, &stored); err != nil {
 			continue
 		}
-		s.byName[stored.Name] = stored.ID
+		byName[stored.Name] = stored.ID
 		if stored.KeyDigest == "" {
 			continue
 		}
-		if id, exists := s.byDigest[stored.KeyDigest]; exists && id != stored.ID {
+		if id, exists := byDigest[stored.KeyDigest]; exists && id != stored.ID {
 			return fmt.Errorf("duplicate API key digest for %q and %q", id, stored.ID)
 		}
-		s.byDigest[stored.KeyDigest] = stored.ID
+		byDigest[stored.KeyDigest] = stored.ID
 	}
+	s.byName, s.byDigest = byName, byDigest
 	return nil
+}
+
+// Reindex rebuilds the indexes from the stored keys, so that keys another
+// process stored or removed since the store was opened apply here.
+func (s *APIKeyStore) Reindex(ctx context.Context) error {
+	return s.rebuildIndex(ctx)
 }
 
 // Create stores a new API key.

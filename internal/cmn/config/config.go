@@ -554,8 +554,9 @@ type AuthBasic struct {
 
 // AuthBuiltin represents builtin authentication with RBAC.
 type AuthBuiltin struct {
-	Token        TokenConfig
-	InitialAdmin InitialAdmin
+	Token                  TokenConfig
+	InitialAdmin           InitialAdmin
+	InitialServiceAccounts []InitialServiceAccount
 }
 
 const maxBuiltinAuthTokenTTL = 365 * 24 * time.Hour
@@ -576,6 +577,17 @@ type InitialAdmin struct {
 // IsConfigured returns true when both username and password are set.
 func (ia InitialAdmin) IsConfigured() bool {
 	return ia.Username != "" && ia.Password != ""
+}
+
+// InitialServiceAccount is a service account that builtin auth creates at
+// startup when missing, with APIKey as its first API key.
+type InitialServiceAccount struct {
+	Name            string
+	Role            auth.Role
+	WorkspaceAccess *auth.WorkspaceAccess
+	AllowedSurfaces []auth.APIKeySurface
+	// APIKey is the content of api_key_file.
+	APIKey string
 }
 
 // AuthOIDC represents OIDC authentication configuration.
@@ -1426,6 +1438,11 @@ func (c *Config) validateBuiltinAuth() error {
 	ia := c.Server.Auth.Builtin.InitialAdmin
 	if (ia.Username == "") != (ia.Password == "") {
 		return fmt.Errorf("auth.builtin.initial_admin requires both username and password to be set, or neither")
+	}
+	for i, account := range c.Server.Auth.Builtin.InitialServiceAccounts {
+		if account.APIKey == "" {
+			return fmt.Errorf("auth.builtin.initial_service_accounts[%d].api_key_file is required", i)
+		}
 	}
 	if err := validateOIDCMappings(c.Server.Auth.OIDC.RoleMapping, c.ProjectsEnabled); err != nil {
 		return err

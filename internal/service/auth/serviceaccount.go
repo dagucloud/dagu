@@ -300,6 +300,15 @@ type CreateServiceAccountKeyInput struct {
 func (s *Service) CreateServiceAccountKey(
 	ctx context.Context, accountID string, input CreateServiceAccountKeyInput, creatorID string,
 ) (*CreateAPIKeyResult, error) {
+	return s.createServiceAccountKey(ctx, accountID, input, creatorID, generateAPIKey)
+}
+
+// createServiceAccountKey is CreateServiceAccountKey with the secret that
+// newKey returns for the bcrypt cost.
+func (s *Service) createServiceAccountKey(
+	ctx context.Context, accountID string, input CreateServiceAccountKeyInput, creatorID string,
+	newKey func(bcryptCost int) (*apiKeyParts, error),
+) (*CreateAPIKeyResult, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
 	}
@@ -318,7 +327,7 @@ func (s *Service) CreateServiceAccountKey(
 	}
 	// The secret is hashed before the account is held, so a slow hash does
 	// not hold back other writes of the account.
-	keyParts, err := generateAPIKey(s.config.BcryptCost)
+	keyParts, err := newKey(s.config.BcryptCost)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate API key: %w", err)
 	}
