@@ -65,6 +65,21 @@ func TestFailOnValue_UnmarshalYAML(t *testing.T) {
 			wantErr: "fail_on.exit_code",
 		},
 		{
+			name:    "FractionalExitCode",
+			input:   "exit_code: 0.5",
+			wantErr: "fail_on.exit_code: expected an integer",
+		},
+		{
+			name:    "FractionalExitCodeInArray",
+			input:   "exit_code: [0, 1.5]",
+			wantErr: "fail_on.exit_code: expected an integer",
+		},
+		{
+			name:         "WholeFloatExitCode",
+			input:        "exit_code: 1.0",
+			wantExitCode: []int{1},
+		},
+		{
 			name:    "InvalidOutput",
 			input:   "output: [1]",
 			wantErr: "fail_on.output",

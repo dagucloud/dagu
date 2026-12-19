@@ -5,6 +5,7 @@ package types
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/goccy/go-yaml"
 )
@@ -51,6 +52,9 @@ func (f *FailOnValue) parseMap(m map[string]any) error {
 	for key, v := range m {
 		switch key {
 		case "exit_code":
+			if err := rejectFractionalExitCodes(v); err != nil {
+				return fmt.Errorf("fail_on.exit_code: %w", err)
+			}
 			codes, err := parseIntArray(v)
 			if err != nil {
 				return fmt.Errorf("fail_on.exit_code: %w", err)
@@ -64,6 +68,21 @@ func (f *FailOnValue) parseMap(m map[string]any) error {
 			f.output = outputs
 		default:
 			return fmt.Errorf("fail_on: unknown key %q", key)
+		}
+	}
+	return nil
+}
+
+// rejectFractionalExitCodes returns an error for a number with a fraction,
+// which parseIntArray would truncate to a different exit code.
+func rejectFractionalExitCodes(v any) error {
+	items, ok := v.([]any)
+	if !ok {
+		items = []any{v}
+	}
+	for _, item := range items {
+		if f, ok := item.(float64); ok && f != math.Trunc(f) {
+			return fmt.Errorf("expected an integer, got %v", f)
 		}
 	}
 	return nil
