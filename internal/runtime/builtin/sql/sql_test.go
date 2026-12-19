@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
@@ -2537,23 +2538,13 @@ func TestSQLiteExecutor_StreamingOutput(t *testing.T) {
 func TestSQLiteExecutor_StreamingOutputPreservedOnError(t *testing.T) {
 	t.Parallel()
 
-	failingScript := `
-		CREATE TABLE items (id INTEGER PRIMARY KEY, payload TEXT);
-		INSERT INTO items (id, payload) VALUES (1, '{"ok":true}'), (2, 'not-json');
-		SELECT id, json(payload) FROM items ORDER BY id;
-	`
-
-	t.Run("PreservesExistingOutputFile", func(t *testing.T) {
-		t.Parallel()
+	// Row 2 fails json() after row 1 has already been written to the temp file.
+	runFailingQuery := func(t *testing.T, outputFile string) {
+		t.Helper()
 
 		ctx := context.Background()
-		tmpDir := t.TempDir()
-		outputFile := filepath.Join(tmpDir, "output.jsonl")
-		const previous = "{\"previous\":true}\n"
-		require.NoError(t, os.WriteFile(outputFile, []byte(previous), 0o600))
-
 		step := ir.Step{
-			Name: "test-streaming-error-existing",
+			Name: "test-streaming-error",
 			ExecutorConfig: ir.ExecutorConfig{
 				Type: "sqlite",
 				Config: map[string]any{
@@ -2563,7 +2554,11 @@ func TestSQLiteExecutor_StreamingOutputPreservedOnError(t *testing.T) {
 					"output_format": "jsonl",
 				},
 			},
-			Script: failingScript,
+			Script: `
+				CREATE TABLE items (id INTEGER PRIMARY KEY, payload TEXT);
+				INSERT INTO items (id, payload) VALUES (1, '{"ok":true}'), (2, 'not-json');
+				SELECT id, json(payload) FROM items ORDER BY id;
+			`,
 		}
 
 		exec, err := newSQLiteExecutor(t, ctx, step)
@@ -2572,50 +2567,35 @@ func TestSQLiteExecutor_StreamingOutputPreservedOnError(t *testing.T) {
 		var stdout bytes.Buffer
 		exec.SetStdout(&stdout)
 
-		err = exec.Run(ctx)
-		require.Error(t, err)
+		require.Error(t, exec.Run(ctx))
 
-		content, readErr := os.ReadFile(outputFile)
-		require.NoError(t, readErr)
-		assert.Equal(t, previous, string(content))
 		_, statErr := os.Stat(outputFile + ".tmp")
 		assert.ErrorIs(t, statErr, os.ErrNotExist)
+	}
+
+	t.Run("PreservesExistingOutputFile", func(t *testing.T) {
+		t.Parallel()
+
+		outputFile := filepath.Join(t.TempDir(), "output.jsonl")
+		const previous = "{\"previous\":true}\n"
+		require.NoError(t, os.WriteFile(outputFile, []byte(previous), 0o600))
+
+		runFailingQuery(t, outputFile)
+
+		content, err := fileutil.ReadFile(outputFile)
+		require.NoError(t, err)
+		assert.Equal(t, previous, string(content))
 	})
 
 	t.Run("DoesNotCreateMissingOutputFile", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := context.Background()
-		tmpDir := t.TempDir()
-		outputFile := filepath.Join(tmpDir, "missing.jsonl")
+		outputFile := filepath.Join(t.TempDir(), "missing.jsonl")
 
-		step := ir.Step{
-			Name: "test-streaming-error-missing",
-			ExecutorConfig: ir.ExecutorConfig{
-				Type: "sqlite",
-				Config: map[string]any{
-					"dsn":           ":memory:",
-					"streaming":     true,
-					"output_file":   outputFile,
-					"output_format": "jsonl",
-				},
-			},
-			Script: failingScript,
-		}
+		runFailingQuery(t, outputFile)
 
-		exec, err := newSQLiteExecutor(t, ctx, step)
-		require.NoError(t, err)
-
-		var stdout bytes.Buffer
-		exec.SetStdout(&stdout)
-
-		err = exec.Run(ctx)
-		require.Error(t, err)
-
-		_, statErr := os.Stat(outputFile)
-		assert.ErrorIs(t, statErr, os.ErrNotExist)
-		_, tmpStatErr := os.Stat(outputFile + ".tmp")
-		assert.ErrorIs(t, tmpStatErr, os.ErrNotExist)
+		_, err := os.Stat(outputFile)
+		assert.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
 
