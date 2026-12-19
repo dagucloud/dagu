@@ -185,6 +185,7 @@ func jsonEqual(a, b string) bool {
 }
 
 func TestSyncMap_VariablesInvalidationAndIsolation(t *testing.T) {
+	t.Parallel()
 	m := &collections.SyncMap{}
 	m.Store("a", "A=1")
 	m.Store("b", "B=2")
@@ -252,6 +253,7 @@ func TestSyncMap_VariablesInvalidationAndIsolation(t *testing.T) {
 }
 
 func TestSyncMap_ConcurrentStoreDeleteAndVariables(t *testing.T) {
+	t.Parallel()
 	m := &collections.SyncMap{}
 	var wg sync.WaitGroup
 	for g := range 4 {
