@@ -462,7 +462,7 @@ func newScheduler(
 	// Resolve IsSuspended once at construction time.
 	eventCh := er.Events()
 	isSuspended := newSuspensionChecker(pauseStore, dagRepository.IsSuspended)
-	isDisabled := newDisabledChecker(sc.dagLoadOptions(cfg.Paths.CalendarsDir))
+	isDisabled := newDisabledChecker(sc.dagLoadOptions())
 	processor := NewQueueProcessor(
 		queueStore,
 		dagRunRepository,

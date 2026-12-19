@@ -232,6 +232,7 @@ func TestBackfillDAGState(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = dir
 	cfg.Paths.BaseConfig = filepath.Join(dir, "base.yaml")
+	cfg.Paths.CalendarsDir = filepath.Join(dir, "calendars")
 	s := &Scheduler{config: cfg, scope: configScope(cfg)}
 	record := &backfill.Record{DAGName: "etl", DAGFile: filepath.Join(dir, "etl.yaml")}
 	write := func(path, content string) {
@@ -251,6 +252,10 @@ func TestBackfillDAGState(t *testing.T) {
 
 	write(record.DAGFile, "name: etl\ndisabled: true\n"+steps)
 	expect(backfill.DAGDisabled, "the file disables the DAG")
+
+	// The state reads no calendar, so one that does not load hides nothing.
+	write(record.DAGFile, "name: etl\ndisabled: true\ncalendar: gone\nschedule: \"0 9 * * *\"\n"+steps)
+	expect(backfill.DAGDisabled, "a calendar that does not load")
 
 	write(cfg.Paths.BaseConfig, "disabled: true\n")
 	write(record.DAGFile, "name: etl\n"+steps)

@@ -93,13 +93,13 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 }
 
 // dagLoadOptions load a DAG file of sc's project with the project's base
-// configs.
-func (sc scope) dagLoadOptions(calendarsDir string) []spec.LoadOption {
+// configs. They bind no calendar, so a calendar file that does not load fails
+// only the loads that add one.
+func (sc scope) dagLoadOptions() []spec.LoadOption {
 	opts := []spec.LoadOption{
 		spec.WithoutEval(),
 		spec.WithDAGsDir(sc.dagsDir),
 		spec.WithWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
-		spec.WithCalendarsDir(calendarsDir),
 	}
 	if sc.baseConfig != "" {
 		opts = append(opts, spec.WithBaseConfig(sc.baseConfig))
