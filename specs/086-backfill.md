@@ -149,10 +149,10 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   window as they are at submit, and prints its 8-character ID.
 - Each open backfill also has a summary: its slot count and how many of its
   slots ended and failed, which the dispatcher updates as runs end. A
-  backfill that ends failed keeps its summary until every slot it failed has
-  succeeded since, which the scheduler checks once a minute, or its DAG is
-  gone. Other ends remove it. A list of every DAG reads these summaries, not
-  the backfills' records or progress.
+  failed backfill keeps its summary until someone dismisses its notice,
+  every failed slot succeeds, or its DAG is gone. The scheduler periodically
+  clears stale summaries. Other outcomes remove the summary immediately.
+  The DAG list reads only these summaries.
 - A submit with the same range and options as an open backfill of the DAG
   starts nothing and names that backfill. A submit that selects no slot
   creates no backfill.
@@ -246,8 +246,8 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   `dagu status`, and the scheduler. A DAG whose only runs are backfill runs
   shows the newest of them.
 - A DAG's latest backfill is its newest open backfill. Without one, it is
-  the DAG's newest backfill that ended `failed`, while a slot that backfill
-  failed has not succeeded since. `GET /api/v1/dags/{fileName}` returns it
+  the DAG's newest undismissed backfill that ended `failed` and has a failed
+  slot that has not succeeded since. `GET /api/v1/dags/{fileName}` returns it
   as `latestBackfill`. `dagu status <DAG>` without `--run-id` prints it
   after the latest run, except in a remote context.
 - `GET /api/v1/dags` gives each DAG the backfill it mentions as `backfill`:
@@ -255,6 +255,15 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   keeps its summary, with its slot count and how many slots ended and
   failed. The list reads the summaries once per request, whatever the
   number of DAGs.
+- `POST /api/v1/backfills/{id}/dismissal` hides a failed backfill from
+  `latestBackfill` and `GET /api/v1/dags` for everyone. An older unresolved,
+  undismissed failure can then appear. Backfill history keeps the failed status.
+  The server returns 404 for missing backfills or hidden workspaces and 403
+  unless `run_dags` and workspace execute permission are granted. An open
+  backfill returns 409. Closed backfills return 204. Only a new dismissal
+  records the time and actor and emits the DAG audit event `backfill_dismiss`
+  with `dag_name` and `backfill_id`. Resume or retry clears the dismissal
+  when it reopens the backfill, so another failure appears again.
 - A DAG reads its slot when it declares `dates`, refers in its definition
   or base config to `${context.run.scheduled_at}`, `interval_start`,
   `interval_end`, `next_scheduled_at`, or `${dates.*}`, or calls a sub-DAG,

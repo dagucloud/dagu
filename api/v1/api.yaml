@@ -2728,6 +2728,45 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /backfills/{backfillId}/dismissal:
+    post:
+      summary: "Dismiss a failed backfill notice"
+      description: "Hides the failed backfill notice for all users until the backfill reopens."
+      operationId: "dismissBackfill"
+      tags:
+        - "backfills"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/BackfillId"
+      responses:
+        "204":
+          description: "The backfill notice was dismissed"
+        "403":
+          description: "The user may not execute the DAG"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Backfill not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The backfill is still open"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /backfills/{backfillId}/resume:
     post:
       summary: "Resume a backfill"

@@ -369,6 +369,46 @@ func (a *API) ListBackfillSlots(ctx context.Context, request api.ListBackfillSlo
 	return api.ListBackfillSlots200JSONResponse{Slots: slots, Total: len(matching)}, nil
 }
 
+func (a *API) DismissBackfill(ctx context.Context, request api.DismissBackfillRequestObject) (api.DismissBackfillResponseObject, error) {
+	store, err := a.requireBackfillStore()
+	if err != nil {
+		return nil, err
+	}
+	record, err := store.Get(ctx, request.BackfillId)
+	if errors.Is(err, backfill.ErrNotFound) {
+		return nil, backfillNotFound(request.BackfillId)
+	}
+	if err != nil {
+		return nil, err
+	}
+	workspace := backfillWorkspace(record)
+	if err := a.requireWorkspaceVisible(ctx, workspace); err != nil {
+		return nil, err
+	}
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	if err := a.requireExecuteForWorkspace(ctx, workspace); err != nil {
+		return nil, err
+	}
+	record, changed, err := a.backfillService(store).Dismiss(ctx, request.BackfillId, triggerActorFromContext(ctx))
+	if changed {
+		a.logAudit(ctx, audit.CategoryDAG, "backfill_dismiss", map[string]any{
+			"dag_name":    record.DAGName,
+			"backfill_id": record.ID,
+		})
+	}
+	switch {
+	case errors.Is(err, backfill.ErrNotFound):
+		return nil, backfillNotFound(request.BackfillId)
+	case errors.Is(err, backfill.ErrOpen):
+		return api.DismissBackfill409JSONResponse{Code: api.ErrorCodeBadRequest, Message: err.Error()}, nil
+	case err != nil:
+		return nil, err
+	}
+	return api.DismissBackfill204Response{}, nil
+}
+
 func (a *API) CancelBackfill(ctx context.Context, request api.CancelBackfillRequestObject) (api.CancelBackfillResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err

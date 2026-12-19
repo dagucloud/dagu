@@ -33,6 +33,7 @@ const operations = [
   'GET /backfills',
   'GET /backfills/{backfillId}',
   'POST /backfills/{backfillId}/cancel',
+  'POST /backfills/{backfillId}/dismissal',
   'POST /backfills/{backfillId}/resume',
   'GET /backfills/{backfillId}/slots',
   'GET /connection-attention',

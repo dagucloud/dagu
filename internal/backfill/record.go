@@ -91,8 +91,18 @@ type Record struct {
 	// Status is how the backfill ended; empty while it is open.
 	Status Status `json:"status,omitempty"`
 	// EndedAt is set when the backfill has ended.
-	EndedAt time.Time `json:"endedAt,omitzero"`
+	EndedAt   time.Time `json:"endedAt,omitzero"`
+	Dismissal Dismissal `json:"dismissal,omitzero"`
 }
+
+// Dismissal records who hid a failed backfill's notice and when.
+type Dismissal struct {
+	At time.Time `json:"at"`
+	By string    `json:"by,omitempty"`
+}
+
+// Dismissed reports whether the failure notice was dismissed.
+func (r *Record) Dismissed() bool { return !r.Dismissal.At.IsZero() }
 
 // Status is how a backfill ended.
 type Status string
