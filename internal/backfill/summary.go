@@ -113,6 +113,9 @@ func (d *Dispatcher) clearIfResolved(ctx context.Context, summary Summary) (bool
 	if record.Status != StatusFailed {
 		return true, nil
 	}
+	if record.Dismissed() {
+		return true, d.Store.ClearSummary(ctx, summary.ID)
+	}
 	// A disabled DAG keeps its failed backfill, which a resume can run once
 	// the DAG is enabled again.
 	if d.ReadDAGState != nil {

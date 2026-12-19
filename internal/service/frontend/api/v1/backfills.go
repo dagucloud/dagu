@@ -369,6 +369,37 @@ func (a *API) ListBackfillSlots(ctx context.Context, request api.ListBackfillSlo
 	return api.ListBackfillSlots200JSONResponse{Slots: slots, Total: len(matching)}, nil
 }
 
+func (a *API) DismissBackfill(ctx context.Context, request api.DismissBackfillRequestObject) (api.DismissBackfillResponseObject, error) {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	store, err := a.requireBackfillStore()
+	if err != nil {
+		return nil, err
+	}
+	if err := a.requireBackfillExecute(ctx, store, request.BackfillId); err != nil {
+		return nil, err
+	}
+	record, changed, err := a.backfillService(store).Dismiss(ctx, request.BackfillId, triggerActorFromContext(ctx))
+	// A dismissal stays recorded when a later step fails, so it is audited
+	// before the error is answered.
+	if changed {
+		a.logAudit(ctx, audit.CategoryDAG, "backfill_dismiss", map[string]any{
+			"dag_name":    record.DAGName,
+			"backfill_id": record.ID,
+		})
+	}
+	switch {
+	case errors.Is(err, backfill.ErrNotFound):
+		return nil, backfillNotFound(request.BackfillId)
+	case errors.Is(err, backfill.ErrOpen):
+		return api.DismissBackfill409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
+	case err != nil:
+		return nil, err
+	}
+	return api.DismissBackfill204Response{}, nil
+}
+
 func (a *API) CancelBackfill(ctx context.Context, request api.CancelBackfillRequestObject) (api.CancelBackfillResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err

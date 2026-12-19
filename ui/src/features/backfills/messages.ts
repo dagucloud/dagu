@@ -106,6 +106,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': 'the scheduler was paused',
     'the scheduler was down': 'the scheduler was down',
     'this DAG could not run': 'this DAG could not run',
+    'The backfill notice was not dismissed.':
+      'The backfill notice was not dismissed.',
     'The missed slots were not dismissed.':
       'The missed slots were not dismissed.',
     'Please try again or check the server connection.':
@@ -263,6 +265,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': '调度器暂停',
     'the scheduler was down': '调度器停止',
     'this DAG could not run': 'DAG 无法运行',
+    'The backfill notice was not dismissed.':
+      '未能忽略回填通知。',
     'The missed slots were not dismissed.': '未能忽略错过的时间槽。',
     'Please try again or check the server connection.':
       '请重试，或检查与服务器的连接。',
@@ -418,6 +422,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': 'スケジューラーの一時停止中',
     'the scheduler was down': 'スケジューラーの停止中',
     'this DAG could not run': 'DAG が実行できない間',
+    'The backfill notice was not dismissed.':
+      'バックフィルの通知を非表示にできませんでした。',
     'The missed slots were not dismissed.':
       '見逃したスロットを非表示にできませんでした。',
     'Please try again or check the server connection.':
@@ -583,6 +589,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': 'der Scheduler pausiert war',
     'the scheduler was down': 'der Scheduler aus war',
     'this DAG could not run': 'dieser DAG nicht laufen konnte',
+    'The backfill notice was not dismissed.':
+      'Der Backfill-Hinweis konnte nicht ausgeblendet werden.',
     'The missed slots were not dismissed.':
       'Die verpassten Termine wurden nicht verworfen.',
     'Please try again or check the server connection.':
@@ -753,6 +761,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': 'le planificateur était en pause',
     'the scheduler was down': 'le planificateur était arrêté',
     'this DAG could not run': 'ce DAG ne pouvait pas s’exécuter',
+    'The backfill notice was not dismissed.':
+      'Impossible de masquer la notification de rattrapage.',
     'The missed slots were not dismissed.':
       'Impossible de masquer les créneaux manqués.',
     'Please try again or check the server connection.':

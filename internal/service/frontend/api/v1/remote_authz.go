@@ -177,6 +177,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ExecuteDAGSync":                       remoteNodeAccessExecute,
 	"StopAllDAGRuns":                       remoteNodeAccessExecute,
 	"UpdateDAGSuspensionState":             remoteNodeAccessExecute,
+	"DismissBackfill":                      remoteNodeAccessExecute,
 	"DismissDAGMissedSlots":                remoteNodeAccessExecute,
 
 	// Changes to DAGs, calendars, skills, Wiki pages, and Git sync, which need

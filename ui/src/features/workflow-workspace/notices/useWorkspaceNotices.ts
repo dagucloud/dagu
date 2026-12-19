@@ -62,7 +62,11 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
   const { setTab } = dock;
   const { dismiss: dismissOffer } = offer;
   const waitingSubRun = useWaitingSubRun();
-  const backfillNotice = useBackfillNotice(dagData.latestBackfill, remoteNode);
+  const backfillNotice = useBackfillNotice(
+    dagData.latestBackfill,
+    remoteNode,
+    canBackfill
+  );
   const missedSlotsNotice = useMissedSlotsNotice(
     fileName,
     remoteNode,

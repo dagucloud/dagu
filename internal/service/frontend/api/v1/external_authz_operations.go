@@ -188,7 +188,8 @@ var externalOperations = map[string][]externalCheck{
 	"UpdateDAGSuspensionState": {{extauthz.ActionRunsStart, scopeWorkflow}},
 	"ClearDAGBrowserCache":     {{extauthz.ActionRunsStart, scopeWorkflow}},
 
-	"ResumeBackfill": {{extauthz.ActionRunsStart, scopeProject}},
+	"DismissBackfill": {{extauthz.ActionRunsStart, scopeProject}},
+	"ResumeBackfill":  {{extauthz.ActionRunsStart, scopeProject}},
 
 	"ExecuteDAGRunFromSpec":        {{extauthz.ActionRunsStartSpec, scopeProject}},
 	"EnqueueDAGRunFromSpec":        {{extauthz.ActionRunsStartSpec, scopeProject}},
