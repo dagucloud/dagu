@@ -472,7 +472,7 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 
 // executeScript executes a SQL script with multiple statements.
 func (e *sqlExecutor) executeScript(ctx context.Context, script string) error {
-	statements := splitStatementsWithSyntax(script, syntaxFor(e.driver.PlaceholderFormat()))
+	statements := splitStatements(script, syntaxFor(e.driver.PlaceholderFormat()))
 	if len(statements) == 0 {
 		return nil
 	}
@@ -700,12 +700,15 @@ type commentSyntax struct {
 	lineEndsAtCR bool
 	// nestedBlocks lets /* */ comments nest.
 	nestedBlocks bool
+	// rejectsUnclosedBlock makes an unclosed /* comment a syntax error
+	// rather than a comment that runs to the end of input.
+	rejectsUnclosedBlock bool
 }
 
 // postgresComments follows the PostgreSQL lexer. The zero commentSyntax
-// follows SQLite, which ends a line comment only at a newline and does not
-// nest block comments.
-var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true}
+// follows SQLite, which ends a line comment only at a newline, does not
+// nest block comments, and accepts an unclosed block comment.
+var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true, rejectsUnclosedBlock: true}
 
 func (e *sqlExecutor) commentSyntax() commentSyntax {
 	if e.driver.Name() == "postgres" {
@@ -768,13 +771,9 @@ func blockCommentEnd(query string, nested bool) int {
 	return -1
 }
 
-// splitStatements splits a SQL script into individual statements using
-// PostgreSQL lexical rules by default.
-func splitStatements(script string) []string {
-	return splitStatementsWithSyntax(script, postgresSyntax)
-}
-
-func splitStatementsWithSyntax(script string, syntax sqlSyntax) []string {
+// splitStatements splits a SQL script at the semicolons that syntax reads
+// as code. Segments that hold only whitespace and comments are dropped.
+func splitStatements(script string, syntax sqlSyntax) []string {
 	var statements []string
 	start := 0
 	add := func(seg string) {
@@ -794,6 +793,8 @@ func splitStatementsWithSyntax(script string, syntax sqlSyntax) []string {
 	return statements
 }
 
+// hasExecutableSQL reports whether stmt holds anything the server should
+// run or reject, rather than only comments.
 func hasExecutableSQL(stmt string, syntax commentSyntax) bool {
 	for {
 		stmt = strings.TrimSpace(stmt)
@@ -811,7 +812,7 @@ func hasExecutableSQL(stmt string, syntax commentSyntax) bool {
 		case strings.HasPrefix(stmt, "/*"):
 			end := blockCommentEnd(stmt, syntax.nestedBlocks)
 			if end < 0 {
-				return true
+				return syntax.rejectsUnclosedBlock
 			}
 			stmt = stmt[end:]
 		default:

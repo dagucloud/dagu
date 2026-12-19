@@ -2844,7 +2844,7 @@ func TestSplitStatements(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			result := sqlexec.SplitStatements(tt.input)
+			result := sqlexec.SplitStatements(tt.input, "$")
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -2953,17 +2953,25 @@ func TestSplitStatements_CommentsAndDialects(t *testing.T) {
 			expected:    []string{"SELECT 1"},
 		},
 		{
-			name:        "UnclosedBlockCommentPreserved",
-			placeholder: "?",
+			// PostgreSQL rejects an unclosed block comment, so the server reports it.
+			name:        "UnclosedBlockCommentKeptForPostgres",
+			placeholder: "$",
 			script:      "SELECT 1; /* unclosed",
 			expected:    []string{"SELECT 1", "/* unclosed"},
+		},
+		{
+			// SQLite reads an unclosed block comment to the end of input.
+			name:        "UnclosedBlockCommentDroppedForSQLite",
+			placeholder: "?",
+			script:      "SELECT 1; /* unclosed",
+			expected:    []string{"SELECT 1"},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := sqlexec.SplitStatementsForPlaceholder(tt.script, tt.placeholder)
+			got := sqlexec.SplitStatements(tt.script, tt.placeholder)
 			assert.Equal(t, tt.expected, got)
 		})
 	}
@@ -2989,6 +2997,7 @@ func TestSQLiteExecutor_MultiStatementWithComments(t *testing.T) {
 			INSERT INTO notes (id, [body;text]) VALUES (1, 'ok;yes');
 			SELECT id, [body;text] FROM notes;
 			-- trailing comment after final semicolon
+			/* unclosed trailing comment
 		`,
 	}
 
