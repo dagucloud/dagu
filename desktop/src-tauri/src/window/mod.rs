@@ -191,6 +191,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             tray::settings::set_schedules_paused,
             tray::settings::save_port,
             tray::settings::save_coordinator,
+            tray::settings::save_open_links_without_asking,
             tray::settings::show_peer_token,
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
